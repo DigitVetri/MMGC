@@ -35,6 +35,7 @@ export const staff = pgTable(
     pinHash: text('pin_hash').notNull(),
     pinIsStarter: boolean('pin_is_starter').notNull().default(true),
     failedPinAttempts: integer('failed_pin_attempts').notNull().default(0),
+    failedTotpAttempts: integer('failed_totp_attempts').notNull().default(0),
     lockedUntil: timestamp('locked_until', { withTimezone: true, mode: 'date' }),
     totpSecretEnc: text('totp_secret_enc'),
     totpEnabledAt: timestamp('totp_enabled_at', { withTimezone: true, mode: 'date' }),

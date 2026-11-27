@@ -1,4 +1,4 @@
-import { and, eq, gt, isNull, ne, sessions, staff, staffRoles, type Db, type DbOrTx } from '@mmgc/db';
+import { and, eq, gt, isNull, ne, sessions, sql, staff, staffRoles, type Db, type DbOrTx } from '@mmgc/db';
 import type { Department, Role } from '@mmgc/domain';
 import { randomToken, sha256Hex } from '../crypto';
 import { requiresMfa, type Actor } from '../permissions';
@@ -92,8 +92,24 @@ export function actorFromSession(ctx: SessionContext): Actor {
   return { staffId: ctx.staff.id, roles: ctx.roles, branchId: ctx.staff.branchId };
 }
 
-export async function markSessionMfaVerified(db: DbOrTx, sessionId: string): Promise<void> {
-  await db.update(sessions).set({ mfaVerified: true }).where(eq(sessions.id, sessionId));
+/** Marks a live session of exactly this staff member as 2-step verified. False if it is not theirs or not live. */
+export async function markSessionMfaVerified(db: DbOrTx, sessionId: string, staffId: string): Promise<boolean> {
+  const rows = await db
+    .update(sessions)
+    .set({ mfaVerified: true })
+    .where(and(eq(sessions.id, sessionId), eq(sessions.staffId, staffId), isNull(sessions.revokedAt), gt(sessions.expiresAt, sql`now()`)))
+    .returning({ id: sessions.id });
+  return rows.length > 0;
+}
+
+/** Cheap pre-check that the session belongs to this staff member and is live. */
+export async function sessionBelongsToStaff(db: DbOrTx, sessionId: string, staffId: string): Promise<boolean> {
+  const rows = await db
+    .select({ id: sessions.id })
+    .from(sessions)
+    .where(and(eq(sessions.id, sessionId), eq(sessions.staffId, staffId), isNull(sessions.revokedAt), gt(sessions.expiresAt, sql`now()`)))
+    .limit(1);
+  return rows.length > 0;
 }
 
 export async function revokeSession(db: DbOrTx, token: string): Promise<void> {

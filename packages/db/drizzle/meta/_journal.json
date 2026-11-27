@@ -29,6 +29,13 @@
       "when": 1795804920570,
       "tag": "0003_audit_log_guards",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1795805950356,
+      "tag": "0004_staff_totp_failures",
+      "breakpoints": true
     }
   ]
 }

@@ -3,8 +3,9 @@ import { authenticator } from 'otplib';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { eq, sessions, staff } from '@mmgc/db';
 import { makeStaff } from '../testing/fixtures';
+import { markSessionMfaVerified } from './sessions';
 import {
-  AUTH, ValidationError, beginTotpEnrollment, changePin, confirmTotpEnrollment, getSessionContext, loginWithPin,
+  AUTH, ConflictError, ValidationError, beginTotpEnrollment, changePin, confirmTotpEnrollment, getSessionContext, loginWithPin,
   verifySessionMfa,
 } from '../index';
 
@@ -45,6 +46,66 @@ describe('TOTP enrollment', () => {
   });
 });
 
+describe('TOTP enrollment races and guards', () => {
+  it('rejects confirm and begin when already enrolled', async () => {
+    const md = await makeStaff(t.db, { roles: ['MD'] });
+    const { sessionId } = await signIn(md.mobile, md.pin);
+    const { secret } = await beginTotpEnrollment(t.db, md.id);
+    const now = Date.now();
+    await confirmTotpEnrollment(t.db, { staffId: md.id, sessionId, code: codeAt(secret, now), now: new Date(now) });
+    await expect(
+      confirmTotpEnrollment(t.db, { staffId: md.id, sessionId, code: codeAt(secret, now + 30_000), now: new Date(now + 30_000) }),
+    ).rejects.toThrow(ConflictError);
+    await expect(beginTotpEnrollment(t.db, md.id)).rejects.toThrow(ConflictError);
+  });
+
+  it('does not let the enrollment code be replayed into verifySessionMfa', async () => {
+    const md = await makeStaff(t.db, { roles: ['MD'] });
+    const a = await signIn(md.mobile, md.pin);
+    const { secret } = await beginTotpEnrollment(t.db, md.id);
+    const now = Date.now();
+    const code = codeAt(secret, now);
+    await confirmTotpEnrollment(t.db, { staffId: md.id, sessionId: a.sessionId, code, now: new Date(now) });
+    const b = await signIn(md.mobile, md.pin);
+    expect(await verifySessionMfa(t.db, { staffId: md.id, sessionId: b.sessionId, code, now: new Date(now) })).toBe('INVALID');
+  });
+
+  it('does not enable a secret other than the one the code was checked against', async () => {
+    const md = await makeStaff(t.db, { roles: ['MD'] });
+    const { sessionId } = await signIn(md.mobile, md.pin);
+    const { secret } = await beginTotpEnrollment(t.db, md.id);
+    const now = Date.now();
+    const code = codeAt(secret, now);
+    // Simulate a concurrent restart of setup swapping the secret between check and enable.
+    const { encryptSecret } = await import('../crypto');
+    const spy = encryptSecret('JBSWY3DPEHPK3PXP');
+    await t.db.update(staff).set({ totpSecretEnc: spy }).where(eq(staff.id, md.id));
+    await expect(confirmTotpEnrollment(t.db, { staffId: md.id, sessionId, code, now: new Date(now) })).rejects.toThrow(ValidationError);
+    const [row] = await t.db.select().from(staff).where(eq(staff.id, md.id));
+    expect(row!.totpEnabledAt).toBeNull();
+  });
+
+  it('refuses to mark a session of another staff member verified', async () => {
+    const a = await makeStaff(t.db, { roles: ['MD'] });
+    const b = await makeStaff(t.db, { roles: ['MD'] });
+    const sa = await signIn(a.mobile, a.pin);
+    expect(await markSessionMfaVerified(t.db, sa.sessionId, b.id)).toBe(false);
+    const [s] = await t.db.select().from(sessions).where(eq(sessions.id, sa.sessionId));
+    expect(s!.mfaVerified).toBe(false);
+    expect(await markSessionMfaVerified(t.db, sa.sessionId, a.id)).toBe(true);
+  });
+
+  it('fails verification for a session that belongs to someone else', async () => {
+    const a = await makeStaff(t.db, { roles: ['MD'], totpSecret: 'JBSWY3DPEHPK3PXP' });
+    const b = await makeStaff(t.db, { roles: ['MD'] });
+    const sb = await signIn(b.mobile, b.pin);
+    const now = Date.now();
+    expect(
+      await verifySessionMfa(t.db, { staffId: a.id, sessionId: sb.sessionId, code: codeAt('JBSWY3DPEHPK3PXP', now), now: new Date(now) }),
+    ).toBe('INVALID');
+  });
+});
+
 describe('verifySessionMfa', () => {
   const secret = 'JBSWY3DPEHPK3PXP';
 
@@ -71,6 +132,9 @@ describe('verifySessionMfa', () => {
       verifySessionMfa(t.db, { staffId: md.id, sessionId: b.sessionId, code, now: new Date(now) }),
     ]);
     expect(results.filter((r) => r === 'OK')).toHaveLength(1);
+    expect(results.filter((r) => r === 'INVALID')).toHaveLength(1);
+    const [row] = await t.db.select().from(staff).where(eq(staff.id, md.id));
+    expect(row!.failedTotpAttempts).toBe(1);
   });
 
   it('locks after repeated wrong codes', async () => {
@@ -82,7 +146,48 @@ describe('verifySessionMfa', () => {
   });
 });
 
+describe('2-step failure counter', () => {
+  const secret = 'JBSWY3DPEHPK3PXP';
+
+  it('is not reset by a correct PIN login, so alternating cannot brute-force', async () => {
+    const md = await makeStaff(t.db, { roles: ['MD'], totpSecret: secret });
+    let last = '';
+    for (let round = 0; round < 2; round++) {
+      const { sessionId } = await signIn(md.mobile, md.pin).catch(() => ({ sessionId: '' }));
+      for (let i = 0; i < 4; i++) {
+        if (last === 'LOCKED') break;
+        last = await verifySessionMfa(t.db, { staffId: md.id, sessionId, code: '000000' });
+      }
+    }
+    expect(last).toBe('LOCKED');
+    expect(await loginWithPin(t.db, { mobile: md.mobile, pin: md.pin })).toMatchObject({ ok: false, reason: 'LOCKED' });
+  });
+
+  it('returns LOCKED for a valid code on a locked account', async () => {
+    const md = await makeStaff(t.db, { roles: ['MD'], totpSecret: secret });
+    const { sessionId } = await signIn(md.mobile, md.pin);
+    for (let i = 0; i < AUTH.maxFailures; i++) await verifySessionMfa(t.db, { staffId: md.id, sessionId, code: '000000' });
+    const now = Date.now();
+    expect(await verifySessionMfa(t.db, { staffId: md.id, sessionId, code: codeAt(secret, now), now: new Date(now) })).toBe('LOCKED');
+  });
+});
+
 describe('changePin', () => {
+  it('locks the account and revokes all sessions after repeated wrong old PINs', async () => {
+    const s = await makeStaff(t.db, { roles: ['COLLECTION'] });
+    const a = await signIn(s.mobile, s.pin);
+    let err: unknown;
+    for (let i = 0; i < AUTH.maxFailures; i++) {
+      err = await changePin(t.db, { staffId: s.id, sessionId: a.sessionId, oldPin: '111112', newPin: '583926' }).catch((e) => e);
+    }
+    expect(err).toBeInstanceOf(ValidationError);
+    expect((err as Error).message).toMatch(/locked/);
+    expect(await getSessionContext(t.db, a.token)).toBeNull();
+    await expect(
+      changePin(t.db, { staffId: s.id, sessionId: a.sessionId, oldPin: s.pin, newPin: '583926' }),
+    ).rejects.toThrow(/locked/);
+  });
+
   it('changes a starter PIN and signs out other sessions', async () => {
     const s = await makeStaff(t.db, { roles: ['COLLECTION'], starter: true });
     const a = await signIn(s.mobile, s.pin);

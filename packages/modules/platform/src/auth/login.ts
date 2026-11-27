@@ -58,20 +58,27 @@ export async function loginWithPin(db: Db, input: LoginInput, now = new Date()):
 }
 
 /**
- * Counts a wrong PIN or 2FA code. One atomic statement increments and, on reaching AUTH.maxFailures,
+ * Counts a wrong PIN or 2FA code on its own counter (kind). One atomic statement increments and, on reaching AUTH.maxFailures,
  * locks the account and resets the counter. An already-locked account is left untouched (LOCKED).
  */
-export async function registerFailure(db: Db, staffId: string, now: Date, ip: string | null): Promise<LoginFailure> {
+export async function registerFailure(
+  db: Db,
+  staffId: string,
+  now: Date,
+  ip: string | null,
+  kind: 'PIN' | 'TOTP' = 'PIN',
+): Promise<LoginFailure> {
+  const col = kind === 'TOTP' ? sql.raw('failed_totp_attempts') : sql.raw('failed_pin_attempts');
   const newLock = new Date(now.getTime() + AUTH.lockMinutes * 60_000);
   const res = await db.execute(sql`
     UPDATE staff s SET
-      failed_pin_attempts = CASE
-        WHEN o.locked_until > ${now} THEN s.failed_pin_attempts
-        WHEN s.failed_pin_attempts + 1 >= ${AUTH.maxFailures} THEN 0
-        ELSE s.failed_pin_attempts + 1 END,
+      ${col} = CASE
+        WHEN o.locked_until > ${now} THEN s.${col}
+        WHEN s.${col} + 1 >= ${AUTH.maxFailures} THEN 0
+        ELSE s.${col} + 1 END,
       locked_until = CASE
         WHEN o.locked_until > ${now} THEN s.locked_until
-        WHEN s.failed_pin_attempts + 1 >= ${AUTH.maxFailures} THEN ${newLock}::timestamptz
+        WHEN s.${col} + 1 >= ${AUTH.maxFailures} THEN ${newLock}::timestamptz
         ELSE s.locked_until END
     FROM (SELECT id, locked_until FROM staff WHERE id = ${staffId} FOR UPDATE) o
     WHERE s.id = o.id
