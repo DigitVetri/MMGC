@@ -50,6 +50,20 @@
       "when": 1795806583021,
       "tag": "0006_settings_guard",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1795806821522,
+      "tag": "0007_lending_config",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1795806822120,
+      "tag": "0008_scheme_versions_guard",
+      "breakpoints": true
     }
   ]
 }

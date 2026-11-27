@@ -1,0 +1,131 @@
+import { z } from 'zod';
+import { alias, and, desc, eq, gte, isNull, lte, ne, or, goldRates, staff, type Db, type DbOrTx } from '@mmgc/db';
+import { addDays, divHalfUp, isIsoDate, todayIST } from '@mmgc/domain';
+import {
+  ConflictError, NotFoundError, ValidationError, assertCan, assertDifferentPeople, can, getSetting, parseInput,
+  recordAudit, type Actor,
+} from '@mmgc/platform';
+
+export interface GoldRateRow {
+  id: string;
+  rateDate: string;
+  purity: number;
+  ratePaisePerGram: bigint;
+  status: 'PROPOSED' | 'APPROVED' | 'REJECTED';
+  proposedBy: string | null;
+  proposedByName: string | null;
+  proposedAt: Date;
+  decidedBy: string | null;
+  decidedByName: string | null;
+  decidedAt: Date | null;
+  note: string | null;
+}
+
+export interface CurrentGoldRate {
+  id: string;
+  purity: number;
+  rateDate: string;
+  ratePaisePerGram: bigint;
+  decidedAt: Date;
+}
+
+const proposeSchema = z.object({
+  rateDate: z.string().refine(isIsoDate, 'Pick a date'),
+  purity: z.coerce.number().int(),
+  ratePaisePerGram: z
+    .string()
+    .regex(/^\d+$/, 'Enter the rate per gram')
+    .transform((v) => BigInt(v))
+    .refine((v) => v > 0n, 'The rate must be more than 0'),
+  note: z.string().trim().max(300).optional(),
+});
+const decideSchema = z.object({ decision: z.enum(['APPROVE', 'REJECT']), note: z.string().trim().max(300).optional() });
+
+export async function currentGoldRates(db: DbOrTx, onDate: string): Promise<CurrentGoldRate[]> {
+  const rows = await db
+    .selectDistinctOn([goldRates.purity], {
+      id: goldRates.id, purity: goldRates.purity, rateDate: goldRates.rateDate,
+      ratePaisePerGram: goldRates.ratePaisePerGram, decidedAt: goldRates.decidedAt,
+    })
+    .from(goldRates)
+    .where(and(eq(goldRates.status, 'APPROVED'), lte(goldRates.rateDate, onDate)))
+    .orderBy(goldRates.purity, desc(goldRates.rateDate), desc(goldRates.decidedAt));
+  return rows.map((r) => ({ ...r, decidedAt: r.decidedAt! }));
+}
+
+const proposer = alias(staff, 'proposer');
+const decider = alias(staff, 'decider');
+
+function selectRows(db: DbOrTx) {
+  return db
+    .select({
+      id: goldRates.id, rateDate: goldRates.rateDate, purity: goldRates.purity, ratePaisePerGram: goldRates.ratePaisePerGram,
+      status: goldRates.status, proposedBy: goldRates.proposedBy, proposedByName: proposer.name, proposedAt: goldRates.proposedAt,
+      decidedBy: goldRates.decidedBy, decidedByName: decider.name, decidedAt: goldRates.decidedAt, note: goldRates.note,
+    })
+    .from(goldRates)
+    .leftJoin(proposer, eq(proposer.id, goldRates.proposedBy))
+    .leftJoin(decider, eq(decider.id, goldRates.decidedBy));
+}
+
+export async function listGoldRates(db: DbOrTx, f: { from: string; to: string }): Promise<GoldRateRow[]> {
+  return selectRows(db)
+    .where(and(gte(goldRates.rateDate, f.from), lte(goldRates.rateDate, f.to)))
+    .orderBy(desc(goldRates.rateDate), goldRates.purity, desc(goldRates.proposedAt));
+}
+
+export async function pendingGoldRatesFor(db: DbOrTx, actor: Actor): Promise<GoldRateRow[]> {
+  if (!can(actor.roles, 'goldRate.approve')) return [];
+  return selectRows(db)
+    // System-proposed rates (proposedBy NULL) are approvable by any MD.
+    .where(and(eq(goldRates.status, 'PROPOSED'), or(isNull(goldRates.proposedBy), ne(goldRates.proposedBy, actor.staffId))))
+    .orderBy(goldRates.proposedAt);
+}
+
+export async function proposeGoldRate(
+  db: Db,
+  actor: Actor,
+  input: unknown,
+  now = new Date(),
+): Promise<{ id: string; previousRatePaise: bigint | null; changeBps: number | null }> {
+  assertCan(actor, 'goldRate.propose');
+  const data = parseInput(proposeSchema, input);
+  const today = todayIST(now);
+  if (data.rateDate > addDays(today, 1) || data.rateDate < addDays(today, -7)) {
+    throw new ValidationError('The rate date must be within the last 7 days, today or tomorrow.', { rateDate: 'Pick a date near today' });
+  }
+  const purities = await getSetting(db, 'gold.purities');
+  if (!purities.some((p) => p.ppt === data.purity)) {
+    throw new ValidationError('Pick a purity from the list.', { purity: 'Pick a purity from the list' });
+  }
+  const prev = (await currentGoldRates(db, data.rateDate)).find((r) => r.purity === data.purity) ?? null;
+  return db.transaction(async (tx) => {
+    const [row] = await tx
+      .insert(goldRates)
+      .values({ rateDate: data.rateDate, purity: data.purity, ratePaisePerGram: data.ratePaisePerGram, proposedBy: actor.staffId, proposedAt: now, note: data.note ?? null })
+      .returning({ id: goldRates.id });
+    await recordAudit(tx, { actorStaffId: actor.staffId, action: 'goldRate.proposed', entityType: 'goldRate', entityId: row!.id, after: data });
+    const previousRatePaise = prev?.ratePaisePerGram ?? null;
+    const changeBps = previousRatePaise
+      ? Number(divHalfUp((data.ratePaisePerGram - previousRatePaise) * 10_000n, previousRatePaise))
+      : null;
+    return { id: row!.id, previousRatePaise, changeBps };
+  });
+}
+
+export async function decideGoldRate(db: Db, actor: Actor, id: string, input: unknown, now = new Date()): Promise<void> {
+  assertCan(actor, 'goldRate.approve');
+  const data = parseInput(decideSchema, input);
+  await db.transaction(async (tx) => {
+    const [row] = await tx.select().from(goldRates).where(eq(goldRates.id, id)).for('update');
+    if (!row) throw new NotFoundError('This gold rate was not found.');
+    if (row.status !== 'PROPOSED') throw new ConflictError('This rate has already been decided.');
+    assertDifferentPeople(row.proposedBy, actor.staffId, 'propose and approve the same gold rate');
+    const status = data.decision === 'APPROVE' ? 'APPROVED' : 'REJECTED';
+    await tx.update(goldRates).set({ status, decidedBy: actor.staffId, decidedAt: now, note: data.note ?? row.note }).where(eq(goldRates.id, id));
+    await recordAudit(tx, {
+      actorStaffId: actor.staffId, action: status === 'APPROVED' ? 'goldRate.approved' : 'goldRate.rejected',
+      entityType: 'goldRate', entityId: id, before: { status: row.status }, after: { status }, reason: data.note ?? null,
+    });
+  });
+}
