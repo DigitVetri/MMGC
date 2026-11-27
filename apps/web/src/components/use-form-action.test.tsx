@@ -1,0 +1,47 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { IDLE, type ActionState } from '@/lib/action-state';
+import { useFormAction } from './use-form-action';
+
+afterEach(cleanup);
+
+function Harness({ action }: { action: (p: ActionState, fd: FormData) => Promise<ActionState> }) {
+  const { state, pending, onSubmit } = useFormAction(action, IDLE);
+  return (
+    <form onSubmit={onSubmit}>
+      <input name="name" aria-label="Name" defaultValue="" />
+      <button type="submit">Go</button>
+      <output>{state.status === 'error' ? state.message : state.status}</output>
+      <span data-testid="pending">{String(pending)}</span>
+    </form>
+  );
+}
+
+describe('useFormAction', () => {
+  it('submits FormData, shows the result and keeps what the user typed after an error', async () => {
+    const action = vi.fn(async (_p: ActionState, fd: FormData): Promise<ActionState> => ({
+      status: 'error', message: `bad ${String(fd.get('name'))}`,
+    }));
+    render(<Harness action={action} />);
+    const input = screen.getByLabelText('Name') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'Anand' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Go' })); });
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('bad Anand'));
+    expect(action).toHaveBeenCalledTimes(1);
+    expect(action.mock.calls[0]![0]).toEqual(IDLE);
+    expect(input.value).toBe('Anand');
+  });
+
+  it('is pending while the action runs and passes the previous state next time', async () => {
+    let release!: (s: ActionState) => void;
+    const action = vi.fn((_p: ActionState, _fd: FormData) => new Promise<ActionState>((r) => { release = r; }));
+    render(<Harness action={action} />);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Go' })); });
+    expect(screen.getByTestId('pending').textContent).toBe('true');
+    await act(async () => { release({ status: 'ok', message: 'saved' }); });
+    await waitFor(() => expect(screen.getByTestId('pending').textContent).toBe('false'));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Go' })); });
+    expect(action.mock.calls[1]![0]).toEqual({ status: 'ok', message: 'saved' });
+  });
+});

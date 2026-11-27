@@ -1,17 +1,30 @@
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { expect, type Page } from '@playwright/test';
 import { authenticator } from 'otplib';
 import type { E2EUser } from './fixtures';
 
-const lastStep = new Map<string, number>();
+const STEP_FILE = fileURLToPath(new URL('./.auth/totp-steps.json', import.meta.url));
 
-/** A fresh TOTP code. Waits for the next 30 s window if this secret's current code was already used. */
+function readSteps(): Record<string, number> {
+  try { return JSON.parse(readFileSync(STEP_FILE, 'utf8')) as Record<string, number>; } catch { return {}; }
+}
+
+/**
+ * A fresh TOTP code. Waits for the next 30 s window if this secret's current code was already used.
+ * The last used step is kept in a file so a restarted worker (retry) cannot replay a code.
+ */
 export async function totpCode(secret: string): Promise<string> {
+  const steps = readSteps();
   let step = Math.floor(Date.now() / 30_000);
-  if ((lastStep.get(secret) ?? -1) >= step) {
+  if ((steps[secret] ?? -1) >= step) {
     await new Promise((r) => setTimeout(r, (step + 1) * 30_000 - Date.now() + 250));
     step = Math.floor(Date.now() / 30_000);
   }
-  lastStep.set(secret, step);
+  steps[secret] = step;
+  mkdirSync(dirname(STEP_FILE), { recursive: true });
+  writeFileSync(STEP_FILE, JSON.stringify(steps));
   return authenticator.generate(secret);
 }
 

@@ -74,7 +74,7 @@
     "title": "Staff", "subtitle": "{count, plural, one {# person} other {# people}}", "add": "Add staff",
     "name": "Name", "mobile": "Mobile", "roles": "Roles", "department": "Department", "branch": "Branch", "status": "Status",
     "empty": "No staff match these filters.", "statusInactive": "Inactive", "statusLocked": "Locked",
-    "statusStarterPin": "Starter PIN", "status2fa": "2-step on", "isHead": "Team head",
+    "statusStarterPin": "Starter PIN", "status2fa": "2-step on", "isHead": "Head of department",
     "privilegedHint": "Only an MD can give the MD, OH or IT Admin role.", "create": "Create staff member",
     "starterPinNotice": "Give this starter PIN to {name} in person: {pin}", "starterPinOnce": "It is shown only once. They must choose their own PIN when they first sign in.",
     "openStaff": "Open their record", "details": "Details", "saveDetails": "Save details", "rolesTitle": "Roles",
@@ -84,13 +84,13 @@
     "deactivate": "Deactivate", "deactivateConfirm": "Yes, deactivate now", "activate": "Activate",
     "deactivated": "Deactivated. They are signed out everywhere.", "activated": "Activated.",
     "showInactive": "Show inactive", "filter": "Filter", "searchStaff": "Name or mobile",
-    "notFound": "This staff member was not found. They may have been removed. Close this panel and pick someone from the list.", "selfNote": "This is your own account. Use My account to change your PIN.", "rolesSaved": "Roles saved. They will be signed out so the change applies."
+    "notFoundTitle": "Staff member not found", "notFound": "This staff member was not found. They may have been removed. Close this panel and pick someone from the list.", "selfNote": "This is your own account. Use My account to change your PIN.", "rolesSaved": "Roles saved. They will be signed out so the change applies."
   },
   "org": {
     "title": "Branches & concerns", "subtitle": "Branches are places. Concerns are the companies loans are booked under (AP, GRC, MAX).",
     "branches": "Branches", "concerns": "Concerns", "code": "Code", "name": "Name", "address": "Address",
     "addBranch": "Add branch", "addConcern": "Add concern", "codeHintBranch": "2–10 letters or digits, e.g. HO", "codeHintConcern": "2–6 letters, e.g. GRC",
-    "active": "Active", "empty": "None yet."
+    "active": "Active", "empty": "None yet.", "notFoundTitle": "Not found", "notFound": "This item was not found. Close this panel and pick one from the list."
   },
   "settings": {
     "title": "Settings", "subtitle": "Business rules for MMGC. Only MDs can change them. Every change is versioned and audited.",

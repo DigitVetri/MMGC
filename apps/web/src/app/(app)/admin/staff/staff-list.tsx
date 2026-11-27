@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
 import type { ColumnDef } from '@tanstack/react-table';
 import type { Department, Role } from '@mmgc/domain';
@@ -24,7 +24,7 @@ export function StaffList({ rows, panelTitle, children }: { rows: StaffListRow[]
   const panel = useListPanel();
   const [order, setOrder] = useState<string[]>(() => rows.map((r) => r.id));
   const lastId = useRef<string | null>(null);
-  if (panel.openId) lastId.current = panel.openId;
+  useEffect(() => { if (panel.openId) lastId.current = panel.openId; }, [panel.openId]);
   const { openId, open, replaceOpen } = panel;
   const onRowOpen = useCallback((id: string) => (openId ? replaceOpen(id) : open(id)), [openId, open, replaceOpen]);
   const onOrderChange = useCallback((ids: string[]) => setOrder(ids), []);
@@ -84,7 +84,7 @@ export function StaffList({ rows, panelTitle, children }: { rows: StaffListRow[]
       <SidePanel
         open={!!panel.openId}
         title={panelTitle}
-        restoreFocusSelector={lastId.current ? `[data-row-id="${lastId.current}"]` : undefined}
+        restoreFocusSelector={lastId.current ? `[data-row-id="${CSS.escape(lastId.current)}"]` : undefined}
         onClose={panel.close}
         onPrev={prevId ? () => panel.replaceOpen(prevId) : undefined}
         onNext={nextId ? () => panel.replaceOpen(nextId) : undefined}

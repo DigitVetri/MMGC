@@ -1,11 +1,11 @@
 'use client';
 import Link from 'next/link';
-import { useActionState } from 'react';
 import { useTranslations } from 'next-intl';
 import { DEPARTMENTS, ROLES, type Department, type Role } from '@mmgc/domain';
 import { Alert, Field, Input, Select } from '@mmgc/ui';
 import { ConfirmButton } from '@/components/confirm-button';
 import { SubmitButton } from '@/components/submit-button';
+import { useFormAction } from '@/components/use-form-action';
 import { IDLE, type ActionState } from '@/lib/action-state';
 import {
   createStaffAction, resetPinAction, resetTotpAction, setActiveAction, setRolesAction, updateStaffAction,
@@ -82,28 +82,28 @@ function RoleChecks({ selected, canGrantPrivileged, error }: { selected: Role[];
 
 export function CreateStaffForm({ branches, canGrantPrivileged }: { branches: BranchOption[]; canGrantPrivileged: boolean }) {
   const t = useTranslations();
-  const [state, action] = useActionState(createStaffAction, IDLE);
+  const { state, pending, onSubmit } = useFormAction(createStaffAction, IDLE as ActionState<{ staffId: string; starterPin: string; name: string }>);
   const fe = state.status === 'error' ? state.fieldErrors ?? {} : {};
   if (state.status === 'ok' && state.data) {
     return (
       <div className="space-y-4">
         <Alert tone="ok">{t('staff.starterPinNotice', { name: state.data.name, pin: state.data.starterPin })}</Alert>
         <p className="text-sm text-muted">{t('staff.starterPinOnce')}</p>
-        <Link className="text-sm text-accent underline" href={`/admin/staff?open=${state.data.staffId}`} scroll={false}>
+        <Link className="text-sm text-accent underline" href={`/admin/staff?open=${state.data.staffId}`} scroll={false} replace>
           {t('staff.openStaff')}
         </Link>
       </div>
     );
   }
   return (
-    <form action={action} className="space-y-4">
+    <form onSubmit={onSubmit} className="space-y-4">
       <DetailFields branches={branches} fieldErrors={fe} />
       <Field label={t('staff.mobile')} htmlFor="mobile" error={fe.mobile}>
         <Input id="mobile" name="mobile" inputMode="tel" required aria-invalid={!!fe.mobile} />
       </Field>
       <RoleChecks selected={[]} canGrantPrivileged={canGrantPrivileged} error={fe.roles} />
       {state.status === 'error' && !Object.keys(fe).length && <Alert tone="danger">{state.message}</Alert>}
-      <SubmitButton>{t('staff.create')}</SubmitButton>
+      <SubmitButton pending={pending}>{t('staff.create')}</SubmitButton>
     </form>
   );
 }
@@ -112,11 +112,11 @@ export function StaffDetail({
   staff, branches, canGrantPrivileged, isSelf,
 }: { staff: StaffDetailData; branches: BranchOption[]; canGrantPrivileged: boolean; isSelf: boolean }) {
   const t = useTranslations();
-  const [upd, updAction] = useActionState(updateStaffAction, IDLE);
-  const [roles, rolesAction] = useActionState(setRolesAction, IDLE);
-  const [pin, pinAction] = useActionState(resetPinAction, IDLE);
-  const [totp, totpAction] = useActionState(resetTotpAction, IDLE);
-  const [act, actAction] = useActionState(setActiveAction, IDLE);
+  const { state: upd, pending: updPending, onSubmit: updSubmit } = useFormAction(updateStaffAction, IDLE as ActionState);
+  const { state: roles, pending: rolesPending, onSubmit: rolesSubmit } = useFormAction(setRolesAction, IDLE as ActionState);
+  const { state: pin, pending: pinPending, onSubmit: pinSubmit } = useFormAction(resetPinAction, IDLE as ActionState<{ starterPin: string }>);
+  const { state: totp, pending: totpPending, onSubmit: totpSubmit } = useFormAction(resetTotpAction, IDLE as ActionState);
+  const { state: act, pending: actPending, onSubmit: actSubmit } = useFormAction(setActiveAction, IDLE as ActionState);
   const hidden = <input type="hidden" name="staffId" value={staff.id} />;
   const fe = upd.status === 'error' ? upd.fieldErrors ?? {} : {};
 
@@ -128,11 +128,11 @@ export function StaffDetail({
       {!isSelf && (
         <section className="space-y-4">
           <h3 className="font-serif text-lg">{t('staff.details')}</h3>
-          <form action={updAction} className="space-y-4">
+          <form onSubmit={updSubmit} className="space-y-4">
             {hidden}
             <DetailFields branches={branches} defaults={staff} fieldErrors={fe} />
             <Result state={upd} />
-            <SubmitButton variant="secondary">{t('staff.saveDetails')}</SubmitButton>
+            <SubmitButton variant="secondary" pending={updPending}>{t('staff.saveDetails')}</SubmitButton>
           </form>
         </section>
       )}
@@ -140,11 +140,11 @@ export function StaffDetail({
       {!isSelf && (
         <section className="space-y-4">
           <h3 className="font-serif text-lg">{t('staff.rolesTitle')}</h3>
-          <form action={rolesAction} className="space-y-4">
+          <form onSubmit={rolesSubmit} className="space-y-4">
             {hidden}
             <RoleChecks selected={staff.roles} canGrantPrivileged={canGrantPrivileged} />
             <Result state={roles} />
-            <SubmitButton variant="secondary">{t('staff.saveRoles')}</SubmitButton>
+            <SubmitButton variant="secondary" pending={rolesPending}>{t('staff.saveRoles')}</SubmitButton>
           </form>
         </section>
       )}
@@ -152,26 +152,26 @@ export function StaffDetail({
       {!isSelf && (
         <section className="space-y-3">
           <h3 className="font-serif text-lg">{t('staff.security')}</h3>
-          <form action={pinAction} className="space-y-2">
+          <form onSubmit={pinSubmit} className="space-y-2">
             {hidden}
-            <ConfirmButton label={t('staff.resetPin')} confirmLabel={t('staff.resetPinConfirm')} cancelLabel={t('common.cancel')} resetKey={staff.id} />
+            <ConfirmButton label={t('staff.resetPin')} confirmLabel={t('staff.resetPinConfirm')} cancelLabel={t('common.cancel')} resetKey={staff.id} pending={pinPending} />
             {pin.status === 'ok' && pin.data && (
               <Alert tone="ok">{t('staff.starterPinNotice', { name: staff.name, pin: pin.data.starterPin })}</Alert>
             )}
             {pin.status === 'error' && <Alert tone="danger">{pin.message}</Alert>}
           </form>
-          <form action={totpAction} className="space-y-2">
+          <form onSubmit={totpSubmit} className="space-y-2">
             {hidden}
-            <ConfirmButton label={t('staff.reset2fa')} confirmLabel={t('staff.reset2faConfirm')} cancelLabel={t('common.cancel')} resetKey={staff.id} />
+            <ConfirmButton label={t('staff.reset2fa')} confirmLabel={t('staff.reset2faConfirm')} cancelLabel={t('common.cancel')} resetKey={staff.id} pending={totpPending} />
             <Result state={totp} />
           </form>
-          <form action={actAction} className="space-y-2">
+          <form onSubmit={actSubmit} className="space-y-2">
             {hidden}
             <input type="hidden" name="active" value={staff.active ? 'false' : 'true'} />
             {staff.active ? (
-              <ConfirmButton label={t('staff.deactivate')} confirmLabel={t('staff.deactivateConfirm')} cancelLabel={t('common.cancel')} resetKey={staff.id} />
+              <ConfirmButton label={t('staff.deactivate')} confirmLabel={t('staff.deactivateConfirm')} cancelLabel={t('common.cancel')} resetKey={staff.id} pending={actPending} />
             ) : (
-              <SubmitButton variant="secondary">{t('staff.activate')}</SubmitButton>
+              <SubmitButton variant="secondary" pending={actPending}>{t('staff.activate')}</SubmitButton>
             )}
             <Result state={act} />
           </form>

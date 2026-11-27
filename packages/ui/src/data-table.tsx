@@ -6,6 +6,8 @@ import {
 import './table-meta';
 import { cn } from './cn';
 
+/** Stable default: a fresh [] each render makes TanStack auto-reset and re-render forever. */
+const NO_SORTING: SortingState = [];
 const INTERACTIVE = 'a, button, input, select, textarea, label, [role=button]';
 
 export interface DataTableProps<T> {
@@ -30,9 +32,9 @@ export function DataTable<T>({
     data,
     columns,
     getRowId: (r) => getRowId(r),
-    state: { sorting: sorting ?? [] },
+    state: { sorting: sorting ?? NO_SORTING },
     onSortingChange: (updater) => {
-      const next = typeof updater === 'function' ? updater(sorting ?? []) : updater;
+      const next = typeof updater === 'function' ? updater(sorting ?? NO_SORTING) : updater;
       onSortingChange?.(next);
     },
     getCoreRowModel: getCoreRowModel(),

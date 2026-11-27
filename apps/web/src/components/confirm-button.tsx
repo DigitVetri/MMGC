@@ -9,7 +9,7 @@ import { Button, type ButtonVariant } from '@mmgc/ui';
  * `resetKey` (the record id) so it disarms when the panel moves to another record.
  */
 export function ConfirmButton({
-  label, confirmLabel, cancelLabel, variant = 'danger', name, value, resetKey,
+  label, confirmLabel, cancelLabel, variant = 'danger', name, value, resetKey, pending: pendingProp,
 }: {
   label: string;
   confirmLabel: string;
@@ -18,9 +18,12 @@ export function ConfirmButton({
   name?: string;
   value?: string;
   resetKey?: string | number | null;
+  /** Overrides useFormStatus (needed when the form uses onSubmit, see useFormAction). */
+  pending?: boolean;
 }) {
   const [armed, setArmed] = useState(false);
-  const { pending } = useFormStatus();
+  const status = useFormStatus();
+  const pending = pendingProp ?? status.pending;
   const groupRef = useRef<HTMLSpanElement>(null);
   const wasPending = useRef(false);
   const restoreFocus = useRef(false);

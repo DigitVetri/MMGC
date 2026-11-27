@@ -56,7 +56,7 @@ export default async function StaffPage({ searchParams }: { searchParams: SP }) 
           id: r.id, name: r.name, mobile: r.mobile, branchName: r.branchName, department: r.department, roles: r.roles,
           active: r.active, locked: r.locked, pinIsStarter: r.pinIsStarter, totpEnabled: r.totpEnabled,
         }))}
-        panelTitle={sp.open === 'new' ? t('add') : selected?.name ?? ''}
+        panelTitle={sp.open === 'new' ? t('add') : selected?.name ?? (missing ? t('notFoundTitle') : '')}
       >
         {sp.open === 'new' ? (
           <CreateStaffForm branches={branchOptions} canGrantPrivileged={isMd} />
