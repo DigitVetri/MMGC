@@ -455,9 +455,9 @@ Expected: PASS.
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "next dev --port 3000",
+    "dev": "next dev --port 3200",
     "build": "next build",
-    "start": "next start --port 3000",
+    "start": "next start --port 3200",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test:e2e": "tsx e2e/reset-db.ts && playwright test"
   }
@@ -1983,7 +1983,7 @@ In `packages/modules/platform/package.json` add the script `"seed": "tsx src/see
 
 `apps/web/e2e/env.ts`:
 ```ts
-export const E2E_PORT = 3100;
+export const E2E_PORT = 3210;
 export const E2E_DB = 'mmgc_e2e';
 export const ADMIN_URL = process.env.DATABASE_ADMIN_URL ?? 'postgres://mmgc:mmgc@localhost:55432/postgres';
 export const E2E_DATABASE_URL = (() => {
