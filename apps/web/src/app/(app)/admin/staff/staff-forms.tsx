@@ -1,0 +1,182 @@
+'use client';
+import Link from 'next/link';
+import { useActionState } from 'react';
+import { useTranslations } from 'next-intl';
+import { DEPARTMENTS, ROLES, type Department, type Role } from '@mmgc/domain';
+import { Alert, Field, Input, Select } from '@mmgc/ui';
+import { ConfirmButton } from '@/components/confirm-button';
+import { SubmitButton } from '@/components/submit-button';
+import { IDLE, type ActionState } from '@/lib/action-state';
+import {
+  createStaffAction, resetPinAction, resetTotpAction, setActiveAction, setRolesAction, updateStaffAction,
+} from './actions';
+
+const PRIVILEGED: Role[] = ['MD', 'OH', 'IT_ADMIN'];
+
+export interface BranchOption { id: string; name: string }
+export interface StaffDetailData {
+  id: string;
+  name: string;
+  mobile: string;
+  branchId: string;
+  department: Department;
+  isDepartmentHead: boolean;
+  active: boolean;
+  roles: Role[];
+}
+
+function Result({ state }: { state: ActionState }) {
+  if (state.status === 'error') return <Alert tone="danger">{state.message}</Alert>;
+  if (state.status === 'ok' && state.message) return <Alert tone="ok">{state.message}</Alert>;
+  return null;
+}
+
+function DetailFields({ branches, defaults, fieldErrors }: { branches: BranchOption[]; defaults?: Partial<StaffDetailData>; fieldErrors: Record<string, string> }) {
+  const t = useTranslations();
+  return (
+    <>
+      <Field label={t('staff.name')} htmlFor="name" error={fieldErrors.name}>
+        <Input id="name" name="name" defaultValue={defaults?.name} required aria-invalid={!!fieldErrors.name} />
+      </Field>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label={t('staff.branch')} htmlFor="branchId" error={fieldErrors.branchId}>
+          <Select id="branchId" name="branchId" defaultValue={defaults?.branchId ?? branches[0]?.id}>
+            {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+          </Select>
+        </Field>
+        <Field label={t('staff.department')} htmlFor="department" error={fieldErrors.department}>
+          <Select id="department" name="department" defaultValue={defaults?.department ?? 'OPERATIONS'}>
+            {DEPARTMENTS.map((d) => <option key={d} value={d}>{t(`departments.${d}`)}</option>)}
+          </Select>
+        </Field>
+      </div>
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" name="isDepartmentHead" defaultChecked={defaults?.isDepartmentHead} className="size-4" />
+        {t('staff.isHead')}
+      </label>
+    </>
+  );
+}
+
+function RoleChecks({ selected, canGrantPrivileged, error }: { selected: Role[]; canGrantPrivileged: boolean; error?: string }) {
+  const t = useTranslations();
+  return (
+    <fieldset className="space-y-2">
+      <legend className="text-sm font-medium">{t('staff.roles')}</legend>
+      <div className="grid gap-2 sm:grid-cols-2">
+        {ROLES.map((r) => {
+          const locked = PRIVILEGED.includes(r) && !canGrantPrivileged;
+          return (
+            <label key={r} className="flex items-center gap-2 text-sm">
+              <input type="checkbox" name="roles" value={r} defaultChecked={selected.includes(r)} disabled={locked} className="size-4" />
+              {t(`roles.${r}`)}
+            </label>
+          );
+        })}
+      </div>
+      {!canGrantPrivileged && <p className="text-xs text-muted">{t('staff.privilegedHint')}</p>}
+      {error && <p role="alert" className="text-xs text-danger">{error}</p>}
+    </fieldset>
+  );
+}
+
+export function CreateStaffForm({ branches, canGrantPrivileged }: { branches: BranchOption[]; canGrantPrivileged: boolean }) {
+  const t = useTranslations();
+  const [state, action] = useActionState(createStaffAction, IDLE);
+  const fe = state.status === 'error' ? state.fieldErrors ?? {} : {};
+  if (state.status === 'ok' && state.data) {
+    return (
+      <div className="space-y-4">
+        <Alert tone="ok">{t('staff.starterPinNotice', { name: state.data.name, pin: state.data.starterPin })}</Alert>
+        <p className="text-sm text-muted">{t('staff.starterPinOnce')}</p>
+        <Link className="text-sm text-accent underline" href={`/admin/staff?open=${state.data.staffId}`} scroll={false}>
+          {t('staff.openStaff')}
+        </Link>
+      </div>
+    );
+  }
+  return (
+    <form action={action} className="space-y-4">
+      <DetailFields branches={branches} fieldErrors={fe} />
+      <Field label={t('staff.mobile')} htmlFor="mobile" error={fe.mobile}>
+        <Input id="mobile" name="mobile" inputMode="tel" required aria-invalid={!!fe.mobile} />
+      </Field>
+      <RoleChecks selected={[]} canGrantPrivileged={canGrantPrivileged} error={fe.roles} />
+      {state.status === 'error' && !Object.keys(fe).length && <Alert tone="danger">{state.message}</Alert>}
+      <SubmitButton>{t('staff.create')}</SubmitButton>
+    </form>
+  );
+}
+
+export function StaffDetail({
+  staff, branches, canGrantPrivileged, isSelf,
+}: { staff: StaffDetailData; branches: BranchOption[]; canGrantPrivileged: boolean; isSelf: boolean }) {
+  const t = useTranslations();
+  const [upd, updAction] = useActionState(updateStaffAction, IDLE);
+  const [roles, rolesAction] = useActionState(setRolesAction, IDLE);
+  const [pin, pinAction] = useActionState(resetPinAction, IDLE);
+  const [totp, totpAction] = useActionState(resetTotpAction, IDLE);
+  const [act, actAction] = useActionState(setActiveAction, IDLE);
+  const hidden = <input type="hidden" name="staffId" value={staff.id} />;
+  const fe = upd.status === 'error' ? upd.fieldErrors ?? {} : {};
+
+  return (
+    <div className="space-y-8">
+      <p className="text-sm text-muted tabular-nums">{staff.mobile}</p>
+      {isSelf && <Alert tone="info">{t('staff.selfNote')}</Alert>}
+
+      {!isSelf && (
+        <section className="space-y-4">
+          <h3 className="font-serif text-lg">{t('staff.details')}</h3>
+          <form action={updAction} className="space-y-4">
+            {hidden}
+            <DetailFields branches={branches} defaults={staff} fieldErrors={fe} />
+            <Result state={upd} />
+            <SubmitButton variant="secondary">{t('staff.saveDetails')}</SubmitButton>
+          </form>
+        </section>
+      )}
+
+      {!isSelf && (
+        <section className="space-y-4">
+          <h3 className="font-serif text-lg">{t('staff.rolesTitle')}</h3>
+          <form action={rolesAction} className="space-y-4">
+            {hidden}
+            <RoleChecks selected={staff.roles} canGrantPrivileged={canGrantPrivileged} />
+            <Result state={roles} />
+            <SubmitButton variant="secondary">{t('staff.saveRoles')}</SubmitButton>
+          </form>
+        </section>
+      )}
+
+      {!isSelf && (
+        <section className="space-y-3">
+          <h3 className="font-serif text-lg">{t('staff.security')}</h3>
+          <form action={pinAction} className="space-y-2">
+            {hidden}
+            <ConfirmButton label={t('staff.resetPin')} confirmLabel={t('staff.resetPinConfirm')} cancelLabel={t('common.cancel')} resetKey={staff.id} />
+            {pin.status === 'ok' && pin.data && (
+              <Alert tone="ok">{t('staff.starterPinNotice', { name: staff.name, pin: pin.data.starterPin })}</Alert>
+            )}
+            {pin.status === 'error' && <Alert tone="danger">{pin.message}</Alert>}
+          </form>
+          <form action={totpAction} className="space-y-2">
+            {hidden}
+            <ConfirmButton label={t('staff.reset2fa')} confirmLabel={t('staff.reset2faConfirm')} cancelLabel={t('common.cancel')} resetKey={staff.id} />
+            <Result state={totp} />
+          </form>
+          <form action={actAction} className="space-y-2">
+            {hidden}
+            <input type="hidden" name="active" value={staff.active ? 'false' : 'true'} />
+            {staff.active ? (
+              <ConfirmButton label={t('staff.deactivate')} confirmLabel={t('staff.deactivateConfirm')} cancelLabel={t('common.cancel')} resetKey={staff.id} />
+            ) : (
+              <SubmitButton variant="secondary">{t('staff.activate')}</SubmitButton>
+            )}
+            <Result state={act} />
+          </form>
+        </section>
+      )}
+    </div>
+  );
+}
