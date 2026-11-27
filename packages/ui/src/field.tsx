@@ -3,7 +3,7 @@ import { cn } from './cn';
 
 /**
  * Label + control + hint/error. The single child control gets `aria-describedby`
- * (`${htmlFor}-hint` or `${htmlFor}-error`) and `aria-invalid` unless it sets them itself.
+ * (`${htmlFor}-hint` and/or `${htmlFor}-error`) and `aria-invalid` unless it sets them itself.
  */
 export function Field({
   label,
@@ -22,7 +22,7 @@ export function Field({
 }) {
   const hintId = `${htmlFor}-hint`;
   const errorId = `${htmlFor}-error`;
-  const describedBy = error ? errorId : hint ? hintId : undefined;
+  const describedBy = [hint && hintId, error && errorId].filter(Boolean).join(' ') || undefined;
   const control = isValidElement(children)
     ? cloneElement(children as ReactElement<Record<string, unknown>>, {
         'aria-describedby': (children.props as Record<string, unknown>)['aria-describedby'] ?? describedBy,
@@ -35,7 +35,7 @@ export function Field({
         {label}
       </label>
       {control}
-      {hint && !error && <p id={hintId} className="text-xs text-muted">{hint}</p>}
+      {hint && <p id={hintId} className="text-xs text-muted">{hint}</p>}
       {error && (
         <p id={errorId} className="text-xs text-danger" role="alert">
           {error}

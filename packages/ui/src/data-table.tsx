@@ -1,10 +1,12 @@
 'use client';
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import {
   flexRender, getCoreRowModel, getSortedRowModel, useReactTable, type ColumnDef, type SortingState,
 } from '@tanstack/react-table';
 import './table-meta';
 import { cn } from './cn';
+
+const INTERACTIVE = 'a, button, input, select, textarea, label, [role=button]';
 
 export interface DataTableProps<T> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -40,20 +42,23 @@ export function DataTable<T>({
   const rows = table.getRowModel().rows;
   const orderKey = rows.map((r) => r.id).join('|');
   const orderedIds = useMemo(() => (orderKey ? orderKey.split('|') : []), [orderKey]);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const onOrderChangeRef = useRef(onOrderChange);
+  useEffect(() => { onOrderChangeRef.current = onOrderChange; });
 
   useEffect(() => {
-    onOrderChange?.(orderedIds);
-  }, [orderedIds, onOrderChange]);
+    onOrderChangeRef.current?.(orderedIds);
+  }, [orderedIds]);
 
   useEffect(() => {
     if (!activeRowId) return;
-    const el = document.querySelector(`[data-row-id="${CSS.escape(activeRowId)}"]`);
+    const el = containerRef.current?.querySelector(`[data-row-id="${CSS.escape(activeRowId)}"]`);
     el?.scrollIntoView?.({ block: 'nearest' });
   }, [activeRowId]);
 
   const colCount = columns.length + 1;
   return (
-    <div className="overflow-auto rounded-xl border border-line bg-surface sm:max-h-[calc(100dvh-13rem)]">
+    <div ref={containerRef} className="overflow-auto rounded-xl border border-line bg-surface sm:max-h-[calc(100dvh-13rem)]">
       <table data-cards className="w-full border-collapse text-sm">
         <caption className="sr-only">{caption}</caption>
         <thead className="sticky top-0 z-10 bg-sunken text-left text-xs uppercase tracking-wide text-muted">
@@ -101,10 +106,13 @@ export function DataTable<T>({
                 data-row-id={row.id}
                 data-active={row.id === activeRowId ? 'true' : undefined}
                 tabIndex={onRowOpen ? 0 : undefined}
-                onClick={onRowOpen ? () => onRowOpen(row.id) : undefined}
-                onKeyDown={onRowOpen ? (e) => { if (e.key === 'Enter') onRowOpen(row.id); } : undefined}
+                onClick={onRowOpen ? (e) => {
+                  if ((e.target as Element).closest?.(INTERACTIVE)) return;
+                  onRowOpen(row.id);
+                } : undefined}
+                onKeyDown={onRowOpen ? (e) => { if (e.key === 'Enter' && e.target === e.currentTarget) onRowOpen(row.id); } : undefined}
                 className={cn(
-                  'border-t border-line data-[active=true]:bg-navy-soft',
+                  'scroll-mt-12 border-t border-line data-[active=true]:bg-navy-soft',
                   onRowOpen && 'cursor-pointer hover:bg-sunken focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent',
                 )}
               >

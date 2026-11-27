@@ -48,6 +48,19 @@ describe('DataTable', () => {
     expect(onOpen.mock.calls.map((c) => c[0])).toEqual(['b', 'a']);
     expect(rows[2]!.getAttribute('data-active')).toBe('true');
   });
+  it('ignores clicks and Enter on interactive elements inside a row', () => {
+    const onOpen = vi.fn();
+    const cols: ColumnDef<Row, unknown>[] = [
+      { id: 'name', accessorKey: 'name', header: 'Name', cell: (c) => <button type="button">act {String(c.getValue())}</button> },
+    ];
+    render(<DataTable columns={cols} data={data} getRowId={(r) => r.id} caption="L" emptyText="-" onRowOpen={onOpen} />);
+    const btn = screen.getByRole('button', { name: 'act Andavar' });
+    fireEvent.click(btn);
+    fireEvent.keyDown(btn, { key: 'Enter' });
+    expect(onOpen).not.toHaveBeenCalled();
+    fireEvent.click(screen.getAllByRole('row')[1]!);
+    expect(onOpen).toHaveBeenCalledWith('a');
+  });
   it('labels cells for the phone card layout and shows the empty state', () => {
     const { container, rerender } = render(<Harness />);
     expect(container.querySelector('td[data-label="LTV"]')).not.toBeNull();

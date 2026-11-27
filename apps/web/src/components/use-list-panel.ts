@@ -4,10 +4,14 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import type { SortingState } from '@tanstack/react-table';
 import { formatSort, parseSort } from '@/lib/sort';
 
+/** Pathnames whose panel entry was pushed by open() in this page session (resets on reload). */
+const openedHere = new Set<string>();
+
 /**
  * List + side-panel state in the URL.
  * - open(id) pushes a history entry, so Back closes the panel (F2).
  * - replaceOpen(id) is used for ↑/↓ so history is not flooded.
+ * - close() goes Back when open() pushed the entry, else replaces.
  * - Navigation never scrolls the list.
  */
 export function useListPanel() {
@@ -29,15 +33,29 @@ export function useListPanel() {
     [paramString, pathname],
   );
 
-  const sorting = useMemo(() => parseSort(params.get('sort')), [params]);
+  const sorting = useMemo(() => parseSort(new URLSearchParams(paramString).get('sort')), [paramString]);
 
-  return {
-    openId: params.get('open'),
-    sorting,
-    hrefWith,
-    open: (id: string) => router.push(hrefWith({ open: id }), { scroll: false }),
-    replaceOpen: (id: string) => router.replace(hrefWith({ open: id }), { scroll: false }),
-    close: () => router.push(hrefWith({ open: null }), { scroll: false }),
-    setSorting: (s: SortingState) => router.replace(hrefWith({ sort: formatSort(s) }), { scroll: false }),
-  };
+  const open = useCallback(
+    (id: string) => {
+      openedHere.add(pathname);
+      router.push(hrefWith({ open: id }), { scroll: false });
+    },
+    [router, pathname, hrefWith],
+  );
+  const replaceOpen = useCallback(
+    (id: string) => router.replace(hrefWith({ open: id }), { scroll: false }),
+    [router, hrefWith],
+  );
+  // If this page session pushed the entry, go Back so history does not grow and a later
+  // browser Back cannot reopen the panel; otherwise (deep link / reload) replace.
+  const close = useCallback(() => {
+    if (openedHere.delete(pathname)) router.back();
+    else router.replace(hrefWith({ open: null }), { scroll: false });
+  }, [router, pathname, hrefWith]);
+  const setSorting = useCallback(
+    (s: SortingState) => router.replace(hrefWith({ sort: formatSort(s) }), { scroll: false }),
+    [router, hrefWith],
+  );
+
+  return { openId: params.get('open'), sorting, hrefWith, open, replaceOpen, close, setSorting };
 }

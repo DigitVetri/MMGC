@@ -25,6 +25,32 @@ describe('SidePanel', () => {
     fireEvent.keyDown(screen.getByLabelText('note'), { key: 'ArrowDown' });
     expect(onNext).not.toHaveBeenCalled();
   });
+  it('restores focus to the opener on close', () => {
+    const Host = ({ open }: { open: boolean }) => (
+      <>
+        <button>opener</button>
+        <SidePanel open={open} title="X" onClose={() => {}} labels={labels}>x</SidePanel>
+      </>
+    );
+    const { rerender } = render(<Host open={false} />);
+    const opener = screen.getByText('opener');
+    opener.focus();
+    rerender(<Host open />);
+    expect(document.activeElement).not.toBe(opener);
+    rerender(<Host open={false} />);
+    expect(document.activeElement).toBe(opener);
+  });
+  it('ignores Escape when default prevented and arrows with modifiers', () => {
+    const onClose = vi.fn(), onNext = vi.fn();
+    render(<SidePanel open title="X" onClose={onClose} onNext={onNext} labels={labels}>x</SidePanel>);
+    fireEvent.keyDown(document, { key: 'ArrowDown', ctrlKey: true });
+    fireEvent.keyDown(document, { key: 'ArrowDown', metaKey: true });
+    const ev = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true, bubbles: true });
+    ev.preventDefault();
+    document.dispatchEvent(ev);
+    expect(onNext).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
   it('renders nothing when closed', () => {
     render(<SidePanel open={false} title="X" onClose={() => {}} labels={labels}>x</SidePanel>);
     expect(screen.queryByRole('dialog')).toBeNull();
