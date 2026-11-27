@@ -15,6 +15,20 @@
       "when": 1795804303422,
       "tag": "0001_org_auth",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795804920027,
+      "tag": "0002_audit_log",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1795804920570,
+      "tag": "0003_audit_log_guards",
+      "breakpoints": true
     }
   ]
 }
