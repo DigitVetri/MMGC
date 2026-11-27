@@ -1,4 +1,4 @@
-import { eq, sql, staff, type Db } from '@mmgc/db';
+import { and, eq, isNull, lte, or, sql, staff, type Db } from '@mmgc/db';
 import { normalizeMobile } from '@mmgc/domain';
 import { recordAudit } from '../audit';
 import { requiresMfa } from '../permissions';
@@ -17,14 +17,15 @@ export type LoginResult =
   | { ok: true; token: string; staffId: string; mfaRequired: boolean; mfaEnrolled: boolean; mustChangePin: boolean }
   | LoginFailure;
 
-let dummyHash: Promise<string> | undefined;
-const dummy = () => (dummyHash ??= hashPin('000000'));
+// Started at import so the first unknown-mobile request is not slower than later ones.
+const dummyHash: Promise<string> = hashPin('000000');
 
 export async function loginWithPin(db: Db, input: LoginInput, now = new Date()): Promise<LoginResult> {
   const mobile = normalizeMobile(input.mobile);
   const [row] = mobile ? await db.select().from(staff).where(eq(staff.mobile, mobile)).limit(1) : [];
-  if (!row || !row.active || !/^\d{4,6}$/.test(input.pin)) {
-    await verifyPin(await dummy(), input.pin); // same timing as a real check
+  if (!row || !row.active || // 4-6 digits: legacy 4-digit PINs may exist; new PINs are 6 (validateNewPin).
+    !/^\d{4,6}$/.test(input.pin)) {
+    await verifyPin(await dummyHash, input.pin); // same timing as a real check
     await recordAudit(db, {
       actorStaffId: null, action: 'auth.login_failed', entityType: 'staff', entityId: row?.id ?? null, ip: input.ip,
     });
@@ -33,7 +34,16 @@ export async function loginWithPin(db: Db, input: LoginInput, now = new Date()):
   if (row.lockedUntil && row.lockedUntil > now) return { ok: false, reason: 'LOCKED', lockedUntil: row.lockedUntil };
   if (!(await verifyPin(row.pinHash, input.pin))) return registerFailure(db, row.id, now, input.ip ?? null);
 
-  await db.update(staff).set({ failedPinAttempts: 0, lockedUntil: null }).where(eq(staff.id, row.id));
+  // Guarded reset: if sibling requests locked the account meanwhile, do not wipe the lock or sign in.
+  const reset = await db
+    .update(staff)
+    .set({ failedPinAttempts: 0, lockedUntil: null })
+    .where(and(eq(staff.id, row.id), or(isNull(staff.lockedUntil), lte(staff.lockedUntil, now))))
+    .returning({ id: staff.id });
+  if (reset.length === 0) {
+    const [cur] = await db.select({ lockedUntil: staff.lockedUntil }).from(staff).where(eq(staff.id, row.id));
+    return { ok: false, reason: 'LOCKED', lockedUntil: cur?.lockedUntil ?? new Date(now.getTime() + AUTH.lockMinutes * 60_000) };
+  }
   const roles = await rolesOf(db, row.id);
   const token = await createSession(db, row.id, { mfaVerified: false, ip: input.ip, userAgent: input.userAgent }, now);
   await recordAudit(db, { actorStaffId: row.id, action: 'auth.login', entityType: 'staff', entityId: row.id, ip: input.ip });
@@ -47,17 +57,33 @@ export async function loginWithPin(db: Db, input: LoginInput, now = new Date()):
   };
 }
 
-/** Counts a wrong PIN or 2FA code. Locks the account after AUTH.maxFailures. */
+/**
+ * Counts a wrong PIN or 2FA code. One atomic statement increments and, on reaching AUTH.maxFailures,
+ * locks the account and resets the counter. An already-locked account is left untouched (LOCKED).
+ */
 export async function registerFailure(db: Db, staffId: string, now: Date, ip: string | null): Promise<LoginFailure> {
-  const [u] = await db
-    .update(staff)
-    .set({ failedPinAttempts: sql`${staff.failedPinAttempts} + 1` })
-    .where(eq(staff.id, staffId))
-    .returning({ attempts: staff.failedPinAttempts });
-  if ((u?.attempts ?? 0) >= AUTH.maxFailures) {
-    const lockedUntil = new Date(now.getTime() + AUTH.lockMinutes * 60_000);
-    await db.update(staff).set({ failedPinAttempts: 0, lockedUntil }).where(eq(staff.id, staffId));
-    await recordAudit(db, { actorStaffId: staffId, action: 'auth.locked', entityType: 'staff', entityId: staffId, ip });
+  const newLock = new Date(now.getTime() + AUTH.lockMinutes * 60_000);
+  const res = await db.execute(sql`
+    UPDATE staff s SET
+      failed_pin_attempts = CASE
+        WHEN o.locked_until > ${now} THEN s.failed_pin_attempts
+        WHEN s.failed_pin_attempts + 1 >= ${AUTH.maxFailures} THEN 0
+        ELSE s.failed_pin_attempts + 1 END,
+      locked_until = CASE
+        WHEN o.locked_until > ${now} THEN s.locked_until
+        WHEN s.failed_pin_attempts + 1 >= ${AUTH.maxFailures} THEN ${newLock}::timestamptz
+        ELSE s.locked_until END
+    FROM (SELECT id, locked_until FROM staff WHERE id = ${staffId} FOR UPDATE) o
+    WHERE s.id = o.id
+    RETURNING (o.locked_until IS NOT NULL AND o.locked_until > ${now}) AS was_locked,
+              (s.locked_until IS NOT NULL AND s.locked_until > ${now}) AS is_locked,
+              s.locked_until AS locked_until`);
+  const u = res.rows[0] as { was_locked: boolean; is_locked: boolean; locked_until: Date | string | null } | undefined;
+  if (u?.is_locked && u.locked_until) {
+    const lockedUntil = new Date(u.locked_until);
+    if (!u.was_locked) {
+      await recordAudit(db, { actorStaffId: staffId, action: 'auth.locked', entityType: 'staff', entityId: staffId, ip });
+    }
     return { ok: false, reason: 'LOCKED', lockedUntil };
   }
   await recordAudit(db, { actorStaffId: staffId, action: 'auth.login_failed', entityType: 'staff', entityId: staffId, ip });

@@ -19,8 +19,12 @@ export function encryptSecret(plain: string): string {
 export function decryptSecret(payload: string): string {
   const [v, iv, tag, data] = payload.split('.');
   if (v !== 'v1' || !iv || !tag || !data) throw new Error('Unknown secret format');
-  const decipher = createDecipheriv('aes-256-gcm', key(), Buffer.from(iv, 'base64url'));
-  decipher.setAuthTag(Buffer.from(tag, 'base64url'));
+  const ivBuf = Buffer.from(iv, 'base64url');
+  const tagBuf = Buffer.from(tag, 'base64url');
+  if (ivBuf.length !== 12) throw new Error('Invalid secret: bad IV length');
+  if (tagBuf.length !== 16) throw new Error('Invalid secret: bad auth tag length');
+  const decipher = createDecipheriv('aes-256-gcm', key(), ivBuf, { authTagLength: 16 });
+  decipher.setAuthTag(tagBuf);
   return Buffer.concat([decipher.update(Buffer.from(data, 'base64url')), decipher.final()]).toString('utf8');
 }
 
