@@ -6,7 +6,7 @@ import {
 } from '@aws-sdk/client-s3';
 import { Upload } from '@aws-sdk/lib-storage';
 
-/** S3 in production (AWS Mumbai); MinIO locally when S3_ENDPOINT is set. */
+/** S3 in production (AWS Mumbai); SeaweedFS (or any S3-compatible store) locally when S3_ENDPOINT is set. */
 export function s3FromEnv(): S3Client {
   const endpoint = process.env.S3_ENDPOINT || undefined;
   return new S3Client({

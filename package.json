@@ -14,7 +14,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "pnpm --filter @mmgc/web test:e2e",
-    "services:up": "docker compose up -d postgres minio",
+    "services:up": "docker compose up -d postgres seaweedfs",
     "db:generate": "pnpm --filter @mmgc/db generate",
     "db:migrate": "pnpm --filter @mmgc/db migrate",
     "db:seed": "pnpm --filter @mmgc/platform seed"

@@ -1,0 +1,9 @@
+{
+  "identities": [
+    {
+      "name": "mmgcdev",
+      "credentials": [{ "accessKey": "mmgcdev", "secretKey": "mmgcdev-dev-secret" }],
+      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    }
+  ]
+}
