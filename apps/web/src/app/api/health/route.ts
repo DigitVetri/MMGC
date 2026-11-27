@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { auditLog, desc, eq, sql, workerHeartbeats } from '@mmgc/db';
+import { eq, sql, workerHeartbeats } from '@mmgc/db';
 import { getDb } from '@/server/db';
 
 export const dynamic = 'force-dynamic';
@@ -27,7 +27,7 @@ export async function GET() {
   let lastBackupAt: Date | null = null;
   let backup: 'ok' | 'stale' | 'unknown' = 'unknown';
   try {
-    const [row] = await db.select({ at: auditLog.at }).from(auditLog).where(eq(auditLog.action, 'system.backup')).orderBy(desc(auditLog.at)).limit(1);
+    const [row] = await db.select({ at: workerHeartbeats.beatAt }).from(workerHeartbeats).where(eq(workerHeartbeats.name, 'backup'));
     if (row) {
       lastBackupAt = row.at;
       backup = Date.now() - row.at.getTime() < BACKUP_STALE_MS ? 'ok' : 'stale';

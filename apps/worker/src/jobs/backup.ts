@@ -27,7 +27,7 @@ export async function runBackup(opts: {
   retainDays?: number;
   pgDump?: string;
   timeoutMs?: number;
-}): Promise<{ key: string; bytes: number; pruned: number }> {
+}): Promise<{ key: string; bytes: number; pruned: number; pruneError?: string }> {
   const now = opts.now ?? new Date();
   const stamp = now.toISOString().replace(/[:.]/g, '-');
   // The folder date is the UTC date of the run: 01:00 IST is the previous UTC day, i.e. the business day captured.
@@ -102,8 +102,15 @@ export async function runBackup(opts: {
     clearTimeout(timer);
   }
 
-  const cutoff = new Date(now.getTime() - (opts.retainDays ?? 30) * 86_400_000);
-  const old = (await opts.store.list('daily/')).filter((o) => o.lastModified < cutoff).map((o) => o.key);
-  if (old.length) await opts.store.remove(old);
-  return { key, bytes, pruned: old.length };
+  // The dump is safely stored; a prune failure must not turn this into a failed backup (no retry / re-dump).
+  try {
+    const cutoff = new Date(now.getTime() - (opts.retainDays ?? 30) * 86_400_000);
+    const old = (await opts.store.list('daily/')).filter((o) => o.lastModified < cutoff).map((o) => o.key);
+    if (old.length) await opts.store.remove(old);
+    return { key, bytes, pruned: old.length };
+  } catch (e) {
+    const pruneError = e instanceof Error ? e.message : String(e);
+    console.error('[backup] prune failed after successful backup:', e);
+    return { key, bytes, pruned: 0, pruneError };
+  }
 }

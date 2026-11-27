@@ -103,3 +103,12 @@ it('treats a 0-byte dump as a failure and removes it', async () => {
   expect(files.size).toBe(0);
   expect(removed).toHaveLength(1);
 });
+
+it('returns success with pruneError when pruning fails after a good dump', async () => {
+  const { store, files } = memoryStore();
+  store.list = async () => { throw new Error('list boom'); };
+  const r = await runBackup({ databaseUrl: t.url, store, now: new Date('2026-11-27T19:30:00Z') });
+  expect(files.has(r.key)).toBe(true);
+  expect(r.pruned).toBe(0);
+  expect(r.pruneError).toBe('list boom');
+});

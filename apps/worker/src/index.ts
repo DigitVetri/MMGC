@@ -1,9 +1,9 @@
 import PgBoss from 'pg-boss';
 import { createDb } from '@mmgc/db';
-import { recordAudit } from '@mmgc/platform';
 import { cleanupAuth } from './jobs/cleanup';
 import { beat } from './jobs/heartbeat';
 import { runBackup } from './jobs/backup';
+import { runAndRecordBackup } from './jobs/backup-record';
 import { s3BackupStore } from './s3-store';
 
 const url = process.env.DATABASE_URL;
@@ -13,31 +13,16 @@ const boss = new PgBoss({ connectionString: url, schema: 'pgboss' });
 boss.on('error', (e) => console.error('[worker] pg-boss error', e));
 
 const TZ = { tz: 'Asia/Kolkata' };
-const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 const jobs: { name: string; cron: string; queue: Omit<PgBoss.Queue, 'name'>; run: () => Promise<unknown> }[] = [
-  { name: 'heartbeat', cron: '* * * * *', queue: { retryLimit: 0, expireInSeconds: 60 }, run: () => beat(db) },
-  { name: 'auth-cleanup', cron: '30 2 * * *', queue: { retryLimit: 1, retryDelay: 60, expireInMinutes: 15 }, run: () => cleanupAuth(db) },
+  { name: 'heartbeat', cron: '* * * * *', queue: { retryLimit: 0, expireInSeconds: 120 }, run: () => beat(db) },
+  { name: 'auth-cleanup', cron: '30 2 * * *', queue: { retryLimit: 1, retryDelay: 60, expireInSeconds: 900 }, run: () => cleanupAuth(db) },
   {
     name: 'nightly-backup',
     cron: '0 1 * * *',
     // One retry after 10 minutes; a hung dump is expired after 3 h (BACKUP_TIMEOUT_MINUTES, default 60, aborts it first).
-    queue: { retryLimit: 1, retryDelay: 600, expireInHours: 3 },
-    run: async () => {
-      try {
-        const r = await runBackup({ databaseUrl: url, store: await s3BackupStore() });
-        await recordAudit(db, { actorStaffId: null, action: 'system.backup', entityType: 'backup', entityId: r.key, after: r });
-        return r;
-      } catch (e) {
-        await recordAudit(db, {
-          actorStaffId: null,
-          action: 'system.backup_failed',
-          entityType: 'backup',
-          reason: errMsg(e).slice(0, 500),
-        }).catch((ae) => console.error('[worker] could not write system.backup_failed audit row', ae));
-        throw e;
-      }
-    },
+    queue: { retryLimit: 1, retryDelay: 600, expireInSeconds: 10800 },
+    run: async () => runAndRecordBackup(db, async () => runBackup({ databaseUrl: url, store: await s3BackupStore() })),
   },
 ];
 
