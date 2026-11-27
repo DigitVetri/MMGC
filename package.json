@@ -1,0 +1,33 @@
+{
+  "name": "mmgc-360",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.23.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @mmgc/web dev",
+    "build": "pnpm --filter @mmgc/web build",
+    "typecheck": "pnpm -r --parallel typecheck",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "pnpm --filter @mmgc/web test:e2e",
+    "services:up": "docker compose up -d postgres minio",
+    "db:generate": "pnpm --filter @mmgc/db generate",
+    "db:migrate": "pnpm --filter @mmgc/db migrate",
+    "db:seed": "pnpm --filter @mmgc/platform seed"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "@types/node": "^22.20.7",
+    "eslint": "^9.39.5",
+    "eslint-plugin-react-hooks": "^5.2.0",
+    "fast-check": "^4.11.0",
+    "prettier": "^3.10.1",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "~3.2.7"
+  }
+}

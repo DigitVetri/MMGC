@@ -1,0 +1,8 @@
+packages:
+  - "apps/*"
+  - "packages/domain"
+  - "packages/db"
+  - "packages/ui"
+  - "packages/modules/*"
+allowBuilds:
+  esbuild: true
