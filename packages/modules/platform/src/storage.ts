@@ -19,10 +19,17 @@ export function s3FromEnv(): S3Client {
   });
 }
 
+/**
+ * Dev convenience. In production, pre-provision the backups bucket (versioned, ideally with
+ * Object Lock / retention) and give the worker credentials that cannot delete versions or the bucket.
+ */
 export async function ensureBucket(s3: S3Client, bucket: string): Promise<void> {
   try {
     await s3.send(new HeadBucketCommand({ Bucket: bucket }));
-  } catch {
+  } catch (e) {
+    const err = e as { name?: string; $metadata?: { httpStatusCode?: number } };
+    const missing = err.name === 'NotFound' || err.name === 'NoSuchBucket' || err.$metadata?.httpStatusCode === 404;
+    if (!missing) throw e;
     await s3.send(new CreateBucketCommand({ Bucket: bucket }));
   }
 }
@@ -44,7 +51,12 @@ export async function listObjects(s3: S3Client, bucket: string, prefix: string) 
 
 export async function deleteObjects(s3: S3Client, bucket: string, keys: string[]) {
   for (let i = 0; i < keys.length; i += 1000) {
-    await s3.send(new DeleteObjectsCommand({ Bucket: bucket, Delete: { Objects: keys.slice(i, i + 1000).map((Key) => ({ Key })) } }));
+    const r = await s3.send(new DeleteObjectsCommand({ Bucket: bucket, Delete: { Objects: keys.slice(i, i + 1000).map((Key) => ({ Key })) } }));
+    if (r.Errors?.length) {
+      const detail = r.Errors.slice(0, 5).map((x) => `${x.Key}: ${x.Code} ${x.Message ?? ''}`.trim()).join('; ');
+      console.error(`[storage] deleteObjects failed for ${r.Errors.length} key(s): ${detail}`);
+      throw new Error(`deleteObjects failed for ${r.Errors.length} key(s): ${detail}`);
+    }
   }
 }
 

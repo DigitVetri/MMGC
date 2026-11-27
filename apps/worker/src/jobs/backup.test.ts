@@ -1,4 +1,7 @@
 import { afterAll, beforeAll, expect, it } from 'vitest';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import type { Readable } from 'node:stream';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { runBackup, type BackupStore } from './backup';
@@ -17,7 +20,7 @@ function memoryStore(existing: { key: string; lastModified: Date }[] = []) {
       files.set(key, Buffer.concat(chunks));
     },
     async list() { return existing; },
-    async remove(keys) { removed.push(...keys); },
+    async remove(keys) { removed.push(...keys); for (const k of keys) files.delete(k); },
   };
   return { store, files, removed };
 }
@@ -42,4 +45,61 @@ it('fails loudly and removes the partial file when pg_dump fails', async () => {
   const bad = t.url.replace(/\/[^/]+$/, '/does_not_exist');
   await expect(runBackup({ databaseUrl: bad, store })).rejects.toThrow(/pg_dump failed/);
   expect([...files.keys()].every((k) => removed.includes(k))).toBe(true);
+});
+
+function fakeDump(body: string) {
+  const dir = mkdtempSync(path.join(tmpdir(), 'fake-dump-'));
+  const bin = path.join(dir, 'pg_dump');
+  writeFileSync(bin, `#!/bin/sh\n${body}\n`);
+  chmodSync(bin, 0o755);
+  return { bin, pidFile: path.join(dir, 'pid') };
+}
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+it('rejects cleanly (no unhandled rejection, nothing stored) when the binary is missing', async () => {
+  const unhandled: unknown[] = [];
+  const h = (e: unknown) => unhandled.push(e);
+  process.on('unhandledRejection', h);
+  const { store, files } = memoryStore();
+  await expect(runBackup({ databaseUrl: t.url, store, pgDump: '/nonexistent' })).rejects.toThrow(/pg_dump failed/);
+  await sleep(100);
+  process.off('unhandledRejection', h);
+  expect(unhandled).toEqual([]);
+  expect(files.size).toBe(0);
+});
+
+it('kills the child and rejects when the upload fails mid-stream', async () => {
+  const { bin, pidFile } = fakeDump(`echo $$ > ${'$'}{PIDFILE}\nhead -c 100000 /dev/zero\nexec sleep 60`.replace('${PIDFILE}', 'PIDFILE_PLACEHOLDER'));
+  // write pid path into the script
+  writeFileSync(bin, readFileSync(bin, 'utf8').replace('PIDFILE_PLACEHOLDER', pidFile));
+  const { store, files } = memoryStore();
+  store.upload = async (_k, body) => {
+    for await (const _c of body) throw new Error('S3 exploded');
+  };
+  await expect(runBackup({ databaseUrl: t.url, store, pgDump: bin })).rejects.toThrow(/S3 exploded/);
+  expect(existsSync(pidFile)).toBe(true);
+  const pid = Number(readFileSync(pidFile, 'utf8').trim());
+  await sleep(500);
+  expect(alive(pid)).toBe(false);
+  expect(files.size).toBe(0);
+});
+
+it('times out, kills the child and rejects', async () => {
+  const { bin, pidFile } = fakeDump('echo $$ > PIDFILE_PLACEHOLDER\nexec sleep 60');
+  writeFileSync(bin, readFileSync(bin, 'utf8').replace('PIDFILE_PLACEHOLDER', pidFile));
+  const { store, files } = memoryStore();
+  await expect(runBackup({ databaseUrl: t.url, store, pgDump: bin, timeoutMs: 400 })).rejects.toThrow(/timed out/);
+  const pid = Number(readFileSync(pidFile, 'utf8').trim());
+  await sleep(500);
+  expect(alive(pid)).toBe(false);
+  expect(files.size).toBe(0);
+});
+
+it('treats a 0-byte dump as a failure and removes it', async () => {
+  const { bin } = fakeDump('exit 0');
+  const { store, files, removed } = memoryStore();
+  await expect(runBackup({ databaseUrl: t.url, store, pgDump: bin })).rejects.toThrow(/empty/);
+  expect(files.size).toBe(0);
+  expect(removed).toHaveLength(1);
 });

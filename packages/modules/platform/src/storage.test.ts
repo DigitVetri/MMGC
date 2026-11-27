@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { afterAll, describe, expect, it } from 'vitest';
+import type { S3Client } from '@aws-sdk/client-s3';
 import { deleteObjects, downloadToFile, ensureBucket, listObjects, s3FromEnv, uploadStream } from './storage';
 
 // Runs only against a local S3-compatible store (SeaweedFS via docker compose) when S3_ENDPOINT is set.
@@ -32,5 +33,36 @@ describe.skipIf(!process.env.S3_ENDPOINT)('storage (S3 round-trip)', () => {
 
     await deleteObjects(s3, bucket, [key]);
     expect((await listObjects(s3, bucket, 'test/')).map((o) => o.key)).not.toContain(key);
+  });
+});
+
+const fake = (send: (cmd: { constructor: { name: string } }) => unknown) => ({ send: async (c: never) => send(c) }) as unknown as S3Client;
+const named = (name: string, status?: number) => Object.assign(new Error(name), { name, $metadata: { httpStatusCode: status } });
+
+describe('storage error handling (no network)', () => {
+  it('deleteObjects throws when the response reports per-key Errors', async () => {
+    const s3 = fake(() => ({ Errors: [{ Key: 'a', Code: 'AccessDenied', Message: 'nope' }] }));
+    await expect(deleteObjects(s3, 'b', ['a'])).rejects.toThrow(/AccessDenied/);
+  });
+
+  it('ensureBucket creates the bucket only when it is not found', async () => {
+    const calls: string[] = [];
+    const s3 = fake((c) => {
+      calls.push(c.constructor.name);
+      if (c.constructor.name === 'HeadBucketCommand') throw named('NotFound', 404);
+      return {};
+    });
+    await ensureBucket(s3, 'b');
+    expect(calls).toEqual(['HeadBucketCommand', 'CreateBucketCommand']);
+  });
+
+  it('ensureBucket rethrows other errors (e.g. 403) without creating', async () => {
+    const calls: string[] = [];
+    const s3 = fake((c) => {
+      calls.push(c.constructor.name);
+      throw named('Forbidden', 403);
+    });
+    await expect(ensureBucket(s3, 'b')).rejects.toThrow(/Forbidden/);
+    expect(calls).toEqual(['HeadBucketCommand']);
   });
 });
