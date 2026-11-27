@@ -4,6 +4,7 @@ import { useFormatter, useTranslations } from 'next-intl';
 import { browserSupportsWebAuthn, startRegistration } from '@simplewebauthn/browser';
 import { Alert, Button, Field, Input } from '@mmgc/ui';
 import { IDLE } from '@/lib/action-state';
+import { ConfirmButton } from '@/components/confirm-button';
 import { useFormAction } from '@/components/use-form-action';
 import { finishPasskeyRegistrationAction, removePasskeyAction, startPasskeyRegistrationAction } from './actions';
 
@@ -23,13 +24,21 @@ export function Passkeys({ items }: { items: { id: string; deviceName: string; l
     startTransition(async () => {
       setMsg(null);
       try {
-        const options = await startPasskeyRegistrationAction();
-        const response = await startRegistration({ optionsJSON: options });
+        const started = await startPasskeyRegistrationAction();
+        if (started.status !== 'ok' || !started.data) {
+          setMsg({ tone: 'danger', text: started.status === 'error' ? started.message : t('passkeyFailed') });
+          return;
+        }
+        const response = await startRegistration({ optionsJSON: started.data.options });
         const r = await finishPasskeyRegistrationAction(response, name);
         setMsg(r.status === 'error' ? { tone: 'danger', text: r.message } : { tone: 'ok', text: t('passkeyAdded') });
         if (r.status === 'ok') setName('');
-      } catch {
-        setMsg({ tone: 'danger', text: t('passkeyUnsupported') });
+      } catch (e) {
+        const n = e instanceof Error ? e.name : '';
+        const text = n === 'NotAllowedError' || n === 'AbortError'
+          ? t('passkeyCancelled')
+          : n === 'InvalidStateError' ? t('deviceAlreadyAdded') : t('passkeyUnsupported');
+        setMsg({ tone: 'danger', text });
       }
     });
 
@@ -48,13 +57,17 @@ export function Passkeys({ items }: { items: { id: string; deviceName: string; l
               </div>
               <form method="post" onSubmit={remove.onSubmit}>
                 <input type="hidden" name="id" value={p.id} />
-                <Button type="submit" variant="ghost" size="sm" disabled={remove.pending}>{t('removePasskey')}</Button>
+                <ConfirmButton
+                  label={t('removePasskey')} ariaLabel={t('removePasskeyNamed', { name: p.deviceName })}
+                  confirmLabel={t('removePasskeyConfirm')} cancelLabel={tc('cancel')} resetKey={p.id} pending={remove.pending}
+                />
               </form>
             </li>
           ))}
         </ul>
       )}
       {removed.status === 'ok' && <Alert tone="ok">{removed.message}</Alert>}
+      {removed.status === 'error' && <Alert tone="danger">{removed.message}</Alert>}
       {supported ? (
         <div className="flex flex-wrap items-end gap-3">
           <Field label={t('deviceName')} htmlFor="pk-name" className="flex-1">

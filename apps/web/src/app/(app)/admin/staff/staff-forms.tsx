@@ -8,7 +8,7 @@ import { SubmitButton } from '@/components/submit-button';
 import { useFormAction } from '@/components/use-form-action';
 import { IDLE, type ActionState } from '@/lib/action-state';
 import {
-  createStaffAction, resetPinAction, resetTotpAction, setActiveAction, setRolesAction, updateStaffAction,
+  createStaffAction, resetPasskeysAction, resetPinAction, resetTotpAction, setActiveAction, setRolesAction, updateStaffAction,
 } from './actions';
 
 const PRIVILEGED: Role[] = ['MD', 'OH', 'IT_ADMIN'];
@@ -23,6 +23,7 @@ export interface StaffDetailData {
   isDepartmentHead: boolean;
   active: boolean;
   roles: Role[];
+  passkeyCount: number;
 }
 
 function Result({ state }: { state: ActionState }) {
@@ -116,6 +117,7 @@ export function StaffDetail({
   const { state: roles, pending: rolesPending, onSubmit: rolesSubmit } = useFormAction(setRolesAction, IDLE as ActionState);
   const { state: pin, pending: pinPending, onSubmit: pinSubmit } = useFormAction(resetPinAction, IDLE as ActionState<{ starterPin: string }>);
   const { state: totp, pending: totpPending, onSubmit: totpSubmit } = useFormAction(resetTotpAction, IDLE as ActionState);
+  const { state: pk, pending: pkPending, onSubmit: pkSubmit } = useFormAction(resetPasskeysAction, IDLE as ActionState);
   const { state: act, pending: actPending, onSubmit: actSubmit } = useFormAction(setActiveAction, IDLE as ActionState);
   const hidden = <input type="hidden" name="staffId" value={staff.id} />;
   const fe = upd.status === 'error' ? upd.fieldErrors ?? {} : {};
@@ -164,6 +166,12 @@ export function StaffDetail({
             {hidden}
             <ConfirmButton label={t('staff.reset2fa')} confirmLabel={t('staff.reset2faConfirm')} cancelLabel={t('common.cancel')} resetKey={staff.id} pending={totpPending} />
             <Result state={totp} />
+          </form>
+          <form onSubmit={pkSubmit} className="space-y-2">
+            {hidden}
+            <p className="text-sm text-muted tabular-nums">{t('staff.passkeyDevices', { count: staff.passkeyCount })}</p>
+            <ConfirmButton label={t('staff.removeAllDevices')} confirmLabel={t('staff.removeAllDevicesConfirm')} cancelLabel={t('common.cancel')} resetKey={staff.id} pending={pkPending} />
+            <Result state={pk} />
           </form>
           <form onSubmit={actSubmit} className="space-y-2">
             {hidden}

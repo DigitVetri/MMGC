@@ -9,7 +9,7 @@ import { Button, type ButtonVariant } from '@mmgc/ui';
  * `resetKey` (the record id) so it disarms when the panel moves to another record.
  */
 export function ConfirmButton({
-  label, confirmLabel, cancelLabel, variant = 'danger', name, value, resetKey, pending: pendingProp,
+  label, confirmLabel, cancelLabel, variant = 'danger', name, value, resetKey, pending: pendingProp, ariaLabel,
 }: {
   label: string;
   confirmLabel: string;
@@ -20,6 +20,8 @@ export function ConfirmButton({
   resetKey?: string | number | null;
   /** Overrides useFormStatus (needed when the form uses onSubmit, see useFormAction). */
   pending?: boolean;
+  /** Accessible name for the arming button and group when several look alike (e.g. include the item name). */
+  ariaLabel?: string;
 }) {
   const [armed, setArmed] = useState(false);
   const status = useFormStatus();
@@ -55,7 +57,7 @@ export function ConfirmButton({
       // Distinct keys: the arming click must not be able to flip this same DOM button to type="submit"
       // and submit the form as its default action.
       <span key="idle" ref={groupRef} className="contents">
-        <Button key="arm" variant="secondary" onClick={() => setArmed(true)}>
+        <Button key="arm" variant="secondary" aria-label={ariaLabel} onClick={() => setArmed(true)}>
           {label}
         </Button>
       </span>
@@ -66,7 +68,7 @@ export function ConfirmButton({
       key="armed"
       ref={groupRef}
       role="group"
-      aria-label={label}
+      aria-label={ariaLabel ?? label}
       className="inline-flex gap-2"
       onKeyDown={(e) => {
         if (e.key !== 'Escape') return;

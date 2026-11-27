@@ -22,4 +22,21 @@ test('add this device, then sign in with fingerprint / Face ID — no PIN, no co
   await page.getByRole('button', { name: 'Sign in with fingerprint / Face ID' }).click();
   await page.waitForURL((u) => u.pathname === '/');
   await expect(page.getByRole('heading', { name: 'My actions' })).toBeVisible();
+
+  // Lost-phone case: an admin resets their 2-step verification, which must also remove the device.
+  await logout(page);
+  await loginAs(page, E2E.md1);
+  await page.goto('/admin/staff?q=Karthik');
+  await page.locator('tbody tr').first().click();
+  const panel = page.getByRole('dialog');
+  await expect(panel.getByText('Fingerprint / Face ID devices: 1')).toBeVisible();
+  await panel.getByRole('button', { name: 'Reset 2-step verification' }).click();
+  await panel.getByRole('button', { name: 'Yes, reset 2-step' }).click();
+  await expect(panel.getByText('2-step verification reset.')).toBeVisible();
+  await expect(panel.getByText('Fingerprint / Face ID devices: 0')).toBeVisible();
+
+  await logout(page);
+  await page.getByRole('button', { name: 'Sign in with fingerprint / Face ID' }).click();
+  await expect(page.getByText('Fingerprint / Face ID sign-in did not work. Use your PIN.')).toBeVisible();
+  await expect(page).toHaveURL(/\/login/);
 });

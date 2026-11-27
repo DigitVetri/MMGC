@@ -8,7 +8,7 @@ import { recordAudit } from '../audit';
 import { NotFoundError, ValidationError } from '../errors';
 import { requiresMfa } from '../permissions';
 import type { LoginResult } from './login';
-import { createSession, rolesOf } from './sessions';
+import { createSession, revokeAllSessions, rolesOf } from './sessions';
 
 export interface WebAuthnConfig {
   rpId: string;
@@ -28,14 +28,17 @@ export async function listPasskeys(db: Db, staffId: string) {
     .orderBy(desc(passkeys.createdAt));
 }
 
-export async function removePasskey(db: Db, staffId: string, passkeyId: string): Promise<void> {
-  const removed = await db
-    .delete(passkeys)
-    .where(and(eq(passkeys.id, passkeyId), eq(passkeys.staffId, staffId)))
-    .returning({ id: passkeys.id });
-  if (removed.length) {
-    await recordAudit(db, { actorStaffId: staffId, action: 'auth.passkey_removed', entityType: 'staff', entityId: staffId });
-  }
+/** Removes one of the person's own devices and signs out their other sessions (keeping `keepSessionId`). */
+export async function removePasskey(db: Db, staffId: string, passkeyId: string, keepSessionId?: string): Promise<void> {
+  await db.transaction(async (tx) => {
+    const removed = await tx
+      .delete(passkeys)
+      .where(and(eq(passkeys.id, passkeyId), eq(passkeys.staffId, staffId)))
+      .returning({ id: passkeys.id });
+    if (!removed.length) return;
+    await revokeAllSessions(tx, staffId, keepSessionId);
+    await recordAudit(tx, { actorStaffId: staffId, action: 'auth.passkey_removed', entityType: 'staff', entityId: staffId });
+  });
 }
 
 export async function startPasskeyRegistration(db: Db, cfg: WebAuthnConfig, staffId: string): Promise<PublicKeyCredentialCreationOptionsJSON> {
@@ -62,14 +65,12 @@ export async function startPasskeyRegistration(db: Db, cfg: WebAuthnConfig, staf
 export async function finishPasskeyRegistration(
   db: Db,
   cfg: WebAuthnConfig,
-  input: { staffId: string; response: RegistrationResponseJSON; deviceName: string },
+  input: { staffId: string; response: RegistrationResponseJSON; deviceName: string; defaultDeviceName?: string },
 ): Promise<void> {
   const [ch] = await db
-    .select()
-    .from(authChallenges)
+    .delete(authChallenges)
     .where(and(eq(authChallenges.staffId, input.staffId), eq(authChallenges.purpose, REGISTER), gt(authChallenges.expiresAt, new Date())))
-    .orderBy(desc(authChallenges.createdAt))
-    .limit(1);
+    .returning();
   if (!ch) throw new ValidationError('That took too long. Please try adding this device again.');
   let verification: Awaited<ReturnType<typeof verifyRegistrationResponse>>;
   try {
@@ -82,8 +83,6 @@ export async function finishPasskeyRegistration(
     });
   } catch {
     throw new ValidationError('This device could not be added. Please try again.');
-  } finally {
-    await db.delete(authChallenges).where(eq(authChallenges.id, ch.id));
   }
   if (!verification.verified || !verification.registrationInfo) {
     throw new ValidationError('This device could not be added. Please try again.');
@@ -95,7 +94,7 @@ export async function finishPasskeyRegistration(
     publicKey: Buffer.from(credential.publicKey).toString('base64url'),
     counter: credential.counter,
     transports: credential.transports ?? [],
-    deviceName: input.deviceName.trim().slice(0, 60) || 'Device',
+    deviceName: input.deviceName.trim().slice(0, 60) || (input.defaultDeviceName ?? 'Device').slice(0, 60),
   });
   await recordAudit(db, { actorStaffId: input.staffId, action: 'auth.passkey_added', entityType: 'staff', entityId: input.staffId });
 }
@@ -127,8 +126,8 @@ export async function finishPasskeyLogin(
   if (!pk) return invalid;
   const [s] = await db.select().from(staff).where(eq(staff.id, pk.staffId)).limit(1);
   if (!s || !s.active) return invalid;
-  if (s.lockedUntil && s.lockedUntil > now) return { ok: false, reason: 'LOCKED', lockedUntil: s.lockedUntil };
   let verified = false;
+  let failure = 'verification_failed';
   let newCounter = pk.counter;
   try {
     const v = await verifyAuthenticationResponse({
@@ -146,10 +145,16 @@ export async function finishPasskeyLogin(
     });
     verified = v.verified;
     newCounter = v.authenticationInfo.newCounter;
-  } catch {
+  } catch (e) {
     verified = false;
+    if (e instanceof Error && /counter/i.test(e.message)) failure = 'counter_regression';
   }
-  if (!verified) return invalid;
+  if (!verified) {
+    await recordAudit(db, { actorStaffId: null, action: 'auth.passkey_login_failed', entityType: 'staff', entityId: s.id, reason: failure, ip: input.ip });
+    return invalid;
+  }
+  // Only someone holding the authenticator learns that the account is locked.
+  if (s.lockedUntil && s.lockedUntil > now) return { ok: false, reason: 'LOCKED', lockedUntil: s.lockedUntil };
   await db.update(passkeys).set({ counter: newCounter, lastUsedAt: now }).where(eq(passkeys.id, pk.id));
   const roles = await rolesOf(db, s.id);
   const token = await createSession(db, s.id, { mfaVerified: true, ip: input.ip, userAgent: input.userAgent }, now);

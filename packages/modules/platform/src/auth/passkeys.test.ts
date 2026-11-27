@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
-import { authChallenges, eq, passkeys, staff } from '@mmgc/db';
+import { auditLog, authChallenges, eq, passkeys, sessions, staff, and, isNull } from '@mmgc/db';
 
 vi.mock('@simplewebauthn/server', async (orig) => ({
   ...(await orig<typeof import('@simplewebauthn/server')>()),
@@ -10,6 +10,8 @@ vi.mock('@simplewebauthn/server', async (orig) => ({
 import { verifyAuthenticationResponse, verifyRegistrationResponse } from '@simplewebauthn/server';
 
 import { makeStaff } from '../testing/fixtures';
+import { createSession } from './sessions';
+import { sha256Hex } from '../crypto';
 import {
   ValidationError, finishPasskeyLogin, finishPasskeyRegistration, getSessionContext, listPasskeys, removePasskey,
   startPasskeyLogin, startPasskeyRegistration,
@@ -93,5 +95,53 @@ describe('passkey login', () => {
     await t.db.update(staff).set({ active: false }).where(eq(staff.id, s.id));
     ({ challengeId } = await startPasskeyLogin(t.db, cfg));
     expect(await finishPasskeyLogin(t.db, cfg, { challengeId, response: { id: 'cred-x' } as never })).toEqual({ ok: false, reason: 'INVALID' });
+  });
+});
+
+describe('fix round 1: passkey hardening', () => {
+  it('removePasskey revokes the other sessions but keeps the current one', async () => {
+    const s = await makeStaff(t.db, { roles: ['COLLECTION'] });
+    await register(s.id, 'cred-keep');
+    const keepTok = await createSession(t.db, s.id, { mfaVerified: true });
+    const otherTok = await createSession(t.db, s.id, { mfaVerified: true });
+    await removePasskey(t.db, s.id, 'cred-keep', sha256Hex(keepTok));
+    const live = await t.db.select().from(sessions).where(and(eq(sessions.staffId, s.id), isNull(sessions.revokedAt)));
+    expect(live.map((r) => r.id)).toEqual([sha256Hex(keepTok)]);
+    expect(live.some((r) => r.id === sha256Hex(otherTok))).toBe(false);
+  });
+
+  it('does not reveal a lock to someone who fails the assertion; locks apply after verification', async () => {
+    const s = await makeStaff(t.db, { roles: ['COLLECTION'] });
+    await register(s.id, 'cred-lock');
+    await t.db.update(staff).set({ lockedUntil: new Date(Date.now() + 3_600_000) }).where(eq(staff.id, s.id));
+    let { challengeId } = await startPasskeyLogin(t.db, cfg);
+    vi.mocked(verifyAuthenticationResponse).mockRejectedValueOnce(new Error('bad signature'));
+    expect(await finishPasskeyLogin(t.db, cfg, { challengeId, response: { id: 'cred-lock' } as never })).toEqual({ ok: false, reason: 'INVALID' });
+    ({ challengeId } = await startPasskeyLogin(t.db, cfg));
+    vi.mocked(verifyAuthenticationResponse).mockResolvedValueOnce({ verified: true, authenticationInfo: { newCounter: 1 } } as never);
+    const r = await finishPasskeyLogin(t.db, cfg, { challengeId, response: { id: 'cred-lock' } as never });
+    expect(r).toMatchObject({ ok: false, reason: 'LOCKED' });
+  });
+
+  it('audits failed passkey sign-ins without secrets', async () => {
+    const s = await makeStaff(t.db, { roles: ['COLLECTION'] });
+    await register(s.id, 'cred-fail');
+    let { challengeId } = await startPasskeyLogin(t.db, cfg);
+    vi.mocked(verifyAuthenticationResponse).mockRejectedValueOnce(new Error('Response counter value 1 was lower than expected 5'));
+    await finishPasskeyLogin(t.db, cfg, { challengeId, response: { id: 'cred-fail' } as never });
+    ({ challengeId } = await startPasskeyLogin(t.db, cfg));
+    vi.mocked(verifyAuthenticationResponse).mockRejectedValueOnce(new Error('bad signature'));
+    await finishPasskeyLogin(t.db, cfg, { challengeId, response: { id: 'cred-fail' } as never });
+    const rows = await t.db.select().from(auditLog).where(and(eq(auditLog.action, 'auth.passkey_login_failed'), eq(auditLog.entityId, s.id)));
+    expect(rows.map((r) => r.reason).sort()).toEqual(['counter_regression', 'verification_failed']);
+    expect(JSON.stringify(rows.map((r) => [r.before, r.after, r.reason]))).not.toContain('cred-fail');
+  });
+
+  it('uses the supplied default device name when the field is empty', async () => {
+    const s = await makeStaff(t.db, { roles: ['COLLECTION'] });
+    await startPasskeyRegistration(t.db, cfg, s.id);
+    vi.mocked(verifyRegistrationResponse).mockResolvedValueOnce(fakeRegistration('cred-def'));
+    await finishPasskeyRegistration(t.db, cfg, { staffId: s.id, response: { id: 'cred-def' } as never, deviceName: '  ', defaultDeviceName: 'Mera phone' });
+    expect((await listPasskeys(t.db, s.id)).map((p) => p.deviceName)).toEqual(['Mera phone']);
   });
 });

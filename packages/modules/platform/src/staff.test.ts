@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { makeStaff, seedBranch } from './testing/fixtures';
-import { eq, staff, staffRoles } from '@mmgc/db';
+import { auditLog, eq, and, isNull, passkeys, sessions, staff, staffRoles } from '@mmgc/db';
+import { createSession } from './auth/sessions';
 import {
   ConflictError, ForbiddenError, NotFoundError, ValidationError, createStaff, getStaff, listAudit, listStaff, loginWithPin,
-  resetStaffPin, resetStaffTotp, setStaffActive, setStaffRoles, updateStaff,
+  resetStaffPasskeys, resetStaffPin, resetStaffTotp, setStaffActive, setStaffRoles, updateStaff,
 } from './index';
 import { randomUUID } from 'node:crypto';
 
@@ -187,5 +188,57 @@ describe('fix round 1', () => {
     } finally {
       await t2.drop();
     }
+  });
+});
+
+describe('fix round 1: passkeys and admin resets', () => {
+  const addPk = (staffId: string, n = 1) =>
+    t.db.insert(passkeys).values(Array.from({ length: n }, (_, i) => ({
+      id: `pk-${staffId}-${i}`, staffId, publicKey: 'AQID', counter: 0, transports: ['internal'], deviceName: 'Phone',
+    })));
+  const pkCount = async (id: string) => (await t.db.select().from(passkeys).where(eq(passkeys.staffId, id))).length;
+  const lastAudit = async (action: string, id: string) =>
+    (await t.db.select().from(auditLog).where(and(eq(auditLog.action, action), eq(auditLog.entityId, id))))[0]!;
+
+  it('resetStaffPin, resetStaffTotp and deactivation delete passkeys and audit the count', async () => {
+    const a = await makeStaff(t.db, { roles: ['COLLECTION'] });
+    const b = await makeStaff(t.db, { roles: ['COLLECTION'] });
+    const c = await makeStaff(t.db, { roles: ['COLLECTION'] });
+    await addPk(a.id, 2); await addPk(b.id); await addPk(c.id);
+    await resetStaffPin(t.db, md.actor, a.id);
+    await resetStaffTotp(t.db, md.actor, b.id);
+    await setStaffActive(t.db, md.actor, c.id, false);
+    for (const x of [a, b, c]) expect(await pkCount(x.id)).toBe(0);
+    expect((await lastAudit('staff.pin_reset', a.id)).after).toMatchObject({ passkeysRemoved: 2 });
+    expect((await lastAudit('staff.totp_reset', b.id)).after).toMatchObject({ passkeysRemoved: 1 });
+    expect((await lastAudit('staff.deactivated', c.id)).after).toMatchObject({ passkeysRemoved: 1 });
+  });
+
+  it('resetStaffPasskeys removes devices, revokes sessions and audits', async () => {
+    const x = await makeStaff(t.db, { roles: ['COLLECTION'] });
+    await addPk(x.id, 2);
+    await createSession(t.db, x.id, { mfaVerified: true });
+    await resetStaffPasskeys(t.db, md.actor, x.id);
+    expect(await pkCount(x.id)).toBe(0);
+    expect(await t.db.select().from(sessions).where(and(eq(sessions.staffId, x.id), isNull(sessions.revokedAt)))).toHaveLength(0);
+    expect((await lastAudit('staff.passkeys_reset', x.id)).after).toMatchObject({ passkeysRemoved: 2 });
+  });
+
+  it('resetStaffPasskeys guards: IT cannot reset an MD, nobody resets themselves, unknown id, collector refused', async () => {
+    const m = await makeStaff(t.db, { roles: ['MD'] });
+    await addPk(m.id);
+    await expect(resetStaffPasskeys(t.db, it_.actor, m.id)).rejects.toThrow(ForbiddenError);
+    await expect(resetStaffPasskeys(t.db, md.actor, md.id)).rejects.toThrow(ForbiddenError);
+    await expect(resetStaffPasskeys(t.db, md.actor, randomUUID())).rejects.toThrow(NotFoundError);
+    const col = await makeStaff(t.db, { roles: ['COLLECTION'] });
+    await expect(resetStaffPasskeys(t.db, col.actor, m.id)).rejects.toThrow(ForbiddenError);
+    expect(await pkCount(m.id)).toBe(1);
+  });
+
+  it('listStaff and getStaff report passkeyCount', async () => {
+    const x = await makeStaff(t.db, { roles: ['COLLECTION'] });
+    await addPk(x.id, 3);
+    expect((await getStaff(t.db, x.id)).passkeyCount).toBe(3);
+    expect((await listStaff(t.db)).find((r) => r.id === x.id)?.passkeyCount).toBe(3);
   });
 });

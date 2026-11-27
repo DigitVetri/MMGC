@@ -56,7 +56,10 @@
     "addPasskey": "Add this device", "deviceName": "Device name", "devicePlaceholder": "e.g. Meena's phone",
     "passkeyAdded": "This device can now sign you in.", "removePasskey": "Remove", "passkeyRemoved": "Device removed.",
     "noPasskeys": "No devices added yet.", "lastUsed": "Last used {when}", "neverUsed": "Never used",
-    "passkeyUnsupported": "This browser cannot use fingerprint / Face ID sign-in."
+    "passkeyUnsupported": "This browser cannot use fingerprint / Face ID sign-in.",
+    "passkeyCancelled": "Fingerprint / Face ID was cancelled. Try again.", "passkeyFailed": "This device could not be added. Please try again.",
+    "deviceNameInvalid": "Device name must be 60 characters or fewer.", "deviceAlreadyAdded": "This device is already added.",
+    "defaultDeviceName": "This device", "removePasskeyNamed": "Remove {name}", "removePasskeyConfirm": "Yes, remove it"
   },
   "home": {
     "title": "My actions", "subtitle": "Good to see you, {name}.", "actionsTitle": "Waiting for you",
@@ -80,6 +83,8 @@
     "openStaff": "Open their record", "details": "Details", "saveDetails": "Save details", "rolesTitle": "Roles",
     "saveRoles": "Save roles", "security": "Sign-in and security", "resetPin": "Reset PIN",
     "resetPinConfirm": "Yes, reset their PIN", "reset2fa": "Reset 2-step verification", "reset2faConfirm": "Yes, reset 2-step",
+    "passkeyDevices": "Fingerprint / Face ID devices: {count}", "removeAllDevices": "Remove all devices",
+    "removeAllDevicesConfirm": "Yes, remove all devices", "passkeysResetDone": "All fingerprint / Face ID devices removed. They are signed out everywhere.",
     "reset2faDone": "2-step verification reset. They will set it up again at next sign-in.",
     "deactivate": "Deactivate", "deactivateConfirm": "Yes, deactivate now", "activate": "Activate",
     "deactivated": "Deactivated. They are signed out everywhere.", "activated": "Activated.",

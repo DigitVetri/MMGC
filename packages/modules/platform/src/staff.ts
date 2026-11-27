@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import {
-  and, branches, eq, ilike, inArray, isForeignKeyViolation, isUniqueViolation, ne, or, sql, staff, staffRoles, type Db, type DbOrTx,
+  and, branches, eq, ilike, inArray, passkeys, isForeignKeyViolation, isUniqueViolation, ne, or, sql, staff, staffRoles, type Db, type DbOrTx,
 } from '@mmgc/db';
 import { DEPARTMENTS, ROLES, normalizeMobile, type Department, type Role } from '@mmgc/domain';
 import { recordAudit } from './audit';
@@ -20,6 +20,7 @@ export interface StaffRow {
   active: boolean;
   pinIsStarter: boolean;
   totpEnabled: boolean;
+  passkeyCount: number;
   locked: boolean;
   roles: Role[];
   createdAt: Date;
@@ -52,6 +53,9 @@ async function hydrate(db: DbOrTx, rows: { st: typeof staff.$inferSelect; branch
   const roleRows = ids.length
     ? await db.select().from(staffRoles).where(inArray(staffRoles.staffId, ids))
     : [];
+  const pkRows = ids.length
+    ? await db.select({ staffId: passkeys.staffId, n: sql<number>`count(*)::int` }).from(passkeys).where(inArray(passkeys.staffId, ids)).groupBy(passkeys.staffId)
+    : [];
   const now = new Date();
   return rows.map(({ st, branchName }) => ({
     id: st.id,
@@ -64,6 +68,7 @@ async function hydrate(db: DbOrTx, rows: { st: typeof staff.$inferSelect; branch
     active: st.active,
     pinIsStarter: st.pinIsStarter,
     totpEnabled: st.totpEnabledAt !== null,
+    passkeyCount: pkRows.find((r) => r.staffId === st.id)?.n ?? 0,
     locked: st.lockedUntil !== null && st.lockedUntil > now,
     roles: roleRows.filter((r) => r.staffId === st.id).map((r) => r.role).sort(),
     createdAt: st.createdAt,
@@ -107,6 +112,12 @@ async function assertMayManage(db: DbOrTx, actor: Actor, targetId: string): Prom
 }
 
 const MD_LOCK_KEY = 727360010;
+
+/** Deletes every passkey of a staff member; returns how many were removed. Call inside a transaction. */
+async function deletePasskeys(tx: DbOrTx, staffId: string): Promise<number> {
+  const rows = await tx.delete(passkeys).where(eq(passkeys.staffId, staffId)).returning({ id: passkeys.id });
+  return rows.length;
+}
 
 /** Serialises MD-removing changes so two MDs cannot remove each other at once. Call inside a transaction. */
 async function lockMdChanges(tx: DbOrTx): Promise<void> {
@@ -211,8 +222,15 @@ export async function setStaffActive(db: Db, actor: Actor, staffId: string, acti
     const roles = await assertMayManage(tx, actor, staffId);
     if (!active && roles.includes('MD')) await assertAnotherActiveMd(tx, staffId);
     await tx.update(staff).set({ active, updatedAt: new Date() }).where(eq(staff.id, staffId));
-    if (!active) await revokeAllSessions(tx, staffId);
-    await recordAudit(tx, { actorStaffId: actor.staffId, action: active ? 'staff.activated' : 'staff.deactivated', entityType: 'staff', entityId: staffId });
+    let removed = 0;
+    if (!active) {
+      await revokeAllSessions(tx, staffId);
+      removed = await deletePasskeys(tx, staffId);
+    }
+    await recordAudit(tx, {
+      actorStaffId: actor.staffId, action: active ? 'staff.activated' : 'staff.deactivated', entityType: 'staff', entityId: staffId,
+      ...(active ? {} : { after: { passkeysRemoved: removed } }),
+    });
   });
 }
 
@@ -226,7 +244,8 @@ export async function resetStaffPin(db: Db, actor: Actor, staffId: string): Prom
     await assertMayManage(tx, actor, staffId);
     await tx.update(staff).set({ pinHash, pinIsStarter: true, failedPinAttempts: 0, failedTotpAttempts: 0, lockedUntil: null, updatedAt: new Date() }).where(eq(staff.id, staffId));
     await revokeAllSessions(tx, staffId);
-    await recordAudit(tx, { actorStaffId: actor.staffId, action: 'staff.pin_reset', entityType: 'staff', entityId: staffId });
+    const removed = await deletePasskeys(tx, staffId);
+    await recordAudit(tx, { actorStaffId: actor.staffId, action: 'staff.pin_reset', entityType: 'staff', entityId: staffId, after: { passkeysRemoved: removed } });
   });
   return { starterPin };
 }
@@ -239,7 +258,21 @@ export async function resetStaffTotp(db: Db, actor: Actor, staffId: string): Pro
     await assertMayManage(tx, actor, staffId);
     await tx.update(staff).set({ totpSecretEnc: null, totpEnabledAt: null, totpLastStep: null, failedPinAttempts: 0, failedTotpAttempts: 0, lockedUntil: null, updatedAt: new Date() }).where(eq(staff.id, staffId));
     await revokeAllSessions(tx, staffId);
-    await recordAudit(tx, { actorStaffId: actor.staffId, action: 'staff.totp_reset', entityType: 'staff', entityId: staffId });
+    const removed = await deletePasskeys(tx, staffId);
+    await recordAudit(tx, { actorStaffId: actor.staffId, action: 'staff.totp_reset', entityType: 'staff', entityId: staffId, after: { passkeysRemoved: removed } });
+  });
+}
+
+/** Removes every fingerprint / Face ID device (e.g. a lost phone) and signs the person out everywhere. */
+export async function resetStaffPasskeys(db: Db, actor: Actor, staffId: string): Promise<void> {
+  if (actor.staffId === staffId) throw new ForbiddenError('Ask another admin to remove your fingerprint / Face ID devices.');
+  assertCan(actor, 'admin.staff.manage');
+  await db.transaction(async (tx) => {
+    await assertStaffExists(tx, staffId);
+    await assertMayManage(tx, actor, staffId);
+    const removed = await deletePasskeys(tx, staffId);
+    await revokeAllSessions(tx, staffId);
+    await recordAudit(tx, { actorStaffId: actor.staffId, action: 'staff.passkeys_reset', entityType: 'staff', entityId: staffId, after: { passkeysRemoved: removed } });
   });
 }
 

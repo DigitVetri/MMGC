@@ -65,7 +65,7 @@ export default async function StaffPage({ searchParams }: { searchParams: SP }) 
               key={selected.id}
               staff={{
                 id: selected.id, name: selected.name, mobile: selected.mobile, branchId: selected.branchId,
-                department: selected.department, isDepartmentHead: selected.isDepartmentHead, active: selected.active, roles: selected.roles,
+                department: selected.department, isDepartmentHead: selected.isDepartmentHead, active: selected.active, roles: selected.roles, passkeyCount: selected.passkeyCount,
               }}
               branches={branchOptions}
               canGrantPrivileged={isMd}

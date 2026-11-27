@@ -2,7 +2,7 @@
 import { revalidatePath } from 'next/cache';
 import { getTranslations } from 'next-intl/server';
 import {
-  createStaff, resetStaffPin, resetStaffTotp, setStaffActive, setStaffRoles, updateStaff,
+  createStaff, resetStaffPasskeys, resetStaffPin, resetStaffTotp, setStaffActive, setStaffRoles, updateStaff,
 } from '@mmgc/platform';
 import type { ActionState } from '@/lib/action-state';
 import { bool, runAction, str, strs } from '@/server/action';
@@ -73,5 +73,15 @@ export async function resetTotpAction(_p: ActionState, fd: FormData): Promise<Ac
     await resetStaffTotp(getDb(), user.actor, str(fd, 'staffId'));
     revalidatePath('/admin/staff');
     return { message: t('reset2faDone') };
+  });
+}
+
+export async function resetPasskeysAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  const user = await gate();
+  const t = await getTranslations('staff');
+  return runAction(async () => {
+    await resetStaffPasskeys(getDb(), user.actor, str(fd, 'staffId'));
+    revalidatePath('/admin/staff');
+    return { message: t('passkeysResetDone') };
   });
 }
