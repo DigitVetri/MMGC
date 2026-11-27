@@ -14,7 +14,7 @@ export default defineConfig({
   webServer: {
     command: `pnpm build && pnpm exec next start --port ${E2E_PORT}`,
     url: `http://localhost:${E2E_PORT}/api/health`,
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: false,
     timeout: 300_000,
     env: E2E_SERVER_ENV,
   },

@@ -51,3 +51,12 @@ test('signing out ends the session', async ({ page }) => {
   await page.goto('/');
   await page.waitForURL('**/login');
 });
+
+test('a PIN-only session on a 2-step account can never reach any page', async ({ page }) => {
+  await login(page, E2E.md2.mobile, E2E.md2.pin);
+  await page.waitForURL('**/login/2fa');
+  for (const path of ['/', '/account/pin', '/account/2fa']) {
+    await page.goto(path);
+    await page.waitForURL('**/login/2fa');
+  }
+});

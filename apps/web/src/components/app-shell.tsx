@@ -29,6 +29,7 @@ export interface ShellLabels {
   search: string;
   searchLabel: string;
   menu: string;
+  menuTitle: string;
   closeMenu: string;
   signOut: string;
   theme: string;
@@ -54,6 +55,9 @@ export function AppShell({
   const pathname = usePathname();
   const [drawer, setDrawer] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
+  const menuBtnRef = useRef<HTMLButtonElement>(null);
+  const drawerRef = useRef<HTMLDivElement>(null);
+  const wasOpen = useRef(false);
 
   // Close the drawer whenever the route changes.
   const [lastPath, setLastPath] = useState(pathname);
@@ -73,6 +77,34 @@ export function AppShell({
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, []);
+
+  // Focus moves into the drawer on open and back to the menu button on close.
+  useEffect(() => {
+    if (drawer) {
+      drawerRef.current?.querySelector<HTMLElement>('button, a[href]')?.focus();
+    } else if (wasOpen.current) {
+      menuBtnRef.current?.focus();
+    }
+    wasOpen.current = drawer;
+  }, [drawer]);
+
+  const trapTab = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'Tab') return;
+    const f = Array.from(
+      e.currentTarget.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), input, select, textarea, [tabindex]:not([tabindex="-1"])'),
+    );
+    if (f.length === 0) return;
+    const first = f[0]!;
+    const last = f[f.length - 1]!;
+    const active = document.activeElement;
+    if (e.shiftKey && (active === first || !e.currentTarget.contains(active))) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && (active === last || !e.currentTarget.contains(active))) {
+      e.preventDefault();
+      first.focus();
+    }
+  };
 
   const isActive = (href: string) => (href === '/' ? pathname === '/' : pathname.startsWith(href));
 
@@ -152,7 +184,15 @@ export function AppShell({
       </aside>
 
       {drawer && (
-        <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true">
+        <div
+          ref={drawerRef}
+          id="mobile-drawer"
+          className="fixed inset-0 z-50 lg:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label={labels.menuTitle}
+          onKeyDown={trapTab}
+        >
           <div className="absolute inset-0 bg-ink/40" onClick={() => setDrawer(false)} aria-hidden />
           <aside className="absolute inset-y-0 left-0 flex w-72 max-w-[85vw] flex-col bg-sunken shadow-xl">
             <div className="flex items-center justify-between pr-3">
@@ -169,7 +209,15 @@ export function AppShell({
 
       <div className="flex min-w-0 flex-col">
         <header className="sticky top-0 z-30 flex items-center gap-3 border-b border-line bg-canvas/95 px-4 py-3 backdrop-blur lg:px-8">
-          <button type="button" className="rounded-lg p-2 hover:bg-sunken lg:hidden" aria-label={labels.menu} onClick={() => setDrawer(true)}>
+          <button
+            ref={menuBtnRef}
+            type="button"
+            className="rounded-lg p-2 hover:bg-sunken lg:hidden"
+            aria-label={labels.menu}
+            aria-expanded={drawer}
+            aria-controls="mobile-drawer"
+            onClick={() => setDrawer(true)}
+          >
             <Menu className="size-5" aria-hidden />
           </button>
           <form action="/search" role="search" className="max-w-xl flex-1">

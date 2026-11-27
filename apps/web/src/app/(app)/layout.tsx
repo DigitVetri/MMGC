@@ -13,7 +13,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       nav={nav}
       labels={{
         work: t('nav.sectionWork'), manage: t('nav.sectionManage'), search: t('search.placeholder'),
-        searchLabel: t('search.label'), menu: t('nav.menu'), closeMenu: t('nav.closeMenu'), signOut: t('nav.signOut'),
+        searchLabel: t('search.label'), menu: t('nav.menu'), menuTitle: t('nav.menuTitle'), closeMenu: t('nav.closeMenu'), signOut: t('nav.signOut'),
         theme: t('nav.theme'), account: t('nav.account'), skip: t('nav.skipToContent'), main: t('nav.main'),
       }}
     >

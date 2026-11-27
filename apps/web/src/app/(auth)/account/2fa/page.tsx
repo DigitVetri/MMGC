@@ -7,6 +7,7 @@ import { TotpSetup } from './totp-setup';
 
 export default async function TotpPage() {
   const user = await requireUser({ allowPending: true });
+  if (user.staff.totpEnabled && !user.mfaVerified) redirect('/login/2fa');
   if (user.staff.pinIsStarter) redirect('/account/pin');
   const t = await getTranslations('account');
   return (

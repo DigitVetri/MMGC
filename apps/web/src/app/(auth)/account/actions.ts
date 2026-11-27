@@ -27,7 +27,7 @@ export async function changePinAction(_prev: ActionState, fd: FormData): Promise
 export async function beginTotpAction(): Promise<ActionState<{ qr: string; secret: string }>> {
   const user = await requireUser({ allowPending: true });
   return runAction(async () => {
-    const { secret, uri } = await beginTotpEnrollment(getDb(), user.staff.id);
+    const { secret, uri } = await beginTotpEnrollment(getDb(), user.staff.id, { ip: (await getRequestInfo()).ip });
     const qr = await QRCode.toDataURL(uri, { margin: 1, width: 240 });
     return { data: { qr, secret } };
   });

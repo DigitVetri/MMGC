@@ -3,14 +3,13 @@ import { redirect } from 'next/navigation';
 import { getTranslations } from 'next-intl/server';
 import { loginWithPin, revokeSession, verifySessionMfa } from '@mmgc/platform';
 import type { ActionState } from '@/lib/action-state';
+import { safeNext } from '@/lib/safe-next';
 import { str } from '@/server/action';
 import { getDb } from '@/server/db';
 import { getRequestInfo } from '@/server/request';
 import { clearSessionCookie, currentToken, requireUser, setSessionCookie } from '@/server/session';
 
 const timeFmt = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' });
-
-const safeNext = (n: string) => (n.startsWith('/') && !n.startsWith('//') && !n.startsWith('/login') ? n : '/');
 
 export async function loginAction(_prev: ActionState, fd: FormData): Promise<ActionState> {
   const t = await getTranslations('auth');
@@ -22,6 +21,8 @@ export async function loginAction(_prev: ActionState, fd: FormData): Promise<Act
       message: r.reason === 'LOCKED' ? t('locked', { time: timeFmt.format(r.lockedUntil) }) : t('invalid'),
     };
   }
+  const old = await currentToken();
+  if (old) await revokeSession(getDb(), old);
   await setSessionCookie(r.token);
   if (r.mfaEnrolled) redirect('/login/2fa'); // 2-step first, even before a starter-PIN change
   if (r.mustChangePin) redirect('/account/pin');
