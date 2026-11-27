@@ -1,19 +1,26 @@
 import { z } from 'zod';
+import { parseInput } from '../errors';
 import { LOAN_TYPES, ltvBandsSchema } from '@mmgc/domain';
 
-const paise = z.string().regex(/^\d+$/, 'Enter a whole amount in paise');
+const paise = z.string().regex(/^(0|[1-9]\d*)$/, 'Enter a whole amount in paise, without leading zeros');
+const positivePaise = paise.refine((v) => v !== '0', { message: 'Enter an amount greater than zero' });
 
 export const TEMPLATE_PLACEHOLDERS = ['name', 'staff', 'company', 'type', 'loan', 'due', 'months'] as const;
+
+/** Every `{` must start an allowed `{placeholder}` and there must be no stray `}`. */
+function hasOnlyValidPlaceholders(s: string): boolean {
+  const rest = s.replace(/\{(\w+)\}/g, (all, name: string) => ((TEMPLATE_PLACEHOLDERS as readonly string[]).includes(name) ? '' : all));
+  return !rest.includes('{') && !rest.includes('}');
+}
 
 const template = z
   .string()
   .trim()
   .min(10, 'The message is too short')
   .max(1000)
-  .refine(
-    (s) => [...s.matchAll(/\{(\w+)\}/g)].every((m) => (TEMPLATE_PLACEHOLDERS as readonly string[]).includes(m[1]!)),
-    { message: 'Use only these placeholders: {name} {staff} {company} {type} {loan} {due} {months}' },
-  );
+  .refine(hasOnlyValidPlaceholders, {
+    message: 'Use only these placeholders, each written like {name}: {name} {staff} {company} {type} {loan} {due} {months}',
+  });
 
 function def<S extends z.ZodType>(schema: S, defaultValue: z.output<S>) {
   return { schema, default: defaultValue };
@@ -33,11 +40,11 @@ export const SETTINGS = {
   ),
   'ltv.bands': def(ltvBandsSchema, { safeBelowBps: 9000, watchBelowBps: 10000, highBelowBps: 12000 }),
   'approval.limits': def(
-    z.object({ ohMaxPaise: paise }),
+    z.object({ ohMaxPaise: positivePaise }),
     { ohMaxPaise: '20000000' }, // OH approves up to ₹2,00,000; above that the MD approves.
   ),
   'cash.limits': def(
-    z.object({ receiptBlockAtPaise: paise, loanCashBlockAtPaise: paise }),
+    z.object({ receiptBlockAtPaise: positivePaise, loanCashBlockAtPaise: positivePaise }),
     // Block cash receipts of ₹2,00,000 or more; block cash loans/repayments of ₹20,000 or more.
     // Exact values must be confirmed with MMGC's chartered accountant.
     { receiptBlockAtPaise: '20000000', loanCashBlockAtPaise: '2000000' },
@@ -46,7 +53,8 @@ export const SETTINGS = {
     z
       .array(z.object({ ppt: z.number().int().min(1).max(999), label: z.string().trim().min(1).max(40) }))
       .min(1, 'Keep at least one purity')
-      .refine((l) => new Set(l.map((p) => p.ppt)).size === l.length, { message: 'Each purity can appear only once' }),
+      .refine((l) => new Set(l.map((p) => p.ppt)).size === l.length, { message: 'Each purity can appear only once' })
+      .refine((l) => new Set(l.map((p) => p.label.trim().toLowerCase())).size === l.length, { message: 'Each purity needs a different name' }),
     [
       { ppt: 999, label: '999 · 24K' },
       { ppt: 916, label: '916 · 22K' },
@@ -90,3 +98,16 @@ export const SETTINGS = {
 export type SettingKey = keyof typeof SETTINGS;
 export type SettingValue<K extends SettingKey> = z.output<(typeof SETTINGS)[K]['schema']>;
 export const SETTING_KEYS = Object.keys(SETTINGS) as SettingKey[];
+
+export function isSettingKey(key: unknown): key is SettingKey {
+  return typeof key === 'string' && Object.hasOwn(SETTINGS, key);
+}
+
+/** The one place the registry's per-key schema union is narrowed to a typed schema. */
+export function settingSchema<K extends SettingKey>(key: K): z.ZodType<SettingValue<K>> {
+  return SETTINGS[key].schema as unknown as z.ZodType<SettingValue<K>>;
+}
+
+export function parseSettingValue<K extends SettingKey>(key: K, value: unknown): SettingValue<K> {
+  return parseInput(settingSchema(key), value);
+}

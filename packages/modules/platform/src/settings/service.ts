@@ -1,33 +1,52 @@
-import { desc, eq, isUniqueViolation, settings, sql, staff, type Db, type DbOrTx } from '@mmgc/db';
+import { desc, eq, isUniqueViolation, settings, staff, type Db, type DbOrTx } from '@mmgc/db';
 import { recordAudit } from '../audit';
-import { ConflictError, NotFoundError, parseInput } from '../errors';
+import { ConflictError, NotFoundError } from '../errors';
 import { assertCan, type Actor } from '../permissions';
-import { SETTINGS, SETTING_KEYS, type SettingKey, type SettingValue } from './registry';
+import { SETTINGS, SETTING_KEYS, isSettingKey, parseSettingValue, settingSchema, type SettingKey, type SettingValue } from './registry';
+
+function assertKnown(key: unknown): asserts key is SettingKey {
+  if (!isSettingKey(key)) throw new NotFoundError('Unknown setting.');
+}
+
+/** Stored value if it still passes the current rules; otherwise the default (never breaks reads). */
+function readStored<K extends SettingKey>(key: K, version: number, value: unknown): SettingValue<K> {
+  const r = settingSchema(key).safeParse(value);
+  if (r.success) return r.data;
+  console.warn(`Setting "${key}" version ${version} no longer passes validation; using the default.`);
+  return structuredClone(SETTINGS[key].default) as SettingValue<K>;
+}
 
 export async function getSetting<K extends SettingKey>(db: DbOrTx, key: K): Promise<SettingValue<K>> {
+  assertKnown(key);
   const [row] = await db
-    .select({ value: settings.value })
+    .select({ value: settings.value, version: settings.version })
     .from(settings)
     .where(eq(settings.key, key))
     .orderBy(desc(settings.version))
     .limit(1);
-  const d = SETTINGS[key];
-  return (row ? d.schema.parse(row.value) : structuredClone(d.default)) as SettingValue<K>;
+  return row ? readStored(key, row.version, row.value) : (structuredClone(SETTINGS[key].default) as SettingValue<K>);
 }
 
 export async function listSettings(db: DbOrTx) {
-  const rows = await db.execute(sql`
-    SELECT DISTINCT ON (s.key) s.key, s.version, s.value, s.created_at AS "updatedAt", st.name AS "updatedBy"
-    FROM settings s LEFT JOIN staff st ON st.id = s.created_by
-    ORDER BY s.key, s.version DESC`);
-  const saved = new Map((rows.rows as { key: string; version: number; value: unknown; updatedAt: Date; updatedBy: string | null }[]).map((r) => [r.key, r]));
+  const rows = await db
+    .selectDistinctOn([settings.key], {
+      key: settings.key,
+      version: settings.version,
+      value: settings.value,
+      updatedAt: settings.createdAt,
+      updatedBy: staff.name,
+    })
+    .from(settings)
+    .leftJoin(staff, eq(staff.id, settings.createdBy))
+    .orderBy(settings.key, desc(settings.version));
+  const saved = new Map(rows.map((r) => [r.key, r]));
   return SETTING_KEYS.map((key) => {
     const r = saved.get(key);
     return {
       key,
       version: r?.version ?? 0,
-      value: r ? SETTINGS[key].schema.parse(r.value) : structuredClone(SETTINGS[key].default),
-      updatedAt: r ? new Date(r.updatedAt) : null,
+      value: r ? readStored(key, r.version, r.value) : (structuredClone(SETTINGS[key].default) as SettingValue<SettingKey>),
+      updatedAt: r?.updatedAt ?? null,
       updatedBy: r?.updatedBy ?? null,
     };
   });
@@ -41,9 +60,9 @@ export async function updateSetting<K extends SettingKey>(
   reason?: string,
 ): Promise<{ version: number }> {
   assertCan(actor, 'settings.manage');
+  assertKnown(key);
   const d = SETTINGS[key];
-  if (!d) throw new NotFoundError('Unknown setting.');
-  const parsed = parseInput(d.schema as never, value) as SettingValue<K>;
+  const parsed = parseSettingValue(key, value);
   try {
     return await db.transaction(async (tx) => {
       const [cur] = await tx
@@ -72,6 +91,7 @@ export async function updateSetting<K extends SettingKey>(
 }
 
 export async function settingHistory(db: DbOrTx, key: SettingKey) {
+  assertKnown(key);
   return db
     .select({ version: settings.version, value: settings.value, createdAt: settings.createdAt, createdByName: staff.name })
     .from(settings)

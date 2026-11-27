@@ -1,9 +1,9 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { isRaisedException, settings, sql } from '@mmgc/db';
 import { makeStaff } from '../testing/fixtures';
 import {
-  ConflictError, ForbiddenError, ValidationError, getSetting, listAudit, listSettings, settingHistory, updateSetting,
+  ConflictError, ForbiddenError, NotFoundError, ValidationError, getSetting, listAudit, listSettings, settingHistory, updateSetting,
 } from '../index';
 
 let t: TestDb;
@@ -51,18 +51,79 @@ describe('settings', () => {
     await expect(updateSetting(t.db, it_.actor, 'company', { name: 'x', legalName: 'y', address: '', phone: '', gstin: '' })).rejects.toThrow(ForbiddenError);
   });
 
-  it('settings rows cannot be edited or deleted', async () => {
+  it('settings rows cannot be edited, deleted or truncated', async () => {
+    await t.db.insert(settings).values({ key: 'sla.hours', version: 1, value: { approvalOh: 24, approvalMd: 24, takeoverOpen: 48, packetInTransit: 4 }, createdBy: md.actor.staffId });
     await expect(t.db.execute(sql`UPDATE settings SET version = 99`)).rejects.toSatisfy(isRaisedException);
     await expect(t.db.delete(settings)).rejects.toSatisfy(isRaisedException);
+    await expect(t.db.execute(sql`TRUNCATE settings`)).rejects.toSatisfy(isRaisedException);
   });
 
-  it('reports a concurrent edit as a conflict', async () => {
+  it('reports a concurrent edit as a conflict (deterministic)', async () => {
+    // Both transactions read the same current version, then wait until the other has also read
+    // before inserting, so they always collide on the same (key, version).
+    let arrived = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const barrier = async () => { if (++arrived === 2) release(); if (arrived <= 2) await gate; };
+    const racing = {
+      transaction: (fn: (tx: unknown) => Promise<unknown>) =>
+        t.db.transaction((tx) =>
+          fn(new Proxy(tx, {
+            get(target, prop, recv) {
+              if (prop !== 'insert') return Reflect.get(target, prop, recv);
+              return (...a: unknown[]) => {
+                const b = (target.insert as (...x: unknown[]) => { values: (v: unknown) => unknown })(...a);
+                return { values: async (v: unknown) => { await barrier(); return b.values(v); } };
+              };
+            },
+          })),
+        ),
+    } as unknown as typeof t.db;
     const value = { name: 'MMGC', legalName: 'Max O Max Gold Consulting Pvt. Ltd.', address: 'Coimbatore', phone: '', gstin: '' };
     const results = await Promise.allSettled([
-      updateSetting(t.db, md.actor, 'company', value),
-      updateSetting(t.db, md.actor, 'company', value),
+      updateSetting(racing, md.actor, 'company', value),
+      updateSetting(racing, md.actor, 'company', value),
     ]);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
     const rejected = results.filter((r) => r.status === 'rejected') as PromiseRejectedResult[];
-    for (const r of rejected) expect(r.reason).toBeInstanceOf(ConflictError);
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0]!.reason).toBeInstanceOf(ConflictError);
+    const versions = (await settingHistory(t.db, 'company')).map((h) => h.version);
+    expect(new Set(versions).size).toBe(versions.length);
+  });
+
+  it('treats prototype property names as unknown settings', async () => {
+    for (const key of ['toString', 'constructor']) {
+      await expect(updateSetting(t.db, md.actor, key as never, {})).rejects.toThrow(NotFoundError);
+      await expect(getSetting(t.db, key as never)).rejects.toThrow(NotFoundError);
+      await expect(settingHistory(t.db, key as never)).rejects.toThrow(NotFoundError);
+    }
+  });
+
+  it('validates paise strings, limits, purity labels and templates', async () => {
+    const bad = (key: never, v: unknown) => expect(updateSetting(t.db, md.actor, key, v)).rejects.toThrow(ValidationError);
+    await bad('approval.limits' as never, { ohMaxPaise: '007' });
+    await bad('approval.limits' as never, { ohMaxPaise: '0' });
+    await bad('cash.limits' as never, { receiptBlockAtPaise: '0', loanCashBlockAtPaise: '100' });
+    await bad('cash.limits' as never, { receiptBlockAtPaise: '100', loanCashBlockAtPaise: '0' });
+    await bad('gold.purities' as never, [{ ppt: 999, label: 'Fine' }, { ppt: 916, label: 'fine ' }]);
+    for (const reminder of [
+      'Dear {}, please pay soon', 'Dear {na me}, please pay', 'Dear {name, please pay soon',
+      'Dear name}, please pay soon', 'Dear {{name}}, please pay', 'Dear { name }, please pay',
+    ]) await bad('whatsapp.templates' as never, { reminder });
+    await expect(updateSetting(t.db, md.actor, 'whatsapp.templates', { reminder: 'Dear {name}, from {staff}{company}, pay ₹{due}' })).resolves.toBeTruthy();
+  });
+
+  it('falls back to the default when a stored value is invalid', async () => {
+    await t.db.insert(settings).values({ key: 'ltv.bands', version: 50, value: { nonsense: true }, createdBy: md.actor.staffId });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(await getSetting(t.db, 'ltv.bands')).toEqual({ safeBelowBps: 9000, watchBelowBps: 10000, highBelowBps: 12000 });
+      const l = (await listSettings(t.db)).find((s) => s.key === 'ltv.bands')!;
+      expect(l.value).toEqual({ safeBelowBps: 9000, watchBelowBps: 10000, highBelowBps: 12000 });
+      expect(l.version).toBe(50);
+      expect(warn).toHaveBeenCalled();
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('nonsense');
+    } finally { warn.mockRestore(); }
   });
 });
