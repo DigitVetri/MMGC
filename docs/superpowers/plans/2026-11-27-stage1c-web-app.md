@@ -3014,15 +3014,17 @@ export function StaffDetail({
       <p className="text-sm text-muted tabular-nums">{staff.mobile}</p>
       {isSelf && <Alert tone="info">{t('staff.selfNote')}</Alert>}
 
-      <section className="space-y-4">
-        <h3 className="font-serif text-lg">{t('staff.details')}</h3>
-        <form action={updAction} className="space-y-4">
-          {hidden}
-          <DetailFields branches={branches} defaults={staff} fieldErrors={fe} />
-          <Result state={upd} />
-          <SubmitButton variant="secondary">{t('staff.saveDetails')}</SubmitButton>
-        </form>
-      </section>
+      {!isSelf && (
+        <section className="space-y-4">
+          <h3 className="font-serif text-lg">{t('staff.details')}</h3>
+          <form action={updAction} className="space-y-4">
+            {hidden}
+            <DetailFields branches={branches} defaults={staff} fieldErrors={fe} />
+            <Result state={upd} />
+            <SubmitButton variant="secondary">{t('staff.saveDetails')}</SubmitButton>
+          </form>
+        </section>
+      )}
 
       {!isSelf && (
         <section className="space-y-4">
