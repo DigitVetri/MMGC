@@ -1,11 +1,12 @@
 'use client';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import type { SortingState } from '@tanstack/react-table';
+import { paramsSnapshot, shouldGoBack } from '@/lib/list-panel';
 import { formatSort, parseSort } from '@/lib/sort';
 
-/** Pathnames whose panel entry was pushed by open() in this page session (resets on reload). */
-const openedHere = new Set<string>();
+/** Pathname -> params snapshot (minus `open`) at the time open() pushed an entry in this page session. */
+const openedHere = new Map<string, string>();
 
 /**
  * List + side-panel state in the URL.
@@ -37,10 +38,10 @@ export function useListPanel() {
 
   const open = useCallback(
     (id: string) => {
-      openedHere.add(pathname);
+      openedHere.set(pathname, paramsSnapshot(paramString));
       router.push(hrefWith({ open: id }), { scroll: false });
     },
-    [router, pathname, hrefWith],
+    [router, pathname, paramString, hrefWith],
   );
   const replaceOpen = useCallback(
     (id: string) => router.replace(hrefWith({ open: id }), { scroll: false }),
@@ -49,13 +50,21 @@ export function useListPanel() {
   // If this page session pushed the entry, go Back so history does not grow and a later
   // browser Back cannot reopen the panel; otherwise (deep link / reload) replace.
   const close = useCallback(() => {
-    if (openedHere.delete(pathname)) router.back();
+    const snapshot = openedHere.get(pathname);
+    openedHere.delete(pathname);
+    if (shouldGoBack(snapshot, paramString)) router.back();
     else router.replace(hrefWith({ open: null }), { scroll: false });
-  }, [router, pathname, hrefWith]);
+  }, [router, pathname, paramString, hrefWith]);
   const setSorting = useCallback(
     (s: SortingState) => router.replace(hrefWith({ sort: formatSort(s) }), { scroll: false }),
     [router, hrefWith],
   );
 
-  return { openId: params.get('open'), sorting, hrefWith, open, replaceOpen, close, setSorting };
+  const openId = params.get('open');
+  // Panel closed by other means (e.g. browser Back): forget the pushed-entry flag.
+  useEffect(() => {
+    if (openId === null) openedHere.delete(pathname);
+  }, [openId, pathname]);
+
+  return { openId, sorting, hrefWith, open, replaceOpen, close, setSorting };
 }

@@ -15,7 +15,7 @@ const isTyping = (t: EventTarget | null) =>
 
 /** Detail panel that slides over a list. The list behind it never unmounts (F2). */
 export function SidePanel({
-  open, title, subtitle, onClose, onPrev, onNext, position, expandHref, labels, children,
+  open, title, subtitle, onClose, onPrev, onNext, position, expandHref, labels, restoreFocusSelector, children,
 }: {
   open: boolean;
   title: string;
@@ -26,6 +26,8 @@ export function SidePanel({
   position?: { index: number; total: number };
   expandHref?: string;
   labels: SidePanelLabels;
+  /** Element to focus on close (e.g. the active row); preferred over the saved opener. */
+  restoreFocusSelector?: string;
   children: ReactNode;
 }) {
   const titleId = useId();
@@ -36,6 +38,8 @@ export function SidePanel({
   // Remember what had focus before the panel opened; give it back on close.
   const openerRef = useRef<HTMLElement | null>(null);
   const activeRowRef = useRef<string | null>(null);
+  const selectorRef = useRef(restoreFocusSelector);
+  selectorRef.current = restoreFocusSelector;
   useEffect(() => {
     if (!open) return;
     openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -43,7 +47,9 @@ export function SidePanel({
     return () => {
       const opener = openerRef.current;
       openerRef.current = null;
-      if (opener && opener.isConnected) { opener.focus(); return; }
+      const target = selectorRef.current ? document.querySelector<HTMLElement>(selectorRef.current) : null;
+      if (target) { target.focus(); return; }
+      if (opener && opener.isConnected && opener !== document.body) { opener.focus(); return; }
       const rowId = activeRowRef.current ?? document.querySelector('[data-row-id][data-active="true"]')?.getAttribute('data-row-id');
       if (rowId) document.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(rowId)}"]`)?.focus();
     };
@@ -94,7 +100,7 @@ export function SidePanel({
         <div className="flex items-center gap-1">
           <button type="button" className={btn} onClick={onPrev} disabled={!onPrev} aria-label={labels.prev}>↑</button>
           <button type="button" className={btn} onClick={onNext} disabled={!onNext} aria-label={labels.next}>↓</button>
-          {expandHref && <a className={cn(btn, 'hidden sm:inline-flex')} href={expandHref}>{labels.expand}</a>}
+          {expandHref && <a className={cn(btn, 'max-sm:hidden')} href={expandHref}>{labels.expand}</a>}
           <button type="button" className={btn} onClick={onClose} aria-label={labels.close}>✕</button>
         </div>
       </div>

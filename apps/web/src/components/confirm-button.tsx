@@ -23,6 +23,8 @@ export function ConfirmButton({
   const { pending } = useFormStatus();
   const groupRef = useRef<HTMLSpanElement>(null);
   const wasPending = useRef(false);
+  const restoreFocus = useRef(false);
+  const cancel = () => { restoreFocus.current = true; setArmed(false); };
 
   // Disarm when the record changes (adjust state during render, per React docs).
   const [prevKey, setPrevKey] = useState(resetKey);
@@ -39,13 +41,19 @@ export function ConfirmButton({
 
   useEffect(() => {
     if (armed) groupRef.current?.querySelector<HTMLElement>('button[type="submit"]')?.focus();
+    else if (restoreFocus.current) {
+      restoreFocus.current = false;
+      groupRef.current?.querySelector<HTMLElement>('button')?.focus();
+    }
   }, [armed]);
 
   if (!armed) {
     return (
-      <Button variant="secondary" onClick={() => setArmed(true)}>
-        {label}
-      </Button>
+      <span ref={groupRef} className="contents">
+        <Button variant="secondary" onClick={() => setArmed(true)}>
+          {label}
+        </Button>
+      </span>
     );
   }
   return (
@@ -54,10 +62,16 @@ export function ConfirmButton({
       role="group"
       aria-label={label}
       className="inline-flex gap-2"
-      onKeyDown={(e) => { if (e.key === 'Escape') setArmed(false); }}
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape') return;
+        // Disarm only; keep Escape from also closing an enclosing SidePanel.
+        e.preventDefault();
+        e.stopPropagation();
+        cancel();
+      }}
     >
       <Button type="submit" variant={variant} disabled={pending} name={name} value={value}>{confirmLabel}</Button>
-      <Button variant="ghost" onClick={() => setArmed(false)}>{cancelLabel}</Button>
+      <Button variant="ghost" onClick={cancel}>{cancelLabel}</Button>
     </span>
   );
 }

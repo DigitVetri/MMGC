@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 let pending = false;
 vi.mock('react-dom', async (orig) => ({ ...(await orig<typeof import('react-dom')>()), useFormStatus: () => ({ pending }) }));
 
+import { SidePanel } from '@mmgc/ui';
 import { ConfirmButton } from './confirm-button';
 
 const el = (key?: string) => (
@@ -44,5 +45,25 @@ describe('ConfirmButton', () => {
     pending = false;
     rerender(el());
     expect(screen.queryByRole('button', { name: 'Yes, delete' })).toBeNull();
+  });
+  it('returns focus to the arm button after Cancel or Escape', () => {
+    render(el());
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Delete' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Yes, delete' }), { key: 'Escape' });
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Delete' }));
+  });
+  it('Escape on an armed button inside a SidePanel disarms without closing the panel', () => {
+    const onClose = vi.fn();
+    const labels = { close: 'Close', prev: 'P', next: 'N', expand: 'E', position: () => '' };
+    render(<SidePanel open title="T" onClose={onClose} labels={labels}>{el()}</SidePanel>);
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Yes, delete' }), { key: 'Escape' });
+    expect(screen.queryByRole('button', { name: 'Yes, delete' })).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Delete' }), { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

@@ -56,3 +56,23 @@ describe('SidePanel', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 });
+
+describe('SidePanel focus and expand link', () => {
+  it('restores focus to restoreFocusSelector (active row) in preference to a body opener', () => {
+    const Host = ({ open }: { open: boolean }) => (
+      <>
+        <div data-row-id="r2" tabIndex={-1}>row</div>
+        <SidePanel open={open} title="X" onClose={() => {}} labels={labels} restoreFocusSelector='[data-row-id="r2"]'>x</SidePanel>
+      </>
+    );
+    const { rerender } = render(<Host open={false} />);
+    (document.activeElement as HTMLElement | null)?.blur();
+    rerender(<Host open />);
+    rerender(<Host open={false} />);
+    expect(document.activeElement).toBe(screen.getByText('row'));
+  });
+  it('hides the expand link on phones via max-sm:hidden', () => {
+    render(<SidePanel open title="X" onClose={() => {}} expandHref="/x" labels={labels}>x</SidePanel>);
+    expect(screen.getByRole('link', { name: 'Open full page' }).className).toContain('max-sm:hidden');
+  });
+});
