@@ -120,7 +120,8 @@
     "tenureMonths": "Tenure (months)", "maxLtvPct": "Maximum loan-to-value (%)", "ratePerGram": "Rate per gram (₹)",
     "ratePerGramHint": "Leave blank for purities this scheme does not lend on.", "emiMethod": "EMI method", "FLAT": "Flat", "REDUCING": "Reducing balance",
     "create": "Create scheme", "newVersion": "Save as version {next}", "versions": "Versions",
-    "versionLine": "v{version} · {name} · {date}", "activate": "Activate", "deactivate": "Deactivate", "current": "Current rules"
+    "versionLine": "v{version} · {name} · {date}", "activate": "Activate", "deactivate": "Deactivate", "deactivateConfirm": "Yes, deactivate now", "current": "Current rules",
+    "notFoundTitle": "Scheme not found", "notFound": "This scheme was not found. Close this panel and pick one from the list."
   },
   "goldRates": {
     "title": "Gold rate", "subtitle": "One person proposes the daily rate; a different MD approves it. Every rate is kept.",

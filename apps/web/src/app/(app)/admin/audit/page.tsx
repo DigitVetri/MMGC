@@ -1,0 +1,74 @@
+import Link from 'next/link';
+import { getFormatter, getTranslations } from 'next-intl/server';
+import { listAudit, verifyAuditChain } from '@mmgc/platform';
+import { Alert, Input, PageHeader, buttonClass } from '@mmgc/ui';
+import { getDb } from '@/server/db';
+import { requireUser } from '@/server/session';
+
+type SP = Promise<{ type?: string; action?: string; before?: string }>;
+
+export default async function AuditPage({ searchParams }: { searchParams: SP }) {
+  await requireUser({ permission: 'audit.view' });
+  const sp = await searchParams;
+  const t = await getTranslations('audit');
+  const tc = await getTranslations('common');
+  const format = await getFormatter();
+  const db = getDb();
+  const before = sp.before && /^\d+$/.test(sp.before) ? BigInt(sp.before) : undefined;
+  const [rows, broken] = await Promise.all([
+    listAudit(db, { entityType: sp.type || undefined, actionPrefix: sp.action || undefined, beforeSeq: before, limit: 100 }),
+    verifyAuditChain(db),
+  ]);
+  const last = rows.at(-1);
+  const olderHref = last
+    ? `/admin/audit?${new URLSearchParams({ ...(sp.type ? { type: sp.type } : {}), ...(sp.action ? { action: sp.action } : {}), before: last.seq.toString() })}`
+    : null;
+
+  return (
+    <div className="space-y-4">
+      <PageHeader title={t('title')} subtitle={t('subtitle')} />
+      {broken === null ? <Alert tone="ok">{t('chainOk')}</Alert> : <Alert tone="danger">{t('chainBroken', { seq: broken.toString() })}</Alert>}
+      <form className="flex flex-wrap items-end gap-3">
+        <label className="text-sm">{t('entityType')}<Input name="type" defaultValue={sp.type} className="mt-1 w-40" /></label>
+        <label className="text-sm">{t('action')}<Input name="action" defaultValue={sp.action} className="mt-1 w-48" /></label>
+        <button type="submit" className={buttonClass('secondary', 'sm')}>{t('filter')}</button>
+      </form>
+      <div className="overflow-x-auto rounded-xl border border-line bg-surface">
+        <table className="w-full text-sm" data-cards>
+          <thead className="bg-sunken text-left text-xs uppercase text-muted">
+            <tr>
+              <th className="px-3 py-2">#</th><th className="px-3 py-2">{t('when')}</th><th className="px-3 py-2">{t('who')}</th>
+              <th className="px-3 py-2">{t('what')}</th><th className="px-3 py-2">{t('entity')}</th><th className="px-3 py-2">{t('reason')}</th>
+              <th className="px-3 py-2">{t('details')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.length === 0 && <tr><td colSpan={7} className="px-3 py-10 text-center text-muted">{t('empty')}</td></tr>}
+            {rows.map((r) => (
+              <tr key={r.seq.toString()} className="border-t border-line align-top">
+                <td data-label="#" className="px-3 py-2 tabular-nums text-muted">{r.seq.toString()}</td>
+                <td data-label={t('when')} className="px-3 py-2 whitespace-nowrap">{format.dateTime(r.at, { dateStyle: 'medium', timeStyle: 'medium' })}</td>
+                <td data-label={t('who')} className="px-3 py-2">{r.actorName ?? tc('system')}</td>
+                <td data-label={t('what')} className="px-3 py-2 font-mono text-xs">{r.action}</td>
+                <td data-label={t('entity')} className="px-3 py-2 text-xs">{r.entityType}{r.entityId ? ` · ${r.entityId.slice(0, 8)}` : ''}</td>
+                <td data-label={t('reason')} className="px-3 py-2">{r.reason ?? ''}</td>
+                <td data-label={t('details')} className="px-3 py-2">
+                  {(r.before != null || r.after != null) && (
+                    <details>
+                      <summary className="cursor-pointer text-accent">{t('details')}</summary>
+                      <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                        <pre className="overflow-auto rounded bg-sunken p-2 text-xs"><strong>{t('before')}</strong>{'\n'}{JSON.stringify(r.before, null, 2)}</pre>
+                        <pre className="overflow-auto rounded bg-sunken p-2 text-xs"><strong>{t('after')}</strong>{'\n'}{JSON.stringify(r.after, null, 2)}</pre>
+                      </div>
+                    </details>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {olderHref && rows.length === 100 && <Link href={olderHref} className={buttonClass('secondary', 'sm')}>{t('older')}</Link>}
+    </div>
+  );
+}

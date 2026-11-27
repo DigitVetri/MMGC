@@ -35,7 +35,10 @@ describe('useFormAction', () => {
 
   it('is pending while the action runs and passes the previous state next time', async () => {
     let release!: (s: ActionState) => void;
-    const action = vi.fn((_p: ActionState, _fd: FormData) => new Promise<ActionState>((r) => { release = r; }));
+    // The second call must settle too: a never-resolving async action would stay pending in React's global transition queue and starve later tests.
+    const action = vi.fn((_p: ActionState, _fd: FormData) => new Promise<ActionState>((r) => { release = r; }))
+      .mockImplementationOnce((_p: ActionState, _fd: FormData) => new Promise<ActionState>((r) => { release = r; }))
+      .mockResolvedValue({ status: 'ok', message: 'again' });
     render(<Harness action={action} />);
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Go' })); });
     expect(screen.getByTestId('pending').textContent).toBe('true');
@@ -43,5 +46,28 @@ describe('useFormAction', () => {
     await waitFor(() => expect(screen.getByTestId('pending').textContent).toBe('false'));
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Go' })); });
     expect(action.mock.calls[1]![0]).toEqual({ status: 'ok', message: 'saved' });
+  });
+
+  it('runs prepare before the action and reports a client error without calling it', async () => {
+    const action = vi.fn(async (_p: ActionState, fd: FormData): Promise<ActionState> => ({ status: 'ok', message: String(fd.get('extra')) }));
+    function Prep() {
+      const { state, clientError, onSubmit } = useFormAction(action, IDLE as ActionState, {
+        prepare: (fd) => { if (fd.get('name') === 'bad') throw new Error('Fix the name'); fd.set('extra', 'added'); },
+      });
+      return (
+        <form onSubmit={onSubmit}>
+          <input name="name" aria-label="Name" defaultValue="bad" />
+          <button type="submit">Go</button>
+          <output>{clientError ?? (state.status === 'ok' ? state.message : state.status)}</output>
+        </form>
+      );
+    }
+    render(<Prep />);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Go' })); });
+    expect(screen.getByRole('status').textContent).toBe('Fix the name');
+    expect(action).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'good' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Go' })); });
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('added'));
   });
 });

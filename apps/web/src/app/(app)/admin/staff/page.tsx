@@ -51,30 +51,30 @@ export default async function StaffPage({ searchParams }: { searchParams: SP }) 
         <button type="submit" className={buttonClass('secondary', 'sm')}>{t('filter')}</button>
       </form>
       <Suspense>
-      <StaffList
-        rows={rows.map((r) => ({
-          id: r.id, name: r.name, mobile: r.mobile, branchName: r.branchName, department: r.department, roles: r.roles,
-          active: r.active, locked: r.locked, pinIsStarter: r.pinIsStarter, totpEnabled: r.totpEnabled,
-        }))}
-        panelTitle={sp.open === 'new' ? t('add') : selected?.name ?? (missing ? t('notFoundTitle') : '')}
-      >
-        {sp.open === 'new' ? (
-          <CreateStaffForm branches={branchOptions} canGrantPrivileged={isMd} />
-        ) : selected ? (
-          <StaffDetail
-            key={selected.id}
-            staff={{
-              id: selected.id, name: selected.name, mobile: selected.mobile, branchId: selected.branchId,
-              department: selected.department, isDepartmentHead: selected.isDepartmentHead, active: selected.active, roles: selected.roles,
-            }}
-            branches={branchOptions}
-            canGrantPrivileged={isMd}
-            isSelf={selected.id === user.staff.id}
-          />
-        ) : missing ? (
-          <Alert tone="danger">{t('notFound')}</Alert>
-        ) : null}
-      </StaffList>
+        <StaffList
+          rows={rows.map((r) => ({
+            id: r.id, name: r.name, mobile: r.mobile, branchName: r.branchName, department: r.department, roles: r.roles,
+            active: r.active, locked: r.locked, pinIsStarter: r.pinIsStarter, totpEnabled: r.totpEnabled,
+          }))}
+          panelTitle={sp.open === 'new' ? t('add') : selected?.name ?? (missing ? t('notFoundTitle') : '')}
+        >
+          {sp.open === 'new' ? (
+            <CreateStaffForm branches={branchOptions} canGrantPrivileged={isMd} />
+          ) : selected ? (
+            <StaffDetail
+              key={selected.id}
+              staff={{
+                id: selected.id, name: selected.name, mobile: selected.mobile, branchId: selected.branchId,
+                department: selected.department, isDepartmentHead: selected.isDepartmentHead, active: selected.active, roles: selected.roles,
+              }}
+              branches={branchOptions}
+              canGrantPrivileged={isMd}
+              isSelf={selected.id === user.staff.id}
+            />
+          ) : missing ? (
+            <Alert tone="danger">{t('notFound')}</Alert>
+          ) : null}
+        </StaffList>
       </Suspense>
     </div>
   );

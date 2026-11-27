@@ -67,4 +67,10 @@ describe('DataTable', () => {
     rerender(<DataTable columns={columns} data={[]} getRowId={(r) => r.id} caption="Loans" emptyText="None here" />);
     expect(screen.getByText('None here')).toBeTruthy();
   });
+  it('works without a sorting prop and updates when data changes (stable default, no render loop)', () => {
+    const { rerender } = render(<DataTable columns={columns} data={data} getRowId={(r) => r.id} caption="Loans" emptyText="None" />);
+    expect(firstCells().map((c) => c[1])).toEqual(['Andavar', 'Mission Sports', 'Natarajan']);
+    rerender(<DataTable columns={columns} data={[...data.slice(1), { id: 'd', name: 'Zed', ltv: 100 }]} getRowId={(r) => r.id} caption="Loans" emptyText="None" />);
+    expect(firstCells().map((c) => c[1])).toEqual(['Mission Sports', 'Natarajan', 'Zed']);
+  });
 });

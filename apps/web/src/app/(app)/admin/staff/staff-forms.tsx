@@ -50,7 +50,7 @@ function DetailFields({ branches, defaults, fieldErrors }: { branches: BranchOpt
           </Select>
         </Field>
       </div>
-      <label className="flex items-center gap-2 text-sm">
+      <label className="flex min-h-11 items-center gap-2 text-sm">
         <input type="checkbox" name="isDepartmentHead" defaultChecked={defaults?.isDepartmentHead} className="size-4" />
         {t('staff.isHead')}
       </label>
@@ -67,7 +67,7 @@ function RoleChecks({ selected, canGrantPrivileged, error }: { selected: Role[];
         {ROLES.map((r) => {
           const locked = PRIVILEGED.includes(r) && !canGrantPrivileged;
           return (
-            <label key={r} className="flex items-center gap-2 text-sm">
+            <label key={r} className="flex min-h-11 items-center gap-2 text-sm">
               <input type="checkbox" name="roles" value={r} defaultChecked={selected.includes(r)} disabled={locked} className="size-4" />
               {t(`roles.${r}`)}
             </label>
