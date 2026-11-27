@@ -1,0 +1,92 @@
+import { z } from 'zod';
+import { LOAN_TYPES, ltvBandsSchema } from '@mmgc/domain';
+
+const paise = z.string().regex(/^\d+$/, 'Enter a whole amount in paise');
+
+export const TEMPLATE_PLACEHOLDERS = ['name', 'staff', 'company', 'type', 'loan', 'due', 'months'] as const;
+
+const template = z
+  .string()
+  .trim()
+  .min(10, 'The message is too short')
+  .max(1000)
+  .refine(
+    (s) => [...s.matchAll(/\{(\w+)\}/g)].every((m) => (TEMPLATE_PLACEHOLDERS as readonly string[]).includes(m[1]!)),
+    { message: 'Use only these placeholders: {name} {staff} {company} {type} {loan} {due} {months}' },
+  );
+
+function def<S extends z.ZodType>(schema: S, defaultValue: z.output<S>) {
+  return { schema, default: defaultValue };
+}
+
+/** Every business rule MMGC's admin can change. Add new keys here. */
+export const SETTINGS = {
+  company: def(
+    z.object({
+      name: z.string().trim().min(1, 'Enter the short name'),
+      legalName: z.string().trim().min(1, 'Enter the legal name'),
+      address: z.string().trim().max(300),
+      phone: z.string().trim().max(30),
+      gstin: z.string().trim().max(15),
+    }),
+    { name: 'MMGC', legalName: 'Max O Max Gold Consulting Pvt. Ltd.', address: 'Coimbatore, Tamil Nadu', phone: '', gstin: '' },
+  ),
+  'ltv.bands': def(ltvBandsSchema, { safeBelowBps: 9000, watchBelowBps: 10000, highBelowBps: 12000 }),
+  'approval.limits': def(
+    z.object({ ohMaxPaise: paise }),
+    { ohMaxPaise: '20000000' }, // OH approves up to ₹2,00,000; above that the MD approves.
+  ),
+  'cash.limits': def(
+    z.object({ receiptBlockAtPaise: paise, loanCashBlockAtPaise: paise }),
+    // Block cash receipts of ₹2,00,000 or more; block cash loans/repayments of ₹20,000 or more.
+    // Exact values must be confirmed with MMGC's chartered accountant.
+    { receiptBlockAtPaise: '20000000', loanCashBlockAtPaise: '2000000' },
+  ),
+  'gold.purities': def(
+    z
+      .array(z.object({ ppt: z.number().int().min(1).max(999), label: z.string().trim().min(1).max(40) }))
+      .min(1, 'Keep at least one purity')
+      .refine((l) => new Set(l.map((p) => p.ppt)).size === l.length, { message: 'Each purity can appear only once' }),
+    [
+      { ppt: 999, label: '999 · 24K' },
+      { ppt: 916, label: '916 · 22K' },
+      { ppt: 750, label: 'Ordinary' },
+    ],
+  ),
+  'loan.series': def(
+    z
+      .array(
+        z.object({
+          concernCode: z.string().regex(/^[A-Z]{2,6}$/, 'Concern code like GRC'),
+          loanType: z.enum(LOAN_TYPES),
+          prefix: z.string().regex(/^[A-Z0-9 -]{0,10}$/, 'Capital letters, digits, space or dash'),
+          nextNumber: z.number().int().min(1),
+          padding: z.number().int().min(0).max(8),
+        }),
+      )
+      .refine((l) => new Set(l.map((s) => `${s.concernCode}:${s.loanType}`)).size === l.length, {
+        message: 'Each concern and loan type can have only one series',
+      }),
+    [],
+  ),
+  'whatsapp.templates': def(
+    z.object({ reminder: template }),
+    {
+      reminder:
+        'Dear {name}, this is {staff}{company}. Your {type} loan {loan} has ₹{due} due{months}. Please pay at the earliest. Thank you.',
+    },
+  ),
+  'sla.hours': def(
+    z.object({
+      approvalOh: z.number().int().min(1).max(720),
+      approvalMd: z.number().int().min(1).max(720),
+      takeoverOpen: z.number().int().min(1).max(720),
+      packetInTransit: z.number().int().min(1).max(72),
+    }),
+    { approvalOh: 24, approvalMd: 24, takeoverOpen: 48, packetInTransit: 4 },
+  ),
+} as const;
+
+export type SettingKey = keyof typeof SETTINGS;
+export type SettingValue<K extends SettingKey> = z.output<(typeof SETTINGS)[K]['schema']>;
+export const SETTING_KEYS = Object.keys(SETTINGS) as SettingKey[];

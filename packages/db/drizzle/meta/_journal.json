@@ -36,6 +36,20 @@
       "when": 1795805950356,
       "tag": "0004_staff_totp_failures",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1795806582466,
+      "tag": "0005_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1795806583021,
+      "tag": "0006_settings_guard",
+      "breakpoints": true
     }
   ]
 }
