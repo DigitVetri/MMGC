@@ -1,4 +1,4 @@
-import { and, eq, isNull, lt, lte, or, staff, type Db } from '@mmgc/db';
+import { and, eq, isNull, lt, lte, or, sessions, staff, type Db } from '@mmgc/db';
 import { recordAudit } from '../audit';
 import { decryptSecret, encryptSecret } from '../crypto';
 import { ConflictError, NotFoundError, ValidationError } from '../errors';
@@ -38,28 +38,31 @@ export async function confirmTotpEnrollment(
   const row = await loadStaff(db, input.staffId);
   if (row.totpEnabledAt) throw new ConflictError('2-step verification is already set up for this account.');
   if (!row.totpSecretEnc) throw new ValidationError('Start the 2-step verification setup first.');
-  if (!(await sessionBelongsToStaff(db, input.sessionId, input.staffId))) {
+  const now = input.now ?? new Date();
+  if (!(await sessionBelongsToStaff(db, input.sessionId, input.staffId, now))) {
     throw new ValidationError('Your session has ended. Please sign in again.');
   }
-  const now = input.now ?? new Date();
   const step = matchTotpStep(decryptSecret(row.totpSecretEnc), input.code.trim(), now.getTime());
   if (step === null) {
     throw new ValidationError('That code is not right. Check the time on your phone and try the newest code.', {
       code: 'That code is not right',
     });
   }
-  // The enabled secret must be exactly the one the code was checked against.
-  const updated = await db
-    .update(staff)
-    .set({ totpEnabledAt: now, totpLastStep: step })
-    .where(and(eq(staff.id, input.staffId), isNull(staff.totpEnabledAt), eq(staff.totpSecretEnc, row.totpSecretEnc)))
-    .returning({ id: staff.id });
-  if (updated.length === 0) throw new ConflictError('2-step setup changed — please start again.');
-  if (!(await markSessionMfaVerified(db, input.sessionId, input.staffId))) {
-    throw new ValidationError('Your session has ended. Please sign in again.');
-  }
-  await recordAudit(db, {
-    actorStaffId: input.staffId, action: 'auth.totp_enabled', entityType: 'staff', entityId: input.staffId, ip: input.ip,
+  // Enable, session mark and audit commit together, so 2-step is never on without its audit row.
+  await db.transaction(async (tx) => {
+    // The enabled secret must be exactly the one the code was checked against.
+    const updated = await tx
+      .update(staff)
+      .set({ totpEnabledAt: now, totpLastStep: step })
+      .where(and(eq(staff.id, input.staffId), isNull(staff.totpEnabledAt), eq(staff.totpSecretEnc, row.totpSecretEnc!)))
+      .returning({ id: staff.id });
+    if (updated.length === 0) throw new ConflictError('2-step setup changed — please start again.');
+    if (!(await markSessionMfaVerified(tx, input.sessionId, input.staffId, now))) {
+      throw new ValidationError('Your session has ended. Please sign in again.');
+    }
+    await recordAudit(tx, {
+      actorStaffId: input.staffId, action: 'auth.totp_enabled', entityType: 'staff', entityId: input.staffId, ip: input.ip,
+    });
   });
 }
 
@@ -71,7 +74,7 @@ export async function verifySessionMfa(
   const row = await loadStaff(db, input.staffId);
   if (row.lockedUntil && row.lockedUntil > now) return 'LOCKED';
   if (!row.totpSecretEnc || !row.totpEnabledAt) return 'INVALID';
-  if (!(await sessionBelongsToStaff(db, input.sessionId, input.staffId))) return 'INVALID';
+  if (!(await sessionBelongsToStaff(db, input.sessionId, input.staffId, now))) return 'INVALID';
   const step = matchTotpStep(decryptSecret(row.totpSecretEnc), input.code.trim(), now.getTime());
   // Atomic replay guard: only the request that advances totp_last_step wins, and never past a lock set in flight.
   const claimed =
@@ -96,14 +99,14 @@ export async function verifySessionMfa(
     const r = await registerFailure(db, input.staffId, now, input.ip ?? null, 'TOTP');
     return r.reason === 'LOCKED' ? 'LOCKED' : 'INVALID';
   }
-  if (!(await markSessionMfaVerified(db, input.sessionId, input.staffId))) return 'INVALID';
+  if (!(await markSessionMfaVerified(db, input.sessionId, input.staffId, now))) return 'INVALID';
   await recordAudit(db, { actorStaffId: input.staffId, action: 'auth.mfa_verified', entityType: 'staff', entityId: input.staffId, ip: input.ip });
   return 'OK';
 }
 
 function lockedMessage(lockedUntil: Date, now: Date): string {
   const mins = Math.max(1, Math.ceil((lockedUntil.getTime() - now.getTime()) / 60_000));
-  return `Too many wrong attempts. Your account is locked for ${mins} minutes.`;
+  return `Too many wrong attempts. Your account is locked for ${mins} ${mins === 1 ? 'minute' : 'minutes'}.`;
 }
 
 export async function changePin(
@@ -113,6 +116,13 @@ export async function changePin(
   const now = input.now ?? new Date();
   const row = await loadStaff(db, input.staffId);
   if (row.lockedUntil && row.lockedUntil > now) throw new ValidationError(lockedMessage(row.lockedUntil, now));
+  const [sess] = await db.select().from(sessions).where(eq(sessions.id, input.sessionId)).limit(1);
+  if (!sess || sess.staffId !== input.staffId || sess.revokedAt !== null || sess.expiresAt <= now) {
+    throw new ValidationError('Your session has ended. Please sign in again.');
+  }
+  if (row.totpEnabledAt && !sess.mfaVerified) {
+    throw new ValidationError('Finish 2-step verification before changing your PIN.');
+  }
   if (!(await verifyPin(row.pinHash, input.oldPin))) {
     const r = await registerFailure(db, input.staffId, now, input.ip ?? null, 'PIN');
     if (r.reason === 'LOCKED') {
@@ -129,7 +139,7 @@ export async function changePin(
   // Compare-and-swap on the hash we verified, so a concurrent change cannot be silently overwritten.
   const updated = await db
     .update(staff)
-    .set({ pinHash: await hashPin(input.newPin), pinIsStarter: false, updatedAt: new Date() })
+    .set({ pinHash: await hashPin(input.newPin), pinIsStarter: false, updatedAt: now })
     .where(and(eq(staff.id, input.staffId), eq(staff.pinHash, row.pinHash)))
     .returning({ id: staff.id });
   if (updated.length === 0) throw new ConflictError('Your PIN was just changed elsewhere. Sign in again.');

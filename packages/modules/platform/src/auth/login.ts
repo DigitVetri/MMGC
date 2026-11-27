@@ -68,6 +68,7 @@ export async function registerFailure(
   ip: string | null,
   kind: 'PIN' | 'TOTP' = 'PIN',
 ): Promise<LoginFailure> {
+  // A TOTP lock resets only the TOTP counter; PIN failures carry over by design.
   const col = kind === 'TOTP' ? sql.raw('failed_totp_attempts') : sql.raw('failed_pin_attempts');
   const newLock = new Date(now.getTime() + AUTH.lockMinutes * 60_000);
   const res = await db.execute(sql`

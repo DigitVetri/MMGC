@@ -70,7 +70,7 @@ describe('TOTP enrollment races and guards', () => {
     expect(await verifySessionMfa(t.db, { staffId: md.id, sessionId: b.sessionId, code, now: new Date(now) })).toBe('INVALID');
   });
 
-  it('does not enable a secret other than the one the code was checked against', async () => {
+  it('fails enrollment when the pending secret was replaced before confirming (code no longer matches)', async () => {
     const md = await makeStaff(t.db, { roles: ['MD'] });
     const { sessionId } = await signIn(md.mobile, md.pin);
     const { secret } = await beginTotpEnrollment(t.db, md.id);
@@ -206,5 +206,52 @@ describe('changePin', () => {
     await expect(changePin(t.db, { staffId: s.id, sessionId: a.sessionId, oldPin: '111112', newPin: '583926' })).rejects.toThrow(/current PIN/);
     await expect(changePin(t.db, { staffId: s.id, sessionId: a.sessionId, oldPin: s.pin, newPin: '123456' })).rejects.toThrow(/sequence/);
     await expect(changePin(t.db, { staffId: s.id, sessionId: a.sessionId, oldPin: s.pin, newPin: s.pin })).rejects.toThrow(/different/);
+  });
+});
+
+describe('changePin session requirements', () => {
+  const secret = 'JBSWY3DPEHPK3PXP';
+  const NEW = '583926';
+
+  it('refuses from an unverified session of a 2-step account, then allows after verification', async () => {
+    const md = await makeStaff(t.db, { roles: ['MD'], totpSecret: secret });
+    const a = await signIn(md.mobile, md.pin);
+    await expect(changePin(t.db, { staffId: md.id, sessionId: a.sessionId, oldPin: md.pin, newPin: NEW })).rejects.toThrow(
+      'Finish 2-step verification before changing your PIN.',
+    );
+    expect((await loginWithPin(t.db, { mobile: md.mobile, pin: md.pin })).ok).toBe(true);
+    expect((await loginWithPin(t.db, { mobile: md.mobile, pin: NEW })).ok).toBe(false);
+    const now = Date.now();
+    expect(await verifySessionMfa(t.db, { staffId: md.id, sessionId: a.sessionId, code: codeAt(secret, now), now: new Date(now) })).toBe('OK');
+    await changePin(t.db, { staffId: md.id, sessionId: a.sessionId, oldPin: md.pin, newPin: NEW });
+    expect((await loginWithPin(t.db, { mobile: md.mobile, pin: NEW })).ok).toBe(true);
+  });
+
+  it('refuses with a revoked session', async () => {
+    const s = await makeStaff(t.db, { roles: ['COLLECTION'] });
+    const a = await signIn(s.mobile, s.pin);
+    await t.db.update(sessions).set({ revokedAt: new Date() }).where(eq(sessions.id, a.sessionId));
+    await expect(changePin(t.db, { staffId: s.id, sessionId: a.sessionId, oldPin: s.pin, newPin: NEW })).rejects.toThrow(
+      'Your session has ended. Please sign in again.',
+    );
+    expect((await loginWithPin(t.db, { mobile: s.mobile, pin: s.pin })).ok).toBe(true);
+  });
+
+  it('refuses with another staff member\'s session', async () => {
+    const a = await makeStaff(t.db, { roles: ['COLLECTION'] });
+    const b = await makeStaff(t.db, { roles: ['COLLECTION'] });
+    const sb = await signIn(b.mobile, b.pin);
+    await expect(changePin(t.db, { staffId: a.id, sessionId: sb.sessionId, oldPin: a.pin, newPin: NEW })).rejects.toThrow(
+      'Your session has ended. Please sign in again.',
+    );
+  });
+
+  it('refuses with an expired session (injected now)', async () => {
+    const s = await makeStaff(t.db, { roles: ['COLLECTION'] });
+    const a = await signIn(s.mobile, s.pin);
+    const later = new Date(Date.now() + (AUTH.sessionAbsoluteHours + 1) * 3_600_000);
+    await expect(changePin(t.db, { staffId: s.id, sessionId: a.sessionId, oldPin: s.pin, newPin: NEW, now: later })).rejects.toThrow(
+      'Your session has ended',
+    );
   });
 });
