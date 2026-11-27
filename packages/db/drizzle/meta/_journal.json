@@ -64,6 +64,20 @@
       "when": 1795806822120,
       "tag": "0008_scheme_versions_guard",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1795807037753,
+      "tag": "0009_gold_rates_decided_consistent",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1795807038322,
+      "tag": "0010_gold_rates_immutable",
+      "breakpoints": true
     }
   ]
 }

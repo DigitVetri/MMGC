@@ -51,5 +51,6 @@ export const goldRates = pgTable(
     index('gold_rates_date_purity_idx').on(t.rateDate, t.purity),
     check('gold_rates_positive', sql`${t.ratePaisePerGram} > 0`),
     check('gold_rates_two_person', sql`${t.decidedBy} IS NULL OR ${t.proposedBy} IS NULL OR ${t.decidedBy} <> ${t.proposedBy}`),
+    check('gold_rates_decided_consistent', sql`(${t.status} = 'PROPOSED') = (${t.decidedAt} IS NULL)`),
   ],
 );

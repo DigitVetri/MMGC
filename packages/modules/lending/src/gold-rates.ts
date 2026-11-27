@@ -35,6 +35,7 @@ const proposeSchema = z.object({
   ratePaisePerGram: z
     .string()
     .regex(/^\d+$/, 'Enter the rate per gram')
+    .refine((v) => v.length <= 15, 'The rate is too large')
     .transform((v) => BigInt(v))
     .refine((v) => v > 0n, 'The rate must be more than 0'),
   note: z.string().trim().max(300).optional(),
@@ -49,7 +50,7 @@ export async function currentGoldRates(db: DbOrTx, onDate: string): Promise<Curr
     })
     .from(goldRates)
     .where(and(eq(goldRates.status, 'APPROVED'), lte(goldRates.rateDate, onDate)))
-    .orderBy(goldRates.purity, desc(goldRates.rateDate), desc(goldRates.decidedAt));
+    .orderBy(goldRates.purity, desc(goldRates.rateDate), desc(goldRates.decidedAt), desc(goldRates.proposedAt), desc(goldRates.id));
   return rows.map((r) => ({ ...r, decidedAt: r.decidedAt! }));
 }
 
@@ -69,6 +70,9 @@ function selectRows(db: DbOrTx) {
 }
 
 export async function listGoldRates(db: DbOrTx, f: { from: string; to: string }): Promise<GoldRateRow[]> {
+  if (!isIsoDate(f.from) || !isIsoDate(f.to)) {
+    throw new ValidationError('Pick valid dates.', { from: 'Pick a date', to: 'Pick a date' });
+  }
   return selectRows(db)
     .where(and(gte(goldRates.rateDate, f.from), lte(goldRates.rateDate, f.to)))
     .orderBy(desc(goldRates.rateDate), goldRates.purity, desc(goldRates.proposedAt));
@@ -122,10 +126,11 @@ export async function decideGoldRate(db: Db, actor: Actor, id: string, input: un
     if (row.status !== 'PROPOSED') throw new ConflictError('This rate has already been decided.');
     assertDifferentPeople(row.proposedBy, actor.staffId, 'propose and approve the same gold rate');
     const status = data.decision === 'APPROVE' ? 'APPROVED' : 'REJECTED';
-    await tx.update(goldRates).set({ status, decidedBy: actor.staffId, decidedAt: now, note: data.note ?? row.note }).where(eq(goldRates.id, id));
+    await tx.update(goldRates).set({ status, decidedBy: actor.staffId, decidedAt: now }).where(eq(goldRates.id, id));
     await recordAudit(tx, {
       actorStaffId: actor.staffId, action: status === 'APPROVED' ? 'goldRate.approved' : 'goldRate.rejected',
-      entityType: 'goldRate', entityId: id, before: { status: row.status }, after: { status }, reason: data.note ?? null,
+      entityType: 'goldRate', entityId: id, before: { status: row.status },
+      after: { status, rateDate: row.rateDate, purity: row.purity, ratePaisePerGram: row.ratePaisePerGram.toString() }, reason: data.note ?? null,
     });
   });
 }
