@@ -78,6 +78,13 @@
       "when": 1795807038322,
       "tag": "0010_gold_rates_immutable",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1795815653028,
+      "tag": "0011_system",
+      "breakpoints": true
     }
   ]
 }
