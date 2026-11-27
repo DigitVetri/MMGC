@@ -10,8 +10,8 @@ import { requireUser } from '@/server/session';
 export async function updateSettingAction(_p: ActionState, fd: FormData): Promise<ActionState> {
   const user = await requireUser({ permission: 'settings.manage' });
   const key = str(fd, 'key');
-  if (!(SETTING_KEYS as string[]).includes(key)) return { status: 'error', message: 'Unknown setting.' };
   const t = await getTranslations('settings');
+  if (!(SETTING_KEYS as string[]).includes(key)) return { status: 'error', message: t('unknownSetting') };
   return runAction(async () => {
     await updateSetting(getDb(), user.actor, key as SettingKey, json(fd, 'value'), str(fd, 'reason'));
     revalidatePath('/admin/settings');

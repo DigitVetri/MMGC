@@ -1,5 +1,5 @@
 import { getFormatter, getTranslations } from 'next-intl/server';
-import { addDays, todayIST } from '@mmgc/domain';
+import { addDays, formatINR, todayIST } from '@mmgc/domain';
 import { currentGoldRates, listGoldRates, pendingGoldRatesFor } from '@mmgc/lending';
 import { can, getSetting } from '@mmgc/platform';
 import { Badge, Card, CardBody, CardHeader, EmptyState, Money, PageHeader } from '@mmgc/ui';
@@ -19,6 +19,7 @@ export default async function GoldRatesPage() {
     pendingGoldRatesFor(db, user.actor),
     listGoldRates(db, { from: addDays(today, -30), to: addDays(today, 1) }),
   ]);
+  const day = (date: string) => format.dateTime(new Date(`${date}T00:00:00+05:30`), { dateStyle: 'medium' });
   const label = (ppt: number) => purities.find((p) => p.ppt === ppt)?.label ?? String(ppt);
   const waiting = history.filter((r) => r.status === 'PROPOSED');
   const canApprove = can(user.roles, 'goldRate.approve');
@@ -38,7 +39,7 @@ export default async function GoldRatesPage() {
                 {r ? (
                   <>
                     <p className="text-xl font-semibold"><Money paise={r.ratePaisePerGram} /></p>
-                    <p className="text-xs text-muted">{t('effectiveFrom', { date: format.dateTime(new Date(`${r.rateDate}T00:00:00+05:30`), { dateStyle: 'medium' }) })}</p>
+                    <p className="text-xs text-muted">{t('effectiveFrom', { date: day(r.rateDate) })}</p>
                   </>
                 ) : (
                   <p className="text-sm text-muted">{t('notSet')}</p>
@@ -63,11 +64,11 @@ export default async function GoldRatesPage() {
                   <div>
                     <p className="font-medium">{label(r.purity)} · <Money paise={r.ratePaisePerGram} /></p>
                     <p className="text-sm text-muted">
-                      {r.rateDate} · {t('proposedBy')} {r.proposedByName ?? '—'} · {format.relativeTime(r.proposedAt)}
+                      {day(r.rateDate)} · {t('proposedBy')} {r.proposedByName ?? '—'} · {format.relativeTime(r.proposedAt)}
                     </p>
                     {mine && <p className="text-sm text-warn-ink">{t('yourProposal')}</p>}
                   </div>
-                  {approvable && <DecideButtons id={r.id} />}
+                  {approvable && <DecideButtons id={r.id} purity={label(r.purity)} rate={formatINR(r.ratePaisePerGram)} />}
                 </li>
               );
             })}
@@ -97,7 +98,7 @@ export default async function GoldRatesPage() {
               <tbody>
                 {history.map((r) => (
                   <tr key={r.id} className="border-t border-line">
-                    <td data-label={t('rateDate')} className="px-3 py-2 tabular-nums">{r.rateDate}</td>
+                    <td data-label={t('rateDate')} className="px-3 py-2 tabular-nums">{day(r.rateDate)}</td>
                     <td data-label={t('purity')} className="px-3 py-2">{label(r.purity)}</td>
                     <td data-label={t('rate')} className="px-3 py-2 text-right"><Money paise={r.ratePaisePerGram} /></td>
                     <td data-label={t('status')} className="px-3 py-2"><Badge tone={tone[r.status]}>{t(r.status)}</Badge></td>

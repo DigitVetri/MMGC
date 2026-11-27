@@ -30,7 +30,7 @@ export function SchemeList({ rows, panelTitle, children }: { rows: SchemeRow[]; 
       cell: ({ row: { original: r } }) => t(r.interestMethod === 'MONTHLY' ? 'schemes.perMonth' : 'schemes.perYear', { rate: formatBps(r.rateBps) }),
     },
     { id: 'ltv', accessorKey: 'maxLtvBps', header: t('schemes.maxLtv'), meta: { label: t('schemes.maxLtv'), align: 'right' }, cell: ({ row }) => (row.original.maxLtvBps ? formatBps(row.original.maxLtvBps) : '—') },
-    { id: 'version', accessorKey: 'version', header: t('schemes.version'), meta: { label: t('schemes.version'), align: 'right' }, cell: ({ getValue }) => `v${getValue()}` },
+    { id: 'version', accessorKey: 'version', header: t('schemes.version'), meta: { label: t('schemes.version'), align: 'right' }, cell: ({ getValue }) => t('schemes.versionShort', { version: Number(getValue()) }) },
     {
       id: 'status', accessorKey: 'active', header: t('schemes.status'), meta: { label: t('schemes.status') },
       cell: ({ row }) => (row.original.active ? <Badge tone="ok">{t('common.active')}</Badge> : <Badge>{t('common.inactive')}</Badge>),

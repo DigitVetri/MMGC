@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { getFormatter, getTranslations } from 'next-intl/server';
 import { NotFoundError, getSetting, listConcerns } from '@mmgc/platform';
 import { getScheme, listSchemes } from '@mmgc/lending';
-import type { SchemeConfig } from '@mmgc/domain';
+import { formatBps, type SchemeConfig } from '@mmgc/domain';
 import { Alert, PageHeader, buttonClass } from '@mmgc/ui';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
@@ -54,7 +54,8 @@ export default async function SchemesPage({ searchParams }: { searchParams: SP }
               <section className="space-y-3">
                 <h3 className="font-serif text-lg">{t('current')}</h3>
                 <SchemeForm
-                  key={`${selected.id}-${selected.version}`}
+                  key={selected.id}
+                  formKey={selected.version}
                   mode="version" schemeId={selected.id} nextVersion={selected.version + 1} loanType={selected.loanType}
                   config={selected.config} concerns={concernOptions} purities={purities}
                 />
@@ -66,12 +67,12 @@ export default async function SchemesPage({ searchParams }: { searchParams: SP }
                     <li key={v.version} className="text-muted">
                       {t('versionLine', { version: v.version, name: v.createdByName ?? '—', date: format.dateTime(v.createdAt, { dateStyle: 'medium', timeStyle: 'short' }) })}
                       {' · '}
-                      {(v.config as SchemeConfig).rateBps / 100}%
+                      {t((v.config as SchemeConfig).interestMethod === 'MONTHLY' ? 'perMonth' : 'perYear', { rate: formatBps((v.config as SchemeConfig).rateBps) })}
                     </li>
                   ))}
                 </ul>
               </section>
-              <SchemeActiveForm schemeId={selected.id} active={selected.active} />
+              <SchemeActiveForm key={selected.id} schemeId={selected.id} active={selected.active} />
             </div>
           ) : missing ? (
             <Alert tone="danger">{t('notFound')}</Alert>

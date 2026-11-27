@@ -52,8 +52,10 @@ export function ConfirmButton({
 
   if (!armed) {
     return (
-      <span ref={groupRef} className="contents">
-        <Button variant="secondary" onClick={() => setArmed(true)}>
+      // Distinct keys: the arming click must not be able to flip this same DOM button to type="submit"
+      // and submit the form as its default action.
+      <span key="idle" ref={groupRef} className="contents">
+        <Button key="arm" variant="secondary" onClick={() => setArmed(true)}>
           {label}
         </Button>
       </span>
@@ -61,6 +63,7 @@ export function ConfirmButton({
   }
   return (
     <span
+      key="armed"
       ref={groupRef}
       role="group"
       aria-label={label}
@@ -73,7 +76,7 @@ export function ConfirmButton({
         cancel();
       }}
     >
-      <Button type="submit" variant={variant} disabled={pending} name={name} value={value}>{confirmLabel}</Button>
+      <Button key="confirm" type="submit" variant={variant} disabled={pending} name={name} value={value}>{confirmLabel}</Button>
       <Button variant="ghost" onClick={cancel}>{cancelLabel}</Button>
     </span>
   );

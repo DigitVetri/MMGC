@@ -1,8 +1,9 @@
 'use client';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { formatBps } from '@mmgc/domain';
 import { Alert, Button, Field, Input, Select } from '@mmgc/ui';
+import { ConfirmButton } from '@/components/confirm-button';
 import { SubmitButton } from '@/components/submit-button';
 import { useFormAction } from '@/components/use-form-action';
 import { IDLE, type ActionState } from '@/lib/action-state';
@@ -47,16 +48,41 @@ export function ProposeRateForm({ today, purities }: { today: string; purities: 
   );
 }
 
-export function DecideButtons({ id }: { id: string }) {
+/**
+ * Approve is a two-step confirm that names the purity and rate. Reject is a separate step that reveals the
+ * reason box with its own submit, so pressing Enter in the reason box can only ever reject.
+ */
+export function DecideButtons({ id, purity, rate }: { id: string; purity: string; rate: string }) {
   const t = useTranslations('goldRates');
-  const { state, pending, onSubmit } = useFormAction(decideRateAction, IDLE as ActionState);
+  const tc = useTranslations('common');
+  const approve = useFormAction(decideRateAction, IDLE as ActionState);
+  const reject = useFormAction(decideRateAction, IDLE as ActionState);
+  const [rejecting, setRejecting] = useState(false);
+  const error = approve.state.status === 'error' ? approve.state.message : reject.state.status === 'error' ? reject.state.message : null;
   return (
-    <form method="post" onSubmit={onSubmit} className="flex flex-wrap items-end gap-2">
-      <input type="hidden" name="id" value={id} />
-      <Input name="note" placeholder={t('rejectNote')} aria-label={t('rejectNote')} className="max-w-48" />
-      <Button type="submit" name="decision" value="APPROVE" disabled={pending} aria-busy={pending}>{t('approve')}</Button>
-      <Button type="submit" name="decision" value="REJECT" variant="secondary" disabled={pending}>{t('reject')}</Button>
-      {state.status === 'error' && <Alert tone="danger">{state.message}</Alert>}
-    </form>
+    <div className="space-y-2">
+      {rejecting ? (
+        <form method="post" onSubmit={reject.onSubmit} className="flex flex-wrap items-end gap-2">
+          <input type="hidden" name="id" value={id} />
+          <input type="hidden" name="decision" value="REJECT" />
+          <Input name="note" placeholder={t('rejectNote')} aria-label={t('rejectNote')} className="max-w-48" autoFocus />
+          <Button type="submit" variant="danger" disabled={reject.pending} aria-busy={reject.pending}>{t('rejectConfirm')}</Button>
+          <Button variant="ghost" onClick={() => setRejecting(false)}>{tc('cancel')}</Button>
+        </form>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          <form method="post" onSubmit={approve.onSubmit} className="contents">
+            <input type="hidden" name="id" value={id} />
+            <input type="hidden" name="decision" value="APPROVE" />
+            <ConfirmButton
+              variant="primary" label={t('approve')} confirmLabel={t('approveConfirm', { purity, rate })}
+              cancelLabel={tc('cancel')} resetKey={id} pending={approve.pending}
+            />
+          </form>
+          <Button variant="secondary" onClick={() => setRejecting(true)}>{t('reject')}</Button>
+        </div>
+      )}
+      {error && <Alert tone="danger">{error}</Alert>}
+    </div>
   );
 }

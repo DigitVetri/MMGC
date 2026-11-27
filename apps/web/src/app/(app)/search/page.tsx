@@ -5,10 +5,11 @@ import { Card, CardHeader, EmptyState, PageHeader } from '@mmgc/ui';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
 
-export default async function SearchPage({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
+export default async function SearchPage({ searchParams }: { searchParams: Promise<{ q?: string | string[] }> }) {
   const user = await requireUser();
   const t = await getTranslations();
-  const q = (await searchParams).q?.trim() ?? '';
+  const rawQ = (await searchParams).q;
+  const q = ((Array.isArray(rawQ) ? rawQ[0] : rawQ) ?? '').trim();
   if (q.length < 2) {
     return (
       <div className="mx-auto max-w-3xl space-y-4">

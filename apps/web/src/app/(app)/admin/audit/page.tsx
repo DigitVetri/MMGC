@@ -5,16 +5,19 @@ import { Alert, Input, PageHeader, buttonClass } from '@mmgc/ui';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
 
-type SP = Promise<{ type?: string; action?: string; before?: string }>;
+type SP = Promise<Record<string, string | string[] | undefined>>;
+/** A repeated query parameter (?a=1&a=2) arrives as an array: use the first value. */
+const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? '';
 
 export default async function AuditPage({ searchParams }: { searchParams: SP }) {
   await requireUser({ permission: 'audit.view' });
-  const sp = await searchParams;
+  const raw = await searchParams;
+  const sp = { type: first(raw.type), action: first(raw.action), before: first(raw.before) };
   const t = await getTranslations('audit');
   const tc = await getTranslations('common');
   const format = await getFormatter();
   const db = getDb();
-  const before = sp.before && /^\d+$/.test(sp.before) ? BigInt(sp.before) : undefined;
+  const before = /^\d{1,19}$/.test(sp.before) && BigInt(sp.before) <= 9223372036854775807n ? BigInt(sp.before) : undefined;
   const [rows, broken] = await Promise.all([
     listAudit(db, { entityType: sp.type || undefined, actionPrefix: sp.action || undefined, beforeSeq: before, limit: 100 }),
     verifyAuditChain(db),

@@ -30,6 +30,14 @@ describe('ConfirmButton', () => {
     expect(screen.queryByRole('button', { name: 'Yes, delete' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Delete' })).toBeTruthy();
   });
+  it('arming swaps in a fresh button, so the arming click can never also submit the form', () => {
+    const onSubmit = vi.fn((e: { preventDefault: () => void }) => e.preventDefault());
+    render(<form onSubmit={onSubmit}>{el()}</form>);
+    const armButton = screen.getByRole('button', { name: 'Delete' });
+    fireEvent.click(armButton);
+    expect(armButton.isConnected).toBe(false);
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
   it('disarms on Escape', () => {
     render(el());
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
