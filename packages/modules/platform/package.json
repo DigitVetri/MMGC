@@ -1,0 +1,20 @@
+{
+  "name": "@mmgc/platform",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@mmgc/db": "workspace:*",
+    "@mmgc/domain": "workspace:*",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "pg": "^8.23.1"
+  }
+}
