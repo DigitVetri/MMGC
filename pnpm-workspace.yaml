@@ -6,3 +6,6 @@ packages:
   - "packages/modules/*"
 allowBuilds:
   esbuild: true
+  # next-intl deps; prebuilt binaries ship as optional packages, install scripts not needed
+  "@parcel/watcher": false
+  "@swc/core": false

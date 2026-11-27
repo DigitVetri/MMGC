@@ -1,0 +1,43 @@
+{
+  "name": "@mmgc/web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "next dev --port 3000",
+    "build": "next build",
+    "start": "next start --port 3000",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test:e2e": "tsx e2e/reset-db.ts && playwright test"
+  },
+  "dependencies": {
+    "@mmgc/db": "workspace:*",
+    "@mmgc/domain": "workspace:*",
+    "@mmgc/lending": "workspace:*",
+    "@mmgc/platform": "workspace:*",
+    "@mmgc/ui": "workspace:*",
+    "@tanstack/react-table": "^8.21.3",
+    "clsx": "^2.1.1",
+    "lucide-react": "^1.81.0",
+    "next": "^16.4.6",
+    "next-intl": "^4.16.2",
+    "qrcode": "^1.5.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "server-only": "^0.0.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.65.1",
+    "@tailwindcss/postcss": "^4.3.5",
+    "@types/pg": "^8.23.1",
+    "@types/qrcode": "^1.5.6",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "otplib": "~12.0.1",
+    "pg": "^8.23.1",
+    "tailwindcss": "^4.3.5",
+    "tsx": "^4.23.15"
+  }
+}

@@ -1,0 +1,142 @@
+{
+  "common": {
+    "save": "Save", "saving": "Saving…", "cancel": "Cancel", "close": "Close", "yes": "Yes", "no": "No",
+    "active": "Active", "inactive": "Inactive", "edit": "Edit", "add": "Add", "remove": "Remove",
+    "saved": "Saved.", "optional": "optional", "confirm": "Confirm", "unexpectedError": "Something went wrong. Please try again. If it keeps happening, tell IT.",
+    "panelPrev": "Previous", "panelNext": "Next", "panelExpand": "Open full page", "panelPosition": "{index} of {total}",
+    "number": "#", "system": "System"
+  },
+  "nav": {
+    "sectionWork": "Work", "sectionManage": "Manage", "myActions": "My actions", "search": "Search",
+    "goldRates": "Gold rate", "staff": "Staff", "org": "Branches & concerns", "schemes": "Schemes",
+    "settings": "Settings", "audit": "Audit log", "menu": "Open menu", "closeMenu": "Close menu",
+    "signOut": "Sign out", "theme": "Dark mode", "account": "My account", "skipToContent": "Skip to content", "main": "Main"
+  },
+  "roles": {
+    "MD": "Managing Director", "OH": "Operational Head", "OPERATIONS": "Operations / Counter", "APPRAISER": "Appraiser",
+    "LOCKER": "Locker Custodian", "BANKER": "Banker / Pledge", "ACCOUNTS": "Accounts", "COMPLIANCE": "Compliance",
+    "COLLECTION": "Collection", "INVESTMENT": "Investment", "MARKETING": "Marketing", "HR_ADMIN": "HR & Admin",
+    "IT_ADMIN": "IT Admin", "FIELD_RUNNER": "Field Runner"
+  },
+  "departments": {
+    "LEADERSHIP": "Leadership", "ACCOUNTS": "Accounts", "OPERATIONS": "Operations", "IT": "IT", "BANKER": "Banker",
+    "COMPLIANCE": "Compliance", "COLLECTION": "Collection", "HR_ADMIN": "HR and Admin", "LOCKER": "Locker",
+    "INVESTMENT": "Investment", "MARKETING": "Marketing", "APPRAISAL": "Appraisal"
+  },
+  "loanTypes": { "GOLD": "Gold", "UNSECURED": "Unsecured", "BIKE": "Bike", "CAR": "Car" },
+  "auth": {
+    "heroTitle": "Every gram and every rupee, under control.",
+    "heroBody": "MMGC-360 runs gold loans, custody, collection and accounts on one secure platform.",
+    "heroFoot": "Max O Max Gold Consulting · Unlock the power of gold",
+    "welcome": "Welcome back", "signInHint": "Sign in with your mobile number and PIN.",
+    "mobile": "Mobile number", "pin": "PIN", "signIn": "Sign in", "signingIn": "Signing in…",
+    "forgotPin": "Forgot your PIN? Ask IT or your manager to reset it.",
+    "invalid": "That mobile number and PIN do not match. Check both and try again.",
+    "locked": "Too many wrong attempts. Your account is locked until {time}. Ask IT if you need help sooner.",
+    "lockedShort": "Too many wrong codes. Your account is locked for 15 minutes.",
+    "mfaTitle": "2-step verification", "mfaHint": "Hi {name}. Open your authenticator app and enter the 6-digit code for MMGC-360.",
+    "code": "6-digit code", "verify": "Verify", "badCode": "That code is not right. Use the newest code in the app and check your phone's time.",
+    "otherAccount": "Sign in as someone else", "orUsePasskey": "or",
+    "passkeySignIn": "Sign in with fingerprint / Face ID", "passkeyFailed": "Fingerprint / Face ID sign-in did not work. Use your PIN."
+  },
+  "account": {
+    "pinTitle": "Set your own PIN", "pinStarterHint": "You are using a starter PIN. Choose your own 6-digit PIN to continue.",
+    "pinHint": "Change the PIN you use to sign in.", "currentPin": "Current PIN", "starterPin": "Starter PIN",
+    "newPin": "New PIN", "confirmPin": "Type the new PIN again",
+    "pinRules": "6 digits. Not the same digit six times and not a sequence like 123456.",
+    "pinMismatch": "The two new PINs do not match.", "changePin": "Change PIN",
+    "totpTitle": "Turn on 2-step verification",
+    "totpIntro": "Your role needs a second check at sign-in. You will need a free authenticator app such as Google Authenticator or Microsoft Authenticator.",
+    "totpStep1": "1. Tap the button to show your QR code.", "totpStep2": "2. In the app, add an account and scan the code (or type the key).",
+    "totpStep3": "3. Enter the 6-digit code the app shows.", "codeLabel": "6-digit code from the app", "showQr": "Show QR code",
+    "qrAlt": "QR code to add MMGC-360 to your authenticator app", "secretLabel": "Key (if you cannot scan)",
+    "turnOn": "Turn on", "totpAlreadyOn": "2-step verification is already on for your account.", "goHome": "Go to My actions",
+    "profileTitle": "My account", "twoStep": "2-step verification", "twoStepOn": "On", "twoStepOff": "Off",
+    "passkeysTitle": "Fingerprint / Face ID", "passkeysIntro": "Sign in on this phone or computer with your fingerprint or face instead of typing your PIN.",
+    "addPasskey": "Add this device", "deviceName": "Device name", "devicePlaceholder": "e.g. Meena's phone",
+    "passkeyAdded": "This device can now sign you in.", "removePasskey": "Remove", "passkeyRemoved": "Device removed.",
+    "noPasskeys": "No devices added yet.", "lastUsed": "Last used {when}", "neverUsed": "Never used",
+    "passkeyUnsupported": "This browser cannot use fingerprint / Face ID sign-in."
+  },
+  "home": {
+    "title": "My actions", "subtitle": "Good to see you, {name}.", "actionsTitle": "Waiting for you",
+    "nothingTitle": "Nothing needs you right now.", "nothingBody": "New work will appear here, oldest first.",
+    "goldRateWaiting": "Approve today's gold rate · {purity}", "proposedBy": "Proposed by {name} · {when}",
+    "ratesTitle": "Today's gold rate", "rateNotSet": "Not set yet", "perGram": "per gram",
+    "pinChanged": "Your new PIN is saved.", "totpOn": "2-step verification is on."
+  },
+  "search": {
+    "placeholder": "Search name, mobile, CID, loan no, packet…  ( / )", "label": "Search",
+    "title": "Search", "resultsFor": "Results for “{q}”", "staffGroup": "Staff",
+    "noResults": "No matches. Try part of a name or at least 3 digits of a mobile number.", "typeMore": "Type at least 2 letters."
+  },
+  "staff": {
+    "title": "Staff", "subtitle": "{count, plural, one {# person} other {# people}}", "add": "Add staff",
+    "name": "Name", "mobile": "Mobile", "roles": "Roles", "department": "Department", "branch": "Branch", "status": "Status",
+    "empty": "No staff match these filters.", "statusInactive": "Inactive", "statusLocked": "Locked",
+    "statusStarterPin": "Starter PIN", "status2fa": "2-step on", "isHead": "Head of department",
+    "privilegedHint": "Only an MD can give the MD, OH or IT Admin role.", "create": "Create staff member",
+    "starterPinNotice": "Give this starter PIN to {name} in person: {pin}", "starterPinOnce": "It is shown only once. They must choose their own PIN when they first sign in.",
+    "openStaff": "Open their record", "details": "Details", "saveDetails": "Save details", "rolesTitle": "Roles",
+    "saveRoles": "Save roles", "security": "Sign-in and security", "resetPin": "Reset PIN",
+    "resetPinConfirm": "Yes, reset their PIN", "reset2fa": "Reset 2-step verification", "reset2faConfirm": "Yes, reset 2-step",
+    "reset2faDone": "2-step verification reset. They will set it up again at next sign-in.",
+    "deactivate": "Deactivate", "deactivateConfirm": "Yes, deactivate now", "activate": "Activate",
+    "deactivated": "Deactivated. They are signed out everywhere.", "activated": "Activated.",
+    "showInactive": "Show inactive", "filter": "Filter", "searchStaff": "Name or mobile",
+    "selfNote": "This is your own account. Use My account to change your PIN.", "rolesSaved": "Roles saved. They will be signed out so the change applies."
+  },
+  "org": {
+    "title": "Branches & concerns", "subtitle": "Branches are places. Concerns are the companies loans are booked under (AP, GRC, MAX).",
+    "branches": "Branches", "concerns": "Concerns", "code": "Code", "name": "Name", "address": "Address",
+    "addBranch": "Add branch", "addConcern": "Add concern", "codeHintBranch": "2–10 letters or digits, e.g. HO", "codeHintConcern": "2–6 letters, e.g. GRC",
+    "active": "Active", "empty": "None yet."
+  },
+  "settings": {
+    "title": "Settings", "subtitle": "Business rules for MMGC. Only MDs can change them. Every change is versioned and audited.",
+    "reason": "Reason for this change", "reasonHint": "Optional, but helps later", "saved": "Saved as a new version.",
+    "lastChanged": "Version {version} · changed by {name} on {date}", "usingDefault": "Using the default value",
+    "company": { "title": "Company", "desc": "Shown on receipts and messages.", "name": "Short name", "legalName": "Legal name", "address": "Address", "phone": "Phone", "gstin": "GSTIN" },
+    "ltv": { "title": "Loan-to-value risk bands", "desc": "Gold loans are grouped by how close the loan is to the gold's value.", "safeBelow": "Safe below (%)", "watchBelow": "Watch below (%)", "highBelow": "High below (%) — Critical above", "preview": "Safe < {safe} · Watch {safe}–{watch} · High {watch}–{high} · Critical {high}+" },
+    "approval": { "title": "Approval limits", "desc": "Loans up to this amount can be approved by the OH. Larger ones need an MD.", "ohMax": "OH can approve up to (₹)" },
+    "cash": { "title": "Cash limits", "desc": "Cash transactions at or above these amounts are blocked. Confirm with MMGC's chartered accountant.", "receiptBlockAt": "Block a cash receipt of (₹) or more", "loanCashBlockAt": "Block a cash loan or repayment of (₹) or more" },
+    "purities": { "title": "Gold purities", "desc": "Purities used for gold rates and schemes.", "ppt": "Purity (parts per 1000)", "label": "Label", "add": "Add purity" },
+    "series": { "title": "Loan number series", "desc": "How new loan numbers are made for each concern and loan type.", "concern": "Concern", "loanType": "Loan type", "prefix": "Prefix", "nextNumber": "Next number", "padding": "Digits", "add": "Add series", "example": "Next: {example}", "empty": "No series yet." },
+    "templates": { "title": "WhatsApp reminder", "desc": "The message staff send from the WhatsApp button.", "reminder": "Reminder message", "placeholders": "You can use: {list}", "preview": "Preview" },
+    "sla": { "title": "Time limits", "desc": "How long work can wait before the system reminds and escalates.", "approvalOh": "OH approval (hours)", "approvalMd": "MD approval (hours)", "takeoverOpen": "Takeover money at risk (hours)", "packetInTransit": "Gold packet in transit (hours)" }
+  },
+  "schemes": {
+    "title": "Schemes", "subtitle": "Interest and lending rules. Changing a scheme creates a new version; existing loans keep theirs.",
+    "add": "Add scheme", "code": "Code", "name": "Name", "concern": "Concern", "loanType": "Loan type", "interest": "Interest",
+    "maxLtv": "Max LTV", "version": "Version", "status": "Status", "empty": "No schemes yet.",
+    "perMonth": "{rate} / month", "perYear": "{rate} / year", "method": "Interest method",
+    "methodMONTHLY": "Monthly rate", "methodDAILY": "Daily (annual rate)", "rate": "Interest rate (%)",
+    "rateHintMONTHLY": "Per month, e.g. 3 for 3% a month", "rateHintDAILY": "Per year, charged daily, e.g. 18",
+    "monthCounting": "How a month is counted", "CALENDAR": "Calendar month", "DAYS_30": "Every 30 days",
+    "partMonth": "Part of a month", "ROUND_UP": "Charge a full month", "PRO_RATA": "Charge only the days",
+    "minimumDays": "Minimum days charged", "graceDays": "Grace days after due date", "penalRate": "Penal interest (%)",
+    "penalBasis": "Penal interest is charged on", "OVERDUE_INTEREST": "Overdue interest", "OUTSTANDING_PRINCIPAL": "Outstanding principal",
+    "rounding": "Rounding", "PAISA": "To the paisa", "RUPEE": "To the nearest rupee", "RUPEE_UP": "Up to the next rupee",
+    "tenureMonths": "Tenure (months)", "maxLtvPct": "Maximum loan-to-value (%)", "ratePerGram": "Rate per gram (₹)",
+    "ratePerGramHint": "Leave blank for purities this scheme does not lend on.", "emiMethod": "EMI method", "FLAT": "Flat", "REDUCING": "Reducing balance",
+    "create": "Create scheme", "newVersion": "Save as version {next}", "versions": "Versions",
+    "versionLine": "v{version} · {name} · {date}", "activate": "Activate", "deactivate": "Deactivate", "current": "Current rules"
+  },
+  "goldRates": {
+    "title": "Gold rate", "subtitle": "One person proposes the daily rate; a different MD approves it. Every rate is kept.",
+    "today": "Current approved rates", "propose": "Propose a rate", "rateDate": "Rate date", "purity": "Purity",
+    "rate": "Rate per gram (₹)", "note": "Note", "submit": "Propose rate", "proposed": "Proposed. A different MD must approve it.",
+    "change": "Change from current rate: {pct}", "bigChange": "This is a big change. Please check the figure before an MD approves it.",
+    "pending": "Waiting for approval", "noPending": "Nothing waiting.", "approve": "Approve", "reject": "Reject",
+    "rejectNote": "Reason (optional)", "history": "Last 30 days", "PROPOSED": "Waiting", "APPROVED": "Approved", "REJECTED": "Rejected",
+    "proposedBy": "Proposed by", "decidedBy": "Decided by", "yourProposal": "Your proposal — another MD must approve",
+    "notSet": "Not set", "effectiveFrom": "from {date}", "status": "Status", "noHistory": "No rates in the last 30 days."
+  },
+  "audit": {
+    "title": "Audit log", "subtitle": "Every important action, who did it and when. It cannot be edited.",
+    "chainOk": "Audit chain checked: no tampering found.", "chainBroken": "Warning: the audit record was altered at entry #{seq}. Tell the MDs immediately.",
+    "entityType": "Record type", "action": "Action starts with", "filter": "Filter", "when": "When", "who": "Who",
+    "what": "Action", "entity": "Record", "reason": "Reason", "details": "Details", "before": "Before", "after": "After",
+    "older": "Older entries", "empty": "No entries match."
+  }
+}
