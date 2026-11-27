@@ -1,0 +1,97 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createTestDb, type TestDb } from '@mmgc/db/testing';
+import { authChallenges, eq, passkeys, staff } from '@mmgc/db';
+
+vi.mock('@simplewebauthn/server', async (orig) => ({
+  ...(await orig<typeof import('@simplewebauthn/server')>()),
+  verifyRegistrationResponse: vi.fn(),
+  verifyAuthenticationResponse: vi.fn(),
+}));
+import { verifyAuthenticationResponse, verifyRegistrationResponse } from '@simplewebauthn/server';
+
+import { makeStaff } from '../testing/fixtures';
+import {
+  ValidationError, finishPasskeyLogin, finishPasskeyRegistration, getSessionContext, listPasskeys, removePasskey,
+  startPasskeyLogin, startPasskeyRegistration,
+} from '../index';
+
+const cfg = { rpId: 'localhost', rpName: 'MMGC-360', origin: 'http://localhost:3200' };
+let t: TestDb;
+beforeAll(async () => { t = await createTestDb(); });
+afterAll(async () => { await t.drop(); });
+beforeEach(() => {
+  vi.mocked(verifyRegistrationResponse).mockReset();
+  vi.mocked(verifyAuthenticationResponse).mockReset();
+});
+
+const fakeRegistration = (id: string) =>
+  ({ verified: true, registrationInfo: { credential: { id, publicKey: new Uint8Array([1, 2, 3]), counter: 0, transports: ['internal'] } } }) as never;
+
+async function register(staffId: string, credId: string) {
+  await startPasskeyRegistration(t.db, cfg, staffId);
+  vi.mocked(verifyRegistrationResponse).mockResolvedValueOnce(fakeRegistration(credId));
+  await finishPasskeyRegistration(t.db, cfg, { staffId, response: { id: credId } as never, deviceName: 'Test phone' });
+}
+
+describe('passkey registration', () => {
+  it('stores a verified credential and consumes the challenge', async () => {
+    const s = await makeStaff(t.db, { roles: ['COLLECTION'] });
+    const options = await startPasskeyRegistration(t.db, cfg, s.id);
+    expect(options.rp.id).toBe('localhost');
+    expect(options.authenticatorSelection?.userVerification).toBe('required');
+    vi.mocked(verifyRegistrationResponse).mockResolvedValueOnce(fakeRegistration('cred-1'));
+    await finishPasskeyRegistration(t.db, cfg, { staffId: s.id, response: { id: 'cred-1' } as never, deviceName: "Dheepak's phone" });
+    expect((await listPasskeys(t.db, s.id)).map((p) => p.deviceName)).toEqual(["Dheepak's phone"]);
+    expect(await t.db.select().from(authChallenges).where(eq(authChallenges.staffId, s.id))).toHaveLength(0);
+  });
+
+  it('rejects when there is no live challenge or verification fails', async () => {
+    const s = await makeStaff(t.db, { roles: ['COLLECTION'] });
+    await expect(finishPasskeyRegistration(t.db, cfg, { staffId: s.id, response: {} as never, deviceName: 'x' })).rejects.toThrow(ValidationError);
+    await startPasskeyRegistration(t.db, cfg, s.id);
+    vi.mocked(verifyRegistrationResponse).mockResolvedValueOnce({ verified: false } as never);
+    await expect(finishPasskeyRegistration(t.db, cfg, { staffId: s.id, response: {} as never, deviceName: 'x' })).rejects.toThrow(ValidationError);
+  });
+
+  it('removes only your own passkey', async () => {
+    const a = await makeStaff(t.db, { roles: ['COLLECTION'] });
+    const b = await makeStaff(t.db, { roles: ['COLLECTION'] });
+    await register(a.id, 'cred-a');
+    await removePasskey(t.db, b.id, 'cred-a');
+    expect(await listPasskeys(t.db, a.id)).toHaveLength(1);
+    await removePasskey(t.db, a.id, 'cred-a');
+    expect(await listPasskeys(t.db, a.id)).toHaveLength(0);
+  });
+});
+
+describe('passkey login', () => {
+  it('signs in, marks the session 2-step verified, updates the counter, single-use challenge', async () => {
+    const s = await makeStaff(t.db, { roles: ['MD'], totpSecret: 'JBSWY3DPEHPK3PXP' });
+    await register(s.id, 'cred-md');
+    const { challengeId } = await startPasskeyLogin(t.db, cfg);
+    vi.mocked(verifyAuthenticationResponse).mockResolvedValueOnce({ verified: true, authenticationInfo: { newCounter: 7 } } as never);
+    const r = await finishPasskeyLogin(t.db, cfg, { challengeId, response: { id: 'cred-md' } as never });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const ctx = await getSessionContext(t.db, r.token);
+    expect(ctx?.mfaVerified).toBe(true);
+    const [pk] = await t.db.select().from(passkeys).where(eq(passkeys.id, 'cred-md'));
+    expect(pk!.counter).toBe(7);
+    expect(pk!.lastUsedAt).not.toBeNull();
+    const again = await finishPasskeyLogin(t.db, cfg, { challengeId, response: { id: 'cred-md' } as never });
+    expect(again).toEqual({ ok: false, reason: 'INVALID' });
+  });
+
+  it('refuses an unknown credential, a failed check and an inactive person', async () => {
+    const s = await makeStaff(t.db, { roles: ['COLLECTION'] });
+    await register(s.id, 'cred-x');
+    let { challengeId } = await startPasskeyLogin(t.db, cfg);
+    expect(await finishPasskeyLogin(t.db, cfg, { challengeId, response: { id: 'nope' } as never })).toEqual({ ok: false, reason: 'INVALID' });
+    ({ challengeId } = await startPasskeyLogin(t.db, cfg));
+    vi.mocked(verifyAuthenticationResponse).mockResolvedValueOnce({ verified: false, authenticationInfo: { newCounter: 0 } } as never);
+    expect(await finishPasskeyLogin(t.db, cfg, { challengeId, response: { id: 'cred-x' } as never })).toEqual({ ok: false, reason: 'INVALID' });
+    await t.db.update(staff).set({ active: false }).where(eq(staff.id, s.id));
+    ({ challengeId } = await startPasskeyLogin(t.db, cfg));
+    expect(await finishPasskeyLogin(t.db, cfg, { challengeId, response: { id: 'cred-x' } as never })).toEqual({ ok: false, reason: 'INVALID' });
+  });
+});

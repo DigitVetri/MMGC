@@ -16,6 +16,8 @@
     "@mmgc/lending": "workspace:*",
     "@mmgc/platform": "workspace:*",
     "@mmgc/ui": "workspace:*",
+    "@simplewebauthn/browser": "^13.3.0",
+    "@simplewebauthn/server": "^13.3.3",
     "@tanstack/react-table": "^8.21.3",
     "clsx": "^2.1.1",
     "lucide-react": "^1.81.0",

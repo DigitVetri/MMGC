@@ -32,7 +32,7 @@ export async function login(page: Page, mobile: string, pin: string): Promise<vo
   await page.goto('/login');
   await page.getByLabel('Mobile number').fill(mobile);
   await page.getByLabel('PIN', { exact: true }).fill(pin);
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 }
 
 export async function loginAs(page: Page, user: E2EUser): Promise<void> {

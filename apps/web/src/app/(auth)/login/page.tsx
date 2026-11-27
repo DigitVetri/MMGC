@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation';
 import { getTranslations } from 'next-intl/server';
 import { getCurrentUser } from '@/server/session';
 import { LoginForm } from './login-form';
+import { PasskeyButton } from './passkey-button';
 
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ next?: string }> }) {
   const user = await getCurrentUser();
@@ -33,6 +34,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
             <p className="text-sm text-muted">{t('signInHint')}</p>
           </div>
           <LoginForm next={next ?? ''} />
+          <PasskeyButton />
         </div>
       </section>
     </main>
