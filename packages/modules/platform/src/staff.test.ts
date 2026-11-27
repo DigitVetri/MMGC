@@ -1,10 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { makeStaff, seedBranch } from './testing/fixtures';
+import { eq, staff, staffRoles } from '@mmgc/db';
 import {
-  ConflictError, ForbiddenError, ValidationError, createStaff, getStaff, listAudit, listStaff, loginWithPin,
-  resetStaffPin, setStaffActive, setStaffRoles, updateStaff,
+  ConflictError, ForbiddenError, NotFoundError, ValidationError, createStaff, getStaff, listAudit, listStaff, loginWithPin,
+  resetStaffPin, resetStaffTotp, setStaffActive, setStaffRoles, updateStaff,
 } from './index';
+import { randomUUID } from 'node:crypto';
 
 let t: TestDb;
 let md: Awaited<ReturnType<typeof makeStaff>>;
@@ -96,6 +98,92 @@ describe('MD concurrency', () => {
       expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
       const active = (await listStaff(t2.db)).filter((s) => s.roles.includes('MD'));
       expect(active.length).toBeGreaterThanOrEqual(1);
+      expect(results.filter((r) => r.status === 'rejected')).toHaveLength(1);
+    } finally {
+      await t2.drop();
+    }
+  });
+});
+
+describe('fix round 1', () => {
+  const details = (over: Record<string, unknown> = {}) => ({ name: 'Someone', branchId, department: 'COLLECTION', isDepartmentHead: false, ...over });
+
+  it('resetStaffTotp clears counters and the lock', async () => {
+    const c = await makeStaff(t.db, { roles: ['COLLECTION'], totpSecret: 'JBSWY3DPEHPK3PXP' });
+    await t.db.update(staff).set({ failedPinAttempts: 4, failedTotpAttempts: 3, lockedUntil: new Date(Date.now() + 3_600_000) }).where(eq(staff.id, c.id));
+    await resetStaffTotp(t.db, it_.actor, c.id);
+    const [row] = await t.db.select().from(staff).where(eq(staff.id, c.id));
+    expect(row).toMatchObject({ failedPinAttempts: 0, failedTotpAttempts: 0, lockedUntil: null, totpEnabledAt: null });
+  });
+  it('updateStaff refuses editing yourself', async () => {
+    await expect(updateStaff(t.db, it_.actor, it_.id, details())).rejects.toThrow(/cannot change your own staff record/);
+  });
+  it('dedupes duplicate roles on create and setStaffRoles', async () => {
+    const { staffId } = await createStaff(t.db, md.actor, input({ mobile: '9843100010', roles: ['COLLECTION', 'COLLECTION'] }));
+    expect((await getStaff(t.db, staffId)).roles).toEqual(['COLLECTION']);
+    await setStaffRoles(t.db, md.actor, staffId, ['ACCOUNTS', 'ACCOUNTS']);
+    expect((await getStaff(t.db, staffId)).roles).toEqual(['ACCOUNTS']);
+  });
+  it('unknown or inactive branch gives a plain message', async () => {
+    const c = await makeStaff(t.db, { roles: ['COLLECTION'] });
+    const pick = (e: unknown) => e instanceof ValidationError && e.fieldErrors.branchId === 'Pick a branch';
+    await expect(createStaff(t.db, it_.actor, input({ mobile: '9843100011', branchId: randomUUID() }))).rejects.toSatisfy(pick);
+    await expect(updateStaff(t.db, it_.actor, c.id, details({ branchId: randomUUID() }))).rejects.toSatisfy(pick);
+    const closed = await seedBranch(t.db, 'OLD');
+    const { branches } = await import('@mmgc/db');
+    await t.db.update(branches).set({ active: false }).where(eq(branches.id, closed.id));
+    await expect(createStaff(t.db, it_.actor, input({ mobile: '9843100012', branchId: closed.id }))).rejects.toSatisfy(pick);
+    await expect(updateStaff(t.db, it_.actor, c.id, details({ branchId: closed.id }))).rejects.toSatisfy(pick);
+  });
+  it('unknown staff id gives NotFound and no audit row', async () => {
+    const ghost = randomUUID();
+    await expect(setStaffRoles(t.db, md.actor, ghost, ['COLLECTION'])).rejects.toThrow(NotFoundError);
+    await expect(setStaffActive(t.db, md.actor, ghost, false)).rejects.toThrow(NotFoundError);
+    await expect(resetStaffPin(t.db, md.actor, ghost)).rejects.toThrow(NotFoundError);
+    await expect(resetStaffTotp(t.db, md.actor, ghost)).rejects.toThrow(NotFoundError);
+    expect(await listAudit(t.db, { entityId: ghost })).toHaveLength(0);
+  });
+  it('listStaff search escapes backslash and wildcards', async () => {
+    await expect(listStaff(t.db, { q: 'abc\\' })).resolves.toEqual([]);
+    await expect(listStaff(t.db, { q: '50%' })).resolves.toEqual([]);
+    expect((await listStaff(t.db)).length).toBeGreaterThan(0);
+    expect(await listStaff(t.db, { q: '%' })).toEqual([]);
+  });
+  it('IT/HR cannot touch an MD', async () => {
+    const hr = await makeStaff(t.db, { roles: ['HR_ADMIN'] });
+    const target = await makeStaff(t.db, { roles: ['MD'] });
+    const off = await makeStaff(t.db, { roles: ['MD'], active: false });
+    for (const actor of [it_.actor, hr.actor]) {
+      await expect(updateStaff(t.db, actor, target.id, details())).rejects.toThrow(ForbiddenError);
+      await expect(resetStaffPin(t.db, actor, target.id)).rejects.toThrow(ForbiddenError);
+      await expect(resetStaffTotp(t.db, actor, target.id)).rejects.toThrow(ForbiddenError);
+      await expect(setStaffActive(t.db, actor, off.id, true)).rejects.toThrow(ForbiddenError);
+    }
+  });
+  it('removing MD from the last active MD is refused', async () => {
+    const t2 = await createTestDb();
+    try {
+      const a = await makeStaff(t2.db, { roles: ['MD'] });
+      const b = await makeStaff(t2.db, { roles: ['MD'] });
+      await setStaffActive(t2.db, a.actor, b.id, false);
+      const other = await makeStaff(t2.db, { roles: ['MD'], active: false });
+      await expect(setStaffRoles(t2.db, other.actor, a.id, ['COLLECTION'])).rejects.toThrow(ConflictError);
+      expect((await t2.db.select().from(staffRoles).where(eq(staffRoles.staffId, a.id))).map((r) => r.role)).toEqual(['MD']);
+    } finally {
+      await t2.drop();
+    }
+  });
+  it('two MDs removing MD from each other: exactly one succeeds', async () => {
+    const t2 = await createTestDb();
+    try {
+      const a = await makeStaff(t2.db, { roles: ['MD'] });
+      const b = await makeStaff(t2.db, { roles: ['MD'] });
+      const results = await Promise.allSettled([
+        setStaffRoles(t2.db, a.actor, b.id, ['COLLECTION']),
+        setStaffRoles(t2.db, b.actor, a.id, ['COLLECTION']),
+      ]);
+      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      expect(results.filter((r) => r.status === 'rejected')).toHaveLength(1);
     } finally {
       await t2.drop();
     }

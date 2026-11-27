@@ -1,12 +1,12 @@
 import { z } from 'zod';
 import {
-  and, branches, eq, ilike, inArray, isUniqueViolation, ne, or, sql, staff, staffRoles, type Db, type DbOrTx,
+  and, branches, eq, ilike, inArray, isForeignKeyViolation, isUniqueViolation, ne, or, sql, staff, staffRoles, type Db, type DbOrTx,
 } from '@mmgc/db';
 import { DEPARTMENTS, ROLES, normalizeMobile, type Department, type Role } from '@mmgc/domain';
 import { recordAudit } from './audit';
 import { generateStarterPin, hashPin } from './auth/pin';
 import { revokeAllSessions, rolesOf } from './auth/sessions';
-import { ConflictError, ForbiddenError, NotFoundError, parseInput } from './errors';
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError, parseInput } from './errors';
 import { PRIVILEGED_ROLES, assertCan, canAssignRoles, type Actor } from './permissions';
 
 export interface StaffRow {
@@ -40,11 +40,12 @@ const detailsSchema = z.object({
   department: z.enum(DEPARTMENTS, 'Pick a department'),
   isDepartmentHead: z.boolean(),
 });
+const rolesField = z.array(z.enum(ROLES)).min(1, 'Pick at least one role').transform((r) => [...new Set(r)]);
 const createSchema = detailsSchema.extend({
   mobile: mobileField,
-  roles: z.array(z.enum(ROLES)).min(1, 'Pick at least one role'),
+  roles: rolesField,
 });
-const rolesSchema = z.array(z.enum(ROLES)).min(1, 'Pick at least one role');
+const rolesSchema = rolesField;
 
 async function hydrate(db: DbOrTx, rows: { st: typeof staff.$inferSelect; branchName: string }[]): Promise<StaffRow[]> {
   const ids = rows.map((r) => r.st.id);
@@ -75,7 +76,7 @@ export async function listStaff(db: DbOrTx, f: { q?: string; includeInactive?: b
   const q = f.q?.trim();
   if (q) {
     const digits = q.replace(/\D/g, '');
-    conds.push(or(ilike(staff.name, `%${q.replace(/[%_]/g, '')}%`), ...(digits.length >= 3 ? [ilike(staff.mobile, `%${digits}%`)] : [])));
+    conds.push(or(ilike(staff.name, `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`), ...(digits.length >= 3 ? [ilike(staff.mobile, `%${digits}%`)] : [])));
   }
   const rows = await db
     .select({ st: staff, branchName: branches.name })
@@ -112,6 +113,19 @@ async function lockMdChanges(tx: DbOrTx): Promise<void> {
   await tx.execute(sql`SELECT pg_advisory_xact_lock(${MD_LOCK_KEY})`);
 }
 
+const PICK_BRANCH = () => new ValidationError('Pick a branch', { branchId: 'Pick a branch' });
+const staffNotFound = () => new NotFoundError('This staff member was not found.');
+
+async function assertStaffExists(db: DbOrTx, id: string): Promise<void> {
+  const [r] = await db.select({ id: staff.id }).from(staff).where(eq(staff.id, id)).limit(1);
+  if (!r) throw staffNotFound();
+}
+
+async function assertActiveBranch(db: DbOrTx, branchId: string): Promise<void> {
+  const [b] = await db.select({ active: branches.active }).from(branches).where(eq(branches.id, branchId));
+  if (!b?.active) throw PICK_BRANCH();
+}
+
 async function assertAnotherActiveMd(db: DbOrTx, excludingId: string): Promise<void> {
   const rows = await db
     .select({ id: staff.id })
@@ -130,6 +144,7 @@ export async function createStaff(db: Db, actor: Actor, input: unknown): Promise
   const pinHash = await hashPin(starterPin);
   try {
     return await db.transaction(async (tx) => {
+      await assertActiveBranch(tx, data.branchId);
       const [existing] = await tx.select({ id: staff.id }).from(staff).where(eq(staff.mobile, data.mobile)).limit(1);
       if (existing) throw new ConflictError('A staff member with this mobile number already exists.');
       const [row] = await tx
@@ -145,15 +160,22 @@ export async function createStaff(db: Db, actor: Actor, input: unknown): Promise
     });
   } catch (e) {
     if (isUniqueViolation(e)) throw new ConflictError('A staff member with this mobile number already exists.');
+    if (isForeignKeyViolation(e)) throw PICK_BRANCH();
     throw e;
   }
 }
 
 export async function updateStaff(db: Db, actor: Actor, staffId: string, input: unknown): Promise<void> {
+  assertCan(actor, 'admin.staff.manage');
   const data = parseInput(detailsSchema, input);
+  if (actor.staffId === staffId) throw new ForbiddenError('You cannot change your own staff record. Ask another admin.');
+  // Known limitation (documented, not fixed): the actor's roles come from the caller's session and are not
+  // re-read under a lock, and the target row is not locked FOR UPDATE here; a concurrent role change on the
+  // target can interleave with this edit. Details edits are low-risk, so we accept this.
   await db.transaction(async (tx) => {
     await assertMayManage(tx, actor, staffId);
     const before = await getStaff(tx, staffId);
+    await assertActiveBranch(tx, data.branchId);
     await tx.update(staff).set({ ...data, updatedAt: new Date() }).where(eq(staff.id, staffId));
     await recordAudit(tx, {
       actorStaffId: actor.staffId, action: 'staff.updated', entityType: 'staff', entityId: staffId,
@@ -165,23 +187,27 @@ export async function updateStaff(db: Db, actor: Actor, staffId: string, input: 
 
 export async function setStaffRoles(db: Db, actor: Actor, staffId: string, roles: unknown): Promise<void> {
   const next = parseInput(rolesSchema, roles);
+  assertCan(actor, 'admin.staff.manage');
   if (actor.staffId === staffId) throw new ForbiddenError('You cannot change your own roles. Ask another admin.');
   await db.transaction(async (tx) => {
     await lockMdChanges(tx);
+    await assertStaffExists(tx, staffId);
     const current = await assertMayManage(tx, actor, staffId);
     if (!canAssignRoles(actor.roles, next)) throw new ForbiddenError('Only an MD can give the MD, OH or IT Admin role.');
     if (current.includes('MD') && !next.includes('MD')) await assertAnotherActiveMd(tx, staffId);
     await tx.delete(staffRoles).where(eq(staffRoles.staffId, staffId));
-    await tx.insert(staffRoles).values([...new Set(next)].map((role) => ({ staffId, role })));
+    await tx.insert(staffRoles).values(next.map((role) => ({ staffId, role })));
     await revokeAllSessions(tx, staffId);
     await recordAudit(tx, { actorStaffId: actor.staffId, action: 'staff.roles_changed', entityType: 'staff', entityId: staffId, before: current, after: next });
   });
 }
 
 export async function setStaffActive(db: Db, actor: Actor, staffId: string, active: boolean): Promise<void> {
+  assertCan(actor, 'admin.staff.manage');
   if (actor.staffId === staffId) throw new ForbiddenError('You cannot deactivate your own account.');
   await db.transaction(async (tx) => {
     await lockMdChanges(tx);
+    await assertStaffExists(tx, staffId);
     const roles = await assertMayManage(tx, actor, staffId);
     if (!active && roles.includes('MD')) await assertAnotherActiveMd(tx, staffId);
     await tx.update(staff).set({ active, updatedAt: new Date() }).where(eq(staff.id, staffId));
@@ -191,10 +217,12 @@ export async function setStaffActive(db: Db, actor: Actor, staffId: string, acti
 }
 
 export async function resetStaffPin(db: Db, actor: Actor, staffId: string): Promise<{ starterPin: string }> {
+  assertCan(actor, 'admin.staff.manage');
   if (actor.staffId === staffId) throw new ForbiddenError('Use "Change PIN" on your own account.');
   const starterPin = generateStarterPin();
   const pinHash = await hashPin(starterPin);
   await db.transaction(async (tx) => {
+    await assertStaffExists(tx, staffId);
     await assertMayManage(tx, actor, staffId);
     await tx.update(staff).set({ pinHash, pinIsStarter: true, failedPinAttempts: 0, failedTotpAttempts: 0, lockedUntil: null, updatedAt: new Date() }).where(eq(staff.id, staffId));
     await revokeAllSessions(tx, staffId);
@@ -205,9 +233,11 @@ export async function resetStaffPin(db: Db, actor: Actor, staffId: string): Prom
 
 export async function resetStaffTotp(db: Db, actor: Actor, staffId: string): Promise<void> {
   if (actor.staffId === staffId) throw new ForbiddenError('Ask another admin to reset your 2-step verification.');
+  assertCan(actor, 'admin.staff.manage');
   await db.transaction(async (tx) => {
+    await assertStaffExists(tx, staffId);
     await assertMayManage(tx, actor, staffId);
-    await tx.update(staff).set({ totpSecretEnc: null, totpEnabledAt: null, totpLastStep: null, failedTotpAttempts: 0, updatedAt: new Date() }).where(eq(staff.id, staffId));
+    await tx.update(staff).set({ totpSecretEnc: null, totpEnabledAt: null, totpLastStep: null, failedPinAttempts: 0, failedTotpAttempts: 0, lockedUntil: null, updatedAt: new Date() }).where(eq(staff.id, staffId));
     await revokeAllSessions(tx, staffId);
     await recordAudit(tx, { actorStaffId: actor.staffId, action: 'staff.totp_reset', entityType: 'staff', entityId: staffId });
   });

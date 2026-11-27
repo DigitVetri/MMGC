@@ -9,3 +9,4 @@ function pgCode(e: unknown): string | undefined {
 export const isUniqueViolation = (e: unknown) => pgCode(e) === '23505';
 export const isCheckViolation = (e: unknown) => pgCode(e) === '23514';
 export const isRaisedException = (e: unknown) => pgCode(e) === 'P0001';
+export const isForeignKeyViolation = (e: unknown) => pgCode(e) === '23503';
