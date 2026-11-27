@@ -8,6 +8,13 @@
       "when": 1795804210309,
       "tag": "0000_extensions",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1795804303422,
+      "tag": "0001_org_auth",
+      "breakpoints": true
     }
   ]
 }
