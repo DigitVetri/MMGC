@@ -1,6 +1,10 @@
-import type { ReactNode } from 'react';
+import { cloneElement, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { cn } from './cn';
 
+/**
+ * Label + control + hint/error. The single child control gets `aria-describedby`
+ * (`${htmlFor}-hint` or `${htmlFor}-error`) and `aria-invalid` unless it sets them itself.
+ */
 export function Field({
   label,
   htmlFor,
@@ -16,15 +20,24 @@ export function Field({
   children: ReactNode;
   className?: string;
 }) {
+  const hintId = `${htmlFor}-hint`;
+  const errorId = `${htmlFor}-error`;
+  const describedBy = error ? errorId : hint ? hintId : undefined;
+  const control = isValidElement(children)
+    ? cloneElement(children as ReactElement<Record<string, unknown>>, {
+        'aria-describedby': (children.props as Record<string, unknown>)['aria-describedby'] ?? describedBy,
+        'aria-invalid': (children.props as Record<string, unknown>)['aria-invalid'] ?? !!error,
+      })
+    : children;
   return (
     <div className={cn('space-y-1.5', className)}>
       <label htmlFor={htmlFor} className="block text-sm font-medium text-ink">
         {label}
       </label>
-      {children}
-      {hint && !error && <p className="text-xs text-muted">{hint}</p>}
+      {control}
+      {hint && !error && <p id={hintId} className="text-xs text-muted">{hint}</p>}
       {error && (
-        <p className="text-xs text-danger" role="alert">
+        <p id={errorId} className="text-xs text-danger" role="alert">
           {error}
         </p>
       )}

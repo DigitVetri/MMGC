@@ -11,7 +11,7 @@ const base =
 const variants: Record<ButtonVariant, string> = {
   primary: 'bg-navy text-on-navy hover:bg-navy/90',
   secondary: 'border border-line bg-surface text-ink hover:bg-sunken',
-  danger: 'bg-danger text-white hover:bg-danger/90',
+  danger: 'bg-danger text-white hover:bg-danger/90 dark:bg-[#b83227] dark:hover:bg-[#b83227]/85',
   ghost: 'text-ink hover:bg-sunken',
 };
 const sizes: Record<ButtonSize, string> = {

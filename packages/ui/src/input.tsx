@@ -3,7 +3,7 @@ import { cn } from './cn';
 
 const field =
   'block w-full rounded-lg border border-line bg-surface px-3 text-ink placeholder:text-muted ' +
-  'focus:border-accent focus:outline-2 focus:outline-accent/30 aria-[invalid=true]:border-danger disabled:opacity-60';
+  'focus-visible:border-accent focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent aria-[invalid=true]:border-danger disabled:opacity-60';
 
 export function Input({ className, ...props }: ComponentProps<'input'>) {
   return <input className={cn(field, 'h-11 text-sm sm:h-10', className)} {...props} />;

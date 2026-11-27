@@ -16,4 +16,8 @@ describe('Money', () => {
     expect(container.textContent).toBe('₹64.83 Cr');
     expect(container.querySelector('span')?.getAttribute('title')).toBe('₹64,83,00,000.00');
   });
+  it('shows an em dash for a malformed string instead of throwing', () => {
+    const { container } = render(<Money paise="12.5abc" />);
+    expect(container.textContent).toBe('—');
+  });
 });

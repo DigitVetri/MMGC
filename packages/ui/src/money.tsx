@@ -13,7 +13,12 @@ export function Money({
   display?: PaiseDisplay;
   className?: string;
 }) {
-  const value = typeof paise === 'bigint' ? paise : BigInt(paise);
+  let value: bigint;
+  try {
+    value = typeof paise === 'bigint' ? paise : BigInt(paise);
+  } catch {
+    return <span className={cn('tabular-nums', className)}>—</span>;
+  }
   return (
     <span
       className={cn('tabular-nums', className)}

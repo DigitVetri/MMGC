@@ -8,3 +8,6 @@ export * from './page-header';
 export * from './money';
 export * from './empty-state';
 export * from './alert';
+export * from './table-meta';
+export * from './data-table';
+export * from './side-panel';
