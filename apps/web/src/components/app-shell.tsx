@@ -1,0 +1,197 @@
+'use client';
+import Image from 'next/image';
+import Link from 'next/link';
+import { usePathname } from 'next/navigation';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  Building2, Coins, Inbox, LogOut, Menu, Percent, ScrollText, Search, Settings, UserRound, Users, X,
+} from 'lucide-react';
+import { cn } from '@mmgc/ui';
+import type { IconName } from '@/nav';
+import { logoutAction } from '@/app/(auth)/login/actions';
+import { ThemeToggle } from './theme-toggle';
+
+const ICONS = {
+  inbox: Inbox, search: Search, coins: Coins, users: Users, building: Building2,
+  percent: Percent, settings: Settings, scroll: ScrollText,
+} satisfies Record<IconName, unknown>;
+
+export interface ShellNavItem {
+  href: string;
+  label: string;
+  icon: IconName;
+  section: 'work' | 'manage';
+}
+
+export interface ShellLabels {
+  work: string;
+  manage: string;
+  search: string;
+  searchLabel: string;
+  menu: string;
+  closeMenu: string;
+  signOut: string;
+  theme: string;
+  account: string;
+  skip: string;
+  main: string;
+}
+
+const isTyping = (t: EventTarget | null) =>
+  t instanceof HTMLElement && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName));
+
+export function AppShell({
+  user,
+  nav,
+  labels,
+  children,
+}: {
+  user: { name: string; roles: string };
+  nav: ShellNavItem[];
+  labels: ShellLabels;
+  children: ReactNode;
+}) {
+  const pathname = usePathname();
+  const [drawer, setDrawer] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  // Close the drawer whenever the route changes.
+  const [lastPath, setLastPath] = useState(pathname);
+  if (lastPath !== pathname) {
+    setLastPath(pathname);
+    setDrawer(false);
+  }
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === '/' && !isTyping(e.target)) {
+        e.preventDefault();
+        searchRef.current?.focus();
+      }
+      if (e.key === 'Escape') setDrawer(false);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, []);
+
+  const isActive = (href: string) => (href === '/' ? pathname === '/' : pathname.startsWith(href));
+
+  const navList = (
+    <nav aria-label={labels.main} className="flex-1 space-y-6 overflow-y-auto px-3 py-4">
+      {(['work', 'manage'] as const).map((section) => {
+        const items = nav.filter((i) => i.section === section);
+        if (items.length === 0) return null;
+        return (
+          <div key={section}>
+            <p className="px-3 pb-2 text-xs font-semibold uppercase tracking-wider text-muted">
+              {section === 'work' ? labels.work : labels.manage}
+            </p>
+            <ul className="space-y-1">
+              {items.map((i) => {
+                const Icon = ICONS[i.icon];
+                const active = isActive(i.href);
+                return (
+                  <li key={i.href}>
+                    <Link
+                      href={i.href}
+                      aria-current={active ? 'page' : undefined}
+                      className={cn(
+                        'flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm',
+                        active ? 'bg-navy-soft font-semibold text-navy' : 'text-ink hover:bg-surface',
+                      )}
+                    >
+                      <Icon className="size-4" aria-hidden />
+                      {i.label}
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        );
+      })}
+    </nav>
+  );
+
+  const footer = (
+    <div className="space-y-1 border-t border-line p-3">
+      <div className="px-3 pb-2">
+        <p className="text-sm font-semibold text-ink">{user.name}</p>
+        <p className="text-xs text-muted">{user.roles}</p>
+      </div>
+      <Link href="/account" className="flex items-center gap-3 rounded-lg px-3 py-2 text-sm text-ink hover:bg-surface">
+        <UserRound className="size-4" aria-hidden />
+        {labels.account}
+      </Link>
+      <ThemeToggle label={labels.theme} />
+      <form action={logoutAction}>
+        <button type="submit" className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm text-ink hover:bg-surface">
+          <LogOut className="size-4" aria-hidden />
+          {labels.signOut}
+        </button>
+      </form>
+    </div>
+  );
+
+  const brand = (
+    <Link href="/" className="flex items-center gap-3 px-6 py-5">
+      <Image src="/brand/mmgc-mark-64.png" alt="" width={32} height={32} />
+      <span className="font-serif text-lg text-ink">MMGC-360</span>
+    </Link>
+  );
+
+  return (
+    <div className="min-h-dvh lg:grid lg:grid-cols-[16rem_1fr]">
+      <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded focus:bg-surface focus:px-3 focus:py-2">
+        {labels.skip}
+      </a>
+      <aside className="sticky top-0 hidden h-dvh flex-col border-r border-line bg-sunken lg:flex">
+        {brand}
+        {navList}
+        {footer}
+      </aside>
+
+      {drawer && (
+        <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true">
+          <div className="absolute inset-0 bg-ink/40" onClick={() => setDrawer(false)} aria-hidden />
+          <aside className="absolute inset-y-0 left-0 flex w-72 max-w-[85vw] flex-col bg-sunken shadow-xl">
+            <div className="flex items-center justify-between pr-3">
+              {brand}
+              <button type="button" onClick={() => setDrawer(false)} aria-label={labels.closeMenu} className="rounded-lg p-2 hover:bg-surface">
+                <X className="size-5" aria-hidden />
+              </button>
+            </div>
+            {navList}
+            {footer}
+          </aside>
+        </div>
+      )}
+
+      <div className="flex min-w-0 flex-col">
+        <header className="sticky top-0 z-30 flex items-center gap-3 border-b border-line bg-canvas/95 px-4 py-3 backdrop-blur lg:px-8">
+          <button type="button" className="rounded-lg p-2 hover:bg-sunken lg:hidden" aria-label={labels.menu} onClick={() => setDrawer(true)}>
+            <Menu className="size-5" aria-hidden />
+          </button>
+          <form action="/search" role="search" className="max-w-xl flex-1">
+            <label className="sr-only" htmlFor="global-search">{labels.searchLabel}</label>
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" aria-hidden />
+              <input
+                ref={searchRef}
+                id="global-search"
+                name="q"
+                type="search"
+                enterKeyHint="search"
+                placeholder={labels.search}
+                className="h-10 w-full rounded-lg border border-line bg-surface pl-9 pr-3 text-sm text-ink placeholder:text-muted"
+              />
+            </div>
+          </form>
+        </header>
+        <main id="main" className="flex-1 px-4 py-6 lg:px-8">
+          {children}
+        </main>
+      </div>
+    </div>
+  );
+}

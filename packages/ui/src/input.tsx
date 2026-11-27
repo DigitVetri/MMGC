@@ -1,11 +1,11 @@
-import type { InputHTMLAttributes, SelectHTMLAttributes, TextareaHTMLAttributes } from 'react';
+import type { ComponentProps, SelectHTMLAttributes, TextareaHTMLAttributes } from 'react';
 import { cn } from './cn';
 
 const field =
   'block w-full rounded-lg border border-line bg-surface px-3 text-ink placeholder:text-muted ' +
   'focus:border-accent focus:outline-2 focus:outline-accent/30 aria-[invalid=true]:border-danger disabled:opacity-60';
 
-export function Input({ className, ...props }: InputHTMLAttributes<HTMLInputElement>) {
+export function Input({ className, ...props }: ComponentProps<'input'>) {
   return <input className={cn(field, 'h-11 text-sm sm:h-10', className)} {...props} />;
 }
 
