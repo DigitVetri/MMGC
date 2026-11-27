@@ -1,0 +1,23 @@
+# brainstorm mockups
+.superpowers/
+# client recordings contain customer personal data (Aadhaar, phones) — never commit
+client-material/
+*.mp4
+# node / next
+node_modules/
+.next/
+out/
+dist/
+coverage/
+*.tsbuildinfo
+.turbo/
+# env & secrets
+.env
+.env.*
+!.env.example
+# local data
+data/
+*.log
+.DS_Store
+playwright-report/
+test-results/
