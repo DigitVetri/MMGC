@@ -1,0 +1,107 @@
+import { and, eq, gt, isNull, ne, sessions, staff, staffRoles, type Db, type DbOrTx } from '@mmgc/db';
+import type { Department, Role } from '@mmgc/domain';
+import { randomToken, sha256Hex } from '../crypto';
+import { requiresMfa, type Actor } from '../permissions';
+
+export const AUTH = {
+  maxFailures: 5,
+  lockMinutes: 15,
+  sessionAbsoluteHours: 12,
+  sessionIdleMinutes: 120,
+} as const;
+
+export interface SessionStaff {
+  id: string;
+  name: string;
+  mobile: string;
+  branchId: string;
+  department: Department;
+  isDepartmentHead: boolean;
+  pinIsStarter: boolean;
+  totpEnabled: boolean;
+}
+
+export interface SessionContext {
+  sessionId: string;
+  staff: SessionStaff;
+  roles: Role[];
+  mfaVerified: boolean;
+  mfaRequired: boolean;
+}
+
+export async function rolesOf(db: DbOrTx, staffId: string): Promise<Role[]> {
+  const rows = await db.select({ role: staffRoles.role }).from(staffRoles).where(eq(staffRoles.staffId, staffId));
+  return rows.map((r) => r.role).sort();
+}
+
+export async function createSession(
+  db: DbOrTx,
+  staffId: string,
+  opts: { mfaVerified: boolean; ip?: string | null; userAgent?: string | null },
+  now = new Date(),
+): Promise<string> {
+  const token = randomToken();
+  await db.insert(sessions).values({
+    id: sha256Hex(token),
+    staffId,
+    mfaVerified: opts.mfaVerified,
+    ip: opts.ip ?? null,
+    userAgent: opts.userAgent?.slice(0, 300) ?? null,
+    createdAt: now,
+    lastSeenAt: now,
+    expiresAt: new Date(now.getTime() + AUTH.sessionAbsoluteHours * 3_600_000),
+  });
+  return token;
+}
+
+export async function getSessionContext(db: Db, token: string, now = new Date()): Promise<SessionContext | null> {
+  const id = sha256Hex(token);
+  const [r] = await db
+    .select({ s: sessions, st: staff })
+    .from(sessions)
+    .innerJoin(staff, eq(staff.id, sessions.staffId))
+    .where(and(eq(sessions.id, id), isNull(sessions.revokedAt), gt(sessions.expiresAt, now)))
+    .limit(1);
+  if (!r || !r.st.active) return null;
+  const idleMs = now.getTime() - r.s.lastSeenAt.getTime();
+  if (idleMs > AUTH.sessionIdleMinutes * 60_000) {
+    await db.update(sessions).set({ revokedAt: now }).where(eq(sessions.id, id));
+    return null;
+  }
+  if (idleMs > 60_000) await db.update(sessions).set({ lastSeenAt: now }).where(eq(sessions.id, id));
+  const roles = await rolesOf(db, r.st.id);
+  return {
+    sessionId: id,
+    staff: {
+      id: r.st.id,
+      name: r.st.name,
+      mobile: r.st.mobile,
+      branchId: r.st.branchId,
+      department: r.st.department,
+      isDepartmentHead: r.st.isDepartmentHead,
+      pinIsStarter: r.st.pinIsStarter,
+      totpEnabled: r.st.totpEnabledAt !== null,
+    },
+    roles,
+    mfaVerified: r.s.mfaVerified,
+    mfaRequired: requiresMfa(roles),
+  };
+}
+
+export function actorFromSession(ctx: SessionContext): Actor {
+  return { staffId: ctx.staff.id, roles: ctx.roles, branchId: ctx.staff.branchId };
+}
+
+export async function markSessionMfaVerified(db: DbOrTx, sessionId: string): Promise<void> {
+  await db.update(sessions).set({ mfaVerified: true }).where(eq(sessions.id, sessionId));
+}
+
+export async function revokeSession(db: DbOrTx, token: string): Promise<void> {
+  await db.update(sessions).set({ revokedAt: new Date() }).where(eq(sessions.id, sha256Hex(token)));
+}
+
+export async function revokeAllSessions(db: DbOrTx, staffId: string, exceptSessionId?: string): Promise<void> {
+  const conds = [eq(sessions.staffId, staffId), isNull(sessions.revokedAt)];
+  if (exceptSessionId) conds.push(ne(sessions.id, exceptSessionId));
+  await db.update(sessions).set({ revokedAt: new Date() }).where(and(...conds));
+}

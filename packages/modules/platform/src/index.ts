@@ -1,2 +1,5 @@
 export * from './errors';
 export * from './permissions';
+export * from './crypto';
+export * from './audit';
+export * from './auth';
