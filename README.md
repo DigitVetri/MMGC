@@ -11,10 +11,12 @@ Built by DigitalVetri for Max O Max Gold Consulting (MMGC).
 ```bash
 corepack enable
 pnpm install
-cp .env.example .env    # set APP_ENCRYPTION_KEY and APP_LOOKUP_KEY (command inside the file)
+cp .env.example .env    # set APP_ENCRYPTION_KEY, APP_LOOKUP_KEY and APP_DB_PASSWORD (+ the same password in DATABASE_URL)
 ln -s ../../.env apps/web/.env
 pnpm services:up        # Postgres (:55432) + SeaweedFS S3 (:58333) in Docker
-pnpm db:migrate
+set -a; . ./.env; set +a
+pnpm db:migrate         # as the owner (DATABASE_OWNER_URL)
+pnpm db:app-user        # creates the app's DB user mmgc_web (see "Database roles")
 SEED_MD_MOBILE=98xxxxxxxx SEED_MD_NAME="Your Name" pnpm db:seed   # prints the first MD's starter PIN
 pnpm dev                # http://localhost:3200
 ```
@@ -37,11 +39,24 @@ docker compose --profile app up -d --build   # web on :3200, worker, migrations,
 curl -s localhost:3200/api/health
 ```
 
-This compose file is for local / VPS-dev use. It binds web to `127.0.0.1:3200` and its defaults are dev-only values. **Production must set these in `.env`** (compose reads `.env` for interpolation, so values there win over the defaults): `APP_ORIGIN` (default `http://localhost:3200`), `WEBAUTHN_RP_ID` (`localhost`), `SESSION_COOKIE_SECURE` (`false`; use `true` on https), `TRUSTED_PROXY_HOPS` (`0` when browsers reach the container directly, `1` behind one reverse proxy), and `DATABASE_URL_DOCKER` / `DATABASE_ADMIN_URL_DOCKER` (the in-network DB URLs; `DATABASE_URL` in `.env` points at `localhost` for host-side tooling, so compose uses its own variable). Use a non-superuser DB role and a strong password in production, never the `mmgc:mmgc` default.
+This compose file is for local / VPS-dev use. It binds web to `127.0.0.1:3200` and its defaults are dev-only values. **Production must set these in `.env`** (compose reads `.env` for interpolation, so values there win over the defaults): `APP_ORIGIN` (default `http://localhost:3200`), `WEBAUTHN_RP_ID` (`localhost`), `SESSION_COOKIE_SECURE` (`false`; use `true` on https), `TRUSTED_PROXY_HOPS` (`0` when browsers reach the container directly, `1` behind one reverse proxy), and `DATABASE_URL_DOCKER` / `DATABASE_ADMIN_URL_DOCKER` (the in-network DB URLs; `DATABASE_URL` in `.env` points at `localhost` for host-side tooling, so compose uses its own variable). web and worker connect as `APP_DB_USER` / `APP_DB_PASSWORD` (set it in `.env`; the `app-db-user` service creates the user after migrations). Use a strong owner password in production, never the `mmgc:mmgc` default.
 
 - Compose points `S3_ENDPOINT` at the `seaweedfs` container; other values come from `.env`.
 - web and worker use `restart: unless-stopped`. The worker has a healthcheck that passes while its heartbeat row is under 150 s old.
 - The worker and migrate containers run `tsx` directly; pnpm is not used (and nothing is downloaded) at container start.
+
+## Database roles (D10)
+
+- **Owner** (`DATABASE_OWNER_URL`, `mmgc` locally): owns every table. Used only by migrations and `pnpm db:app-user`.
+- **`mmgc_app`** (created by the migrations): a NOLOGIN role with read/write on all tables, sequences and functions, but not owner. A member cannot `ALTER`/`DROP`/`TRUNCATE` tables, `DISABLE TRIGGER`, or set `session_replication_role`, so the append-only guards (audit log, settings, scheme versions, customer and loan events, AI calls) hold even if the app is compromised. Tested in `apps/worker/src/ops/app-db-user.test.ts`.
+- **App user** (`APP_DB_USER`, default `mmgc_web`): the LOGIN user in `DATABASE_URL` for web and worker. `pnpm db:app-user` creates it (or rotates its password when re-run), grants it `mmgc_app` and `CONNECT`, lets it read the migrations journal (for `pg_dump`), and installs / hands over the `pgboss` job-queue schema to it. It refuses a superuser or a table owner. Passwords are read from the environment, never the command line. Docker compose runs this step as the `app-db-user` service before web and worker start.
+- After the migrations, check the role exists: `psql "$DATABASE_OWNER_URL" -c "SELECT rolname FROM pg_roles WHERE rolname = 'mmgc_app'"`. Migration 0013 skips creating it (with a NOTICE) when the migrating user lacks CREATEROLE; then create it once as a superuser by re-running that block of `packages/db/drizzle/0013_stage2_customers_kyc_import.sql`.
+
+## Security headers and sign-in protection
+
+- `src/proxy.ts` sends a per-request nonce CSP (`script-src 'nonce-…' 'strict-dynamic'`, no `unsafe-inline` for scripts) and, in https mode (`SESSION_COOKIE_SECURE=true` or production default), HSTS (2 years, sub-domains) and `upgrade-insecure-requests`. The session cookie is then named `__Host-mmgc_session`.
+- Sign-in guessing (D9): locks escalate 15 min → 1 h → 24 h; the second and later locks raise a My-actions item for IT Admin and MD. Failed sign-ins per IP are throttled over a sliding 15-minute window (needs a correct `TRUSTED_PROXY_HOPS`). A wrong PIN never says whether the account exists or is locked.
+- Nightly at 03:30 IST the worker verifies the audit chain (`audit.verify`, stored in `system_job_runs`); the audit page shows that result. A broken chain or a failed backup raises a My-actions item for IT Admin and MD. Each `system.backup` audit row carries the latest audit seq/hash (`auditAnchor`).
 
 ## Backups
 
