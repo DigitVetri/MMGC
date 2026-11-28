@@ -3,13 +3,13 @@ import {
   actionItems, and, appraisalGoldRates, appraisals, auditLog, customerEvents, customers, eq, goldRates, isNull, jewels, requests, schemeVersions,
   settings, type Db,
 } from '@mmgc/db';
-import { DEFAULT_GOLD_LOAN_CHAIN_VERSION, type JewelInput } from '@mmgc/domain';
+import { DEFAULT_GOLD_LOAN_CHAIN_VERSION } from '@mmgc/domain';
 import { TEST_SCHEME_CONFIG_V2, createTestDb, insertTestScheme, type TestDb } from '@mmgc/db/testing';
 import { ConflictError, ForbiddenError, NotFoundError, StaleEditError, ValidationError, listMyActionItems } from '@mmgc/platform';
 import { makeStaff, seedBranch, seedConcern, type TestStaff } from '@mmgc/platform/testing';
 import {
   addJewel, addJewelPhoto, cancelAppraisal, completeAppraisal, findDuplicateJewels, freeAppraisal, getAppraisal, listAppraisalQueue,
-  removeJewel, reopenAppraisal, requestAppraisal, schemeCandidates, startAppraisal, takeAppraisal, updateJewel,
+  removeJewel, reopenAppraisal, requestAppraisal, schemeCandidates, startAppraisal, takeAppraisal, updateJewel, type JewelInput,
 } from './index';
 
 const TODAY = '2026-11-28';
