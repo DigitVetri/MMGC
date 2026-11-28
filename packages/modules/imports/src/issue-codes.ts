@@ -19,6 +19,8 @@ export interface IssueCodeInfo {
   fix: string;
   /** Data-free description for AI explanations. */
   about: string;
+  /** A person must decide each issue on its own (no "accept all"). */
+  perRowOnly?: boolean;
 }
 
 const row = (severity: ImportIssueSeverity, fix: string, about: string, o: Partial<IssueCodeInfo> = {}): IssueCodeInfo => ({
@@ -79,7 +81,7 @@ export const ISSUE_CODES = {
   // Subtotals
   SUBTOTAL_MISMATCH: customer('BLOCKER', 'Correct the loan amounts or the subtotal in the sheet and upload again. If the loan rows are right, accept to import them as they are.', 'A customer subtotal row in the sheet does not equal the sum of that customer\'s loan rows, to the paisa.', { canAccept: true }),
   SHEET_TOTAL_MISMATCH: sheet('BLOCKER', 'Check for missing or extra rows. If the loan rows are right, accept to import them as they are.', 'A grand total row does not equal the sum of the sheet\'s loan rows.', { canAccept: true }),
-  IMPLICIT_SUBTOTAL: row('WARNING', 'If the row is a loan, add its loan number in the sheet and upload again.', 'A row with amounts but no loan number was taken as a customer subtotal (it adds up to the loans above it, or S.No and type are empty).', { canExclude: false }),
+  IMPLICIT_SUBTOTAL: row('BLOCKER', 'Accept only if the row really is a subtotal ("yes, this row is a subtotal"). If it is a loan, add its loan number in the sheet and upload again.', 'A row with amounts but no loan number looks like a customer subtotal (it adds up to the loans above it, or S.No and type are empty); a person must confirm it row by row.', { canAccept: true, canExclude: false, perRowOnly: true }),
   SUBTOTAL_UNREADABLE: row('WARNING', 'Correct the subtotal amount if it should be checked.', 'A subtotal cell could not be read, so that subtotal is not checked.', { canExclude: false }),
   // Customer level
   MISSING_CUSTOMER_NAME: customer('BLOCKER', 'Fill the customer name on at least one row, or map the name column.', 'A customer has no name on any row.'),

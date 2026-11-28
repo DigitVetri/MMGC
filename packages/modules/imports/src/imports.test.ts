@@ -415,6 +415,11 @@ describe('group decisions', () => {
     const open = await queryImportIssues(db, it_.actor, batchId, { code: 'SUBTOTAL_MISMATCH', status: 'open' });
     expect(open.rows.map((i) => i.rowNumber)).toEqual([3, 3]);
     await expect(resolveImportIssue(db, it_.actor, open.rows[0]!.id, { action: 'ACCEPT', reason: 'try' })).rejects.toThrow(/cannot just be accepted/);
+    // An inferred subtotal is confirmed row by row, never in bulk.
+    await expect(resolveImportIssueGroup(db, it_.actor, { batchId, code: 'IMPLICIT_SUBTOTAL', action: 'ACCEPT', reason: 'all subtotals' })).rejects.toThrow(/row by row/);
+    const implicit = (await queryImportIssues(db, it_.actor, batchId, { code: 'IMPLICIT_SUBTOTAL' })).rows[0]!;
+    expect(implicit.severity).toBe('BLOCKER');
+    await resolveImportIssue(db, it_.actor, implicit.id, { action: 'ACCEPT', reason: 'yes, this row is a subtotal' });
   });
 });
 

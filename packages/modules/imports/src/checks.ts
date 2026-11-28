@@ -383,10 +383,15 @@ class Engine {
     if (implicitShape) {
       // Only when it adds up to the loans above, or when S.No / Type are mapped (and empty here); otherwise it is a
       // loan row without a loan number (MISSING_SUB_HEAD below).
-      const addsUp = SUBTOTAL_FIELDS.some((f) => {
+      // "Adds up" = every filled amount equals the sum of the loans above, at least one of them is non-zero
+      // (₹0 = ₹0, e.g. a "-" due-now, proves nothing), and the pending principal, when filled, is non-zero.
+      const sumOf = (f: SubtotalField) => blockLoans.reduce((a, l) => a + (l.money[f] ?? 0n), 0n);
+      const filledAmounts = SUBTOTAL_FIELDS.flatMap((f) => {
         const m = money.get(f)!;
-        return m.status === 'ok' && m.paise === blockLoans.reduce((a, l) => a + (l.money[f] ?? 0n), 0n);
+        return m.status === 'ok' ? [{ f, paise: m.paise }] : [];
       });
+      const pp = filledAmounts.find((x) => x.f === 'pendingPrincipal');
+      const addsUp = filledAmounts.some((x) => x.paise !== 0n) && filledAmounts.every((x) => x.paise === sumOf(x.f)) && (!pp || pp.paise !== 0n);
       const structural = st.fieldIdx.has('sno') || st.fieldIdx.has('loanType');
       if (addsUp || structural) {
         this.subtotal(st, r, rowIndex, raw, money, undefined, cidOk, addsUp ? 'ADDS_UP' : 'STRUCTURE');
@@ -431,7 +436,7 @@ class Engine {
     const summed = (block?.rows ?? []).filter((l) => forCid === null || l.cid === forCid).map((l) => l.rowNumber);
     const rowsText = summed.length ? `row${summed.length === 1 ? '' : 's'} ${rowsList(summed)}` : 'no loan rows';
     if (implicit && forCid) {
-      this.issue('IMPLICIT_SUBTOTAL', { ...at, cid: forCid }, `This row has amounts but no loan number${implicit === 'STRUCTURE' ? ', S.No or type' : ''}, so it is taken as the subtotal of ${forCid} (${rowsText})${implicit === 'ADDS_UP' ? ', because it adds up to them' : ''}. If it is a loan, add its loan number and upload again.`);
+      this.issue('IMPLICIT_SUBTOTAL', { ...at, cid: forCid }, `This row has amounts but no loan number${implicit === 'STRUCTURE' ? ', S.No or type' : ''}, so it looks like the subtotal of ${forCid} (${rowsText})${implicit === 'ADDS_UP' ? ', because it adds up to them' : ''}. Confirm it is a subtotal; if it is a loan, add its loan number and upload again.`);
     }
     for (const [f, v] of Object.entries(values) as [SubtotalField, bigint][]) {
       const computed = grand ? st.sheetSum[f] : blockSum(f, forCid);
@@ -443,7 +448,7 @@ class Engine {
         this.issue('SHEET_TOTAL_MISMATCH', { ...at, column }, `Grand total ${column} is ${formatINR(v)} but the loan rows on sheet "${sheet}" add up to ${formatINR(computed)} (difference ${formatINR(diff)}).`);
       } else {
         // Accepting imports exactly the loan rows named here; an inferred subtotal might itself be a loan, so it cannot be accepted.
-        const mayBeLoan = implicit === 'STRUCTURE';
+        const mayBeLoan = implicit !== null;
         this.issue('SUBTOTAL_MISMATCH', { ...at, column, cid: forCid ?? undefined },
           `Subtotal for ${forCid ?? 'the customer above'}: ${column} is ${formatINR(v)} but the loan ${rowsText} add up to ${formatINR(computed)} (difference ${formatINR(diff)}). Accepting imports exactly those loan rows.${mayBeLoan ? ` Row ${r.rowNumber} has no loan number, so it was taken as a subtotal — if it is a loan, add its loan number and upload again.` : ''}`,
           { rows: summed.length, loanRows: summed, ...(mayBeLoan ? { canAccept: false, fix: 'Add the loan number if this row is a loan, or correct the subtotal, then upload again.' } : {}) });

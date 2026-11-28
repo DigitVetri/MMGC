@@ -20,7 +20,7 @@ import { z } from 'zod';
 import { loanKey, runChecks, type CheckOutput, type IssueSuggestion, type MappingOptions, type NormalisedLoan, type StoredMapping, type SubtotalCheck } from './checks';
 import { scanWorkbook, type SheetLayout, type WorkbookScan } from './detect';
 import { buildReportWorkbook } from './export';
-import { ISSUE_CODES, type IssueCode } from './issue-codes';
+import { ISSUE_CODES, type IssueCode, type IssueCodeInfo } from './issue-codes';
 import { buildCommitPlan, type IssueResolution, type PlannedCustomer } from './plan';
 import { UnreadableFileError, detectFileKind, type FileKind } from './reader';
 import { normaliseHeader, suggestByRules } from './synonyms';
@@ -704,7 +704,7 @@ export async function getIssueFacets(db: DbOrTx, actor: Actor, batchId: string) 
   const codes = new Map<string, { code: string; severity: ImportIssueSeverity; total: number; open: number; canAccept: boolean; canExclude: boolean }>();
   for (const r of rows) {
     const info = ISSUE_CODES[r.code as IssueCode];
-    const c = codes.get(r.code) ?? { code: r.code, severity: r.severity, total: 0, open: 0, canAccept: info?.canAccept ?? false, canExclude: info?.canExclude ?? false };
+    const c = codes.get(r.code) ?? { code: r.code, severity: r.severity, total: 0, open: 0, canAccept: (info?.canAccept ?? false) && !(info as IssueCodeInfo | undefined)?.perRowOnly, canExclude: info?.canExclude ?? false };
     c.total += Number(r.n);
     c.open += Number(r.open);
     codes.set(r.code, c);
@@ -783,8 +783,9 @@ const groupSchema = z.object({
 export async function resolveImportIssueGroup(db: Db, actor: Actor, input: unknown): Promise<number> {
   assertCan(actor, 'import.run');
   const v = parseInput(groupSchema, input);
-  const info = ISSUE_CODES[v.code as IssueCode];
+  const info: IssueCodeInfo | undefined = ISSUE_CODES[v.code as IssueCode];
   if (!info) throw new ValidationError('Unknown issue type.');
+  if (info.perRowOnly) throw new ValidationError('Each of these must be confirmed row by row.');
   if (!resolutionAllowed(v.code, info.severity, { ...info, scope: info.scope } as IssueSuggestion, { action: v.action, reason: v.reason })) {
     throw new ValidationError(notAllowedMessage(v.action));
   }

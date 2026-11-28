@@ -212,7 +212,7 @@ describe('runChecks: every issue kind is reported with sheet / row / column', ()
     const out = await check([{ name: 'S', rows }], { options: { defaultLoanType: 'GOLD' } });
     expect(out.rows.filter((r) => r.kind === 'SUBTOTAL').map((r) => r.rowNumber)).toEqual([4, 6, 7]);
     expect(out.totals.perCustomerPaise).toEqual({ CID0201: 30350n, CID0202: 5000n });
-    expect(out.issues.filter((i) => i.severity === 'BLOCKER').map((i) => i.code)).toEqual(['SHEET_TOTAL_MISMATCH']);
+    expect(out.issues.filter((i) => i.severity === 'BLOCKER').map((i) => i.code).sort()).toEqual(['IMPLICIT_SUBTOTAL', 'SHEET_TOTAL_MISMATCH']);
   });
 
   it('csv: PAN, branch, as-of column, combined last paid cell, rounded amounts, checksum-failing Aadhaar', async () => {
@@ -268,7 +268,7 @@ describe('runChecks: layouts that must never import wrong balances (review #1–
     adds[2] = [null, null, null, 100, 1];
     const b = await check([{ name: 'S', rows: adds }], { options: { defaultLoanType: 'GOLD' } });
     expect(b.rows.find((r) => r.rowNumber === 3)!.kind).toBe('SUBTOTAL');
-    expect(b.issues.find((i) => i.code === 'IMPLICIT_SUBTOTAL')).toMatchObject({ severity: 'WARNING', rowNumber: 3, message: expect.stringContaining('row 2') });
+    expect(b.issues.find((i) => i.code === 'IMPLICIT_SUBTOTAL')).toMatchObject({ severity: 'BLOCKER', rowNumber: 3, message: expect.stringContaining('row 2') });
     // S.No and Type mapped and empty: inferred subtotal even when it does not add up — the mismatch names the rows
     // and cannot simply be accepted (the row might be a loan).
     const structural: SheetValue[][] = [
@@ -283,6 +283,36 @@ describe('runChecks: layouts that must never import wrong balances (review #1–
     expect(mismatch.message).toMatch(/rows 2, 3/);
     expect(mismatch.suggestion).toMatchObject({ canAccept: false });
     expect(c.issues.some((i) => i.code === 'IMPLICIT_SUBTOTAL')).toBe(true);
+  });
+
+  it('#2b ₹0 = ₹0 never "adds up": a loan with due now "-" but no loan number stays a loan', async () => {
+    const rows: SheetValue[][] = [
+      ['CID', 'Name', 'Sub head', 'Pending principal', 'Pending int', 'Due now'],
+      ['CID0611', 'A', 'GRC 1', 100, 1, '-'],
+      [null, null, null, 70, 2, '-'],
+    ];
+    const out = await check([{ name: 'S', rows }], { options: { defaultLoanType: 'GOLD' } });
+    expect(out.rows.find((r) => r.rowNumber === 3)!.kind).toBe('DATA');
+    expect(out.issues.find((i) => i.rowNumber === 3 && i.code === 'MISSING_SUB_HEAD')).toBeTruthy();
+  });
+
+  it('#2c an equal-amount second loan without a loan number is never dropped without a decision', async () => {
+    const rows: SheetValue[][] = [
+      ['CID', 'Name', 'Sub head', 'Pending principal', 'Pending int'],
+      ['CID0621', 'A', 'GRC 1', 100, 1],
+      [null, null, null, 100, 1],
+    ];
+    const out = await check([{ name: 'S', rows }], { options: { defaultLoanType: 'GOLD' } });
+    const implicit = out.issues.find((i) => i.code === 'IMPLICIT_SUBTOTAL')!;
+    expect(implicit).toMatchObject({ severity: 'BLOCKER', rowNumber: 3, suggestion: { canAccept: true, canExclude: false } });
+    // Any difference on an inferred subtotal cannot simply be accepted.
+    const diff: SheetValue[][] = [
+      ['S.No', 'CID', 'Name', 'Sub head', 'Pending principal', 'Pending int'],
+      [1, 'CID0631', 'A', 'GRC 1', 100, 1],
+      [null, null, null, null, 100, 5],
+    ];
+    const d = await check([{ name: 'S', rows: diff }], { options: { defaultLoanType: 'GOLD' } });
+    expect(d.issues.find((i) => i.code === 'SUBTOTAL_MISMATCH')!.suggestion).toMatchObject({ canAccept: false });
   });
 
   it('#3 horizontally and 2-D merged amounts are counted once and announced', async () => {
