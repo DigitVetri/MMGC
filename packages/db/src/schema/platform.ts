@@ -17,8 +17,10 @@ export const idempotencyKeys = pgTable(
     action: text('action').notNull(),
     /** The first result, passed through toAuditJson (so denylisted keys are masked). */
     result: jsonb('result'),
-    /** sha256 of the unmasked result JSON. */
+    /** sha256 of the stored (masked) result JSON — never of the unmasked result (that would let a PIN be guessed). */
     resultHash: text('result_hash'),
+    /** Keyed hash of the submitted form fields (without the key): the same key with different values is refused. */
+    payloadHash: text('payload_hash'),
     createdAt: ts('created_at').notNull().defaultNow(),
     completedAt: ts('completed_at'),
   },
@@ -26,6 +28,7 @@ export const idempotencyKeys = pgTable(
     primaryKey({ columns: [t.staffId, t.key] }),
     check('idempotency_keys_key', sql`${t.key} ~ '^[A-Za-z0-9_-]{16,64}$'`),
     check('idempotency_keys_completed', sql`(${t.completedAt} IS NULL) = (${t.resultHash} IS NULL)`),
+    check('idempotency_keys_payload_hash', sql`${t.payloadHash} IS NULL OR ${t.payloadHash} ~ '^[0-9a-f]{64}$'`),
     index('idempotency_keys_created_idx').on(t.createdAt),
   ],
 );

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
+import { auditLog } from '@mmgc/db';
 import { listAudit, recordAudit, verifyAuditChain } from './audit';
 import { makeStaff } from './testing/fixtures';
 
@@ -22,5 +23,13 @@ describe('audit service', () => {
     const all = await listAudit(t.db, { actionPrefix: 'test.' });
     const older = await listAudit(t.db, { actionPrefix: 'test.', beforeSeq: all[0]!.seq });
     expect(older.map((r) => r.action)).toEqual(['test.first']);
+  });
+  it('masks values again when listing, so an old or hand-written row never shows a secret', async () => {
+    await t.db.insert(auditLog).values({
+      action: 'test.legacy', entityType: 'legacy', after: { aadharNo: '234123412346', note: 'id 2341 2341 2346', name: 'Kumar' }, reason: 'PAN ABCPE1234F',
+    });
+    const [row] = await listAudit(t.db, { entityType: 'legacy' });
+    expect(row!.after).toEqual({ aadharNo: '***', note: 'id ***', name: 'Kumar' });
+    expect(row!.reason).toBe('PAN ***');
   });
 });

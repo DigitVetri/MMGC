@@ -51,18 +51,20 @@ describe('branch scope (D1)', () => {
     expect(can(ops, 'customers.view')).toBe(true);
     expect(can(ops, 'customers.view', { branchId: 'B1' })).toBe(true);
     expect(can(ops, 'customers.view', { branchId: 'B2' })).toBe(false);
-    expect(branchScope(ops)).toBe('B1');
+    expect(branchScope(ops, 'customers.view')).toBe('B1');
   });
   it('an all-branch role sees every branch', () => {
     expect(can(actor(['COMPLIANCE']), 'customers.view', { branchId: 'B2' })).toBe(true);
-    expect(branchScope(actor(['MD']))).toBeNull();
+    expect(branchScope(actor(['MD']), 'customers.view')).toBeNull();
   });
   it('the branch freedom must come from a role that has the permission', () => {
     // IT Admin is all-branch but cannot view customers; Operations can, only in B1.
     const both = actor(['IT_ADMIN', 'OPERATIONS']);
     expect(can(both, 'customers.view', { branchId: 'B2' })).toBe(false);
     expect(branchScope(both, 'customers.view')).toBe('B1');
-    expect(branchScope(both)).toBeNull();
+    expect(branchScope(both, 'audit.view')).toBeNull();
+    // @ts-expect-error the permission is required (a missing one would count IT Admin's all-branch freedom)
+    expect(() => branchScope(both)).toThrow();
   });
   it('null/undefined branchId means no branch check; role arrays still work', () => {
     expect(can(actor(['OPERATIONS']), 'customers.view', { branchId: null })).toBe(true);
