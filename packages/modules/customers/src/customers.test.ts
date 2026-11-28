@@ -192,10 +192,22 @@ describe('registerCustomer', () => {
     expect(c!.riskFlags).toContain('DUPLICATE_OVERRIDDEN');
     expect(c!.duplicateOverrideReason).toBe('Different person, same family phone');
     const events = await t.db.select().from(customerEvents).where(eq(customerEvents.customerId, ok.customerId));
-    expect(events.map((e) => e.kind)).toContain('DUPLICATE_OVERRIDDEN');
+    expect(events.map((e) => e.kind)).toContain('DEDUPE_OVERRIDDEN');
     const [audit] = await t.db.select().from(auditLog).where(eq(auditLog.entityId, ok.customerId));
     expect(audit!.reason).toBe('Different person, same family phone');
     expect(JSON.stringify(audit!.after)).toContain(first.cid);
+  });
+
+  it('records marketing consent only when the customer said yes (source REGISTRATION)', async () => {
+    const no = await registerCustomer(t.db, ops.actor, base());
+    const yes = await registerCustomer(t.db, ops.actor, base({ marketingOptIn: true }));
+    const rows = await t.db.select().from(customers);
+    expect(rows.find((r) => r.id === no.customerId)).toMatchObject({ marketingOptIn: false, marketingOptInAt: null, marketingOptInSource: null });
+    const y = rows.find((r) => r.id === yes.customerId)!;
+    expect(y).toMatchObject({ marketingOptIn: true, marketingOptInSource: 'REGISTRATION' });
+    expect(y.marketingOptInAt).toBeInstanceOf(Date);
+    const [audit] = await t.db.select().from(auditLog).where(eq(auditLog.entityId, yes.customerId));
+    expect(audit!.after).toMatchObject({ marketingOptIn: true });
   });
 
   it('continues CIDs from the counter', async () => {

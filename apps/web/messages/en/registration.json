@@ -114,6 +114,8 @@
     "documents": "Document photos",
     "documentCount": "{count, plural, one {# photo} other {# photos}} to upload",
     "override": "Saving as a different person: {reason}",
+    "marketingOptIn": "May MMGC send offers on WhatsApp?",
+    "marketingOptInHint": "Tick only if the customer agrees. The answer and the date are recorded.",
     "save": "Save customer",
     "saving": "Saving…"
   },

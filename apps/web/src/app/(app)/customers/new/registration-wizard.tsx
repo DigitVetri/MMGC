@@ -416,6 +416,11 @@ export function RegistrationWizard({ branches, defaultBranchId }: { branches: Br
               <Summary label={t('fields.language')} value={t(`languages.${data.preferredLanguage}`)} />
               <Summary label={t('review.documents')} value={docs.length ? t('review.documentCount', { count: docs.length }) : ''} />
             </dl>
+            <label className="flex min-h-11 items-start gap-2 text-sm">
+              <input type="checkbox" checked={data.marketingOptIn} onChange={(e) => set('marketingOptIn', e.target.checked)} className="mt-0.5 size-4" aria-describedby="f-marketing-hint" />
+              <span>{t('review.marketingOptIn')}</span>
+            </label>
+            <p id="f-marketing-hint" className="-mt-3 text-xs text-muted">{t('review.marketingOptInHint')}</p>
             {data.override.confirmed && (candidates?.length ?? 0) > 0 && <Alert tone="warn">{t('review.override', { reason: data.override.reason })}</Alert>}
             {saveState.status === 'error' && (
               <Alert tone="danger">

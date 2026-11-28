@@ -70,7 +70,9 @@ describe('toRegisterPayload', () => {
     expect(p).toMatchObject({
       fullName: 'Kumar Ramasamy', aadhaarNumber: VALID_AADHAAR, aadhaarLast4: null, address: '12 Gandhi Street', pan: 'abcpk1234f',
       bankAccount: { accountNumber: '1234 5678 9012', ifsc: 'sbin0001234', bankName: 'SBI' }, duplicateOverride: null,
+      marketingOptIn: false,
     });
+    expect(toRegisterPayload(filled({ marketingOptIn: true }), []).marketingOptIn).toBe(true);
     expect(p.phones).toEqual([{ phone: '98765 43210', whatsapp: true, isPrimary: true }]);
     const last4 = toRegisterPayload(filled({ aadhaarInput: '2346', accountNumber: '', pan: ' ' }), []);
     expect(last4).toMatchObject({ aadhaarNumber: null, aadhaarLast4: '2346', bankAccount: null, pan: null });

@@ -105,6 +105,8 @@ const registerSchema = z
   .object({
     ...detailFields,
     branchId: z.uuid('Pick a branch').optional(),
+    /** "May MMGC send offers on WhatsApp?" — consent recorded with source REGISTRATION (T0 amendment, migration 0014). */
+    marketingOptIn: z.boolean().optional(),
     aadhaarQr: z.object({ status: z.enum(['VERIFIED', 'UNVERIFIED']), scannedAt: z.coerce.date() }).nullish(),
     phones: z.array(phoneSchema).min(1, 'Add at least one mobile number').max(MAX_CUSTOMER_PHONES, `Add at most ${MAX_CUSTOMER_PHONES} numbers`),
     duplicateOverride: z
@@ -265,7 +267,9 @@ export async function findDuplicateCandidates(db: DbOrTx, actor: Actor, input: D
 // ---------- register ----------
 
 /**
- * Registers a customer in one transaction: CID from the counter, phones (+ phone hashes), vault entries, risk flags
+ * Registers a customer in one transaction (event DEDUPE_OVERRIDDEN when a duplicate warning was overridden; optional
+ * `marketingOptIn: boolean` records WhatsApp-offers consent with source REGISTRATION):
+ * CID from the counter, phones (+ phone hashes), vault entries, risk flags
  * (AADHAAR_UNVERIFIED, DUPLICATE_OVERRIDDEN), customer_events REGISTERED, audit 'customer.registered' (masked).
  * Permission customers.create; branch defaults to the actor's. `input` is RegisterCustomerInput (validated here).
  *
@@ -330,6 +334,9 @@ export async function registerCustomer(db: Db, actor: Actor, input: unknown): Pr
         referralPartnerId: data.referralPartnerId ?? null,
         riskFlags,
         duplicateOverrideReason: override?.reason ?? null,
+        marketingOptIn: data.marketingOptIn === true,
+        marketingOptInAt: data.marketingOptIn === true ? new Date() : null,
+        marketingOptInSource: data.marketingOptIn === true ? 'REGISTRATION' : null,
         source: 'NATIVE',
         createdBy: actor.staffId,
       })
@@ -358,7 +365,7 @@ export async function registerCustomer(db: Db, actor: Actor, input: unknown): Pr
     }
     if (override) {
       await recordCustomerEvent(tx, {
-        customerId: customer.id, kind: 'DUPLICATE_OVERRIDDEN', actorStaffId: actor.staffId, summary: { candidateCids, reason: override.reason },
+        customerId: customer.id, kind: 'DEDUPE_OVERRIDDEN', actorStaffId: actor.staffId, summary: { candidateCids, reason: override.reason },
       });
     }
     await recordAudit(tx, {
@@ -370,6 +377,7 @@ export async function registerCustomer(db: Db, actor: Actor, input: unknown): Pr
         ...auditView(customer),
         phones: phones.map((p) => ({ phone: maskPhone(p.phone), isPrimary: p.isPrimary, whatsapp: p.whatsapp, mobileCheck: p.aadhaarMatch })),
         kyc,
+        marketingOptIn: customer.marketingOptIn,
         ...(override ? { duplicateOf: candidateCids } : {}),
       },
       reason: override?.reason ?? null,

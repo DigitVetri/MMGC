@@ -32,7 +32,7 @@ export async function searchCustomersAction(input: { text: string; page: number;
  * A double tap reveals twice and is audited twice (each counts toward the daily limit).
  */
 export async function revealKycAction(_p: ActionState, fd: FormData): Promise<ActionState<{ secretId: string; secret: string }>> {
-  return gatedAction({ permission: 'kyc.reveal' }, async (user) => {
+  return gatedAction({ permission: 'kyc.reveal', idempotency: false }, async (user) => {
     const secretId = str(fd, 'secretId');
     const r = await revealKycSecret(getDb(), user.actor, { customerId: str(fd, 'customerId'), secretId, reason: str(fd, 'reason') });
     return { data: { secretId, secret: r.secret } };

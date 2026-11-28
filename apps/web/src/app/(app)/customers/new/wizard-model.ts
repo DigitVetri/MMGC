@@ -52,13 +52,15 @@ export interface WizardData {
   ifsc: string;
   bankName: string;
   override: { confirmed: boolean; reason: string };
+  /** "May MMGC send offers on WhatsApp?" (review step); off unless the customer says yes. */
+  marketingOptIn: boolean;
 }
 
 export function emptyWizard(): WizardData {
   return {
     qr: null, manual: false, aadhaarInput: '', branchId: '', fullName: '', nickname: '', careOf: '', dob: '', gender: '', address: '',
     pincode: '', preferredLanguage: 'ta', phones: [{ phone: '', whatsapp: true, isPrimary: true }], pan: '', panName: '',
-    accountHolder: '', accountNumber: '', ifsc: '', bankName: '', override: { confirmed: false, reason: '' },
+    accountHolder: '', accountNumber: '', ifsc: '', bankName: '', override: { confirmed: false, reason: '' }, marketingOptIn: false,
   };
 }
 
@@ -141,6 +143,7 @@ export function toRegisterPayload(d: WizardData, candidateIds: string[]) {
       : null,
     preferredLanguage: d.preferredLanguage,
     duplicateOverride: d.override.confirmed ? { reason: d.override.reason.trim(), candidateIds } : null,
+    marketingOptIn: d.marketingOptIn === true,
   };
 }
 export type RegisterPayload = ReturnType<typeof toRegisterPayload>;

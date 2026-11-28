@@ -51,6 +51,7 @@ test('Operations registers a customer by hand; the vault keeps the numbers, the 
   await page.getByRole('button', { name: 'Continue' }).click();
   await expect(page.getByText('XXXX XXXX 2346 · Typed by hand (not verified)')).toBeVisible();
   await expect(page.getByText('XXXXXX234F')).toBeVisible();
+  await page.getByRole('checkbox', { name: 'May MMGC send offers on WhatsApp?' }).check();
   await page.getByRole('button', { name: 'Save customer' }).click();
   const done = page.getByRole('heading', { name: /Registered as CID\d{4,}/ });
   await expect(done).toBeVisible();
