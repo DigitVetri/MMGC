@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { makeStaff, seedBranch } from './testing/fixtures';
-import { auditLog, eq, and, isNull, passkeys, sessions, staff, staffRoles } from '@mmgc/db';
+import { actionItems, auditLog, eq, and, isNull, passkeys, sessions, staff, staffRoles } from '@mmgc/db';
+import { createActionItem } from './action-items';
 import { createSession } from './auth/sessions';
 import {
   ConflictError, ForbiddenError, NotFoundError, ValidationError, createStaff, getStaff, listAudit, listStaff, loginWithPin,
@@ -73,6 +74,18 @@ describe('roles, activation and resets', () => {
     const { starterPin } = await resetStaffPin(t.db, it_.actor, c.id);
     expect((await loginWithPin(t.db, { mobile: c.mobile, pin: c.pin })).ok).toBe(false);
     expect(await loginWithPin(t.db, { mobile: c.mobile, pin: starterPin })).toMatchObject({ ok: true, mustChangePin: true });
+  });
+  it('resetStaffPin and resetStaffTotp clear the lock escalation and close the repeated-lock alerts (D9)', async () => {
+    for (const reset of [resetStaffPin, resetStaffTotp] as const) {
+      const c = await makeStaff(t.db, { roles: ['COLLECTION'] });
+      await t.db.update(staff).set({ lockCount: 3, lastLockedAt: new Date() }).where(eq(staff.id, c.id));
+      await createActionItem(t.db, { kind: 'security.repeatedLocks', assigneeRole: 'MD', entityId: c.id, dedupeKey: `security.repeatedLocks:${c.id}:MD` });
+      await reset(t.db, md.actor, c.id);
+      const [row] = await t.db.select().from(staff).where(eq(staff.id, c.id));
+      expect(row).toMatchObject({ lockCount: 0, lastLockedAt: null });
+      const open = await t.db.select().from(actionItems).where(and(eq(actionItems.entityId, c.id), isNull(actionItems.doneAt)));
+      expect(open).toHaveLength(0);
+    }
   });
   it('updateStaff changes details and is audited', async () => {
     const c = await makeStaff(t.db, { roles: ['COLLECTION'] });

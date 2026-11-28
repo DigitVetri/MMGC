@@ -13,7 +13,7 @@ import { makeStaff } from '../testing/fixtures';
 import { createSession } from './sessions';
 import { sha256Hex } from '../crypto';
 import {
-  ValidationError, finishPasskeyLogin, finishPasskeyRegistration, getSessionContext, listPasskeys, removePasskey,
+  ValidationError, changePin, finishPasskeyLogin, finishPasskeyRegistration, getSessionContext, listPasskeys, removePasskey,
   startPasskeyLogin, startPasskeyRegistration,
 } from '../index';
 
@@ -30,7 +30,7 @@ const fakeRegistration = (id: string) =>
   ({ verified: true, registrationInfo: { credential: { id, publicKey: new Uint8Array([1, 2, 3]), counter: 0, transports: ['internal'] } } }) as never;
 
 async function register(staffId: string, credId: string) {
-  await startPasskeyRegistration(t.db, cfg, staffId);
+  await startPasskeyRegistration(t.db, cfg, staffId, { pin: '482915' });
   vi.mocked(verifyRegistrationResponse).mockResolvedValueOnce(fakeRegistration(credId));
   await finishPasskeyRegistration(t.db, cfg, { staffId, response: { id: credId } as never, deviceName: 'Test phone' });
 }
@@ -38,7 +38,7 @@ async function register(staffId: string, credId: string) {
 describe('passkey registration', () => {
   it('stores a verified credential and consumes the challenge', async () => {
     const s = await makeStaff(t.db, { roles: ['COLLECTION'] });
-    const options = await startPasskeyRegistration(t.db, cfg, s.id);
+    const options = await startPasskeyRegistration(t.db, cfg, s.id, { pin: '482915' });
     expect(options.rp.id).toBe('localhost');
     expect(options.authenticatorSelection?.userVerification).toBe('required');
     vi.mocked(verifyRegistrationResponse).mockResolvedValueOnce(fakeRegistration('cred-1'));
@@ -50,7 +50,7 @@ describe('passkey registration', () => {
   it('rejects when there is no live challenge or verification fails', async () => {
     const s = await makeStaff(t.db, { roles: ['COLLECTION'] });
     await expect(finishPasskeyRegistration(t.db, cfg, { staffId: s.id, response: {} as never, deviceName: 'x' })).rejects.toThrow(ValidationError);
-    await startPasskeyRegistration(t.db, cfg, s.id);
+    await startPasskeyRegistration(t.db, cfg, s.id, { pin: '482915' });
     vi.mocked(verifyRegistrationResponse).mockResolvedValueOnce({ verified: false } as never);
     await expect(finishPasskeyRegistration(t.db, cfg, { staffId: s.id, response: {} as never, deviceName: 'x' })).rejects.toThrow(ValidationError);
   });
@@ -139,7 +139,7 @@ describe('fix round 1: passkey hardening', () => {
 
   it('uses the supplied default device name when the field is empty', async () => {
     const s = await makeStaff(t.db, { roles: ['COLLECTION'] });
-    await startPasskeyRegistration(t.db, cfg, s.id);
+    await startPasskeyRegistration(t.db, cfg, s.id, { pin: '482915' });
     vi.mocked(verifyRegistrationResponse).mockResolvedValueOnce(fakeRegistration('cred-def'));
     await finishPasskeyRegistration(t.db, cfg, { staffId: s.id, response: { id: 'cred-def' } as never, deviceName: '  ', defaultDeviceName: 'Mera phone' });
     expect((await listPasskeys(t.db, s.id)).map((p) => p.deviceName)).toEqual(['Mera phone']);
@@ -149,11 +149,40 @@ describe('fix round 1: passkey hardening', () => {
 describe('audit IP', () => {
   it('adding and removing a device records the IP', async () => {
     const s = await makeStaff(t.db, { roles: ['COLLECTION'] });
-    await startPasskeyRegistration(t.db, cfg, s.id);
+    await startPasskeyRegistration(t.db, cfg, s.id, { pin: '482915' });
     vi.mocked(verifyRegistrationResponse).mockResolvedValueOnce(fakeRegistration('cred-ip'));
     await finishPasskeyRegistration(t.db, cfg, { staffId: s.id, response: { id: 'cred-ip' } as never, deviceName: 'IP phone', ip: '192.0.2.50' });
     await removePasskey(t.db, s.id, 'cred-ip', undefined, '192.0.2.51');
     const rows = await t.db.select({ action: auditLog.action, ip: auditLog.ip }).from(auditLog).where(eq(auditLog.entityId, s.id));
     expect(Object.fromEntries(rows.map((r) => [r.action, r.ip]))).toEqual({ 'auth.passkey_added': '192.0.2.50', 'auth.passkey_removed': '192.0.2.51' });
+  });
+});
+
+describe('D12: PIN before adding a device, PIN change removes devices', () => {
+  it('asks for the PIN again before a device can be added; a wrong PIN counts as a failure', async () => {
+    const s = await makeStaff(t.db, { roles: ['COLLECTION'] });
+    await expect(startPasskeyRegistration(t.db, cfg, s.id, { pin: '111112' })).rejects.toThrow(/PIN is not right/);
+    expect(await t.db.select().from(authChallenges).where(eq(authChallenges.staffId, s.id))).toHaveLength(0);
+    const [row] = await t.db.select().from(staff).where(eq(staff.id, s.id));
+    expect(row!.failedPinAttempts).toBe(1);
+    await expect(startPasskeyRegistration(t.db, cfg, s.id, { pin: s.pin })).resolves.toMatchObject({ rp: { id: 'localhost' } });
+  });
+
+  it('refuses while the account is locked, and locks after repeated wrong PINs', async () => {
+    const s = await makeStaff(t.db, { roles: ['COLLECTION'] });
+    let err: unknown;
+    for (let i = 0; i < 5; i++) err = await startPasskeyRegistration(t.db, cfg, s.id, { pin: '111112' }).catch((e) => e);
+    expect((err as Error).message).toMatch(/locked/);
+    await expect(startPasskeyRegistration(t.db, cfg, s.id, { pin: s.pin })).rejects.toThrow(/locked/);
+  });
+
+  it('changing the PIN removes every passkey', async () => {
+    const s = await makeStaff(t.db, { roles: ['COLLECTION'] });
+    await register(s.id, 'cred-d12');
+    const token = await createSession(t.db, s.id, { mfaVerified: false });
+    await changePin(t.db, { staffId: s.id, sessionId: sha256Hex(token), oldPin: s.pin, newPin: '583926' });
+    expect(await listPasskeys(t.db, s.id)).toHaveLength(0);
+    const rows = await t.db.select().from(auditLog).where(and(eq(auditLog.entityId, s.id), eq(auditLog.action, 'auth.pin_changed')));
+    expect(rows[0]!.after).toEqual({ passkeysRemoved: 1 });
   });
 });

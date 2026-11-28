@@ -53,8 +53,8 @@ describe('loginWithPin', () => {
     for (let i = 0; i < AUTH.maxFailures - 1; i++) {
       expect(await loginWithPin(t.db, { mobile: s.mobile, pin: '000001' }, now)).toEqual({ ok: false, reason: 'INVALID' });
     }
-    const locked = await loginWithPin(t.db, { mobile: s.mobile, pin: '000001' }, now);
-    expect(locked).toMatchObject({ ok: false, reason: 'LOCKED' });
+    // The locking attempt still answers INVALID (D9: no lock oracle); only the right PIN reveals the lock.
+    expect(await loginWithPin(t.db, { mobile: s.mobile, pin: '000001' }, now)).toEqual({ ok: false, reason: 'INVALID' });
     expect(await loginWithPin(t.db, { mobile: s.mobile, pin: s.pin }, now)).toMatchObject({ ok: false, reason: 'LOCKED' });
     const later = new Date(now.getTime() + (AUTH.lockMinutes + 1) * 60_000);
     expect((await loginWithPin(t.db, { mobile: s.mobile, pin: s.pin }, later)).ok).toBe(true);
@@ -113,8 +113,8 @@ describe('loginWithPin', () => {
       loginWithPin(t.db, { mobile: s.mobile, pin: s.pin }, now),
     ];
     const results = await Promise.all(attempts);
-    const invalid = results.filter((r) => !r.ok && r.reason === 'INVALID').length;
-    expect(invalid).toBeLessThanOrEqual(2 * (AUTH.maxFailures - 1));
+    // Every wrong PIN answers INVALID whether or not it hit the lock (no lock oracle).
+    for (const r of results.slice(0, 10)) expect(r).toEqual({ ok: false, reason: 'INVALID' });
     const [row] = await t.db.select().from(staff).where(eq(staff.id, s.id));
     expect(row!.lockedUntil!.getTime()).toBeGreaterThan(now.getTime());
     expect(await loginWithPin(t.db, { mobile: s.mobile, pin: s.pin }, now)).toMatchObject({ ok: false, reason: 'LOCKED' });

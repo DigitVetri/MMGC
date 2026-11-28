@@ -30,8 +30,11 @@ describe('TOTP enrollment', () => {
     expect(uri).toContain('otpauth://totp/');
     expect(uri).toContain('MMGC-360');
     const now = Date.now();
-    await confirmTotpEnrollment(t.db, { staffId: md.id, sessionId, code: codeAt(secret, now), now: new Date(now) });
-    const ctx = await getSessionContext(t.db, token);
+    const { token: fresh } = await confirmTotpEnrollment(t.db, { staffId: md.id, sessionId, code: codeAt(secret, now), now: new Date(now) });
+    // D10: the token is rotated after the 2-step step; the old one is dead.
+    expect(fresh).not.toBe(token);
+    expect(await getSessionContext(t.db, token)).toBeNull();
+    const ctx = await getSessionContext(t.db, fresh);
     expect(ctx?.mfaVerified).toBe(true);
     expect(ctx?.staff.totpEnabled).toBe(true);
     const [row] = await t.db.select().from(staff).where(eq(staff.id, md.id));
@@ -67,7 +70,7 @@ describe('TOTP enrollment races and guards', () => {
     const code = codeAt(secret, now);
     await confirmTotpEnrollment(t.db, { staffId: md.id, sessionId: a.sessionId, code, now: new Date(now) });
     const b = await signIn(md.mobile, md.pin);
-    expect(await verifySessionMfa(t.db, { staffId: md.id, sessionId: b.sessionId, code, now: new Date(now) })).toBe('INVALID');
+    expect(await verifySessionMfa(t.db, { staffId: md.id, sessionId: b.sessionId, code, now: new Date(now) })).toEqual({ status: 'INVALID' });
   });
 
   it('fails enrollment when the pending secret was replaced before confirming (code no longer matches)', async () => {
@@ -102,7 +105,7 @@ describe('TOTP enrollment races and guards', () => {
     const now = Date.now();
     expect(
       await verifySessionMfa(t.db, { staffId: a.id, sessionId: sb.sessionId, code: codeAt('JBSWY3DPEHPK3PXP', now), now: new Date(now) }),
-    ).toBe('INVALID');
+    ).toEqual({ status: 'INVALID' });
   });
 });
 
@@ -114,11 +117,12 @@ describe('verifySessionMfa', () => {
     const { sessionId } = await signIn(md.mobile, md.pin);
     const now = Date.now();
     const code = codeAt(secret, now);
-    expect(await verifySessionMfa(t.db, { staffId: md.id, sessionId, code, now: new Date(now) })).toBe('OK');
-    const [s] = await t.db.select().from(sessions).where(eq(sessions.id, sessionId));
-    expect(s!.mfaVerified).toBe(true);
+    const ok = await verifySessionMfa(t.db, { staffId: md.id, sessionId, code, now: new Date(now) });
+    expect(ok).toMatchObject({ status: 'OK', token: expect.any(String) });
+    const ctx = await getSessionContext(t.db, (ok as { token: string }).token);
+    expect(ctx?.mfaVerified).toBe(true);
     const second = await signIn(md.mobile, md.pin);
-    expect(await verifySessionMfa(t.db, { staffId: md.id, sessionId: second.sessionId, code, now: new Date(now) })).toBe('INVALID');
+    expect(await verifySessionMfa(t.db, { staffId: md.id, sessionId: second.sessionId, code, now: new Date(now) })).toEqual({ status: 'INVALID' });
   });
 
   it('lets exactly one of two concurrent requests with the same code succeed', async () => {
@@ -131,8 +135,8 @@ describe('verifySessionMfa', () => {
       verifySessionMfa(t.db, { staffId: md.id, sessionId: a.sessionId, code, now: new Date(now) }),
       verifySessionMfa(t.db, { staffId: md.id, sessionId: b.sessionId, code, now: new Date(now) }),
     ]);
-    expect(results.filter((r) => r === 'OK')).toHaveLength(1);
-    expect(results.filter((r) => r === 'INVALID')).toHaveLength(1);
+    expect(results.filter((r) => r.status === 'OK')).toHaveLength(1);
+    expect(results.filter((r) => r.status === 'INVALID')).toHaveLength(1);
     const [row] = await t.db.select().from(staff).where(eq(staff.id, md.id));
     expect(row!.failedTotpAttempts).toBe(1);
   });
@@ -141,8 +145,47 @@ describe('verifySessionMfa', () => {
     const md = await makeStaff(t.db, { roles: ['MD'], totpSecret: secret });
     const { sessionId } = await signIn(md.mobile, md.pin);
     let last = '';
-    for (let i = 0; i < AUTH.maxFailures; i++) last = await verifySessionMfa(t.db, { staffId: md.id, sessionId, code: '000000' });
+    for (let i = 0; i < AUTH.maxFailures; i++) last = (await verifySessionMfa(t.db, { staffId: md.id, sessionId, code: '000000' })).status;
     expect(last).toBe('LOCKED');
+  });
+});
+
+describe('session rotation after 2-step (D10)', () => {
+  const secret = 'JBSWY3DPEHPK3PXP';
+
+  it('issues a new token, revokes the old one and keeps the absolute expiry', async () => {
+    const md = await makeStaff(t.db, { roles: ['MD'], totpSecret: secret });
+    const { token, sessionId } = await signIn(md.mobile, md.pin);
+    const [before] = await t.db.select().from(sessions).where(eq(sessions.id, sessionId));
+    const now = Date.now();
+    const r = await verifySessionMfa(t.db, { staffId: md.id, sessionId, code: codeAt(secret, now), now: new Date(now), ip: '192.0.2.9' });
+    if (r.status !== 'OK') throw new Error('2-step failed');
+    expect(r.token).not.toBe(token);
+    expect(await getSessionContext(t.db, token)).toBeNull();
+    const fresh = (await getSessionContext(t.db, r.token))!;
+    expect(fresh.mfaVerified).toBe(true);
+    const [after] = await t.db.select().from(sessions).where(eq(sessions.id, fresh.sessionId));
+    expect(after!.expiresAt).toEqual(before!.expiresAt);
+    expect(after!.staffId).toBe(md.id);
+  });
+
+  it('a revoked session cannot be verified (no token comes back)', async () => {
+    const md = await makeStaff(t.db, { roles: ['MD'], totpSecret: secret });
+    const { sessionId } = await signIn(md.mobile, md.pin);
+    await t.db.update(sessions).set({ revokedAt: new Date() }).where(eq(sessions.id, sessionId));
+    const now = Date.now();
+    expect(await verifySessionMfa(t.db, { staffId: md.id, sessionId, code: codeAt(secret, now), now: new Date(now) })).toEqual({ status: 'INVALID' });
+  });
+
+  it('a successful code after a quiet period resets the lock escalation', async () => {
+    const md = await makeStaff(t.db, { roles: ['MD'], totpSecret: secret });
+    const long = new Date(Date.now() - (AUTH.lockQuietHours + 2) * 3_600_000);
+    await t.db.update(staff).set({ lockCount: 2, lastLockedAt: long }).where(eq(staff.id, md.id));
+    const { sessionId } = await signIn(md.mobile, md.pin);
+    const now = Date.now();
+    expect((await verifySessionMfa(t.db, { staffId: md.id, sessionId, code: codeAt(secret, now), now: new Date(now) })).status).toBe('OK');
+    const [row] = await t.db.select().from(staff).where(eq(staff.id, md.id));
+    expect(row!.lockCount).toBe(0);
   });
 });
 
@@ -156,7 +199,7 @@ describe('2-step failure counter', () => {
       const { sessionId } = await signIn(md.mobile, md.pin).catch(() => ({ sessionId: '' }));
       for (let i = 0; i < 4; i++) {
         if (last === 'LOCKED') break;
-        last = await verifySessionMfa(t.db, { staffId: md.id, sessionId, code: '000000' });
+        last = (await verifySessionMfa(t.db, { staffId: md.id, sessionId, code: '000000' })).status;
       }
     }
     expect(last).toBe('LOCKED');
@@ -168,7 +211,9 @@ describe('2-step failure counter', () => {
     const { sessionId } = await signIn(md.mobile, md.pin);
     for (let i = 0; i < AUTH.maxFailures; i++) await verifySessionMfa(t.db, { staffId: md.id, sessionId, code: '000000' });
     const now = Date.now();
-    expect(await verifySessionMfa(t.db, { staffId: md.id, sessionId, code: codeAt(secret, now), now: new Date(now) })).toBe('LOCKED');
+    expect(await verifySessionMfa(t.db, { staffId: md.id, sessionId, code: codeAt(secret, now), now: new Date(now) })).toMatchObject({
+      status: 'LOCKED', lockedUntil: expect.any(Date),
+    });
   });
 });
 
@@ -222,8 +267,10 @@ describe('changePin session requirements', () => {
     expect((await loginWithPin(t.db, { mobile: md.mobile, pin: md.pin })).ok).toBe(true);
     expect((await loginWithPin(t.db, { mobile: md.mobile, pin: NEW })).ok).toBe(false);
     const now = Date.now();
-    expect(await verifySessionMfa(t.db, { staffId: md.id, sessionId: a.sessionId, code: codeAt(secret, now), now: new Date(now) })).toBe('OK');
-    await changePin(t.db, { staffId: md.id, sessionId: a.sessionId, oldPin: md.pin, newPin: NEW });
+    const ok = await verifySessionMfa(t.db, { staffId: md.id, sessionId: a.sessionId, code: codeAt(secret, now), now: new Date(now) });
+    if (ok.status !== 'OK') throw new Error('2-step failed');
+    const verified = (await getSessionContext(t.db, ok.token))!;
+    await changePin(t.db, { staffId: md.id, sessionId: verified.sessionId, oldPin: md.pin, newPin: NEW });
     expect((await loginWithPin(t.db, { mobile: md.mobile, pin: NEW })).ok).toBe(true);
   });
 

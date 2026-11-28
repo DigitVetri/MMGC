@@ -1,10 +1,11 @@
-import { and, eq, isNull, lt, lte, or, sessions, staff, type Db } from '@mmgc/db';
+import { and, eq, isNull, lt, lte, or, passkeys, sessions, staff, type Db } from '@mmgc/db';
 import { recordAudit } from '../audit';
 import { decryptSecret, encryptSecret } from '../crypto';
 import { ConflictError, NotFoundError, ValidationError } from '../errors';
-import { registerFailure } from './login';
+import { lockedMessage, noteCleanSignIn, registerFailure } from './login';
 import { hashPin, validateNewPin, verifyPin } from './pin';
-import { markSessionMfaVerified, revokeAllSessions, sessionBelongsToStaff } from './sessions';
+import { revokeAllSessions, rotateSessionAfterMfa, sessionBelongsToStaff } from './sessions';
+import { ipThrottledUntil, recordAuthAttempt } from './throttle';
 import { matchTotpStep, newTotpSecret, totpUri } from './totp';
 
 async function loadStaff(db: Db, staffId: string) {
@@ -34,7 +35,7 @@ export async function beginTotpEnrollment(
 export async function confirmTotpEnrollment(
   db: Db,
   input: { staffId: string; sessionId: string; code: string; ip?: string | null; now?: Date },
-): Promise<void> {
+): Promise<{ token: string }> {
   const row = await loadStaff(db, input.staffId);
   if (row.totpEnabledAt) throw new ConflictError('2-step verification is already set up for this account.');
   if (!row.totpSecretEnc) throw new ValidationError('Start the 2-step verification setup first.');
@@ -48,8 +49,8 @@ export async function confirmTotpEnrollment(
       code: 'That code is not right',
     });
   }
-  // Enable, session mark and audit commit together, so 2-step is never on without its audit row.
-  await db.transaction(async (tx) => {
+  // Enable, session rotation and audit commit together, so 2-step is never on without its audit row.
+  return db.transaction(async (tx) => {
     // The enabled secret must be exactly the one the code was checked against.
     const updated = await tx
       .update(staff)
@@ -57,24 +58,36 @@ export async function confirmTotpEnrollment(
       .where(and(eq(staff.id, input.staffId), isNull(staff.totpEnabledAt), eq(staff.totpSecretEnc, row.totpSecretEnc!)))
       .returning({ id: staff.id });
     if (updated.length === 0) throw new ConflictError('2-step setup changed — please start again.');
-    if (!(await markSessionMfaVerified(tx, input.sessionId, input.staffId, now))) {
-      throw new ValidationError('Your session has ended. Please sign in again.');
-    }
+    // The 2-step step is done: the browser gets a new token (the old one is revoked).
+    const token = await rotateSessionAfterMfa(tx, input.sessionId, input.staffId, now);
+    if (!token) throw new ValidationError('Your session has ended. Please sign in again.');
     await recordAudit(tx, {
       actorStaffId: input.staffId, action: 'auth.totp_enabled', entityType: 'staff', entityId: input.staffId, ip: input.ip,
     });
+    return { token };
   });
 }
+
+export type MfaResult =
+  /** Verified; `token` replaces the session token (the old one no longer works). */
+  | { status: 'OK'; token: string }
+  | { status: 'INVALID' }
+  | { status: 'LOCKED'; lockedUntil: Date }
+  /** Too many failed sign-ins from this IP (D9). */
+  | { status: 'THROTTLED'; retryAt: Date };
 
 export async function verifySessionMfa(
   db: Db,
   input: { staffId: string; sessionId: string; code: string; ip?: string | null; now?: Date },
-): Promise<'OK' | 'INVALID' | 'LOCKED'> {
+): Promise<MfaResult> {
   const now = input.now ?? new Date();
+  const ip = input.ip ?? null;
+  const retryAt = await ipThrottledUntil(db, ip, 'SIGN_IN', now);
+  if (retryAt) return { status: 'THROTTLED', retryAt };
   const row = await loadStaff(db, input.staffId);
-  if (row.lockedUntil && row.lockedUntil > now) return 'LOCKED';
-  if (!row.totpSecretEnc || !row.totpEnabledAt) return 'INVALID';
-  if (!(await sessionBelongsToStaff(db, input.sessionId, input.staffId, now))) return 'INVALID';
+  if (row.lockedUntil && row.lockedUntil > now) return { status: 'LOCKED', lockedUntil: row.lockedUntil };
+  if (!row.totpSecretEnc || !row.totpEnabledAt) return { status: 'INVALID' };
+  if (!(await sessionBelongsToStaff(db, input.sessionId, input.staffId, now))) return { status: 'INVALID' };
   const step = matchTotpStep(decryptSecret(row.totpSecretEnc), input.code.trim(), now.getTime());
   // Atomic replay guard: only the request that advances totp_last_step wins, and never past a lock set in flight.
   const claimed =
@@ -94,19 +107,20 @@ export async function verifySessionMfa(
   if (claimed.length === 0) {
     if (step !== null) {
       const [cur] = await db.select({ lockedUntil: staff.lockedUntil }).from(staff).where(eq(staff.id, input.staffId));
-      if (cur?.lockedUntil && cur.lockedUntil > now) return 'LOCKED';
+      if (cur?.lockedUntil && cur.lockedUntil > now) return { status: 'LOCKED', lockedUntil: cur.lockedUntil };
     }
-    const r = await registerFailure(db, input.staffId, now, input.ip ?? null, 'TOTP');
-    return r.reason === 'LOCKED' ? 'LOCKED' : 'INVALID';
+    const r = await registerFailure(db, input.staffId, now, ip, 'TOTP');
+    return r.reason === 'LOCKED' ? { status: 'LOCKED', lockedUntil: r.lockedUntil } : { status: 'INVALID' };
   }
-  if (!(await markSessionMfaVerified(db, input.sessionId, input.staffId, now))) return 'INVALID';
-  await recordAudit(db, { actorStaffId: input.staffId, action: 'auth.mfa_verified', entityType: 'staff', entityId: input.staffId, ip: input.ip });
-  return 'OK';
-}
-
-function lockedMessage(lockedUntil: Date, now: Date): string {
-  const mins = Math.max(1, Math.ceil((lockedUntil.getTime() - now.getTime()) / 60_000));
-  return `Too many wrong attempts. Your account is locked for ${mins} ${mins === 1 ? 'minute' : 'minutes'}.`;
+  const token = await db.transaction(async (tx) => {
+    const fresh = await rotateSessionAfterMfa(tx, input.sessionId, input.staffId, now);
+    if (!fresh) return null;
+    await recordAuthAttempt(tx, { kind: 'TOTP', ip, staffId: input.staffId, ok: true, at: now });
+    await noteCleanSignIn(tx, input.staffId, now);
+    await recordAudit(tx, { actorStaffId: input.staffId, action: 'auth.mfa_verified', entityType: 'staff', entityId: input.staffId, ip });
+    return fresh;
+  });
+  return token ? { status: 'OK', token } : { status: 'INVALID' };
 }
 
 export async function changePin(
@@ -144,5 +158,10 @@ export async function changePin(
     .returning({ id: staff.id });
   if (updated.length === 0) throw new ConflictError('Your PIN was just changed elsewhere. Sign in again.');
   await revokeAllSessions(db, input.staffId, input.sessionId);
-  await recordAudit(db, { actorStaffId: input.staffId, action: 'auth.pin_changed', entityType: 'staff', entityId: input.staffId, ip: input.ip });
+  // D12: a new PIN also drops every fingerprint / Face ID device, so one added with a stolen PIN cannot outlive it.
+  const removed = await db.delete(passkeys).where(eq(passkeys.staffId, input.staffId)).returning({ id: passkeys.id });
+  await recordAudit(db, {
+    actorStaffId: input.staffId, action: 'auth.pin_changed', entityType: 'staff', entityId: input.staffId, ip: input.ip,
+    after: { passkeysRemoved: removed.length },
+  });
 }
