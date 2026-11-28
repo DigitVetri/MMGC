@@ -126,6 +126,8 @@ export interface CustomerDetail {
   phones: PhoneRow[];
   /** Masked vault values (current ones). */
   kyc: KycMaskedRow[];
+  /** WhatsApp-offers consent (migration 0014; added by T2 review fixes). */
+  marketing: { optIn: boolean; at: Date | null; source: string | null };
   createdAt: Date;
   updatedAt: Date;
   version: number;
