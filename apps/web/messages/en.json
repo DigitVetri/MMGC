@@ -87,7 +87,7 @@
     "name": "Name", "mobile": "Mobile", "roles": "Roles", "department": "Department", "branch": "Branch", "status": "Status",
     "empty": "No staff match these filters.", "statusInactive": "Inactive", "statusLocked": "Locked",
     "statusStarterPin": "Starter PIN", "status2fa": "2-step on", "isHead": "Head of department",
-    "privilegedHint": "Only an MD can give or change the MD, OH, Accounts, Compliance or IT Admin roles.", "create": "Create staff member",
+    "privilegedHint": "Only an MD can give or change the MD, OH, Accounts, Compliance, IT Admin or HR Admin roles.", "create": "Create staff member",
     "starterPinNotice": "Give this starter PIN to {name} in person: {pin}", "starterPinOnce": "It is shown only once. They must choose their own PIN when they first sign in.",
     "openStaff": "Open their record", "details": "Details", "saveDetails": "Save details", "rolesTitle": "Roles",
     "saveRoles": "Save roles", "security": "Sign-in and security", "resetPin": "Reset PIN",

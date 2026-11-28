@@ -31,6 +31,15 @@ describe('loginWithPin', () => {
     expect(r).toMatchObject({ ok: true, mfaRequired: true, mfaEnrolled: false, mustChangePin: true });
   });
 
+  it('requires 2-step enrolment for IT Admin and HR Admin, not for a collector', async () => {
+    for (const role of ['IT_ADMIN', 'HR_ADMIN'] as const) {
+      const s = await makeStaff(t.db, { roles: [role] });
+      expect(await loginWithPin(t.db, { mobile: s.mobile, pin: s.pin })).toMatchObject({ ok: true, mfaRequired: true, mfaEnrolled: false });
+    }
+    const c = await makeStaff(t.db, { roles: ['COLLECTION'] });
+    expect(await loginWithPin(t.db, { mobile: c.mobile, pin: c.pin })).toMatchObject({ ok: true, mfaRequired: false });
+  });
+
   it('rejects unknown, inactive and malformed logins with the same answer', async () => {
     const inactive = await makeStaff(t.db, { roles: ['COLLECTION'], active: false });
     expect(await loginWithPin(t.db, { mobile: '9999999999', pin: '482915' })).toEqual({ ok: false, reason: 'INVALID' });

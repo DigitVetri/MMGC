@@ -253,10 +253,21 @@ describe('final review: privileged roles and audit IP', () => {
       for (const role of ['ACCOUNTS', 'COMPLIANCE', 'OH']) {
         const err = await createStaff(t.db, actor, input({ mobile: `98431000${n++}`, roles: [role] })).catch((e: unknown) => e);
         expect(err).toBeInstanceOf(ForbiddenError);
-        expect((err as Error).message).toBe('Only an MD can give or change the MD, OH, Accounts, Compliance or IT Admin roles.');
+        expect((err as Error).message).toBe('Only an MD can give or change the MD, OH, Accounts, Compliance, IT Admin or HR Admin roles.');
       }
     }
     await expect(createStaff(t.db, md.actor, input({ mobile: '9843100040', roles: ['ACCOUNTS'] }))).resolves.toBeDefined();
+  });
+
+  it('IT/HR cannot create an HR Admin or IT Admin; an MD can', async () => {
+    const hr = await makeStaff(t.db, { roles: ['HR_ADMIN'] });
+    let n = 50;
+    for (const actor of [it_.actor, hr.actor]) {
+      for (const role of ['HR_ADMIN', 'IT_ADMIN']) {
+        await expect(createStaff(t.db, actor, input({ mobile: `98431000${n++}`, roles: [role] }))).rejects.toThrow(ForbiddenError);
+      }
+    }
+    await expect(createStaff(t.db, md.actor, input({ mobile: '9843100060', roles: ['HR_ADMIN'] }))).resolves.toBeDefined();
   });
 
   it('IT/HR cannot edit, re-role, reset or deactivate an Accounts user', async () => {
