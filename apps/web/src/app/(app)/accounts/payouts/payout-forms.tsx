@@ -1,7 +1,7 @@
 'use client';
 // Owner: 3a track D. Payout queue (list + side panel) and the prepare / check / cancel / proof forms.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useFormatter, useTranslations } from 'next-intl';
+import { useTranslations } from 'next-intl';
 import type { ColumnDef } from '@tanstack/react-table';
 import { Alert, Badge, Button, DataTable, Field, Input, Money, Select, SidePanel } from '@mmgc/ui';
 import { ConfirmButton } from '@/components/confirm-button';
@@ -21,13 +21,13 @@ export interface QueueRow {
   customerName: string;
   amountPaise: string;
   preparedByName: string | null;
-  /** ISO time the row started waiting */
+  /** ISO time the row started waiting (sorting) and its relative text (formatted on the server). */
   since: string | null;
+  sinceText: string | null;
 }
 
 export function PayoutQueue({ rows, panelTitle, children }: { rows: QueueRow[]; panelTitle: string; children: ReactNode }) {
   const t = useTranslations();
-  const format = useFormatter();
   const panel = useListPanel();
   const [order, setOrder] = useState<string[]>(() => rows.map((r) => r.id));
   const lastId = useRef<string | null>(null);
@@ -55,8 +55,8 @@ export function PayoutQueue({ rows, panelTitle, children }: { rows: QueueRow[]; 
     { id: 'preparedBy', accessorFn: (r) => r.preparedByName ?? '', header: t('payout.colPreparedBy'), meta: { label: t('payout.colPreparedBy') },
       cell: ({ row }) => row.original.preparedByName ?? '—' },
     { id: 'since', accessorFn: (r) => r.since ?? '', header: t('payout.colWaiting'), meta: { label: t('payout.colWaiting') },
-      cell: ({ row }) => (row.original.since ? <span className="tabular-nums">{format.relativeTime(new Date(row.original.since))}</span> : '—') },
-  ], [t, format]);
+      cell: ({ row }) => (row.original.sinceText ? <span className="tabular-nums">{row.original.sinceText}</span> : '—') },
+  ], [t]);
 
   const index = panel.openId ? order.indexOf(panel.openId) : -1;
   const prevId = index > 0 ? order[index - 1] : undefined;
@@ -139,7 +139,7 @@ export function ProofUpload({ requestId, inputId }: { requestId: string; inputId
 
 export interface PrepareFormProps {
   requestId: string;
-  ref: string;
+  requestRef: string;
   version: number;
   cashAllowed: boolean;
   cashBlockedText: string;
@@ -159,7 +159,7 @@ export function PrepareForm(p: PrepareFormProps) {
     <form method="post" onSubmit={onSubmit} className="space-y-4">
       <input type="hidden" name="requestId" value={p.requestId} />
       <input type="hidden" name="expectedVersion" value={p.version} />
-      <input type="hidden" name="ref" value={p.ref} />
+      <input type="hidden" name="ref" value={p.requestRef} />
       <fieldset className="space-y-2">
         <legend className="text-sm font-medium text-ink">{t('modeLabel')}</legend>
         <div className="flex flex-wrap gap-2">

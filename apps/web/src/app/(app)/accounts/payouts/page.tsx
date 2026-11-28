@@ -32,10 +32,12 @@ export default async function PayoutsPage({ searchParams }: { searchParams: SP }
     ...toPrepare.map((r) => ({
       id: r.requestId, kind: 'prepare' as const, ref: r.ref, customerCid: r.customerCid, customerName: r.customerName,
       amountPaise: r.amountPaise.toString(), preparedByName: null, since: r.stepStartedAt?.toISOString() ?? null,
+      sinceText: r.stepStartedAt ? format.relativeTime(r.stepStartedAt) : null,
     })),
     ...toCheck.map((p) => ({
       id: p.id, kind: 'check' as const, ref: p.requestRef, customerCid: p.customerCid ?? '', customerName: p.customerName ?? '',
       amountPaise: p.amountPaise.toString(), preparedByName: p.preparedByName, since: p.preparedAt.toISOString(),
+      sinceText: format.relativeTime(p.preparedAt),
     })),
   ];
   const prep = sp.open ? toPrepare.find((r) => r.requestId === sp.open) : undefined;
@@ -76,7 +78,7 @@ export default async function PayoutsPage({ searchParams }: { searchParams: SP }
                   <PrepareForm
                     key={prep.requestId}
                     requestId={prep.requestId}
-                    ref={prep.ref}
+                    requestRef={prep.ref}
                     version={prep.version}
                     cashAllowed={prep.amountPaise < cashLimit}
                     cashBlockedText={t('cashBlocked', { amount: formatINR(prep.amountPaise), limit: formatINR(cashLimit) })}
