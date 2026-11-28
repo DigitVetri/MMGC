@@ -1,11 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { and, eq, sql } from 'drizzle-orm';
-import { DEFAULT_GOLD_LOAN_CHAIN, chainDefinitionSchema, templateBodySchema } from '@mmgc/domain';
-import { createTestDb, type TestDb } from './testing';
+import { DEFAULT_GOLD_LOAN_CHAIN, DEFAULT_GOLD_LOAN_CHAIN_VERSION, chainDefinitionSchema, templateBodySchema } from '@mmgc/domain';
+import { createTestDb, insertTestScheme, type TestDb } from './testing';
 import {
   appraisals, approvalChainVersions, approvals, branches, concerns, counters, customers, documentTemplateVersions, documents,
   generatedDocuments, goldLots, goldRates, jewels, ledgerAccountBalances, ledgerAccounts, ledgerEntries, ledgerTransactions, loanGoldRates,
-  loans, payouts, requestHistory, requestTypes, requests, settings, staff,
+  kycSecrets, loans, payouts, requestHistory, requestTypes, requests, settings, staff,
 } from './schema';
 import { isCheckViolation, isRaisedException, isUniqueViolation } from './errors';
 
@@ -19,6 +19,9 @@ let acc2: string;
 let customerId: string;
 let cashAccount: string;
 let principalAccount: string;
+let bankAccount: string;
+let bankSecret: string;
+let scheme: { schemeId: string; schemeVersion: number };
 const HASH = 'b'.repeat(64);
 
 const mkStaff = async (mobile: string) =>
@@ -37,6 +40,9 @@ beforeAll(async () => {
   principalAccount = (await t.db.insert(ledgerAccounts).values({
     code: 'LOAN_PRINCIPAL:GRC:GOLD', name: 'Gold loans GRC', type: 'ASSET', kind: 'LOAN_PRINCIPAL', concernId, loanType: 'GOLD',
   }).returning())[0]!.id;
+  bankAccount = (await t.db.insert(ledgerAccounts).values({ code: 'BANK:MAIN', name: 'Bank', type: 'ASSET', kind: 'BANK' }).returning())[0]!.id;
+  bankSecret = (await t.db.insert(kycSecrets).values({ customerId, kind: 'BANK_ACCOUNT', ciphertext: 'v2.x', last4: '1234', lookupHash: HASH }).returning())[0]!.id;
+  scheme = await insertTestScheme(t.db, concernId);
 });
 afterAll(async () => { await t.drop(); });
 
@@ -60,25 +66,28 @@ const lot = async (n: number) =>
 let refNo = 0;
 const request = async (over: Partial<typeof requests.$inferInsert> = {}) =>
   (await t.db.insert(requests).values({
-    ref: `REQ${String(++refNo).padStart(6, '0')}`, type: 'GOLD_LOAN', chainVersion: 1, customerId, branchId, currentStep: 'APPRAISER_CHECK',
-    assigneeRole: 'APPRAISER', amountPaise: 1_000_000n, raisedBy: ops, ...over,
+    ref: `REQ${String(++refNo).padStart(6, '0')}`, type: 'GOLD_LOAN', chainVersion: DEFAULT_GOLD_LOAN_CHAIN_VERSION, customerId, branchId,
+    currentStep: 'APPRAISER_CHECK', assigneeRole: 'APPRAISER', stepStartedAt: new Date(), amountPaise: 1_000_000n, raisedBy: ops, ...over,
   }).returning())[0]!;
 
 describe('seed rows', () => {
-  it('seeds the gold-lot and request counters, the GOLD_LOAN type and its default chain', async () => {
+  it('seeds the gold-lot and request counters, the GOLD_LOAN type and its default chain (current = version 2)', async () => {
     const c = await t.db.select().from(counters);
     expect(c.map((r) => [r.name, r.nextValue]).sort()).toEqual([['customer.cid', 1], ['gold.lot', 1], ['request.ref', 1]]);
     expect((await t.db.select().from(requestTypes)).map((r) => r.code)).toEqual(['GOLD_LOAN']);
-    const [chain] = await t.db.select().from(approvalChainVersions);
-    expect(chain!.version).toBe(1);
-    expect(chainDefinitionSchema.parse(chain!.definition)).toEqual(DEFAULT_GOLD_LOAN_CHAIN);
+    const chains = await t.db.select().from(approvalChainVersions).orderBy(approvalChainVersions.version);
+    expect(chains.map((r) => r.version)).toEqual([1, DEFAULT_GOLD_LOAN_CHAIN_VERSION]);
+    expect(chainDefinitionSchema.parse(chains.at(-1)!.definition)).toEqual(DEFAULT_GOLD_LOAN_CHAIN);
   });
-  it('seeds a DRAFT English agreement whose body passes the template rules', async () => {
-    const rows = await t.db.select().from(documentTemplateVersions);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ kind: 'LOAN_AGREEMENT', language: 'en', version: 1, isDraft: true });
-    expect(templateBodySchema.safeParse(rows[0]!.body).success).toBe(true);
-    expect(rows[0]!.body).toContain('DRAFT');
+  it('seeds DRAFT English agreements whose bodies pass the template rules; v2 states the scheme terms', async () => {
+    const rows = await t.db.select().from(documentTemplateVersions).orderBy(documentTemplateVersions.version);
+    expect(rows.map((r) => [r.kind, r.language, r.version, r.isDraft])).toEqual([['LOAN_AGREEMENT', 'en', 1, true], ['LOAN_AGREEMENT', 'en', 2, true]]);
+    for (const r of rows) {
+      expect(templateBodySchema.safeParse(r.body).success).toBe(true);
+      expect(r.body).toContain('DRAFT');
+    }
+    expect(rows[1]!.body).toContain('{{schemeTerms}}');
+    expect(rows[1]!.body).toContain('{{tenureEndDate}}');
   });
 });
 
@@ -140,7 +149,7 @@ describe('appraisals and gold lots', () => {
   });
   it('one open loan per gold lot; a lot can move to a renewal once the old loan is closed', async () => {
     const l = await lot(900004);
-    const mk = (n: number) => t.db.insert(loans).values({ customerId, concernId, type: 'GOLD', subHead: `GRC R${n}`, principalPaise: 100n, source: 'NATIVE', goldLotId: l.id }).returning();
+    const mk = (n: number) => t.db.insert(loans).values({ customerId, concernId, type: 'GOLD', subHead: `GRC R${n}`, principalPaise: 100n, source: 'NATIVE', goldLotId: l.id, ...scheme }).returning();
     const [first] = await mk(1);
     await expect(mk(2)).rejects.toSatisfy(isUniqueViolation);
     await t.db.update(loans).set({ status: 'CLOSED' }).where(eq(loans.id, first!.id));
@@ -148,7 +157,7 @@ describe('appraisals and gold lots', () => {
   });
   it('loan gold-rate pins are append-only', async () => {
     const [r] = await t.db.insert(goldRates).values({ rateDate: '2026-11-28', purity: 916, ratePaisePerGram: 700_000n, proposedBy: ops }).returning();
-    const [ln] = await t.db.insert(loans).values({ customerId, concernId, type: 'GOLD', subHead: 'GRC P1', principalPaise: 100n, source: 'NATIVE' }).returning();
+    const [ln] = await t.db.insert(loans).values({ customerId, concernId, type: 'GOLD', subHead: 'GRC P1', principalPaise: 100n, source: 'NATIVE', ...scheme }).returning();
     await t.db.insert(loanGoldRates).values({ loanId: ln!.id, purity: 916, goldRateId: r!.id });
     await expect(t.db.delete(loanGoldRates).where(eq(loanGoldRates.loanId, ln!.id))).rejects.toSatisfy(isRaisedException);
   });
@@ -160,10 +169,12 @@ describe('requests, history and approvals', () => {
     await expect(request({ status: 'COMPLETED', currentStep: null })).rejects.toSatisfy(isCheckViolation);
     await expect(request({ ref: 'R1' })).rejects.toSatisfy(isCheckViolation);
     await expect(request({ assigneeRole: null })).rejects.toSatisfy(isCheckViolation);
-    await expect(request({ chainVersion: 2 })).rejects.toThrow(); // FK to the chain version
+    await expect(request({ chainVersion: 99 })).rejects.toThrow(); // FK to the chain version
   });
   it('one open request per appraisal', async () => {
     const a = await appraisal();
+    await complete(a.id);
+    await t.db.update(appraisals).set({ status: 'USED' }).where(eq(appraisals.id, a.id));
     await request({ appraisalId: a.id });
     await expect(request({ appraisalId: a.id })).rejects.toSatisfy(isUniqueViolation);
   });
@@ -206,9 +217,12 @@ describe('requests, history and approvals', () => {
 const payout = async (over: Partial<typeof payouts.$inferInsert> = {}) => {
   const r = await request({ status: 'COMPLETED', currentStep: null, closedAt: new Date() });
   return t.db.insert(payouts).values({
-    requestId: r.id, customerId, branchId, amountPaise: 1_500_000n, mode: 'CASH', sourceAccountId: cashAccount, preparedBy: acc1, ...over,
+    requestId: r.id, purpose: 'LOAN_DISBURSAL', beneficiaryType: 'CUSTOMER', customerId, branchId, amountPaise: 1_500_000n, mode: 'CASH',
+    sourceAccountId: cashAccount, preparedBy: acc1, ...over,
   }).returning();
 };
+const bank = (over: Partial<typeof payouts.$inferInsert> = {}) =>
+  ({ mode: 'BANK' as const, reference: 'UTR1', sourceAccountId: bankAccount, beneficiaryKycSecretId: bankSecret, ...over });
 
 describe('payouts', () => {
   it('the checker must differ from the preparer (DB CHECK)', async () => {
@@ -217,23 +231,23 @@ describe('payouts', () => {
     await t.db.update(payouts).set({ checkedBy: acc2, checkedAt: new Date() }).where(eq(payouts.id, p!.id));
   });
   it('BANK and UPI need a reference; PAID needs the checker, loan and ledger transaction', async () => {
-    await expect(payout({ mode: 'UPI' })).rejects.toSatisfy(isCheckViolation);
-    const [p] = await payout({ mode: 'BANK', reference: 'UTR123', amountPaise: 50_000_000n });
+    await expect(payout({ mode: 'UPI', sourceAccountId: bankAccount })).rejects.toSatisfy(isCheckViolation);
+    const [p] = await payout(bank({ reference: 'UTR123', amountPaise: 50_000_000n }));
     await expect(t.db.update(payouts).set({ status: 'PAID', checkedBy: acc2, checkedAt: new Date() }).where(eq(payouts.id, p!.id))).rejects.toSatisfy(isCheckViolation);
   });
   it('cash at or above the default limit (₹20,000) is refused at the DB', async () => {
     await payout({ amountPaise: 1_999_999n });
     await expect(payout({ amountPaise: 2_000_000n })).rejects.toSatisfy(isRaisedException);
-    await payout({ amountPaise: 2_000_000n, mode: 'BANK', reference: 'UTR9' });
+    await payout(bank({ amountPaise: 2_000_000n, reference: 'UTR9' }));
   });
   it('a cancelled payout never changes; a PAID one neither; a live payout per request', async () => {
     const [p] = await payout();
-    await expect(t.db.insert(payouts).values({ requestId: p!.requestId, customerId, branchId, amountPaise: 100n, mode: 'CASH', sourceAccountId: cashAccount, preparedBy: acc1 }))
-      .rejects.toSatisfy(isUniqueViolation);
+    const again = { requestId: p!.requestId, purpose: 'LOAN_DISBURSAL' as const, beneficiaryType: 'CUSTOMER' as const, customerId, branchId, amountPaise: 100n, mode: 'CASH' as const, sourceAccountId: cashAccount, preparedBy: acc1 };
+    await expect(t.db.insert(payouts).values(again)).rejects.toSatisfy(isUniqueViolation);
     await expect(t.db.update(payouts).set({ amountPaise: 200n }).where(eq(payouts.id, p!.id))).rejects.toSatisfy(isRaisedException);
     await t.db.update(payouts).set({ status: 'CANCELLED', cancelledBy: acc2, cancelledAt: new Date(), cancelReason: 'Wrong mode' }).where(eq(payouts.id, p!.id));
     await expect(t.db.update(payouts).set({ reference: 'x' }).where(eq(payouts.id, p!.id))).rejects.toSatisfy(isRaisedException);
-    await t.db.insert(payouts).values({ requestId: p!.requestId, customerId, branchId, amountPaise: 100n, mode: 'CASH', sourceAccountId: cashAccount, preparedBy: acc1 });
+    await t.db.insert(payouts).values(again);
     await expect(t.db.delete(payouts).where(eq(payouts.id, p!.id))).rejects.toSatisfy(isRaisedException);
   });
   // Last in this block: it saves cash.limits settings.
@@ -312,7 +326,7 @@ describe('templates and generated documents', () => {
     await expect(t.db.update(documentTemplateVersions).set({ isDraft: false })).rejects.toSatisfy(isRaisedException);
   });
   it('a generated agreement names its template version; generated links are append-only', async () => {
-    const [ln] = await t.db.insert(loans).values({ customerId, concernId, type: 'GOLD', subHead: 'GRC D1', principalPaise: 100n, source: 'NATIVE' }).returning();
+    const [ln] = await t.db.insert(loans).values({ customerId, concernId, type: 'GOLD', subHead: 'GRC D1', principalPaise: 100n, source: 'NATIVE', ...scheme }).returning();
     const doc = (n: number) => t.db.insert(documents).values({
       customerId, loanId: ln!.id, type: 'LOAN_AGREEMENT', category: 'LOAN_AGREEMENT', s3Key: `vault/x/${n}.pdf`, sha256: HASH, mime: 'application/pdf', sizeBytes: 10, uploadedBy: ops,
     }).returning();

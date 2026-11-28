@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
-  bigint, bigserial, boolean, check, date, index, integer, pgEnum, pgTable, pgView, text, timestamp, unique, uuid, type AnyPgColumn,
+  bigint, bigserial, boolean, check, customType, date, index, integer, pgEnum, pgTable, pgView, text, timestamp, unique, uuid, type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
 import { ACCOUNT_KINDS, ACCOUNT_TYPES, LEDGER_SIDES, LEDGER_TXN_KINDS } from '@mmgc/domain';
 import { loanTypeEnum } from './lending';
@@ -13,6 +13,8 @@ export const ledgerSideEnum = pgEnum('ledger_side', LEDGER_SIDES);
 export const ledgerTxnKindEnum = pgEnum('ledger_txn_kind', LEDGER_TXN_KINDS);
 
 const ts = (name: string) => timestamp(name, { withTimezone: true, mode: 'date' });
+/** Postgres xid8 (a 64-bit transaction id), read as decimal text. */
+const xid8 = customType<{ data: string; driverData: string }>({ dataType: () => 'xid8' });
 
 /**
  * Chart of accounts. `code` is built by domain `accountCode` (CASH:HO, LOAN_PRINCIPAL:GRC:GOLD …) so posting rules
@@ -39,10 +41,13 @@ export const ledgerAccounts = pgTable(
   (t) => [
     check('ledger_accounts_code', sql`${t.code} ~ '^[A-Z_]+(:[A-Za-z0-9_-]+)*$'`),
     check('ledger_accounts_name', sql`length(trim(${t.name})) > 0`),
-    check('ledger_accounts_kind_type', sql`${t.kind} = 'OTHER'
-      OR (${t.kind} IN ('CASH', 'BANK', 'IPM', 'LOAN_PRINCIPAL', 'INTEREST_RECEIVABLE') AND ${t.type} = 'ASSET')
-      OR (${t.kind} IN ('INTEREST_INCOME', 'PENAL_INCOME') AND ${t.type} = 'INCOME')
-      OR (${t.kind} = 'SUSPENSE' AND ${t.type} = 'LIABILITY')`),
+    // = domain ACCOUNT_KIND_TYPES (tested). kind::text so the CHECK may name enum values added in the same migration.
+    check('ledger_accounts_kind_type', sql`${t.kind}::text = 'OTHER'
+      OR (${t.kind}::text IN ('CASH', 'BANK', 'LOAN_PRINCIPAL', 'INTEREST_RECEIVABLE', 'STOCK_GOLD') AND ${t.type}::text = 'ASSET')
+      OR (${t.kind}::text IN ('IPM', 'SUSPENSE') AND ${t.type}::text IN ('ASSET', 'LIABILITY'))
+      OR (${t.kind}::text IN ('INTEREST_INCOME', 'PENAL_INCOME', 'FEE_INCOME') AND ${t.type}::text = 'INCOME')
+      OR (${t.kind}::text IN ('CUSTOMER_PAYABLE', 'GST_PAYABLE') AND ${t.type}::text = 'LIABILITY')
+      OR (${t.kind}::text = 'ROUNDING' AND ${t.type}::text IN ('INCOME', 'EXPENSE'))`),
     check('ledger_accounts_cash_branch', sql`${t.kind} <> 'CASH' OR ${t.branchId} IS NOT NULL`),
     check('ledger_accounts_loan_dims', sql`${t.kind} NOT IN ('LOAN_PRINCIPAL', 'INTEREST_RECEIVABLE', 'INTEREST_INCOME', 'PENAL_INCOME')
       OR (${t.concernId} IS NOT NULL AND ${t.loanType} IS NOT NULL)`),
@@ -53,6 +58,8 @@ export const ledgerAccounts = pgTable(
 /**
  * One balanced posting (append-only). A deferred constraint trigger checks at COMMIT that it has ≥ 2 entries and
  * debits = credits. Corrections are a new REVERSAL transaction referencing the original (one reversal per original).
+ * Lines can only be added in the database transaction that created it (created_txid, trigger-owned; savepoints
+ * count as the same transaction), so a committed posting can never gain lines later.
  */
 export const ledgerTransactions = pgTable(
   'ledger_transactions',
@@ -74,6 +81,8 @@ export const ledgerTransactions = pgTable(
     /** null = the system. */
     postedBy: uuid('posted_by').references(() => staff.id),
     postedAt: ts('posted_at').notNull().defaultNow(),
+    /** pg_current_xact_id() of the creating transaction — forced by trigger ledger_transactions_txid (the app's value is overwritten). */
+    createdTxid: xid8('created_txid').notNull().default(sql`pg_current_xact_id()`),
   },
   (t) => [
     check('ledger_transactions_reversal', sql`(${t.kind} = 'REVERSAL') = (${t.reversesId} IS NOT NULL)`),

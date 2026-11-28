@@ -19,7 +19,7 @@ export const PAYOUT_BENEFICIARY_TYPES = ['CUSTOMER', 'LENDER', 'INVESTOR', 'OTHE
 export type PayoutBeneficiaryType = (typeof PAYOUT_BENEFICIARY_TYPES)[number];
 
 /** A UPI id (VPA) like name@bank — the DB CHECK payouts_beneficiary_upi repeats it. */
-export const UPI_ID_PATTERN = /^[A-Za-z0-9._-]{2,256}@[A-Za-z][A-Za-z0-9]{1,63}$/;
+export const UPI_ID_PATTERN = /^[A-Za-z0-9._-]{2,64}@[A-Za-z][A-Za-z0-9]{1,63}$/;
 
 /** PREPARED (by one Accounts person) → PAID (checked by a different person; loan booked in the same transaction) · CANCELLED. */
 export const PAYOUT_STATUSES = ['PREPARED', 'PAID', 'CANCELLED'] as const;

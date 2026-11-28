@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
-  bigint, boolean, check, date, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, unique, uuid,
+  bigint, boolean, check, date, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, unique, uuid, type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
 import {
   APPRAISAL_STATUSES, GOLD_LOT_LOCATIONS, GOLD_LOT_OWNER_KINDS, GOLD_LOT_STATUSES, PURITY_TEST_METHODS,
@@ -8,6 +8,7 @@ import {
 import { customers } from './customers';
 import { goldRates } from './lending';
 import { branches, staff } from './org';
+import { requests } from './workflow';
 
 export const appraisalStatusEnum = pgEnum('appraisal_status', APPRAISAL_STATUSES);
 export const purityTestMethodEnum = pgEnum('purity_test_method', PURITY_TEST_METHODS);
@@ -68,6 +69,10 @@ export const goldLots = pgTable(
 /**
  * One appraisal of a customer's jewels (PDF §7.1, §9.2). DRAFT while jewels are added; COMPLETED stores the valuation
  * at the day's APPROVED gold rate and the eligibility under every active scheme; USED once a request uses it (locked).
+ * USED goes back to COMPLETED (reuse) or CANCELLED only while no loan references it and every request on it is
+ * RETURNED / REJECTED / CANCELLED (DB guard appraisals_guard).
+ * Operations hand-off: requested_by = the Operations person who asked for it (requestAppraisal); appraiser_staff_id is
+ * empty until an appraiser takes it (DRAFT only) and is the appraiser of record from then on.
  */
 export const appraisals = pgTable(
   'appraisals',
@@ -76,7 +81,10 @@ export const appraisals = pgTable(
     customerId: uuid('customer_id').notNull().references(() => customers.id),
     branchId: uuid('branch_id').notNull().references(() => branches.id),
     status: appraisalStatusEnum('status').notNull().default('DRAFT'),
-    appraiserStaffId: uuid('appraiser_staff_id').notNull().references(() => staff.id),
+    /** The appraiser of record (null only while a requested appraisal is waiting in the queue, DRAFT). */
+    appraiserStaffId: uuid('appraiser_staff_id').references(() => staff.id),
+    /** Operations person who queued it (requestAppraisal); null when the appraiser started it directly. */
+    requestedBy: uuid('requested_by').references(() => staff.id),
     /** The approved gold-rate date the valuation used (appraisal_gold_rates holds the rate ids). */
     rateDate: date('rate_date', { mode: 'string' }),
     /** appraisalValuationSchema (paise as strings). */
@@ -96,13 +104,14 @@ export const appraisals = pgTable(
     check('appraisals_completed', sql`${t.status} NOT IN ('COMPLETED', 'USED') OR (${t.completedAt} IS NOT NULL AND ${t.rateDate} IS NOT NULL
       AND ${t.valuation} IS NOT NULL AND ${t.eligibility} IS NOT NULL AND ${t.totalNetMg} IS NOT NULL AND ${t.metalValuePaise} IS NOT NULL)`),
     check('appraisals_draft', sql`${t.status} <> 'DRAFT' OR ${t.completedAt} IS NULL`),
+    check('appraisals_appraiser', sql`${t.status} = 'DRAFT' OR ${t.appraiserStaffId} IS NOT NULL`),
     check('appraisals_cancelled', sql`(${t.status} = 'CANCELLED') = (${t.cancelReason} IS NOT NULL)`),
     check('appraisals_values', sql`(${t.totalNetMg} IS NULL OR ${t.totalNetMg} >= 0) AND (${t.metalValuePaise} IS NULL OR ${t.metalValuePaise} >= 0)`),
     index('appraisals_customer_idx').on(t.customerId, t.status),
   ],
 );
 
-/** The approved gold_rates rows an appraisal was valued with (one per purity). B replaces them while not USED. */
+/** The approved gold_rates rows an appraisal was valued with (one per purity). B replaces them while not USED (DB guard). */
 export const appraisalGoldRates = pgTable(
   'appraisal_gold_rates',
   {
@@ -116,7 +125,8 @@ export const appraisalGoldRates = pgTable(
 /**
  * Every jewel (PDF §9.2): description, category, photos, gross / stone / net mg (net = gross − stone, DB CHECK),
  * declared + tested purity, the purity used for valuation (differs from tested only with a reason), test method, HUID.
- * Editable only while its appraisal is DRAFT; once in a gold lot it never changes (DB guard).
+ * Editable only while its appraisal is DRAFT; once in a gold lot it never changes (DB guard) — except that a release
+ * (3b part release / closure) sets released_at + released_by_request_id once.
  */
 export const jewels = pgTable(
   'jewels',
@@ -147,6 +157,9 @@ export const jewels = pgTable(
     /** Required when purity_ppt differs from the tested reading. */
     purityOverrideReason: text('purity_override_reason'),
     huid: text('huid'),
+    /** Set once when the jewel is handed back (3b part release / closure); with the request that released it. */
+    releasedAt: timestamp('released_at', { withTimezone: true, mode: 'date' }),
+    releasedByRequestId: uuid('released_by_request_id').references((): AnyPgColumn => requests.id),
     createdBy: uuid('created_by').notNull().references(() => staff.id),
     createdAt: ts('created_at').notNull().defaultNow(),
     updatedAt: ts('updated_at').notNull().defaultNow().$onUpdate(() => new Date()),
@@ -161,6 +174,7 @@ export const jewels = pgTable(
     check('jewels_purity_override', sql`${t.purityPpt} = ${t.testedPurityPpt}
       OR (${t.purityOverrideReason} IS NOT NULL AND length(trim(${t.purityOverrideReason})) > 0)`),
     check('jewels_huid', sql`${t.huid} IS NULL OR ${t.huid} ~ '^[A-Z0-9]{6}$'`),
+    check('jewels_released', sql`(${t.releasedAt} IS NULL) = (${t.releasedByRequestId} IS NULL) AND (${t.releasedAt} IS NULL OR ${t.goldLotId} IS NOT NULL)`),
     check('jewels_category', sql`${t.category} ~ '^[A-Z][A-Z0-9_]{1,29}$'`),
     check('jewels_description', sql`length(trim(${t.description})) > 0`),
     check('jewels_photo_hash', sql.raw(`photo_sha256 IS NULL OR photo_sha256 ~ ${HEX64}`)),

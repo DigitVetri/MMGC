@@ -76,6 +76,8 @@ export const requests = pgTable(
     loanId: uuid('loan_id').references(() => loans.id),
     raisedBy: uuid('raised_by').notNull().references(() => staff.id),
     raisedAt: ts('raised_at').notNull().defaultNow(),
+    /** When the current step started (assignment); SLA and staff-time measurements start here. Set while PENDING. */
+    stepStartedAt: ts('step_started_at'),
     slaDueAt: ts('sla_due_at'),
     /** 0 none · 1 person reminded · 2 department head · 3 OH. */
     escalationLevel: integer('escalation_level').notNull().default(0),
@@ -91,6 +93,7 @@ export const requests = pgTable(
     check('requests_round', sql`${t.round} >= 1`),
     check('requests_pending_step', sql`(${t.status} = 'PENDING') = (${t.currentStep} IS NOT NULL)`),
     check('requests_pending_assignee', sql`${t.status} <> 'PENDING' OR ${t.assigneeRole} IS NOT NULL OR ${t.assigneeStaffId} IS NOT NULL`),
+    check('requests_pending_started', sql`${t.status} <> 'PENDING' OR ${t.stepStartedAt} IS NOT NULL`),
     check('requests_closed', sql`(${t.status} IN ('COMPLETED', 'REJECTED', 'CANCELLED')) = (${t.closedAt} IS NOT NULL)`),
     check('requests_amount', sql`${t.amountPaise} IS NULL OR ${t.amountPaise} > 0`),
     check('requests_escalation', sql`${t.escalationLevel} BETWEEN 0 AND 3`),
@@ -130,9 +133,12 @@ export const requestHistory = pgTable(
 );
 
 /**
- * One decided step per (request, round, step). Append-only (DB guard). raiser_staff_id is filled from the request by
- * a BEFORE INSERT trigger (the app's value is overwritten), so CHECK approvals_two_person enforces "the raiser can't
- * decide" on the row itself. decided_by null = a 3b auto-approval policy (policy_code/version/evidence then required).
+ * One decided step per (request, round, step), including PAYOUT_PREPARE / PAYOUT_CHECK (completePayoutStep writes them).
+ * Append-only (DB guard). raiser_staff_id and appraiser_staff_id are filled from the request (and its appraisal) by a
+ * BEFORE INSERT trigger (the app's values are overwritten), so CHECK approvals_two_person ("the raiser can't decide")
+ * and approvals_not_appraiser ("the appraiser of record can't check or approve") hold on the row itself; the same
+ * trigger checks the step is in the pinned chain (same kind) and the step's differentFrom (earlier deciders in the
+ * round, APPRAISER_OF_RECORD). decided_by null = a 3b auto-approval policy (policy_code/version/evidence then required).
  */
 export const approvals = pgTable(
   'approvals',
@@ -144,8 +150,10 @@ export const approvals = pgTable(
     stepKind: stepKindEnum('step_kind').notNull(),
     decision: stepDecisionEnum('decision').notNull(),
     decidedBy: uuid('decided_by').references(() => staff.id),
-    /** Overwritten from requests.raised_by by trigger approvals_fill_raiser. */
+    /** Overwritten from requests.raised_by by trigger approvals_before_insert. */
     raiserStaffId: uuid('raiser_staff_id').notNull().references(() => staff.id),
+    /** Overwritten from the request's appraisal (appraiser of record) by trigger approvals_before_insert; null without one. */
+    appraiserStaffId: uuid('appraiser_staff_id').references(() => staff.id),
     reason: text('reason'),
     policyCode: text('policy_code'),
     policyVersion: integer('policy_version'),
@@ -155,6 +163,8 @@ export const approvals = pgTable(
   (t) => [
     unique('approvals_step').on(t.requestId, t.round, t.stepCode),
     check('approvals_two_person', sql`${t.decidedBy} IS NULL OR ${t.decidedBy} <> ${t.raiserStaffId}`),
+    check('approvals_not_appraiser', sql`${t.stepKind} NOT IN ('CHECK', 'APPROVE') OR ${t.decidedBy} IS NULL OR ${t.appraiserStaffId} IS NULL
+      OR ${t.decidedBy} <> ${t.appraiserStaffId}`),
     check('approvals_person_or_policy', sql`(${t.decidedBy} IS NULL) = (${t.policyVersion} IS NOT NULL)`),
     check('approvals_policy', sql`${t.policyVersion} IS NULL OR (${t.decision} = 'APPROVED' AND ${t.policyCode} IS NOT NULL AND ${t.evidence} IS NOT NULL)`),
     check('approvals_reason', sql`${t.decision} = 'APPROVED' OR length(trim(coalesce(${t.reason}, ''))) > 0`),
