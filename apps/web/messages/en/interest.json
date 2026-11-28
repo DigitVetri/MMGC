@@ -5,5 +5,27 @@
     "DIV_30": "Monthly rate ÷ 30 per day",
     "ANNUAL_365": "Monthly rate × 12 ÷ 365 per day",
     "CALENDAR_MONTH_THEN_DAILY": "Whole calendar months, then the remaining days at monthly rate ÷ days in that month"
+  },
+  "previewTitle": "Try these rules",
+  "previewHint": "A sample loan worked out with the rules above. Nothing is saved.",
+  "previewIncomplete": "Choose every rule above to see a sample.",
+  "sampleAmount": "Sample amount (₹)",
+  "sampleDays": "Number of days",
+  "sampleDate": "Loan date",
+  "sampleClosing": "The loan is closed on the last day (applies the minimum days)",
+  "sampleInvalid": "Enter an amount above ₹0, a loan date and 0–3,660 days.",
+  "sampleAsOf": "As of {date}",
+  "principal": "Principal",
+  "interest": "Interest",
+  "penal": "Penal",
+  "rounding": "Rounding",
+  "total": "Total due",
+  "noLines": "Nothing is due yet.",
+  "period": "{from} → {to} · {days, plural, =0 {no days} one {# day} other {# days}}",
+  "kinds": {
+    "INTEREST": "Interest",
+    "PENAL": "Penal",
+    "MINIMUM_DAYS": "Minimum days (closing)",
+    "ROUNDING": "Rounding"
   }
 }
