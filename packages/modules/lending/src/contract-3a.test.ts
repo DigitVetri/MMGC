@@ -32,8 +32,8 @@ describe('lending 3a contract', () => {
       ['D', () => cancelPayout(t.db, actor, {})], ['D', () => listPayouts(t.db, actor, {})],
       ['D', () => t.db.transaction((tx) => bookGoldLoan(tx, actor, { requestId: 'r', payoutId: 'p', businessDate: '2026-11-28', referencePhotoKeys: [] }))],
       ['F', () => submitGoldLoanRequest(t.db, actor, {})], ['F', () => getLoanDetail(t.db, actor, 'l')], ['F', () => listLoans(t.db, actor, {})],
-      ['E', () => generateLoanDocuments(t.db, actor, 'l')],
     ];
     for (const [track, c] of cases) await expect(c()).rejects.toThrow(`not implemented: 3a-${track}`);
+    await expect(generateLoanDocuments(t.db, actor, 'l')).rejects.toThrow(/not found/); // E: implemented
   });
 });
