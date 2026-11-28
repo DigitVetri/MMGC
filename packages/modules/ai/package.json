@@ -1,0 +1,22 @@
+{
+  "name": "@mmgc/ai",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.14.0",
+    "@mmgc/db": "workspace:*",
+    "@mmgc/domain": "workspace:*",
+    "@mmgc/platform": "workspace:*",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "pg": "^8.23.1"
+  }
+}
