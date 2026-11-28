@@ -1,3 +1,4 @@
 export * from './aadhaar-qr';
 export * from './documents';
+export * from './document-fields';
 export * from './checklist';

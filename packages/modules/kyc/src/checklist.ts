@@ -1,8 +1,11 @@
 // Owner: T3 (Documents & checklist). Templates: setting 'documents.checklists'.
-import type { Db, DbOrTx } from '@mmgc/db';
-import type { ChecklistStatus, DocumentType } from '@mmgc/domain';
-import type { Actor } from '@mmgc/platform';
-import { notImplemented } from './not-implemented';
+import {
+  and, asc, customerChecklistItems, customerPhones, customers, desc, documents, eq, isNull, sql, staff, type Db, type DbOrTx,
+} from '@mmgc/db';
+import { CHECKLIST_STATUSES, normalizeMobile, type ChecklistStatus, type CustomerLanguage, type DocumentType } from '@mmgc/domain';
+import { NotFoundError, ValidationError, assertCan, getSetting, parseInput, recordAudit, type Actor } from '@mmgc/platform';
+import { getCustomerRef, recordCustomerEvent } from '@mmgc/customers';
+import { z } from 'zod';
 
 export interface ChecklistItemView {
   code: string;
@@ -23,18 +26,187 @@ export interface ChecklistView {
   items: ChecklistItemView[];
 }
 
-export async function getCustomerChecklist(_db: DbOrTx, _actor: Actor, _customerId: string, _requestType: string): Promise<ChecklistView> {
-  return notImplemented('T3', 'getCustomerChecklist');
+/** A cancelled cheque satisfies the "passbook or cheque" item. */
+export function documentSatisfies(itemType: DocumentType | null, docType: DocumentType): boolean {
+  if (itemType === null) return false;
+  return itemType === docType || (itemType === 'PASSBOOK' && docType === 'CHEQUE');
 }
+
+async function currentDocumentTypes(db: DbOrTx, customerId: string): Promise<DocumentType[]> {
+  const rows = await db
+    .select({ type: documents.type })
+    .from(documents)
+    .where(and(eq(documents.customerId, customerId), isNull(documents.supersededAt), isNull(documents.loanId)));
+  return rows.map((r) => r.type);
+}
+
+async function template(db: DbOrTx, requestType: string) {
+  const templates = await getSetting(db, 'documents.checklists');
+  return templates.find((x) => x.requestType === requestType) ?? null;
+}
+
+/** Every configured checklist (request type + label), for choosing which to show. */
+export async function listChecklistTemplates(db: DbOrTx): Promise<{ requestType: string; label: string }[]> {
+  return (await getSetting(db, 'documents.checklists')).map((x) => ({ requestType: x.requestType, label: x.label }));
+}
+
+export async function getCustomerChecklist(db: DbOrTx, actor: Actor, customerId: string, requestType: string): Promise<ChecklistView> {
+  const ref = await getCustomerRef(db, actor, customerId, 'customers.view');
+  const tpl = await template(db, requestType);
+  if (!tpl) throw new NotFoundError('This checklist is not set up. Ask the MD to add it in settings.');
+  const [rows, docTypes] = await Promise.all([
+    db
+      .select({
+        itemCode: customerChecklistItems.itemCode, status: customerChecklistItems.status, note: customerChecklistItems.note,
+        markedAt: customerChecklistItems.markedAt, markedByName: staff.name,
+      })
+      .from(customerChecklistItems)
+      .leftJoin(staff, eq(staff.id, customerChecklistItems.markedBy))
+      .where(and(
+        eq(customerChecklistItems.customerId, ref.id), eq(customerChecklistItems.requestType, requestType), isNull(customerChecklistItems.loanId),
+      )),
+    currentDocumentTypes(db, ref.id),
+  ]);
+  const byCode = new Map(rows.map((r) => [r.itemCode, r]));
+  return {
+    requestType: tpl.requestType,
+    label: tpl.label,
+    items: tpl.items.map((i) => {
+      const r = byCode.get(i.code);
+      return {
+        code: i.code,
+        label: i.label,
+        documentType: i.documentType,
+        required: i.required,
+        status: r?.status ?? 'NOT_MARKED',
+        hasDocument: docTypes.some((d) => documentSatisfies(i.documentType, d)),
+        markedByName: r?.markedByName ?? null,
+        markedAt: r?.markedAt ?? null,
+        note: r?.note ?? null,
+      };
+    }),
+  };
+}
+
+/**
+ * Items still missing: not marked "with us" and no current document for them. Required items only unless
+ * includeOptional. Used for the WhatsApp request and the 360 overview. Pure.
+ */
+export function missingChecklistLabels(view: ChecklistView, opts: { includeOptional?: boolean } = {}): string[] {
+  return view.items
+    .filter((i) => (i.required || opts.includeOptional) && i.status !== 'WITH_US' && !i.hasDocument)
+    .map((i) => i.label);
+}
+
+const markSchema = z.object({
+  customerId: z.string().min(1),
+  requestType: z.string().min(1).max(40),
+  itemCode: z.string().min(1).max(40),
+  status: z.enum(CHECKLIST_STATUSES, { message: 'Choose with us, with customer or not marked.' }),
+  note: z.string().trim().max(300, 'Keep the note under 300 characters.').nullish(),
+});
 
 /** documents.upload; CHECKLIST_MARKED event. */
 export async function markChecklistItem(
-  _db: Db, _actor: Actor, _input: { customerId: string; requestType: string; itemCode: string; status: ChecklistStatus; note?: string | null },
+  db: Db, actor: Actor, input: { customerId: string; requestType: string; itemCode: string; status: ChecklistStatus; note?: string | null },
 ): Promise<void> {
-  return notImplemented('T3', 'markChecklistItem');
+  assertCan(actor, 'documents.upload');
+  const p = parseInput(markSchema, input);
+  const ref = await getCustomerRef(db, actor, p.customerId, 'documents.upload');
+  const tpl = await template(db, p.requestType);
+  if (!tpl || !tpl.items.some((i) => i.code === p.itemCode)) {
+    throw new ValidationError('This checklist item is not set up. Reload the page.', { itemCode: 'Unknown item' });
+  }
+  await db.transaction(async (tx) => {
+    const [before] = await tx
+      .select({ status: customerChecklistItems.status, note: customerChecklistItems.note })
+      .from(customerChecklistItems)
+      .where(and(
+        eq(customerChecklistItems.customerId, ref.id), eq(customerChecklistItems.requestType, p.requestType),
+        eq(customerChecklistItems.itemCode, p.itemCode), isNull(customerChecklistItems.loanId),
+      ))
+      .for('update');
+    const values = { status: p.status, note: p.note || null, markedBy: actor.staffId, markedAt: sql`now()` };
+    await tx
+      .insert(customerChecklistItems)
+      .values({ customerId: ref.id, requestType: p.requestType, itemCode: p.itemCode, ...values })
+      .onConflictDoUpdate({
+        target: [customerChecklistItems.customerId, customerChecklistItems.requestType, customerChecklistItems.itemCode, customerChecklistItems.loanId],
+        set: values,
+      });
+    const after = { requestType: p.requestType, itemCode: p.itemCode, status: p.status, note: p.note || null };
+    await recordCustomerEvent(tx, {
+      customerId: ref.id, kind: 'CHECKLIST_MARKED', actorStaffId: actor.staffId, entityType: 'checklist', entityId: `${p.requestType}:${p.itemCode}`,
+      summary: { requestType: p.requestType, itemCode: p.itemCode, status: p.status },
+    });
+    await recordAudit(tx, {
+      actorStaffId: actor.staffId, action: 'checklist.marked', entityType: 'customer', entityId: ref.id,
+      before: before ?? { status: 'NOT_MARKED', note: null }, after, ip: actor.ip,
+    });
+  });
 }
 
+/**
+ * After an upload: items satisfied by the new document's type become "with us" (marked by the uploader), in every
+ * configured checklist. Run inside the upload transaction.
+ */
+export async function markChecklistForUpload(tx: DbOrTx, actor: Actor, customerId: string, type: DocumentType): Promise<number> {
+  const templates = await getSetting(tx, 'documents.checklists');
+  let marked = 0;
+  for (const tpl of templates) {
+    for (const item of tpl.items.filter((i) => documentSatisfies(i.documentType, type))) {
+      const values = { status: 'WITH_US' as const, markedBy: actor.staffId, markedAt: sql`now()` };
+      await tx
+        .insert(customerChecklistItems)
+        .values({ customerId, requestType: tpl.requestType, itemCode: item.code, ...values })
+        .onConflictDoUpdate({
+          target: [customerChecklistItems.customerId, customerChecklistItems.requestType, customerChecklistItems.itemCode, customerChecklistItems.loanId],
+          set: values,
+        });
+      marked += 1;
+    }
+  }
+  return marked;
+}
+
+export interface DocumentContact {
+  customerId: string;
+  cid: string;
+  fullName: string;
+  preferredLanguage: CustomerLanguage;
+  /** A WhatsApp-capable number (primary first), else the primary number; null when none. */
+  whatsappPhone: string | null;
+}
+
+/** What the documents tab needs about the customer (name, language, WhatsApp number). customers.view, branch-scoped. */
+export async function getDocumentContact(db: DbOrTx, actor: Actor, customerId: string): Promise<DocumentContact> {
+  const ref = await getCustomerRef(db, actor, customerId, 'customers.view');
+  const [c] = await db
+    .select({ fullName: customers.fullName, preferredLanguage: customers.preferredLanguage })
+    .from(customers)
+    .where(eq(customers.id, ref.id));
+  const phones = await db
+    .select({ phone: customerPhones.phone, whatsapp: customerPhones.whatsapp, isPrimary: customerPhones.isPrimary })
+    .from(customerPhones)
+    .where(eq(customerPhones.customerId, ref.id))
+    .orderBy(desc(customerPhones.whatsapp), desc(customerPhones.isPrimary), asc(customerPhones.phone));
+  const pick = phones.find((p) => p.whatsapp) ?? phones.find((p) => p.isPrimary) ?? null;
+  return { customerId: ref.id, cid: ref.cid, fullName: c!.fullName, preferredLanguage: c!.preferredLanguage, whatsappPhone: pick?.phone ?? null };
+}
+
+const REQUEST_TEXT: Record<'ta' | 'en', (items: string) => string> = {
+  en: (items) =>
+    `Dear customer, to complete your records with us we still need: ${items}. Please bring or send them at your convenience. Thank you.`,
+  ta: (items) =>
+    `வணக்கம். உங்கள் பதிவை முடிக்க பின்வரும் ஆவணங்கள் இன்னும் தேவை: ${items}. உங்களுக்கு வசதியான நேரத்தில் கொண்டு வரவும் அல்லது அனுப்பவும். நன்றி.`,
+};
+
 /** wa.me link with a prefilled request for the missing items, in the customer's language. Pure. */
-export function missingItemsWhatsAppLink(_phone: string, _missingLabels: string[], _language: 'ta' | 'en'): string {
-  return notImplemented('T3', 'missingItemsWhatsAppLink');
+export function missingItemsWhatsAppLink(phone: string, missingLabels: string[], language: 'ta' | 'en'): string {
+  const mobile = normalizeMobile(phone);
+  if (!mobile) throw new ValidationError('This customer has no valid mobile number for WhatsApp.');
+  const items = missingLabels.map((l) => l.trim()).filter(Boolean);
+  if (items.length === 0) throw new ValidationError('Nothing is missing, so there is nothing to request.');
+  const text = (REQUEST_TEXT[language] ?? REQUEST_TEXT.en)(items.join(', '));
+  return `https://wa.me/91${mobile}?text=${encodeURIComponent(text)}`;
 }
