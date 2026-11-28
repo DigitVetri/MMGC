@@ -51,7 +51,10 @@ export async function listKycMasked(_db: DbOrTx, _actor: Actor, _customerId: str
 /**
  * kyc.reveal (COMPLIANCE only): decrypts one vault value after a typed reason. Writes audit 'kyc.revealed'
  * (kind + last4 + reason, never the value) and customer_events KYC_REVEALED.
+ * Returns `{ secret }` — a denylisted key, so the value is masked wherever a result is stored or logged. The web action
+ * must NOT use idempotency storage (`gatedAction({ permission: 'kyc.reveal', idempotency: false }, …)`): a reveal is
+ * read-only apart from its audit row, and its result must never be persisted.
  */
-export async function revealKycSecret(_db: Db, _actor: Actor, _input: RevealKycInput): Promise<{ value: string }> {
+export async function revealKycSecret(_db: Db, _actor: Actor, _input: RevealKycInput): Promise<{ secret: string }> {
   return notImplemented('T2', 'revealKycSecret');
 }

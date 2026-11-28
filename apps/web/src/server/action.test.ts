@@ -1,11 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
+const redirectError = (url: string, type = 'push', status = 307) =>
+  Object.assign(new Error('NEXT_REDIRECT'), { digest: `NEXT_REDIRECT;${type};${url};${status};` });
 vi.mock('next/navigation', () => ({
   unstable_rethrow: (e: unknown) => {
     if (e instanceof Error && e.message === 'NEXT_REDIRECT') throw e;
   },
+  redirect: (url: string, type?: string) => { throw redirectError(url, type ?? 'push', 307); },
+  permanentRedirect: (url: string, type?: string) => { throw redirectError(url, type ?? 'push', 308); },
 }));
+vi.stubEnv('APP_LOOKUP_KEY', 'bG9va3VwLWtleS1mb3ItdGVzdHMtb25seS0wMDAwMDA=');
+vi.stubEnv('APP_ENCRYPTION_KEY', 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=');
 vi.mock('next-intl/server', () => ({
   getTranslations: async () => (k: string) => `t:${k}`,
 }));
@@ -17,7 +23,7 @@ const withIdempotency = vi.hoisted(() => vi.fn());
 vi.mock('@mmgc/platform', async (orig) => ({ ...(await orig<typeof import('@mmgc/platform')>()), withIdempotency }));
 
 const { gatedAction, runAction } = await import('./action');
-const { ForbiddenError, IDEMPOTENCY_KEY_FIELD, ValidationError } = await import('@mmgc/platform');
+const { ForbiddenError, IDEMPOTENCY_KEY_FIELD, ValidationError, idempotencyPayloadHash, toAuditJson } = await import('@mmgc/platform');
 const { IDEMPOTENCY_FIELD } = await import('@/lib/idempotency');
 
 beforeEach(() => { requireUser.mockReset(); withIdempotency.mockReset(); });
@@ -92,7 +98,7 @@ describe('gatedAction idempotency (D3)', () => {
     fd.set(IDEMPOTENCY_FIELD, '0b6f3c1e-1f0a-4d6e-9a54-0c8f4f2b9a11');
     const fn = vi.fn(async () => ({ message: 'done' }));
     expect(await gatedAction({ idempotency: { form: fd, action: 'test.save' } }, fn)).toEqual({ status: 'ok', message: 'done' });
-    expect(withIdempotency).toHaveBeenCalledWith(db, user.actor, '0b6f3c1e-1f0a-4d6e-9a54-0c8f4f2b9a11', 'test.save', expect.any(Function));
+    expect(withIdempotency).toHaveBeenCalledWith(db, user.actor, '0b6f3c1e-1f0a-4d6e-9a54-0c8f4f2b9a11', 'test.save', expect.any(Function), expect.anything());
     expect(fn).toHaveBeenCalledTimes(1);
   });
   it('a repeat returns the stored result without running the body', async () => {
@@ -113,3 +119,72 @@ describe('gatedAction idempotency (D3)', () => {
     expect(withIdempotency).not.toHaveBeenCalled();
   });
 });
+
+describe('gatedAction idempotency (T0 review)', () => {
+  const user = { staff: { id: 's1' }, actor: { staffId: 's1', roles: ['MD'], branchId: 'b', ip: null } };
+  /** A tiny in-memory stand-in for withIdempotency: runs once per key, stores the result as JSON (masked). */
+  function fakeStore() {
+    const store = new Map<string, unknown>();
+    withIdempotency.mockImplementation(async (_db: unknown, _a: unknown, k: string, _n: string, run: () => Promise<unknown>) => {
+      if (store.has(k)) return store.get(k);
+      const r = await run();
+      store.set(k, toAuditJson(r));
+      return r;
+    });
+    return store;
+  }
+  const form = (fields: Record<string, string>) => {
+    const fd = new FormData();
+    for (const [k, v] of Object.entries(fields)) fd.append(k, v);
+    fd.set(IDEMPOTENCY_FIELD, '0b6f3c1e-1f0a-4d6e-9a54-0c8f4f2b9a11');
+    return fd;
+  };
+  it('a redirect after the change is remembered: a double-tap redirects again without running twice', async () => {
+    fakeStore();
+    requireUser.mockResolvedValue(user);
+    const fn = vi.fn(async () => { throw redirectError('/customers/CID0001'); });
+    const fd = form({ name: 'Kumar' });
+    for (let i = 0; i < 2; i++) {
+      await expect(gatedAction({ idempotency: { form: fd, action: 'customers.register' } }, fn))
+        .rejects.toMatchObject({ digest: 'NEXT_REDIRECT;push;/customers/CID0001;307;' });
+    }
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+  it('keeps the redirect type and a permanent redirect on replay', async () => {
+    fakeStore();
+    requireUser.mockResolvedValue(user);
+    const fn = vi.fn(async () => { throw redirectError('/a;b?x=1', 'replace', 308); });
+    const fd = form({});
+    for (let i = 0; i < 2; i++) {
+      await expect(gatedAction({ idempotency: { form: fd, action: 'test.go' } }, fn)).rejects.toMatchObject({ digest: 'NEXT_REDIRECT;replace;/a;b?x=1;308;' });
+    }
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+  it('binds the key to the form values (keyed hash, without the key field)', async () => {
+    requireUser.mockResolvedValueOnce(user);
+    withIdempotency.mockResolvedValueOnce({ message: 'ok' });
+    const fd = form({ name: 'Kumar', amount: '100' });
+    fd.append('file', new File(['abc'], 'a.jpg', { type: 'image/jpeg' }));
+    await gatedAction({ idempotency: { form: fd, action: 'test.save' } }, vi.fn());
+    const opts = withIdempotency.mock.calls[0]![5] as { payloadHash: string };
+    expect(opts.payloadHash).toBe(idempotencyPayloadHash([['name', 'Kumar'], ['amount', '100'], ['file', 'file:a.jpg:3:image/jpeg']]));
+  });
+  it('idempotency: false runs the body without storing anything (reveal actions)', async () => {
+    requireUser.mockResolvedValueOnce(user);
+    const fn = vi.fn(async () => ({ data: { secret: '234123412346' } }));
+    expect(await gatedAction({ permission: 'kyc.reveal', idempotency: false }, fn)).toEqual({ status: 'ok', data: { secret: '234123412346' } });
+    expect(withIdempotency).not.toHaveBeenCalled();
+  });
+  it('refuses to store the result of a reveal action (programming error, never runs the body)', async () => {
+    requireUser.mockResolvedValueOnce(user);
+    const fn = vi.fn();
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const r = await gatedAction({ permission: 'kyc.reveal', idempotency: { form: form({}), action: 'kyc.reveal' } }, fn);
+      expect(r).toMatchObject({ status: 'error' });
+    } finally { spy.mockRestore(); }
+    expect(fn).not.toHaveBeenCalled();
+    expect(withIdempotency).not.toHaveBeenCalled();
+  });
+});
+

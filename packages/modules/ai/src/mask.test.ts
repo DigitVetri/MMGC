@@ -25,6 +25,11 @@ describe('maskSample (spec §1: AI sees masked samples only)', () => {
       ['2026-03-15', '2026-03-15'],
       ['15-Mar-26', '15-Mar-26'],
       ['', ''],
+      ['₹12,34,56,789', '₹12,34,56,789'],
+      ['Rs. 123456789', 'Rs. 123456789'],
+      ['12,34,56,789', '12,34,56,789'],
+      ['123456789.50', '123456789.50'],
+      ['1,234,567', '1,234,567'],
     ])('keeps %j', (v, out) => expect(maskSample(v)).toBe(out));
     it.each([
       ['9876543210', 'XXXXXXXXXX'],
@@ -33,6 +38,10 @@ describe('maskSample (spec §1: AI sees masked samples only)', () => {
       ['Kumar Ramasamy', 'K. R.'],
       ['12, Gandhi Street', 'XX, G. S.'],
       ['GRC 5970', 'G. XXXX'],
+      // T0 review: long digit runs are masked unless clearly money (₹/Rs, decimals, Indian grouping).
+      ['234,123,412,346', 'XXX,XXX,XXX,XXX'],
+      ['123456789', 'XXXXXXXXX'],
+      ['98765,43210', 'XXXXX,XXXXX'],
     ])('masks %j', (v, out) => expect(maskSample(v)).toBe(out));
   });
   it('maskSamples masks each column and keeps at most n non-empty samples', () => {

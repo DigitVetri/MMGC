@@ -4,7 +4,7 @@ import {
 } from 'drizzle-orm/pg-core';
 import {
   AADHAAR_QR_STATUSES, COMPLAINT_CATEGORIES, COMPLAINT_STATUSES, CUSTOMER_EVENT_KINDS, CUSTOMER_LANGUAGES,
-  CUSTOMER_SOURCES, GENDERS, KYC_KINDS, MOBILE_MATCH_RESULTS, REFERRAL_PARTNER_TYPES,
+  CUSTOMER_SOURCES, GENDERS, KYC_KINDS, MOBILE_MATCH_RESULTS, REFERRAL_PARTNER_TYPES, RISK_FLAGS,
 } from '@mmgc/domain';
 import { importBatches } from './imports';
 import { branches, staff } from './org';
@@ -24,6 +24,7 @@ const ts = (name: string) => timestamp(name, { withTimezone: true, mode: 'date' 
 const createdAt = () => ts('created_at').notNull().defaultNow();
 const updatedAt = () => ts('updated_at').notNull().defaultNow().$onUpdate(() => new Date());
 const MOBILE_RE = `'^[6-9][0-9]{9}$'`;
+const RISK_FLAG_LIST = RISK_FLAGS.map((f) => `'${f}'`).join(', ');
 
 /** Named counters with a row-locked increment (UPDATE … RETURNING). Row 'customer.cid' is created by the migration. */
 export const counters = pgTable(
@@ -92,6 +93,11 @@ export const customers = pgTable(
     updatedAt: updatedAt(),
     /** Optimistic concurrency for edits (StaleEditError). */
     version: integer('version').notNull().default(1),
+    /** Consent to marketing messages (Stage 7 win-back). Off unless the customer said yes; when and how is recorded. */
+    marketingOptIn: boolean('marketing_opt_in').notNull().default(false),
+    marketingOptInAt: ts('marketing_opt_in_at'),
+    /** Where the consent was given, e.g. 'REGISTRATION', 'CALL', 'WHATSAPP'. */
+    marketingOptInSource: text('marketing_opt_in_source'),
   },
   (t) => [
     check('customers_cid_format', sql`${t.cid} ~ '^CID[0-9]{4,}$'`),
@@ -99,6 +105,8 @@ export const customers = pgTable(
     check('customers_pincode', sql`${t.pincode} IS NULL OR ${t.pincode} ~ '^[1-9][0-9]{5}$'`),
     check('customers_name', sql`length(trim(${t.fullName})) > 0`),
     check('customers_import_source', sql`(${t.source} = 'IMPORT') = (${t.importBatchId} IS NOT NULL)`),
+    check('customers_risk_flags', sql.raw(`risk_flags <@ ARRAY[${RISK_FLAG_LIST}]::text[]`)),
+    check('customers_marketing_opt_in', sql`NOT ${t.marketingOptIn} OR (${t.marketingOptInAt} IS NOT NULL AND ${t.marketingOptInSource} IS NOT NULL)`),
     index('customers_branch_idx').on(t.branchId),
     index('customers_name_idx').on(t.nameNormalised),
     index('customers_dob_idx').on(t.dob),
@@ -123,6 +131,7 @@ export const customerPhones = pgTable(
   },
   (t) => [
     check('customer_phones_format', sql.raw(`phone ~ ${MOBILE_RE}`)),
+    check('customer_phones_hash', sql`${t.phoneHash} ~ '^[0-9a-f]{64}$'`),
     unique('customer_phones_customer_phone').on(t.customerId, t.phone),
     uniqueIndex('customer_phones_one_primary').on(t.customerId).where(sql`${t.isPrimary}`),
     index('customer_phones_hash_idx').on(t.phoneHash),

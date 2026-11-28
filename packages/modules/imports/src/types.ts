@@ -37,9 +37,18 @@ export const IMPORT_TARGET_FIELDS = [
 ] as const;
 export type ImportTargetField = (typeof IMPORT_TARGET_FIELDS)[number]['field'];
 
-/** Columns whose cell values are encrypted (encryptSecret(value, importCellAad(batchId))) in import_rows. */
+/** Columns whose cell values are encrypted (encryptSecret(value, importCellAad(batchId, rowIndex, field))) in import_rows. */
 export const SENSITIVE_IMPORT_FIELDS: readonly ImportTargetField[] = ['aadhaar', 'pan'];
-export const importCellAad = (batchId: string) => `import:${batchId}`;
+
+/**
+ * Associated data for one encrypted import cell: binds the ciphertext to its batch, row and field, so a value cannot
+ * be moved to another row or column unnoticed. `rowIndex` is the row's import_rows.row_number (1-based Excel row).
+ */
+export function importCellAad(batchId: string, rowIndex: number, field: ImportTargetField): string {
+  if (batchId === '') throw new Error('importCellAad needs the batch id');
+  if (!Number.isSafeInteger(rowIndex) || rowIndex < 0) throw new Error('importCellAad needs a whole-number row index');
+  return `import:${batchId}:${rowIndex}:${field}`;
+}
 
 export interface DetectedSheet {
   sheet: string;

@@ -10,6 +10,13 @@ describe('import contract', () => {
   });
   it('import files live under imports/ and cells are bound to their batch', () => {
     expect(importS3Key('b1', 'xlsx')).toBe('imports/b1.xlsx');
-    expect(importCellAad('b1')).toBe('import:b1');
+  });
+  it('an encrypted cell is bound to its batch, row and field (T0 review)', () => {
+    expect(importCellAad('b1', 12, 'aadhaar')).toBe('import:b1:12:aadhaar');
+    expect(importCellAad('b1', 12, 'pan')).not.toBe(importCellAad('b1', 12, 'aadhaar'));
+    expect(importCellAad('b1', 13, 'aadhaar')).not.toBe(importCellAad('b1', 12, 'aadhaar'));
+    expect(() => importCellAad('b1', -1, 'aadhaar')).toThrow();
+    expect(() => importCellAad('b1', 1.5, 'aadhaar')).toThrow();
+    expect(() => importCellAad('', 1, 'aadhaar')).toThrow();
   });
 });
