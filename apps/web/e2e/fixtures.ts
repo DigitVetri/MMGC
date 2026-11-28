@@ -7,6 +7,8 @@ export interface E2EUser {
   roles: Role[];
   totpSecret?: string;
   starter?: boolean;
+  /** Branch code (default HO). B2 is a second branch for branch-scope (D1) journeys. */
+  branch?: 'HO' | 'B2';
 }
 
 /** Test-only accounts seeded into the throwaway mmgc_e2e database. */
@@ -26,4 +28,8 @@ export const E2E = {
   pendingMd: { name: 'Priya Pending MD', mobile: '9000000008', pin: '482915', roles: ['MD'], totpSecret: 'GEZDGNBVGY3TQOJQ' }, // -> /login/2fa
   starterA11y: { name: 'Selvi Starter', mobile: '9000000009', pin: '639174', roles: ['COLLECTION'], starter: true }, // -> /account/pin
   setupMd: { name: 'Sundar Setup MD', mobile: '9000000010', pin: '482915', roles: ['MD'] }, // -> /account/2fa
+  /** Stage 2 users (T0). Not used by Stage 1 specs; Stage 2 journeys use them. Compliance needs 2-step. */
+  compliance: { name: 'Kavya Compliance', mobile: '9000000011', pin: '482915', roles: ['COMPLIANCE'], totpSecret: 'GM2DGNZXGQ3TQOBR' },
+  operations: { name: 'Arun Operations', mobile: '9000000012', pin: '482915', roles: ['OPERATIONS'] },
+  operationsB2: { name: 'Bala Operations B2', mobile: '9000000013', pin: '482915', roles: ['OPERATIONS'], branch: 'B2' },
 } satisfies Record<string, E2EUser>;

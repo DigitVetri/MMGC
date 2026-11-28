@@ -1,0 +1,9 @@
+{
+  "placeholder": "Search name, mobile, CID, loan no, packet…  ( / )",
+  "label": "Search",
+  "title": "Search",
+  "resultsFor": "Results for “{q}”",
+  "staffGroup": "Staff",
+  "noResults": "No matches. Try part of a name or at least 3 digits of a mobile number.",
+  "typeMore": "Type at least 2 letters."
+}

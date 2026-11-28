@@ -1,0 +1,16 @@
+{
+  "MD": "Managing Director",
+  "OH": "Operational Head",
+  "OPERATIONS": "Operations / Counter",
+  "APPRAISER": "Appraiser",
+  "LOCKER": "Locker Custodian",
+  "BANKER": "Banker / Pledge",
+  "ACCOUNTS": "Accounts",
+  "COMPLIANCE": "Compliance",
+  "COLLECTION": "Collection",
+  "INVESTMENT": "Investment",
+  "MARKETING": "Marketing",
+  "HR_ADMIN": "HR & Admin",
+  "IT_ADMIN": "IT Admin",
+  "FIELD_RUNNER": "Field Runner"
+}

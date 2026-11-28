@@ -11,7 +11,7 @@ Built by DigitalVetri for Max O Max Gold Consulting (MMGC).
 ```bash
 corepack enable
 pnpm install
-cp .env.example .env    # set APP_ENCRYPTION_KEY (command inside the file)
+cp .env.example .env    # set APP_ENCRYPTION_KEY and APP_LOOKUP_KEY (command inside the file)
 ln -s ../../.env apps/web/.env
 pnpm services:up        # Postgres (:55432) + SeaweedFS S3 (:58333) in Docker
 pnpm db:migrate
@@ -55,7 +55,7 @@ This compose file is for local / VPS-dev use. It binds web to `127.0.0.1:3200` a
 - **Storage:** use AWS S3 with the buckets (`S3_BUCKET_FILES`, `S3_BUCKET_BACKUPS`) pre-provisioned and **versioning enabled**. Leave `S3_ENDPOINT` unset and give the app an IAM identity limited to those buckets.
 - **HTTPS and cookies:** serve over HTTPS and keep `SESSION_COOKIE_SECURE=true` (`false` is only for local http development). Set `APP_ORIGIN` and `WEBAUTHN_RP_ID` to the real host name.
 - **Proxy:** set `TRUSTED_PROXY_HOPS=1` behind one reverse proxy so rate limits and the audit log see the real client IP. Leave it `0` otherwise, or clients could spoof their address.
-- **Secrets:** generate a fresh `APP_ENCRYPTION_KEY`, change the database password, and never reuse the dev S3 identity.
+- **Secrets:** generate a fresh `APP_ENCRYPTION_KEY` and a different `APP_LOOKUP_KEY`, change the database password, and never reuse the dev S3 identity.
 
 ## Layout
 

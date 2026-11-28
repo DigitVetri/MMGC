@@ -6,6 +6,8 @@ import { login } from './helpers';
 const PAGES = [
   '/', '/admin/staff', '/admin/staff?open=new', '/admin/settings', '/admin/schemes', '/admin/gold-rates', '/admin/audit',
   '/admin/org', '/account', '/search?q=MD', '/search?q=000000', '/this-page-does-not-exist',
+  // Stage 2 screens (placeholders from T0 until each track lands)
+  '/customers', '/customers/new', '/customers/CID0001', '/admin/import', '/complaints', '/referrals',
 ];
 
 /** Sign-in step pages, each reached by a dedicated user that never completes the step (see fixtures). */

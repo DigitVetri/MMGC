@@ -8,9 +8,14 @@ export const E2E_DATABASE_URL = (() => {
 })();
 /** Test-only key, never used outside E2E. */
 export const E2E_ENCRYPTION_KEY = 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=';
+/** Test-only lookup key (base64 of "e2e-lookup-key-for-tests-only-00"). */
+export const E2E_LOOKUP_KEY = 'ZTJlLWxvb2t1cC1rZXktZm9yLXRlc3RzLW9ubHktMDA=';
 export const E2E_SERVER_ENV = {
   DATABASE_URL: E2E_DATABASE_URL,
   APP_ENCRYPTION_KEY: E2E_ENCRYPTION_KEY,
+  APP_LOOKUP_KEY: E2E_LOOKUP_KEY,
+  // AI stays off in E2E (no ANTHROPIC_API_KEY); journeys use the manual paths.
+  ANTHROPIC_API_KEY: '',
   APP_ORIGIN: `http://localhost:${E2E_PORT}`,
   WEBAUTHN_RP_ID: 'localhost',
   SESSION_COOKIE_SECURE: 'false',

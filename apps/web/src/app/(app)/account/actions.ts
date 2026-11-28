@@ -32,7 +32,7 @@ export async function finishPasskeyRegistrationAction(response: RegistrationResp
 }
 
 export async function removePasskeyAction(_p: ActionState, fd: FormData): Promise<ActionState> {
-  return gatedAction({}, async (user) => {
+  return gatedAction({ idempotency: { form: fd, action: 'account.removePasskey' } }, async (user) => {
     await removePasskey(getDb(), user.staff.id, str(fd, 'id'), user.sessionId, user.actor.ip);
     revalidatePath('/account');
     return { message: (await getTranslations('account'))('passkeyRemoved') };

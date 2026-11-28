@@ -2,7 +2,7 @@
 import { NextIntlClientProvider, useTranslations } from 'next-intl';
 import type { ReactNode } from 'react';
 import { buttonClass } from '@mmgc/ui';
-import messages from '../../messages/en.json';
+import { messages } from '@/i18n/messages';
 
 /** Branded full-page message used by the error and not-found boundaries. */
 export function ErrorScreen({ title, body, children }: { title: string; body: string; children?: ReactNode }) {

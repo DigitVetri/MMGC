@@ -11,11 +11,16 @@ vi.mock('next-intl/server', () => ({
 }));
 const requireUser = vi.hoisted(() => vi.fn());
 vi.mock('./session', () => ({ requireUser }));
+const db = vi.hoisted(() => ({ fake: 'db' }));
+vi.mock('./db', () => ({ getDb: () => db }));
+const withIdempotency = vi.hoisted(() => vi.fn());
+vi.mock('@mmgc/platform', async (orig) => ({ ...(await orig<typeof import('@mmgc/platform')>()), withIdempotency }));
 
 const { gatedAction, runAction } = await import('./action');
-const { ForbiddenError, ValidationError } = await import('@mmgc/platform');
+const { ForbiddenError, IDEMPOTENCY_KEY_FIELD, ValidationError } = await import('@mmgc/platform');
+const { IDEMPOTENCY_FIELD } = await import('@/lib/idempotency');
 
-beforeEach(() => requireUser.mockReset());
+beforeEach(() => { requireUser.mockReset(); withIdempotency.mockReset(); });
 
 describe('runAction', () => {
   it('turns a Postgres invalid-text error (22P02) into a plain-English message', async () => {
@@ -45,7 +50,7 @@ describe('gatedAction', () => {
     requireUser.mockRejectedValueOnce(new Error('connect ECONNREFUSED'));
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
-      expect(await gatedAction({}, vi.fn())).toEqual({ status: 'error', message: 't:unexpectedError' });
+      expect(await gatedAction({}, vi.fn())).toEqual({ status: 'error', message: 't:unexpectedErrorRef' });
     } finally { spy.mockRestore(); }
   });
   it('lets redirects through and passes the signed-in user to the body', async () => {
@@ -56,5 +61,55 @@ describe('gatedAction', () => {
     const fn = vi.fn(async (u: unknown) => ({ message: (u as typeof user).actor.ip }));
     expect(await gatedAction({ allowPending: true }, fn)).toEqual({ status: 'ok', message: '192.0.2.1' });
     expect(requireUser).toHaveBeenLastCalledWith({ allowPending: true, forAction: true });
+  });
+});
+
+describe('runAction logging (D2)', () => {
+  it('logs only the error name, code and a reference — never the message or query parameters', async () => {
+    const pg = Object.assign(new Error('duplicate key value violates unique constraint'), { code: '23514', detail: 'Key (mobile)=(9876543210)' });
+    const drizzle = Object.assign(new Error('Failed query: insert into customers values ($1) params: 9876543210,234123412346'), { cause: pg });
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const r = await runAction(async () => { throw drizzle; });
+      expect(r).toEqual({ status: 'error', message: 't:unexpectedErrorRef' });
+      expect(spy).toHaveBeenCalledTimes(1);
+      const logged = JSON.stringify(spy.mock.calls[0]);
+      expect(logged).not.toContain('9876543210');
+      expect(logged).not.toContain('234123412346');
+      expect(logged).not.toContain('Failed query');
+      expect(spy.mock.calls[0]![1]).toMatchObject({ name: 'Error', code: '23514', ref: expect.stringMatching(/^[A-Z0-9]{8}$/) });
+    } finally { spy.mockRestore(); }
+  });
+});
+
+describe('gatedAction idempotency (D3)', () => {
+  const user = { staff: { id: 's1' }, actor: { staffId: 's1', roles: ['MD'], branchId: 'b', ip: null } };
+  it('uses the same field name as the platform', () => expect(IDEMPOTENCY_FIELD).toBe(IDEMPOTENCY_KEY_FIELD));
+  it('wraps the body in withIdempotency with the form key and action name', async () => {
+    requireUser.mockResolvedValueOnce(user);
+    withIdempotency.mockImplementationOnce(async (_db: unknown, _a: unknown, _k: string, _n: string, run: () => Promise<unknown>) => run());
+    const fd = new FormData();
+    fd.set(IDEMPOTENCY_FIELD, '0b6f3c1e-1f0a-4d6e-9a54-0c8f4f2b9a11');
+    const fn = vi.fn(async () => ({ message: 'done' }));
+    expect(await gatedAction({ idempotency: { form: fd, action: 'test.save' } }, fn)).toEqual({ status: 'ok', message: 'done' });
+    expect(withIdempotency).toHaveBeenCalledWith(db, user.actor, '0b6f3c1e-1f0a-4d6e-9a54-0c8f4f2b9a11', 'test.save', expect.any(Function));
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+  it('a repeat returns the stored result without running the body', async () => {
+    requireUser.mockResolvedValueOnce(user);
+    withIdempotency.mockResolvedValueOnce({ message: 'first time' });
+    const fd = new FormData();
+    fd.set(IDEMPOTENCY_FIELD, '0b6f3c1e-1f0a-4d6e-9a54-0c8f4f2b9a11');
+    const fn = vi.fn();
+    expect(await gatedAction({ idempotency: { form: fd, action: 'test.save' } }, fn)).toEqual({ status: 'ok', message: 'first time' });
+    expect(fn).not.toHaveBeenCalled();
+  });
+  it('refuses a form without a key (the page must be reloaded)', async () => {
+    requireUser.mockResolvedValueOnce(user);
+    const fn = vi.fn();
+    const r = await gatedAction({ idempotency: { form: new FormData(), action: 'test.save' } }, fn);
+    expect(r).toMatchObject({ status: 'error', message: 'The form could not be read. Reload the page and try again.' });
+    expect(fn).not.toHaveBeenCalled();
+    expect(withIdempotency).not.toHaveBeenCalled();
   });
 });

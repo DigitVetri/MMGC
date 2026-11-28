@@ -9,7 +9,7 @@ import { getDb } from '@/server/db';
 const GATE = { permission: 'schemes.manage' } as const;
 
 export async function createSchemeAction(_p: ActionState, fd: FormData): Promise<ActionState<{ schemeId: string }>> {
-  return gatedAction(GATE, async (u) => {
+  return gatedAction({ ...GATE, idempotency: { form: fd, action: 'schemes.create' } }, async (u) => {
     const r = await createScheme(getDb(), u.actor, {
       code: str(fd, 'code'), name: str(fd, 'name'), concernId: str(fd, 'concernId'), loanType: str(fd, 'loanType'), config: json(fd, 'config'),
     });
@@ -19,7 +19,7 @@ export async function createSchemeAction(_p: ActionState, fd: FormData): Promise
 }
 
 export async function addSchemeVersionAction(_p: ActionState, fd: FormData): Promise<ActionState> {
-  return gatedAction(GATE, async (u) => {
+  return gatedAction({ ...GATE, idempotency: { form: fd, action: 'schemes.addVersion' } }, async (u) => {
     // expectedVersion: the version the editor was showing, so a save on top of someone else's change is refused.
     await addSchemeVersion(getDb(), u.actor, str(fd, 'schemeId'), json(fd, 'config'), int(fd, 'expectedVersion'));
     revalidatePath('/admin/schemes');
@@ -28,7 +28,7 @@ export async function addSchemeVersionAction(_p: ActionState, fd: FormData): Pro
 }
 
 export async function setSchemeActiveAction(_p: ActionState, fd: FormData): Promise<ActionState> {
-  return gatedAction(GATE, async (u) => {
+  return gatedAction({ ...GATE, idempotency: { form: fd, action: 'schemes.setActive' } }, async (u) => {
     await setSchemeActive(getDb(), u.actor, str(fd, 'schemeId'), str(fd, 'active') === 'true');
     revalidatePath('/admin/schemes');
   });

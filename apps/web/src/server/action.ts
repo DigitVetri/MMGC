@@ -1,12 +1,37 @@
 import 'server-only';
+import { randomBytes } from 'node:crypto';
 import { unstable_rethrow } from 'next/navigation';
 import { getTranslations } from 'next-intl/server';
 import { isInvalidTextRepresentation } from '@mmgc/db';
-import { DomainError, ValidationError, type Permission } from '@mmgc/platform';
+import { DomainError, ValidationError, withIdempotency, type Permission } from '@mmgc/platform';
 import type { ActionState } from '@/lib/action-state';
+import { IDEMPOTENCY_FIELD } from '@/lib/idempotency';
+import { getDb } from './db';
 import { requireUser, type CurrentUser } from './session';
 
 type ActionResult<T> = { message?: string; data?: T } | void;
+
+/** First Postgres-style code in the cause chain (depth-limited). */
+function errorCode(e: unknown): string | undefined {
+  let cur: unknown = e;
+  for (let depth = 0; depth < 5 && typeof cur === 'object' && cur !== null; depth++) {
+    const code = (cur as { code?: unknown }).code;
+    if (typeof code === 'string') return code;
+    cur = (cur as { cause?: unknown }).cause;
+  }
+  return undefined;
+}
+
+/**
+ * D2: server logs carry only the error name, code and a correlation reference — never the message, stack or cause
+ * (Drizzle messages contain query parameters, i.e. personal data). The reference is shown to the user to quote to IT.
+ */
+function logUnexpected(e: unknown): string {
+  const ref = randomBytes(5).toString('hex').toUpperCase().slice(0, 8);
+  const name = e instanceof Error ? e.name : typeof e;
+  console.error('[action] unexpected error', { name, code: errorCode(e) ?? null, ref });
+  return ref;
+}
 
 /** Runs a mutation and turns known errors into form state. Redirects pass through. */
 export async function runAction<T = unknown>(fn: () => Promise<ActionResult<T>>): Promise<ActionState<T>> {
@@ -19,9 +44,9 @@ export async function runAction<T = unknown>(fn: () => Promise<ActionResult<T>>)
     if (e instanceof DomainError) return { status: 'error', message: e.message };
     // A value that does not fit its column (e.g. a tampered id that is not a uuid) is the caller's input, not a crash.
     if (isInvalidTextRepresentation(e)) return { status: 'error', message: (await getTranslations('common'))('invalidInput') };
-    console.error('[action] unexpected error', e);
+    const ref = logUnexpected(e);
     const t = await getTranslations('common');
-    return { status: 'error', message: t('unexpectedError') };
+    return { status: 'error', message: t('unexpectedErrorRef', { ref }) };
   }
 }
 
@@ -29,11 +54,28 @@ export async function runAction<T = unknown>(fn: () => Promise<ActionResult<T>>)
  * The standard server action: checks the signed-in user (and permission) inside runAction, so a gate
  * failure is shown as form state instead of crashing the page. Redirects (sign in, pending steps) pass through.
  */
+export interface ActionGate {
+  permission?: Permission;
+  allowPending?: boolean;
+  /**
+   * D3: every mutating form action passes its FormData and a stable action name ('staff.create'). The form's hidden
+   * idempotencyKey (added by useFormAction) makes a double-tap or retry return the first result instead of running twice.
+   */
+  idempotency?: { form: FormData; action: string };
+}
+
 export async function gatedAction<T = unknown>(
-  gate: { permission?: Permission; allowPending?: boolean },
+  gate: ActionGate,
   fn: (user: CurrentUser) => Promise<ActionResult<T>>,
 ): Promise<ActionState<T>> {
-  return runAction<T>(async () => fn(await requireUser({ ...gate, forAction: true })));
+  const { idempotency, ...auth } = gate;
+  return runAction<T>(async () => {
+    const user = await requireUser({ ...auth, forAction: true });
+    if (!idempotency) return fn(user);
+    const key = idempotency.form.get(IDEMPOTENCY_FIELD);
+    if (typeof key !== 'string' || key === '') throw new ValidationError('The form could not be read. Reload the page and try again.');
+    return withIdempotency(getDb(), user.actor, key, idempotency.action, () => fn(user));
+  });
 }
 
 export const str = (fd: FormData, k: string) => {

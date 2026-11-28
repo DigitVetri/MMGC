@@ -1,4 +1,5 @@
-# Local / VPS-dev compose. Production: set APP_ORIGIN, WEBAUTHN_RP_ID, SESSION_COOKIE_SECURE=true, TRUSTED_PROXY_HOPS, DATABASE_URL_DOCKER (and DATABASE_ADMIN_URL_DOCKER) in .env.
+# Local / VPS-dev compose. web and worker read secrets (APP_ENCRYPTION_KEY, APP_LOOKUP_KEY, ANTHROPIC_API_KEY …) from .env.
+# Production: set APP_ORIGIN, WEBAUTHN_RP_ID, SESSION_COOKIE_SECURE=true, TRUSTED_PROXY_HOPS, DATABASE_URL_DOCKER (and DATABASE_ADMIN_URL_DOCKER) in .env.
 name: mmgc360
 services:
   postgres:

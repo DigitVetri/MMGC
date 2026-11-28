@@ -6,6 +6,8 @@ export const TEST_ENV = {
   APP_ENCRYPTION_KEY: 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=',
   // Test-only lookup key: base64 of the ASCII string "lookup-key-for-tests-only-000000".
   APP_LOOKUP_KEY: 'bG9va3VwLWtleS1mb3ItdGVzdHMtb25seS0wMDAwMDA=',
+  // Tests never call the real AI API: the provider is off unless a test sets this itself.
+  ANTHROPIC_API_KEY: '',
 };
 
 export const DB_GLOBAL_SETUP = fileURLToPath(
