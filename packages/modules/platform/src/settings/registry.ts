@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { parseInput } from '../errors';
-import { LOAN_TYPES, ltvBandsSchema, positivePaiseString as positivePaise } from '@mmgc/domain';
+import { DOCUMENT_TYPES, LOAN_TYPES, ltvBandsSchema, positivePaiseString as positivePaise } from '@mmgc/domain';
 
 export const TEMPLATE_PLACEHOLDERS = ['name', 'staff', 'company', 'type', 'loan', 'due', 'months'] as const;
 
@@ -89,6 +89,41 @@ export const SETTINGS = {
       packetInTransit: z.number().int().min(1).max(72),
     }),
     { approvalOh: 24, approvalMd: 24, takeoverOpen: 48, packetInTransit: 4 },
+  ),
+  /** Document checklist templates per request type (Stage 2: REGISTRATION; later stages add theirs). */
+  'documents.checklists': def(
+    z
+      .array(
+        z.object({
+          requestType: z.string().regex(/^[A-Z][A-Z0-9_]{1,39}$/, 'Request type like REGISTRATION'),
+          label: z.string().trim().min(1).max(60),
+          items: z
+            .array(
+              z.object({
+                code: z.string().regex(/^[A-Z][A-Z0-9_]{0,39}$/, 'Item code like PAN'),
+                label: z.string().trim().min(1).max(80),
+                /** The document that satisfies the item when uploaded (null = paper only). */
+                documentType: z.enum(DOCUMENT_TYPES).nullable(),
+                required: z.boolean(),
+              }),
+            )
+            .min(1, 'Add at least one item')
+            .refine((l) => new Set(l.map((i) => i.code)).size === l.length, { message: 'Each item code can appear only once' }),
+        }),
+      )
+      .refine((l) => new Set(l.map((c) => c.requestType)).size === l.length, { message: 'Each request type can have only one checklist' }),
+    [
+      {
+        requestType: 'REGISTRATION',
+        label: 'Registration',
+        items: [
+          { code: 'AADHAAR', label: 'Aadhaar', documentType: 'AADHAAR', required: true },
+          { code: 'PAN', label: 'PAN card', documentType: 'PAN', required: false },
+          { code: 'PHOTO', label: 'Photo', documentType: 'PHOTO', required: true },
+          { code: 'PASSBOOK', label: 'Bank passbook or cancelled cheque', documentType: 'PASSBOOK', required: false },
+        ],
+      },
+    ],
   ),
 } as const;
 

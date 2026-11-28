@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { decryptSecret, encryptSecret, randomToken, sha256Hex } from './crypto';
+import { decryptSecret, encryptSecret, lookupHash, randomToken, sha256Hex } from './crypto';
 
 describe('crypto', () => {
   const original = process.env.APP_ENCRYPTION_KEY;
@@ -33,5 +33,60 @@ describe('crypto', () => {
   it('hashes and makes random tokens', () => {
     expect(sha256Hex('abc')).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
     expect(randomToken()).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  });
+});
+
+describe('crypto v2 (associated data)', () => {
+  it('binds the ciphertext to its associated data', () => {
+    const c = encryptSecret('234123412346', 'kyc:cust-1:AADHAAR');
+    expect(c.startsWith('v2.')).toBe(true);
+    expect(decryptSecret(c, 'kyc:cust-1:AADHAAR')).toBe('234123412346');
+    expect(() => decryptSecret(c, 'kyc:cust-2:AADHAAR')).toThrow();
+    expect(() => decryptSecret(c)).toThrow(/associated data/);
+  });
+  it('still reads v1 secrets (with or without associated data passed)', () => {
+    const v1 = encryptSecret('JBSWY3DPEHPK3PXP');
+    expect(v1.startsWith('v1.')).toBe(true);
+    expect(decryptSecret(v1)).toBe('JBSWY3DPEHPK3PXP');
+    expect(decryptSecret(v1, 'ignored')).toBe('JBSWY3DPEHPK3PXP');
+  });
+  it('refuses empty associated data and unknown versions', () => {
+    expect(() => encryptSecret('x', '')).toThrow(/associated data/);
+    expect(() => decryptSecret('v3.a.b.c')).toThrow(/Unknown secret format/);
+  });
+});
+
+describe('lookupHash', () => {
+  const original = process.env.APP_LOOKUP_KEY;
+  afterEach(() => {
+    if (original === undefined) delete process.env.APP_LOOKUP_KEY;
+    else process.env.APP_LOOKUP_KEY = original;
+  });
+  it('is a keyed hash: stable, hex, and different per kind and key', () => {
+    const a = lookupHash('PAN', 'ABCPE1234F');
+    expect(a).toMatch(/^[0-9a-f]{64}$/);
+    expect(lookupHash('PAN', 'ABCPE1234F')).toBe(a);
+    expect(lookupHash('BANK_ACCOUNT', 'ABCPE1234F')).not.toBe(a);
+    expect(a).not.toBe(sha256Hex('ABCPE1234F'));
+    process.env.APP_LOOKUP_KEY = Buffer.alloc(32, 7).toString('base64');
+    expect(lookupHash('PAN', 'ABCPE1234F')).not.toBe(a);
+  });
+  it('normalises the value first', () => {
+    expect(lookupHash('PAN', ' abcpe 1234f')).toBe(lookupHash('PAN', 'ABCPE1234F'));
+    expect(lookupHash('AADHAAR', '2341 2341 2346')).toBe(lookupHash('AADHAAR', '234123412346'));
+    expect(lookupHash('PHONE', '+91 98765 43210')).toBe(lookupHash('PHONE', '9876543210'));
+    expect(lookupHash('BANK_ACCOUNT', '1234 5678 9012')).toBe(lookupHash('BANK_ACCOUNT', '123456789012'));
+  });
+  it('refuses a value that is not a phone number for PHONE, and an empty value', () => {
+    expect(() => lookupHash('PHONE', '12345')).toThrow();
+    expect(() => lookupHash('PAN', '  ')).toThrow();
+  });
+  it('needs APP_LOOKUP_KEY of at least 32 bytes, different from the encryption key', () => {
+    delete process.env.APP_LOOKUP_KEY;
+    expect(() => lookupHash('PAN', 'X')).toThrow(/APP_LOOKUP_KEY is not set/);
+    process.env.APP_LOOKUP_KEY = Buffer.alloc(16).toString('base64');
+    expect(() => lookupHash('PAN', 'X')).toThrow(/32 bytes/);
+    process.env.APP_LOOKUP_KEY = process.env.APP_ENCRYPTION_KEY;
+    expect(() => lookupHash('PAN', 'X')).toThrow(/different/);
   });
 });

@@ -11,10 +11,35 @@ export interface AuditEntryInput {
   ip?: string | null;
 }
 
-/** JSON-safe copy: bigint -> string, undefined -> null. */
+/** What a masked value is replaced with. */
+export const MASKED = '***';
+
+/** Denylisted words (D2): a key containing one of these words (camelCase or snake_case) is masked. */
+const SENSITIVE_WORDS = new Set(['pin', 'pins', 'totp', 'token', 'tokens', 'secret', 'secrets', 'aadhaar', 'pan', 'account', 'accounts']);
+
+/** True for keys like pinHash, starterPin, totpSecretEnc, sessionToken, aadhaarNumber, panNumber, bankAccount, mobileHash. */
+export function isSensitiveKey(key: string): boolean {
+  const words = key
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+  if (words.some((w) => SENSITIVE_WORDS.has(w))) return true;
+  return words.some((w, i) => w === 'mobile' && words[i + 1] === 'hash');
+}
+
+/**
+ * JSON-safe copy for audit rows and stored results: bigint -> string, undefined -> null, and the value of every
+ * denylisted key (isSensitiveKey) replaced by MASKED, at any depth. Null values stay null.
+ */
 export function toAuditJson(value: unknown): unknown {
   if (value === undefined) return null;
-  return JSON.parse(JSON.stringify(value, (_k, v) => (typeof v === 'bigint' ? v.toString() : v)));
+  return JSON.parse(
+    JSON.stringify(value, (k, v) => {
+      if (k !== '' && v !== null && v !== undefined && isSensitiveKey(k)) return MASKED;
+      return typeof v === 'bigint' ? v.toString() : v;
+    }),
+  );
 }
 
 export async function recordAudit(db: DbOrTx, e: AuditEntryInput): Promise<void> {

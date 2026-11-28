@@ -13,8 +13,23 @@ export const PERMISSIONS = [
   'audit.view',
   'dashboard.view',
   'search.staff',
+  // Stage 2
+  'customers.view',
+  'customers.create',
+  'customers.edit',
+  'kyc.reveal',
+  'documents.upload',
+  'documents.verify',
+  'documents.auditPack',
+  'complaints.manage',
+  'referrals.manage',
+  'import.run',
+  'import.commit',
+  'loans.view',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
+
+const CUSTOMER_READERS: readonly Role[] = ['MD', 'OH', 'OPERATIONS', 'APPRAISER', 'LOCKER', 'ACCOUNTS', 'COMPLIANCE', 'COLLECTION'];
 
 const MATRIX: Record<Permission, readonly Role[]> = {
   'admin.staff.manage': ['MD', 'IT_ADMIN', 'HR_ADMIN'],
@@ -26,6 +41,24 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   'audit.view': ['MD', 'OH', 'COMPLIANCE', 'IT_ADMIN'],
   'dashboard.view': ['MD', 'OH'],
   'search.staff': ['MD', 'OH', 'IT_ADMIN', 'HR_ADMIN'],
+  /** See customers (list, 360, timeline, notes). Read services filter to the actor's branch unless all-branch. */
+  'customers.view': CUSTOMER_READERS,
+  'customers.create': ['MD', 'OH', 'OPERATIONS'],
+  /** Edit details, phones, nominee, checklist links; add notes needs only customers.view. */
+  'customers.edit': ['MD', 'OH', 'OPERATIONS', 'COMPLIANCE'],
+  /** Show a full Aadhaar / PAN / account number from the vault (reason required, audited). */
+  'kyc.reveal': ['COMPLIANCE'],
+  /** Upload documents and mark the checklist. */
+  'documents.upload': ['MD', 'OH', 'OPERATIONS', 'APPRAISER', 'COMPLIANCE'],
+  'documents.verify': ['COMPLIANCE'],
+  'documents.auditPack': ['MD', 'COMPLIANCE'],
+  'complaints.manage': ['MD', 'OH', 'OPERATIONS', 'COMPLIANCE'],
+  'referrals.manage': ['MD', 'OH', 'MARKETING'],
+  /** Upload, map, check and see the report of an import. */
+  'import.run': ['MD', 'IT_ADMIN'],
+  /** Accept the report and commit the import. */
+  'import.commit': ['MD'],
+  'loans.view': CUSTOMER_READERS,
 };
 
 export interface Actor {
@@ -38,13 +71,41 @@ export interface Actor {
   sessionId?: string;
 }
 
-export function can(roles: readonly Role[], p: Permission): boolean {
-  const allowed = MATRIX[p];
-  return roles.some((r) => allowed.includes(r));
+/** Roles that work across every branch (D1). Everyone else is limited to their own branch. */
+export const ALL_BRANCH_ROLES: ReadonlySet<Role> = new Set<Role>(['MD', 'OH', 'COMPLIANCE', 'ACCOUNTS', 'IT_ADMIN']);
+
+export const rolesWith = (p: Permission): readonly Role[] => MATRIX[p];
+
+export interface CanOptions {
+  /** The branch of the record being touched. Null/undefined = no branch check. Only checked when an Actor is passed. */
+  branchId?: string | null;
 }
 
-export function assertCan(actor: Actor, p: Permission): void {
-  if (!can(actor.roles, p)) throw new ForbiddenError();
+/**
+ * Whether the actor (or a bare role list) has permission `p`. With an Actor and `branchId`, the permission must come
+ * from a role that is all-branch, or the record must be in the actor's own branch.
+ */
+export function can(subject: Actor | readonly Role[], p: Permission, opts: CanOptions = {}): boolean {
+  const allowed = MATRIX[p];
+  const isRoles = Array.isArray(subject);
+  const roles: readonly Role[] = isRoles ? (subject as readonly Role[]) : (subject as Actor).roles;
+  const granting = roles.filter((r) => allowed.includes(r));
+  if (granting.length === 0) return false;
+  if (isRoles || opts.branchId == null) return true;
+  return granting.some((r) => ALL_BRANCH_ROLES.has(r)) || (subject as Actor).branchId === opts.branchId;
+}
+
+export function assertCan(actor: Actor, p: Permission, opts: CanOptions = {}): void {
+  if (!can(actor, p, opts)) throw new ForbiddenError();
+}
+
+/**
+ * Branch filter for read services: null = every branch, otherwise the actor's branch id.
+ * With `p`, only roles that grant `p` count (an IT Admin who is also Operations sees customers of one branch).
+ */
+export function branchScope(actor: Actor, p?: Permission): string | null {
+  const roles = p ? actor.roles.filter((r) => MATRIX[p].includes(r)) : actor.roles;
+  return roles.some((r) => ALL_BRANCH_ROLES.has(r)) ? null : actor.branchId;
 }
 
 export const MFA_REQUIRED_ROLES: ReadonlySet<Role> = new Set<Role>(['MD', 'OH', 'ACCOUNTS', 'COMPLIANCE', 'IT_ADMIN', 'HR_ADMIN']);
