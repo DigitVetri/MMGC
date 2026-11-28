@@ -67,12 +67,16 @@ describe('raiseRequest', () => {
     // sla.hours.appraisalCheck = 4 (placeholder default)
     expect(db.slaDueAt!.getTime() - db.stepStartedAt!.getTime()).toBe(4 * 3_600_000);
     expect(await historyOf(r.requestId)).toEqual(['SUBMITTED']);
-    const [item] = await openItems(r.requestId);
-    expect(item).toMatchObject({
-      kind: 'workflow.stepPending', assigneeRole: 'APPRAISER', branchId: customer.branchId, dedupeKey: `workflow.step:${r.requestId}:1:APPRAISER_CHECK`,
-      href: `/approvals?open=${r.requestId}`,
-    });
-    expect(item!.params).toMatchObject({ ref: r.ref, step: 'Appraiser check' });
+    // one item per appraiser who may check it — never the appraiser of record
+    const items = await openItems(r.requestId);
+    expect(items.map((i) => i.assigneeStaffId).sort()).toEqual([checker.id, checker2.id].sort());
+    for (const item of items) {
+      expect(item).toMatchObject({
+        kind: 'workflow.stepPending', assigneeRole: null, branchId: customer.branchId, dedupeKey: `workflow.step:${r.requestId}:1:APPRAISER_CHECK:to:${item.assigneeStaffId}`,
+        href: `/approvals?open=${r.requestId}`,
+      });
+      expect(item.params).toMatchObject({ ref: r.ref, step: 'APPRAISER_CHECK', stepName: 'Appraiser check' });
+    }
     const events = await t.db.select().from(customerEvents).where(eq(customerEvents.entityId, r.requestId));
     expect(events.map((e) => e.kind)).toEqual(['REQUEST_RAISED']);
     const [a] = await listAudit(t.db, { entityType: 'request', entityId: r.requestId });
@@ -108,7 +112,7 @@ describe('decideStep and the two-person rules', () => {
     const s1 = await approve(r.requestId, 1, checker);
     expect(s1).toMatchObject({ status: 'PENDING', currentStep: 'OH_APPROVAL', version: 2 });
     const items = await openItems(r.requestId);
-    expect(items.map((i) => i.dedupeKey)).toEqual([`workflow.step:${r.requestId}:1:OH_APPROVAL`]);
+    expect(items.map((i) => i.dedupeKey).sort()).toEqual([oh.id, oh2.id].map((id) => `workflow.step:${r.requestId}:1:OH_APPROVAL:to:${id}`).sort());
     expect((await row(r.requestId)).slaDueAt!.getTime() - (await row(r.requestId)).stepStartedAt!.getTime()).toBe(24 * 3_600_000);
     await expect(approve(r.requestId, 2, md)).resolves.toMatchObject({ currentStep: 'PAYOUT_PREPARE' }); // an MD may take the OH step
     await expect(decideStep(t.db, acc1.actor, { requestId: r.requestId, expectedVersion: 3, decision: 'APPROVE' })).rejects.toBeInstanceOf(ValidationError);
@@ -182,7 +186,7 @@ describe('return, resubmit and cancel', () => {
     expect(s).toMatchObject({ status: 'PENDING', currentStep: 'APPRAISER_CHECK', round: 2 });
     // approvals are per round: the same checker may check again
     await expect(approve(r.requestId, 4, checker)).resolves.toMatchObject({ currentStep: 'OH_APPROVAL', round: 2 });
-    expect((await openItems(r.requestId)).map((i) => i.kind)).toEqual(['workflow.stepPending']);
+    expect(new Set((await openItems(r.requestId)).map((i) => i.kind))).toEqual(new Set(['workflow.stepPending']));
   });
   it('resubmitting with a new appraisal frees the old one and uses the new one', async () => {
     const r = await raise('10000000');

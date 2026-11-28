@@ -60,8 +60,9 @@ describe('escalateOverdue without org.roleDepartments', () => {
     expect(await escalateOverdue(t.db, at(r.due, 0.6))).toEqual({ reminded: 0, escalated: 0, blocked: 0 });
     expect(await level(r.requestId)).toBe(1);
     const overdue = (await items(r.requestId)).filter((i) => i.kind === 'workflow.stepOverdue');
-    expect(overdue).toHaveLength(1);
-    expect(overdue[0]).toMatchObject({ assigneeRole: 'APPRAISER', branchId: customer.branchId, dedupeKey: `workflow.step:${r.requestId}:1:APPRAISER_CHECK:L1` });
+    // one reminder per appraiser who can act (not the appraiser of record)
+    expect(overdue.map((i) => i.assigneeStaffId).sort()).toEqual([checker.id, head.id].sort());
+    for (const i of overdue) expect(i).toMatchObject({ branchId: customer.branchId, dedupeKey: `workflow.step:${r.requestId}:1:APPRAISER_CHECK:L1:${i.assigneeStaffId}` });
     const [h] = await t.db.select().from(requestHistory).where(and(eq(requestHistory.requestId, r.requestId), eq(requestHistory.action, 'ESCALATED')));
     expect(h).toMatchObject({ actorStaffId: null, fromStep: 'APPRAISER_CHECK', round: 1 });
   });
@@ -125,11 +126,11 @@ describe('escalateOverdue with org.roleDepartments', () => {
   it('deciding the step closes its reminders and escalations; the next step starts fresh', async () => {
     const r = await raise();
     await escalateOverdue(t.db, at(r.due, 5));
-    expect((await items(r.requestId)).length).toBe(4); // pending + L1 + L2 (head) + L3
+    expect((await items(r.requestId)).length).toBe(6); // pending ×2 (checker, head) + L1 ×2 + L2 (head) + L3
     const [row] = await t.db.select().from(requests).where(eq(requests.id, r.requestId));
     await decideStep(t.db, checker.actor, { requestId: r.requestId, expectedVersion: row!.version, decision: 'APPROVE' });
     const left = await items(r.requestId);
-    expect(left.map((i) => i.dedupeKey)).toEqual([`workflow.step:${r.requestId}:1:OH_APPROVAL`]);
+    expect(left.map((i) => i.dedupeKey)).toEqual([`workflow.step:${r.requestId}:1:OH_APPROVAL:to:${oh.id}`]);
     expect(await level(r.requestId)).toBe(0);
   });
   it('a step given to a person escalates through the chain step’s role', async () => {

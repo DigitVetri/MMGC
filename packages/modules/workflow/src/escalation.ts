@@ -5,11 +5,15 @@ import {
   SettingNotSetError, SettingUnreadableError, completeActionItemsByDedupeKey, createActionItem, getRequiredSetting, getSetting, toAuditJson,
 } from '@mmgc/platform';
 import { getChain } from './chains';
-import { escalationTarget, stepLabel, stepPendingKey } from './engine';
+import { escalationTarget, stepParams, stepPendingKey } from './engine';
+import { stepAudience } from './two-person';
 import type { EscalationResult } from './types';
 
 const BLOCKED_KEY = 'workflow.escalationBlocked';
 const LEVEL_NAMES = { 1: 'PERSON', 2: 'DEPARTMENT_HEAD', 3: 'OH' } as const;
+
+/** Another run escalated this step first: roll back the items this transaction created. */
+class LostRace extends Error {}
 
 /** org.roleDepartments, or null while an MD has not set it (or it no longer reads) — then level 2 is blocked. */
 async function roleDepartments(db: DbOrTx): Promise<Partial<Record<Role, Department>> | null> {
@@ -56,11 +60,14 @@ export async function escalateOverdue(db: Db, now: Date = new Date()): Promise<E
     .where(and(eq(requests.status, 'PENDING'), lte(requests.slaDueAt, firstDue), lt(requests.escalationLevel, 3)))
     .orderBy(asc(requests.slaDueAt));
   const result: EscalationResult = { reminded: 0, escalated: 0, blocked: 0 };
+  /** Rows another transaction held (or escalated first): their blocked state is unknown this run. */
+  let skipped = 0;
   for (const { id } of due) {
     const r1 = await db.transaction(async (tx) => {
-      const out = { reminded: 0, escalated: 0, blocked: 0 };
+      const out = { reminded: 0, escalated: 0, blocked: 0, skipped: 0 };
       const [r] = await tx.select().from(requests).where(eq(requests.id, id)).for('update', { skipLocked: true });
-      if (!r || r.status !== 'PENDING' || !r.slaDueAt || !r.currentStep) return out;
+      if (!r) return { ...out, skipped: 1 };
+      if (r.status !== 'PENDING' || !r.slaDueAt || !r.currentStep) return out;
       const target = escalationTarget(r.slaDueAt, now, th);
       if (target <= r.escalationLevel) return out;
       const chain = (await getChain(tx, r.type, r.chainVersion)).definition;
@@ -69,15 +76,22 @@ export async function escalateOverdue(db: Db, now: Date = new Date()): Promise<E
       const role: Role = r.assigneeRole ?? step.assigneeRole;
       const key = stepPendingKey(r.id, r.round, step.code);
       const [c] = await tx.select({ name: customers.fullName }).from(customers).where(eq(customers.id, r.customerId));
-      const params = { ref: r.ref, step: stepLabel(step.code), customer: c?.name ?? '' };
+      const params = stepParams(r.ref, step.code, c?.name ?? '');
       const href = `/approvals?open=${r.id}`;
       const base = { branchId: r.branchId, entityType: 'request', entityId: r.id, href, params, dueAt: r.slaDueAt };
       const reached: { level: 1 | 2 | 3; details: Record<string, unknown> }[] = [];
       for (let level = (r.escalationLevel + 1) as 1 | 2 | 3; level <= target; level = (level + 1) as 1 | 2 | 3) {
         if (level === 1) {
-          await createActionItem(tx, {
-            ...base, kind: 'workflow.stepOverdue', assigneeRole: r.assigneeStaffId ? null : role, assigneeStaffId: r.assigneeStaffId, dedupeKey: `${key}:L1`,
-          });
+          // The reminder goes where the step's item went: the person it was given to, or each person who can act on it
+          // (never the raiser or the appraiser of record), else the role.
+          const people = r.assigneeStaffId ? [] : await stepAudience(tx, r, step, role);
+          if (r.assigneeStaffId) {
+            await createActionItem(tx, { ...base, kind: 'workflow.stepOverdue', assigneeStaffId: r.assigneeStaffId, dedupeKey: `${key}:L1` });
+          } else if (people.length === 0) {
+            await createActionItem(tx, { ...base, kind: 'workflow.stepOverdue', assigneeRole: role, dedupeKey: `${key}:L1` });
+          } else {
+            for (const p of people) await createActionItem(tx, { ...base, kind: 'workflow.stepOverdue', assigneeStaffId: p, dedupeKey: `${key}:L1:${p}` });
+          }
           reached.push({ level, details: { level, to: LEVEL_NAMES[1] } });
           out.reminded++;
         } else if (level === 2) {
@@ -103,7 +117,7 @@ export async function escalateOverdue(db: Db, now: Date = new Date()): Promise<E
         .set({ escalationLevel: top, escalatedAt: now })
         .where(and(eq(requests.id, r.id), eq(requests.escalationLevel, r.escalationLevel)))
         .returning({ id: requests.id });
-      if (!u) return { reminded: 0, escalated: 0, blocked: 0 };
+      if (!u) throw new LostRace();
       const [m] = await tx.select({ seq: sql<number>`coalesce(max(${requestHistory.seq}), 0)::int` }).from(requestHistory).where(eq(requestHistory.requestId, r.id));
       let seq = m?.seq ?? 0;
       await tx.insert(requestHistory).values(reached.map((x) => ({
@@ -111,15 +125,19 @@ export async function escalateOverdue(db: Db, now: Date = new Date()): Promise<E
         fromStatus: 'PENDING' as const, toStatus: 'PENDING' as const, details: toAuditJson(x.details) as Record<string, unknown>, at: now,
       })));
       return out;
+    }).catch((e: unknown) => {
+      if (e instanceof LostRace) return { reminded: 0, escalated: 0, blocked: 0, skipped: 1 };
+      throw e;
     });
     result.reminded += r1.reminded;
     result.escalated += r1.escalated;
     result.blocked += r1.blocked;
+    skipped += r1.skipped;
   }
-  // One MD item while anything is blocked; it closes once nothing is.
+  // One MD item while anything is blocked; it closes only after a full run (no busy rows) found nothing blocked.
   if (result.blocked > 0) {
     await createActionItem(db, { kind: BLOCKED_KEY, assigneeRole: 'MD', href: '/admin/workflow#escalation', dedupeKey: BLOCKED_KEY });
-  } else {
+  } else if (skipped === 0) {
     await completeActionItemsByDedupeKey(db, BLOCKED_KEY);
   }
   return result;

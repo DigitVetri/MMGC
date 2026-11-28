@@ -67,3 +67,6 @@ export function stepLabel(code: string): string {
 
 /** My-actions dedupe key of a step (contract §0). Escalation items of the step use this key plus a suffix. */
 export const stepPendingKey = (requestId: string, round: number, stepCode: string) => `workflow.step:${requestId}:${round}:${stepCode}`;
+
+/** i18n params of a step's My-actions item: the step code (the message picks its label) and a readable fallback for custom codes. */
+export const stepParams = (ref: string, stepCode: string, customer: string) => ({ ref, step: stepCode, stepName: stepLabel(stepCode), customer });
