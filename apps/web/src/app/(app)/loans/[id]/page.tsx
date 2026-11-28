@@ -1,10 +1,54 @@
-// Owner: 3a track F. Placeholder from the 3a contracts task; replace with the real screen.
+// Owner: 3a track F. The booked loan's page: summary, amount due with its explanation, scheme rules, gold lot with
+// jewels and photos, events and documents (PDFs from track E). A missing loan shows an in-page message.
+import Link from 'next/link';
 import { getTranslations } from 'next-intl/server';
-import { ComingThisStage } from '@/components/coming-this-stage';
+import { getLoanPage, type LoanPageData } from '@mmgc/lending';
+import { NotFoundError } from '@mmgc/platform';
+import { Alert, PageHeader, buttonClass } from '@mmgc/ui';
+import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
+import { AmountDue, GoldLot, LoanDocuments, LoanEvents, LoanSummary, SchemeRules } from '../loan-sections';
 
-export default async function Page() {
-  await requireUser({ permission: 'loans.view' });
+export default async function LoanPage({ params }: { params: Promise<{ id: string }> }) {
+  const user = await requireUser({ permission: 'loans.view' });
+  const { id } = await params;
   const t = await getTranslations('goldLoan');
-  return <ComingThisStage title={t('detailTitle')} />;
+  let page: LoanPageData | null = null;
+  try {
+    page = await getLoanPage(getDb(), user.actor, id);
+  } catch (e) {
+    if (!(e instanceof NotFoundError)) throw e;
+  }
+  if (!page) {
+    return (
+      <div className="mx-auto max-w-5xl space-y-4">
+        <PageHeader title={t('detailTitle')} />
+        <Alert tone="danger">{t('loan.notFound')}</Alert>
+        <Link href="/loans" className={buttonClass('secondary')}>{t('loan.backToList')}</Link>
+      </div>
+    );
+  }
+  return (
+    <div className="mx-auto max-w-5xl space-y-4">
+      <PageHeader
+        title={t('loan.heading', { subHead: page.loan.subHead })}
+        subtitle={`${page.loan.customerName} · ${page.loan.customerCid}`}
+        actions={<Link href="/loans" className={buttonClass('secondary')}>{t('loan.backToList')}</Link>}
+      />
+      <div className="grid gap-4 lg:grid-cols-2">
+        <section aria-label={t('loan.summaryTitle')} className="rounded-xl border border-line bg-surface p-4">
+          <LoanSummary page={page} />
+        </section>
+        <AmountDue page={page} />
+      </div>
+      <GoldLot page={page} />
+      <div className="grid gap-4 lg:grid-cols-2">
+        <SchemeRules page={page} />
+        <div className="space-y-4">
+          <LoanDocuments page={page} />
+          <LoanEvents page={page} />
+        </div>
+      </div>
+    </div>
+  );
 }
