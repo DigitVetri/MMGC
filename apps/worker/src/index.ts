@@ -6,6 +6,7 @@ import { cleanupAuth } from './jobs/cleanup';
 import { beat } from './jobs/heartbeat';
 import { runBackup } from './jobs/backup';
 import { runAndRecordBackup } from './jobs/backup-record';
+import { runDocumentExpiryJob } from './jobs/document-expiry';
 import { s3BackupStore } from './s3-store';
 
 const url = process.env.DATABASE_URL;
@@ -21,6 +22,8 @@ const jobs: { name: string; cron: string; queue: Omit<PgBoss.Queue, 'name'>; run
   { name: 'auth-cleanup', cron: '30 2 * * *', queue: { retryLimit: 1, retryDelay: 60, expireInSeconds: 900 }, run: () => cleanupAuth(db) },
   // D10: the audit page shows this result instead of walking the chain on every view.
   { name: 'audit-verify', cron: '30 3 * * *', queue: { retryLimit: 1, retryDelay: 300, expireInSeconds: 3600 }, run: () => runAuditVerify(db) },
+  // T3: My-actions alerts 30 days before a document expires (once per document).
+  { name: 'document-expiry', cron: '15 6 * * *', queue: { retryLimit: 2, retryDelay: 300, expireInSeconds: 900 }, run: () => runDocumentExpiryJob(db) },
   {
     name: 'nightly-backup',
     cron: '0 1 * * *',
