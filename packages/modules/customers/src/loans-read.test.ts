@@ -4,6 +4,7 @@ import { complaints, loanEvents } from '@mmgc/db';
 import { NotFoundError } from '@mmgc/platform';
 import { makeStaff, type TestStaff } from '@mmgc/platform/testing';
 import { getCustomer360Header } from './customer360';
+import { customerLoanSummaries } from './loan-summaries';
 import { getCustomerOverview, listCustomerLoans, loanTypeSplit, sumLoanTypeSplit } from './loans-read';
 import { insertCustomer, insertLoan, makeStaffIn, seedBranchRow, seedConcernRow } from './test-fixtures';
 import type { CustomerLoanRow } from './types';
@@ -76,6 +77,20 @@ describe('a loan whose events cannot be read (e.g. a Stage 3 event kind)', () =>
     expect(b.balanceUnreadable).toBe(true);
     expect(b.balance.totalPaise).toBe(0n);
     expect((await getCustomerOverview(t.db, ops.actor, c.id)).outstandingPaise).toBe(100n);
+  });
+});
+
+describe('one source of loan figures (customers list = Customer 360)', () => {
+  it('the list row shows the 360 total due and the same loan counts, for every customer on the page', async () => {
+    const ids = [custId, emptyCustId];
+    const summaries = await customerLoanSummaries(t.db, ops.actor, ids);
+    for (const id of ids) {
+      const o = await getCustomerOverview(t.db, ops.actor, id);
+      const rows = await listCustomerLoans(t.db, ops.actor, id);
+      const s = summaries.get(id) ?? { loans: 0, openLoans: 0, outstandingPaise: 0n };
+      expect(s).toEqual({ loans: rows.length, openLoans: o.openLoans, outstandingPaise: o.outstandingPaise + o.interestDuePaise });
+    }
+    expect(summaries.get(custId)!.outstandingPaise).toBe(15_620_149n);
   });
 });
 

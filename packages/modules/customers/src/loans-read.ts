@@ -1,8 +1,9 @@
 // Owner: T4 (Customer 360). Loans are written only by the importer (T5) in Stage 2.
-import { alias, and, complaints, concerns, count, customers, eq, inArray, loanEvents, loans, staff, type DbOrTx } from '@mmgc/db';
-import { LOAN_TYPES, LoanEventError, deriveLoanBalance, type LoanEventLike, type RiskFlag } from '@mmgc/domain';
+import { alias, and, complaints, concerns, count, customers, eq, inArray, loans, staff, type DbOrTx } from '@mmgc/db';
+import { LOAN_TYPES, type RiskFlag } from '@mmgc/domain';
 import { can, type Actor } from '@mmgc/platform';
 import { getCustomerRef } from './access';
+import { deriveLoanBalances } from './loan-balances';
 import type { CustomerLoanRow, CustomerOverview, LoanTypeSplitRow } from './types';
 
 const followBy = alias(staff, 'follow_by');
@@ -25,28 +26,11 @@ async function loansFor(db: DbOrTx, customerId: string): Promise<CustomerLoanRow
     .leftJoin(support, eq(support.id, loans.supportStaffId))
     .where(eq(loans.customerId, customerId));
   if (rows.length === 0) return [];
-  const events = await db
-    .select({
-      loanId: loanEvents.loanId, seq: loanEvents.seq, kind: loanEvents.kind, eventDate: loanEvents.eventDate,
-      principalPaise: loanEvents.principalPaise, interestPaise: loanEvents.interestPaise, payload: loanEvents.payload,
-    })
-    .from(loanEvents)
-    .where(inArray(loanEvents.loanId, rows.map((r) => r.id)));
-  const byLoan = new Map<string, LoanEventLike[]>();
-  for (const e of events) {
-    const list = byLoan.get(e.loanId) ?? [];
-    list.push(e);
-    byLoan.set(e.loanId, list);
-  }
+  const balances = await deriveLoanBalances(db, rows.map((r) => r.id));
   return rows
     .map((r) => {
-      try {
-        return { ...r, balance: deriveLoanBalance(byLoan.get(r.id) ?? []), balanceUnreadable: false };
-      } catch (e) {
-        // One unreadable loan (e.g. a Stage 3 event kind before that code lands) must not take the whole 360 down.
-        if (!(e instanceof LoanEventError)) throw e;
-        return { ...r, balance: deriveLoanBalance([]), balanceUnreadable: true };
-      }
+      const d = balances.get(r.id)!;
+      return { ...r, balance: d.balance, balanceUnreadable: d.unreadable };
     })
     .sort((a, b) => typeOrder(a.type) - typeOrder(b.type) || subHeadCompare(a.subHead, b.subHead));
 }
@@ -84,10 +68,6 @@ export function sumLoanTypeSplit(split: readonly LoanTypeSplitRow[]): Omit<LoanT
   );
 }
 
-/**
- * Labels of required REGISTRATION checklist items that are not satisfied. An item is satisfied when it is marked
- * WITH_US, or when a current, not-rejected customer document of its type exists (T3 keeps both in step).
- */
 export interface CustomerOverviewOptions {
   /**
    * Missing registration documents come from the documents module (`@mmgc/kyc` missingRegistrationDocuments: the

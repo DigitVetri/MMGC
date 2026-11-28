@@ -13,7 +13,7 @@
   "phone": "Mobile",
   "branch": "Branch",
   "loans": "Loans",
-  "outstanding": "Outstanding",
+  "outstanding": "Total due",
   "risk": "Risk flags",
   "riskFlags": {
     "AADHAAR_UNVERIFIED": "Aadhaar not verified",
