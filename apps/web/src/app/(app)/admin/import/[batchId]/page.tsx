@@ -177,6 +177,7 @@ export default async function ImportBatchPage({ params, searchParams }: { params
           <CardHeader title={t('actions.title')} />
           <CardBody className="space-y-4">
             {hasReport && status !== 'COMMITTED' && report.unresolvedBlockers > 0 && <Alert tone="warn">{t('actions.blockersLeft', { count: report.unresolvedBlockers })}</Alert>}
+            {status === 'MAPPED' && <Alert tone="ok">{t('mapping.saved')}</Alert>}
             {status === 'CHECKED' && report.unresolvedBlockers === 0 && <Alert tone="info">{t('actions.readyToAccept')}</Alert>}
             {status === 'ACCEPTED' && <Alert tone="info">{t('actions.readyToCommit')}</Alert>}
             {!canCommit && (status === 'CHECKED' || status === 'ACCEPTED') && <p className="text-sm text-muted">{t('actions.mdOnly')}</p>}
