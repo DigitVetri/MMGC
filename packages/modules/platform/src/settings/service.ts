@@ -2,7 +2,9 @@ import { desc, eq, isUniqueViolation, settings, staff, type Db, type DbOrTx } fr
 import { recordAudit } from '../audit';
 import { ConflictError, DomainError, NotFoundError, StaleEditError } from '../errors';
 import { assertCan, type Actor } from '../permissions';
-import { SETTINGS, SETTING_KEYS, isSettingKey, parseSettingValue, settingSchema, type SettingKey, type SettingValue } from './registry';
+import {
+  SETTINGS, SETTING_KEYS, isSettingKey, parseSettingValue, settingSchema, type RequiredSettingKey, type SettingKey, type SettingValue,
+} from './registry';
 
 function assertKnown(key: unknown): asserts key is SettingKey {
   if (!isSettingKey(key)) throw new NotFoundError('Unknown setting.');
@@ -50,6 +52,23 @@ export async function getSettingStrict<K extends SettingKey>(db: DbOrTx, key: K)
   const r = settingSchema(key).safeParse(row.value);
   if (!r.success) throw new SettingUnreadableError(key);
   return r.data;
+}
+
+/** A required setting (no default) has not been saved by an MD yet; the feature that needs it waits for it. */
+export class SettingNotSetError extends DomainError {
+  constructor(public readonly key: SettingKey) {
+    super('SETTING_NOT_SET', `An MD must choose the "${key}" setting in Settings before this can be used.`);
+  }
+}
+
+/**
+ * A required setting (registry `required`, no default): the saved value, read like getSettingStrict (an unreadable
+ * stored value throws SettingUnreadableError), or SettingNotSetError while no MD has saved it.
+ */
+export async function getRequiredSetting<K extends RequiredSettingKey>(db: DbOrTx, key: K): Promise<NonNullable<SettingValue<K>>> {
+  const v = await getSettingStrict(db, key);
+  if (v === null || v === undefined) throw new SettingNotSetError(key);
+  return v as NonNullable<SettingValue<K>>;
 }
 
 export async function listSettings(db: DbOrTx) {

@@ -1,14 +1,29 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { settings } from '@mmgc/db';
-import { SETTINGS, parseSettingValue } from './registry';
-import { SettingUnreadableError, getSetting, getSettingStrict } from './service';
+import { REQUIRED_SETTING_KEYS, SETTINGS, parseSettingValue } from './registry';
+import { SettingNotSetError, SettingUnreadableError, getRequiredSetting, getSetting, getSettingStrict, listSettings } from './service';
 import { ValidationError } from '../errors';
 
 describe('Stage 3a setting keys', () => {
-  it('workflow.escalation: department head first, then the OH', () => {
-    expect(parseSettingValue('workflow.escalation', SETTINGS['workflow.escalation'].default)).toEqual({ departmentHeadAfterHours: 2, ohAfterHours: 4 });
-    expect(() => parseSettingValue('workflow.escalation', { departmentHeadAfterHours: 5, ohAfterHours: 4 })).toThrow(ValidationError);
+  it('workflow.escalation: hours after the deadline per level — person, then department head, then the OH', () => {
+    expect(parseSettingValue('workflow.escalation', SETTINGS['workflow.escalation'].default)).toEqual({ personAfterHours: 0, departmentHeadAfterHours: 2, ohAfterHours: 4 });
+    // Older saved values (no personAfterHours) still read.
+    expect(parseSettingValue('workflow.escalation', { departmentHeadAfterHours: 2, ohAfterHours: 4 })).toEqual({ personAfterHours: 0, departmentHeadAfterHours: 2, ohAfterHours: 4 });
+    expect(() => parseSettingValue('workflow.escalation', { personAfterHours: 0, departmentHeadAfterHours: 5, ohAfterHours: 4 })).toThrow(ValidationError);
+    expect(() => parseSettingValue('workflow.escalation', { personAfterHours: 3, departmentHeadAfterHours: 2, ohAfterHours: 4 })).toThrow(ValidationError);
+  });
+  it('required settings have no default: best-fit rule, gold-rate age, role departments', () => {
+    expect([...REQUIRED_SETTING_KEYS].sort()).toEqual(['appraisal.bestFitRule', 'appraisal.maxRateAgeDays', 'org.roleDepartments']);
+    for (const k of REQUIRED_SETTING_KEYS) expect(SETTINGS[k].default).toBeNull();
+    expect(parseSettingValue('appraisal.bestFitRule', 'LOWEST_RATE')).toBe('LOWEST_RATE');
+    expect(() => parseSettingValue('appraisal.bestFitRule', null)).toThrow(ValidationError);
+    expect(() => parseSettingValue('appraisal.bestFitRule', 'HIGHEST')).toThrow(ValidationError);
+    expect(parseSettingValue('appraisal.maxRateAgeDays', 0)).toBe(0);
+    expect(() => parseSettingValue('appraisal.maxRateAgeDays', -1)).toThrow(ValidationError);
+    expect(parseSettingValue('org.roleDepartments', { APPRAISER: 'APPRAISAL', ACCOUNTS: 'ACCOUNTS' })).toEqual({ APPRAISER: 'APPRAISAL', ACCOUNTS: 'ACCOUNTS' });
+    expect(() => parseSettingValue('org.roleDepartments', {})).toThrow(ValidationError);
+    expect(() => parseSettingValue('org.roleDepartments', { NOBODY: 'APPRAISAL' })).toThrow(ValidationError);
   });
   it('sla.hours gains the appraisal check and payout steps; older saved values still read', () => {
     const old = { approvalOh: 24, approvalMd: 24, takeoverOpen: 48, goldInTransit: 4 };
@@ -39,5 +54,26 @@ describe('getSettingStrict (D6: limits fail closed)', () => {
     await t.db.insert(settings).values({ key: 'cash.limits', version: 1, value: { loanCashBlockAtPaise: 'lots' } });
     expect((await getSetting(t.db, 'cash.limits')).loanCashBlockAtPaise).toBe('2000000');
     await expect(getSettingStrict(t.db, 'cash.limits')).rejects.toThrow(SettingUnreadableError);
+  });
+});
+
+describe('getRequiredSetting (no default until an MD chooses)', () => {
+  let t: TestDb;
+  beforeAll(async () => { t = await createTestDb(); });
+  afterAll(async () => { await t.drop(); });
+
+  it('reads null before an MD saves it, and getRequiredSetting refuses with a plain message', async () => {
+    expect(await getSetting(t.db, 'appraisal.bestFitRule')).toBeNull();
+    expect((await listSettings(t.db)).find((r) => r.key === 'appraisal.bestFitRule')!.value).toBeNull();
+    const err = await getRequiredSetting(t.db, 'appraisal.bestFitRule').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SettingNotSetError);
+    expect((err as SettingNotSetError).code).toBe('SETTING_NOT_SET');
+    expect((err as Error).message).toMatch(/MD/);
+  });
+  it('returns the saved value, and fails closed on an unreadable one', async () => {
+    await t.db.insert(settings).values({ key: 'appraisal.maxRateAgeDays', version: 1, value: 1 });
+    expect(await getRequiredSetting(t.db, 'appraisal.maxRateAgeDays')).toBe(1);
+    await t.db.insert(settings).values({ key: 'appraisal.maxRateAgeDays', version: 2, value: 'one' });
+    await expect(getRequiredSetting(t.db, 'appraisal.maxRateAgeDays')).rejects.toThrow(SettingUnreadableError);
   });
 });
