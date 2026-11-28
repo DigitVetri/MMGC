@@ -43,9 +43,40 @@ export function detectFileKind(bytes: Uint8Array): FileKind | 'xls' | null {
   return 'csv';
 }
 
-export function readWorkbook(bytes: Uint8Array, kind: FileKind, visit: (sheet: string) => SheetVisitor | null): WorkbookInfo {
-  return kind === 'csv' ? readCsv(bytes, visit) : readXlsx(bytes, visit);
+/** Safety limits (a zip bomb or a runaway sheet fails with a plain message instead of exhausting the server). */
+export interface ReaderLimits {
+  /** Inflated bytes of one zip entry. */
+  entryBytes: number;
+  /** Inflated bytes of all entries read in one pass. */
+  totalBytes: number;
+  /** Rows across the workbook. */
+  rows: number;
+  /** Columns per sheet. */
+  columns: number;
+  /** Characters of shared strings. */
+  sharedStringBytes: number;
+  /** Merged ranges per sheet. */
+  merges: number;
 }
+export const READER_LIMITS: ReaderLimits = {
+  entryBytes: 300 * 1024 * 1024, totalBytes: 300 * 1024 * 1024, rows: 200_000, columns: 300, sharedStringBytes: 100 * 1024 * 1024, merges: 100_000,
+};
+
+const tooLarge = () => new UnreadableFileError('This file is too large once opened (it expands to more than the importer reads safely). Remove sheets you do not need, or split it, and upload again.');
+
+export function readWorkbook(bytes: Uint8Array, kind: FileKind, visit: (sheet: string) => SheetVisitor | null, limits: Partial<ReaderLimits> = {}): WorkbookInfo {
+  const l = { ...READER_LIMITS, ...limits };
+  return kind === 'csv' ? readCsv(bytes, visit, l) : readXlsx(bytes, visit, l);
+}
+
+function rowLimit(l: ReaderLimits) {
+  let n = 0;
+  return () => {
+    if (++n > l.rows) throw new UnreadableFileError(`This file has more than ${l.rows} rows. Split it into smaller files and import them one by one.`);
+  };
+}
+const columnError = (l: ReaderLimits, sheet: string) =>
+  new UnreadableFileError(`Sheet "${sheet}" has more than ${l.columns} columns. Delete the columns you do not need and upload again.`);
 
 // ---------------------------------------------------------------- csv
 
@@ -67,7 +98,7 @@ function detectDelimiter(text: string): string {
   return counts[0]![1] > 0 ? counts[0]![0] : ',';
 }
 
-function readCsv(bytes: Uint8Array, visit: (sheet: string) => SheetVisitor | null): WorkbookInfo {
+function readCsv(bytes: Uint8Array, visit: (sheet: string) => SheetVisitor | null, limits: ReaderLimits): WorkbookInfo {
   const info: WorkbookInfo = { sheets: [{ name: CSV_SHEET_NAME, hidden: false }], date1904: false };
   const visitor = visit(CSV_SHEET_NAME);
   if (!visitor) return info;
@@ -80,7 +111,10 @@ function readCsv(bytes: Uint8Array, visit: (sheet: string) => SheetVisitor | nul
   } catch {
     throw new UnreadableFileError('This CSV file could not be read. Open it in Excel, save it as .xlsx and upload that instead.');
   }
+  const countRow = rowLimit(limits);
   for (let i = 0; i < records.length; i++) {
+    countRow();
+    if (records[i]!.length > limits.columns) throw columnError(limits, CSV_SHEET_NAME);
     const cells = records[i]!.map((v): Cell | undefined => (v.trim() === '' ? undefined : { text: v, kind: 'string' }));
     if (visitor.row(i + 1, cells) === false) break;
   }
@@ -92,9 +126,12 @@ function readCsv(bytes: Uint8Array, visit: (sheet: string) => SheetVisitor | nul
 const localName = (n: string) => n.slice(n.lastIndexOf(':') + 1);
 
 /** Streams the named entries of the zip through `onText` (UTF-8 decoded chunks). */
-function streamEntries(bytes: Uint8Array, wanted: (name: string) => boolean, onText: (name: string, text: string) => boolean | void): void {
-  // Errors from our own callbacks (the visitor, a damaged-XML report) pass through unchanged; only zip errors are reworded.
+function streamEntries(
+  bytes: Uint8Array, wanted: (name: string) => boolean, onText: (name: string, text: string) => boolean | void, limits: ReaderLimits,
+): void {
+  // Errors from our own callbacks (the visitor, a damaged-XML report, a limit) pass through unchanged; only zip errors are reworded.
   const failed: { error: { e: unknown } | null } = { error: null };
+  let total = 0;
   const unzip = new Unzip((file) => {
     if (!wanted(file.name)) {
       file.ondata = () => {};
@@ -102,9 +139,18 @@ function streamEntries(bytes: Uint8Array, wanted: (name: string) => boolean, onT
     }
     const decoder = new TextDecoder('utf-8');
     let stopped = false;
+    let entry = 0;
     file.ondata = (err, chunk, final) => {
       if (err) throw err;
       if (stopped) return;
+      entry += chunk.length;
+      total += chunk.length;
+      if (entry > limits.entryBytes || total > limits.totalBytes) {
+        failed.error = { e: tooLarge() };
+        stopped = true;
+        file.terminate();
+        throw failed.error.e;
+      }
       const text = decoder.decode(chunk, { stream: !final });
       let more: boolean | void;
       try {
@@ -176,7 +222,7 @@ interface WorkbookParts {
   styleKinds: CellKind[];
 }
 
-function readParts(bytes: Uint8Array): WorkbookParts {
+function readParts(bytes: Uint8Array, limits: ReaderLimits): WorkbookParts {
   const sheetsRaw: { name: string; rid: string; hidden: boolean }[] = [];
   const rels = new Map<string, string>();
   const numFmts = new Map<number, string>();
@@ -186,6 +232,7 @@ function readParts(bytes: Uint8Array): WorkbookParts {
 
   let inCellXfs = false;
   let si: string | null = null;
+  let stringChars = 0;
   let inT = false;
   let inRph = false;
 
@@ -224,13 +271,15 @@ function readParts(bytes: Uint8Array): WorkbookParts {
         if (n === 't') inT = false;
         if (n === 'rPh') inRph = false;
         if (n === 'si') {
+          stringChars += (si ?? '').length;
+          if (stringChars > limits.sharedStringBytes) throw tooLarge();
           sharedStrings.push(si ?? '');
           si = null;
         }
       },
     })],
   ]);
-  streamEntries(bytes, (name) => feeders.has(name), (name, text) => feeders.get(name)!(text));
+  streamEntries(bytes, (name) => feeders.has(name), (name, text) => feeders.get(name)!(text), limits);
   if (sheetsRaw.length === 0) throw new UnreadableFileError('This file has no sheets that can be read. Save it as .xlsx (Excel Workbook) and upload that.');
 
   const sheets = sheetsRaw.map((s, i) => {
@@ -264,7 +313,7 @@ export function columnLetter(col: number): string {
 
 interface MergeRange { r1: number; c1: number; r2: number; c2: number }
 
-function readMerges(bytes: Uint8Array, paths: Set<string>): Map<string, MergeRange[]> {
+function readMerges(bytes: Uint8Array, paths: Set<string>, limits: ReaderLimits): Map<string, MergeRange[]> {
   const out = new Map<string, MergeRange[]>();
   const tails = new Map<string, string>();
   const re = /<(?:\w+:)?mergeCell\b[^>]*?\bref="([A-Za-z]+\d+):([A-Za-z]+\d+)"/g;
@@ -276,6 +325,7 @@ function readMerges(bytes: Uint8Array, paths: Set<string>): Map<string, MergeRan
       const b = decodeRef(m[2]!);
       if (a && b) {
         const list = out.get(name) ?? [];
+        if (list.length >= limits.merges) throw new UnreadableFileError(`A sheet has more than ${limits.merges} merged ranges. Unmerge the cells (Home → Merge & Center → Unmerge) and upload again.`);
         list.push({ r1: Math.min(a.row, b.row), c1: Math.min(a.col, b.col), r2: Math.max(a.row, b.row), c2: Math.max(a.col, b.col) });
         out.set(name, list);
       }
@@ -283,31 +333,25 @@ function readMerges(bytes: Uint8Array, paths: Set<string>): Map<string, MergeRan
     }
     // Keep a tail so a tag split across chunks is still found.
     tails.set(name, text.slice(Math.max(last, text.length - 200)));
-  });
+  }, limits);
   return out;
 }
 
 /** Applies merged ranges to rows as they stream by (rows arrive in ascending order). */
 class MergeFiller {
-  private readonly byStart = new Map<number, MergeRange[]>();
+  /** Ranges sorted by first row; `next` points at the first range not yet started — O(rows + merges) overall. */
+  private readonly ranges: MergeRange[];
+  private next = 0;
   private active: { range: MergeRange; origin: Cell | undefined }[] = [];
   constructor(ranges: MergeRange[]) {
-    for (const r of ranges) {
-      if (r.r1 === r.r2 && r.c1 === r.c2) continue;
-      const list = this.byStart.get(r.r1) ?? [];
-      list.push(r);
-      this.byStart.set(r.r1, list);
-    }
+    this.ranges = ranges.filter((r) => !(r.r1 === r.r2 && r.c1 === r.c2)).sort((x, y) => x.r1 - y.r1);
   }
   /** Rows skipped in the XML still close ranges that ended before them. */
   apply(row: number, cells: (Cell | undefined)[]): void {
-    this.active = this.active.filter((a) => a.range.r2 >= row);
-    for (const [start, list] of this.byStart) {
-      if (start > row) continue;
-      for (const range of list) {
-        if (range.r2 >= row) this.active.push({ range, origin: range.r1 === row ? cells[range.c1] : undefined });
-      }
-      this.byStart.delete(start);
+    if (this.active.length) this.active = this.active.filter((a) => a.range.r2 >= row);
+    while (this.next < this.ranges.length && this.ranges[this.next]!.r1 <= row) {
+      const range = this.ranges[this.next++]!;
+      if (range.r2 >= row) this.active.push({ range, origin: undefined });
     }
     for (const a of this.active) {
       const { range } = a;
@@ -323,8 +367,9 @@ class MergeFiller {
   }
 }
 
-function readXlsx(bytes: Uint8Array, visit: (sheet: string) => SheetVisitor | null): WorkbookInfo {
-  const parts = readParts(bytes);
+function readXlsx(bytes: Uint8Array, visit: (sheet: string) => SheetVisitor | null, limits: ReaderLimits): WorkbookInfo {
+  const parts = readParts(bytes, limits);
+  const countRow = rowLimit(limits);
   const info: WorkbookInfo = { sheets: parts.sheets.map((s) => ({ name: s.name, hidden: s.hidden })), date1904: parts.date1904 };
   const visitors = new Map<string, { visitor: SheetVisitor; name: string }>();
   for (const s of parts.sheets) {
@@ -332,11 +377,11 @@ function readXlsx(bytes: Uint8Array, visit: (sheet: string) => SheetVisitor | nu
     if (v) visitors.set(s.path, { visitor: v, name: s.name });
   }
   if (visitors.size === 0) return info;
-  const merges = readMerges(bytes, new Set(visitors.keys()));
+  const merges = readMerges(bytes, new Set(visitors.keys()), limits);
 
   const feeders = new Map<string, (chunk: string) => void>();
   const stopped = new Set<string>();
-  for (const [path, { visitor }] of visitors) {
+  for (const [path, { visitor, name: sheetName }] of visitors) {
     const filler = new MergeFiller(merges.get(path) ?? []);
     let inSheetData = false;
     let rowNumber = 0;
@@ -360,6 +405,7 @@ function readXlsx(bytes: Uint8Array, visit: (sheet: string) => SheetVisitor | nu
         } else if (n === 'c') {
           const ref = a.r ? decodeRef(a.r) : null;
           cell = { col: ref ? ref.col : nextCol, s: Number(a.s ?? 0), t: a.t ?? 'n' };
+          if (cell.col >= limits.columns) throw columnError(limits, sheetName);
           v = '';
           f = '';
           inline = '';
@@ -390,6 +436,7 @@ function readXlsx(bytes: Uint8Array, visit: (sheet: string) => SheetVisitor | nu
           nextCol = cell.col + 1;
           cell = null;
         } else if (n === 'row') {
+          countRow();
           filler.apply(rowNumber, cells);
           if (visitor.row(rowNumber, cells) === false) throw new StopSheet();
         }
@@ -406,7 +453,7 @@ function readXlsx(bytes: Uint8Array, visit: (sheet: string) => SheetVisitor | nu
       }
       throw e;
     }
-  });
+  }, limits);
   return info;
 }
 

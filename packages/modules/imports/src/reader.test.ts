@@ -87,6 +87,37 @@ describe('xlsx reader', () => {
   });
 });
 
+describe('reader limits (zip bombs, huge sheets)', () => {
+  const visitAll = () => ({ row: () => {} });
+  it('caps inflated bytes per entry and overall, rows, columns, shared-string bytes and merges, in plain English', async () => {
+    const many = await buildXlsx([{ name: 'A', rows: Array.from({ length: 300 }, (_, i) => [`row text ${i}`, i, i * 2]) }]);
+    expect(() => readWorkbook(many, 'xlsx', visitAll, { entryBytes: 4_000 })).toThrow(UnreadableFileError);
+    expect(() => readWorkbook(many, 'xlsx', visitAll, { entryBytes: 4_000 })).toThrow(/too large once opened/);
+    expect(() => readWorkbook(many, 'xlsx', visitAll, { totalBytes: 6_000 })).toThrow(/too large once opened/);
+    expect(() => readWorkbook(many, 'xlsx', visitAll, { rows: 100 })).toThrow(/more than 100 rows/);
+    expect(() => readWorkbook(many, 'xlsx', visitAll, { sharedStringBytes: 500 })).toThrow(UnreadableFileError);
+    const wide = await buildXlsx([{ name: 'W', rows: [Array.from({ length: 12 }, (_, i) => i)] }]);
+    expect(() => readWorkbook(wide, 'xlsx', visitAll, { columns: 10 })).toThrow(/more than 10 columns/);
+    const merged = await buildXlsx([{ name: 'M', rows: Array.from({ length: 20 }, () => [1, 2]), merges: Array.from({ length: 20 }, (_, i) => `A${i + 1}:B${i + 1}`) }]);
+    expect(() => readWorkbook(merged, 'xlsx', visitAll, { merges: 5 })).toThrow(/merged/);
+    // Within limits, everything reads.
+    expect(() => readWorkbook(many, 'xlsx', visitAll)).not.toThrow();
+    const csv = buildCsv(Array.from({ length: 50 }, (_, i) => [i, 'x']));
+    expect(() => readWorkbook(csv, 'csv', visitAll, { rows: 10 })).toThrow(/more than 10 rows/);
+  });
+
+  it('merged ranges are applied in one pass (many merges, many rows stay fast)', async () => {
+    const rows = Array.from({ length: 4000 }, (_, i) => [`CID${String(i).padStart(4, '0')}`, i]);
+    const merges = Array.from({ length: 2000 }, (_, i) => `A${i * 2 + 1}:A${i * 2 + 2}`);
+    const bytes = await buildXlsx([{ name: 'M', rows, merges }]);
+    const t0 = Date.now();
+    let copies = 0;
+    readWorkbook(bytes, 'xlsx', () => ({ row: (_r, cells) => { if (cells[0]?.merge && !cells[0].merge.origin) copies++; } }));
+    expect(copies).toBe(2000);
+    expect(Date.now() - t0).toBeLessThan(3_000);
+  });
+});
+
 describe('csv reader', () => {
   it('reads quoted fields, ; delimiter and BOM; empty cells are undefined', () => {
     const bytes = new Uint8Array([0xef, 0xbb, 0xbf, ...buildCsv([['CID', 'Name', 'Amt'], ['CID0001', 'Kumar; R', '1,23,456'], ['', '', '']], ';')]);
