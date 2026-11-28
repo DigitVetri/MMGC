@@ -7,6 +7,12 @@ const AADHAAR = '234123412346';
 /** A second one for the reveal journey (the same Aadhaar twice is a duplicate, by design). */
 const AADHAAR_2 = '567856785670';
 
+/** The signed-in staff member's registration draft (keys are per staff: mmgc.registration.draft.v1:<staffId>). */
+const readDraft = (page: Page) => page.evaluate(() => {
+  const k = Object.keys(localStorage).find((x) => x.startsWith('mmgc.registration.draft.v1:'));
+  return k ? localStorage.getItem(k) : null;
+});
+
 /** Unique per retry so a retried test never trips over its own earlier customer. */
 const uniq = (n: number, retry: number) => `9${String(700_000_000 + retry * 1000 + n).padStart(9, '0')}`;
 
@@ -57,7 +63,7 @@ test('Operations registers a customer by hand; the vault keeps the numbers, the 
   await expect(done).toBeVisible();
   const cid = (await done.textContent())!.match(/CID\d{4,}/)![0];
   // The draft is cleared on save.
-  expect(await page.evaluate(() => localStorage.getItem('mmgc.registration.draft.v1'))).toBeNull();
+  expect(await readDraft(page)).toBeNull();
 
   await page.getByRole('link', { name: 'Open customer' }).click();
   await expect(page).toHaveURL(new RegExp(`/customers\\?open=${cid}$`));
@@ -160,7 +166,9 @@ test('the registration draft survives a reload, without the full numbers', async
   await page.getByLabel('Full name').fill('Draft Person');
   await page.reload();
   await expect(page.getByText(/We restored the registration you started earlier/)).toBeVisible();
-  expect(await page.evaluate(() => localStorage.getItem('mmgc.registration.draft.v1'))).not.toContain(AADHAAR);
+  const draft = await readDraft(page);
+  expect(draft).toContain('Draft Person');
+  expect(draft).not.toContain(AADHAAR);
   await page.getByRole('button', { name: 'Continue' }).click();
   await expect(page.getByLabel('Full name')).toHaveValue('Draft Person');
   await page.getByRole('button', { name: 'Back' }).click();

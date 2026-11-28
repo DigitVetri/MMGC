@@ -52,7 +52,7 @@ export async function CustomerPanelSummary({ customer: c, canReveal, canEdit }: 
       </section>
 
       <MarketingConsent
-        key={`${c.id}:${c.version}`} customerId={c.id} optIn={c.marketing.optIn} canEdit={canEdit}
+        key={c.id} customerId={c.id} optIn={c.marketing.optIn} canEdit={canEdit}
         since={c.marketing.at ? formatDateIN(c.marketing.at.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })) : null}
       />
 
