@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import fc from 'fast-check';
 import {
-  actionItems, auditLog, concerns, count, customers, eq, importBatches, ledgerAccounts, ledgerEntries, ledgerTransactions, loanEvents, loans, sql,
+  actionItems, and, auditLog, concerns, count, customers, eq, importBatches, ledgerAccounts, ledgerEntries, ledgerTransactions, loanEvents, loans, sql,
 } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import type { LedgerTransactionDraft } from '@mmgc/domain';
@@ -335,16 +335,37 @@ describe('imported loans: opening balances', () => {
     const [eqAcc] = await t.db.select().from(ledgerAccounts).where(eq(ledgerAccounts.code, 'OPENING_EQUITY:GRC'));
     expect(eqAcc).toMatchObject({ kind: 'OTHER', type: 'EQUITY', concernId });
   });
-  it('postPendingOpeningBalances: MD (import.commit), skips zero balances and posted loans', async () => {
+  it('each posting is audited in its own transaction', async () => {
+    const audits = await t.db.select().from(auditLog).where(and(eq(auditLog.action, 'ledger.opening_balance_posted'), eq(auditLog.entityId, loanId)));
+    expect(audits).toHaveLength(1);
+    expect(audits[0]!.after).toMatchObject({ principalPaise: '10000000', interestPaise: '250000' });
+  });
+  it('postPendingOpeningBalances: MD; a failing loan is counted and the run goes on; zero balances are not counted', async () => {
     await expect(postPendingOpeningBalances(t.db, acc.actor)).rejects.toBeInstanceOf(ForbiddenError);
-    expect(await postPendingOpeningBalances(t.db, md.actor)).toEqual({ posted: 0, skipped: 1 });
-    const [c] = await t.db.select({ n: count() }).from(concerns);
-    expect(Number(c!.n)).toBeGreaterThan(0);
+    const [bad] = await t.db.insert(concerns).values({ code: 'BAD', name: 'Bad concern' }).returning();
+    // An account with the opening-equity code but another type makes ensureAccount refuse this concern's loans.
+    await ensureAccount(t.db, { code: 'OPENING_EQUITY:BAD', name: 'Wrong', type: 'ASSET', kind: 'OTHER', concernId: bad!.id });
+    const [cust] = await t.db.select().from(customers).where(eq(customers.cid, 'CID9001'));
+    const [batch] = await t.db.select().from(importBatches).limit(1);
+    const mk = async (concern: string, subHead: string) => {
+      const [l] = await t.db.insert(loans).values({ customerId: cust!.id, concernId: concern, type: 'GOLD', subHead, principalPaise: 500n, source: 'IMPORT', importBatchId: batch!.id }).returning();
+      await t.db.insert(loanEvents).values({ loanId: l!.id, seq: 1, kind: 'OPENING_BALANCE', eventDate: '2026-04-01', principalPaise: 500n, importBatchId: batch!.id });
+      return l!.id;
+    };
+    await mk(bad!.id, 'BAD 1');
+    const good = await mk(concernId, 'GRC 5972');
+    expect(await postPendingOpeningBalances(t.db, md.actor)).toEqual({ posted: 1, skipped: 0, failed: 1 });
+    expect(await t.db.select().from(ledgerTransactions).where(eq(ledgerTransactions.loanId, good))).toHaveLength(1);
+    // Next run: the posted loan is done, the zero-balance loan is never counted, the bad one fails again.
+    expect(await postPendingOpeningBalances(t.db, md.actor)).toEqual({ posted: 0, skipped: 0, failed: 1 });
+    const totals = await t.db.select().from(auditLog).where(eq(auditLog.action, 'ledger.opening_balances_posted')).orderBy(auditLog.seq);
+    expect(totals.map((a) => a.after)).toEqual([{ posted: 1, skipped: 0, failed: 1 }, { posted: 0, skipped: 0, failed: 1 }]);
   });
   it('a reversed opening balance can be posted again (and only then)', async () => {
     const [orig] = await t.db.select().from(ledgerTransactions).where(eq(ledgerTransactions.loanId, loanId));
+    const pending = await countPendingOpeningBalances(t.db, md.actor);
     await reverse(t.db, md.actor, { transactionId: orig!.id, reason: 'Import corrected', businessDate: '2026-11-28' });
-    expect(await countPendingOpeningBalances(t.db, md.actor)).toBe(1);
+    expect(await countPendingOpeningBalances(t.db, md.actor)).toBe(pending + 1);
     expect(await postLoanOpeningBalance(t.db, null, loanId)).not.toBeNull();
     expect(await postLoanOpeningBalance(t.db, null, loanId)).toBeNull();
   });

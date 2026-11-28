@@ -3,16 +3,16 @@ import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
   alias, and, approvalChainVersions, asc, customers, desc, documents, eq, inArray, isNull, isUniqueViolation, jewels, kycSecrets,
-  ledgerAccounts, payouts, requestHistory, requests, staff, max, type Db, type DbOrTx, type Tx,
+  ledgerAccounts, ne, payouts, requestHistory, requests, staff, max, type Db, type DbOrTx, type Tx,
 } from '@mmgc/db';
 import {
   PAYOUT_MODES, PAYOUT_PURPOSES, UPI_ID_PATTERN, chainDefinitionSchema, formatINR, goldLoanRequestDataSchema, todayIST,
   type ChainStep, type PayoutMode,
 } from '@mmgc/domain';
-import { payoutSourceAccounts } from '@mmgc/ledger';
+import { ensureBranchCashAccount, payoutSourceAccounts } from '@mmgc/ledger';
 import {
   ConflictError, ForbiddenError, NotFoundError, StaleEditError, ValidationError, assertCan, assertDifferentPeople, branchScope, can,
-  completeActionItemsByDedupeKey, createActionItem, filesBucket, getObjectBytes, getSetting, getSettingStrict, parseInput, putObject, recordAudit,
+  completeActionItemsByDedupeKey, createActionItem, deleteObjects, filesBucket, getObjectBytes, getSetting, getSettingStrict, parseInput, putObject, recordAudit,
   type Actor,
 } from '@mmgc/platform';
 import { completePayoutStep } from '@mmgc/workflow';
@@ -92,11 +92,39 @@ const prepareSchema = z
     if (v.mode !== 'UPI' && v.beneficiaryUpi) issue('beneficiaryUpi', 'A UPI id is only for UPI payouts');
   });
 
-/** Checks a proof document can be attached to a payout of this customer (PAYMENT_PROOF, not a loan document). */
-async function assertProof(db: DbOrTx, documentId: string, customerId: string | null): Promise<void> {
-  const [doc] = await db.select({ type: documents.type, customerId: documents.customerId, loanId: documents.loanId }).from(documents).where(eq(documents.id, documentId));
-  if (!doc || doc.type !== 'PAYMENT_PROOF' || doc.customerId !== customerId || doc.loanId) {
-    throw new ValidationError('The payment proof was not found for this customer. Upload it again.', { proofDocumentId: 'Upload the payment proof again' });
+/** Where a request's payment proofs are stored; the prefix is the link between a proof and its request. */
+export const payoutProofPrefix = (customerId: string, requestId: string) => `vault/customers/${customerId}/payout-proofs/${requestId}/`;
+
+/**
+ * Checks a proof can be attached to this request's payout: a PAYMENT_PROOF of this customer uploaded for THIS request
+ * (its key prefix, set by uploadPayoutProof), not a loan document, and not the proof of another live payout.
+ */
+async function assertProof(
+  db: DbOrTx,
+  documentId: string,
+  link: { customerId: string | null; requestId: string; payoutId?: string },
+): Promise<void> {
+  const refuse = () => {
+    throw new ValidationError('The payment proof was not uploaded for this payout. Upload it again.', { proofDocumentId: 'Upload the payment proof again' });
+  };
+  const [doc] = await db
+    .select({ type: documents.type, customerId: documents.customerId, loanId: documents.loanId, s3Key: documents.s3Key })
+    .from(documents)
+    .where(eq(documents.id, documentId));
+  if (!doc || !link.customerId || doc.type !== 'PAYMENT_PROOF' || doc.customerId !== link.customerId || doc.loanId) return refuse();
+  if (!doc.s3Key.startsWith(payoutProofPrefix(link.customerId, link.requestId))) return refuse();
+  const others = await db
+    .select({ id: payouts.id })
+    .from(payouts)
+    .where(and(eq(payouts.proofDocumentId, documentId), ne(payouts.status, 'CANCELLED'), link.payoutId ? ne(payouts.id, link.payoutId) : undefined));
+  if (others.length > 0) return refuse();
+}
+
+/** A customer's current bank account in the vault (BANK payouts); refuses a replaced or someone else's account. */
+async function assertBeneficiaryBank(db: DbOrTx, secretId: string, customerId: string | null, message: string): Promise<void> {
+  const [sec] = await db.select().from(kycSecrets).where(eq(kycSecrets.id, secretId));
+  if (!sec || sec.kind !== 'BANK_ACCOUNT' || !customerId || sec.customerId !== customerId || sec.supersededAt) {
+    throw new ValidationError(message, { beneficiaryKycSecretId: message });
   }
 }
 
@@ -129,13 +157,8 @@ export async function preparePayout(db: Db, actor: Actor, input: unknown, fundin
       const message = v.mode === 'CASH' ? 'Choose the cash account of this branch.' : 'Choose one of MMGC’s bank accounts.';
       throw new ValidationError(message, { sourceAccountId: message });
     }
-    if (v.beneficiaryKycSecretId) {
-      const [sec] = await tx.select().from(kycSecrets).where(eq(kycSecrets.id, v.beneficiaryKycSecretId));
-      if (!sec || sec.kind !== 'BANK_ACCOUNT' || sec.customerId !== r.customerId || sec.supersededAt) {
-        throw new ValidationError('Choose a current bank account of this customer.', { beneficiaryKycSecretId: 'Choose a current bank account of this customer' });
-      }
-    }
-    if (v.proofDocumentId) await assertProof(tx, v.proofDocumentId, r.customerId);
+    if (v.beneficiaryKycSecretId) await assertBeneficiaryBank(tx, v.beneficiaryKycSecretId, r.customerId, 'Choose a current bank account of this customer.');
+    if (v.proofDocumentId) await assertProof(tx, v.proofDocumentId, { customerId: r.customerId, requestId: r.id });
     await assertCashAllowed(tx, amountPaise, v.mode);
     const f = await funding({ branchId: r.branchId, concernId: data.data.concernId, amountPaise, mode: v.mode });
     if (!f.ok) throw new ValidationError(f.message);
@@ -163,6 +186,20 @@ export async function preparePayout(db: Db, actor: Actor, input: unknown, fundin
     });
     return { payoutId };
   });
+}
+
+/**
+ * payout.prepare: the branch cash account of a request's branch, created on first use (CASH:<branch>). Called when a
+ * cash payout is prepared, never on a page load.
+ */
+export async function ensurePayoutCashAccount(db: Db, actor: Actor, requestId: string): Promise<{ id: string }> {
+  assertCan(actor, 'payout.prepare');
+  if (!z.uuid().safeParse(requestId).success) throw new NotFoundError('This request was not found.');
+  const [r] = await db.select({ branchId: requests.branchId }).from(requests).where(eq(requests.id, requestId));
+  if (!r) throw new NotFoundError('This request was not found.');
+  assertCan(actor, 'payout.prepare', { branchId: r.branchId });
+  const { id } = await ensureBranchCashAccount(db, r.branchId);
+  return { id };
 }
 
 // ---------- check (= booking) ----------
@@ -195,6 +232,12 @@ export async function checkPayout(db: Db, actor: Actor, input: unknown): Promise
     if (r.status !== 'PENDING' || step?.kind !== 'PAYOUT_CHECK') throw new ConflictError('This request is not waiting for its payout to be checked.');
     if (p.mode !== 'CASH' && !p.proofDocumentId) {
       throw new ValidationError('Attach the bank or UPI payment proof before checking this payout.', { proofDocumentId: 'Attach the payment proof' });
+    }
+    if (p.proofDocumentId) await assertProof(tx, p.proofDocumentId, { customerId: p.customerId, requestId: r.id, payoutId: p.id });
+    // The beneficiary account may have been replaced or removed since the payout was prepared.
+    if (p.beneficiaryKycSecretId) {
+      await assertBeneficiaryBank(tx, p.beneficiaryKycSecretId, p.customerId,
+        'The customer’s bank account changed after this payout was prepared. Cancel the payout and prepare it again.');
     }
     await assertCashAllowed(tx, p.amountPaise, p.mode);
 
@@ -251,14 +294,16 @@ export async function cancelPayout(db: Db, actor: Actor, input: unknown): Promis
       const steps = await chainSteps(tx, r);
       const prepare = steps.find((s) => s.kind === 'PAYOUT_PREPARE');
       if (prepare && r.currentStep !== prepare.code) {
-        const sla = await getSetting(tx, 'sla.hours');
-        const hours = (sla as Record<string, number>)[prepare.slaKey] ?? 4;
+        const sla = (await getSetting(tx, 'sla.hours')) as Record<string, number | undefined>;
+        const hours = sla[prepare.slaKey];
         const now = new Date();
+        // No SLA hours for the step → no deadline (never a made-up default).
+        const dueAt = typeof hours === 'number' ? new Date(now.getTime() + hours * 3_600_000) : null;
         await tx
           .update(requests)
           .set({
             currentStep: prepare.code, assigneeRole: prepare.assigneeRole, assigneeStaffId: null, stepStartedAt: now,
-            slaDueAt: new Date(now.getTime() + hours * 3_600_000), escalationLevel: 0, escalatedAt: null, version: r.version + 1,
+            slaDueAt: dueAt, escalationLevel: 0, escalatedAt: null, version: r.version + 1,
           })
           .where(eq(requests.id, r.id));
         const [h] = await tx.select({ n: max(requestHistory.seq) }).from(requestHistory).where(eq(requestHistory.requestId, r.id));
@@ -270,7 +315,7 @@ export async function cancelPayout(db: Db, actor: Actor, input: unknown): Promis
         await createActionItem(tx, {
           kind: 'workflow.stepPending', assigneeRole: prepare.assigneeRole, branchId: r.branchId, entityType: 'request', entityId: r.id,
           href: '/accounts/payouts', params: { ref: r.ref, step: prepare.code, customer: (await tx.select({ cid: customers.cid }).from(customers).where(eq(customers.id, r.customerId)))[0]?.cid ?? '' }, dedupeKey: `workflow.step:${r.id}:${r.round}:${prepare.code}`,
-          dueAt: new Date(now.getTime() + hours * 3_600_000),
+          dueAt,
         });
       }
     }
@@ -287,9 +332,28 @@ export async function cancelPayout(db: Db, actor: Actor, input: unknown): Promis
 export const PAYMENT_PROOF_MIME_TYPES: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'application/pdf': 'pdf' };
 export const PAYMENT_PROOF_MAX_BYTES = 10 * 1024 * 1024;
 
+const startsWith = (b: Uint8Array, sig: number[], at = 0) => b.byteLength >= at + sig.length && sig.every((x, i) => b[at + i] === x);
+
+/** The file's real type from its first bytes (JPEG, PNG, WebP, PDF), or null. The browser's claimed type is never trusted. */
+export function sniffProofMime(b: Uint8Array): keyof typeof PAYMENT_PROOF_MIME_TYPES | null {
+  if (startsWith(b, [0xff, 0xd8, 0xff])) return 'image/jpeg';
+  if (startsWith(b, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return 'image/png';
+  if (startsWith(b, [0x52, 0x49, 0x46, 0x46]) && startsWith(b, [0x57, 0x45, 0x42, 0x50], 8)) return 'image/webp';
+  if (startsWith(b, [0x25, 0x50, 0x44, 0x46, 0x2d])) return 'application/pdf';
+  return null;
+}
+
+/** A file name safe to keep and to send back in Content-Disposition (letters, digits, . _ - only; ≤ 100 chars). */
+export function safeFileName(name: string | null | undefined, fallback: string): string {
+  const cleaned = (name ?? '').normalize('NFKD').replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^[._]+/, '').slice(0, 100);
+  return cleaned || fallback;
+}
+
 /**
  * payout.prepare: stores a bank / UPI payment proof (screenshot or PDF ≤ 10 MB) as the customer's PAYMENT_PROOF
- * document (vault/ prefix) for a request waiting for its payout. Attach it with the prepare form or attachPayoutProof.
+ * document under payoutProofPrefix(customer, request) — the link to its request — for a GOLD_LOAN request waiting
+ * at its payout steps. The type is sniffed from the bytes (stored as sniffed). The object is written first; if the
+ * database write fails it is deleted again, so no row ever points at a missing file and no orphan file is kept.
  */
 export async function uploadPayoutProof(
   db: Db,
@@ -299,30 +363,43 @@ export async function uploadPayoutProof(
 ): Promise<{ documentId: string }> {
   assertCan(actor, 'payout.prepare');
   if (!z.uuid().safeParse(input.requestId).success) throw new NotFoundError('This request was not found.');
-  const ext = PAYMENT_PROOF_MIME_TYPES[input.file.mime];
-  if (!ext) throw new ValidationError('Upload a JPEG, PNG, WebP image or a PDF.', { proof: 'Upload a JPEG, PNG, WebP image or a PDF' });
+  const notAllowed = 'Upload a JPEG, PNG, WebP image or a PDF.';
+  if (!PAYMENT_PROOF_MIME_TYPES[input.file.mime]) throw new ValidationError(notAllowed, { proof: notAllowed });
   if (input.file.bytes.byteLength === 0 || input.file.bytes.byteLength > PAYMENT_PROOF_MAX_BYTES) {
     throw new ValidationError('The proof must be a file of at most 10 MB.', { proof: 'The file must be at most 10 MB' });
   }
+  const mime = sniffProofMime(input.file.bytes);
+  if (!mime) throw new ValidationError(`This file is not an image or a PDF. ${notAllowed}`, { proof: notAllowed });
   const [r] = await db.select().from(requests).where(eq(requests.id, input.requestId));
   if (!r) throw new NotFoundError('This request was not found.');
   assertCan(actor, 'payout.prepare', { branchId: r.branchId });
-  if (r.status !== 'PENDING') throw new ConflictError('This request is no longer waiting for a payout.');
+  const step = await currentChainStep(db, r);
+  if (r.type !== 'GOLD_LOAN' || r.status !== 'PENDING' || (step?.kind !== 'PAYOUT_PREPARE' && step?.kind !== 'PAYOUT_CHECK')) {
+    throw new ConflictError('This request is not waiting for a payout.');
+  }
   const documentId = randomUUID();
-  const s3Key = `vault/customers/${r.customerId}/${documentId}.${ext}`;
+  const ext = PAYMENT_PROOF_MIME_TYPES[mime]!;
+  const s3Key = `${payoutProofPrefix(r.customerId, r.id)}${documentId}.${ext}`;
   const sha256 = createHash('sha256').update(input.file.bytes).digest('hex');
-  await putObject(s3, filesBucket(), s3Key, input.file.bytes, input.file.mime);
-  const name = input.file.name?.trim().slice(0, 200) || null;
-  await db.transaction(async (tx) => {
-    await tx.insert(documents).values({
-      id: documentId, customerId: r.customerId, type: 'PAYMENT_PROOF', category: 'PAYMENT', s3Key, sha256, mime: input.file.mime,
-      sizeBytes: input.file.bytes.byteLength, originalName: name, uploadedBy: actor.staffId,
+  await putObject(s3, filesBucket(), s3Key, input.file.bytes, mime);
+  try {
+    await db.transaction(async (tx) => {
+      await tx.insert(documents).values({
+        id: documentId, customerId: r.customerId, type: 'PAYMENT_PROOF', category: 'PAYMENT', s3Key, sha256, mime,
+        sizeBytes: input.file.bytes.byteLength, originalName: input.file.name ? safeFileName(input.file.name, `payment-proof.${ext}`) : null,
+        uploadedBy: actor.staffId,
+      });
+      await recordAudit(tx, {
+        actorStaffId: actor.staffId, action: 'payout.proof_uploaded', entityType: 'document', entityId: documentId,
+        after: { requestId: r.id, ref: r.ref, mime, sizeBytes: input.file.bytes.byteLength }, ip: actor.ip,
+      });
     });
-    await recordAudit(tx, {
-      actorStaffId: actor.staffId, action: 'payout.proof_uploaded', entityType: 'document', entityId: documentId,
-      after: { requestId: r.id, ref: r.ref, mime: input.file.mime, sizeBytes: input.file.bytes.byteLength }, ip: actor.ip,
+  } catch (e) {
+    await deleteObjects(s3, filesBucket(), [s3Key]).catch(() => {
+      console.error('[payout] orphan proof object could not be removed', { documentId });
     });
-  });
+    throw e;
+  }
   return { documentId };
 }
 
@@ -338,7 +415,7 @@ export async function attachPayoutProof(db: Db, actor: Actor, input: unknown): P
     assertCan(actor, 'payout.prepare', { branchId: p.branchId });
     if (p.status !== 'PREPARED') throw new ConflictError('The proof can only be changed before the payout is checked.');
     if (p.version !== v.expectedVersion) throw new StaleEditError();
-    await assertProof(tx, v.proofDocumentId, p.customerId);
+    await assertProof(tx, v.proofDocumentId, { customerId: p.customerId, requestId: p.requestId, payoutId: p.id });
     await tx.update(payouts).set({ proofDocumentId: v.proofDocumentId, version: p.version + 1 }).where(eq(payouts.id, p.id));
     await recordAudit(tx, {
       actorStaffId: actor.staffId, action: 'payout.proof_attached', entityType: 'payout', entityId: p.id,
@@ -359,7 +436,7 @@ export async function getPayoutProofFile(db: DbOrTx, s3: S3, actor: Actor, payou
   if (!row) throw new NotFoundError('This payout has no proof attached.');
   if (!can(actor, 'payout.prepare', { branchId: row.branchId }) && !can(actor, 'payout.check', { branchId: row.branchId })) throw new NotFoundError();
   const ext = PAYMENT_PROOF_MIME_TYPES[row.mime] ?? 'bin';
-  return { bytes: await getObjectBytes(s3, filesBucket(), row.s3Key), mime: row.mime, name: row.name ?? `payment-proof.${ext}` };
+  return { bytes: await getObjectBytes(s3, filesBucket(), row.s3Key), mime: row.mime, name: safeFileName(row.name, `payment-proof.${ext}`) };
 }
 
 // ---------- lists ----------
@@ -435,8 +512,14 @@ export async function listPayoutsToPrepare(db: DbOrTx, actor: Actor): Promise<Pa
     .where(and(eq(requests.status, 'PENDING'), eq(requests.type, 'GOLD_LOAN'), scope === null ? undefined : eq(requests.branchId, scope)))
     .orderBy(asc(requests.stepStartedAt))
     .limit(500);
+  // One chain definition per (type, version), however many requests are waiting.
+  const chains = new Map<string, Promise<ChainStep[]>>();
   const waiting = [];
-  for (const r of pending) if ((await currentChainStep(db, r))?.kind === 'PAYOUT_PREPARE') waiting.push(r);
+  for (const r of pending) {
+    const key = `${r.type}:${r.chainVersion}`;
+    if (!chains.has(key)) chains.set(key, chainSteps(db, r));
+    if ((await chains.get(key))!.find((s) => s.code === r.currentStep)?.kind === 'PAYOUT_PREPARE') waiting.push(r);
+  }
   if (waiting.length === 0) return [];
   const secrets = await db
     .select({ id: kycSecrets.id, customerId: kycSecrets.customerId, bankName: kycSecrets.bankName, last4: kycSecrets.last4, ifsc: kycSecrets.ifsc })

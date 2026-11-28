@@ -11,7 +11,7 @@ import {
 } from '@mmgc/platform';
 import { makeStaff } from '@mmgc/platform/testing';
 import {
-  assertCashAllowed, attachPayoutProof, cancelPayout, checkPayout, getPayoutProofFile, listPayouts, listPayoutsToCheck, listPayoutsToPrepare,
+  assertCashAllowed, attachPayoutProof, cancelPayout, checkPayout, ensurePayoutCashAccount, getPayoutProofFile, listPayouts, listPayoutsToCheck, listPayoutsToPrepare,
   preparePayout, uploadPayoutProof,
 } from './index';
 import { BOOK_DATE, RATE_DATE, completePayoutStepShim, goldLoanAtPayout, setupPayoutWorld, withWorkflowFallback, type PayoutWorld } from './test-support/payout-world';
@@ -42,9 +42,10 @@ beforeEach(() => { control.failCheck = false; });
 const cash = (requestId: string, version: number, over: Record<string, unknown> = {}) => ({
   requestId, expectedVersion: version, purpose: 'LOAN_DISBURSAL', mode: 'CASH', sourceAccountId: w.cashAccountId, ...over,
 });
-const proofDoc = async (customerId = w.customerId) =>
+/** A proof document as uploadPayoutProof stores it: linked to its request by the key prefix. */
+const proofDoc = async (requestId: string, customerId = w.customerId) =>
   (await t.db.insert(documents).values({
-    customerId, type: 'PAYMENT_PROOF', category: 'PAYMENT', s3Key: `vault/customers/${customerId}/${crypto.randomUUID()}.png`, sha256: 'a'.repeat(64),
+    customerId, type: 'PAYMENT_PROOF', category: 'PAYMENT', s3Key: `vault/customers/${customerId}/payout-proofs/${requestId}/${crypto.randomUUID()}.png`, sha256: 'a'.repeat(64),
     mime: 'image/png', sizeBytes: 10, uploadedBy: w.acc1.id,
   }).returning())[0]!.id;
 const payoutOf = async (requestId: string) => (await t.db.select().from(payouts).where(eq(payouts.requestId, requestId)).orderBy(desc(payouts.createdAt)))[0]!;
@@ -236,9 +237,12 @@ describe('checkPayout = booking (one transaction)', () => {
     expect(await tableCounts()).toEqual(before);
     const [other] = await t.db.execute<{ id: string }>(sql`INSERT INTO customers (cid, branch_id, full_name, name_normalised)
       VALUES ('CID90000002', ${w.branchId}, 'Someone Else', 'someone else') RETURNING id`).then((x) => x.rows);
-    const othersProof = await proofDoc(other!.id);
+    const othersProof = await proofDoc(r.requestId, other!.id);
+    const otherRequest = await goldLoanAtPayout(t.db, w);
+    const otherRequestsProof = await proofDoc(otherRequest.requestId);
+    await expect(attachPayoutProof(t.db, w.acc1.actor, { payoutId: p.id, expectedVersion: p.version, proofDocumentId: otherRequestsProof })).rejects.toBeInstanceOf(ValidationError);
     await expect(attachPayoutProof(t.db, w.acc1.actor, { payoutId: p.id, expectedVersion: p.version, proofDocumentId: othersProof })).rejects.toBeInstanceOf(ValidationError);
-    await attachPayoutProof(t.db, w.acc1.actor, { payoutId: p.id, expectedVersion: p.version, proofDocumentId: await proofDoc() });
+    await attachPayoutProof(t.db, w.acc1.actor, { payoutId: p.id, expectedVersion: p.version, proofDocumentId: await proofDoc(r.requestId) });
     p = await payoutOf(r.requestId);
     const booked = await checkPayout(t.db, w.acc2.actor, { payoutId: p.id, expectedVersion: p.version });
     const [txn] = await t.db.select({ code: ledgerAccounts.code }).from(ledgerEntries)
@@ -279,6 +283,20 @@ describe('checkPayout = booking (one transaction)', () => {
     const res = await Promise.allSettled([w.acc2, acc3].map((s) => checkPayout(t.db, s.actor, { payoutId: p.payoutId, expectedVersion: p.payout.version })));
     expect(res.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
     expect(await t.db.select().from(loans).where(eq(loans.appraisalId, p.appraisalId))).toHaveLength(1);
+  });
+  it('a bank payout whose beneficiary account was replaced after prepare is refused at the check', async () => {
+    const r = await goldLoanAtPayout(t.db, w, { amountPaise: 3_000_000n });
+    const [sec] = await t.db.execute<{ id: string }>(sql`INSERT INTO kyc_secrets (customer_id, kind, ciphertext, last4, lookup_hash)
+      VALUES (${w.customerId}, 'BANK_ACCOUNT', 'v2.z', '5555', ${'9'.repeat(64)}) RETURNING id`).then((x) => x.rows);
+    await preparePayout(t.db, w.acc1.actor, {
+      ...cash(r.requestId, r.version), mode: 'BANK', reference: 'UTR555555', sourceAccountId: w.bankAccountId, beneficiaryKycSecretId: sec!.id,
+      proofDocumentId: await proofDoc(r.requestId),
+    });
+    const p = await payoutOf(r.requestId);
+    await t.db.execute(sql`UPDATE kyc_secrets SET superseded_at = now() WHERE id = ${sec!.id}`);
+    const before = await tableCounts();
+    await expect(checkPayout(t.db, w.acc2.actor, { payoutId: p.id, expectedVersion: p.version })).rejects.toThrow(/bank account/);
+    expect(await tableCounts()).toEqual(before);
   });
   it('a stale screen is refused', async () => {
     const p = await prepared();
@@ -384,27 +402,59 @@ describe('queues and proof files', () => {
     expect((await listPayouts(t.db, w.acc2.actor, { status: 'PREPARED' })).some((x) => x.requestId === r.requestId)).toBe(true);
     await expect(listPayouts(t.db, w.ops.actor, {})).rejects.toBeInstanceOf(ForbiddenError);
   });
-  it('uploads a proof to the vault and serves it back to the checker', async () => {
+  it('page reads create nothing; the branch cash account is created when a payout is prepared', async () => {
+    const [b] = await t.db.execute<{ id: string }>(sql`INSERT INTO branches (code, name) VALUES ('B9', 'Branch 9') RETURNING id`).then((x) => x.rows);
+    const r = await goldLoanAtPayout(t.db, w);
+    await t.db.execute(sql`UPDATE requests SET branch_id = ${b!.id} WHERE id = ${r.requestId}`);
+    const row = (await listPayoutsToPrepare(t.db, w.acc1.actor)).find((x) => x.requestId === r.requestId)!;
+    expect(row.sourceAccounts.filter((a) => a.kind === 'CASH')).toEqual([]);
+    expect(await t.db.select().from(ledgerAccounts).where(eq(ledgerAccounts.code, 'CASH:B9'))).toEqual([]);
+    await expect(ensurePayoutCashAccount(t.db, w.ops.actor, r.requestId)).rejects.toBeInstanceOf(ForbiddenError);
+    const { id } = await ensurePayoutCashAccount(t.db, w.acc1.actor, r.requestId);
+    expect((await t.db.select().from(ledgerAccounts).where(eq(ledgerAccounts.id, id)))[0]).toMatchObject({ code: 'CASH:B9', kind: 'CASH', branchId: b!.id });
+  });
+  it('uploads a proof to the vault (type taken from the file itself, linked to its request) and serves it back to the checker', async () => {
     process.env.S3_BUCKET_FILES ??= 'test-files';
     const stored = new Map<string, Uint8Array>();
+    let failPut = false;
     const s3 = {
       send: vi.fn(async (cmd: { constructor: { name: string }; input: { Key: string; Body?: Uint8Array } }) => {
-        if (cmd.constructor.name === 'PutObjectCommand') { stored.set(cmd.input.Key, cmd.input.Body!); return {}; }
+        if (cmd.constructor.name === 'PutObjectCommand') {
+          if (failPut) throw new Error('S3 down');
+          stored.set(cmd.input.Key, cmd.input.Body!);
+          return {};
+        }
         return { Body: { transformToByteArray: async () => stored.get(cmd.input.Key)! } };
       }),
     } as unknown as Parameters<typeof uploadPayoutProof>[1];
+    const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
     const r = await goldLoanAtPayout(t.db, w);
     await expect(uploadPayoutProof(t.db, s3, w.acc1.actor, { requestId: r.requestId, file: { bytes: new Uint8Array([1]), mime: 'text/plain' } })).rejects.toBeInstanceOf(ValidationError);
-    const { documentId } = await uploadPayoutProof(t.db, s3, w.acc1.actor, { requestId: r.requestId, file: { bytes: new Uint8Array([1, 2, 3]), mime: 'image/png', name: 'utr.png' } });
+    // Bytes that are not an image or PDF are refused whatever the browser claimed.
+    await expect(uploadPayoutProof(t.db, s3, w.acc1.actor, { requestId: r.requestId, file: { bytes: new Uint8Array([1, 2, 3]), mime: 'image/png' } })).rejects.toBeInstanceOf(ValidationError);
+    const { documentId } = await uploadPayoutProof(t.db, s3, w.acc1.actor, { requestId: r.requestId, file: { bytes: PNG, mime: 'image/jpeg', name: 'utr.jpg' } });
     const [doc] = await t.db.select().from(documents).where(eq(documents.id, documentId));
-    expect(doc).toMatchObject({ type: 'PAYMENT_PROOF', category: 'PAYMENT', customerId: w.customerId, mime: 'image/png', sizeBytes: 3 });
-    expect(doc!.s3Key).toMatch(new RegExp(`^vault/customers/${w.customerId}/${documentId}\\.png$`));
+    expect(doc).toMatchObject({ type: 'PAYMENT_PROOF', category: 'PAYMENT', customerId: w.customerId, mime: 'image/png', sizeBytes: PNG.byteLength });
+    expect(doc!.s3Key).toBe(`vault/customers/${w.customerId}/payout-proofs/${r.requestId}/${documentId}.png`);
     await preparePayout(t.db, w.acc1.actor, {
       ...cash(r.requestId, r.version), mode: 'BANK', reference: 'UTR777777', sourceAccountId: w.bankAccountId, beneficiaryKycSecretId: w.bankSecretId, proofDocumentId: documentId,
     });
     const p = await payoutOf(r.requestId);
     const file = await getPayoutProofFile(t.db, s3, w.acc2.actor, p.id);
-    expect([...file.bytes]).toEqual([1, 2, 3]);
+    expect([...file.bytes]).toEqual([...PNG]);
     await expect(getPayoutProofFile(t.db, s3, w.ops.actor, p.id)).rejects.toBeInstanceOf(ForbiddenError);
+    // A storage failure leaves no document row behind.
+    failPut = true;
+    const before = (await t.db.select().from(documents).where(eq(documents.customerId, w.customerId))).length;
+    await expect(uploadPayoutProof(t.db, s3, w.acc1.actor, { requestId: r.requestId, file: { bytes: PNG, mime: 'image/png' } })).rejects.toThrow('S3 down');
+    expect((await t.db.select().from(documents).where(eq(documents.customerId, w.customerId))).length).toBe(before);
   });
+  it('refuses a proof upload for a request that is not waiting for its payout', async () => {
+    const s3 = { send: vi.fn(async () => ({})) } as unknown as Parameters<typeof uploadPayoutProof>[1];
+    const r = await goldLoanAtPayout(t.db, w);
+    await t.db.update(requests).set({ currentStep: 'OH_APPROVAL', assigneeRole: 'OH' }).where(eq(requests.id, r.requestId));
+    const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    await expect(uploadPayoutProof(t.db, s3, w.acc1.actor, { requestId: r.requestId, file: { bytes: PNG, mime: 'image/png' } })).rejects.toBeInstanceOf(ConflictError);
+  });
+
 });
