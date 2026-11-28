@@ -80,8 +80,8 @@ it('kills the child and rejects when the upload fails mid-stream', async () => {
   await expect(runBackup({ databaseUrl: t.url, store, pgDump: bin })).rejects.toThrow(/S3 exploded/);
   expect(existsSync(pidFile)).toBe(true);
   const pid = Number(readFileSync(pidFile, 'utf8').trim());
-  await sleep(500);
-  expect(alive(pid)).toBe(false);
+  // Poll instead of a fixed sleep: the kill is asynchronous and a loaded CI box can be slow to reap.
+  await expect.poll(() => alive(pid), { timeout: 5_000, interval: 50 }).toBe(false);
   expect(files.size).toBe(0);
 });
 
@@ -91,8 +91,8 @@ it('times out, kills the child and rejects', async () => {
   const { store, files } = memoryStore();
   await expect(runBackup({ databaseUrl: t.url, store, pgDump: bin, timeoutMs: 400 })).rejects.toThrow(/timed out/);
   const pid = Number(readFileSync(pidFile, 'utf8').trim());
-  await sleep(500);
-  expect(alive(pid)).toBe(false);
+  // Poll instead of a fixed sleep: the kill is asynchronous and a loaded CI box can be slow to reap.
+  await expect.poll(() => alive(pid), { timeout: 5_000, interval: 50 }).toBe(false);
   expect(files.size).toBe(0);
 });
 
