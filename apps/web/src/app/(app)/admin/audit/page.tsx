@@ -36,7 +36,8 @@ export default async function AuditPage({ searchParams }: { searchParams: SP }) 
         <label className="text-sm">{t('action')}<Input name="action" defaultValue={sp.action} className="mt-1 w-48" /></label>
         <button type="submit" className={buttonClass('secondary', 'sm')}>{t('filter')}</button>
       </form>
-      <div className="overflow-x-auto rounded-xl border border-line bg-surface">
+      {/* Keyboard users must be able to scroll this region when the table is wider than the screen (axe scrollable-region-focusable). */}
+      <div tabIndex={0} role="region" aria-label={t('title')} className="overflow-x-auto rounded-xl border border-line bg-surface focus-visible:outline-2 focus-visible:outline-accent">
         <table className="w-full text-sm" data-cards>
           <thead className="bg-sunken text-left text-xs uppercase text-muted">
             <tr>
