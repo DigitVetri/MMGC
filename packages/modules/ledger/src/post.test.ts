@@ -264,13 +264,15 @@ describe('accounts and reads', () => {
     await expect(ensureAccount(t.db, { code: 'bad code', name: 'x', type: 'ASSET', kind: 'OTHER' })).rejects.toBeInstanceOf(ValidationError);
   });
   it('balances are signed by account type', async () => {
+    // A fresh income account (the property tests post random lines to the shared ones).
+    await ensureAccount(t.db, { code: 'FEE_INCOME:GRC:GOLD', name: 'Fees', type: 'INCOME', kind: 'FEE_INCOME', concernId, loanType: 'GOLD' });
     const r = await post(t.db, acc.actor, draft({ entries: [
-      { accountCode: 'CASH:HO', side: 'DR', amountPaise: 300n }, { accountCode: 'INTEREST_INCOME:GRC:GOLD', side: 'CR', amountPaise: 300n },
+      { accountCode: 'CASH:HO', side: 'DR', amountPaise: 300n }, { accountCode: 'FEE_INCOME:GRC:GOLD', side: 'CR', amountPaise: 300n },
     ] }));
     const lines = (await getTransaction(t.db, acc.actor, r.transactionId)).lines;
     const income = await accountBalance(t.db, acc.actor, lines[1]!.accountId);
     expect(income.balancePaise).toBe(income.creditPaise - income.debitPaise);
-    expect(income.balancePaise > 0n).toBe(true);
+    expect(income).toMatchObject({ debitPaise: 0n, creditPaise: 300n, balancePaise: 300n });
   });
   it('lists accounts, entries (newest first, filtered, paged) and transactions; needs ledger.view', async () => {
     expect((await listAccounts(t.db, acc.actor)).map((a) => a.code)).toEqual(expect.arrayContaining([...CODES]));
