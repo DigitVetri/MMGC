@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { S3Client } from '@aws-sdk/client-s3';
-import { deleteObjects, downloadToFile, ensureBucket, listObjects, s3FromEnv, uploadStream } from './storage';
+import { deleteObjects, downloadToFile, ensureBucket, filesBucket, getObjectBytes, listObjects, putObject, s3FromEnv, uploadStream } from './storage';
 
 // Runs only against a local S3-compatible store (SeaweedFS via docker compose) when S3_ENDPOINT is set.
 describe.skipIf(!process.env.S3_ENDPOINT)('storage (S3 round-trip)', () => {
@@ -64,5 +64,28 @@ describe('storage error handling (no network)', () => {
     });
     await expect(ensureBucket(s3, 'b')).rejects.toThrow(/Forbidden/);
     expect(calls).toEqual(['HeadBucketCommand']);
+  });
+});
+
+describe.skipIf(!process.env.S3_ENDPOINT)('putObject / getObjectBytes', () => {
+  it('round-trips bytes and requires the bucket from S3_BUCKET_FILES', async () => {
+    const s3 = s3FromEnv();
+    const bucket = 'mmgc-storage-test';
+    await ensureBucket(s3, bucket);
+    const key = `vault/test/${Date.now()}.bin`;
+    await putObject(s3, bucket, key, new Uint8Array([1, 2, 3]), 'application/octet-stream');
+    expect([...(await getObjectBytes(s3, bucket, key))]).toEqual([1, 2, 3]);
+    await deleteObjects(s3, bucket, [key]);
+  });
+});
+
+describe('filesBucket', () => {
+  it('reads S3_BUCKET_FILES lazily', () => {
+    const before = process.env.S3_BUCKET_FILES;
+    process.env.S3_BUCKET_FILES = 'x-files';
+    expect(filesBucket()).toBe('x-files');
+    delete process.env.S3_BUCKET_FILES;
+    expect(() => filesBucket()).toThrow(/S3_BUCKET_FILES/);
+    if (before !== undefined) process.env.S3_BUCKET_FILES = before;
   });
 });

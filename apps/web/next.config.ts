@@ -7,7 +7,9 @@ const withNextIntl = createNextIntlPlugin('./src/i18n/request.ts');
 const nextConfig: NextConfig = {
   output: 'standalone',
   outputFileTracingRoot: path.join(process.cwd(), '../..'),
-  transpilePackages: ['@mmgc/domain', '@mmgc/db', '@mmgc/platform', '@mmgc/lending', '@mmgc/ui'],
+  transpilePackages: [
+    '@mmgc/domain', '@mmgc/db', '@mmgc/platform', '@mmgc/lending', '@mmgc/ui', '@mmgc/ai', '@mmgc/customers', '@mmgc/kyc', '@mmgc/imports',
+  ],
   serverExternalPackages: ['@node-rs/argon2', 'pg'],
   poweredByHeader: false,
   async headers() {

@@ -11,8 +11,12 @@
     "test:e2e": "tsx e2e/reset-db.ts && playwright test"
   },
   "dependencies": {
+    "@mmgc/ai": "workspace:*",
+    "@mmgc/customers": "workspace:*",
     "@mmgc/db": "workspace:*",
     "@mmgc/domain": "workspace:*",
+    "@mmgc/imports": "workspace:*",
+    "@mmgc/kyc": "workspace:*",
     "@mmgc/lending": "workspace:*",
     "@mmgc/platform": "workspace:*",
     "@mmgc/ui": "workspace:*",

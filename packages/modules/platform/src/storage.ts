@@ -2,7 +2,7 @@ import { createWriteStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import type { Readable } from 'node:stream';
 import {
-  CreateBucketCommand, DeleteObjectsCommand, GetObjectCommand, HeadBucketCommand, ListObjectsV2Command, S3Client,
+  CreateBucketCommand, DeleteObjectsCommand, GetObjectCommand, HeadBucketCommand, ListObjectsV2Command, PutObjectCommand, S3Client,
 } from '@aws-sdk/client-s3';
 import { Upload } from '@aws-sdk/lib-storage';
 
@@ -63,4 +63,25 @@ export async function deleteObjects(s3: S3Client, bucket: string, keys: string[]
 export async function downloadToFile(s3: S3Client, bucket: string, key: string, path: string) {
   const r = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
   await pipeline(r.Body as Readable, createWriteStream(path));
+}
+
+/** Bucket for customer documents (vault/ prefix) and import files (imports/ prefix). Read lazily. */
+export function filesBucket(): string {
+  const b = process.env.S3_BUCKET_FILES;
+  if (!b) throw new Error('S3_BUCKET_FILES is not set');
+  return b;
+}
+
+/** Stores bytes; server-side encryption (AES256) on AWS. Use keys under vault/ or imports/ for personal data. */
+export async function putObject(s3: S3Client, bucket: string, key: string, body: Uint8Array, contentType: string): Promise<void> {
+  await s3.send(new PutObjectCommand({
+    Bucket: bucket, Key: key, Body: body, ContentType: contentType,
+    ServerSideEncryption: process.env.S3_ENDPOINT ? undefined : 'AES256',
+  }));
+}
+
+export async function getObjectBytes(s3: S3Client, bucket: string, key: string): Promise<Uint8Array> {
+  const r = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
+  if (!r.Body) throw new Error(`Object ${key} has no body`);
+  return r.Body.transformToByteArray();
 }

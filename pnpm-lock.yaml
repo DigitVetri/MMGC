@@ -215,12 +215,24 @@ importers:
 
   apps/web:
     dependencies:
+      '@mmgc/ai':
+        specifier: workspace:*
+        version: link:../../packages/modules/ai
+      '@mmgc/customers':
+        specifier: workspace:*
+        version: link:../../packages/modules/customers
       '@mmgc/db':
         specifier: workspace:*
         version: link:../../packages/db
       '@mmgc/domain':
         specifier: workspace:*
         version: link:../../packages/domain
+      '@mmgc/imports':
+        specifier: workspace:*
+        version: link:../../packages/modules/imports
+      '@mmgc/kyc':
+        specifier: workspace:*
+        version: link:../../packages/modules/kyc
       '@mmgc/lending':
         specifier: workspace:*
         version: link:../../packages/modules/lending
@@ -315,9 +327,18 @@ importers:
       '@aws-sdk/lib-storage':
         specifier: ^3.1178.0
         version: 3.1178.0(@aws-sdk/client-s3@3.1178.0)
+      '@mmgc/customers':
+        specifier: workspace:*
+        version: link:../../packages/modules/customers
       '@mmgc/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@mmgc/domain':
+        specifier: workspace:*
+        version: link:../../packages/domain
+      '@mmgc/kyc':
+        specifier: workspace:*
+        version: link:../../packages/modules/kyc
       '@mmgc/platform':
         specifier: workspace:*
         version: link:../../packages/modules/platform
@@ -368,6 +389,81 @@ importers:
       '@anthropic-ai/sdk':
         specifier: ^1.14.0
         version: 1.14.0(zod@4.6.7)
+      '@mmgc/db':
+        specifier: workspace:*
+        version: link:../../db
+      '@mmgc/domain':
+        specifier: workspace:*
+        version: link:../../domain
+      '@mmgc/platform':
+        specifier: workspace:*
+        version: link:../platform
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
+
+  packages/modules/customers:
+    dependencies:
+      '@mmgc/db':
+        specifier: workspace:*
+        version: link:../../db
+      '@mmgc/domain':
+        specifier: workspace:*
+        version: link:../../domain
+      '@mmgc/platform':
+        specifier: workspace:*
+        version: link:../platform
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
+
+  packages/modules/imports:
+    dependencies:
+      '@aws-sdk/client-s3':
+        specifier: ^3.1178.0
+        version: 3.1178.0
+      '@mmgc/ai':
+        specifier: workspace:*
+        version: link:../ai
+      '@mmgc/customers':
+        specifier: workspace:*
+        version: link:../customers
+      '@mmgc/db':
+        specifier: workspace:*
+        version: link:../../db
+      '@mmgc/domain':
+        specifier: workspace:*
+        version: link:../../domain
+      '@mmgc/platform':
+        specifier: workspace:*
+        version: link:../platform
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
+
+  packages/modules/kyc:
+    dependencies:
+      '@aws-sdk/client-s3':
+        specifier: ^3.1178.0
+        version: 3.1178.0
+      '@mmgc/ai':
+        specifier: workspace:*
+        version: link:../ai
+      '@mmgc/customers':
+        specifier: workspace:*
+        version: link:../customers
       '@mmgc/db':
         specifier: workspace:*
         version: link:../../db
