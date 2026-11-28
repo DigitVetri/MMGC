@@ -61,6 +61,12 @@ describe('xlsx reader', () => {
     expect(rows[3]!.cells[2]).toMatchObject({ text: 'CID0007', merge: { origin: false, vertical: true } });
   });
 
+  it('a formula with no saved result is marked (the file was not calculated / saved in Excel)', async () => {
+    const bytes = await buildXlsx([{ name: 'F', rows: [['A', 'B'], [1, { formula: 'A2*2' }]] }]);
+    const { out } = readAll(bytes, 'xlsx');
+    expect(out.F![1]!.cells[1]).toMatchObject({ text: '', formula: 'A2*2', uncalculated: true });
+  });
+
   it('a visitor can stop early and skip sheets', async () => {
     const bytes = await buildXlsx([{ name: 'A', rows: Array.from({ length: 50 }, (_, i) => [i]) }, { name: 'B', rows: [[1]] }]);
     const seen: number[] = [];

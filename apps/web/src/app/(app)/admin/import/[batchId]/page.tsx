@@ -223,7 +223,18 @@ export default async function ImportBatchPage({ params, searchParams }: { params
           <CardHeader title={t('commitResult.title')} />
           <CardBody className="space-y-3">
             <p>{t('commitResult.created', { customers: details.committed.customersCreated, loans: details.committed.loansCreated, aliases: details.committed.aliasesCreated })}</p>
-            {details.committed.mismatches.length === 0 ? (
+            {details.committed.checkFailed && <Alert tone="danger">{t('commitResult.checkFailed')}</Alert>}
+            {(details.committed.aliasConflicts?.length ?? 0) > 0 && (
+              <Alert tone="warn">
+                {t('commitResult.aliasConflicts')}
+                <ul className="mt-1 list-disc pl-5">
+                  {details.committed.aliasConflicts!.map((a) => (
+                    <li key={a.alias}>{t('commitResult.aliasConflict', { alias: a.alias, existing: a.existingStaffName, chosen: a.chosenStaffName })}</li>
+                  ))}
+                </ul>
+              </Alert>
+            )}
+            {details.committed.checkFailed ? null : details.committed.mismatches.length === 0 ? (
               <Alert tone="ok">{t('commitResult.checkOk')}</Alert>
             ) : (
               <>

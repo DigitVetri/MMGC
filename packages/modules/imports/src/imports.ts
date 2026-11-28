@@ -1,7 +1,7 @@
 // Owner: T5 (Importer).
 import { createHash, randomUUID } from 'node:crypto';
 import type { S3Client } from '@aws-sdk/client-s3';
-import { AiError, maskIssueExample, maskSamples, type AiProvider } from '@mmgc/ai';
+import { AiError, maskIssueExample, maskSample, maskSamples, type AiProvider } from '@mmgc/ai';
 import { CID_COUNTER, ensureCidCounterAbove, vaultAad } from '@mmgc/customers';
 import {
   alias, and, asc, branches, concerns, count, customerEvents, customerPhones, customers, desc, eq, importBatches, importIssues,
@@ -14,7 +14,7 @@ import {
 } from '@mmgc/domain';
 import {
   ConflictError, NotFoundError, StaleEditError, ValidationError, assertCan, decryptSecret, encryptSecret, ensureBucket, filesBucket,
-  getObjectBytes, lookupHash, parseInput, putObject, recordAudit, type Actor,
+  createActionItem, getObjectBytes, lookupHash, parseInput, putObject, recordAudit, type Actor,
 } from '@mmgc/platform';
 import { z } from 'zod';
 import { loanKey, runChecks, type CheckOutput, type IssueSuggestion, type MappingOptions, type NormalisedLoan, type StoredMapping, type SubtotalCheck } from './checks';
@@ -63,7 +63,14 @@ interface StoredTotals {
   rows: { data: number; subtotal: number; ignored: number };
 }
 /** import_batches.committed_totals */
-interface StoredCommitted { perCustomerPaise: Record<string, string>; mismatches: { cid: string; sheetPaise: string; dbPaise: string }[]; customersCreated: number; loansCreated: number; aliasesCreated: number; checkedAt: string }
+interface StoredCommitted {
+  perCustomerPaise: Record<string, string>;
+  mismatches: { cid: string; sheetPaise: string; dbPaise: string }[];
+  customersCreated: number; loansCreated: number; aliasesCreated: number; checkedAt: string;
+  aliasConflicts?: { alias: string; existingStaffName: string; chosenStaffName: string }[];
+  /** The post-commit check itself could not run (the import is committed; an MD is alerted). */
+  checkFailed?: boolean;
+}
 
 const toTotalsJson = (t: ImportTotals): TotalsJson => ({
   customers: t.customers,
@@ -91,10 +98,17 @@ type BatchRow = typeof importBatches.$inferSelect;
 const ENTITY = 'import_batch';
 const EDITABLE: ImportBatchStatus[] = ['DRAFT', 'MAPPED', 'CHECKED', 'FAILED'];
 
-async function loadBatch(db: DbOrTx, batchId: string, opts: { lock?: boolean } = {}): Promise<BatchRow> {
+async function loadBatch(db: DbOrTx, batchId: string, opts: { lock?: boolean; noWait?: boolean } = {}): Promise<BatchRow> {
   if (!isUuid(batchId)) throw new NotFoundError('This import was not found.');
   const q = db.select().from(importBatches).where(eq(importBatches.id, batchId));
-  const [b] = opts.lock ? await q.for('update') : await q;
+  let rows: BatchRow[];
+  try {
+    rows = opts.lock ? await q.for('update', opts.noWait ? { noWait: true } : undefined) : await q;
+  } catch (e) {
+    if (pgCode(e) === '55P03') throw new ConflictError('This import is being committed or tried right now. Wait until that finishes, then try again.');
+    throw e;
+  }
+  const [b] = rows;
   if (!b) throw new NotFoundError('This import was not found.');
   return b;
 }
@@ -138,6 +152,15 @@ export function openImportFile(stored: Uint8Array, batchId: string): Uint8Array 
   const text = new TextDecoder().decode(stored);
   if (!text.startsWith(SEALED_PREFIX)) throw new ConflictError('The stored import file is not in the expected sealed form. Upload the file again.');
   return new Uint8Array(Buffer.from(decryptSecret(text.slice(SEALED_PREFIX.length), importFileAad(batchId)), 'base64'));
+}
+
+function pgCode(e: unknown): string | undefined {
+  for (let cur: unknown = e, i = 0; i < 5 && typeof cur === 'object' && cur !== null; i++) {
+    const c = (cur as { code?: unknown }).code;
+    if (typeof c === 'string') return c;
+    cur = (cur as { cause?: unknown }).cause;
+  }
+  return undefined;
 }
 
 function sha256(bytes: Uint8Array): string {
@@ -239,6 +262,12 @@ export async function createImportBatch(
 
 // ------------------------------------------------------------------ mapping
 
+/** A header as the AI may see it: digit runs → X; on a weak header row, words → initials too (made unique). */
+function aiSafeHeader(header: string, lowConfidence: boolean, index: number): string {
+  const masked = lowConfidence ? maskSample(header, 'TEXT') : header.replace(/\d{4,}/g, (m) => 'X'.repeat(m.length));
+  return masked === header || !lowConfidence ? masked : `${masked} (#${index + 1})`;
+}
+
 const TARGET_FIELD_NAMES = IMPORT_TARGET_FIELDS.map((f) => f.field) as [ImportTargetField, ...ImportTargetField[]];
 const fieldLabel = (f: ImportTargetField) => IMPORT_TARGET_FIELDS.find((x) => x.field === f)?.description ?? f;
 
@@ -277,14 +306,19 @@ export async function suggestImportMapping(db: Db, s3: S3Client, ai: AiProvider 
       const taken = new Set(rules.map((r) => r.field).filter(Boolean));
       const samples = storedSamples[layout.sheet] ?? {};
       const headers = open.map((r) => r.header);
+      // Headers can be data when the header row was a weak guess: digit runs are masked always, and words too then.
+      const lowConfidence = rules.filter((r) => r.source === 'RULE').length < 2;
+      const sent = headers.map((h, i) => aiSafeHeader(h, lowConfidence, i));
       try {
         const res = await ai.suggestColumnMapping({
-          headers,
-          maskedSamples: Object.fromEntries(headers.map((h) => [h, samples[h] ?? []])),
+          headers: sent,
+          maskedSamples: Object.fromEntries(headers.map((h, i) => [sent[i]!, samples[h] ?? []])),
           targetFields: IMPORT_TARGET_FIELDS.filter((f) => !taken.has(f.field)).map((f) => ({ field: f.field, description: f.description })),
         }, ctxOf(actor, batchId));
-        for (const m of res.mappings) {
-          const target = rules.find((r) => r.header === m.header && r.field === null);
+        for (const [i, m] of res.mappings.entries()) {
+          const at = sent.indexOf(m.header);
+          const header = headers[at >= 0 ? at : i];
+          const target = rules.find((r) => r.header === header && r.field === null);
           if (!target) continue;
           const field = TARGET_FIELD_NAMES.includes(m.field as ImportTargetField) ? (m.field as ImportTargetField) : null;
           if (!field) {
@@ -503,9 +537,13 @@ export async function runImportChecks(db: Db, s3: S3Client, actor: Actor, batchI
 // ------------------------------------------------------------------ AI explanations
 
 /** Masked, data-free examples for the AI: position and the rule's fixed description, never cell values. */
-function issueExamples(code: IssueCode, rows: { sheet: string | null; rowNumber: number | null; column: string | null }[]): string[] {
+/** Sheet names (which can be anything a person typed) are replaced by their position; headers have digit runs masked. */
+function issueExamples(code: IssueCode, rows: { sheet: string | null; rowNumber: number | null; column: string | null }[], sheetIndex: (s: string) => number): string[] {
   const about = ISSUE_CODES[code]?.about ?? code;
-  return rows.slice(0, 3).map((r) => maskIssueExample([r.sheet ? `sheet ${r.sheet}` : null, r.rowNumber ? `row ${r.rowNumber}` : null, r.column ? `column "${r.column}"` : null, about].filter(Boolean).join(', ')));
+  return rows.slice(0, 3).map((r) => maskIssueExample([
+    r.sheet ? `sheet ${sheetIndex(r.sheet)}` : null, r.rowNumber ? `row ${r.rowNumber}` : null,
+    r.column ? `column "${r.column.replace(/\d{4,}/g, (m) => 'X'.repeat(m.length))}"` : null, about,
+  ].filter(Boolean).join(', ')));
 }
 
 /** AI plain-English summaries per issue group (when `ai` is non-null); suggestions only. */
@@ -516,11 +554,13 @@ export async function explainImportIssues(db: Db, ai: AiProvider, actor: Actor, 
   const groups = await db.select({ code: importIssues.code, severity: importIssues.severity, n: count() }).from(importIssues)
     .where(and(eq(importIssues.batchId, b.id), isNull(importIssues.resolution))).groupBy(importIssues.code, importIssues.severity);
   if (groups.length === 0) return [];
+  const order = [...(storedSheets(b).layouts.map((l) => l.sheet)), ...storedSheets(b).unreadable.map((u) => u.sheet)];
+  const sheetIndex = (name: string) => order.indexOf(name) + 1;
   const input = [];
   for (const g of groups) {
     const sample = await db.select({ sheet: importIssues.sheet, rowNumber: importIssues.rowNumber, column: importIssues.column }).from(importIssues)
       .where(and(eq(importIssues.batchId, b.id), eq(importIssues.code, g.code))).orderBy(asc(importIssues.rowNumber)).limit(3);
-    input.push({ code: g.code, severity: g.severity, count: Number(g.n), examples: issueExamples(g.code as IssueCode, sample) });
+    input.push({ code: g.code, severity: g.severity, count: Number(g.n), examples: issueExamples(g.code as IssueCode, sample, sheetIndex) });
   }
   const res = await ai.explainIssues({ groups: input }, ctxOf(actor, b.id));
   const known = new Set(input.map((g) => g.code));
@@ -803,7 +843,8 @@ class DryRunRollback extends Error {
   }
 }
 
-interface Applied { result: CommitResult; customerIds: string[]; byType: Record<string, { loans: number; pendingPaise: bigint }> }
+export interface AliasConflict { alias: string; existingStaffName: string; chosenStaffName: string }
+interface Applied { result: CommitResult; customerIds: string[]; byType: Record<string, { loans: number; pendingPaise: bigint }>; aliasConflicts: AliasConflict[] }
 
 /** Writes the plan inside `tx`. Verifies, inside the same transaction, that what the database now holds equals the plan. */
 async function applyCommit(tx: Tx, actor: Actor, b: BatchRow): Promise<Applied> {
@@ -879,12 +920,22 @@ async function applyCommit(tx: Tx, actor: Actor, b: BatchRow): Promise<Applied> 
   });
   for (const part of chunks(secretRows, 500)) await tx.insert(kycSecrets).values(part);
 
-  // Staff aliases chosen on the report
+  // Staff aliases chosen on the report. A spelling already linked to a different staff member is not overwritten:
+  // it is reported (the loans keep the person's choice).
   let aliasesCreated = 0;
+  const aliasConflicts: AliasConflict[] = [];
   for (const a of plan.aliases) {
     const r = await tx.insert(staffAliases).values({ alias: a.alias, aliasNormalised: a.aliasNormalised, staffId: a.staffId, importBatchId: b.id, createdBy: actor.staffId })
       .onConflictDoNothing().returning({ id: staffAliases.id });
     aliasesCreated += r.length;
+    if (r.length === 0) {
+      const [existing] = await tx.select({ staffId: staffAliases.staffId, name: staff.name }).from(staffAliases)
+        .innerJoin(staff, eq(staff.id, staffAliases.staffId)).where(eq(staffAliases.aliasNormalised, a.aliasNormalised));
+      if (existing && existing.staffId !== a.staffId) {
+        const [chosen] = await tx.select({ name: staff.name }).from(staff).where(eq(staff.id, a.staffId));
+        aliasConflicts.push({ alias: a.alias, existingStaffName: existing.name, chosenStaffName: chosen?.name ?? '' });
+      }
+    }
   }
 
   // Loans + opening balances
@@ -931,6 +982,7 @@ async function applyCommit(tx: Tx, actor: Actor, b: BatchRow): Promise<Applied> 
     result: { customersCreated: plan.customers.length, loansCreated: allLoans.length, aliasesCreated, mismatches: [] },
     customerIds: [...idByCid.values()],
     byType,
+    aliasConflicts,
   };
 }
 
@@ -968,7 +1020,10 @@ export async function commitImport(db: Db, actor: Actor, batchId: string): Promi
       if (b.status === 'COMMITTED') throw new ConflictError('This import is already committed. A file can be committed only once.');
       if (b.status !== 'ACCEPTED') throw new ValidationError('An MD must accept the import report before it is committed.');
       if ((await openBlockers(tx, b.id)) > 0) throw new ValidationError('There are blocking issues without a decision. Run the checks again.');
-      const a = await applyCommit(tx, actor, b);
+      const a = await applyCommit(tx, actor, b).catch((e: unknown) => {
+        if (isUniqueViolation(e)) throw new ConflictError('Something in this import was saved by someone else meanwhile. Run the checks again.');
+        throw e;
+      });
       await tx.update(importBatches).set({ status: 'COMMITTED', committedAt: new Date(), committedBy: actor.staffId, version: b.version + 1, failure: null }).where(eq(importBatches.id, b.id));
       const totals = storedTotals(b)!;
       await recordAudit(tx, {
@@ -989,21 +1044,35 @@ export async function commitImport(db: Db, actor: Actor, batchId: string): Promi
     }
     throw e;
   }
-  // Post-commit check: per-customer totals recomputed from the database vs the sheet.
-  const b = await loadBatch(db, batchId);
-  const dbt = await dbTotals(db, batchId);
-  const mismatches = compareWithSheet(b, dbt);
-  const committed: StoredCommitted = {
-    perCustomerPaise: Object.fromEntries([...dbt].map(([k, v]) => [k, v.toString()])),
-    mismatches: mismatches.map((m) => ({ cid: m.cid, sheetPaise: m.sheetPaise.toString(), dbPaise: m.dbPaise.toString() })),
-    customersCreated: applied.result.customersCreated, loansCreated: applied.result.loansCreated, aliasesCreated: applied.result.aliasesCreated,
-    checkedAt: new Date().toISOString(),
-  };
+  // Post-commit check: per-customer totals recomputed from the database vs the sheet. The import is committed by now;
+  // whatever this check finds (or if it cannot run) is written down and raised to the MDs in My actions.
+  const base = { customersCreated: applied.result.customersCreated, loansCreated: applied.result.loansCreated, aliasesCreated: applied.result.aliasesCreated, aliasConflicts: applied.aliasConflicts };
+  let mismatches: CommitResult['mismatches'] = [];
+  let committed: StoredCommitted;
+  try {
+    const b = await loadBatch(db, batchId);
+    const dbt = await dbTotals(db, batchId);
+    mismatches = compareWithSheet(b, dbt);
+    committed = {
+      ...base, perCustomerPaise: Object.fromEntries([...dbt].map(([k, v]) => [k, v.toString()])),
+      mismatches: mismatches.map((m) => ({ cid: m.cid, sheetPaise: m.sheetPaise.toString(), dbPaise: m.dbPaise.toString() })), checkedAt: new Date().toISOString(),
+    };
+  } catch (e) {
+    console.error('[import] post-commit check failed', { name: (e as Error)?.name, code: pgCode(e) ?? null });
+    committed = { ...base, perCustomerPaise: {}, mismatches: [], checkedAt: new Date().toISOString(), checkFailed: true };
+  }
   await db.update(importBatches).set({ committedTotals: committed }).where(eq(importBatches.id, batchId));
-  if (mismatches.length > 0) {
+  if (committed.checkFailed || mismatches.length > 0 || applied.aliasConflicts.length > 0) {
+    await createActionItem(db, {
+      kind: committed.checkFailed ? 'import.postCommitCheckFailed' : 'import.postCommitDifferences', assigneeRole: 'MD', entityType: ENTITY, entityId: batchId,
+      href: `/admin/import/${batchId}`, params: { customers: mismatches.length, aliases: applied.aliasConflicts.length }, dedupeKey: `import.postCommit:${batchId}`,
+    });
     await recordAudit(db, {
-      actorStaffId: actor.staffId, action: 'import.postCommitDifferences', entityType: ENTITY, entityId: batchId, ip: actor.ip,
-      after: { customers: mismatches.length, first: mismatches.slice(0, 20).map((m) => ({ cid: m.cid, sheetPaise: m.sheetPaise, dbPaise: m.dbPaise })) },
+      actorStaffId: actor.staffId, action: committed.checkFailed ? 'import.postCommitCheckFailed' : 'import.postCommitDifferences', entityType: ENTITY, entityId: batchId, ip: actor.ip,
+      after: {
+        customers: mismatches.length, aliasConflicts: applied.aliasConflicts.length,
+        first: mismatches.slice(0, 20).map((m) => ({ cid: m.cid, sheetPaise: m.sheetPaise, dbPaise: m.dbPaise })),
+      },
     });
   }
   return { ...applied.result, mismatches };
@@ -1017,7 +1086,8 @@ export async function dryRunImport(db: Db, actor: Actor, batchId: string): Promi
   assertCan(actor, 'import.run');
   try {
     await db.transaction(async (tx) => {
-      const b = await loadBatch(tx, batchId);
+      // NOWAIT: a dry run never queues behind (or races) a commit of the same batch — it says so plainly instead.
+      const b = await loadBatch(tx, batchId, { lock: true, noWait: true });
       if (b.status !== 'CHECKED' && b.status !== 'ACCEPTED') throw b.status === 'COMMITTED' ? statusError(b, 'try it again') : new ValidationError('Run the checks first.');
       if ((await openBlockers(tx, b.id)) > 0) throw new ValidationError('Decide every blocking issue first; the dry run imports exactly what a commit would.');
       const a = await applyCommit(tx, actor, b);

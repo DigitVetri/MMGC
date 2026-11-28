@@ -22,6 +22,14 @@ describe('parseMoneyCell (Indian formats, never a JS number)', () => {
   it('rounds real sub-paisa amounts half-up and says so', () => {
     expect(parseMoneyCell(s('10.555'))).toEqual({ status: 'ok', paise: 1056n, rounded: true });
   });
+  it('digit grouping must be Indian or Western; a sign before the rupee symbol is fine', () => {
+    expect(parseMoneyCell(s('1,23,45,678'))).toEqual({ status: 'ok', paise: 12345678_00n, rounded: false });
+    expect(parseMoneyCell(s('12,345,678'))).toEqual({ status: 'ok', paise: 12345678_00n, rounded: false });
+    expect(parseMoneyCell(s('-₹1,234'))).toEqual({ status: 'ok', paise: -123400n, rounded: false });
+    expect(parseMoneyCell(s('1,2,3'))).toEqual({ status: 'bad' });
+    expect(parseMoneyCell(s('12,34'))).toEqual({ status: 'bad' });
+    expect(parseMoneyCell(s('1234,567'))).toEqual({ status: 'bad' });
+  });
   it('empty and unreadable cells', () => {
     expect(parseMoneyCell(undefined)).toEqual({ status: 'empty' });
     expect(parseMoneyCell(s('   '))).toEqual({ status: 'empty' });

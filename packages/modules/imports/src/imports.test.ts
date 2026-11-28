@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FakeAiProvider, type AiProvider, type ExplainIssuesInput, type SuggestColumnMappingInput } from '@mmgc/ai';
 import { nextCid, vaultAad } from '@mmgc/customers';
 import {
-  aiCalls, auditLog, customerEvents, customerPhones, customers, eq, importBatches, importIssues, importRows, kycSecrets, loanEvents, loans, sql,
+  actionItems, aiCalls, auditLog, customerEvents, customerPhones, customers, eq, importBatches, importIssues, importRows, kycSecrets, loanEvents, loans, sql,
   staffAliases, type Db,
 } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
@@ -120,8 +120,8 @@ describe('mapping', () => {
   it('rules first; AI only for the rest, with masked samples; AI failure falls back to manual', async () => {
     const custs = cleanCustomers(2, { firstCid: 700 });
     const rows = masterRows(custs);
-    rows[0]!.push('Bal Amt Xq');
-    rows[1]!.push('Kumaravel Raman 9876543210');
+    rows[0]!.push('Bal Amt Xq', 'Ref 98765432');
+    rows[1]!.push('Kumaravel Raman 9876543210', 'x');
     const bytes = await buildXlsx([{ name: 'MASTER', rows }]);
     const { batchId } = await upload(bytes);
     const seen: SuggestColumnMappingInput[] = [];
@@ -132,7 +132,7 @@ describe('mapping', () => {
     expect(s.find((x) => x.header === 'CID')).toMatchObject({ field: 'cid', source: 'RULE' });
     expect(s.find((x) => x.header === 'Bal Amt Xq')).toMatchObject({ field: 'remarks', source: 'AI' });
     expect(seen).toHaveLength(1);
-    expect(seen[0]!.headers).toEqual(['Bal Amt Xq']);
+    expect(seen[0]!.headers).toEqual(['Bal Amt Xq', 'Ref XXXXXXXX']);
     expect(JSON.stringify(seen[0]!.maskedSamples)).not.toMatch(/9876543210|Kumaravel/);
     expect(seen[0]!.maskedSamples['Bal Amt Xq']![0]).toMatch(/^K\. R\. X+$/);
     const [call] = await db.select().from(aiCalls).where(eq(aiCalls.entityId, batchId));
@@ -282,6 +282,9 @@ describe('issues gate the commit; decisions are honoured', () => {
     // CID0301 had no subtotal row, so its sheet total is its readable loan rows (the left-out row had no amount);
     // CID0302's subtotal difference was accepted, so it is announced after the commit.
     expect(r.mismatches).toEqual([{ cid: 'CID0302', sheetPaise: 5600n, dbPaise: 5500n }]);
+    // The difference is raised to the MDs in My actions.
+    const [item] = await db.select().from(actionItems).where(eq(actionItems.entityId, batchId));
+    expect(item).toMatchObject({ kind: 'import.postCommitDifferences', assigneeRole: 'MD', href: `/admin/import/${batchId}` });
     const [a] = await db.select().from(staffAliases).where(eq(staffAliases.aliasNormalised, 'deepak'));
     expect(a!.staffId).toBe(dheepak.id);
     const [loan] = await db.select().from(loans).where(eq(loans.subHead, 'GRC 3031'));
@@ -327,6 +330,43 @@ describe('issues gate the commit; decisions are honoured', () => {
     const report = await runImportChecks(db, s3, it_.actor, batchId);
     expect((await queryImportIssues(db, it_.actor, batchId, { code: 'CUSTOMER_ALREADY_EXISTS' })).total).toBe(1);
     expect(report.batch.status).toBe('CHECKED');
+  });
+});
+
+describe('commit edge cases', () => {
+  it('an alias spelling already linked to someone else is reported, not overwritten', async () => {
+    const custs: FakeCustomer[] = [{ cid: 'CID0951', name: 'Alias Case', loans: [{ subHead: 'GRC 9511', pendingPrincipal: 10, followBy: 'RAJAVEL' }], subtotal: false }];
+    const { batchId } = await upload(await sheetFile(custs));
+    await mapAll(batchId);
+    await runImportChecks(db, s3, it_.actor, batchId);
+    const issue = (await queryImportIssues(db, it_.actor, batchId, { code: 'UNKNOWN_STAFF' })).rows[0]!;
+    await resolveImportIssue(db, it_.actor, issue.id, { action: 'MAP_ALIAS', staffId: dheepak.id });
+    // Meanwhile someone links the same spelling to another person.
+    await db.insert(staffAliases).values({ alias: 'Rajavel', aliasNormalised: 'rajavel', staffId: md2.id });
+    await acceptImport(db, md.actor, batchId, await version(batchId));
+    const r = await commitImport(db, md.actor, batchId);
+    expect(r.aliasesCreated).toBe(0);
+    const [b] = await db.select().from(importBatches).where(eq(importBatches.id, batchId));
+    expect((b!.committedTotals as { aliasConflicts: unknown[] }).aliasConflicts).toEqual([{ alias: 'RAJAVEL', existingStaffName: expect.any(String), chosenStaffName: 'DHEEPAK' }]);
+    const [alias] = await db.select().from(staffAliases).where(eq(staffAliases.aliasNormalised, 'rajavel'));
+    expect(alias!.staffId).toBe(md2.id);
+  });
+
+  it('a dry run while the same batch is being committed says so plainly', async () => {
+    const custs = cleanCustomers(1, { firstCid: 960 });
+    const { batchId } = await upload(await sheetFile(custs));
+    await mapAll(batchId);
+    await runImportChecks(db, s3, it_.actor, batchId);
+    const client = await t.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT 1 FROM import_batches WHERE id = $1 FOR UPDATE', [batchId]);
+      await expect(dryRunImport(db, it_.actor, batchId)).rejects.toThrow(/being committed or tried right now/);
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+    }
+    expect((await dryRunImport(db, it_.actor, batchId)).customersCreated).toBe(1);
   });
 });
 

@@ -9,6 +9,7 @@ import {
   parseLastPaidCell, parseLoanTypeCell, parseMoneyCell, parseMonthsCell, parsePanCell, parsePhonesCell, parseRoiCell, splitSubHead,
   type Cell, type MoneyResult,
 } from './cells';
+import { scrubText } from '@mmgc/platform';
 import { forEachDataRow, type DataRow, type SheetLayout, type WorkbookScan } from './detect';
 import { ISSUE_CODES, quoteValue, type IssueCode, type IssueScope } from './issue-codes';
 import type { FileKind } from './reader';
@@ -48,6 +49,8 @@ export interface CheckContext {
   /** Seals one sensitive cell for import_rows (bound to the batch, row and field). */
   /** rowIndex is batch-global (unique across every sheet of the batch), never the sheet row number. */
   encryptCell: (value: string, rowIndex: number, field: ImportTargetField) => string;
+  /** Excel 1904 date system (Mac workbooks); defaults to the workbook's own flag. */
+  date1904?: boolean;
 }
 
 export interface IssueSuggestion {
@@ -167,11 +170,24 @@ const GRAND_RE = /grand|overall|net\s*total/i;
 const SUM_FORMULA_RE = /^\s*=?\s*(SUM|SUBTOTAL)\s*\(/i;
 /** 6% a month: above this the figure looks like a yearly rate. */
 const ROI_HIGH_BPS = 600;
+/** Phones saved per customer (the rest are announced). */
+export const MAX_PHONES = 5;
+const EARLIEST_PLAUSIBLE = '1950-01-01';
+const ageOn = (dob: string, today: string) => {
+  const [y, m, d] = dob.split('-').map(Number) as [number, number, number];
+  const [ty, tm, td] = today.split('-').map(Number) as [number, number, number];
+  return ty - y - (tm < m || (tm === m && td < d) ? 1 : 0);
+};
 
 /** Duplicate detection key: concern + loan number in capitals without spaces ("GRC 5970" = "grc5970"). */
 export const loanKey = (concernCode: string, subHead: string) => `${concernCode.toUpperCase()}|${subHead.toUpperCase().replace(/\s+/g, '')}`;
 
 const filled = (c: Cell | undefined): c is Cell => !!c && c.text.trim() !== '';
+/** Free text kept on the loan/customer: any Aadhaar or PAN written inside it is scrubbed. */
+const freeText = (c: Cell | undefined) => {
+  const t = cleanText(c);
+  return t === null ? null : scrubText(t);
+};
 /** A copy of a merged cell from a row above (not the cell where the value was typed). */
 const isVerticalCopy = (c: Cell | undefined, row: number) => !!c?.merge && !c.merge.origin && c.merge.vertical && c.merge.firstRow < row;
 /** Any copy of a merged cell (not the cell where the value was typed). */
@@ -203,6 +219,7 @@ interface CustomerAccum {
   dobs: { v: string; row: number }[];
   branches: { v: string; row: number }[];
   loans: LoanAccum[];
+  phones: string[];
   statedPaise: bigint;
   headers: Partial<Record<ImportTargetField, string>>;
 }
@@ -221,6 +238,7 @@ class Engine {
   private readonly concernByKey = new Map<string, string>();
   private readonly branchByKey = new Map<string, string>();
   private missingAsOf = 0;
+  private readonly date1904: boolean;
   private readonly totals: ImportTotals = {
     customers: 0,
     loans: 0,
@@ -228,7 +246,8 @@ class Engine {
     perCustomerPaise: {},
   };
 
-  constructor(private readonly ctx: CheckContext, private readonly options: MappingOptions) {
+  constructor(private readonly ctx: CheckContext, private readonly options: MappingOptions, date1904 = false) {
+    this.date1904 = ctx.date1904 ?? date1904;
     for (const s of ctx.staff) this.staffByNorm.set(normaliseName(s.name), s.id);
     for (const a of ctx.aliases) this.staffByNorm.set(a.aliasNormalised, a.staffId);
     for (const c of ctx.concerns) {
@@ -307,7 +326,8 @@ class Engine {
       const text = c.text.trim();
       const field = st.mapping[h] ?? null;
       // Sealed when the column is mapped to Aadhaar/PAN, or when the value looks like one wherever it appears.
-      const sealAs: ImportTargetField | null = field !== null && SENSITIVE_IMPORT_FIELDS.includes(field) ? field : looksSensitive(text);
+      const sealAs: ImportTargetField | null = field !== null && SENSITIVE_IMPORT_FIELDS.includes(field)
+        ? field : looksSensitive(text) ?? (scrubText(text) !== text ? 'aadhaar' : null);
       raw[h] = sealAs ? this.ctx.encryptCell(text, rowIndex, sealAs) : text;
     });
     return raw;
@@ -391,7 +411,10 @@ class Engine {
     const values: Partial<Record<SubtotalField, bigint>> = {};
     for (const f of SUBTOTAL_FIELDS) {
       const m = money.get(f)!;
-      if (m.status === 'ok') values[f] = m.paise;
+      if (m.status === 'ok') {
+        values[f] = m.paise;
+        if (m.rounded) this.issue('AMOUNT_ROUNDED', { ...at, column: this.header(st, f) }, `The subtotal ${this.header(st, f)} had more than two decimals and was rounded to ${formatINR(m.paise)} before it was checked.`);
+      }
       else if (m.status === 'bad') this.issue('SUBTOTAL_UNREADABLE', { ...at, column: this.header(st, f) }, `The subtotal ${this.header(st, f)} ${quoteValue(this.cell(st, r, f)?.text ?? '')} is not an amount; it is not checked.`);
     }
     const blockSum = (f: SubtotalField, forCid: string | null) =>
@@ -445,11 +468,17 @@ class Engine {
     });
   }
 
-  private money(st: SheetState, r: DataRow, f: ImportTargetField, opts: { required?: boolean; nonNegative?: boolean } = {}): bigint | null | 'bad' {
+  private money(
+    st: SheetState, r: DataRow, f: ImportTargetField, opts: { required?: boolean; nonNegative?: boolean; negativeDropped?: boolean } = {},
+  ): bigint | null | 'bad' {
     const c = this.cell(st, r, f);
     const column = this.header(st, f);
     const at = { sheet: st.layout.sheet, row: r.rowNumber, column };
     if (isMergeCopy(c)) return null;
+    if (c?.uncalculated) {
+      this.issue('FORMULA_NOT_CALCULATED', at, `${column} is a formula whose result was never saved in the file, so its value is unknown (left empty). Open the file in Excel, save it, and upload it again.`);
+      return null;
+    }
     if (c?.merge?.origin) {
       const across = c.merge.lastCol > c.merge.firstCol;
       const where = c.merge.vertical && across ? `over rows ${c.merge.firstRow}–${c.merge.lastRow} and several columns`
@@ -469,6 +498,13 @@ class Engine {
       this.issue('NEGATIVE_AMOUNT', at, `${column} is negative (${formatINR(m.paise)}).`);
       return 'bad';
     }
+    if (m.paise < 0n) {
+      // Informational amounts: announced, never silently taken.
+      this.issue('NEGATIVE_AMOUNT', at, opts.negativeDropped
+        ? `${column} is negative (${formatINR(m.paise)}); it is left empty.`
+        : `${column} is negative (${formatINR(m.paise)}); it is kept as written in the loan's sheet details.`, { canAccept: true }, 'WARNING');
+      if (opts.negativeDropped) return null;
+    }
     return m.paise;
   }
 
@@ -476,7 +512,7 @@ class Engine {
     const c = this.cell(st, r, f);
     const column = this.header(st, f);
     const at = { sheet: st.layout.sheet, row: r.rowNumber, column };
-    const d = parseDateCell(c, this.ctx.today);
+    const d = parseDateCell(c, this.ctx.today, this.date1904);
     if (d.status === 'empty') return null;
     if (d.status === 'bad') {
       const shown = opts.personal ? '' : ` ${quoteValue(c?.text ?? '')}`;
@@ -487,6 +523,13 @@ class Engine {
       this.issue('FUTURE_DATE', at, opts.personal ? `${column} is in the future.` : `${column} ${d.iso} is in the future.`);
     } else if (opts.notAfter && d.iso > opts.notAfter) {
       this.issue('FUTURE_DATE', at, `${column} ${d.iso} is after the balance date ${opts.notAfter}.`);
+    }
+    if (opts.personal) {
+      // Date of birth: an age under 18 or over 100 is almost always a typing mistake (the value is not repeated here).
+      const age = ageOn(d.iso, this.ctx.today);
+      if (age < 18 || age > 100) this.issue('IMPLAUSIBLE_DATE', at, `${column} gives an age of ${age < 0 ? 0 : age}; check it in the sheet.`);
+    } else if (d.iso < EARLIEST_PLAUSIBLE) {
+      this.issue('IMPLAUSIBLE_DATE', at, `${column} ${d.iso} is before 1950; check it in the sheet.`);
     }
     return d.iso;
   }
@@ -581,7 +624,7 @@ class Engine {
     const interestOrEmi = this.money(st, r, 'interestOrEmi');
     const closing = this.money(st, r, 'closingAmount');
     const dueNow = this.money(st, r, 'dueNow');
-    let lastPaidPaise = this.money(st, r, 'lastPaidAmount', { nonNegative: false });
+    let lastPaidPaise = this.money(st, r, 'lastPaidAmount', { negativeDropped: true });
 
     // Rate, months
     let roiBps: number | null = null;
@@ -591,6 +634,9 @@ class Engine {
       roiBps = roi.bps;
       if (roi.rounded) this.issue('AMOUNT_ROUNDED', col('roi'), `ROI was rounded to ${(roi.bps / 100).toFixed(2)}% per month.`);
       if (roi.bps > ROI_HIGH_BPS) this.issue('ROI_HIGH', col('roi'), `ROI ${(roi.bps / 100).toFixed(2)}% per month is above 6% — is it a yearly rate?`);
+      if (roi.bps > 0 && roi.bps < 100 && get('roi')!.kind !== 'percent') {
+        this.issue('ROI_LOW', col('roi'), `ROI ${(roi.bps / 100).toFixed(2)}% per month is very low — if the sheet means ${roi.bps}%, write ${roi.bps} or ${roi.bps}%.`);
+      }
     }
     let monthsDue: number | null = null;
     const months = parseMonthsCell(get('monthsDue'));
@@ -601,7 +647,7 @@ class Engine {
     let asOfDate: string | null = this.options.asOfDate;
     const asOfCell = get('asOfDate');
     if (filled(asOfCell)) {
-      const d = parseDateCell(asOfCell, this.ctx.today);
+      const d = parseDateCell(asOfCell, this.ctx.today, this.date1904);
       if (d.status !== 'ok') {
         asOfDate = null;
         this.issue('BAD_AS_OF_DATE', col('asOfDate'), `${this.header(st, 'asOfDate')} ${quoteValue(asOfCell.text)} is not a date.`);
@@ -615,7 +661,7 @@ class Engine {
     let lastPaidDate = this.date(st, r, 'lastPaidDate', { notAfter: asOfDate });
     const lastPaidCell = get('lastPaid');
     if (filled(lastPaidCell)) {
-      const lp = parseLastPaidCell(lastPaidCell, this.ctx.today);
+      const lp = parseLastPaidCell(lastPaidCell, this.ctx.today, this.date1904);
       if (!lp.ok) this.issue('BAD_DATE', col('lastPaid'), `${this.header(st, 'lastPaid')} ${quoteValue(lastPaidCell.text)} could not be read as a date and amount; it is left empty.`);
       lastPaidDate ??= lp.date;
       if (lastPaidPaise === null || lastPaidPaise === 'bad') lastPaidPaise = lp.paise;
@@ -638,7 +684,10 @@ class Engine {
       aadhaarEnc = this.ctx.encryptCell(a.value, rowIndex, 'aadhaar');
       aadhaarHash = this.ctx.hashAadhaar(a.value);
       aadhaarLast4 = a.value.slice(-4);
-    } else if (a.status === 'last4') aadhaarLast4 = a.last4;
+    } else if (a.status === 'last4') {
+      aadhaarLast4 = a.last4;
+      this.issue('AADHAAR_MASKED', col('aadhaar'), 'The sheet has only the last 4 digits of the Aadhaar; only those are kept. The full number can be added later at KYC.');
+    }
     else if (a.status === 'bad') {
       if (a.reason === 'LENGTH') this.issue('AADHAAR_LENGTH', col('aadhaar'), 'The Aadhaar number does not have 12 digits; it is not stored.');
       else this.issue('AADHAAR_INVALID', col('aadhaar'), a.reason === 'FORMAT' ? 'The Aadhaar cell is not a number; it is not stored.' : 'The Aadhaar number fails the check-digit test (a typing mistake?); it is not stored.');
@@ -675,15 +724,15 @@ class Engine {
 
     const ok = (v: bigint | null | 'bad') => (typeof v === 'bigint' ? v : null);
     const normalised: NormalisedLoan = {
-      rowIndex, cid, sno: cleanText(get('sno')), customerName: nameText, nickname: cleanText(get('nickname')), aadhaarName: cleanText(get('aadhaarName')),
-      aadhaarEnc, aadhaarHash, aadhaarLast4, panEnc, panLast4, phones, dob, address: cleanText(get('address')), branchCode, concernCode, loanType,
+      rowIndex, cid, sno: cleanText(get('sno')), customerName: nameText, nickname: freeText(get('nickname')), aadhaarName: cleanText(get('aadhaarName')),
+      aadhaarEnc, aadhaarHash, aadhaarLast4, panEnc, panLast4, phones, dob, address: freeText(get('address')), branchCode, concernCode, loanType,
       subHead, subHeadAsWritten: subHeadRaw, vehicleNo: cleanText(get('vehicleNo'))?.replace(/[\s-]/g, '').toUpperCase() ?? vehicleFromSubHead,
-      vehicleName: cleanText(get('vehicleName')),
+      vehicleName: freeText(get('vehicleName')),
       principalPaise: ok(principal)?.toString() ?? null, pendingPrincipalPaise: ok(pendingPrincipal)?.toString() ?? null,
       pendingInterestPaise: ok(pendingInterest)?.toString() ?? null, interestOrEmiPaise: ok(interestOrEmi)?.toString() ?? null,
       closingPaise: ok(closing)?.toString() ?? null, dueNowPaise: ok(dueNow)?.toString() ?? null, roiBps, loanDate, billDate, monthsDue,
       lastPaidDate, lastPaidPaise: ok(lastPaidPaise)?.toString() ?? null, asOfDate, followByName, supportName,
-      ltv: cleanText(get('ltv')), remarks: cleanText(get('remarks')),
+      ltv: freeText(get('ltv')), remarks: freeText(get('remarks')),
     };
     this.rows.push({ sheet, rowNumber: r.rowNumber, rowIndex, kind: 'DATA', raw, normalised, subtotal: null, cid, subHead });
 
@@ -699,7 +748,7 @@ class Engine {
     let c = this.customers.get(cid);
     if (!c) {
       c = {
-        cid, sheet, firstRow: r.rowNumber, rows: [], names: [], aadhaars: [], pans: [], dobs: [], branches: [], loans: [], statedPaise: 0n,
+        cid, sheet, firstRow: r.rowNumber, rows: [], names: [], aadhaars: [], pans: [], dobs: [], branches: [], loans: [], phones: [], statedPaise: 0n,
         headers: { customerName: this.header(st, 'customerName'), aadhaar: this.header(st, 'aadhaar'), pan: this.header(st, 'pan'), dob: this.header(st, 'dob'), branch: this.header(st, 'branch') },
       };
       this.customers.set(cid, c);
@@ -707,6 +756,7 @@ class Engine {
     c.rows.push({ sheet, rowNumber: r.rowNumber });
     c.loans.push(loan);
     if (nameText) c.names.push({ v: nameText, row: r.rowNumber });
+    for (const p of phones) if (!c.phones.includes(p)) c.phones.push(p);
     if (aadhaarHash) c.aadhaars.push({ hash: aadhaarHash, row: r.rowNumber });
     if (panLast4 && pan.status === 'ok') c.pans.push({ v: this.ctx.hashAadhaar(`PAN:${pan.value}`), row: r.rowNumber });
     if (dob) c.dobs.push({ v: dob, row: r.rowNumber });
@@ -749,6 +799,9 @@ class Engine {
         const existing = this.ctx.existingAadhaarHashes.get(hashes[0]!);
         if (existing && existing !== c.cid) this.issue('AADHAAR_ALREADY_REGISTERED', { ...at, column: c.headers.aadhaar ?? null }, `The Aadhaar number of ${c.cid} already belongs to customer ${existing}.`);
       }
+      if (c.phones.length > MAX_PHONES) {
+        this.issue('TOO_MANY_PHONES', { ...at, column: null }, `${c.cid} has ${c.phones.length} different mobile numbers; the first ${MAX_PHONES} are saved and the rest are not.`);
+      }
       const uncovered = c.loans.filter((l) => !l.covered).reduce((a, l) => a + (l.money.pendingPrincipal ?? 0n) + (l.money.pendingInterest ?? 0n), 0n);
       this.totals.perCustomerPaise[c.cid] = c.statedPaise + uncovered;
     }
@@ -776,7 +829,7 @@ class Engine {
 
 export function runChecks(input: { bytes: Uint8Array; kind: FileKind; scan: WorkbookScan; mapping: StoredMapping; ctx: CheckContext }): CheckOutput {
   const { scan, mapping } = input;
-  const engine = new Engine(input.ctx, mapping.options);
+  const engine = new Engine(input.ctx, mapping.options, scan.date1904);
   for (const u of scan.unreadable) {
     engine.issue('SHEET_UNREADABLE', { sheet: u.sheet }, u.reason === 'EMPTY' ? `Sheet "${u.sheet}" is empty.` : `Sheet "${u.sheet}" has no header row the importer could find; it is not imported.`);
   }
@@ -784,6 +837,12 @@ export function runChecks(input: { bytes: Uint8Array; kind: FileKind; scan: Work
   const states = new Map<string, SheetState>();
   for (const layout of scan.layouts) {
     const m = mapping.columns[layout.sheet];
+    if (layout.hidden) {
+      const imported = !!m && Object.values(m).some((f) => f);
+      engine.issue('HIDDEN_SHEET', { sheet: layout.sheet }, imported
+        ? `Sheet "${layout.sheet}" is hidden in Excel and is being imported. Make sure that is intended.`
+        : `Sheet "${layout.sheet}" is hidden in Excel and is left out.`);
+    }
     if (!m || !Object.values(m).some((f) => f)) {
       engine.issue('SHEET_NOT_IMPORTED', { sheet: layout.sheet }, `Sheet "${layout.sheet}" (${layout.dataRowCount} rows) is left out of this import.`);
       continue;

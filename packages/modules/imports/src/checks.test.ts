@@ -302,6 +302,43 @@ describe('runChecks: layouts that must never import wrong balances (review #1–
   });
 });
 
+describe('runChecks: review minor items', () => {
+  it('dates outside 1950–today, implausible ages, fraction-looking ROI, negative informational amounts, subtotal rounding, masked Aadhaar, uncalculated formulas', async () => {
+    const rows: SheetValue[][] = [
+      ['CID', 'Name', 'Sub head', 'Pending principal', 'Pending int', 'Loan date', 'DOB', 'ROI', 'Closing', 'Aadhaar', 'Remarks'],
+      ['CID1001', 'A', 'GRC 1', 100, 1, '01-01-1901', '01-01-2020', 0.02, -5, 'XXXX XXXX 1234', `aadhaar ${fakeAadhaar(3)} given`],
+      ['CID1001', 'A', 'GRC 2', { formula: 'D2*2' }, 1, '01-01-2024', '01-01-1990', 2, 10, null, null],
+      [null, null, 'Total', '100.005', 2, null, null, null, null, null, null],
+    ];
+    const out = await check([{ name: 'S', rows }], { options: { defaultLoanType: 'GOLD' } });
+    const at = (r: number) => codesAt(out, r);
+    expect(at(2)).toEqual(expect.arrayContaining(['IMPLAUSIBLE_DATE', 'ROI_LOW', 'NEGATIVE_AMOUNT', 'AADHAAR_MASKED']));
+    expect(out.issues.find((i) => i.rowNumber === 2 && i.code === 'IMPLAUSIBLE_DATE' && i.column === 'DOB')!.message).not.toMatch(/2020/);
+    expect(out.issues.find((i) => i.code === 'NEGATIVE_AMOUNT' && i.rowNumber === 2)!.severity).toBe('WARNING');
+    expect(at(3)).toContain('FORMULA_NOT_CALCULATED');
+    expect(at(4)).toContain('AMOUNT_ROUNDED');
+    const first = out.rows.find((r) => r.rowNumber === 2)!;
+    expect(JSON.stringify(first)).not.toContain(fakeAadhaar(3));
+    expect(first.normalised!.remarks).toBe('aadhaar *** given');
+    expect(first.raw.Remarks).toMatch(/^v2\./);
+  });
+
+  it('hidden sheets are announced; more than 5 phones are announced; 1904 dates', async () => {
+    const rows: SheetValue[][] = [
+      ['CID', 'Name', 'Sub head', 'Pending principal', 'Pending int', 'Contact', 'Loan date'],
+      ['CID1101', 'A', 'GRC 1', 100, 1, '9800000001 / 9800000002 / 9800000003', 43000],
+      ['CID1101', 'A', 'GRC 2', 100, 1, '9800000004 / 9800000005 / 9800000006', null],
+    ];
+    const out = await check([{ name: 'S', rows }, { name: 'H', rows, state: 'hidden' }], {
+      options: { defaultLoanType: 'GOLD' }, only: ['S'], ctx: { date1904: true },
+    });
+    expect(out.issues.find((i) => i.code === 'HIDDEN_SHEET')).toMatchObject({ sheet: 'H', severity: 'INFO' });
+    expect(out.issues.find((i) => i.code === 'TOO_MANY_PHONES')).toMatchObject({ severity: 'WARNING', suggestion: { cid: 'CID1101' } });
+    // 43000 in the 1904 system is 2021-09-23 (1462 days later than in the 1900 system).
+    expect(out.rows.find((r) => r.rowNumber === 2)!.normalised!.loanDate).toBe('2021-09-23');
+  });
+});
+
 describe('runChecks: performance', () => {
   it('5,000 loan rows are checked in a few seconds', async () => {
     const customers = cleanCustomers(2600, { withAadhaar: false });

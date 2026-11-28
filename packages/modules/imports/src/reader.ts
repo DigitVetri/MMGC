@@ -458,8 +458,8 @@ function readXlsx(bytes: Uint8Array, visit: (sheet: string) => SheetVisitor | nu
 }
 
 function toCell(c: { s: number; t: string }, v: string, inline: string, f: string, hasValue: boolean, parts: WorkbookParts): Cell | undefined {
-  if (!hasValue) return undefined;
   const formula = f.trim() || undefined;
+  if (!hasValue) return formula ? { text: '', kind: 'number', formula, uncalculated: true } : undefined;
   let cell: Cell;
   switch (c.t) {
     case 's': {

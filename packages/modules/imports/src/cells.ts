@@ -25,6 +25,8 @@ export interface Cell {
   kind: CellKind;
   /** The formula when the cell had one (e.g. "SUM(F3:F5)"). */
   formula?: string;
+  /** A formula whose result was never saved (the file was not calculated in Excel): the value is unknown. */
+  uncalculated?: boolean;
   merge?: CellMerge;
 }
 
@@ -93,10 +95,20 @@ export function parseMoneyCell(cell: Cell | undefined): MoneyResult {
     negative = true;
     t = paren[1]!;
   }
-  t = t.replace(/^(₹|rs\.?|inr)\s*/, '').replace(/\s*\/-$/, '').replace(/[,\s]/g, '').replace(/^(₹|rs\.?|inr)/, '');
+  if (t.startsWith('-')) {
+    negative = !negative;
+    t = t.slice(1).trim();
+  }
+  t = t.replace(/^(₹|rs\.?|inr)\s*/, '').replace(/\s*\/-$/, '').replace(/\s/g, '');
   if (t.startsWith('-')) {
     negative = !negative;
     t = t.slice(1);
+  }
+  // Commas must group digits the Indian way (1,23,45,678) or the Western way (12,345,678); anything else is a typo.
+  if (t.includes(',')) {
+    const int = t.split('.')[0]!;
+    if (!/^\d{1,3}(,\d{3})+$/.test(int) && !/^\d{1,2}(,\d{2})*,\d{3}$/.test(int)) return { status: 'bad' };
+    t = t.replace(/,/g, '');
   }
   const plain = toPlainDecimal(t);
   if (plain === null || plain.startsWith('-') || plain.startsWith('+')) return { status: 'bad' };

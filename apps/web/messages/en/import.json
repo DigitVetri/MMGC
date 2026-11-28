@@ -207,7 +207,10 @@
     "checkOk": "Post-commit check: every customer’s total in the database matches the sheet to the paisa.",
     "checkDiff": "Post-commit check: {count, plural, one {# customer differs} other {# customers differ}} from the sheet, because rows were left out or a subtotal difference was accepted.",
     "sheet": "Sheet",
-    "db": "Database"
+    "db": "Database",
+    "aliasConflicts": "These sheet spellings were already linked to another staff member, so they were not changed:",
+    "aliasConflict": "“{alias}” stays linked to {existing} (the loans use {chosen}, as decided).",
+    "checkFailed": "The post-commit check could not run. The import is committed; an MD has been alerted. Tell IT."
   },
   "codes": {
     "SHEET_UNREADABLE": "Sheet not readable",
@@ -257,7 +260,13 @@
     "DUPLICATE_AADHAAR": "Same Aadhaar, two CIDs",
     "AADHAAR_ALREADY_REGISTERED": "Aadhaar already registered",
     "CUSTOMER_ALREADY_EXISTS": "CID already exists",
-    "UNKNOWN_STAFF": "Staff name not known"
+    "UNKNOWN_STAFF": "Staff name not known",
+    "IMPLAUSIBLE_DATE": "Date looks wrong",
+    "ROI_LOW": "Rate looks like a fraction",
+    "FORMULA_NOT_CALCULATED": "Formula never calculated",
+    "AADHAAR_MASKED": "Only last 4 Aadhaar digits",
+    "HIDDEN_SHEET": "Hidden sheet",
+    "TOO_MANY_PHONES": "More than 5 mobiles"
   },
   "fields": {
     "cid": "CID",
@@ -315,5 +324,9 @@
     },
     "alreadyRunning": "This import is already being processed. Wait for it to finish.",
     "failed": "The step could not finish and nothing was saved. Try again; if it keeps happening, tell IT and quote the reference"
+  },
+  "actionItems": {
+    "postCommitDifferences": "An import was committed with differences from the sheet ({customers} customer totals, {aliases} staff-alias conflicts). Review the commit result.",
+    "postCommitCheckFailed": "An import was committed but the post-commit check could not run. Open the import and tell IT."
   }
 }

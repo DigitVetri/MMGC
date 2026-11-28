@@ -10,7 +10,7 @@ import { useFormAction } from '@/components/use-form-action';
 import { IDLE, type ActionState } from '@/lib/action-state';
 import { confirmMappingAction, suggestWithAiAction } from '../actions';
 
-export interface MappingSheet { sheet: string; headers: string[]; dataRowCount: number }
+export interface MappingSheet { sheet: string; headers: string[]; dataRowCount: number; hidden?: boolean }
 type Source = MappingSuggestion['source'] | 'SAVED';
 interface Cell { field: ImportTargetField | null; source: Source; reason: string }
 
@@ -50,6 +50,8 @@ function initialCells(p: MappingFormProps): Record<string, Record<string, Cell>>
 function initialIncluded(p: MappingFormProps, cells: Record<string, Record<string, Cell>>): Record<string, boolean> {
   return Object.fromEntries(p.sheets.map((s) => {
     if (p.saved) return [s.sheet, s.sheet in p.saved.columns];
+    // Hidden sheets start unticked (a person ticks them on purpose).
+    if (s.hidden) return [s.sheet, false];
     const fields = new Set(Object.values(cells[s.sheet]!).map((c) => c.field));
     return [s.sheet, REQUIRED.every((f) => fields.has(f))];
   }));
