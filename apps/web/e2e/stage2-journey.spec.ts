@@ -51,7 +51,7 @@ test('Operations registers a customer from a signed Aadhaar QR, with PAN and pas
   // Details come from the QR; DOB is locked. The mobile is checked against the QR's mobile hash on the server.
   await expect(page.getByLabel('Full name')).toHaveValue('Journey Synthetic Person');
   await expect(page.getByLabel('Date of birth')).toHaveValue(`${1979 - run()}-03-14`);
-  await page.getByLabel('Mobile 1').fill(mobile());
+  await page.getByLabel('Mobile 1', { exact: true }).fill(mobile());
   await page.getByRole('button', { name: 'Check mobile 1 against Aadhaar' }).click();
   await expect(page.getByText('Matches the Aadhaar-linked mobile')).toBeVisible();
   await page.getByRole('button', { name: 'Continue' }).click();
@@ -90,7 +90,7 @@ test('a second registration with the same mobile is warned as a possible duplica
   await page.getByLabel('Date of birth').fill(`${1982 - run()}-07-02`);
   await page.getByLabel('Address').fill('12 Gandhi Street, Coimbatore');
   await page.getByLabel('Pincode').fill('641001');
-  await page.getByLabel('Mobile 1').fill(mobile());
+  await page.getByLabel('Mobile 1', { exact: true }).fill(mobile());
   await page.getByRole('button', { name: 'Continue' }).click();
   await page.getByRole('button', { name: 'Continue' }).click();
   await expect(page.getByText(/may be the same person/)).toBeVisible();

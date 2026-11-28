@@ -14,7 +14,7 @@ test('Customer 360: header, F3 type split, F4 grouped loans with subtotals, expa
   await expect(page.getByRole('heading', { level: 1, name: T4.name })).toBeVisible();
   const summary = page.getByRole('definition').filter({ hasText: 'XXXX XXXX 2346' });
   await expect(summary).toBeVisible();
-  await expect(page.getByText(T4.phone)).toBeVisible();
+  await expect(page.getByRole('link', { name: T4.phone })).toBeVisible(); // header strip: tap to call
   await expect(page.getByText('Aadhaar not verified').first()).toBeVisible();
 
   // Overview figures come from the opening balances.
