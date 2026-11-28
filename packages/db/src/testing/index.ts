@@ -30,8 +30,8 @@ export async function createTestDb(): Promise<TestDb> {
         return;
       } catch (e) {
         // 55006 = template busy (another clone in progress); retry briefly.
-        if ((e as { code?: string }).code !== '55006' || attempt >= 20) throw e;
-        await new Promise((r) => setTimeout(r, 150));
+        if ((e as { code?: string }).code !== '55006' || attempt >= 40) throw e;
+        await new Promise((r) => setTimeout(r, Math.min(1000, 100 + attempt * 50) + Math.random() * 100));
       }
     }
   });

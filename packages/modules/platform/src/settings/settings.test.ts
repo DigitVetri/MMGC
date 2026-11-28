@@ -52,7 +52,7 @@ describe('settings', () => {
   });
 
   it('settings rows cannot be edited, deleted or truncated', async () => {
-    await t.db.insert(settings).values({ key: 'sla.hours', version: 1, value: { approvalOh: 24, approvalMd: 24, takeoverOpen: 48, packetInTransit: 4 }, createdBy: md.actor.staffId });
+    await t.db.insert(settings).values({ key: 'sla.hours', version: 1, value: { approvalOh: 24, approvalMd: 24, takeoverOpen: 48, goldInTransit: 4 }, createdBy: md.actor.staffId });
     await expect(t.db.execute(sql`UPDATE settings SET version = 99`)).rejects.toSatisfy(isRaisedException);
     await expect(t.db.delete(settings)).rejects.toSatisfy(isRaisedException);
     await expect(t.db.execute(sql`TRUNCATE settings`)).rejects.toSatisfy(isRaisedException);
@@ -129,7 +129,7 @@ describe('settings', () => {
 
   it('refuses a save based on a stale version (optimistic concurrency)', async () => {
     const v = (await listSettings(t.db)).find((x) => x.key === 'sla.hours')!.version;
-    const value = { approvalOh: 12, approvalMd: 24, takeoverOpen: 48, packetInTransit: 4 };
+    const value = { approvalOh: 12, approvalMd: 24, takeoverOpen: 48, goldInTransit: 4 };
     await expect(updateSetting(t.db, md.actor, 'sla.hours', value, 'first', v)).resolves.toEqual({ version: v + 1 });
     const stale = await updateSetting(t.db, md.actor, 'sla.hours', { ...value, approvalOh: 6 }, 'second', v).catch((e: unknown) => e);
     expect(stale).toBeInstanceOf(ConflictError);

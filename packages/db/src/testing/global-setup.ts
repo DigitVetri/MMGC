@@ -4,7 +4,8 @@ import path from 'node:path';
 import pg from 'pg';
 import { MIGRATIONS_DIR, migrateDatabase } from '../migrate';
 
-export const TEMPLATE_DB = 'mmgc_test_template';
+/** Override per worktree when several agents run tests at once. */
+export const TEMPLATE_DB = process.env.MMGC_TEST_TEMPLATE_DB ?? 'mmgc_test_template';
 const LOCK_KEY = 727360002;
 
 export function adminUrl(): string {

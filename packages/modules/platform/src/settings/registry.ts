@@ -86,9 +86,9 @@ export const SETTINGS = {
       approvalOh: z.number().int().min(1).max(720),
       approvalMd: z.number().int().min(1).max(720),
       takeoverOpen: z.number().int().min(1).max(720),
-      packetInTransit: z.number().int().min(1).max(72),
+      goldInTransit: z.number().int().min(1).max(72),
     }),
-    { approvalOh: 24, approvalMd: 24, takeoverOpen: 48, packetInTransit: 4 },
+    { approvalOh: 24, approvalMd: 24, takeoverOpen: 48, goldInTransit: 4 },
   ),
   /** Document checklist templates per request type (Stage 2: REGISTRATION; later stages add theirs). */
   'documents.checklists': def(

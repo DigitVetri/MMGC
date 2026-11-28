@@ -3,7 +3,7 @@
 - **Date:** 28 Nov 2026 · **Status:** draft for DigitalVetri review
 - **Parent spec:** `docs/superpowers/specs/2026-11-27-mmgc-360-design.md` (stage 6)
 - **Primary source:** proposal PDF §9.1 (live gold value, revaluation, risk bands, stress test, rise opportunities), §10.1 (collection cycle, 8 steps), §10.2 (no interest leakage), §5.1 (dashboard). Collections Desk demo layout reused for the collector screen (user decision) — the PDF governs behaviour.
-- **Depends on:** Stage 2 (customers, imported loans, phones, preferred language), Stage 3a (interest engine, workflow engine, ledger), Stage 3b (payment posting, top-up). Stage 4 supplies packet weights for native loans; imported loans use weights from the GOLD MASTERSHEET import.
+- **Depends on:** Stage 2 (customers, imported loans, phones, preferred language), Stage 3a (interest engine, workflow engine, ledger), Stage 3b (payment posting, top-up). Stage 4 supplies gold-lot weights for native loans; imported loans use weights from the GOLD MASTERSHEET import.
 
 ## 1. Decisions (28 Nov 2026)
 

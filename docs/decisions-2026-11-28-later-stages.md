@@ -2,9 +2,9 @@
 
 | Stage | Topic | Decision |
 |---|---|---|
-| 4 Custody | Hand-over confirmation | Each person on their **own phone**: giver starts; receiver scans the packet QR, re-weighs, enters the seal number, confirms. Any difference freezes the packet. |
-| 4 Custody | Weight tolerance | **Admin-set tolerance in mg, starting at 0** (any difference freezes until MDs set one). Seal mismatch always freezes. |
-| 4 Custody | QR label printer | **Open — DigitalVetri to confirm later** (remind). Build A4 PDF + thermal sizes behind a setting until then. |
+| 4 Custody | No packets | **MMGC cannot pack gold into sealed packets or put QR labels on them** (confirmed with the client). Gold is tracked as a **gold lot** per loan: at every hand-over it is **weighed and photographed** and compared with the reference weight/photos. No seals, no QR labels, no label printer. |
+| 4 Custody | Hand-over confirmation | Each person on their **own phone**: giver starts; receiver picks the loan/lot on their phone (search by loan no. or customer), re-weighs, takes photos, confirms. Any weight difference beyond tolerance freezes the gold lot. |
+| 4 Custody | Weight tolerance | **Admin-set tolerance in mg, starting at 0** (any difference freezes until MDs set one). A person can also freeze on a visible photo mismatch; AI photo match comes in Stage 10. |
 | 5 Takeovers | KYC before paying the other lender | **Hard block**: no payout to the existing lender until KYC is verified and the takeover approved. |
 | 7 Funding | Staff-time cost in profit per loan | **Admin/MD option**: per-hour cost (× real workflow step times) **or** flat staff cost per loan type. |
 | 7 Funding | Expected loss | **MD-set loss table** by risk band × repayment record. |

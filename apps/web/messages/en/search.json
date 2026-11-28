@@ -1,5 +1,5 @@
 {
-  "placeholder": "Search name, mobile, CID, loan no, packet…  ( / )",
+  "placeholder": "Search name, mobile, CID, loan no, vehicle…  ( / )",
   "label": "Search",
   "title": "Search",
   "resultsFor": "Results for “{q}”",

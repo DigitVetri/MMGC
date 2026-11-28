@@ -77,6 +77,6 @@
     "approvalOh": "OH approval (hours)",
     "approvalMd": "MD approval (hours)",
     "takeoverOpen": "Takeover money at risk (hours)",
-    "packetInTransit": "Gold packet in transit (hours)"
+    "goldInTransit": "Gold in transit (hours)"
   }
 }

@@ -1,5 +1,6 @@
-export const E2E_PORT = 3210;
-export const E2E_DB = 'mmgc_e2e';
+/** Override per worktree when several agents run E2E at once. */
+export const E2E_PORT = Number(process.env.E2E_PORT ?? 3210);
+export const E2E_DB = process.env.E2E_DB ?? 'mmgc_e2e';
 export const ADMIN_URL = process.env.DATABASE_ADMIN_URL ?? 'postgres://mmgc:mmgc@localhost:55432/postgres';
 export const E2E_DATABASE_URL = (() => {
   const u = new URL(ADMIN_URL);
