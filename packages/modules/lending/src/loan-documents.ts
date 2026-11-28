@@ -8,39 +8,74 @@ import {
   appraisalEligibilitySchema, assertBookableSchemeConfig, isUuid, parseStoredSchemeConfig, type CustomerLanguage, type TemplateKind,
 } from '@mmgc/domain';
 import {
-  currentTemplate, interestRateText, loadBranding, renderAgreement, renderAppraisalSlip, renderDataSha256, renderReceipt, storeGeneratedPdf,
+  NONE, currentTemplate, interestRateText, loadBranding, renderAgreement, renderAppraisalSlip, renderDataSha256, renderReceipt, storeGeneratedPdf,
   templateVersionById, tenureEndDate, tenureText, type AgreementData, type AppraisalSlipData, type PdfJewelLine, type ReceiptData,
 } from '@mmgc/pdf';
-import { NotFoundError, ValidationError, assertCan, filesBucket, getObjectBytes, getSetting, s3FromEnv, type Actor } from '@mmgc/platform';
+import { NotFoundError, ValidationError, assertCan, can, filesBucket, getObjectBytes, getSetting, s3FromEnv, type Actor } from '@mmgc/platform';
 
-/** Jewel photo → a small JPEG for the slip (any stored type, incl. WebP; EXIF rotation applied). Null when it cannot be read. */
+/** No printable thumbnail although a photo key exists (renderer prints "Photo could not be printed"). See PdfJewelLine. */
+const UNPRINTABLE = new Uint8Array(0);
+
+const isMissingObject = (e: unknown): boolean => {
+  const err = e as { name?: string; Code?: string; $metadata?: { httpStatusCode?: number } } | null;
+  return err?.name === 'NoSuchKey' || err?.Code === 'NoSuchKey' || err?.name === 'NotFound';
+};
+
+/**
+ * Jewel photo → a small JPEG for the slip (any stored type, incl. WebP; EXIF rotation applied).
+ * No key → null ("No photo"). A key whose object is missing, or bytes that cannot be decoded → UNPRINTABLE. Any other
+ * storage error (bucket, credentials, network) is rethrown so the whole run fails and is retried, rather than filing a
+ * slip without photos that exist.
+ */
 async function thumbnail(key: string | undefined): Promise<Uint8Array | null> {
   if (!key) return null;
+  let bytes: Uint8Array;
   try {
-    const bytes = await getObjectBytes(s3FromEnv(), filesBucket(), key);
-    return new Uint8Array(await sharp(bytes).rotate().resize(240, 240, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 75 }).toBuffer());
+    bytes = await getObjectBytes(s3FromEnv(), filesBucket(), key);
+  } catch (e) {
+    if (isMissingObject(e)) return UNPRINTABLE;
+    throw e;
+  }
+  try {
+    const out = await sharp(bytes, { limitInputPixels: 40_000_000, failOn: 'error' })
+      .rotate().resize(240, 240, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 75 }).toBuffer();
+    return new Uint8Array(out);
   } catch {
-    // A missing or unreadable photo must not block the loan's documents; the slip says there is no printable photo.
-    return null;
+    return UNPRINTABLE;
   }
 }
 
+/** Runs `fn` over `items` with at most `limit` running at once, keeping the order. */
+async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]!);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+
 const nameOf = async (db: DbOrTx, id: string | null): Promise<string> => {
-  if (!id) return '—';
+  if (!id) return NONE;
   const [s] = await db.select({ name: staff.name }).from(staff).where(eq(staff.id, id));
-  return s?.name ?? '—';
+  return s?.name ?? NONE;
 };
 
 /** Everything the three documents need, read from the booked loan. */
 async function gather(db: DbOrTx, loanId: string) {
   const [loan] = await db.select().from(loans).where(eq(loans.id, loanId));
   if (!loan) throw new NotFoundError('This loan was not found.');
+  const [customer] = await db.select().from(customers).where(eq(customers.id, loan.customerId));
+  if (!customer) throw new NotFoundError('This loan was not found.');
   if (!loan.appraisalId || !loan.schemeId || loan.schemeVersion === null || !loan.loanDate) {
     throw new ValidationError('This loan was not booked through the gold-loan journey, so it has no agreement, slip or receipt to generate.');
   }
-  const [customer] = await db.select().from(customers).where(eq(customers.id, loan.customerId));
   const [appraisal] = await db.select().from(appraisals).where(eq(appraisals.id, loan.appraisalId));
-  if (!customer || !appraisal || appraisal.rateDate === null || appraisal.totalNetMg === null || appraisal.metalValuePaise === null) {
+  if (!appraisal || appraisal.rateDate === null || appraisal.totalNetMg === null || appraisal.metalValuePaise === null) {
     throw new ValidationError('This loan’s appraisal is not complete.');
   }
   const [payout] = await db.select().from(payouts)
@@ -56,21 +91,32 @@ async function gather(db: DbOrTx, loanId: string) {
   const language = customer.preferredLanguage as CustomerLanguage;
   // The loan pins the agreement version it was booked with; an older booking without one uses the current version
   // (recorded on generated_documents.template_version_id either way).
-  const template = (loan.agreementTemplateId ? await templateVersionById(db, loan.agreementTemplateId) : null)
-    ?? await currentTemplate(db, 'LOAN_AGREEMENT', language);
-  if (!template) throw new ValidationError('There is no loan agreement template. Ask an MD to add one in Document templates.');
+  let template;
+  if (loan.agreementTemplateId) {
+    template = await templateVersionById(db, loan.agreementTemplateId);
+    if (!template || template.kind !== 'LOAN_AGREEMENT') {
+      throw new ValidationError('The agreement version this loan was booked with is not a loan agreement. Ask IT to check the loan.');
+    }
+  } else {
+    template = await currentTemplate(db, 'LOAN_AGREEMENT', language);
+    if (!template) throw new ValidationError('There is no loan agreement template. Ask an MD to add one in Document templates.');
+  }
 
   const categories = new Map((await getSetting(db, 'appraisal.jewelCategories')).map((c) => [c.code, c.label]));
   const rows = await db.select().from(jewels).where(eq(jewels.appraisalId, appraisal.id)).orderBy(asc(jewels.lineNo));
-  const jewelLines: PdfJewelLine[] = await Promise.all(rows.map(async (j) => ({
+  const jewelLines: PdfJewelLine[] = await mapLimit(rows, 4, async (j) => ({
     lineNo: j.lineNo, description: j.description, category: categories.get(j.category) ?? j.category, grossMg: j.grossMg, stoneMg: j.stoneMg,
     netMg: j.netMg, purityPpt: j.purityPpt, testMethod: j.testMethod, huid: j.huid, thumbnail: await thumbnail(j.photoKeys[0]),
-  })));
+  }));
+  // The slip states the eligible amount from the appraisal's frozen snapshot; it never prints a made-up figure.
   const elig = appraisalEligibilitySchema.safeParse(appraisal.eligibility);
   const chosen = elig.success
     ? elig.data.schemes.find((s) => s.schemeId === loan.schemeId && s.schemeVersion === loan.schemeVersion) ?? null
     : null;
-  const branchName = branch?.name ?? '—';
+  if (!chosen || !chosen.eligible || BigInt(chosen.eligiblePaise) <= 0n) {
+    throw new ValidationError('The appraisal has no eligibility recorded for this loan’s scheme, so the appraisal slip cannot be printed. Ask IT to check the appraisal.');
+  }
+  const branchName = branch?.name ?? NONE;
   const customerName = customer.fullName;
   const endDate = tenureEndDate(loan.loanDate, terms);
 
@@ -87,7 +133,7 @@ async function gather(db: DbOrTx, loanId: string) {
     branchName, appraisalId: appraisal.id, appraisedAt: appraisal.completedAt ?? appraisal.createdAt,
     appraiserName: await nameOf(db, appraisal.appraiserStaffId), customer: { name: customerName, cid: customer.cid }, jewels: jewelLines,
     totalNetMg: appraisal.totalNetMg, metalValuePaise: appraisal.metalValuePaise, goldRateDate: appraisal.rateDate,
-    eligiblePaise: chosen ? BigInt(chosen.eligiblePaise) : 0n, ltvBps: chosen?.ltvBps ?? null, schemeName: sv.name, loanSubHead: loan.subHead,
+    eligiblePaise: BigInt(chosen.eligiblePaise), ltvBps: chosen.ltvBps, schemeName: sv.name, loanSubHead: loan.subHead,
   };
   const receipt: ReceiptData = {
     branchName, payoutId: payout.id, paidAt: payout.checkedAt, customer: { name: customerName, cid: customer.cid }, loanSubHead: loan.subHead,
@@ -103,17 +149,22 @@ async function gather(db: DbOrTx, loanId: string) {
  * storeGeneratedPdf (documents linked to the loan; categories LOAN_AGREEMENT / GOLD / PAYMENT). Idempotent per loan
  * and kind (a second call returns the existing documents).
  *
- * Runs after the booking transaction commits (contract §0). `actor` null = a system run; otherwise the actor needs
- * loans.view. One database transaction with a per-loan advisory lock, so concurrent calls never file duplicates.
+ * Runs after the booking transaction commits (contract §0). `actor` null = a system run (worker retry); otherwise the
+ * actor needs loans.book (OH / Accounts — the payout checker) and the loan's customer in their branch scope. One database transaction with a per-loan advisory lock, so concurrent calls never file duplicates.
  */
 export async function generateLoanDocuments(
   db: Db,
   actor: Actor | null,
   loanId: string,
 ): Promise<{ agreementDocumentId: string; slipDocumentId: string; receiptDocumentId: string }> {
-  if (actor) assertCan(actor, 'loans.view');
+  // Staff-initiated runs need the booking permission (= the payout checker's); the loan must be in their branch scope.
+  if (actor) assertCan(actor, 'loans.book');
   if (!isUuid(loanId)) throw new NotFoundError('This loan was not found.');
   return db.transaction(async (tx) => {
+    const [scope] = await tx.select({ branchId: customers.branchId }).from(loans)
+      .innerJoin(customers, eq(customers.id, loans.customerId)).where(eq(loans.id, loanId));
+    // Unknown, or outside the actor's branch scope: both read as not found (no hint that the loan exists).
+    if (!scope || (actor && !can(actor, 'loans.book', { branchId: scope.branchId }))) throw new NotFoundError('This loan was not found.');
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`loan-documents:${loanId}`}, 0))`);
     const existing = new Map<TemplateKind, string>(
       (await tx.select({ kind: generatedDocuments.kind, documentId: generatedDocuments.documentId }).from(generatedDocuments)

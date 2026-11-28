@@ -6,6 +6,7 @@
 // Tamil (OFL) also carries Noto Sans Latin, digits and the rupee sign. Fonts are subset on embed.
 import PDFDocument from 'pdfkit';
 import { MMGC_LOGO_PNG_B64, NOTO_SANS_TAMIL_BOLD_B64, NOTO_SANS_TAMIL_REGULAR_B64 } from './assets.generated';
+import { NONE } from './format';
 import type { RenderOptions } from './types';
 
 export type Doc = PDFKit.PDFDocument;
@@ -35,6 +36,8 @@ export interface DocMeta {
   footer: string;
   /** Fixed metadata date so a re-render of the same data gives the same document. */
   createdAt: Date;
+  /** Small line printed above the footer on every page (e.g. the placeholder-wording notice). */
+  note?: string;
 }
 
 const MARGIN = { top: 40, bottom: 56, left: 48, right: 48 } as const;
@@ -127,8 +130,11 @@ export function heading(doc: Doc, text: string): void {
   doc.y = y + 6;
 }
 
-export function paragraph(doc: Doc, text: string, o: WriteOptions = {}): void {
-  ensureSpace(doc, 24);
+/** `keepWith`: points that must follow on the same page (e.g. SIGNATURE_BLOCK_HEIGHT for the last paragraph). */
+export function paragraph(doc: Doc, text: string, o: WriteOptions = {}, keepWith = 0): void {
+  doc.font(o.bold ? 'bold' : 'body').fontSize(o.size ?? 10);
+  const h = keepWith > 0 ? doc.heightOfString(text, { width: contentWidth(doc), lineGap: 2 }) + 6 : 0;
+  ensureSpace(doc, Math.max(24, h + keepWith));
   write(doc, text, { lineGap: 2, paragraphGap: 6, width: contentWidth(doc), ...o }, doc.page.margins.left, doc.y);
 }
 
@@ -151,12 +157,12 @@ export function fields(doc: Doc, items: [string, string][], columns = 2): void {
   for (let i = 0; i < items.length; i += columns) {
     const row = items.slice(i, i + columns);
     doc.font('body');
-    const h = Math.max(...row.map(([, v]) => doc.fontSize(10).heightOfString(v || '—', { width: colW - 12 }))) + 16;
+    const h = Math.max(...row.map(([, v]) => doc.fontSize(10).heightOfString(v || NONE, { width: colW - 12 }))) + 16;
     ensureSpace(doc, h);
     const y = doc.y;
     row.forEach(([label, value], c) => {
       write(doc, label, { size: 7.5, color: COLORS.muted, width: colW - 12 }, left + c * colW, y);
-      write(doc, value || '—', { size: 10, width: colW - 12 }, left + c * colW, y + 10);
+      write(doc, value || NONE, { size: 10, width: colW - 12 }, left + c * colW, y + 10);
     });
     doc.y = y + h;
   }
@@ -227,9 +233,12 @@ export function table(doc: Doc, columns: Column[], rows: Cell[][], total?: strin
   doc.moveDown(0.6);
 }
 
+/** Space the signature block needs: the gap above the lines, the lines and their captions. */
+export const SIGNATURE_BLOCK_HEIGHT = 80;
+
 /** Signature lines with captions, side by side. */
-export function signatures(doc: Doc, captions: string[]): void {
-  ensureSpace(doc, 80);
+export function signatures(doc: Doc, captions: readonly string[]): void {
+  ensureSpace(doc, SIGNATURE_BLOCK_HEIGHT);
   doc.moveDown(2.5);
   const left = doc.page.margins.left;
   const gap = 24;
@@ -264,6 +273,7 @@ export function finishDoc(doc: Doc, opts: RenderOptions, meta: DocMeta): Promise
     const left = doc.page.margins.left;
     const width = contentWidth(doc);
     const y = doc.page.height - 36;
+    if (meta.note) write(doc, meta.note, { size: 7, color: COLORS.muted, width, lineBreak: false }, left, y - 18);
     doc.moveTo(left, y - 6).lineTo(left + width, y - 6).lineWidth(0.5).strokeColor(COLORS.line).stroke();
     write(doc, meta.footer, { size: 7.5, color: COLORS.muted, width: width - 90, lineBreak: false }, left, y);
     write(doc, `Page ${i - range.start + 1} of ${range.count}`, { size: 7.5, color: COLORS.muted, width: 90, align: 'right', lineBreak: false }, left + width - 90, y);

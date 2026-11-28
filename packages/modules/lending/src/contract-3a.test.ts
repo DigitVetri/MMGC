@@ -34,6 +34,6 @@ describe('lending 3a contract', () => {
       ['F', () => submitGoldLoanRequest(t.db, actor, {})], ['F', () => getLoanDetail(t.db, actor, 'l')], ['F', () => listLoans(t.db, actor, {})],
     ];
     for (const [track, c] of cases) await expect(c()).rejects.toThrow(`not implemented: 3a-${track}`);
-    await expect(generateLoanDocuments(t.db, actor, 'l')).rejects.toThrow(/not found/); // E: implemented
+    await expect(generateLoanDocuments(t.db, actor, 'l')).rejects.toThrow(/permission/); // E: implemented (MD cannot book loans)
   });
 });

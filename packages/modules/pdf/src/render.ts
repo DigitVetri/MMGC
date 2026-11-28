@@ -1,17 +1,24 @@
 // Owner: 3a track E (PDFs + templates). Server-side renderers (pdfkit — see layout.ts for the choice). Pure: data in,
 // PDF bytes out. Signatures are the 3a contract.
 import type { TemplatePlaceholder } from '@mmgc/domain';
-import { PAYOUT_MODE_LABEL, TEST_METHOD_LABEL, pdfDate, pdfDateTime, pdfGrams, pdfMoney, pdfPercent } from './format';
+import { NONE, PAYOUT_MODE_LABEL, TEST_METHOD_LABEL, pdfDate, pdfDateTime, pdfGrams, pdfMoney, pdfPercent } from './format';
 import {
-  COLORS, bullets, fields, finishDoc, heading, paragraph, signatures, startDoc, table, write, type Cell, type Column, type Doc,
+  COLORS, SIGNATURE_BLOCK_HEIGHT, bullets, fields, finishDoc, heading, paragraph, signatures, startDoc, table, write, type Cell, type Column,
+  type Doc,
 } from './layout';
 import { schemeTermsLines } from './terms';
+import { PLACEHOLDER_WORDING } from './wording';
 import type { AgreementData, AppraisalSlipData, PdfJewelLine, ReceiptData, RenderOptions, TemplateVersionRow } from './types';
 import { amountInWords } from './words';
 
 export { amountInWords, indianNumberWords } from './words';
 export { interestRateText, schemeTermsLines, tenureEndDate, tenureText } from './terms';
 export { mmgcLogoPng } from './layout';
+export { NONE } from './format';
+export { PLACEHOLDER_WORDING } from './wording';
+
+/** Printed on every page while PLACEHOLDER_WORDING is not confirmed by MMGC. */
+const wordingNote = (): string | undefined => (PLACEHOLDER_WORDING.confirmedByMmgc ? undefined : PLACEHOLDER_WORDING.draftNote);
 
 export type TemplateBlock = { kind: 'heading'; text: string } | { kind: 'paragraph'; text: string };
 
@@ -47,7 +54,7 @@ export function agreementValues(data: AgreementData, opts: RenderOptions): Recor
     branchName: data.branchName,
     customerName: data.customer.name,
     customerCid: data.customer.cid,
-    customerAddress: data.customer.address || '—',
+    customerAddress: data.customer.address || NONE,
     loanNo: data.loan.subHead,
     loanDate: pdfDate(data.loan.loanDate),
     principal: pdfMoney(data.loan.principalPaise),
@@ -62,8 +69,8 @@ export function agreementValues(data: AgreementData, opts: RenderOptions): Recor
     goldRateDate: pdfDate(data.gold.goldRateDate),
     jewelTable: jewelInline(data.gold.jewels),
     // Not part of AgreementData (the agreement is rendered from the loan, not the payout); refused by template validation.
-    payoutMode: '—',
-    payoutReference: '—',
+    payoutMode: NONE,
+    payoutReference: NONE,
   };
 }
 
@@ -81,14 +88,15 @@ function jewelTable(doc: Doc, jewels: PdfJewelLine[], o: { photos: boolean; test
   ];
   const rows: Cell[][] = jewels.map((j) => [
     String(j.lineNo),
-    ...(o.photos ? [{ image: j.thumbnail, missing: j.thumbnail ? 'Photo on file' : 'No photo' }] : []),
+    // null = no photo taken; bytes that are not a PNG/JPEG (e.g. empty) = a photo exists but could not be printed.
+    ...(o.photos ? [{ image: j.thumbnail, missing: j.thumbnail === null ? 'No photo' : 'Photo could not be printed' }] : []),
     `${j.description}\n${j.category}`,
     pdfGrams(j.grossMg),
     pdfGrams(j.stoneMg),
     pdfGrams(j.netMg),
     String(j.purityPpt),
     ...(o.testMethod ? [TEST_METHOD_LABEL[j.testMethod]] : []),
-    j.huid ?? '—',
+    j.huid ?? NONE,
   ]);
   const sum = (k: 'grossMg' | 'stoneMg' | 'netMg') => jewels.reduce((s, j) => s + j[k], 0);
   const total = [
@@ -106,10 +114,12 @@ export async function renderAgreement(data: AgreementData, template: TemplateVer
     subtitle: `Loan ${data.loan.subHead} · ${pdfDate(data.loan.loanDate)} · Branch: ${data.branchName}`,
     footer: `${o.branding.companyName} · Loan agreement ${data.loan.subHead} · template v${template.version}${template.isDraft ? ' (DRAFT)' : ''}`,
     createdAt: new Date(`${data.loan.loanDate}T00:00:00+05:30`),
+    note: wordingNote(),
   };
   const doc = startDoc(o, meta);
   const values = agreementValues(data, o);
-  for (const b of templateBlocks(template.body)) {
+  const blocks = templateBlocks(template.body);
+  for (const [i, b] of blocks.entries()) {
     if (b.kind === 'heading') {
       heading(doc, fill(b.text, values));
       continue;
@@ -117,9 +127,10 @@ export async function renderAgreement(data: AgreementData, template: TemplateVer
     const only = /^\{\{\s*([A-Za-z]+)\s*\}\}$/.exec(b.text.trim())?.[1];
     if (only === 'jewelTable') jewelTable(doc, data.gold.jewels, { photos: false, testMethod: false });
     else if (only === 'schemeTerms') bullets(doc, schemeTermsLines(data.loan.terms, { tenureEndDate: data.loan.tenureEndDate }));
-    else paragraph(doc, fill(b.text, values));
+    // The last paragraph stays on the page of the signature block, so the signatures never stand alone.
+    else paragraph(doc, fill(b.text, values), {}, i === blocks.length - 1 ? SIGNATURE_BLOCK_HEIGHT : 0);
   }
-  signatures(doc, [`Borrower: ${data.customer.name}`, `For ${o.branding.companyLegalName}`]);
+  signatures(doc, PLACEHOLDER_WORDING.signatures.agreement(data.customer.name, o.branding.companyLegalName));
   return finishDoc(doc, o, meta);
 }
 
@@ -130,6 +141,7 @@ export async function renderAppraisalSlip(data: AppraisalSlipData, opts: RenderO
     subtitle: `${data.customer.name} · ${data.customer.cid} · Branch: ${data.branchName}`,
     footer: `${opts.branding.companyName} · Appraisal slip ${data.appraisalId}`,
     createdAt: data.appraisedAt,
+    note: wordingNote(),
   };
   const doc = startDoc(opts, meta);
   fields(doc, [
@@ -144,11 +156,11 @@ export async function renderAppraisalSlip(data: AppraisalSlipData, opts: RenderO
   fields(doc, [
     ['Total net weight', pdfGrams(data.totalNetMg)],
     ['Metal value', `${pdfMoney(data.metalValuePaise)} at the approved gold rate of ${pdfDate(data.goldRateDate)}`],
-    ['Scheme', data.schemeName ?? '—'],
+    ['Scheme', data.schemeName ?? NONE],
     ['Eligible amount', pdfMoney(data.eligiblePaise)],
-    ['Loan-to-value at the eligible amount', data.ltvBps === null ? '—' : pdfPercent(data.ltvBps)],
+    ['Loan-to-value at the eligible amount', data.ltvBps === null ? NONE : pdfPercent(data.ltvBps)],
   ]);
-  signatures(doc, [`Appraiser: ${data.appraiserName}`, `Customer: ${data.customer.name}`]);
+  signatures(doc, PLACEHOLDER_WORDING.signatures.slip(data.appraiserName, data.customer.name));
   return finishDoc(doc, opts, meta);
 }
 
@@ -159,6 +171,7 @@ export async function renderReceipt(data: ReceiptData, opts: RenderOptions): Pro
     subtitle: `Loan ${data.loanSubHead} · Branch: ${data.branchName}`,
     footer: `${opts.branding.companyName} · Payout receipt ${data.payoutId}`,
     createdAt: data.paidAt,
+    note: wordingNote(),
   };
   const doc = startDoc(opts, meta);
   fields(doc, [
@@ -171,10 +184,10 @@ export async function renderReceipt(data: ReceiptData, opts: RenderOptions): Pro
   write(doc, amountInWords(data.amountPaise), { size: 10.5 });
   doc.moveDown(0.8);
   fields(doc, [
-    ['Mode', PAYOUT_MODE_LABEL[data.mode]], ['Reference', data.reference ?? '—'],
+    ['Mode', PAYOUT_MODE_LABEL[data.mode]], ['Reference', data.reference ?? NONE],
     ['Prepared by', data.preparedByName], ['Checked by', data.checkedByName],
   ]);
-  paragraph(doc, `Received the amount above as the loan amount of loan ${data.loanSubHead}.`);
-  signatures(doc, [`Customer: ${data.customer.name}`, `Prepared by: ${data.preparedByName}`, `Checked by: ${data.checkedByName}`]);
+  paragraph(doc, PLACEHOLDER_WORDING.receiptAcknowledgement(data.loanSubHead), {}, SIGNATURE_BLOCK_HEIGHT);
+  signatures(doc, PLACEHOLDER_WORDING.signatures.receipt(data.customer.name, data.preparedByName, data.checkedByName));
   return finishDoc(doc, opts, meta);
 }

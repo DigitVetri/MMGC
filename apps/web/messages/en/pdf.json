@@ -1,6 +1,6 @@
 {
   "templatesTitle": "Document templates",
-  "templatesSubtitle": "The wording of the loan agreement, appraisal slip and payout receipt.",
+  "templatesSubtitle": "The wording of the loan agreement, in English and Tamil. The appraisal slip and payout receipt have a fixed layout.",
   "agreementTitle": "Loan agreement wording",
   "language": "Language",
   "languages": {
@@ -60,5 +60,6 @@
   "final": "Final",
   "system": "System",
   "useVersion": "Load version {version} into the editor",
-  "noVersions": "No versions yet."
+  "noVersions": "No versions yet.",
+  "none": "—"
 }

@@ -20,7 +20,8 @@ export default async function TemplatesPage({ searchParams }: { searchParams: SP
   const versions = await listTemplateVersions(getDb(), user.actor, 'LOAN_AGREEMENT');
   const latest = (l: TemplateLanguage) => versions.find((v) => v.language === l) ?? null;
   const current = latest(lang);
-  const from = sp.from ? versions.find((v) => v.id === sp.from) ?? null : null;
+  // A version is loaded only into the editor of its own language (?lang=ta&from=<an English version> is ignored).
+  const from = sp.from ? versions.find((v) => v.id === sp.from && v.language === lang) ?? null : null;
   const start = from ?? current ?? latest('en');
   const languageName = (l: TemplateLanguage) => t(`languages.${l}`);
   const placeholders = TEMPLATE_PLACEHOLDERS_BY_KIND.LOAN_AGREEMENT.map((name) => ({ name, description: t(`placeholders.${name}`) }));
@@ -94,7 +95,7 @@ export default async function TemplatesPage({ searchParams }: { searchParams: SP
                     <td data-label={t('colVersion')} className="px-3 py-2 tabular-nums">{v.version}</td>
                     <td data-label={t('colLanguage')} className="px-3 py-2">{languageName(v.language)}</td>
                     <td data-label={t('colStatus')} className="px-3 py-2"><Badge tone={v.isDraft ? 'warn' : 'ok'}>{t(v.isDraft ? 'draft' : 'final')}</Badge></td>
-                    <td data-label={t('colNote')} className="px-3 py-2">{v.note ?? '—'}</td>
+                    <td data-label={t('colNote')} className="px-3 py-2">{v.note ?? t('none')}</td>
                     <td data-label={t('colSavedBy')} className="px-3 py-2">{v.createdByName ?? t('system')}</td>
                     <td data-label={t('colSavedAt')} className="px-3 py-2 tabular-nums">{format.dateTime(v.createdAt, { dateStyle: 'medium', timeStyle: 'short' })}</td>
                     <td className="px-3 py-2">

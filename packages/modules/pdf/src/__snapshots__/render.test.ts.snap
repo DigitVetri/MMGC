@@ -10,8 +10,8 @@ Gold loan agreement
 Max O Max Gold Consulting Pvt. Ltd. (MMGC), Coimbatore, Tamil Nadu, branch Sample branch, lends to
 Sample Customer (customer C000000), 1 Sample Street, Sample Town 600001.
 Loan
-Loan SAMPLE-0001 dated 28 Nov 2026: principal ₹2,81,000.00 (Rupees Two Lakh Eighty One Thousand
-Only), scheme Sample gold scheme at 3% per month for 12 months, ending 28 Nov 2027.
+Loan SAMPLE-0001 dated 28 Nov 2026: principal ₹2,70,000.00 (Rupees Two Lakh Seventy Thousand Only),
+scheme Sample gold scheme at 3% per month for 12 months, ending 28 Nov 2027.
 Rules
 • Interest: 3% per month, simple interest on the outstanding principal, charged for each day the loan is
 open.
@@ -38,10 +38,12 @@ Chain
 Bangle
 31.200 g 1.150 g 30.050 g 916 —
 Total (2 items) 55.550 g 1.150 g 54.400 g
-Total net weight 54.400 g worth ₹3,91,680.00 at the gold rate of 28 Nov 2026.
+DRAFT wording: the acknowledgement and signature captions on this document are placeholders until MMGC confirms them.
 MMGC · Loan agreement SAMPLE-0001 · template v3 Page 1 of 2
 === page ===
+Total net weight 54.400 g worth ₹3,91,680.00 at the gold rate of 28 Nov 2026.
 Borrower: Sample Customer For Max O Max Gold Consulting Pvt. Ltd.
+DRAFT wording: the acknowledgement and signature captions on this document are placeholders until MMGC confirms them.
 MMGC · Loan agreement SAMPLE-0001 · template v3 Page 2 of 2"
 `;
 
@@ -89,6 +91,7 @@ Eligible amount
 Loan-to-value at the eligible amount
 69.44%
 Appraiser: Sample Appraiser Customer: Sample Customer
+DRAFT wording: the acknowledgement and signature captions on this document are placeholders until MMGC confirms them.
 MMGC · Appraisal slip 00000000-0000-4000-8000-000000000001 Page 1 of 1"
 `;
 
@@ -111,8 +114,8 @@ SAMPLE-0001
 Branch
 Sample branch
 Amount paid
-₹2,81,000.00
-Rupees Two Lakh Eighty One Thousand Only
+₹2,70,000.00
+Rupees Two Lakh Seventy Thousand Only
 Mode
 Bank transfer
 Reference
@@ -123,5 +126,6 @@ Checked by
 Sample Accounts Two
 Received the amount above as the loan amount of loan SAMPLE-0001.
 Customer: Sample Customer Prepared by: Sample Accounts One Checked by: Sample Accounts Two
+DRAFT wording: the acknowledgement and signature captions on this document are placeholders until MMGC confirms them.
 MMGC · Payout receipt 00000000-0000-4000-8000-000000000002 Page 1 of 1"
 `;

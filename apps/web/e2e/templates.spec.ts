@@ -56,4 +56,14 @@ test('the MD previews the agreement wording, is told about a bad placeholder, an
   await page.getByRole('link', { name: 'Tamil' }).click();
   await expect(page.getByText(/There is no Tamil version yet/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Save as version 1' })).toBeVisible();
+
+  // An English version id given to the Tamil editor is ignored: it starts from the current English version as usual.
+  const href = await page.getByRole('link', { name: 'Load version 2 into the editor' }).getAttribute('href');
+  const v2 = new URL(href!, 'http://x').searchParams.get('from');
+  await page.goto(`/admin/templates?lang=ta&from=${v2}`);
+  await expect(page.getByText('Starting from version 3 (English).')).toBeVisible();
+  await expect(page.getByText(/Starting from version 2/)).toHaveCount(0);
+  await page.goto(`/admin/templates?lang=en&from=${v2}`);
+  await expect(page.getByText('Starting from version 2 (English).')).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Wording', exact: true })).toHaveValue(/\{\{schemeTerms\}\}/);
 });

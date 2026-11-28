@@ -1,6 +1,9 @@
 // Owner: 3a track E. Deterministic formatting for PDFs (no Intl/locale data, so a re-render is byte-for-byte stable).
 import { formatBps, formatGrams, formatINR, isIsoDate, type PayoutMode, type PurityTestMethod } from '@mmgc/domain';
 
+/** Printed where a value is not available. */
+export const NONE = '—';
+
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
 
 /** '2026-11-28' → '28 Nov 2026'. */

@@ -20,12 +20,13 @@ export const SAMPLE_JEWELS: PdfJewelLine[] = [
 
 const LOAN_DATE = '2026-11-28';
 
+/** The sample loan (₹2,70,000) stays within the sample eligible amount (₹2,72,000), as a real booking must. */
 export function sampleAgreementData(): AgreementData {
   return {
     branchName: 'Sample branch',
     customer: { name: 'Sample Customer', cid: 'C000000', address: '1 Sample Street, Sample Town 600001' },
     loan: {
-      subHead: 'SAMPLE-0001', loanDate: LOAN_DATE, principalPaise: 28_100_000n, schemeName: 'Sample gold scheme',
+      subHead: 'SAMPLE-0001', loanDate: LOAN_DATE, principalPaise: 27_000_000n, schemeName: 'Sample gold scheme',
       interestRateText: '3% per month', tenureText: '12 months', tenureEndDate: tenureEndDate(LOAN_DATE, SAMPLE_TERMS), terms: SAMPLE_TERMS,
     },
     gold: { jewels: SAMPLE_JEWELS, totalNetMg: 54_400, metalValuePaise: 39_168_000n, goldRateDate: LOAN_DATE },
@@ -44,7 +45,7 @@ export function sampleSlipData(): AppraisalSlipData {
 export function sampleReceiptData(): ReceiptData {
   return {
     branchName: 'Sample branch', payoutId: '00000000-0000-4000-8000-000000000002', paidAt: new Date('2026-11-28T08:45:00Z'),
-    customer: { name: 'Sample Customer', cid: 'C000000' }, loanSubHead: 'SAMPLE-0001', amountPaise: 28_100_000n, mode: 'BANK',
+    customer: { name: 'Sample Customer', cid: 'C000000' }, loanSubHead: 'SAMPLE-0001', amountPaise: 27_000_000n, mode: 'BANK',
     reference: 'UTR000000000001', preparedByName: 'Sample Accounts One', checkedByName: 'Sample Accounts Two',
   };
 }

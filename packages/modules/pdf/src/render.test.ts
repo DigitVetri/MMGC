@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { schemeTermsLines } from './terms';
 import { mmgcLogoPng } from './layout';
 import { pdfText } from './pdf-text.test-util';
-import { renderAgreement, renderAppraisalSlip, renderReceipt, templateBlocks } from './render';
+import { PLACEHOLDER_WORDING, renderAgreement, renderAppraisalSlip, renderReceipt, templateBlocks } from './render';
 import { sampleAgreementData, sampleReceiptData, sampleSlipData, SAMPLE_TERMS } from './sample';
 import type { RenderOptions, TemplateVersionRow } from './types';
 
@@ -39,6 +39,9 @@ Loan {{loanNo}} dated {{loanDate}}: principal {{principal}} ({{principalInWords}
 
 Total net weight {{totalNetWeight}} worth {{metalValue}} at the gold rate of {{goldRateDate}}.`;
 
+/** Pages carrying the watermark: a text item that is exactly "DRAFT" (the footer and wording notes never are). */
+const watermarkedPages = (t: { items: string[][] }) => t.items.filter((page) => page.includes('DRAFT')).length;
+
 describe('template blocks', () => {
   it('splits headings and paragraphs; single newlines stay inside a paragraph', () => {
     expect(templateBlocks('## Title\nfirst line\nsecond line\n\n\nPara {{loanNo}}\n\n  \n## Next')).toEqual([
@@ -56,20 +59,24 @@ describe('renderAgreement', () => {
     const bytes = await renderAgreement(data, template(BODY), opts());
     const t = await pdfText(bytes);
     expect(t.flat).not.toContain('{{');
-    expect(t.flat).not.toContain('DRAFT');
+    expect(watermarkedPages(t)).toBe(0);
     for (const line of schemeTermsLines(SAMPLE_TERMS, { tenureEndDate: data.loan.tenureEndDate })) expect(t.flat).toContain(line);
-    expect(t.flat).toContain('principal ₹2,81,000.00 (Rupees Two Lakh Eighty One Thousand Only)');
+    expect(t.flat).toContain('principal ₹2,70,000.00 (Rupees Two Lakh Seventy Thousand Only)');
     expect(t.flat).toContain('ending 28 Nov 2027');
     expect(t.fonts.some((f) => f.includes('NotoSansTamil'))).toBe(true);
     expect(t.info.Title).toBe('Gold loan agreement');
     expect(t.pages.join('\n=== page ===\n')).toMatchSnapshot();
   });
 
-  it('a DRAFT template prints the DRAFT watermark on every page; so does opts.draft', async () => {
+  it('a DRAFT template prints the DRAFT watermark on every page; so does opts.draft; a final template with draft off does not', async () => {
+    const long = sampleAgreementData();
+    long.gold.jewels = Array.from({ length: 40 }, (_, i) => ({ ...long.gold.jewels[0]!, lineNo: i + 1 }));
     for (const [tpl, o] of [[template(BODY, true), opts()], [template(BODY, false), opts({ draft: true })]] as const) {
-      const t = await pdfText(await renderAgreement(sampleAgreementData(), tpl, o));
-      for (const page of t.pages) expect(page).toContain('DRAFT');
+      const t = await pdfText(await renderAgreement(long, tpl, o));
+      expect(t.pages.length).toBeGreaterThan(1);
+      expect(watermarkedPages(t)).toBe(t.pages.length);
     }
+    expect(watermarkedPages(await pdfText(await renderAgreement(long, template(BODY, false), opts())))).toBe(0);
   });
 
   it('renders the seeded DRAFT v2 wording', async () => {
@@ -125,17 +132,23 @@ describe('renderAppraisalSlip', () => {
     ];
     const bytes = await renderAppraisalSlip(data, opts());
     expect(Buffer.from(bytes).toString('latin1')).toContain('/Subtype /Image');
-    expect((await pdfText(bytes)).flat).toContain('Photo on file');
+    expect((await pdfText(bytes)).flat).toContain('Photo could not be printed');
+    // An empty thumbnail is how the gatherer says "a photo exists but could not be decoded".
+    const empty = sampleSlipData();
+    empty.jewels = [{ ...empty.jewels[0]!, thumbnail: new Uint8Array(0) }, { ...empty.jewels[1]!, thumbnail: null }];
+    const t2 = (await pdfText(await renderAppraisalSlip(empty, opts()))).flat;
+    expect(t2).toContain('Photo could not be printed');
+    expect(t2).toContain('No photo');
   });
 });
 
 describe('renderReceipt', () => {
   it('amount in figures and Indian words, mode, reference and both staff (text snapshot)', async () => {
     const t = await pdfText(await renderReceipt(sampleReceiptData(), opts()));
-    for (const s of ['₹2,81,000.00', 'Rupees Two Lakh Eighty One Thousand Only', 'Bank transfer', 'UTR000000000001', 'Sample Accounts One', 'Sample Accounts Two', 'SAMPLE-0001', '28 Nov 2026']) {
+    for (const s of ['₹2,70,000.00', 'Rupees Two Lakh Seventy Thousand Only', 'Bank transfer', 'UTR000000000001', 'Sample Accounts One', 'Sample Accounts Two', 'SAMPLE-0001', '28 Nov 2026']) {
       expect(t.flat).toContain(s);
     }
-    expect(t.flat).not.toContain('DRAFT');
+    expect(watermarkedPages(t)).toBe(0);
     expect(t.pages.join('\n=== page ===\n')).toMatchSnapshot();
   });
 
@@ -149,4 +162,33 @@ describe('renderReceipt', () => {
     const t = await pdfText(await renderReceipt(sampleReceiptData(), opts({ branding: { ...branding, logoPng: null } })));
     expect(t.pages[0]!.split('\n')[0]).toMatch(/^MMGC /);
   });
+});
+
+describe('implementer-written wording is marked until MMGC confirms it', () => {
+  it('captions and the receipt sentence come from PLACEHOLDER_WORDING; every page of every document says the wording is a draft', async () => {
+    expect(PLACEHOLDER_WORDING.confirmedByMmgc).toBe(false);
+    const docs = [
+      await renderAgreement(sampleAgreementData(), template(BODY), opts()),
+      await renderAppraisalSlip(sampleSlipData(), opts()),
+      await renderReceipt(sampleReceiptData(), opts()),
+    ];
+    for (const bytes of docs) {
+      const t = await pdfText(bytes);
+      for (const page of t.pages) expect(page.replace(/\s+/g, ' ')).toContain(PLACEHOLDER_WORDING.draftNote);
+    }
+    const receipt = (await pdfText(docs[2]!)).flat;
+    expect(receipt).toContain(PLACEHOLDER_WORDING.receiptAcknowledgement('SAMPLE-0001'));
+    for (const c of PLACEHOLDER_WORDING.signatures.receipt('Sample Customer', 'Sample Accounts One', 'Sample Accounts Two')) expect(receipt).toContain(c);
+  });
+});
+
+describe('the signature block never sits alone on a page', () => {
+  it('the last paragraph moves with the signatures, whatever the length before it', async () => {
+    for (let n = 1; n <= 40; n++) {
+      const body = `## Agreement\n\n{{schemeTerms}}\n\n${Array.from({ length: n }, (_, i) => `Filler paragraph ${i + 1} for the page-break check.`).join('\n\n')}\n\nClosing paragraph marker.`;
+      const t = await pdfText(await renderAgreement(sampleAgreementData(), template(body), opts()));
+      const sigPage = t.pages.find((p) => p.includes('Borrower: Sample Customer'))!;
+      expect(sigPage, `n = ${n}`).toContain('Closing paragraph marker.');
+    }
+  }, 60_000);
 });
