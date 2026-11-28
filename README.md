@@ -37,8 +37,11 @@ docker compose --profile app up -d --build   # web on :3200, worker, migrations,
 curl -s localhost:3200/api/health
 ```
 
-- `TRUSTED_PROXY_HOPS` is `0` when browsers reach the container directly and `1` behind one reverse proxy (set it in the shell or `.env`; the compose default is `0`).
+This compose file is for local / VPS-dev use. It binds web to `127.0.0.1:3200` and its defaults are dev-only values. **Production must set these in `.env`** (compose reads `.env` for interpolation, so values there win over the defaults): `APP_ORIGIN` (default `http://localhost:3200`), `WEBAUTHN_RP_ID` (`localhost`), `SESSION_COOKIE_SECURE` (`false`; use `true` on https), `TRUSTED_PROXY_HOPS` (`0` when browsers reach the container directly, `1` behind one reverse proxy), and `DATABASE_URL_DOCKER` / `DATABASE_ADMIN_URL_DOCKER` (the in-network DB URLs; `DATABASE_URL` in `.env` points at `localhost` for host-side tooling, so compose uses its own variable). Use a non-superuser DB role and a strong password in production, never the `mmgc:mmgc` default.
+
 - Compose points `S3_ENDPOINT` at the `seaweedfs` container; other values come from `.env`.
+- web and worker use `restart: unless-stopped`. The worker has a healthcheck that passes while its heartbeat row is under 150 s old.
+- The worker and migrate containers run `tsx` directly; pnpm is not used (and nothing is downloaded) at container start.
 
 ## Backups
 

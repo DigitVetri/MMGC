@@ -15,7 +15,7 @@ const variants: Record<ButtonVariant, string> = {
   ghost: 'text-ink hover:bg-sunken',
 };
 const sizes: Record<ButtonSize, string> = {
-  sm: 'h-9 px-3 text-sm sm:h-8',
+  sm: 'h-11 px-3 text-sm sm:h-8',
   md: 'h-11 px-4 text-sm sm:h-10',
 };
 

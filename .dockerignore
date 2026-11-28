@@ -9,6 +9,6 @@
 client-material
 docs
 *.mp4
-.env
-.env.*
-!.env.example
+**/.env
+**/.env.*
+!**/.env.example

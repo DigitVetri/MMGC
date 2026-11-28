@@ -33,7 +33,7 @@ export default defineConfig({
     ...Object.entries(VIEWPORTS).map(([name, viewport]) => ({
       name,
       testMatch: MATRIX_SPECS,
-      dependencies: ['setup', 'functional'],
+      dependencies: ['setup'],
       use: { ...devices['Desktop Chrome'], viewport, hasTouch: viewport.width < 1024, storageState: 'e2e/.auth/viewMd.json' },
     })),
   ],
