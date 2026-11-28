@@ -6,6 +6,7 @@ import { ValidationError, beginTotpEnrollment, changePin, confirmTotpEnrollment 
 import type { ActionState } from '@/lib/action-state';
 import { gatedAction, str } from '@/server/action';
 import { getDb } from '@/server/db';
+import { setSessionCookie } from '@/server/session';
 
 const PENDING = { allowPending: true } as const;
 
@@ -31,7 +32,8 @@ export async function beginTotpAction(): Promise<ActionState<{ qr: string; secre
 
 export async function confirmTotpAction(_prev: ActionState, fd: FormData): Promise<ActionState> {
   return gatedAction(PENDING, async (user) => {
-    await confirmTotpEnrollment(getDb(), { staffId: user.staff.id, sessionId: user.sessionId, code: str(fd, 'code'), ip: user.actor.ip });
+    const { token } = await confirmTotpEnrollment(getDb(), { staffId: user.staff.id, sessionId: user.sessionId, code: str(fd, 'code'), ip: user.actor.ip });
+    await setSessionCookie(token); // D10: new token after the 2-step step
     redirect('/?notice=totpOn');
   });
 }

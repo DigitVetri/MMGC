@@ -21,6 +21,8 @@ const nextConfig: NextConfig = {
           { key: 'X-Content-Type-Options', value: 'nosniff' },
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
           { key: 'Permissions-Policy', value: 'camera=(self), microphone=(self), geolocation=(self)' },
+          { key: 'Cross-Origin-Opener-Policy', value: 'same-origin' },
+          // CSP (per-request nonce) and HSTS (https only) are set at runtime in src/proxy.ts.
         ],
       },
     ];

@@ -16,9 +16,13 @@ export function PasskeyButton() {
     startTransition(async () => {
       setError(null);
       try {
-        const { challengeId, options } = await startPasskeyLoginAction();
-        const response = await startAuthentication({ optionsJSON: options });
-        const r = await finishPasskeyLoginAction(challengeId, response);
+        const started = await startPasskeyLoginAction();
+        if (!started.ok) {
+          setError(started.message);
+          return;
+        }
+        const response = await startAuthentication({ optionsJSON: started.options });
+        const r = await finishPasskeyLoginAction(started.challengeId, response);
         if (r?.status === 'error') setError(r.message);
       } catch {
         setError(t('passkeyFailed'));
