@@ -6,7 +6,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { generateKeyPairSync } from 'node:crypto';
-import { chromium, expect, test, type Page } from '@playwright/test';
+import { chromium, devices, expect, test, type Page } from '@playwright/test';
 import sharp from 'sharp';
 import { SYNTHETIC_OLD_XML_QR, buildSecureQr, qrPdf, qrPhotoJpeg, qrPng } from '@mmgc/kyc/testing';
 import { E2E } from './fixtures';
@@ -99,7 +99,8 @@ test('camera: a QR held up to the camera is read (zxing-wasm fallback, .wasm fro
     args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-video-capture=${await qrY4m(qrText)}`],
   });
   try {
-    const context = await browser.newContext({ baseURL, viewport: { width: 1440, height: 900 } });
+    // Same device profile as the functional project, so this sign-in looks like every other one (user agent etc.).
+    const context = await browser.newContext({ ...devices['Desktop Chrome'], baseURL, viewport: { width: 1440, height: 900 } });
     await context.grantPermissions(['camera'], { origin: baseURL });
     const page = await context.newPage();
     const wasm = page.waitForResponse((r) => r.url().endsWith('/api/aadhaar/zxing-reader.wasm'));
