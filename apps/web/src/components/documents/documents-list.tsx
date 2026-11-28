@@ -252,8 +252,8 @@ function DocumentItem({ doc, perms, aiOn, today, expanded, onToggle }: {
           <a href={doc.viewUrl} target="_blank" rel="noopener" aria-label={t('list.viewLabel', { type: typeLabel })} className={buttonClass('secondary', 'sm')}>{t('list.view')}</a>
           <a href={doc.downloadUrl} aria-label={t('list.downloadLabel', { type: typeLabel })} className={buttonClass('ghost', 'sm')}>{t('list.download')}</a>
           <Button size="sm" variant="secondary" aria-expanded={expanded} aria-controls={detailsId} onClick={onToggle}>
-            {expanded ? t('list.hideDetails') : t('list.showDetails')}
-            <span className="sr-only"> {t('list.detailsOf', { type: typeLabel })}</span>
+            {expanded ? t('list.hideDetails') : t('list.showDetails')}{' '}
+            <span className="sr-only">{t('list.detailsOf', { type: typeLabel })}</span>
           </Button>
         </div>
       </div>
