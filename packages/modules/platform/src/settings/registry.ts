@@ -87,8 +87,45 @@ export const SETTINGS = {
       approvalMd: z.number().int().min(1).max(720),
       takeoverOpen: z.number().int().min(1).max(720),
       goldInTransit: z.number().int().min(1).max(72),
+      // Stage 3a chain steps (approval chain steps name these keys as `slaKey`). Defaulted so older saved values read;
+      // placeholders until MMGC sets them.
+      appraisalCheck: z.number().int().min(1).max(720).default(4),
+      payoutPrepare: z.number().int().min(1).max(720).default(4),
+      payoutCheck: z.number().int().min(1).max(720).default(2),
     }),
-    { approvalOh: 24, approvalMd: 24, takeoverOpen: 48, goldInTransit: 4 },
+    { approvalOh: 24, approvalMd: 24, takeoverOpen: 48, goldInTransit: 4, appraisalCheck: 4, payoutPrepare: 4, payoutCheck: 2 },
+  ),
+  /**
+   * Stage 3a SLA escalation ladder: when a step passes its deadline the assignee is reminded; this many hours after the
+   * deadline it goes to the department head, then to the OH. Placeholders until MMGC sets them.
+   */
+  'workflow.escalation': def(
+    z
+      .object({
+        departmentHeadAfterHours: z.number().int().min(0).max(168),
+        ohAfterHours: z.number().int().min(0).max(168),
+      })
+      .refine((v) => v.ohAfterHours >= v.departmentHeadAfterHours, { message: 'Escalate to the OH after the department head', path: ['ohAfterHours'] }),
+    { departmentHeadAfterHours: 2, ohAfterHours: 4 },
+  ),
+  /** Stage 3a: jewel categories offered on the appraisal screen (jewels.category stores the code). */
+  'appraisal.jewelCategories': def(
+    z
+      .array(z.object({ code: z.string().regex(/^[A-Z][A-Z0-9_]{1,29}$/, 'Code like CHAIN'), label: z.string().trim().min(1).max(40) }))
+      .min(1, 'Keep at least one category')
+      .refine((l) => new Set(l.map((c) => c.code)).size === l.length, { message: 'Each category code can appear only once' }),
+    [
+      { code: 'CHAIN', label: 'Chain' },
+      { code: 'NECKLACE', label: 'Necklace' },
+      { code: 'BANGLE', label: 'Bangle' },
+      { code: 'BRACELET', label: 'Bracelet' },
+      { code: 'RING', label: 'Ring' },
+      { code: 'EARRING', label: 'Earring' },
+      { code: 'PENDANT', label: 'Pendant' },
+      { code: 'ANKLET', label: 'Anklet' },
+      { code: 'COIN', label: 'Coin' },
+      { code: 'OTHER', label: 'Other' },
+    ],
   ),
   /** Document checklist templates per request type (Stage 2: REGISTRATION; later stages add theirs). */
   'documents.checklists': def(

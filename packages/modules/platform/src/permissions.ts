@@ -26,6 +26,19 @@ export const PERMISSIONS = [
   'import.run',
   'import.commit',
   'loans.view',
+  // Stage 3a
+  'appraisal.create',
+  'requests.view',
+  'requests.raise',
+  'requests.check',
+  'requests.approve.oh',
+  'requests.approve.md',
+  'payout.prepare',
+  'payout.check',
+  'loans.book',
+  'ledger.view',
+  'workflow.manage',
+  'templates.manage',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -59,6 +72,29 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   /** Accept the report and commit the import. */
   'import.commit': ['MD'],
   'loans.view': CUSTOMER_READERS,
+  // Stage 3a (spec §2.8). Two-person rules are enforced on top: the raiser never decides a step (DB CHECK on approvals),
+  // the payout checker differs from the preparer (DB CHECK on payouts).
+  /** Add jewels, weigh, test and value gold. */
+  'appraisal.create': ['OH', 'APPRAISER'],
+  /** See requests and their history (Approvals page). Branch-scoped for branch roles. */
+  'requests.view': ['MD', 'OH', 'OPERATIONS', 'APPRAISER', 'ACCOUNTS', 'COMPLIANCE'],
+  /** Start a request ("What does the customer want?") and resubmit it after a return. */
+  'requests.raise': ['OH', 'OPERATIONS'],
+  /** The appraiser check step of a chain. */
+  'requests.check': ['OH', 'APPRAISER'],
+  /** OH approval step (up to approval.limits.ohMaxPaise); an MD may also take it. Also reassigns requests. */
+  'requests.approve.oh': ['MD', 'OH'],
+  'requests.approve.md': ['MD'],
+  'payout.prepare': ['ACCOUNTS'],
+  /** Second person on a payout; checking books the loan. */
+  'payout.check': ['OH', 'ACCOUNTS'],
+  /** Booking happens inside checkPayout, so it needs the same people as payout.check. */
+  'loans.book': ['OH', 'ACCOUNTS'],
+  'ledger.view': ['MD', 'OH', 'ACCOUNTS', 'COMPLIANCE'],
+  /** Edit approval chains (new version, audited). */
+  'workflow.manage': ['MD'],
+  /** Edit agreement / slip / receipt templates (new version, audited). */
+  'templates.manage': ['MD'],
 };
 
 export interface Actor {

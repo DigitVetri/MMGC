@@ -1,6 +1,6 @@
 import { desc, eq, isUniqueViolation, settings, staff, type Db, type DbOrTx } from '@mmgc/db';
 import { recordAudit } from '../audit';
-import { ConflictError, NotFoundError, StaleEditError } from '../errors';
+import { ConflictError, DomainError, NotFoundError, StaleEditError } from '../errors';
 import { assertCan, type Actor } from '../permissions';
 import { SETTINGS, SETTING_KEYS, isSettingKey, parseSettingValue, settingSchema, type SettingKey, type SettingValue } from './registry';
 
@@ -25,6 +25,31 @@ export async function getSetting<K extends SettingKey>(db: DbOrTx, key: K): Prom
     .orderBy(desc(settings.version))
     .limit(1);
   return row ? readStored(key, row.version, row.value) : (structuredClone(SETTINGS[key].default) as SettingValue<K>);
+}
+
+/** A stored setting no longer passes its rules, and the caller must not fall back to the default (D6). */
+export class SettingUnreadableError extends DomainError {
+  constructor(public readonly key: SettingKey) {
+    super('SETTING_UNREADABLE', `The "${key}" setting cannot be read. Ask an MD to open Settings and save it again.`);
+  }
+}
+
+/**
+ * Like getSetting, but fails closed: a stored value that no longer passes the rules throws SettingUnreadableError
+ * instead of silently using the default. Use for limits that guard money (approval.limits, cash.limits — D6).
+ */
+export async function getSettingStrict<K extends SettingKey>(db: DbOrTx, key: K): Promise<SettingValue<K>> {
+  assertKnown(key);
+  const [row] = await db
+    .select({ value: settings.value })
+    .from(settings)
+    .where(eq(settings.key, key))
+    .orderBy(desc(settings.version))
+    .limit(1);
+  if (!row) return structuredClone(SETTINGS[key].default) as SettingValue<K>;
+  const r = settingSchema(key).safeParse(row.value);
+  if (!r.success) throw new SettingUnreadableError(key);
+  return r.data;
 }
 
 export async function listSettings(db: DbOrTx) {
