@@ -7,12 +7,13 @@ import { IDLE, type ActionState } from '@/lib/action-state';
 import { setMarketingConsentAction } from './actions';
 
 /** The customer's answer to "May MMGC send offers on WhatsApp?" with a one-tap change (recorded with source STAFF). */
-export function MarketingConsent({ customerId, optIn, since, canEdit }: { customerId: string; optIn: boolean; since: string | null; canEdit: boolean }) {
+export function MarketingConsent({ customerId, optIn, since, canEdit, headingLevel = 3 }: { customerId: string; optIn: boolean; since: string | null; canEdit: boolean; headingLevel?: 3 | 4 }) {
+  const H = headingLevel === 3 ? 'h3' : 'h4';
   const t = useTranslations('customers');
   const { state, pending, onSubmit } = useFormAction(setMarketingConsentAction, IDLE as ActionState);
   return (
     <section className="space-y-2">
-      <h3 className="font-serif text-lg">{t('marketing.title')}</h3>
+      <H className="font-serif text-lg">{t('marketing.title')}</H>
       <p className="text-sm">
         {optIn ? t('marketing.yes') : t('marketing.no')}
         {since && <span className="text-muted"> · {t('marketing.since', { date: since })}</span>}

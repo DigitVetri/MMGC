@@ -46,7 +46,7 @@ export async function setMarketingConsentAction(_p: ActionState, fd: FormData): 
   return gatedAction({ permission: 'customers.edit', idempotency: { form: fd, action: 'customers.marketingConsent' } }, async (user) => {
     const optIn = str(fd, 'optIn') === 'true';
     await setMarketingConsent(getDb(), user.actor, str(fd, 'customerId'), { optIn, source: 'STAFF' });
-    revalidatePath('/customers');
+    revalidatePath('/customers', 'layout'); // the list's panel and the full 360 page
     const t = await getTranslations('customers');
     return { message: optIn ? t('marketing.savedYes') : t('marketing.savedNo') };
   });

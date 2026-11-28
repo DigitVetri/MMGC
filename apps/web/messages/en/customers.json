@@ -41,6 +41,7 @@
     "BANK_ACCOUNT": "Bank account"
   },
   "detail": {
+    "title": "Personal details",
     "nickname": "Nickname",
     "dob": "Date of birth",
     "gender": "Gender",

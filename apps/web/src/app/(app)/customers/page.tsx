@@ -1,4 +1,4 @@
-// Owner: T2 (customers list + side panel shell). The panel body slot is filled by T4 (Customer 360).
+// Owner: T2 (customers list + side panel shell). The panel body is T4's Customer 360 (mode="panel").
 import { Suspense } from 'react';
 import Link from 'next/link';
 import { getTranslations } from 'next-intl/server';
@@ -8,12 +8,13 @@ import { Alert, PageHeader, buttonClass } from '@mmgc/ui';
 import { parseSort } from '@/lib/sort';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
-import { CustomerPanelSummary } from './customer-panel';
+import { Customer360 } from './[cid]/_components/customer-360';
 import { CustomersBrowser } from './customers-browser';
 import { loadCustomerPage, parseCustomerSort } from './list-rows';
 
 /** Only non-personal state lives in the URL: page, sort and the open CID. Search text goes by POST. */
-type SP = Promise<{ page?: string; sort?: string; open?: string }>;
+/** `tab` / `before` belong to the open customer's 360 (its tab and timeline page). */
+type SP = Promise<{ page?: string; sort?: string; open?: string; tab?: string; before?: string }>;
 
 export default async function CustomersPage({ searchParams }: { searchParams: SP }) {
   const user = await requireUser({ permission: 'customers.view' });
@@ -50,7 +51,14 @@ export default async function CustomersPage({ searchParams }: { searchParams: SP
           panelSubtitle={selected ? `${selected.cid} · ${selected.branchName}` : undefined}
         >
           {selected ? (
-            <CustomerPanelSummary key={selected.id} customer={selected} canReveal={can(user.actor, 'kyc.reveal')} canEdit={can(user.actor, 'customers.edit', { branchId: selected.branchId })} />
+            <div key={selected.id} className="space-y-4">
+              {/* Phones: the panel header hides "Open full page", so offer it here (the 360 is a full page on phones). */}
+              <Link href={`/customers/${selected.cid}`} className={buttonClass('secondary', 'sm', 'w-full sm:hidden')}>{t('openFullPage')}</Link>
+              <Customer360
+                idOrCid={selected.id} tab={sp.tab} before={sp.before} mode="panel" basePath="/customers"
+                keepParams={{ open: selected.cid, ...(sp.sort ? { sort: sp.sort } : {}), ...(sp.page ? { page: sp.page } : {}) }}
+              />
+            </div>
           ) : missing ? (
             <Alert tone="danger">{t('notFound')}</Alert>
           ) : null}

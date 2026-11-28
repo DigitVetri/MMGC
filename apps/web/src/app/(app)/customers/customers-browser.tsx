@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition, type FormEvent, type ReactNode } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import type { ColumnDef } from '@tanstack/react-table';
 import { parseCid } from '@mmgc/domain';
@@ -19,6 +20,11 @@ const writeSearch = (v: string) => {
   } catch { /* blocked */ }
 };
 
+export const CUSTOMER_PANEL_PARAMS = ['tab', 'before'] as const;
+export const CUSTOMER_PANEL_SWITCH_DROPS = ['before'] as const;
+/** Below Tailwind's `sm` (640 px) the panel would be full-screen anyway; a row tap opens the full page instead. */
+const isPhoneWidth = () => typeof window !== 'undefined' && window.matchMedia?.('(max-width: 639.98px)').matches === true;
+
 /**
  * Customers list: server-paged / server-sorted, search by POST, side panel over the list (F2).
  * The panel body is the `children` slot (T4 mounts the Customer 360 panel there).
@@ -35,7 +41,10 @@ export function CustomersBrowser({
   children: ReactNode;
 }) {
   const t = useTranslations();
-  const panel = useListPanel();
+  const router = useRouter();
+  // The Customer 360 in the panel keeps its tab and timeline page in the URL: both belong to the open customer.
+  // ↑/↓ keeps the tab but drops the timeline page (`before` is a position in the previous customer's timeline).
+  const panel = useListPanel({ panelParams: CUSTOMER_PANEL_PARAMS, dropOnSwitch: CUSTOMER_PANEL_SWITCH_DROPS });
   const { openId, open, replaceOpen, sorting, hrefWith } = panel;
   const sort = sorting[0] ? { id: sorting[0].id, desc: sorting[0].desc } : null;
   const sortKey = sort ? `${sort.id}.${sort.desc}` : '';
@@ -84,7 +93,11 @@ export function CustomersBrowser({
   const [order, setOrder] = useState<string[]>(() => rows.map((r) => r.cid));
   const lastId = useRef<string | null>(null);
   useEffect(() => { if (openId) lastId.current = openId; }, [openId]);
-  const onRowOpen = useCallback((id: string) => (openId ? replaceOpen(id) : open(id)), [openId, open, replaceOpen]);
+  const onRowOpen = useCallback((id: string) => {
+    // Phones get the full Customer 360 page (the search stays in this tab's sessionStorage, so Back keeps it).
+    if (isPhoneWidth()) { router.push(`/customers/${encodeURIComponent(id)}`); return; }
+    if (openId) replaceOpen(id); else open(id);
+  }, [openId, open, replaceOpen, router]);
   const onOrderChange = useCallback((ids: string[]) => setOrder(ids), []);
 
   const columns = useMemo<ColumnDef<CustomerListItem, unknown>[]>(() => [
