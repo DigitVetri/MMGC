@@ -70,13 +70,13 @@ test('operations uploads, types the details and marks the checklist; compliance 
 
   // The view link is short-lived and private: it works for this session, not when tampered with.
   const viewHref = await pan.getByRole('link', { name: 'View PAN card (opens in a new tab)' }).getAttribute('href');
-  expect(viewHref).toMatch(/^\/api\/documents\/[0-9a-f-]{36}\/file\?t=\d+\.[A-Za-z0-9_-]{43}$/);
+  expect(viewHref).toMatch(/^\/api\/documents\/[0-9a-f-]{36}\/file\?t=\d+\.[A-Za-z0-9_-]{43}&inline=1$/);
   const ok = await page.request.get(viewHref!);
   expect(ok.status()).toBe(200);
   expect(ok.headers()['content-type']).toBe('image/png');
   expect(ok.headers()['cache-control']).toContain('no-store');
   expect((await ok.body()).equals(PNG)).toBe(true);
-  expect((await page.request.get(viewHref!.replace(/\.[A-Za-z0-9_-]{43}$/, `.${'A'.repeat(43)}`))).status()).toBe(403);
+  expect((await page.request.get(viewHref!.replace(/\.[A-Za-z0-9_-]{43}&/, `.${'A'.repeat(43)}&`))).status()).toBe(403);
 
   // A second PAN upload supersedes the first; history keeps it.
   await upload(page, 'PAN card', 'pan-again.png');
@@ -165,6 +165,6 @@ test('the MD adds an item to the registration checklist and it shows on the docu
   await page.getByRole('button', { name: 'Save' }).click();
   await expect(page.locator('main').getByRole('alert')).toContainText('Item code like PAN');
   await page.goto(`/customers/${CID}/documents`);
-  await expect(page.getByText('Voter ID card', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Save Voter ID card' })).toBeVisible();
   await logout(page);
 });
