@@ -1,7 +1,8 @@
 // Owner: T1. Aadhaar Secure QR journeys on /aadhaar/scan (the scanner component the registration wizard embeds).
 // All QR codes are synthetic, signed with the test-only key in @mmgc/kyc/testing. When the server trusts that test
 // certificate (AADHAAR_QR_CERT_PEM_PATH = TEST_QR_SIGNER_CERT_PATH), signed QRs read as verified; otherwise as
-// "not verified: certificate not installed".
+// "not verified: certificate not installed". The E2E server is a production build, so it also needs
+// AADHAAR_QR_TEST_SIGNER=allow to trust the test signer.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,7 +13,7 @@ import { SYNTHETIC_OLD_XML_QR, buildSecureQr, qrPdf, qrPhotoJpeg, qrPng } from '
 import { E2E } from './fixtures';
 import { loginAs } from './helpers';
 
-const CERT_INSTALLED = !!process.env.AADHAAR_QR_CERT_PEM_PATH;
+const CERT_INSTALLED = !!process.env.AADHAAR_QR_CERT_PEM_PATH && process.env.AADHAAR_QR_TEST_SIGNER === 'allow';
 const VERIFIED = "Verified: the QR is signed by UIDAI.";
 
 async function openScanner(page: Page) {
@@ -41,7 +42,9 @@ test('upload a photo of a signed Secure QR: details, masked Aadhaar, photo and t
   await expect(summary.getByText('XXXX XXXX 1234')).toBeVisible();
   await expect(summary.getByText('1985-08-15')).toBeVisible();
   await expect(summary.getByText('Matches the Aadhaar-linked mobile')).toBeVisible();
-  await expect(summary.getByRole('img', { name: 'Photo of Test Synthetic Person from the Aadhaar QR' })).toBeVisible();
+  // The QR's photo is decoded only for a verified QR.
+  if (CERT_INSTALLED) await expect(summary.getByRole('img', { name: 'Photo of Test Synthetic Person from the Aadhaar QR' })).toBeVisible();
+  else await expect(summary.getByText('The photo is shown only for a verified QR. Take a new photo of the customer.')).toBeVisible();
   // No QR data or Aadhaar digits in the address bar.
   expect(page.url()).not.toMatch(/\d{6,}/);
 });

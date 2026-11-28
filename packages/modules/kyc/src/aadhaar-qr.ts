@@ -328,11 +328,13 @@ function readCertificateFile(path: string): string[] {
  * cached by path + modification time, so a replaced file is picked up without a restart. Files may be PEM
  * (certificate or public key, several blocks allowed) or DER (UIDAI publishes a `.cer`). Nothing is downloaded: ops
  * installs UIDAI's published certificate. Unset → [] (every QR then reads as "not verified"). In production the
- * committed test signer is dropped (logged once).
+ * committed test signer is dropped (logged once) unless AADHAAR_QR_TEST_SIGNER=allow (E2E servers only; never set it
+ * in a real deployment).
  */
 export function uidaiCertificates(): string[] {
   const paths = (process.env[AADHAAR_QR_CERT_ENV] ?? '').split(',').map((p) => p.trim()).filter(Boolean);
-  const production = process.env.NODE_ENV === 'production';
+  // The E2E server is a production build: it may trust the test signer only with this explicit, test-only opt-in.
+  const rejectTestSigner = process.env.NODE_ENV === 'production' && process.env.AADHAAR_QR_TEST_SIGNER !== 'allow';
   const out: string[] = [];
   for (const path of paths) {
     let pems: string[];
@@ -344,7 +346,7 @@ export function uidaiCertificates(): string[] {
       continue;
     }
     for (const pem of pems) {
-      if (production && isTestSigner(pem)) {
+      if (rejectTestSigner && isTestSigner(pem)) {
         warnOnce('test-signer', () => console.error('[aadhaar-qr] the TEST ONLY Secure QR signer certificate is configured in production; it is ignored'));
         continue;
       }

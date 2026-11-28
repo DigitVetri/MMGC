@@ -250,8 +250,11 @@ describe('uidaiCertificates — from AADHAAR_QR_CERT_PEM_PATH (ops installs the 
     expect(uidaiCertificates()).toEqual([other.trim()]);
     expect(err).toHaveBeenCalledTimes(1);
     err.mockRestore();
+    vi.stubEnv('AADHAAR_QR_TEST_SIGNER', 'allow'); // explicit opt-in for the production-build E2E server only
+    expect(uidaiCertificates()).toHaveLength(3);
+    vi.stubEnv('AADHAAR_QR_TEST_SIGNER', '');
     vi.stubEnv('NODE_ENV', 'test');
-    expect(uidaiCertificates()).toHaveLength(3); // tests and E2E may use it
+    expect(uidaiCertificates()).toHaveLength(3); // unit tests may use it
   });
 
   it('parsed certificates are cached by path + modification time; a replaced file is picked up', async () => {
