@@ -5,7 +5,7 @@ import type { AppraisalEligibilitySnapshot } from '@mmgc/domain';
 import { ForbiddenError, NotFoundError, ValidationError, getSetting, updateSetting } from '@mmgc/platform';
 import { makeStaff, seedBranch, seedConcern } from '@mmgc/platform/testing';
 import {
-  cancelGoldLoanRequest, findJourneyCustomer, getJourneyAppraisal, goldLoanChecklist, listJourneyAppraisals, normaliseCidInput,
+  cancelGoldLoanRequest, findJourneyCustomer, getJourneyAppraisal, goldLoanChecklist, journeyDocumentsOnFile, journeySchemeTerms, listJourneyAppraisals, normaliseCidInput,
   resubmitGoldLoanRequest, submitGoldLoanRequest,
 } from './index';
 import { offer, seedCompletedAppraisal, seedCustomer } from './journey-test-seed';
@@ -166,6 +166,7 @@ describe('submitGoldLoanRequest', () => {
         customerId: customer.id, type: 'PHOTO', category: 'IDENTITY', s3Key: `vault/customers/${customer.id}/photo.jpg`, sha256: 'c'.repeat(64),
         mime: 'image/jpeg', sizeBytes: 10, uploadedBy: ops.id,
       });
+      expect(await journeyDocumentsOnFile(db, ops.actor, customer.id)).toEqual(['PHOTO']);
       await submit(id, { checklist: [{ itemCode: 'AADHAAR', status: 'WITH_US', note: ' original seen ' }] });
       expect(wf.raiseRequest.mock.calls[0]![2].data.checklist).toEqual([
         { itemCode: 'AADHAAR', status: 'WITH_US', note: 'original seen' },
@@ -252,5 +253,13 @@ describe('journey reads', () => {
     expect(a.eligibility?.bestFit?.schemeId).toBe(schemeA.schemeId);
     await expect(getJourneyAppraisal(db, opsB2.actor, id)).rejects.toThrow(NotFoundError);
     await expect(getJourneyAppraisal(db, ops.actor, 'nope')).rejects.toThrow(NotFoundError);
+  });
+  it('gives the amount limits and tenure of the offered scheme versions', async () => {
+    const terms = await journeySchemeTerms(db, [schemeA, schemeB, { schemeId: schemeA.schemeId, schemeVersion: 9 }]);
+    expect(terms).toEqual([
+      { ...schemeA, active: true, minAmountPaise: null, maxAmountPaise: null, tenure: { unit: 'MONTHS', count: 12 } },
+      { ...schemeB, active: true, minAmountPaise: 2_000_000n, maxAmountPaise: 8_000_000n, tenure: { unit: 'MONTHS', count: 12 } },
+    ]);
+    expect(await journeySchemeTerms(db, [])).toEqual([]);
   });
 });

@@ -218,7 +218,10 @@ export async function resubmitGoldLoanRequest(db: Db, actor: Actor, input: unkno
   const [a] = await db
     .select({ id: appraisals.id, customerId: appraisals.customerId, branchId: appraisals.branchId, status: appraisals.status, eligibility: appraisals.eligibility })
     .from(appraisals).where(eq(appraisals.id, r.appraisalId));
-  if (!a || a.status !== 'USED') throw new ValidationError('This request’s appraisal can no longer be used. Cancel the request and start again.');
+  // USED by this request, or freed back to COMPLETED while it was returned (the workflow marks it USED again).
+  if (!a || (a.status !== 'USED' && a.status !== 'COMPLETED')) {
+    throw new ValidationError('This request’s appraisal can no longer be used. Cancel the request and start again.');
+  }
   const data = await buildRequestData(db, a, v);
   await resubmitRequest(db, actor, { requestId: r.id, expectedVersion: v.expectedVersion, data, amountPaise: data.amountPaise });
   return { requestId: r.id };
@@ -352,4 +355,43 @@ export async function getJourneyAppraisal(db: DbOrTx, actor: Actor, appraisalId:
     jewelCount: Number(n),
     version: a.version,
   };
+}
+
+export interface JourneySchemeTerms {
+  schemeId: string;
+  schemeVersion: number;
+  active: boolean;
+  minAmountPaise: bigint | null;
+  maxAmountPaise: bigint | null;
+  tenure: { unit: 'DAYS' | 'MONTHS'; count: number } | null;
+}
+
+/** The current state and amount limits of the scheme versions an appraisal offered (hints for the amount step). */
+export async function journeySchemeTerms(db: DbOrTx, offers: readonly { schemeId: string; schemeVersion: number }[]): Promise<JourneySchemeTerms[]> {
+  if (offers.length === 0) return [];
+  const rows = await db
+    .select({ schemeId: schemeVersions.schemeId, version: schemeVersions.version, config: schemeVersions.config, active: schemes.active })
+    .from(schemeVersions)
+    .innerJoin(schemes, eq(schemes.id, schemeVersions.schemeId))
+    .where(inArray(schemeVersions.schemeId, [...new Set(offers.map((o) => o.schemeId))]));
+  return offers.flatMap((o) => {
+    const r = rows.find((x) => x.schemeId === o.schemeId && x.version === o.schemeVersion);
+    if (!r) return [];
+    let config: ReturnType<typeof parseStoredSchemeConfig>['config'] | null = null;
+    try { config = parseStoredSchemeConfig(r.config).config; } catch { /* unreadable: no hints */ }
+    return [{
+      schemeId: o.schemeId, schemeVersion: o.schemeVersion, active: r.active,
+      minAmountPaise: config?.minAmountPaise ? BigInt(config.minAmountPaise) : null,
+      maxAmountPaise: config?.maxAmountPaise ? BigInt(config.maxAmountPaise) : null,
+      tenure: config?.tenure ?? null,
+    }];
+  });
+}
+
+/** Types of the customer's current documents (a required checklist item with such a document counts as on file). */
+export async function journeyDocumentsOnFile(db: DbOrTx, actor: Actor, customerId: string): Promise<DocumentType[]> {
+  const c = await findJourneyCustomer(db, actor, customerId);
+  const rows = await db.selectDistinct({ type: documents.type }).from(documents)
+    .where(and(eq(documents.customerId, c.id), isNull(documents.supersededAt)));
+  return rows.map((r) => r.type);
 }
