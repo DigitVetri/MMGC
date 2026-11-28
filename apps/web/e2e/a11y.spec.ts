@@ -1,7 +1,19 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { E2E, type E2EUser } from './fixtures';
+import { login } from './helpers';
 
-const PAGES = ['/', '/admin/staff', '/admin/staff?open=new', '/admin/settings', '/admin/schemes', '/admin/gold-rates', '/admin/audit', '/account'];
+const PAGES = [
+  '/', '/admin/staff', '/admin/staff?open=new', '/admin/settings', '/admin/schemes', '/admin/gold-rates', '/admin/audit',
+  '/admin/org', '/account', '/search?q=MD', '/search?q=000000', '/this-page-does-not-exist',
+];
+
+/** Sign-in step pages, each reached by a dedicated user that never completes the step (see fixtures). */
+const STEP_PAGES: { path: string; user: E2EUser }[] = [
+  { path: '/login/2fa', user: E2E.pendingMd },
+  { path: '/account/pin', user: E2E.starterA11y },
+  { path: '/account/2fa', user: E2E.setupMd },
+];
 
 async function seriousViolations(page: Page) {
   const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
@@ -41,6 +53,23 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(page.getByRole('link', { name: 'Settings' })).toBeVisible();
       expect(await seriousViolations(page)).toEqual([]);
     });
+
+    for (const { path, user } of STEP_PAGES) {
+      test(`accessibility: ${path} (sign-in step)`, async ({ browser, baseURL }) => {
+        const ctx = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+        try {
+          await ctx.addCookies([{ name: 'theme', value: theme, url: baseURL! }]);
+          const page = await ctx.newPage();
+          await login(page, user.mobile, user.pin);
+          await page.waitForURL(`**${path}`);
+          await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+          await expect(page.locator('html')).toHaveClass(new RegExp(`\\b${theme}\\b`));
+          expect(await seriousViolations(page)).toEqual([]);
+        } finally {
+          await ctx.close();
+        }
+      });
+    }
 
     test('accessibility: login page', async ({ browser, baseURL }) => {
       const ctx = await browser.newContext({ storageState: { cookies: [], origins: [] } });

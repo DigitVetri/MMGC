@@ -60,3 +60,13 @@ test('a PIN-only session on a 2-step account can never reach any page', async ({
     await page.waitForURL('**/login/2fa');
   }
 });
+
+test('an unknown address shows a plain-English page with a way back', async ({ page }) => {
+  await loginAs(page, E2E.it);
+  const res = await page.goto('/no-such-page');
+  expect(res?.status()).toBe(404);
+  await expect(page.getByRole('heading', { level: 1, name: 'Page not found' })).toBeVisible();
+  await page.getByRole('link', { name: 'Go to My actions' }).click();
+  await page.waitForURL((u) => u.pathname === '/');
+  await expect(page.getByRole('heading', { name: 'My actions' })).toBeVisible();
+});

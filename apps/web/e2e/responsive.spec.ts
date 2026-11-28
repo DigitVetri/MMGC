@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-const PAGES = ['/', '/admin/staff', '/admin/settings', '/admin/schemes', '/admin/gold-rates', '/admin/audit', '/account', '/search?q=MD'];
+const PAGES = ['/', '/admin/staff', '/admin/settings', '/admin/schemes', '/admin/gold-rates', '/admin/audit', '/admin/org', '/account', '/search?q=MD'];
 
 for (const path of PAGES) {
   test(`no sideways scrolling on ${path}`, async ({ page }) => {
@@ -36,7 +36,7 @@ test('staff list: table on wide screens, cards on phones; primary buttons are bi
 
 test('main actions on each page are at least 44px tall on phones', async ({ page, viewport }) => {
   test.skip(viewport!.width >= 640, 'Phone sizing rule: only applies below 640 px');
-  for (const path of ['/admin/staff', '/admin/settings', '/admin/schemes', '/admin/gold-rates', '/admin/audit', '/account']) {
+  for (const path of ['/admin/staff', '/admin/settings', '/admin/schemes', '/admin/gold-rates', '/admin/audit', '/admin/org', '/account']) {
     await page.goto(path);
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
     const main = page.locator('main');

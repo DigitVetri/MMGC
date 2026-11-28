@@ -77,6 +77,23 @@ test('a whole-number field rejects 1.5 in plain English', async ({ page }) => {
   await expect(sla.getByRole('alert')).toContainText('OH approval (hours) must be a whole number');
 });
 
+test('a save on top of a newer save from another tab is refused, not silently overwritten', async ({ page, context }) => {
+  await loginAs(page, E2E.md1);
+  await page.goto('/admin/settings');
+  const other = await context.newPage();
+  await other.goto('/admin/settings');
+  const sla = (p: typeof page) => p.locator('section', { has: p.getByRole('heading', { name: 'Time limits' }) });
+  await sla(page).getByLabel('MD approval (hours)').fill('30');
+  await sla(page).getByRole('button', { name: 'Save' }).click();
+  await expect(sla(page).getByText('Saved as a new version.')).toBeVisible();
+  await sla(other).getByLabel('MD approval (hours)').fill('36');
+  await sla(other).getByRole('button', { name: 'Save' }).click();
+  await expect(sla(other).getByRole('alert')).toContainText('Someone else changed this since you opened it. Reload to see the latest, then try again.');
+  await other.reload();
+  await expect(sla(other).getByLabel('MD approval (hours)')).toHaveValue('30');
+  await other.close();
+});
+
 test('an MD creates a 3% monthly gold scheme and adds a new version', async ({ page }) => {
   const code = `GRC-${run}`;
   await loginAs(page, E2E.md1);

@@ -19,4 +19,11 @@ export const E2E = {
   pkMd: { name: 'Pooja Passkey MD', mobile: '9000000006', pin: '482915', roles: ['MD'], totpSecret: 'MFRGGZDFMZTWQ2LK' },
   viewMd: { name: 'Vimal Viewer MD', mobile: '9000000007', pin: '482915', roles: ['MD'], totpSecret: 'ONSWG4TFOQYTEMZU' },
   newMd: { name: 'Nila MD', mobile: '9000000005', pin: '482915', roles: ['MD'] },
+  /**
+   * Accessibility-only users, each parked on one sign-in step. They only ever sign in with their PIN
+   * (never finish the step), so no spec changes their state and every viewport sees the same page.
+   */
+  pendingMd: { name: 'Priya Pending MD', mobile: '9000000008', pin: '482915', roles: ['MD'], totpSecret: 'GEZDGNBVGY3TQOJQ' }, // -> /login/2fa
+  starterA11y: { name: 'Selvi Starter', mobile: '9000000009', pin: '639174', roles: ['COLLECTION'], starter: true }, // -> /account/pin
+  setupMd: { name: 'Sundar Setup MD', mobile: '9000000010', pin: '482915', roles: ['MD'] }, // -> /account/2fa
 } satisfies Record<string, E2EUser>;
