@@ -5,6 +5,44 @@ import {
 } from '@mmgc/domain';
 import { pdfDate } from './format';
 
+/**
+ * Every field of scheme config v2, classified. `satisfies Record<keyof SchemeConfigV2, …>` makes a new field (e.g. a
+ * new money rule from the interest engine) a type error here until it is classified; a 'worded' field must also get a
+ * variant in terms.test.ts, which checks that changing it changes the agreement wording.
+ */
+export const SCHEME_RULE_WORDING = {
+  schemaVersion: 'not-a-charging-rule',
+  interestBasis: 'worded',
+  rateBps: 'worded',
+  monthlyToDaily: 'worded',
+  annualToDaily: 'worded',
+  minimumDays: 'worded',
+  graceDays: 'worded',
+  penalRateBps: 'worded',
+  penalBasis: 'worded',
+  penalStart: 'worded',
+  penalFrom: 'worded',
+  partMonthAsFull: 'worded',
+  monthCounting: 'worded',
+  interestDueCycle: 'worded',
+  roundingMode: 'worded',
+  roundingTieBreak: 'worded',
+  roundingApplies: 'worded',
+  allocationOrder: 'worded',
+  /** Sets the eligible amount at appraisal (stated on the slip); it does not charge the borrower. */
+  loanPerGramPaise: 'not-a-charging-rule',
+  maxLtvBps: 'worded',
+  tenure: 'worded',
+  /** Limits on the loan amount when booking; they do not charge the borrower. */
+  minAmountPaise: 'not-a-charging-rule',
+  maxAmountPaise: 'not-a-charging-rule',
+  /** EMI loans (Stage 3b); a gold loan's config has null. */
+  emiMethod: 'not-a-charging-rule',
+} as const satisfies Record<keyof SchemeConfigV2, 'worded' | 'not-a-charging-rule'>;
+
+/** The fields the agreement states in plain words. */
+export type WordedSchemeRule = { [K in keyof typeof SCHEME_RULE_WORDING]: (typeof SCHEME_RULE_WORDING)[K] extends 'worded' ? K : never }[keyof typeof SCHEME_RULE_WORDING];
+
 const never = (x: never): never => {
   throw new Error(`Unexplained scheme option: ${String(x)}`);
 };
@@ -106,8 +144,12 @@ function penalLines(t: SchemeConfigV2): string[] {
   }
   let from: string;
   switch (t.penalFrom) {
-    case 'DUE_DATE': from = afterTenure ? 'from the tenure end date itself (the grace days are charged too)' : 'from the due date itself (the grace days are charged too)'; break;
-    case 'GRACE_END': from = 'from the day after the grace days end'; break;
+    case 'DUE_DATE':
+      from = `${afterTenure ? 'from the tenure end date itself' : 'from the due date itself'}${t.graceDays > 0 ? ' (the grace days are charged too)' : ''}`;
+      break;
+    case 'GRACE_END':
+      from = t.graceDays > 0 ? 'from the day after the grace days end' : afterTenure ? 'from the day after the tenure ends' : 'from the day after the due date';
+      break;
     case null: throw new RangeError('A penal rate needs the day it is charged from');
     default: return never(t.penalFrom);
   }
@@ -154,7 +196,8 @@ export function schemeTermsLines(t: SchemeConfigV2, ctx: { tenureEndDate?: strin
   ];
   const month = monthLine(t);
   if (month) lines.push(month);
-  if (t.interestBasis === 'MONTHLY_RATE') {
+  // Part months exist only where whole months are counted (monthCounting is set exactly then).
+  if (t.interestBasis === 'MONTHLY_RATE' && t.monthCounting !== null) {
     lines.push(t.partMonthAsFull
       ? `Part months: a part month of ${plural(t.partMonthAsFull.thresholdDays, 'day', 'days')} or more is charged as a full month; a shorter part month is charged only for its days.`
       : 'Part months: a part month is charged only for its days.');
