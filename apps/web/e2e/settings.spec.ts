@@ -29,7 +29,8 @@ test('an MD changes LTV bands; it is versioned and audited', async ({ page }) =>
   await expect(card.getByRole('alert')).toContainText('Safe < Watch < High');
 
   await page.getByRole('link', { name: 'Audit log' }).click();
-  await expect(page.getByText('Audit chain checked: no tampering found.')).toBeVisible();
+  // D10: the chain is checked by the nightly worker job; the page shows its last result (usually none yet in E2E).
+  await expect(page.getByText(/^(The nightly audit check has not run yet\.|Nightly audit check on .*: no tampering found\.)/)).toBeVisible();
   await expect(page.getByRole('cell', { name: 'settings.updated' }).first()).toBeVisible();
 });
 

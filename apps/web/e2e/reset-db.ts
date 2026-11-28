@@ -1,7 +1,8 @@
 import pg from 'pg';
 import { branches, concerns, createDb, staff, staffRoles } from '@mmgc/db';
 import { migrateDatabase } from '@mmgc/db/migrate';
-import { ADMIN_URL, E2E_DATABASE_URL, E2E_DB, E2E_ENCRYPTION_KEY, E2E_LOOKUP_KEY } from './env';
+import { ensureAppDbUser } from '../../worker/src/ops/app-db-user';
+import { ADMIN_URL, E2E_APP_PASSWORD, E2E_APP_USER, E2E_DATABASE_URL, E2E_DB, E2E_ENCRYPTION_KEY, E2E_LOOKUP_KEY } from './env';
 import { E2E, type E2EUser } from './fixtures';
 
 process.env.APP_ENCRYPTION_KEY = E2E_ENCRYPTION_KEY;
@@ -15,6 +16,11 @@ await admin.query(`CREATE DATABASE ${E2E_DB}`);
 await admin.end();
 
 await migrateDatabase(E2E_DATABASE_URL);
+// D10: the E2E server runs as this non-owner user (E2E_SERVER_ENV.DATABASE_URL).
+const owner = new pg.Client({ connectionString: E2E_DATABASE_URL });
+await owner.connect();
+await ensureAppDbUser(owner, { user: E2E_APP_USER, password: E2E_APP_PASSWORD, database: E2E_DB });
+await owner.end();
 
 const { db, pool } = createDb(E2E_DATABASE_URL, { max: 2 });
 const [ho] = await db.insert(branches).values({ code: 'HO', name: 'Head Office', address: 'Coimbatore' }).returning();

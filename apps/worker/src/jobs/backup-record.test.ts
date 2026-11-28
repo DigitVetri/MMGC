@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import { auditLog, eq, workerHeartbeats } from '@mmgc/db';
+import { actionItems, and, auditLog, desc, eq, isNull, workerHeartbeats } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { runAndRecordBackup } from './backup-record';
 
@@ -23,4 +23,25 @@ it('records system.backup_failed and rethrows, leaving the heartbeat untouched',
   expect(rows).toHaveLength(1);
   const [after] = await t.db.select().from(workerHeartbeats).where(eq(workerHeartbeats.name, 'backup'));
   expect(after!.beatAt).toEqual(before!.beatAt);
+});
+
+it('anchors the latest audit seq and hash in the system.backup row', async () => {
+  const [latest] = await t.db.select().from(auditLog).orderBy(desc(auditLog.seq)).limit(1);
+  await runAndRecordBackup(t.db, async () => ({ key: 'daily/anchor.dump', bytes: 7, pruned: 0 }));
+  const [row] = await t.db.select().from(auditLog).where(eq(auditLog.entityId, 'daily/anchor.dump'));
+  expect(row!.action).toBe('system.backup');
+  expect(row!.after).toMatchObject({ key: 'daily/anchor.dump', auditAnchor: { seq: latest!.seq.toString(), hash: latest!.hash } });
+});
+
+it('a failed backup raises one My-actions item each for IT Admin and MD; the next success closes them', async () => {
+  const open = () => t.db.select().from(actionItems).where(and(eq(actionItems.kind, 'security.backupFailed'), isNull(actionItems.doneAt)));
+  await expect(runAndRecordBackup(t.db, async () => { throw new Error('postgres://user:secret@db failed'); })).rejects.toThrow();
+  await expect(runAndRecordBackup(t.db, async () => { throw new Error('again'); })).rejects.toThrow();
+  const items = await open();
+  expect(items.map((i) => i.assigneeRole).sort()).toEqual(['IT_ADMIN', 'MD']);
+  expect(JSON.stringify(items)).not.toContain('secret');
+  await runAndRecordBackup(t.db, async () => ({ key: 'daily/ok.dump', bytes: 1, pruned: 0 }));
+  expect(await open()).toHaveLength(0);
+  const done = await t.db.select().from(actionItems).where(eq(actionItems.kind, 'security.backupFailed'));
+  expect(done.every((i) => i.doneAt !== null)).toBe(true);
 });

@@ -9,8 +9,15 @@ import { gatedAction, str } from '@/server/action';
 import { getDb } from '@/server/db';
 import { webAuthnConfig } from '@/server/webauthn';
 
-export async function startPasskeyRegistrationAction(): Promise<ActionState<{ options: Awaited<ReturnType<typeof startPasskeyRegistration>> }>> {
-  return gatedAction({}, async (user) => ({ data: { options: await startPasskeyRegistration(getDb(), webAuthnConfig(), user.staff.id) } }));
+/** D12: the PIN is typed again before a device is added. Not a form action (single-use WebAuthn challenge). */
+export async function startPasskeyRegistrationAction(
+  pin: string,
+): Promise<ActionState<{ options: Awaited<ReturnType<typeof startPasskeyRegistration>> }>> {
+  return gatedAction({}, async (user) => {
+    if (typeof pin !== 'string') throw new ValidationError((await getTranslations('security'))('passkeyPinNeeded'));
+    const options = await startPasskeyRegistration(getDb(), webAuthnConfig(), user.staff.id, { pin, ip: user.actor.ip });
+    return { data: { options } };
+  });
 }
 
 export async function finishPasskeyRegistrationAction(response: RegistrationResponseJSON, deviceName: string): Promise<ActionState> {

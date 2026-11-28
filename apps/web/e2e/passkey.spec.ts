@@ -13,6 +13,13 @@ test('add this device, then sign in with fingerprint / Face ID — no PIN, no co
   await loginAs(page, E2E.pkMd);
   await page.goto('/account');
   await page.getByLabel('Device name').fill('Pooja laptop');
+  // D12: the PIN is asked again before a device is added.
+  await page.getByRole('button', { name: 'Add this device' }).click();
+  await expect(page.getByText('Type your PIN (4 to 6 digits) before adding a device.')).toBeVisible();
+  await page.getByLabel('Your PIN').fill('111112');
+  await page.getByRole('button', { name: 'Add this device' }).click();
+  await expect(page.getByText('Your PIN is not right.')).toBeVisible();
+  await page.getByLabel('Your PIN').fill(E2E.pkMd.pin);
   await page.getByRole('button', { name: 'Add this device' }).click();
   await expect(page.getByText('This device can now sign you in.')).toBeVisible();
   await page.reload();

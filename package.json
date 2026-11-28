@@ -16,7 +16,8 @@
     "test:e2e": "pnpm --filter @mmgc/web test:e2e",
     "services:up": "docker compose up -d postgres seaweedfs",
     "db:generate": "pnpm --filter @mmgc/db generate",
-    "db:migrate": "pnpm --filter @mmgc/db migrate",
+    "db:migrate": "DATABASE_URL=${DATABASE_OWNER_URL:-$DATABASE_URL} pnpm --filter @mmgc/db migrate",
+    "db:app-user": "pnpm --filter @mmgc/worker db:app-user",
     "db:seed": "pnpm --filter @mmgc/platform seed"
   },
   "devDependencies": {

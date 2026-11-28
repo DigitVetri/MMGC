@@ -4,6 +4,7 @@ import {
 } from '@mmgc/db';
 import { DEPARTMENTS, ROLES, normalizeMobile, type Department, type Role } from '@mmgc/domain';
 import { recordAudit } from './audit';
+import { clearLockEscalation } from './auth/login';
 import { generateStarterPin, hashPin } from './auth/pin';
 import { revokeAllSessions, rolesOf } from './auth/sessions';
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError, parseInput } from './errors';
@@ -244,6 +245,7 @@ export async function resetStaffPin(db: Db, actor: Actor, staffId: string): Prom
     await assertMayManage(tx, actor, staffId);
     await tx.update(staff).set({ pinHash, pinIsStarter: true, failedPinAttempts: 0, failedTotpAttempts: 0, lockedUntil: null, updatedAt: new Date() }).where(eq(staff.id, staffId));
     await revokeAllSessions(tx, staffId);
+    await clearLockEscalation(tx, staffId, actor.staffId);
     const removed = await deletePasskeys(tx, staffId);
     await recordAudit(tx, { actorStaffId: actor.staffId, ip: actor.ip, action: 'staff.pin_reset', entityType: 'staff', entityId: staffId, after: { passkeysRemoved: removed } });
   });
@@ -258,6 +260,7 @@ export async function resetStaffTotp(db: Db, actor: Actor, staffId: string): Pro
     await assertMayManage(tx, actor, staffId);
     await tx.update(staff).set({ totpSecretEnc: null, totpEnabledAt: null, totpLastStep: null, failedPinAttempts: 0, failedTotpAttempts: 0, lockedUntil: null, updatedAt: new Date() }).where(eq(staff.id, staffId));
     await revokeAllSessions(tx, staffId);
+    await clearLockEscalation(tx, staffId, actor.staffId);
     const removed = await deletePasskeys(tx, staffId);
     await recordAudit(tx, { actorStaffId: actor.staffId, ip: actor.ip, action: 'staff.totp_reset', entityType: 'staff', entityId: staffId, after: { passkeysRemoved: removed } });
   });

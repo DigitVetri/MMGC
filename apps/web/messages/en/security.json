@@ -1,3 +1,18 @@
 {
-  "actionItems": {}
+  "throttled": "Too many sign-in attempts from this network. Wait until {time} and try again, or ask IT.",
+  "passkeyPin": "Your PIN",
+  "passkeyPinHint": "Type your PIN to add this device.",
+  "passkeyPinNeeded": "Type your PIN (4 to 6 digits) before adding a device.",
+  "pinChangeRemovesPasskeys": "Changing your PIN also removes your fingerprint / Face ID devices. Add them again on your account page afterwards.",
+  "auditLastRun": "Nightly audit check on {when}: no tampering found.",
+  "auditLastRunBroken": "Nightly audit check on {when}: the record was altered at entry #{seq}. Tell the MDs immediately.",
+  "auditLastRunFailed": "The nightly audit check on {when} could not finish. Ask IT to check the worker log.",
+  "auditNeverRun": "The nightly audit check has not run yet. It runs every night at 3:30 am.",
+  "auditStale": "The nightly audit check last ran on {when}, more than a day ago. Ask IT to check the worker.",
+  "actionItems": {
+    "repeatedLocks": "{name}'s account keeps getting locked by wrong PIN or code attempts. Check with them; reset their PIN if someone else may be guessing.",
+    "backupFailed": "The nightly backup failed. Ask IT to check the worker log and run a backup by hand.",
+    "auditChainBroken": "The nightly audit check found the record altered at entry #{seq}. Tell the MDs immediately.",
+    "unknownIpThrottled": "Sign-in is being paused for requests with no known client address after many failed attempts. Check TRUSTED_PROXY_HOPS and the access logs."
+  }
 }
