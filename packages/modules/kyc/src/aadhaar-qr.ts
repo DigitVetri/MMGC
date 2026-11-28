@@ -11,7 +11,7 @@
  *   2. Decompress it. The spec says GZip (1f 8b); some generators use a zlib stream (78 xx) — both are accepted.
  *   3. The last 256 bytes are the signature: RSA PKCS#1 v1.5 with SHA-256 ("SHA256withRSA", 2048-bit UIDAI key)
  *      over every byte before it (signedBytes = text fields + photo + hashes).
- *   4. The text fields are separated by byte 255 (0xFF), read as UTF-8 (UTF-8 never contains 0xFF).
+ *   4. The text fields are separated by byte 255 (0xFF), read as ISO-8859-1 (latin1), as UIDAI's reference readers do.
  *
  * Text field order — V2 (first field is the version, "V2"). Any other version field (V1, V3 …) is rejected as CORRUPT
  * until its layout is known:
@@ -287,16 +287,22 @@ function pemBlocks(content: string): string[] {
 
 /**
  * The synthetic test signer committed in ./testing/fixtures (its private key is public). Never trusted in production,
- * whatever the file is called: matched by subject and by SHA-256 fingerprint.
+ * in any form: matched by the SHA-256 of its public key (SPKI DER), so a certificate, a renamed DER file, an SPKI or a
+ * PKCS#1 public key are all caught, and by certificate subject. There is no override.
  */
 const TEST_SIGNER_SUBJECT = 'MMGC-360 TEST ONLY';
-const TEST_SIGNER_FINGERPRINT = '9C:4E:67:91:B0:7D:DD:6A:C4:B7:A5:F3:33:9D:AE:6C:30:77:3E:C9:76:33:67:07:55:BC:0D:A8:85:EE:C8:44';
+const TEST_SIGNER_SPKI_SHA256 = '25e4496fb1a888af370a814fe4039f1d7065261ccabd81912abc6d9091dc3b95';
 
 function isTestSigner(pem: string): boolean {
+  try {
+    const spki = createPublicKey(pem).export({ type: 'spki', format: 'der' });
+    if (createHash('sha256').update(spki).digest('hex') === TEST_SIGNER_SPKI_SHA256) return true;
+  } catch {
+    // not a usable key: verification skips it anyway
+  }
   if (!pem.includes('CERTIFICATE')) return false;
   try {
-    const cert = new X509Certificate(pem);
-    return cert.subject.includes(TEST_SIGNER_SUBJECT) || cert.fingerprint256 === TEST_SIGNER_FINGERPRINT;
+    return new X509Certificate(pem).subject.includes(TEST_SIGNER_SUBJECT);
   } catch {
     return false;
   }
@@ -328,13 +334,11 @@ function readCertificateFile(path: string): string[] {
  * cached by path + modification time, so a replaced file is picked up without a restart. Files may be PEM
  * (certificate or public key, several blocks allowed) or DER (UIDAI publishes a `.cer`). Nothing is downloaded: ops
  * installs UIDAI's published certificate. Unset → [] (every QR then reads as "not verified"). In production the
- * committed test signer is dropped (logged once) unless AADHAAR_QR_TEST_SIGNER=allow (E2E servers only; never set it
- * in a real deployment).
+ * committed test signer is always dropped (logged once). E2E uses a throwaway key generated per run instead.
  */
 export function uidaiCertificates(): string[] {
   const paths = (process.env[AADHAAR_QR_CERT_ENV] ?? '').split(',').map((p) => p.trim()).filter(Boolean);
-  // The E2E server is a production build: it may trust the test signer only with this explicit, test-only opt-in.
-  const rejectTestSigner = process.env.NODE_ENV === 'production' && process.env.AADHAAR_QR_TEST_SIGNER !== 'allow';
+  const rejectTestSigner = process.env.NODE_ENV === 'production';
   const out: string[] = [];
   for (const path of paths) {
     let pems: string[];
@@ -399,7 +403,7 @@ export class QrUploadError extends Error {
   constructor(readonly code: QrUploadErrorCode) {
     super({
       UNSUPPORTED_TYPE: 'Upload a JPEG, PNG or WebP photo, or a PDF.',
-      TOO_LARGE: 'This file is too large. Upload a file under 10 MB.',
+      TOO_LARGE: 'This file is too large. Upload a file under 9.5 MB.',
       PDF_PASSWORD: 'This PDF is protected with a password. Upload a photo of the Aadhaar QR instead.',
       UNREADABLE: 'This file could not be opened. Upload a clear photo of the Aadhaar QR.',
       BUSY: 'Many QR codes are being read right now. Wait a moment and try again.',

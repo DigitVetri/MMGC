@@ -236,25 +236,27 @@ describe('uidaiCertificates — from AADHAAR_QR_CERT_PEM_PATH (ops installs the 
     expect(verifySecureQrSignature(d, [certs[0]!])).toBe('VALID'); // the DER certificate
   });
 
-  it('in production the bundled TEST signer certificate is never trusted (subject or fingerprint), logged once', () => {
+  it('in production the committed TEST signer key is never trusted — as a certificate, renamed DER, or a bare public key', () => {
     const dir = mkdtempSync(join(tmpdir(), 'mmgc-cert-'));
     const other = generateKeyPairSync('rsa', { modulusLength: 2048 }).publicKey.export({ type: 'spki', format: 'pem' }).toString();
     const real = join(dir, 'uidai.pem');
     writeFileSync(real, other);
     const der = join(dir, 'renamed.cer');
     writeFileSync(der, new X509Certificate(TEST_QR_SIGNER_CERT_PEM).raw);
+    const spki = join(dir, 'public.pem');
+    writeFileSync(spki, new X509Certificate(TEST_QR_SIGNER_CERT_PEM).publicKey.export({ type: 'spki', format: 'pem' }).toString());
+    const pkcs1 = join(dir, 'rsa-public.pem');
+    writeFileSync(pkcs1, new X509Certificate(TEST_QR_SIGNER_CERT_PEM).publicKey.export({ type: 'pkcs1', format: 'pem' }).toString());
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.stubEnv('NODE_ENV', 'production');
-    vi.stubEnv('AADHAAR_QR_CERT_PEM_PATH', `${TEST_QR_SIGNER_CERT_PATH},${der},${real}`);
+    vi.stubEnv('AADHAAR_QR_TEST_SIGNER', 'allow'); // no opt-in exists: ignored
+    vi.stubEnv('AADHAAR_QR_CERT_PEM_PATH', [TEST_QR_SIGNER_CERT_PATH, der, spki, pkcs1, real].join(','));
     expect(uidaiCertificates()).toEqual([other.trim()]);
     expect(uidaiCertificates()).toEqual([other.trim()]);
     expect(err).toHaveBeenCalledTimes(1);
     err.mockRestore();
-    vi.stubEnv('AADHAAR_QR_TEST_SIGNER', 'allow'); // explicit opt-in for the production-build E2E server only
-    expect(uidaiCertificates()).toHaveLength(3);
-    vi.stubEnv('AADHAAR_QR_TEST_SIGNER', '');
     vi.stubEnv('NODE_ENV', 'test');
-    expect(uidaiCertificates()).toHaveLength(3); // unit tests may use it
+    expect(uidaiCertificates()).toHaveLength(5); // unit tests may use it
   });
 
   it('parsed certificates are cached by path + modification time; a replaced file is picked up', async () => {
