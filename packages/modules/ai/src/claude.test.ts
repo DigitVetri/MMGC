@@ -15,12 +15,14 @@ const reply = (json: unknown, usage = { input_tokens: 120, output_tokens: 30 }) 
   usage,
 });
 
-function stub(impl: (params: Record<string, unknown>) => unknown): MessagesClient & { calls: Record<string, unknown>[] } {
+function stub(impl: (params: Record<string, unknown>) => unknown): MessagesClient & { calls: Record<string, unknown>[]; options: unknown[] } {
   const calls: Record<string, unknown>[] = [];
+  const options: unknown[] = [];
   return {
     calls,
-    beta: { messages: { create: vi.fn(async (p: Record<string, unknown>) => { calls.push(p); return impl(p); }) } },
-  } as unknown as MessagesClient & { calls: Record<string, unknown>[] };
+    options,
+    beta: { messages: { create: vi.fn(async (p: Record<string, unknown>, o?: unknown) => { calls.push(p); options.push(o); return impl(p); }) } },
+  } as unknown as MessagesClient & { calls: Record<string, unknown>[]; options: unknown[] };
 }
 
 describe('ClaudeAiProvider', () => {
@@ -70,6 +72,54 @@ describe('ClaudeAiProvider', () => {
     expect(by('r2').outcome).toBe('INVALID_OUTPUT');
     expect(by('r3').outcome).toBe('TIMEOUT');
     expect(JSON.stringify(rows)).not.toContain('secret payload');
+  });
+});
+
+describe('ClaudeAiProvider (T0 review)', () => {
+  it('logs the model that actually answered (after a fallback) and the usage of every iteration', async () => {
+    const client = stub(() => ({
+      model: 'claude-fallback-model',
+      stop_reason: 'end_turn',
+      content: [{ type: 'text', text: JSON.stringify({ summaries: [] }) }],
+      usage: {
+        input_tokens: 50, output_tokens: 10,
+        iterations: [
+          { type: 'message', model: 'claude-sonnet-5-5', input_tokens: 40, output_tokens: 2, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 },
+          { type: 'fallback_message', model: 'claude-fallback-model', input_tokens: 50, output_tokens: 10, cache_creation_input_tokens: 0, cache_read_input_tokens: 5 },
+        ],
+      },
+    }));
+    await new ClaudeAiProvider({ db: t.db, client }).explainIssues({ groups: [] }, { entityId: 'fb1' });
+    const [row] = (await t.db.select().from(aiCalls)).filter((r) => r.entityId === 'fb1');
+    expect(row).toMatchObject({ model: 'claude-fallback-model', tokensIn: 95, tokensOut: 12, outcome: 'OK' });
+  });
+  it('without iterations uses the top-level usage, including cached input', async () => {
+    const client = stub(() => ({
+      model: 'claude-sonnet-5-5', stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify({ summaries: [] }) }],
+      usage: { input_tokens: 7, output_tokens: 3, cache_read_input_tokens: 2, cache_creation_input_tokens: 1, iterations: null },
+    }));
+    await new ClaudeAiProvider({ db: t.db, client }).explainIssues({ groups: [] }, { entityId: 'fb2' });
+    const [row] = (await t.db.select().from(aiCalls)).filter((r) => r.entityId === 'fb2');
+    expect(row).toMatchObject({ model: 'claude-sonnet-5-5', tokensIn: 10, tokensOut: 3 });
+  });
+  it('gives documents 90 s and one retry, mapping and explanations 45 s and two', async () => {
+    const fields = { name: { value: null, confidence: 0 }, fatherName: { value: null, confidence: 0 }, dob: { value: null, confidence: 0 }, pan: { value: null, confidence: 0 } };
+    const client = stub((p) => (p.model === MODELS.documents ? reply({ fields }) : String(p.system).includes('map') ? reply({ mappings: [] }) : reply({ summaries: [] })));
+    const ai = new ClaudeAiProvider({ db: t.db, client });
+    await ai.extractDocument({ purpose: 'DOCUMENT_UPLOAD', images: [], schemaName: 'PAN_CARD' });
+    await ai.suggestColumnMapping({ headers: [], maskedSamples: {}, targetFields: [] });
+    await ai.explainIssues({ groups: [] });
+    expect(client.options).toEqual([{ timeout: 90_000, maxRetries: 1 }, { timeout: 45_000, maxRetries: 2 }, { timeout: 45_000, maxRetries: 2 }]);
+  });
+  it('masks issue examples again before they leave (defence in depth)', async () => {
+    const client = stub(() => reply({ summaries: [] }));
+    await new ClaudeAiProvider({ db: t.db, client }).explainIssues({ groups: [{
+      code: 'BAD_AADHAAR', severity: 'WARNING', count: 2,
+      examples: ['Row 12: Aadhaar 2341 2341 2346 has a wrong check digit', 'Row 13: phone 9876543210, PAN ABCPE1234F, account 001234567890'],
+    }] });
+    const sent = JSON.stringify(client.calls[0]!.messages);
+    for (const v of ['2341 2341 2346', '9876543210', 'ABCPE1234F', '001234567890']) expect(sent).not.toContain(v);
+    expect(sent).toContain('Row 12: Aadhaar XXXX XXXX XXXX has a wrong check digit');
   });
 });
 

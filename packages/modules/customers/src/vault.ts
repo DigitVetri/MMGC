@@ -1,8 +1,8 @@
-import { and, eq, isNull, kycSecrets, sql, type DbOrTx } from '@mmgc/db';
+import { and, customers, eq, isNull, kycSecrets, sql, type DbOrTx } from '@mmgc/db';
 import {
   isValidAadhaar, isValidBankAccount, isValidIfsc, isValidPan, normaliseAadhaar, normaliseIfsc, normalisePan, type KycKind,
 } from '@mmgc/domain';
-import { ValidationError, encryptSecret, lookupHash, type Actor } from '@mmgc/platform';
+import { ForbiddenError, NotFoundError, ValidationError, can, encryptSecret, lookupHash, type Actor } from '@mmgc/platform';
 
 /** Associated data binding a vault ciphertext to its row (spec §2.2: customer id + kind). */
 export const vaultAad = (customerId: string, kind: KycKind) => `kyc:${customerId}:${kind}`;
@@ -36,8 +36,16 @@ function canonical(kind: KycKind, value: string): string {
  * Stores a full Aadhaar / PAN / account number in the vault (v2 ciphertext + last 4 + lookup hash). For AADHAAR and
  * PAN the previous current value is superseded (history kept); bank accounts accumulate. Does NOT write audit or
  * timeline rows — the calling service does (never with the value). Run inside the caller's transaction.
+ * Needs customers.create or customers.edit for the customer's branch (ForbiddenError without either permission;
+ * NotFoundError for a customer outside the actor's branch, as getCustomerRef).
  */
 export async function storeKycSecret(db: DbOrTx, actor: Actor, input: StoreKycSecretInput): Promise<{ id: string; last4: string; lookupHash: string }> {
+  if (!can(actor, 'customers.create') && !can(actor, 'customers.edit')) throw new ForbiddenError();
+  const [customer] = await db.select({ branchId: customers.branchId }).from(customers).where(eq(customers.id, input.customerId));
+  const branchId = customer?.branchId;
+  if (!branchId || (!can(actor, 'customers.create', { branchId }) && !can(actor, 'customers.edit', { branchId }))) {
+    throw new NotFoundError('This customer was not found.');
+  }
   const value = canonical(input.kind, input.value);
   let ifsc: string | null = null;
   if (input.kind === 'BANK_ACCOUNT' && input.ifsc) {

@@ -24,11 +24,15 @@ export function encryptSecret(plain: string, aad?: string): string {
   return [aad === undefined ? 'v1' : 'v2', iv.toString('base64url'), cipher.getAuthTag().toString('base64url'), enc.toString('base64url')].join('.');
 }
 
-/** Reads v1 and v2. A v2 secret needs the same `aad` it was written with; `aad` is ignored for v1. */
+/**
+ * Reads v1 and v2. A v2 secret needs the same `aad` it was written with. When `aad` is given the payload must be v2:
+ * a v1 (unbound) ciphertext is refused, so a value copied from another row can never be read as this row's (no downgrade).
+ */
 export function decryptSecret(payload: string, aad?: string): string {
   const [v, iv, tag, data] = payload.split('.');
   if ((v !== 'v1' && v !== 'v2') || !iv || !tag || !data) throw new Error('Unknown secret format');
   if (v === 'v2' && !aad) throw new Error('This secret needs its associated data to decrypt');
+  if (v === 'v1' && aad !== undefined) throw new Error('This secret was not bound to its associated data; refusing to decrypt');
   const ivBuf = Buffer.from(iv, 'base64url');
   const tagBuf = Buffer.from(tag, 'base64url');
   if (ivBuf.length !== 12) throw new Error('Invalid secret: bad IV length');
@@ -74,4 +78,12 @@ export function normaliseLookupValue(kind: LookupKind, value: string): string {
 /** HMAC-SHA256 (APP_LOOKUP_KEY) of `kind:normalised value`, hex. Finds duplicates without decrypting or storing the value. */
 export function lookupHash(kind: LookupKind, value: string): string {
   return createHmac('sha256', lookupKey()).update(`${kind}:${normaliseLookupValue(kind, value)}`).digest('hex');
+}
+
+/**
+ * HMAC-SHA256 (APP_LOOKUP_KEY) of `purpose:value`, hex. For fingerprints of personal data that must not be guessable
+ * by hashing candidates (e.g. the idempotency payload hash). `purpose` separates uses of the key.
+ */
+export function keyedHash(purpose: string, value: string): string {
+  return createHmac('sha256', lookupKey()).update(`${purpose}:${value}`).digest('hex');
 }
