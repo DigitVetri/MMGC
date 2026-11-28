@@ -1,3 +1,5 @@
+// eslint-disable-next-line @typescript-eslint/triple-slash-reference -- ambient types must also reach apps that compile this package (web)
+/// <reference path="./untyped-modules.d.ts" />
 // Owner: T1. Finds and reads a QR code in an uploaded photo (JPEG/PNG/WebP) or the first page of a PDF. Server-side,
 // loaded lazily by decodeQrFromUpload so importing @mmgc/kyc never loads sharp, pdf.js or the QR reader.
 //

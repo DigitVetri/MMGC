@@ -1,9 +1,10 @@
+// eslint-disable-next-line @typescript-eslint/triple-slash-reference -- ambient types must also reach apps that compile this package (web)
+/// <reference path="./untyped-modules.d.ts" />
 // Owner: T1. JPEG 2000 photo from the Aadhaar Secure QR → JPEG, server-side (loaded lazily by convertAadhaarPhoto).
 //
 // Decoder: @cornerstonejs/codec-openjpeg (OpenJPEG 2.5 compiled to JavaScript by the Cornerstone medical-imaging
 // project, MIT/BSD). We use its pure-JS decode build, so no .wasm file has to be located at run time.
 // Encoder for the output: sharp (already in the tree via Next).
-import { createRequire } from 'node:module';
 import sharp from 'sharp';
 
 /** The photo inside a QR is ~1–2 KB; anything this large did not come from a QR. */
@@ -23,10 +24,10 @@ type OpenJpeg = { J2KDecoder: new () => J2KDecoder };
 let lib: Promise<OpenJpeg> | null = null;
 function openJpeg(): Promise<OpenJpeg> {
   // print/printErr silenced: OpenJPEG logs header details to stdout by default.
-  lib ??= (createRequire(import.meta.url)('@cornerstonejs/codec-openjpeg/decode') as (m: object) => Promise<OpenJpeg>)({
+  lib ??= import('@cornerstonejs/codec-openjpeg/decode').then((m) => (m.default as (opts: object) => Promise<OpenJpeg>)({
     print() {},
     printErr() {},
-  });
+  }));
   return lib;
 }
 

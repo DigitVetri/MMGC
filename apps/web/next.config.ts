@@ -10,7 +10,11 @@ const nextConfig: NextConfig = {
   transpilePackages: [
     '@mmgc/domain', '@mmgc/db', '@mmgc/platform', '@mmgc/lending', '@mmgc/ui', '@mmgc/ai', '@mmgc/customers', '@mmgc/kyc', '@mmgc/imports',
   ],
-  serverExternalPackages: ['@node-rs/argon2', 'pg'],
+  // T1 (Aadhaar QR): pdf.js loads its worker and @napi-rs/canvas (native) at run time; the QR/JPEG 2000 decoders are
+  // wasm/asm.js builds — all are loaded from node_modules rather than bundled.
+  serverExternalPackages: ['@node-rs/argon2', 'pg', 'pdfjs-dist', '@napi-rs/canvas', 'zxing-wasm', '@cornerstonejs/codec-openjpeg'],
+  // The QR reader's .wasm is read from disk (zxingReaderWasm), which file tracing cannot see.
+  outputFileTracingIncludes: { '/api/aadhaar/decode': ['./node_modules/zxing-wasm/dist/reader/zxing_reader.wasm'] },
   poweredByHeader: false,
   async headers() {
     return [

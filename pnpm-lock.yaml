@@ -215,6 +215,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@cornerstonejs/codec-openjpeg':
+        specifier: ^1.3.6
+        version: 1.3.6
       '@mmgc/ai':
         specifier: workspace:*
         version: link:../../packages/modules/ai
@@ -242,6 +245,9 @@ importers:
       '@mmgc/ui':
         specifier: workspace:*
         version: link:../../packages/ui
+      '@napi-rs/canvas':
+        specifier: ^1.2.1
+        version: 1.2.1
       '@simplewebauthn/browser':
         specifier: ^13.3.0
         version: 13.3.0
@@ -263,6 +269,9 @@ importers:
       next-intl:
         specifier: ^4.16.2
         version: 4.16.2(@swc/helpers@0.5.23)(@types/react@19.3.3)(next@16.4.6(@opentelemetry/api@1.10.0)(@playwright/test@1.65.1)(@types/node@22.20.7)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
+      pdfjs-dist:
+        specifier: ^6.5.438
+        version: 6.5.438
       qrcode:
         specifier: ^1.5.4
         version: 1.5.4
@@ -275,9 +284,15 @@ importers:
       server-only:
         specifier: ^0.0.1
         version: 0.0.1
+      sharp:
+        specifier: ^0.35.5
+        version: 0.35.5(@types/node@22.20.7)
       zod:
         specifier: ^4.6.7
         version: 4.6.7
+      zxing-wasm:
+        specifier: ^3.1.8
+        version: 3.1.8(@types/emscripten@1.41.6)
     devDependencies:
       '@axe-core/playwright':
         specifier: ^4.14.1
@@ -305,7 +320,7 @@ importers:
         version: 19.3.0(@types/react@19.3.3)
       jsdom:
         specifier: ^31.0.1
-        version: 31.0.1
+        version: 31.0.1(@napi-rs/canvas@1.2.1)
       otplib:
         specifier: ~12.0.1
         version: 12.0.1
@@ -5612,7 +5627,6 @@ snapshots:
       '@napi-rs/canvas': 1.2.1
     transitivePeerDependencies:
       - '@noble/hashes'
-    optional: true
 
   json-buffer@3.0.1: {}
 
