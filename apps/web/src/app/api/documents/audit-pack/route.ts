@@ -1,0 +1,33 @@
+// Owner: T3. Audit pack download (documents.auditPack: COMPLIANCE, MD). A same-origin form POST (not a GET link),
+// so it cannot be triggered by a link or a prefetch; buildAuditPack writes the audit row and the timeline event.
+import { buildAuditPack } from '@mmgc/kyc';
+import { getDb } from '@/server/db';
+import { authenticateRoute, getFilesS3, isSameOrigin, routeError, routeTranslations } from '@/server/documents';
+
+export const dynamic = 'force-dynamic';
+
+const text = (message: string, status: number) =>
+  new Response(message, { status, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } });
+
+export async function POST(req: Request) {
+  const t = await routeTranslations('documents');
+  if (!isSameOrigin(req)) return text(t('errors.refused'), 403);
+  const auth = await authenticateRoute('documents.auditPack');
+  if (!auth.ok) return text(auth.message, auth.status);
+  try {
+    const fd = await req.formData();
+    const customerId = fd.get('customerId');
+    const pack = await buildAuditPack(getDb(), await getFilesS3(), auth.user.actor, typeof customerId === 'string' ? customerId : '');
+    return new Response(new Uint8Array(pack.bytes), {
+      headers: {
+        'Content-Type': 'application/zip',
+        'Content-Disposition': `attachment; filename="${pack.filename}"`,
+        'Cache-Control': 'private, no-store',
+        'X-Content-Type-Options': 'nosniff',
+      },
+    });
+  } catch (e) {
+    const { status, body } = await routeError(e);
+    return text(body.message, status);
+  }
+}

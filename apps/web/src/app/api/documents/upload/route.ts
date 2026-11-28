@@ -1,0 +1,60 @@
+// Owner: T3. Multipart upload of a customer document (a route handler: server actions cap the body at 1 MB).
+// D3: the form carries an idempotencyKey like every mutating form, applied here with withIdempotency.
+import { NextResponse } from 'next/server';
+import { DOCUMENT_TYPES, type DocumentType } from '@mmgc/domain';
+import { DOCUMENT_MAX_BYTES, uploadCustomerDocument } from '@mmgc/kyc';
+import { ValidationError, withIdempotency } from '@mmgc/platform';
+import { getDb } from '@/server/db';
+import { authenticateRoute, getFilesS3, isSameOrigin, routeError, routeTranslations } from '@/server/documents';
+import { IDEMPOTENCY_FIELD } from '@/lib/idempotency';
+
+export const dynamic = 'force-dynamic';
+
+/** Room for the multipart envelope and the small text fields around the file. */
+const ENVELOPE_BYTES = 256 * 1024;
+
+export async function POST(req: Request) {
+  const t = await routeTranslations('documents');
+  if (!isSameOrigin(req)) return NextResponse.json({ ok: false, message: t('errors.refused') }, { status: 403 });
+  const auth = await authenticateRoute('documents.upload');
+  if (!auth.ok) return NextResponse.json({ ok: false, message: auth.message }, { status: auth.status });
+  const declared = Number(req.headers.get('content-length') ?? '0');
+  if (declared > DOCUMENT_MAX_BYTES + ENVELOPE_BYTES) {
+    return NextResponse.json({ ok: false, message: t('upload.tooLarge'), fieldErrors: { file: t('upload.tooLarge') } }, { status: 413 });
+  }
+  try {
+    let fd: FormData;
+    try {
+      fd = await req.formData();
+    } catch {
+      throw new ValidationError(t('upload.failed'));
+    }
+    const field = (k: string) => {
+      const v = fd.get(k);
+      return typeof v === 'string' ? v : '';
+    };
+    const file = fd.get('file');
+    if (!(file instanceof File) || file.size === 0) throw new ValidationError(t('upload.noFile'), { file: t('upload.noFile') });
+    if (file.size > DOCUMENT_MAX_BYTES) throw new ValidationError(t('upload.tooLarge'), { file: t('upload.tooLarge') });
+    const type = field('type');
+    if (!(DOCUMENT_TYPES as readonly string[]).includes(type)) throw new ValidationError(t('upload.noType'), { type: t('upload.noType') });
+    const key = field(IDEMPOTENCY_FIELD);
+    if (!key) throw new ValidationError(t('errors.refused'));
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const db = getDb();
+    const s3 = await getFilesS3();
+    const actor = auth.user.actor;
+    const result = await withIdempotency(db, actor, key, 'documents.upload', () =>
+      uploadCustomerDocument(db, s3, actor, {
+        customerId: field('customerId'),
+        type: type as DocumentType,
+        file: { bytes, mime: file.type, name: file.name },
+        expiryDate: field('expiryDate') || null,
+        source: 'MANUAL',
+      }));
+    return NextResponse.json({ ok: true, documentId: result.documentId, version: result.version });
+  } catch (e) {
+    const { status, body } = await routeError(e);
+    return NextResponse.json(body, { status });
+  }
+}

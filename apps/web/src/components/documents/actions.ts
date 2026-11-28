@@ -1,0 +1,70 @@
+'use server';
+// Owner: T3. Server actions of the documents view (verify, AI read, confirm fields, checklist marks).
+import { revalidatePath } from 'next/cache';
+import { getTranslations } from 'next-intl/server';
+import { getAiProvider, type ExtractedField } from '@mmgc/ai';
+import { CHECKLIST_STATUSES, type ChecklistStatus } from '@mmgc/domain';
+import { confirmDocumentFields, markChecklistItem, readDocumentWithAi, verifyDocument } from '@mmgc/kyc';
+import { ValidationError } from '@mmgc/platform';
+import type { ActionState } from '@/lib/action-state';
+import { gatedAction, json, str } from '@/server/action';
+import { getDb } from '@/server/db';
+import { getFilesS3 } from '@/server/documents';
+
+/** The documents view is mounted under /customers/[cid] (full page and the 360 tab); refresh all of them. */
+const refresh = () => revalidatePath('/customers/[cid]', 'layout');
+
+export async function verifyDocumentAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: 'documents.verify', idempotency: { form: fd, action: 'documents.verify' } }, async (user) => {
+    const t = await getTranslations('documents.verify');
+    const decision = str(fd, 'decision') === 'REJECTED' ? 'REJECTED' : 'VERIFIED';
+    await verifyDocument(getDb(), user.actor, str(fd, 'documentId'), { decision, reason: str(fd, 'reason') });
+    refresh();
+    return { message: t(decision === 'VERIFIED' ? 'verified' : 'rejected') };
+  });
+}
+
+export interface AiReadResult {
+  documentId: string;
+  fields: Record<string, ExtractedField>;
+  /** Changes on every read so the form shows the new values. */
+  readAt: number;
+}
+
+export async function readWithAiAction(_p: ActionState<AiReadResult>, fd: FormData): Promise<ActionState<AiReadResult>> {
+  return gatedAction<AiReadResult>({ permission: 'documents.upload', idempotency: { form: fd, action: 'documents.readWithAi' } }, async (user) => {
+    const t = await getTranslations('documents.read');
+    const db = getDb();
+    const ai = getAiProvider(db);
+    if (!ai) throw new ValidationError(t('aiOffAction'));
+    const documentId = str(fd, 'documentId');
+    const { fields } = await readDocumentWithAi(db, await getFilesS3(), ai, user.actor, documentId);
+    return { message: t('aiDone'), data: { documentId, fields, readAt: Date.now() } };
+  });
+}
+
+export async function confirmFieldsAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: 'documents.upload', idempotency: { form: fd, action: 'documents.confirmFields' } }, async (user) => {
+    const t = await getTranslations('documents.read');
+    const fields = json(fd, 'fields');
+    if (typeof fields !== 'object' || fields === null || Array.isArray(fields)) throw new ValidationError(t('noFields'));
+    await confirmDocumentFields(getDb(), user.actor, str(fd, 'documentId'), fields as Record<string, string | null>);
+    refresh();
+    return { message: t('confirmed') };
+  });
+}
+
+export async function markChecklistAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: 'documents.upload', idempotency: { form: fd, action: 'documents.markChecklist' } }, async (user) => {
+    const t = await getTranslations('documents.checklist');
+    const status = str(fd, 'status');
+    await markChecklistItem(getDb(), user.actor, {
+      customerId: str(fd, 'customerId'),
+      requestType: str(fd, 'requestType'),
+      itemCode: str(fd, 'itemCode'),
+      status: ((CHECKLIST_STATUSES as readonly string[]).includes(status) ? status : 'INVALID') as ChecklistStatus,
+    });
+    refresh();
+    return { message: t('saved') };
+  });
+}

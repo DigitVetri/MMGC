@@ -10,7 +10,7 @@ import { ConflictError, ForbiddenError, NotFoundError, TwoPersonViolation, Valid
 import { makeStaff, type TestStaff } from '@mmgc/platform/testing';
 import { vaultAad } from '@mmgc/customers';
 import {
-  buildAuditPack, checkDocumentMismatches, confirmDocumentFields, getDocumentFile, listCustomerDocuments, raiseDocumentExpiryAlerts,
+  buildAuditPack, checkDocumentMismatches, confirmDocumentFields, getDocumentFile, listCustomerDocuments, listDocumentMismatches, raiseDocumentExpiryAlerts,
   readDocumentWithAi, uploadCustomerDocument, verifyDocument,
 } from './documents';
 import { memoryS3, SAMPLE } from './testing/memory-s3';
@@ -288,6 +288,7 @@ describe('checkDocumentMismatches', () => {
     });
     const r2 = await checkDocumentMismatches(t.db, c.id);
     expect(r2.mismatches.sort()).toEqual(['DOB:AADHAAR', 'NAME:PAN']);
+    expect(await listDocumentMismatches(t.db, ops.actor, c.cid)).toEqual(['DOB:AADHAAR', 'NAME:PAN']);
     const items = await t.db.select().from(actionItems).where(and(eq(actionItems.dedupeKey, `documents.mismatch:${c.id}`), isNull(actionItems.doneAt)));
     expect(items).toEqual([expect.objectContaining({ kind: 'documents.mismatch', assigneeRole: 'COMPLIANCE', entityId: c.id })]);
     expect(items[0]!.href).toBe(`/customers/${c.cid}/documents`);

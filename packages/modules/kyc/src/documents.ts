@@ -363,8 +363,7 @@ export async function verifyDocument(
   });
 }
 
-/** Name/DOB mismatches across a customer's documents -> 'documents.mismatch' item for COMPLIANCE (dedupe per customer). */
-export async function checkDocumentMismatches(db: DbOrTx, customerId: string): Promise<{ mismatches: string[] }> {
+async function computeMismatches(db: DbOrTx, customerId: string) {
   const [c] = await db
     .select({ cid: customers.cid, branchId: customers.branchId, fullName: customers.fullName, aadhaarName: customers.aadhaarName, nickname: customers.nickname, dob: customers.dob })
     .from(customers)
@@ -379,6 +378,12 @@ export async function checkDocumentMismatches(db: DbOrTx, customerId: string): P
     customer: c,
     documents: docs.map((d) => ({ type: d.type, extracted: d.extracted as Record<string, unknown> | null })),
   });
+  return { customer: c, mismatches };
+}
+
+/** Name/DOB mismatches across a customer's documents -> 'documents.mismatch' item for COMPLIANCE (dedupe per customer). */
+export async function checkDocumentMismatches(db: DbOrTx, customerId: string): Promise<{ mismatches: string[] }> {
+  const { customer: c, mismatches } = await computeMismatches(db, customerId);
   if (mismatches.length) {
     await createActionItem(db, {
       kind: 'documents.mismatch', assigneeRole: 'COMPLIANCE', branchId: c.branchId, entityType: 'customer', entityId: customerId,
@@ -388,6 +393,12 @@ export async function checkDocumentMismatches(db: DbOrTx, customerId: string): P
     await completeActionItemsByDedupeKey(db, mismatchKey(customerId));
   }
   return { mismatches };
+}
+
+/** Read-only: the current mismatch codes ('NAME:PAN', 'DOB:AADHAAR' …) for showing on the documents view. customers.view. */
+export async function listDocumentMismatches(db: DbOrTx, actor: Actor, customerId: string): Promise<string[]> {
+  const ref = await getCustomerRef(db, actor, customerId, 'customers.view');
+  return (await computeMismatches(db, ref.id)).mismatches;
 }
 
 /** Worker: documents expiring within 30 days -> 'documents.expiry' items, once per document. Returns how many. */
