@@ -23,6 +23,8 @@ export async function seedT4(): Promise<void> {
     if (existing) {
       // Already seeded by an earlier project in this run — but only if it is really T4's row.
       if (existing.name !== T4.name || existing.sno !== 'T4-12') throw new Error(`${T4.cid} exists but is not the T4 seed customer; pick another CID.`);
+      const [other] = await db.select({ name: customers.fullName }).from(customers).where(eq(customers.cid, T4.otherBranchCid));
+      if (other && other.name !== T4.otherBranchName) throw new Error(`${T4.otherBranchCid} exists but is not the T4 seed customer; pick another CID.`);
       return;
     }
     const [ho] = await db.select().from(branches).where(eq(branches.code, 'HO'));
@@ -36,7 +38,12 @@ export async function seedT4(): Promise<void> {
     }).onConflictDoNothing().returning();
     if (!c) return;
     await db.insert(customerPhones).values({ customerId: c.id, phone: T4.phone, phoneHash: lookupHash('PHONE', T4.phone), isPrimary: true, whatsapp: true });
-    await db.insert(customers).values({ cid: T4.otherBranchCid, branchId: b2!.id, fullName: T4.otherBranchName, nameNormalised: 'selvi bala' }).onConflictDoNothing();
+    const [b2Row] = await db.insert(customers).values({ cid: T4.otherBranchCid, branchId: b2!.id, fullName: T4.otherBranchName, nameNormalised: 'selvi bala' })
+      .onConflictDoNothing().returning({ id: customers.id });
+    if (!b2Row) {
+      const [other] = await db.select({ name: customers.fullName }).from(customers).where(eq(customers.cid, T4.otherBranchCid));
+      if (other?.name !== T4.otherBranchName) throw new Error(`${T4.otherBranchCid} exists but is not the T4 seed customer; pick another CID.`);
+    }
     const add = async (o: { concernId: string; type: 'GOLD' | 'BIKE'; subHead: string; sno: string; principal: bigint; pp: bigint; pi: bigint; vehicleNo?: string }) => {
       const [l] = await db.insert(loans).values({
         customerId: c.id, concernId: o.concernId, type: o.type, subHead: o.subHead, legacySno: o.sno, principalPaise: o.principal, source: 'NATIVE',

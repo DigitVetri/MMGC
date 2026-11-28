@@ -71,6 +71,8 @@ export interface LoansExportLabels {
   statuses: Record<LoanStatus, string>;
   subtotal: (typeLabel: string) => string;
   grandTotal: string;
+  /** Written in a row whose balance could not be read (instead of zero amounts). */
+  balanceUnreadable: string;
 }
 
 /** Indian digit grouping (12,34,56,789.00). */
@@ -122,7 +124,9 @@ export async function buildLoansWorkbook(input: {
       rows.push([
         { value: ++n, type: Number }, text(l.legacySno), text(L.types[l.type]), text(l.concernCode), text(l.subHead), text(L.statuses[l.status]),
         text(l.loanDate), l.roiBpsPerMonth === null ? null : { value: l.roiBpsPerMonth / 100, type: Number, format: '0.00' },
-        money(l.principalPaise), money(b.principalPaise), money(b.interestPaise), money(b.totalPaise), text(b.asOf),
+        money(l.principalPaise),
+        ...(l.balanceUnreadable ? [text(L.balanceUnreadable, true), null, null] : [money(b.principalPaise), money(b.interestPaise), money(b.totalPaise)]),
+        text(b.asOf),
         b.monthsDue === null ? null : { value: b.monthsDue, type: Number }, text(b.lastPaidDate),
         b.lastPaidPaise === null ? null : money(b.lastPaidPaise),
         text([l.vehicleNo, l.vehicleName].filter(Boolean).join(' ') || null), text(l.followByName), text(l.supportName),

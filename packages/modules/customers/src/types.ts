@@ -331,4 +331,6 @@ export interface CustomerOverview {
   missingDocuments: string[];
   openLoans: number;
   openComplaints: number;
+  /** T4: loans whose balance could not be read from their events (left out of the figures above; flagged on screen). */
+  unreadableLoans?: number;
 }

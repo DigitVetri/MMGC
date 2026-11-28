@@ -76,7 +76,10 @@ describe('a loan whose events cannot be read (e.g. a Stage 3 event kind)', () =>
     const b = rows.find((r) => r.id === bad.id)!;
     expect(b.balanceUnreadable).toBe(true);
     expect(b.balance.totalPaise).toBe(0n);
-    expect((await getCustomerOverview(t.db, ops.actor, c.id)).outstandingPaise).toBe(100n);
+    const o = await getCustomerOverview(t.db, ops.actor, c.id);
+    expect(o.outstandingPaise).toBe(100n);
+    // Never a silent zero: the overview says how many loans could not be read.
+    expect(o.unreadableLoans).toBe(1);
   });
 });
 

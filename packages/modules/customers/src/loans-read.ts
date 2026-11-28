@@ -98,5 +98,6 @@ export async function getCustomerOverview(
     missingDocuments,
     openLoans: loanRows.filter((l) => l.status !== 'CLOSED').length,
     openComplaints: openC?.n ?? 0,
+    unreadableLoans: loanRows.filter((l) => l.balanceUnreadable).length,
   };
 }
