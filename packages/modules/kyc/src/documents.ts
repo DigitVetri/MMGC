@@ -271,7 +271,7 @@ export async function getDocumentFile(db: Db, s3: S3Client, actor: Actor, docume
   const bytes = await getObjectBytes(s3, filesBucket(), doc.s3Key);
   const [recent] = AUDITED_VIEW_CATEGORIES.has(doc.category)
     ? await db.select({ seq: auditLog.seq }).from(auditLog).where(and(
-      eq(auditLog.action, 'document.viewed'), eq(auditLog.entityId, doc.id), eq(auditLog.actorStaffId, actor.staffId),
+      eq(auditLog.action, 'document.viewed'), eq(auditLog.entityType, 'document'), eq(auditLog.entityId, doc.id), eq(auditLog.actorStaffId, actor.staffId),
       gt(auditLog.at, sql`now() - ${VIEW_AUDIT_WINDOW}`),
     )).limit(1)
     : [{ seq: 0n }];
@@ -435,7 +435,8 @@ export async function checkDocumentMismatches(
   db: DbOrTx, customerId: string, opts: { actorStaffId?: string | null } = {},
 ): Promise<{ mismatches: string[] }> {
   const { customer: c, mismatches } = await computeMismatches(db, customerId);
-  await setCustomerRiskFlag(db, customerId, 'NAME_MISMATCH', mismatches.length > 0, opts.actorStaffId ?? null);
+  // NAME_MISMATCH is about names only; a date-of-birth difference raises the Compliance item but not this flag.
+  await setCustomerRiskFlag(db, customerId, 'NAME_MISMATCH', mismatches.some((m) => m.startsWith('NAME:')), opts.actorStaffId ?? null);
   if (mismatches.length) {
     await createActionItem(db, {
       kind: 'documents.mismatch', assigneeRole: 'COMPLIANCE', branchId: c.branchId, entityType: 'customer', entityId: customerId,

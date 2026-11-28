@@ -69,6 +69,13 @@ describe('risk flags (I-5)', () => {
     expect(row!.v).toBe(c.version);
   });
 
+  it('a date-of-birth-only mismatch does not set NAME_MISMATCH', async () => {
+    const c = await newCustomer();
+    await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type: 'PAN', file: jpeg(), extracted: { name: 'Kumar Selvam', dob: '1990-01-01' } });
+    expect((await checkDocumentMismatches(t.db, c.id)).mismatches).toEqual(['DOB:PAN']);
+    expect(await flags(c.id)).toEqual([]);
+  });
+
   it('the worker flags DOCUMENT_EXPIRED for a current expired document; a new version clears it', async () => {
     const c = await newCustomer();
     await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type: 'PASSPORT', file: jpeg(), expiryDate: '2026-11-01' });

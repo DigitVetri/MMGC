@@ -35,6 +35,9 @@ function ChecklistRow({ customerId, requestType, item, canMark }: { customerId: 
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {/* key: after a save or refresh the radios show the saved status again. Only the radio group remounts, so focus on
+                Save (outside it) is kept, and nothing submits on change. */}
+            <div key={`${item.status}:${item.markedAt ?? ''}`} className="contents">
             {CHECKLIST_STATUSES.map((s) => (
               <label
                 key={s}
@@ -51,9 +54,10 @@ function ChecklistRow({ customerId, requestType, item, canMark }: { customerId: 
                 {t(s)}
               </label>
             ))}
+            </div>
             {canMark && (
               <Button type="submit" size="sm" aria-busy={pending}>
-                {t('save')}<span className="sr-only"> {item.label}</span>
+                {t('save')}{' '}<span className="sr-only">{item.label}</span>
               </Button>
             )}
           </div>
