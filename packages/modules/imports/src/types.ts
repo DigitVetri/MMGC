@@ -34,6 +34,13 @@ export const IMPORT_TARGET_FIELDS = [
   { field: 'support', description: 'Support staff name' },
   { field: 'ltv', description: 'DIFF / LTV column (informational)' },
   { field: 'remarks', description: 'Remarks / notes' },
+  // Added by T5 (keep names stable once templates are saved).
+  { field: 'aadhaarName', description: 'Name exactly as printed on the Aadhaar' },
+  { field: 'branch', description: 'Branch code or name the customer belongs to' },
+  { field: 'interestOrEmi', description: 'INT/EMI: monthly interest or EMI amount (rupees)' },
+  { field: 'closingAmount', description: 'Closing amount to settle the loan today (rupees)' },
+  { field: 'dueNow', description: 'Amount due now (rupees)' },
+  { field: 'lastPaid', description: 'Last paid date and amount in one cell, e.g. 12-01-2024 / 5000' },
 ] as const;
 export type ImportTargetField = (typeof IMPORT_TARGET_FIELDS)[number]['field'];
 
