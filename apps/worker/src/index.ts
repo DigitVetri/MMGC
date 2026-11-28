@@ -1,5 +1,6 @@
 import PgBoss from 'pg-boss';
 import { createDb } from '@mmgc/db';
+import { dbRoleProblem } from '@mmgc/platform';
 import { runAuditVerify } from './jobs/audit-verify';
 import { cleanupAuth } from './jobs/cleanup';
 import { beat } from './jobs/heartbeat';
@@ -28,6 +29,15 @@ const jobs: { name: string; cron: string; queue: Omit<PgBoss.Queue, 'name'>; run
     run: async () => runAndRecordBackup(db, async () => runBackup({ databaseUrl: url, store: await s3BackupStore() })),
   },
 ];
+
+// D10: in production the worker must not run as a superuser or the table owner (it could switch off the guards).
+if (process.env.NODE_ENV === 'production') {
+  const problem = await dbRoleProblem(db);
+  if (problem) {
+    console.error(`[worker] REFUSING TO START: ${problem}`);
+    process.exit(1);
+  }
+}
 
 await boss.start();
 for (const j of jobs) {

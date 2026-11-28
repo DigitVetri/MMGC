@@ -14,7 +14,8 @@ describe('auditCheckStatus', () => {
     expect(auditCheckStatus(run(false, 3, { brokenSeq: '42' }), now)).toMatchObject({ kind: 'broken', seq: '42' });
     // A broken chain stays loud even when the job has since stopped running.
     expect(auditCheckStatus(run(false, 90, { brokenSeq: '42' }), now)).toMatchObject({ kind: 'broken', seq: '42' });
-    // A run that failed to finish (no brokenSeq) is not a clean result.
-    expect(auditCheckStatus(run(false, 3, { error: 'Error' }), now)).toMatchObject({ kind: 'stale' });
+    // A run that could not finish is reported as failed (with its time), not as "more than a day ago".
+    expect(auditCheckStatus(run(false, 3, { error: 'Error' }), now)).toMatchObject({ kind: 'failed', at: run(false, 3).finishedAt });
+    expect(auditCheckStatus(run(null, 3), now)).toMatchObject({ kind: 'failed' });
   });
 });

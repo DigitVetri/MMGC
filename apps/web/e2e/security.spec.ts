@@ -45,6 +45,13 @@ test('pages carry a nonce CSP and run without a single CSP violation', async ({ 
   expect(csp).toContain("frame-ancestors 'none'");
   expect(res!.headers()['x-frame-options']).toBe('DENY');
   expect(res!.headers()['strict-transport-security']).toBeUndefined(); // plain-http E2E; HSTS is https-only
+  expect(csp).toContain('report-uri /api/csp-report');
+  expect(res!.headers()['reporting-endpoints']).toBe('csp="/api/csp-report"');
+  const report = await page.request.post('/api/csp-report', {
+    headers: { 'content-type': 'application/csp-report' },
+    data: JSON.stringify({ 'csp-report': { 'document-uri': 'http://x/login?phone=9876543210', 'effective-directive': 'script-src', 'blocked-uri': 'inline' } }),
+  });
+  expect(report.status()).toBe(204);
   // A fresh nonce on every request.
   const again = (await page.request.get('/login')).headers()['content-security-policy'];
   expect(again).not.toBe(csp);
@@ -61,13 +68,18 @@ test('pages carry a nonce CSP and run without a single CSP violation', async ({ 
   expect(violations).toEqual([]);
 });
 
-test('a wrong PIN never reveals the lock; only the right PIN does', async ({ page }) => {
+test('a lock stops guessing and reveals nothing; the right PIN works once it ends', async ({ page }) => {
   await makeCollector('Latha Lock', '9000000091');
   await wrongPins(page, '9000000091', 6); // the 5th locks, but every answer is the same
+  // C1: during the lock even the right PIN gets the same answer (the PIN is not checked at all).
   await login(page, '9000000091', '482915');
-  await expect(page.getByRole('alert').filter({ hasText: 'locked until' })).toBeVisible();
+  await expect(page.getByRole('alert').filter({ hasText: 'do not match' })).toBeVisible();
   const [row] = await sql<{ lock_count: number }>(`SELECT lock_count FROM staff WHERE mobile = '9000000091'`);
   expect(row!.lock_count).toBe(1);
+  // Lock over (moved into the past instead of waiting 15 minutes): the right PIN signs in.
+  await sql(`UPDATE staff SET locked_until = now() - interval '1 minute' WHERE mobile = '9000000091'`);
+  await login(page, '9000000091', '482915');
+  await page.waitForURL((u) => u.pathname === '/');
 });
 
 test('a second lock puts an alert in IT Admin\'s My actions', async ({ page }) => {

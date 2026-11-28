@@ -37,6 +37,7 @@ export default async function AuditPage({ searchParams }: { searchParams: SP }) 
       <PageHeader title={t('title')} subtitle={t('subtitle')} />
       {check.kind === 'ok' && <Alert tone="ok">{ts('auditLastRun', { when: when(check.at) })}</Alert>}
       {check.kind === 'broken' && <Alert tone="danger">{ts('auditLastRunBroken', { when: when(check.at), seq: check.seq })}</Alert>}
+      {check.kind === 'failed' && <Alert tone="danger">{ts('auditLastRunFailed', { when: when(check.at) })}</Alert>}
       {check.kind === 'stale' && <Alert tone="warn">{ts('auditStale', { when: when(check.at) })}</Alert>}
       {check.kind === 'never' && <Alert tone="info">{ts('auditNeverRun')}</Alert>}
       <form className="flex flex-wrap items-end gap-3">

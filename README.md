@@ -39,7 +39,7 @@ docker compose --profile app up -d --build   # web on :3200, worker, migrations,
 curl -s localhost:3200/api/health
 ```
 
-This compose file is for local / VPS-dev use. It binds web to `127.0.0.1:3200` and its defaults are dev-only values. **Production must set these in `.env`** (compose reads `.env` for interpolation, so values there win over the defaults): `APP_ORIGIN` (default `http://localhost:3200`), `WEBAUTHN_RP_ID` (`localhost`), `SESSION_COOKIE_SECURE` (`false`; use `true` on https), `TRUSTED_PROXY_HOPS` (`0` when browsers reach the container directly, `1` behind one reverse proxy), and `DATABASE_URL_DOCKER` / `DATABASE_ADMIN_URL_DOCKER` (the in-network DB URLs; `DATABASE_URL` in `.env` points at `localhost` for host-side tooling, so compose uses its own variable). web and worker connect as `APP_DB_USER` / `APP_DB_PASSWORD` (set it in `.env`; the `app-db-user` service creates the user after migrations). Use a strong owner password in production, never the `mmgc:mmgc` default.
+This compose file is for local / VPS-dev use. It binds web to `127.0.0.1:3200` and its defaults are dev-only values. **Production must set these in `.env`** (compose reads `.env` for interpolation, so values there win over the defaults): `APP_ORIGIN` (default `http://localhost:3200`), `WEBAUTHN_RP_ID` (`localhost`), `SESSION_COOKIE_SECURE` (`false`; use `true` on https), `TRUSTED_PROXY_HOPS` (`0` when browsers reach the container directly, `1` behind one reverse proxy), `APP_DB_PASSWORD` (web and worker connect as `APP_DB_USER`, default `mmgc_web`, with this password; the `app-db-user` service creates the user after migrations), and `DATABASE_OWNER_URL_DOCKER` (the owner, used only by `migrate` and `app-db-user`). Leave `DATABASE_URL_DOCKER` unset unless the app user lives elsewhere; if you set it, it must be the **app user**, never the owner — web and worker refuse to start in production as a superuser or table owner. `DATABASE_URL` in `.env` points at `localhost` for host-side tooling, so compose uses its own variables. web and worker get no owner or admin URL (compose blanks them). Use a strong owner password in production, never the `mmgc:mmgc` default.
 
 - Compose points `S3_ENDPOINT` at the `seaweedfs` container; other values come from `.env`.
 - web and worker use `restart: unless-stopped`. The worker has a healthcheck that passes while its heartbeat row is under 150 s old.
@@ -54,8 +54,11 @@ This compose file is for local / VPS-dev use. It binds web to `127.0.0.1:3200` a
 
 ## Security headers and sign-in protection
 
-- `src/proxy.ts` sends a per-request nonce CSP (`script-src 'nonce-…' 'strict-dynamic'`, no `unsafe-inline` for scripts) and, in https mode (`SESSION_COOKIE_SECURE=true` or production default), HSTS (2 years, sub-domains) and `upgrade-insecure-requests`. The session cookie is then named `__Host-mmgc_session`.
-- Sign-in guessing (D9): locks escalate 15 min → 1 h → 24 h; the second and later locks raise a My-actions item for IT Admin and MD. Failed sign-ins per IP are throttled over a sliding 15-minute window (needs a correct `TRUSTED_PROXY_HOPS`). A wrong PIN never says whether the account exists or is locked.
+- `src/proxy.ts` sends a per-request nonce CSP (`script-src 'nonce-…' 'strict-dynamic'`, no `unsafe-inline` for scripts) and, in https mode (`SESSION_COOKIE_SECURE=true` or production default), HSTS (2 years, sub-domains) and `upgrade-insecure-requests`. The session cookie is then named `__Host-mmgc_session`. CSP violations are posted to `/api/csp-report`, which logs a redacted summary (directive, blocked origin, page path), at most 30 a minute.
+- **HSTS caveat:** `includeSubDomains` makes browsers refuse plain http on *every* sub-domain of the app's host for two years. Serve the app on a host whose sub-domains are all https (e.g. `erp.example.in`, not the bare company domain if other sub-domains still use http), or drop `includeSubDomains` in `security-headers.ts` before the first https launch — it cannot be taken back quickly once browsers have seen it.
+- Sign-in guessing (D9): locks escalate 15 min → 1 h → 24 h; the second and later locks raise a My-actions item for IT Admin and MD. While locked the PIN is not checked at all, and every answer is the same "do not match" (no account or lock oracle); a valid fingerprint / Face ID sign-in still works. Per IP (IPv6 by /64), sign-in pauses for 15 minutes after failures against 10 different accounts or 50 failures; requests with no known IP share one bucket with higher limits, and IT Admin is alerted when it trips. In https mode the server warns at start if `TRUSTED_PROXY_HOPS` is 0.
+- Startup (production): web and worker refuse to start if `DATABASE_URL` is a superuser or (a member of) the table owner.
+- Error logs (D2): in production, error objects printed by Next, `onRequestError` and unhandled rejections are reduced to name, code, digest and stack frames (no message; our own plain-English DomainError messages are kept). Coverage is partial: a library that formats an error into a string itself is not caught.
 - Nightly at 03:30 IST the worker verifies the audit chain (`audit.verify`, stored in `system_job_runs`); the audit page shows that result. A broken chain or a failed backup raises a My-actions item for IT Admin and MD. Each `system.backup` audit row carries the latest audit seq/hash (`auditAnchor`).
 
 ## Backups
@@ -64,6 +67,7 @@ This compose file is for local / VPS-dev use. It binds web to `127.0.0.1:3200` a
 - **Manual commands:**
   - `pnpm --filter @mmgc/worker backup:now`: take a backup now.
   - `pnpm --filter @mmgc/worker restore-drill`: restore the newest backup into a scratch database, check it, then drop it. Run this monthly.
+  - In Docker the worker holds no admin URL; pass it for the drill only: `docker compose run --rm -e DATABASE_ADMIN_URL=postgres://<admin>@postgres:5432/postgres worker node_modules/.bin/tsx src/restore-drill.ts`.
 
 ## Production notes
 

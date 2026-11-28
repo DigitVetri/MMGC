@@ -43,16 +43,23 @@ export async function ensureAppDbUser(client: pg.ClientBase, o: AppDbUserOptions
     const group = await client.query(`SELECT 1 FROM pg_roles WHERE rolname = $1`, [APP_ROLE]);
     if (group.rowCount === 0) throw new Error(`Role ${APP_ROLE} is missing: run the migrations (as the owner) first.`);
 
-    const existing = await client.query<{ rolsuper: boolean; rolcreaterole: boolean; rolbypassrls: boolean; owns: boolean }>(
-      `SELECT r.rolsuper, r.rolcreaterole, r.rolbypassrls,
+    const existing = await client.query<{
+      rolsuper: boolean; rolcreaterole: boolean; rolcreatedb: boolean; rolbypassrls: boolean; owns: boolean; other_roles: string[];
+    }>(
+      `SELECT r.rolsuper, r.rolcreaterole, r.rolcreatedb, r.rolbypassrls,
+              ARRAY(SELECT g.rolname FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid
+                    WHERE m.member = r.oid AND g.rolname <> '${APP_ROLE}' ORDER BY 1)::text[] AS other_roles,
               EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
                       WHERE n.nspname = 'public' AND c.relowner = r.oid) AS owns
          FROM pg_roles r WHERE r.rolname = $1`,
       [o.user],
     );
     const row = existing.rows[0];
-    if (row && (row.rolsuper || row.rolcreaterole || row.rolbypassrls || row.owns)) {
-      throw new Error(`${o.user} is a superuser, may create roles or owns tables: the app must use a separate, non-owner user.`);
+    if (row && (row.rolsuper || row.rolcreaterole || row.rolcreatedb || row.rolbypassrls || row.owns)) {
+      throw new Error(`${o.user} is a superuser, may create roles or databases, or owns tables: the app must use a separate, non-owner user.`);
+    }
+    if (row && row.other_roles.length) {
+      throw new Error(`${o.user} also belongs to ${row.other_roles.join(', ')}: the app user may belong to ${APP_ROLE} only.`);
     }
     if (row) {
       await client.query(`ALTER ROLE ${user} WITH LOGIN PASSWORD ${pass}`);

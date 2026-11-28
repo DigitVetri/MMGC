@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { errorSummary, installRedactedConsole, logRequestError, redactConsoleArgs } from './redacted-errors';
+import { ValidationError } from '@mmgc/platform';
+import { errorSummary, installRedactedConsole, installUnhandledRejectionLog, logRequestError, redactConsoleArgs } from './redacted-errors';
 
 const SECRET = 'invalid input syntax for type uuid: "9876543210" params: 1234 5678 9012';
 
@@ -11,9 +12,27 @@ function pgError() {
 afterEach(() => vi.restoreAllMocks());
 
 describe('errorSummary', () => {
-  it('keeps only name, code (from the cause chain) and digest', () => {
-    expect(errorSummary(pgError())).toEqual({ name: 'Error', code: '22P02', digest: '3971150282' });
-    expect(errorSummary('boom')).toEqual({ name: 'string', code: null, digest: null });
+  it('keeps name, code (from the cause chain), digest and the stack frames — never the message', () => {
+    const s = errorSummary(pgError());
+    expect(s).toMatchObject({ name: 'Error', code: '22P02', digest: '3971150282' });
+    expect(s.stack).toMatch(/^ {4}at /);
+    expect(s.stack).toContain('redacted-errors.test.ts');
+    expect(JSON.stringify(s)).not.toContain('9876543210');
+    expect(JSON.stringify(s)).not.toContain('Failed query');
+    expect(s).not.toHaveProperty('message');
+    expect(errorSummary('boom')).toEqual({ name: 'string', code: null, digest: null, stack: null });
+  });
+
+  it('drops a multi-line message entirely, keeping only frames', () => {
+    const e = new Error(`line one 9876543210\nline two 1234 5678 9012\n    at fake (not-a-frame.ts:1:1)`);
+    expect(errorSummary(e).stack).not.toContain('9876543210');
+    expect(errorSummary(e).stack).not.toContain('1234 5678');
+  });
+
+  it('keeps the message of our own DomainErrors (plain English we wrote, shown to users anyway)', () => {
+    expect(errorSummary(new ValidationError('Please correct the highlighted fields.'))).toMatchObject({
+      name: 'ValidationError', code: 'VALIDATION', message: 'Please correct the highlighted fields.',
+    });
   });
 });
 
@@ -30,7 +49,7 @@ describe('logRequestError (instrumentation onRequestError)', () => {
     expect(line).toContain('3971150282');
     expect(line).toContain('22P02');
     expect(line).toContain('/(app)/customers/page');
-    for (const bad of ['9876543210', '1234 5678', 'Failed query', 'select', 'mmgc_session', 'tok', 'at ']) expect(line).not.toContain(bad);
+    for (const bad of ['9876543210', '1234 5678', 'Failed query', 'select', 'mmgc_session', 'tok', 'phone=']) expect(line).not.toContain(bad);
   });
 
   it('gives an error without a digest its own reference', () => {
@@ -44,9 +63,9 @@ describe('logRequestError (instrumentation onRequestError)', () => {
 
 describe('redacted console (Next prints render errors itself)', () => {
   it('replaces errors in console.error arguments with their summary', () => {
-    expect(redactConsoleArgs([' ⨯', pgError(), 'plain text', { name: 'x' }])).toEqual([
-      ' ⨯', { name: 'Error', code: '22P02', digest: '3971150282' }, 'plain text', { name: 'x' },
-    ]);
+    const [a, b, c, d] = redactConsoleArgs([' ⨯', pgError(), 'plain text', { name: 'x' }]);
+    expect([a, c, d]).toEqual([' ⨯', 'plain text', { name: 'x' }]);
+    expect(b).toMatchObject({ name: 'Error', code: '22P02', digest: '3971150282' });
   });
 
   it('installs once and never lets an error message through', () => {
@@ -62,5 +81,21 @@ describe('redacted console (Next prints render errors itself)', () => {
     } finally {
       console.error = original;
     }
+  });
+});
+
+describe('unhandled rejections', () => {
+  it('are logged once, redacted', () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const handlers: ((r: unknown) => void)[] = [];
+    const proc = { on: (ev: string, h: (r: unknown) => void) => { if (ev === 'unhandledRejection') handlers.push(h); } };
+    installUnhandledRejectionLog(proc);
+    installUnhandledRejectionLog(proc);
+    expect(handlers).toHaveLength(1);
+    handlers[0]!(pgError());
+    const line = JSON.stringify(spy.mock.calls[0]);
+    expect(line).toContain('unhandled rejection');
+    expect(line).toContain('22P02');
+    expect(line).not.toContain('9876543210');
   });
 });

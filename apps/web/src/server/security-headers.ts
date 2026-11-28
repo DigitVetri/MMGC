@@ -16,6 +16,8 @@ export function sessionCookieName(secure: boolean): string {
   return secure ? '__Host-mmgc_session' : 'mmgc_session';
 }
 
+export const CSP_REPORT_PATH = '/api/csp-report';
+
 export function newNonce(): string {
   const bytes = new Uint8Array(16);
   crypto.getRandomValues(bytes);
@@ -37,6 +39,9 @@ export function buildCsp(o: { nonce: string; dev: boolean; secure: boolean }): s
     "base-uri 'self'",
     "form-action 'self'",
     "frame-ancestors 'none'",
+    // Violations are posted to our own endpoint, which logs a redacted summary (src/app/api/csp-report).
+    `report-uri ${CSP_REPORT_PATH}`,
+    'report-to csp',
   ];
   if (o.secure) d.push('upgrade-insecure-requests');
   return d.join('; ');
@@ -47,6 +52,7 @@ export const HSTS = 'max-age=63072000; includeSubDomains';
 export function responseSecurityHeaders(o: { csp: string; secure: boolean }): Record<string, string> {
   return {
     'Content-Security-Policy': o.csp,
+    'Reporting-Endpoints': `csp="${CSP_REPORT_PATH}"`,
     ...(o.secure ? { 'Strict-Transport-Security': HSTS } : {}),
   };
 }

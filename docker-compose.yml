@@ -54,6 +54,9 @@ services:
     env_file: [.env]
     environment:
       DATABASE_URL: "${DATABASE_URL_DOCKER:-postgres://${APP_DB_USER:-mmgc_web}:${APP_DB_PASSWORD:-}@postgres:5432/mmgc}"
+      # I3: env_file (.env) also holds the owner / admin URLs for host-side tooling; the app never gets them.
+      DATABASE_OWNER_URL: ""
+      DATABASE_ADMIN_URL: ""
       S3_ENDPOINT: "http://seaweedfs:8333"
       APP_ORIGIN: "${APP_ORIGIN:-http://localhost:3200}"
       WEBAUTHN_RP_ID: "${WEBAUTHN_RP_ID:-localhost}"
@@ -72,7 +75,10 @@ services:
     environment:
       # Also pg-boss and the nightly pg_dump; the app user owns the pgboss schema and can read everything it dumps.
       DATABASE_URL: "${DATABASE_URL_DOCKER:-postgres://${APP_DB_USER:-mmgc_web}:${APP_DB_PASSWORD:-}@postgres:5432/mmgc}"
-      DATABASE_ADMIN_URL: "${DATABASE_ADMIN_URL_DOCKER:-postgres://mmgc:mmgc@postgres:5432/postgres}"
+      # I3: no owner / admin credentials in the long-running worker. The monthly restore drill gets the admin URL only
+      # for that one run: docker compose run --rm -e DATABASE_ADMIN_URL=… worker node_modules/.bin/tsx src/restore-drill.ts
+      DATABASE_OWNER_URL: ""
+      DATABASE_ADMIN_URL: ""
       S3_ENDPOINT: "http://seaweedfs:8333"
     restart: unless-stopped
     healthcheck:

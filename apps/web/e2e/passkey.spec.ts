@@ -15,7 +15,7 @@ test('add this device, then sign in with fingerprint / Face ID — no PIN, no co
   await page.getByLabel('Device name').fill('Pooja laptop');
   // D12: the PIN is asked again before a device is added.
   await page.getByRole('button', { name: 'Add this device' }).click();
-  await expect(page.getByText('Type your PIN (6 digits) before adding a device.')).toBeVisible();
+  await expect(page.getByText('Type your PIN (4 to 6 digits) before adding a device.')).toBeVisible();
   await page.getByLabel('Your PIN').fill('111112');
   await page.getByRole('button', { name: 'Add this device' }).click();
   await expect(page.getByText('Your PIN is not right.')).toBeVisible();

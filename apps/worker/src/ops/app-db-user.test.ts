@@ -4,7 +4,7 @@ import pg from 'pg';
 import PgBoss from 'pg-boss';
 import { auditLog, createDb, eq } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
-import { recordAudit } from '@mmgc/platform';
+import { dbRoleProblem, recordAudit } from '@mmgc/platform';
 import { spawnSync } from 'node:child_process';
 import { ensureAppDbUser } from './app-db-user';
 
@@ -94,6 +94,8 @@ describe('ensureAppDbUser (D10 ops step)', () => {
       expect(await sqlState(c, `SET session_replication_role = replica`)).toBe('42501'); // would skip triggers
       expect(await sqlState(c, `CREATE TABLE public.sneaky (id int)`)).toBe('42501');
       expect(await sqlState(c, `DROP FUNCTION forbid_mutation() CASCADE`)).toBe('42501');
+      const [seq] = (await c.query(`SELECT schemaname || '.' || sequencename AS s FROM pg_sequences WHERE schemaname = 'public' LIMIT 1`)).rows;
+      expect(await sqlState(c, `SELECT setval('${seq.s}', 1)`)).toBe('42501'); // cannot rewind a sequence
     });
   });
 
@@ -144,6 +146,33 @@ describe('ensureAppDbUser (D10 ops step)', () => {
     } finally {
       await owner2.end();
       await t2.drop();
+    }
+  });
+
+  it('startup check: the app user passes, the owner / a superuser is refused', async () => {
+    await ensureAppDbUser(owner, { user: USER, password: PASSWORD, database: new URL(t.url).pathname.slice(1) }); // earlier tests rotated it
+    const { db, pool } = createDb(urlAs(USER, PASSWORD), { max: 1 });
+    try {
+      expect(await dbRoleProblem(db)).toBeNull();
+    } finally {
+      await pool.end();
+    }
+    expect(await dbRoleProblem(t.db)).toMatch(/superuser|owns/);
+  });
+
+  it('refuses a role that may create databases or belongs to any role besides mmgc_app', async () => {
+    const database = new URL(t.url).pathname.slice(1);
+    const other = `${USER}_x`;
+    await owner.query(`CREATE ROLE ${other} LOGIN CREATEDB`);
+    try {
+      await expect(ensureAppDbUser(owner, { user: other, password: PASSWORD, database })).rejects.toThrow(/separate/);
+      await owner.query(`ALTER ROLE ${other} NOCREATEDB`);
+      await owner.query(`GRANT pg_read_all_data TO ${other}`);
+      await expect(ensureAppDbUser(owner, { user: other, password: PASSWORD, database })).rejects.toThrow(/pg_read_all_data/);
+    } finally {
+      await owner.query(`REASSIGN OWNED BY ${other} TO CURRENT_USER`);
+      await owner.query(`DROP OWNED BY ${other}`);
+      await owner.query(`DROP ROLE ${other}`);
     }
   });
 
