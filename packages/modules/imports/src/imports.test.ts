@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FakeAiProvider, type AiProvider, type ExplainIssuesInput, type SuggestColumnMappingInput } from '@mmgc/ai';
 import { nextCid, vaultAad } from '@mmgc/customers';
@@ -12,7 +13,7 @@ import { makeStaff, seedBranch, seedConcern, type TestStaff } from '@mmgc/platfo
 import type { MappingOptions } from './checks';
 import {
   acceptImport, commitImport, confirmImportMapping, createImportBatch, detectSheets, dryRunImport, explainImportIssues, exportImportReportXlsx,
-  getImportReport, getIssueFacets, listImportBatches, listImportIssues, listSubtotalChecks, queryImportIssues, resolveImportIssue,
+  getImportReport, getIssueFacets, getMappingSamples, listImportBatches, openImportFile, listImportIssues, listSubtotalChecks, queryImportIssues, resolveImportIssue,
   resolveImportIssueGroup, runImportChecks, saveImportMapping, suggestImportMapping,
 } from './imports';
 import { readWorkbook } from './reader';
@@ -85,7 +86,19 @@ describe('upload', () => {
     const bytes = await sheetFile(cleanCustomers(2, { firstCid: 800 }));
     const first = await upload(bytes);
     expect(first.existing).toBe(false);
-    expect(s3.objects.get(`mmgc-files-test/imports/${first.batchId}.xlsx`)).toEqual(bytes);
+    // Sealed in the app before it is stored: the object is not the file, and only this batch's AAD opens it.
+    const stored = s3.objects.get(`mmgc-files-test/imports/${first.batchId}.xlsx`)!;
+    expect(Buffer.from(stored).equals(Buffer.from(bytes))).toBe(false);
+    expect(Buffer.from(stored).includes(Buffer.from('xl/worksheets'))).toBe(false);
+    expect(openImportFile(stored, first.batchId)).toEqual(bytes);
+    expect(() => openImportFile(stored, randomUUID())).toThrow();
+    // Masked samples were stored at upload: the mapping screen does not read the file again.
+    const saved = s3.objects.get(`mmgc-files-test/imports/${first.batchId}.xlsx`)!;
+    s3.objects.delete(`mmgc-files-test/imports/${first.batchId}.xlsx`);
+    const samples = await getMappingSamples(db, s3, it_.actor, first.batchId);
+    expect(samples.MASTER!['Full name']).toEqual(['T. C. XXX', 'T.', 'T. C. XXX']);
+    expect(JSON.stringify(samples)).not.toMatch(/Test Customer|98000/);
+    s3.objects.set(`mmgc-files-test/imports/${first.batchId}.xlsx`, saved);
     expect(await upload(bytes)).toEqual({ batchId: first.batchId, existing: true });
     const [b] = await db.select().from(importBatches).where(eq(importBatches.id, first.batchId));
     expect(b!.status).toBe('DRAFT');
@@ -314,6 +327,34 @@ describe('issues gate the commit; decisions are honoured', () => {
     const report = await runImportChecks(db, s3, it_.actor, batchId);
     expect((await queryImportIssues(db, it_.actor, batchId, { code: 'CUSTOMER_ALREADY_EXISTS' })).total).toBe(1);
     expect(report.batch.status).toBe('CHECKED');
+  });
+});
+
+describe('CID lock order', () => {
+  it('a registration running during the commit waits and continues above the highest imported CID', async () => {
+    const custs = cleanCustomers(3, { firstCid: 20_001 });
+    const { batchId } = await upload(await sheetFile(custs));
+    await mapAll(batchId);
+    await runImportChecks(db, s3, it_.actor, batchId);
+    await acceptImport(db, md.actor, batchId, await version(batchId));
+    const ho = await seedBranch(db, 'HO');
+    const commit = commitImport(db, md.actor, batchId);
+    // Wait until the commit holds the counter row (a NOWAIT lock attempt then fails with 55P03).
+    for (let i = 0; i < 200; i++) {
+      const locked = await t.pool.query(`BEGIN; SELECT 1 FROM counters WHERE name = 'customer.cid' FOR UPDATE NOWAIT`).then(() => false, (e: { code?: string }) => e.code === '55P03');
+      await t.pool.query('ROLLBACK').catch(() => {});
+      if (locked) break;
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    // Registration-shaped: next CID then insert, in one transaction.
+    const registration = db.transaction(async (tx) => {
+      const cid = await nextCid(tx);
+      await tx.insert(customers).values({ cid, branchId: ho.id, fullName: 'Walk In Later', nameNormalised: 'walk in later' });
+      return cid;
+    });
+    const [r, cid] = await Promise.all([commit, registration]);
+    expect(r.customersCreated).toBe(3);
+    expect(Number(cid.slice(3))).toBeGreaterThan(20_003);
   });
 });
 

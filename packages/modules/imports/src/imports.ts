@@ -5,7 +5,7 @@ import { AiError, maskIssueExample, maskSamples, type AiProvider } from '@mmgc/a
 import { CID_COUNTER, ensureCidCounterAbove, vaultAad } from '@mmgc/customers';
 import {
   alias, and, asc, branches, concerns, count, customerEvents, customerPhones, customers, desc, eq, importBatches, importIssues,
-  importMappingTemplates, importRows, isNotNull, isNull, isUniqueViolation, kycSecrets, loanEvents, loans, sql, staff,
+  importMappingTemplates, importRows, inArray, isNotNull, isNull, isUniqueViolation, kycSecrets, loanEvents, loans, sql, staff,
   staffAliases, type Db, type DbOrTx, type Tx,
 } from '@mmgc/db';
 import {
@@ -41,7 +41,11 @@ export const importS3Key = (batchId: string, ext: 'xlsx' | 'csv') => `imports/${
 // ------------------------------------------------------------------ stored shapes (jsonb, owned by this module)
 
 /** import_batches.sheets */
-interface StoredSheets { v: 1; kind: FileKind; date1904: boolean; layouts: SheetLayout[]; unreadable: WorkbookScan['unreadable'] }
+interface StoredSheets {
+  v: 1; kind: FileKind; date1904: boolean; layouts: SheetLayout[]; unreadable: WorkbookScan['unreadable'];
+  /** Masked samples per sheet/header (maskSamples), taken at upload so pages never re-read the file. */
+  samples?: Record<string, Record<string, string[]>>;
+}
 
 interface TotalsJson {
   customers: number;
@@ -104,7 +108,7 @@ const storedMapping = (b: BatchRow): StoredMapping | null => (b.mapping as Store
 const storedTotals = (b: BatchRow): StoredTotals | null => (b.totals as StoredTotals | null) ?? null;
 
 async function fileBytes(s3: S3Client, b: BatchRow): Promise<Uint8Array> {
-  return getObjectBytes(s3, filesBucket(), b.s3Key);
+  return openImportFile(await getObjectBytes(s3, filesBucket(), b.s3Key), b.id);
 }
 
 function scanOf(s: StoredSheets): WorkbookScan {
@@ -120,6 +124,21 @@ const statusError = (b: BatchRow, what: string) => {
 };
 
 const ctxOf = (actor: Actor, batchId: string) => ({ actorStaffId: actor.staffId, entityType: ENTITY, entityId: batchId });
+
+/** AAD binding a stored import file to its batch. */
+export const importFileAad = (batchId: string) => `import-file:${batchId}`;
+const SEALED_PREFIX = 'MMGC-IMPORT-1\n';
+
+/** The bytes as stored: a marker line + encryptSecret(base64(file), importFileAad(batchId)). */
+export function sealImportFile(bytes: Uint8Array, batchId: string): Uint8Array {
+  return new TextEncoder().encode(SEALED_PREFIX + encryptSecret(Buffer.from(bytes).toString('base64'), importFileAad(batchId)));
+}
+
+export function openImportFile(stored: Uint8Array, batchId: string): Uint8Array {
+  const text = new TextDecoder().decode(stored);
+  if (!text.startsWith(SEALED_PREFIX)) throw new ConflictError('The stored import file is not in the expected sealed form. Upload the file again.');
+  return new Uint8Array(Buffer.from(decryptSecret(text.slice(SEALED_PREFIX.length), importFileAad(batchId)), 'base64'));
+}
 
 function sha256(bytes: Uint8Array): string {
   return createHash('sha256').update(bytes).digest('hex');
@@ -182,7 +201,7 @@ export async function createImportBatch(
   if (same) return { batchId: same.id, existing: true };
   let scan: WorkbookScan;
   try {
-    scan = scanWorkbook(file.bytes, kind);
+    scan = scanWorkbook(file.bytes, kind, { samples: 8 });
   } catch (e) {
     return unreadable(e);
   }
@@ -194,8 +213,10 @@ export async function createImportBatch(
   const key = importS3Key(id, kind);
   const bucket = filesBucket();
   await ensureBucket(s3, bucket);
-  await putObject(s3, bucket, key, file.bytes, mime);
-  const sheets: StoredSheets = { v: 1, kind, date1904: scan.date1904, layouts: scan.layouts, unreadable: scan.unreadable };
+  // The file is sealed in the app (AES-256-GCM, AAD bound to the batch) before it leaves for S3 / SeaweedFS.
+  await putObject(s3, bucket, key, sealImportFile(file.bytes, id), 'application/octet-stream');
+  const samples = Object.fromEntries(Object.entries(scan.samples).map(([sheet, cols]) => [sheet, maskSamples(cols, 5)]));
+  const sheets: StoredSheets = { v: 1, kind, date1904: scan.date1904, layouts: scan.layouts, unreadable: scan.unreadable, samples };
   const fileName = cleanFileName(file.name);
   try {
     await db.transaction(async (tx) => {
@@ -226,8 +247,8 @@ export async function suggestImportMapping(db: Db, s3: S3Client, ai: AiProvider 
   assertCan(actor, 'import.run');
   const b = await loadBatch(db, batchId);
   const stored = storedSheets(b);
-  const needsSamples = ai !== null;
-  const scan = needsSamples ? scanWorkbook(await fileBytes(s3, b), stored.kind, { samples: 8 }) : null;
+  // Masked samples were taken at upload (never re-read the file here); older batches fall back to a scan.
+  const storedSamples = stored.samples ?? (ai ? maskedSamplesFromScan(scanWorkbook(await fileBytes(s3, b), stored.kind, { samples: 8 })) : {});
   const templates = await db.select().from(importMappingTemplates).orderBy(desc(importMappingTemplates.updatedAt));
   const out: MappingSuggestion[] = [];
   for (const layout of stored.layouts) {
@@ -254,12 +275,12 @@ export async function suggestImportMapping(db: Db, s3: S3Client, ai: AiProvider 
     const open = rules.filter((r) => r.field === null && r.source === 'NONE' && !/already used/.test(r.reason));
     if (ai && open.length > 0) {
       const taken = new Set(rules.map((r) => r.field).filter(Boolean));
-      const samples = scan?.samples[layout.sheet] ?? {};
+      const samples = storedSamples[layout.sheet] ?? {};
       const headers = open.map((r) => r.header);
       try {
         const res = await ai.suggestColumnMapping({
           headers,
-          maskedSamples: maskSamples(Object.fromEntries(headers.map((h) => [h, samples[h] ?? []]))),
+          maskedSamples: Object.fromEntries(headers.map((h) => [h, samples[h] ?? []])),
           targetFields: IMPORT_TARGET_FIELDS.filter((f) => !taken.has(f.field)).map((f) => ({ field: f.field, description: f.description })),
         }, ctxOf(actor, batchId));
         for (const m of res.mappings) {
@@ -802,8 +823,17 @@ async function applyCommit(tx: Tx, actor: Actor, b: BatchRow): Promise<Applied> 
   });
   if (plan.customers.length === 0) throw new ValidationError('Every row was left out; there is nothing to import.');
 
-  // Things that may have changed since the checks ran.
-  const clash = plan.customers.find((c) => ctx.existingCids.has(c.cid));
+  // Lock order: take the CID counter row FIRST (ensureCidCounterAbove holds it until this transaction ends), then
+  // re-read which CIDs exist. A registration (nextCid) waits for this commit and then continues above the highest
+  // imported CID, so no CID can be handed out twice. A commit therefore pauses new registrations while it runs.
+  const maxCid = plan.customers.reduce((m, c) => Math.max(m, parseCid(c.cid) ?? 0), 0);
+  if (maxCid > 0) await ensureCidCounterAbove(tx, `CID${String(maxCid).padStart(4, '0')}`);
+  const plannedCids = plan.customers.map((c) => c.cid);
+  const taken = new Set<string>();
+  for (const part of chunks(plannedCids, 1000)) {
+    for (const r of await tx.select({ cid: customers.cid }).from(customers).where(inArray(customers.cid, part))) taken.add(r.cid);
+  }
+  const clash = plan.customers.find((c) => taken.has(c.cid));
   if (clash) throw new ConflictError(`${clash.cid} was registered after the checks ran. Run the checks again.`);
   const loanClash = plan.customers.flatMap((c) => c.loans).find((l) => ctx.existingLoanKeys.has(loanKey(l.concernCode, l.subHead)));
   if (loanClash) throw new ConflictError(`Loan ${loanClash.subHead} was added after the checks ran. Run the checks again.`);
@@ -827,9 +857,6 @@ async function applyCommit(tx: Tx, actor: Actor, b: BatchRow): Promise<Applied> 
     }))).returning({ id: customers.id, cid: customers.cid });
     for (const r of inserted) idByCid.set(r.cid, r.id);
   }
-  const maxCid = plan.customers.reduce((m, c) => Math.max(m, parseCid(c.cid) ?? 0), 0);
-  if (maxCid > 0) await ensureCidCounterAbove(tx, `CID${String(maxCid).padStart(4, '0')}`);
-
   // Phones
   const phoneRows = plan.customers.flatMap((c) => c.phones.map((phone, i) => ({
     customerId: idByCid.get(c.cid)!, phone, phoneHash: lookupHash('PHONE', phone), isPrimary: i === 0, createdBy: actor.staffId,
@@ -1029,18 +1056,21 @@ export async function exportImportReportXlsx(db: DbOrTx, actor: Actor, batchId: 
 }
 
 
-/** A few masked values per column (names -> initials, digits of numbers -> X) so a person can confirm the mapping. */
+function maskedSamplesFromScan(scan: WorkbookScan): Record<string, Record<string, string[]>> {
+  return Object.fromEntries(Object.entries(scan.samples).map(([sheet, cols]) => [sheet, maskSamples(cols, 5)]));
+}
+
+/** A few masked values per column (names -> initials, digits of numbers -> X), stored at upload — no file read. */
 export async function getMappingSamples(db: DbOrTx, s3: S3Client, actor: Actor, batchId: string): Promise<Record<string, Record<string, string[]>>> {
   assertCan(actor, 'import.run');
   const b = await loadBatch(db, batchId);
   const stored = storedSheets(b);
-  let scan: WorkbookScan;
+  if (stored.samples) return Object.fromEntries(Object.entries(stored.samples).map(([sheet, cols]) => [sheet, Object.fromEntries(Object.entries(cols).map(([h, v]) => [h, v.slice(0, 3)]))]));
   try {
-    scan = scanWorkbook(await fileBytes(s3, b), stored.kind, { samples: 6 });
+    return maskedSamplesFromScan(scanWorkbook(await fileBytes(s3, b), stored.kind, { samples: 6 }));
   } catch (e) {
     return unreadable(e);
   }
-  return Object.fromEntries(Object.entries(scan.samples).map(([sheet, cols]) => [sheet, maskSamples(cols, 3)]));
 }
 
 /** Branches and concerns a person can choose as defaults on the mapping step. */
