@@ -26,6 +26,18 @@ export default tseslint.config(
     },
   },
   {
+    // Test-only fixtures (a committed test signing key, synthetic QR builders) must never reach app code. A later
+    // no-restricted-imports entry replaces an earlier one, so the drizzle-orm rule is repeated here.
+    files: ['**/*.{ts,tsx,mts,mjs}'],
+    ignores: ['**/*.test.{ts,tsx}', '**/e2e/**', 'packages/modules/kyc/src/testing/**', '**/testing/**'],
+    rules: {
+      'no-restricted-imports': ['error', {
+        paths: [{ name: 'drizzle-orm', message: 'Import operators from @mmgc/db instead.' }],
+        patterns: [{ group: ['@mmgc/kyc/testing', '@mmgc/kyc/testing/*'], message: 'Test-only fixtures: import only from tests and E2E.' }],
+      }],
+    },
+  },
+  {
     files: ['packages/db/**'],
     rules: { 'no-restricted-imports': 'off' },
   },
