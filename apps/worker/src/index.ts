@@ -1,6 +1,7 @@
 import PgBoss from 'pg-boss';
 import { createDb } from '@mmgc/db';
 import { cleanupAuth } from './jobs/cleanup';
+import { runComplaintOverdue } from './jobs/complaint-overdue';
 import { beat } from './jobs/heartbeat';
 import { runBackup } from './jobs/backup';
 import { runAndRecordBackup } from './jobs/backup-record';
@@ -17,6 +18,8 @@ const TZ = { tz: 'Asia/Kolkata' };
 const jobs: { name: string; cron: string; queue: Omit<PgBoss.Queue, 'name'>; run: () => Promise<unknown> }[] = [
   { name: 'heartbeat', cron: '* * * * *', queue: { retryLimit: 0, expireInSeconds: 120 }, run: () => beat(db) },
   { name: 'auth-cleanup', cron: '30 2 * * *', queue: { retryLimit: 1, retryDelay: 60, expireInSeconds: 900 }, run: () => cleanupAuth(db) },
+  // T4: overdue complaints -> My actions (owner + OH), every morning IST.
+  { name: 'complaint-overdue', cron: '15 7 * * *', queue: { retryLimit: 2, retryDelay: 300, expireInSeconds: 900 }, run: () => runComplaintOverdue(db) },
   {
     name: 'nightly-backup',
     cron: '0 1 * * *',
