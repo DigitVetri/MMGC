@@ -732,7 +732,12 @@ export async function resolveImportIssueGroup(db: Db, actor: Actor, input: unkno
     if (b.status !== 'CHECKED') throw statusError(b, 'change decisions on issues');
     const changed = await tx.update(importIssues)
       .set({ resolution: { action: v.action, reason: v.reason }, resolvedBy: actor.staffId, resolvedAt: new Date() })
-      .where(and(eq(importIssues.batchId, b.id), eq(importIssues.code, v.code), isNull(importIssues.resolution)))
+      .where(and(
+        eq(importIssues.batchId, b.id), eq(importIssues.code, v.code), isNull(importIssues.resolution),
+        // Per-issue limits win over the code's default (e.g. an inferred subtotal that may be a loan cannot be accepted).
+        v.action === 'ACCEPT' && info.severity === 'BLOCKER' ? sql`(${importIssues.suggestion}->>'canAccept')::boolean = true` : undefined,
+        v.action === 'EXCLUDE' ? sql`(${importIssues.suggestion}->>'canExclude')::boolean = true` : undefined,
+      ))
       .returning({ id: importIssues.id });
     await tx.update(importBatches).set({ version: b.version + 1 }).where(eq(importBatches.id, b.id));
     await recordAudit(tx, {

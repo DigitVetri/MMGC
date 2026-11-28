@@ -60,6 +60,8 @@ export interface IssueSuggestion {
   staffNameNormalised?: string;
   candidates?: { staffId: string; name: string; score: number }[];
   rows?: number;
+  /** Loan rows a subtotal was compared with (what accepting a difference imports). */
+  loanRows?: number[];
 }
 
 export interface IssueOut {
@@ -172,6 +174,8 @@ export const loanKey = (concernCode: string, subHead: string) => `${concernCode.
 const filled = (c: Cell | undefined): c is Cell => !!c && c.text.trim() !== '';
 /** A copy of a merged cell from a row above (not the cell where the value was typed). */
 const isVerticalCopy = (c: Cell | undefined, row: number) => !!c?.merge && !c.merge.origin && c.merge.vertical && c.merge.firstRow < row;
+/** Any copy of a merged cell (not the cell where the value was typed). */
+const isMergeCopy = (c: Cell | undefined) => !!c?.merge && !c.merge.origin;
 const sameName = (a: string, b: string | null) => !b || normaliseName(a) === normaliseName(b) || nameSimilarity(a, b) >= NAME_MATCH_THRESHOLD;
 const rowsList = (rows: number[]) => (rows.length <= 5 ? rows.join(', ') : `${rows.slice(0, 5).join(', ')} and ${rows.length - 5} more`);
 
@@ -323,12 +327,16 @@ class Engine {
       return;
     }
     const get = (f: ImportTargetField) => this.cell(st, r, f);
+    // Any copy of a merged cell (vertical, horizontal or 2-D) is empty for amounts: the amount counts once, at its origin.
     const moneyCell = (f: ImportTargetField) => {
       const c = get(f);
-      return isVerticalCopy(c, r.rowNumber) ? undefined : c;
+      return isMergeCopy(c) ? undefined : c;
     };
     const ownContent = r.cells.some((c) => filled(c) && !(c.merge && !c.merge.origin && c.merge.firstRow < r.rowNumber));
-    const subHeadText = isVerticalCopy(get('subHead'), r.rowNumber) ? null : cleanText(get('subHead'));
+    const subHeadWritten = isVerticalCopy(get('subHead'), r.rowNumber) ? null : cleanText(get('subHead'));
+    // "Total" / "Sub total" written in the Sub head column is a subtotal label, never a loan number.
+    const subHeadIsLabel = !!subHeadWritten && TOTAL_RE.test(subHeadWritten);
+    const subHeadText = subHeadIsLabel ? null : subHeadWritten;
     const sno = cleanText(get('sno'));
     const typeText = cleanText(get('loanType'));
     const cidRes = parseCidCell(get('cid'));
@@ -336,14 +344,34 @@ class Engine {
     const money = new Map<SubtotalField, MoneyResult>();
     for (const f of SUBTOTAL_FIELDS) money.set(f, parseMoneyCell(moneyCell(f)));
     const hasMoney = [...money.values()].some((m) => m.status === 'ok');
-    const label = r.cells.find((c) => filled(c) && c.kind === 'string' && TOTAL_RE.test(c.text));
+    const label = (subHeadIsLabel ? get('subHead') : undefined) ?? r.cells.find((c) => filled(c) && c.kind === 'string' && TOTAL_RE.test(c.text));
     const sumFormula = SUBTOTAL_FIELDS.some((f) => SUM_FORMULA_RE.test(moneyCell(f)?.formula ?? ''));
-    const blockRows = st.block?.rows.length ?? 0;
     const cidOk = cidRes.status === 'ok' ? cidRes.cid : null;
-    const implicit = !sno && !typeText && blockRows > 0 && (cidRes.status === 'empty' || cidOk === st.block?.cid) && (!nameText || sameName(nameText, st.block?.name ?? null));
-    if (hasMoney && !subHeadText && (label || sumFormula || implicit)) {
-      this.subtotal(st, r, rowIndex, raw, money, label, cidOk);
+    if (!subHeadText && (label || sumFormula)) {
+      if (hasMoney) this.subtotal(st, r, rowIndex, raw, money, label, cidOk, null);
+      else {
+        this.rows.push({ ...base, kind: 'IGNORED' });
+        this.issue('ROW_SKIPPED', at, 'This total row has no amounts; it is not imported and nothing is checked against it.');
+      }
       return;
+    }
+    const block = st.block;
+    const blockCid = cidOk ?? block?.cid ?? null;
+    const blockLoans = (block?.rows ?? []).filter((l) => blockCid === null || l.cid === blockCid);
+    const implicitShape = hasMoney && !subHeadText && !sno && !typeText && blockLoans.length > 0
+      && (cidRes.status === 'empty' || cidOk === block?.cid) && (!nameText || sameName(nameText, block?.name ?? null));
+    if (implicitShape) {
+      // Only when it adds up to the loans above, or when S.No / Type are mapped (and empty here); otherwise it is a
+      // loan row without a loan number (MISSING_SUB_HEAD below).
+      const addsUp = SUBTOTAL_FIELDS.some((f) => {
+        const m = money.get(f)!;
+        return m.status === 'ok' && m.paise === blockLoans.reduce((a, l) => a + (l.money[f] ?? 0n), 0n);
+      });
+      const structural = st.fieldIdx.has('sno') || st.fieldIdx.has('loanType');
+      if (addsUp || structural) {
+        this.subtotal(st, r, rowIndex, raw, money, undefined, cidOk, addsUp ? 'ADDS_UP' : 'STRUCTURE');
+        return;
+      }
     }
     if (!ownContent || (!subHeadText && cidRes.status === 'empty' && !hasMoney)) {
       this.rows.push({ ...base, kind: 'IGNORED' });
@@ -353,7 +381,10 @@ class Engine {
     this.data(st, r, rowIndex, raw, money);
   }
 
-  private subtotal(st: SheetState, r: DataRow, rowIndex: number, raw: Record<string, string>, money: Map<SubtotalField, MoneyResult>, label: Cell | undefined, cid: string | null) {
+  private subtotal(
+    st: SheetState, r: DataRow, rowIndex: number, raw: Record<string, string>, money: Map<SubtotalField, MoneyResult>, label: Cell | undefined,
+    cid: string | null, implicit: 'ADDS_UP' | 'STRUCTURE' | null,
+  ) {
     const sheet = st.layout.sheet;
     const at = { sheet, row: r.rowNumber };
     const block = st.block;
@@ -374,6 +405,11 @@ class Engine {
       if (equalsSheet && !equalsBlock) grand = true;
     }
     const forCid = grand ? null : cid ?? block?.cid ?? null;
+    const summed = (block?.rows ?? []).filter((l) => forCid === null || l.cid === forCid).map((l) => l.rowNumber);
+    const rowsText = summed.length ? `row${summed.length === 1 ? '' : 's'} ${rowsList(summed)}` : 'no loan rows';
+    if (implicit && forCid) {
+      this.issue('IMPLICIT_SUBTOTAL', { ...at, cid: forCid }, `This row has amounts but no loan number${implicit === 'STRUCTURE' ? ', S.No or type' : ''}, so it is taken as the subtotal of ${forCid} (${rowsText})${implicit === 'ADDS_UP' ? ', because it adds up to them' : ''}. If it is a loan, add its loan number and upload again.`);
+    }
     for (const [f, v] of Object.entries(values) as [SubtotalField, bigint][]) {
       const computed = grand ? st.sheetSum[f] : blockSum(f, forCid);
       const column = this.header(st, f);
@@ -383,7 +419,11 @@ class Engine {
       if (grand) {
         this.issue('SHEET_TOTAL_MISMATCH', { ...at, column }, `Grand total ${column} is ${formatINR(v)} but the loan rows on sheet "${sheet}" add up to ${formatINR(computed)} (difference ${formatINR(diff)}).`);
       } else {
-        this.issue('SUBTOTAL_MISMATCH', { ...at, column, cid: forCid ?? undefined }, `Subtotal for ${forCid ?? 'the customer above'}: ${column} is ${formatINR(v)} but the loan rows add up to ${formatINR(computed)} (difference ${formatINR(diff)}).`);
+        // Accepting imports exactly the loan rows named here; an inferred subtotal might itself be a loan, so it cannot be accepted.
+        const mayBeLoan = implicit === 'STRUCTURE';
+        this.issue('SUBTOTAL_MISMATCH', { ...at, column, cid: forCid ?? undefined },
+          `Subtotal for ${forCid ?? 'the customer above'}: ${column} is ${formatINR(v)} but the loan ${rowsText} add up to ${formatINR(computed)} (difference ${formatINR(diff)}). Accepting imports exactly those loan rows.${mayBeLoan ? ` Row ${r.rowNumber} has no loan number, so it was taken as a subtotal — if it is a loan, add its loan number and upload again.` : ''}`,
+          { rows: summed.length, loanRows: summed, ...(mayBeLoan ? { canAccept: false, fix: 'Add the loan number if this row is a loan, or correct the subtotal, then upload again.' } : {}) });
       }
     }
     if (!grand && forCid) {
@@ -409,9 +449,12 @@ class Engine {
     const c = this.cell(st, r, f);
     const column = this.header(st, f);
     const at = { sheet: st.layout.sheet, row: r.rowNumber, column };
-    if (isVerticalCopy(c, r.rowNumber)) return null;
-    if (c?.merge?.origin && c.merge.vertical) {
-      this.issue('MERGED_AMOUNT', at, `${column} is merged over rows ${c.merge.firstRow}–${c.merge.lastRow}; it is counted once, on row ${c.merge.firstRow}.`);
+    if (isMergeCopy(c)) return null;
+    if (c?.merge?.origin) {
+      const across = c.merge.lastCol > c.merge.firstCol;
+      const where = c.merge.vertical && across ? `over rows ${c.merge.firstRow}–${c.merge.lastRow} and several columns`
+        : c.merge.vertical ? `over rows ${c.merge.firstRow}–${c.merge.lastRow}` : 'across several columns on this row';
+      this.issue('MERGED_AMOUNT', at, `${column} is merged ${where}; it is counted once, here, and the other merged cells are taken as empty.`);
     }
     const m = parseMoneyCell(c);
     if (m.status === 'empty') return null;

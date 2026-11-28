@@ -234,6 +234,74 @@ describe('runChecks: every issue kind is reported with sheet / row / column', ()
   });
 });
 
+describe('runChecks: layouts that must never import wrong balances (review #1–3)', () => {
+  it('#1 a subtotal labelled in the Sub head column is a subtotal, never a loan (no carried CID, no defaults)', async () => {
+    const rows: SheetValue[][] = [
+      ['S.No', 'CID', 'Name', 'Sub head', 'Pending principal', 'Pending int'],
+      [1, 'CID0501', 'A', 'GRC 1', 100, 1],
+      [2, 'CID0501', 'A', 'GRC 2', 200, 2],
+      [null, null, null, 'Sub Total', 300, 3],
+      [3, 'CID0502', 'B', 'GRC 3', 50, 0],
+      [null, null, null, 'TOTAL', null, null],
+    ];
+    const out = await check([{ name: 'S', rows }], { options: { defaultLoanType: 'GOLD', defaultConcernCode: 'GRC' } });
+    expect(out.rows.filter((r) => r.kind === 'DATA').map((r) => r.subHead)).toEqual(['GRC 1', 'GRC 2', 'GRC 3']);
+    expect(out.rows.find((r) => r.rowNumber === 4)!.kind).toBe('SUBTOTAL');
+    expect(out.rows.find((r) => r.rowNumber === 6)!.kind).toBe('IGNORED');
+    expect(out.issues.some((i) => i.code === 'CID_CARRIED_DOWN')).toBe(false);
+    expect(out.totals.perCustomerPaise).toEqual({ CID0501: 30300n, CID0502: 5000n });
+    expect(out.totals.loans).toBe(3);
+  });
+
+  it('#2 a row with amounts but no loan number is a subtotal only when it adds up (or S.No/Type are mapped and empty); otherwise a loan missing its number', async () => {
+    // No S.No / Type columns; the amounts do not equal the block -> it is a loan row without a loan number.
+    const loanLike: SheetValue[][] = [
+      ['CID', 'Name', 'Sub head', 'Pending principal', 'Pending int'],
+      ['CID0601', 'A', 'GRC 1', 100, 1],
+      [null, null, null, 70, 2],
+    ];
+    const a = await check([{ name: 'S', rows: loanLike }], { options: { defaultLoanType: 'GOLD' } });
+    expect(a.rows.find((r) => r.rowNumber === 3)!.kind).toBe('DATA');
+    expect(a.issues.find((i) => i.rowNumber === 3 && i.code === 'MISSING_SUB_HEAD')).toBeTruthy();
+    // Same layout, but the amounts equal the block: an inferred subtotal, announced.
+    const adds = loanLike.map((r) => [...r]);
+    adds[2] = [null, null, null, 100, 1];
+    const b = await check([{ name: 'S', rows: adds }], { options: { defaultLoanType: 'GOLD' } });
+    expect(b.rows.find((r) => r.rowNumber === 3)!.kind).toBe('SUBTOTAL');
+    expect(b.issues.find((i) => i.code === 'IMPLICIT_SUBTOTAL')).toMatchObject({ severity: 'WARNING', rowNumber: 3, message: expect.stringContaining('row 2') });
+    // S.No and Type mapped and empty: inferred subtotal even when it does not add up — the mismatch names the rows
+    // and cannot simply be accepted (the row might be a loan).
+    const structural: SheetValue[][] = [
+      ['S.No', 'Type', 'CID', 'Name', 'Sub head', 'Pending principal', 'Pending int'],
+      [1, 'GOLD', 'CID0701', 'A', 'GRC 1', 100, 1],
+      [2, 'GOLD', 'CID0701', 'A', 'GRC 2', 200, 2],
+      [null, null, null, null, null, 250, 4],
+    ];
+    const c = await check([{ name: 'S', rows: structural }]);
+    expect(c.rows.find((r) => r.rowNumber === 4)!.kind).toBe('SUBTOTAL');
+    const mismatch = c.issues.find((i) => i.code === 'SUBTOTAL_MISMATCH')!;
+    expect(mismatch.message).toMatch(/rows 2, 3/);
+    expect(mismatch.suggestion).toMatchObject({ canAccept: false });
+    expect(c.issues.some((i) => i.code === 'IMPLICIT_SUBTOTAL')).toBe(true);
+  });
+
+  it('#3 horizontally and 2-D merged amounts are counted once and announced', async () => {
+    const rows: SheetValue[][] = [
+      ['CID', 'Name', 'Sub head', 'Pending principal', 'Pending int', 'Closing'],
+      ['CID0801', 'A', 'GRC 1', 100, null, null],
+      ['CID0802', 'B', 'GRC 2', 40, 2, 300],
+      ['CID0803', 'C', 'GRC 3', 10, 1, null],
+    ];
+    const out = await check([{ name: 'S', rows, merges: ['D2:E2', 'F3:F4'] }], { options: { defaultLoanType: 'GOLD' } });
+    const data = out.rows.filter((r) => r.kind === 'DATA');
+    expect(data[0]!.normalised).toMatchObject({ pendingPrincipalPaise: '10000', pendingInterestPaise: '0' });
+    expect(data.map((r) => r.normalised!.closingPaise)).toEqual([null, '30000', null]);
+    const merged = out.issues.filter((i) => i.code === 'MERGED_AMOUNT');
+    expect(merged.map((i) => [i.rowNumber, i.column])).toEqual([[2, 'Pending principal'], [3, 'Closing']]);
+    expect(merged[0]!.message).toMatch(/columns/);
+  });
+});
+
 describe('runChecks: performance', () => {
   it('5,000 loan rows are checked in a few seconds', async () => {
     const customers = cleanCustomers(2600, { withAadhaar: false });

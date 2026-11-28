@@ -51,13 +51,13 @@ export const ISSUE_CODES = {
   BAD_AMOUNT: row('BLOCKER', 'Correct the amount (digits, optional commas and paise) and upload again, or leave the row out.', 'An amount cell could not be read as rupees.'),
   NEGATIVE_AMOUNT: row('BLOCKER', 'Pending amounts cannot be negative. Correct the sheet, or leave the row out.', 'A principal or pending amount is negative.'),
   AMOUNT_ROUNDED: row('INFO', 'Nothing to do unless the paise are wrong.', 'An amount had more than two decimals and was rounded to the paisa.'),
-  MERGED_AMOUNT: row('WARNING', 'Unmerge the cells and give each loan its own amount if the amount belongs to several loans.', 'An amount cell was merged across several rows; it is counted once, on the first row.'),
+  MERGED_AMOUNT: row('WARNING', 'Unmerge the cells and give each loan and column its own amount.', 'An amount cell was merged across several rows or columns; it is counted once, where it was typed, and the other merged cells are taken as empty.'),
   MISSING_PENDING_PRINCIPAL: row('BLOCKER', 'Fill the pending principal (0 if fully paid) and upload again, or leave the row out.', 'A loan row has no pending principal.'),
   MISSING_PRINCIPAL: row('WARNING', 'Fill the original principal in the sheet if it is known.', 'A loan row has no original principal; the pending principal is recorded as the principal.'),
   EMPTY_PENDING_INTEREST: row('INFO', 'Fill the pending interest if it is not zero.', 'A loan row has no pending interest; ₹0 is recorded.'),
   UNKNOWN_LOAN_TYPE: row('BLOCKER', 'Use one of GOLD, UNSECURED, BIKE, CAR in the Type column and upload again, or leave the row out.', 'A loan type value is not one the system knows.'),
   MISSING_LOAN_TYPE: row('BLOCKER', 'Fill the Type column (GOLD, UNSECURED, BIKE, CAR) and upload again, or leave the row out.', 'A loan row has no loan type and none could be taken from the sheet name or loan number.'),
-  UNKNOWN_CONCERN: row('BLOCKER', 'Use a concern code that is set up (e.g. AP, GRC, MAX), choose a default concern on the mapping step, or leave the row out.', 'The concern (company) of a loan could not be told.'),
+  UNKNOWN_CONCERN: row('BLOCKER', 'Write a concern code that is set up (e.g. AP, GRC, MAX) or a loan number with its prefix (GRC 5970) in the sheet, or leave the row out. First check that the row really is a loan and not a total or a note.', 'The concern (company) of a loan could not be told.'),
   UNKNOWN_BRANCH: row('WARNING', 'Use a branch code that is set up, or add the branch first.', 'A branch value is not a known branch; the default branch is used.'),
   BAD_DATE: row('WARNING', 'Write the date as day-month-year (e.g. 12-01-2024) and upload again if it matters.', 'A date cell could not be read; the date is left empty.'),
   FUTURE_DATE: row('WARNING', 'Check the date in the sheet.', 'A date is later than today or than the balance date.'),
@@ -74,6 +74,7 @@ export const ISSUE_CODES = {
   // Subtotals
   SUBTOTAL_MISMATCH: customer('BLOCKER', 'Correct the loan amounts or the subtotal in the sheet and upload again. If the loan rows are right, accept to import them as they are.', 'A customer subtotal row in the sheet does not equal the sum of that customer\'s loan rows, to the paisa.', { canAccept: true }),
   SHEET_TOTAL_MISMATCH: sheet('BLOCKER', 'Check for missing or extra rows. If the loan rows are right, accept to import them as they are.', 'A grand total row does not equal the sum of the sheet\'s loan rows.', { canAccept: true }),
+  IMPLICIT_SUBTOTAL: row('WARNING', 'If the row is a loan, add its loan number in the sheet and upload again.', 'A row with amounts but no loan number was taken as a customer subtotal (it adds up to the loans above it, or S.No and type are empty).', { canExclude: false }),
   SUBTOTAL_UNREADABLE: row('WARNING', 'Correct the subtotal amount if it should be checked.', 'A subtotal cell could not be read, so that subtotal is not checked.', { canExclude: false }),
   // Customer level
   MISSING_CUSTOMER_NAME: customer('BLOCKER', 'Fill the customer name on at least one row, or map the name column.', 'A customer has no name on any row.'),

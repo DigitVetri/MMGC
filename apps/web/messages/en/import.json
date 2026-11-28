@@ -248,6 +248,7 @@
     "ROW_SKIPPED": "Row skipped",
     "REPEATED_HEADER": "Header repeated",
     "SUBTOTAL_MISMATCH": "Subtotal does not match",
+    "IMPLICIT_SUBTOTAL": "Subtotal row inferred",
     "SHEET_TOTAL_MISMATCH": "Grand total does not match",
     "SUBTOTAL_UNREADABLE": "Subtotal not readable",
     "MISSING_CUSTOMER_NAME": "No customer name",

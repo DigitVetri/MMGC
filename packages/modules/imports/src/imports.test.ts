@@ -317,6 +317,26 @@ describe('issues gate the commit; decisions are honoured', () => {
   });
 });
 
+describe('group decisions', () => {
+  it('accepting all subtotal differences skips the ones that may hide a loan', async () => {
+    const rows = [
+      ['S.No', 'Type', 'CID', 'Name', 'Sub head', 'Pending principal', 'Pending int'],
+      [1, 'GOLD', 'CID0901', 'A', 'GRC 9011', 100, 1],
+      [null, null, null, null, null, 70, 9],
+      [2, 'GOLD', 'CID0902', 'B', 'GRC 9021', 100, 1],
+      [null, null, null, null, 'Total', 99, 1],
+    ];
+    const { batchId } = await upload(await buildXlsx([{ name: 'MASTER', rows }]));
+    await mapAll(batchId);
+    await runImportChecks(db, s3, it_.actor, batchId);
+    const n = await resolveImportIssueGroup(db, it_.actor, { batchId, code: 'SUBTOTAL_MISMATCH', action: 'ACCEPT', reason: 'sheet subtotals are old' });
+    expect(n).toBe(1);
+    const open = await queryImportIssues(db, it_.actor, batchId, { code: 'SUBTOTAL_MISMATCH', status: 'open' });
+    expect(open.rows.map((i) => i.rowNumber)).toEqual([3, 3]);
+    await expect(resolveImportIssue(db, it_.actor, open.rows[0]!.id, { action: 'ACCEPT', reason: 'try' })).rejects.toThrow(/cannot just be accepted/);
+  });
+});
+
 describe('sealed cells', () => {
   it('the AAD row index is batch-global: the same row number on two sheets never shares a binding', async () => {
     const a = cleanCustomers(1, { firstCid: 1101 });
