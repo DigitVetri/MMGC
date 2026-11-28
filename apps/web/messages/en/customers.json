@@ -95,5 +95,25 @@
     "withdraw": "Stop WhatsApp offers",
     "savedYes": "Saved: the customer agreed to WhatsApp offers.",
     "savedNo": "Saved: no more WhatsApp offers to this customer."
+  },
+  "edit": {
+    "editDetails": "Edit details",
+    "close": "Close",
+    "saveDetails": "Save details",
+    "saved": "Saved.",
+    "verifiedWarning": "This customer's Aadhaar QR is verified. Changing the name, date of birth or gender saves them as “Aadhaar not verified”.",
+    "phonesTitle": "Edit mobile numbers",
+    "phone": "Mobile number",
+    "newPhone": "New mobile number",
+    "label": "Label (optional)",
+    "whatsapp": "On WhatsApp",
+    "isPrimary": "Primary number",
+    "makePrimary": "Make this the primary number",
+    "edit": "Edit",
+    "editPhone": "Edit {phone}",
+    "savePhone": "Save number",
+    "addPhone": "Add a number",
+    "addPhoneSubmit": "Add number",
+    "maxPhones": "A customer can have at most {max} numbers."
   }
 }

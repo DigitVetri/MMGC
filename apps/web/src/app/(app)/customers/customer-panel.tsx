@@ -1,6 +1,7 @@
 import { getTranslations } from 'next-intl/server';
 import type { CustomerDetail } from '@mmgc/customers';
 import { formatDateIN } from './format';
+import { CustomerDetailsEditor, PhonesEditor } from './edit/edit-forms';
 import { MarketingConsent } from './marketing-consent';
 import { RevealKyc } from './reveal-kyc';
 
@@ -27,7 +28,25 @@ export async function CustomerDetailsSection({
           <Item label={t('detail.address')} value={[c.address, c.pincode].filter(Boolean).join(' – ')} wide />
           <Item label={t('detail.aadhaar')} value={c.aadhaarMasked ? `${c.aadhaarMasked} · ${t(`qrStatus.${c.aadhaarQrStatus}`)}` : t(`qrStatus.${c.aadhaarQrStatus}`)} />
         </dl>
+        {canEdit && (
+          <CustomerDetailsEditor
+            customer={{
+              id: c.id, version: c.version, fullName: c.fullName, nickname: c.nickname, careOf: c.careOf, dob: c.dob, gender: c.gender,
+              address: c.address, pincode: c.pincode, preferredLanguage: c.preferredLanguage, aadhaarQrStatus: c.aadhaarQrStatus,
+            }}
+          />
+        )}
       </section>
+
+      {canEdit && (
+        <section className="space-y-2">
+          <H className="font-serif text-lg text-ink">{t('edit.phonesTitle')}</H>
+          <PhonesEditor
+            customerId={c.id} version={c.version}
+            phones={c.phones.map((p) => ({ id: p.id, phone: p.phone, label: p.label, isPrimary: p.isPrimary, whatsapp: p.whatsapp }))}
+          />
+        </section>
+      )}
 
       <MarketingConsent
         key={c.id} customerId={c.id} optIn={c.marketing.optIn} canEdit={canEdit} headingLevel={headingLevel}
