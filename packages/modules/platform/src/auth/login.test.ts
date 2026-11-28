@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { auditLog, eq, sessions, staff } from '@mmgc/db';
-import { registerFailure } from './login';
+import { claimLoginSuccess, registerFailure } from './login';
 import { generateStarterPin, validateNewPin } from './pin';
 import { makeStaff } from '../testing/fixtures';
 import { AUTH, getSessionContext, loginWithPin, revokeSession, sha256Hex } from '../index';
@@ -63,21 +63,37 @@ describe('loginWithPin', () => {
     expect(row!.lockedUntil).toBeNull();
   });
 
-  it('does not create a session when the account got locked meanwhile (guarded reset)', async () => {
+  it('claimLoginSuccess resets counters on an unlocked account', async () => {
     const s = await makeStaff(t.db, { roles: ['COLLECTION'] });
     const now = new Date('2026-11-27T05:00:00Z');
-    // Simulate sibling requests locking the account after our pre-verify read: the lock is set
-    // between the read and the success path, which we model by locking right after the row is read.
-    const lockedUntil = new Date(now.getTime() + AUTH.lockMinutes * 60_000);
-    const p = loginWithPin(t.db, { mobile: s.mobile, pin: s.pin }, now);
-    await t.db.update(staff).set({ lockedUntil, failedPinAttempts: 0 }).where(eq(staff.id, s.id));
-    const r = await p;
-    // Either the lock landed before our read (LOCKED up front) or after (guarded reset must refuse).
-    expect(r).toMatchObject({ ok: false, reason: 'LOCKED' });
-    const n = await t.db.select().from(sessions).where(eq(sessions.staffId, s.id));
-    expect(n).toHaveLength(0);
+    await t.db.update(staff).set({ failedPinAttempts: 3 }).where(eq(staff.id, s.id));
+    expect(await claimLoginSuccess(t.db, s.id, now)).toEqual({ ok: true });
     const [row] = await t.db.select().from(staff).where(eq(staff.id, s.id));
-    expect(row!.lockedUntil).not.toBeNull();
+    expect(row!.failedPinAttempts).toBe(0);
+    expect(row!.lockedUntil).toBeNull();
+  });
+
+  it('claimLoginSuccess refuses a locked account and leaves the row untouched (guarded reset)', async () => {
+    const s = await makeStaff(t.db, { roles: ['COLLECTION'] });
+    const now = new Date('2026-11-27T05:00:00Z');
+    const lockedUntil = new Date(now.getTime() + AUTH.lockMinutes * 60_000);
+    await t.db.update(staff).set({ lockedUntil, failedPinAttempts: 2 }).where(eq(staff.id, s.id));
+    const r = await claimLoginSuccess(t.db, s.id, now);
+    expect(r).toEqual({ ok: false, lockedUntil });
+    const [row] = await t.db.select().from(staff).where(eq(staff.id, s.id));
+    expect(row!.failedPinAttempts).toBe(2);
+    expect(row!.lockedUntil).toEqual(lockedUntil);
+  });
+
+  it('never creates a session for a locked account', async () => {
+    const s = await makeStaff(t.db, { roles: ['COLLECTION'] });
+    const now = new Date('2026-11-27T05:00:00Z');
+    const lockedUntil = new Date(now.getTime() + AUTH.lockMinutes * 60_000);
+    await t.db.update(staff).set({ lockedUntil }).where(eq(staff.id, s.id));
+    expect(await loginWithPin(t.db, { mobile: s.mobile, pin: s.pin }, now)).toMatchObject({ ok: false, reason: 'LOCKED' });
+    expect(await t.db.select().from(sessions).where(eq(sessions.staffId, s.id))).toHaveLength(0);
+    const [row] = await t.db.select().from(staff).where(eq(staff.id, s.id));
+    expect(row!.lockedUntil).toEqual(lockedUntil);
   });
 
   it('keeps the lock intact under a concurrent burst of guesses', async () => {

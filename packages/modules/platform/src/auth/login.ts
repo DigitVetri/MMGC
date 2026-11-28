@@ -20,6 +20,25 @@ export type LoginResult =
 // Started at import so the first unknown-mobile request is not slower than later ones.
 const dummyHash: Promise<string> = hashPin('000000');
 
+/**
+ * Guarded success reset: if sibling requests locked the account meanwhile, do not wipe the lock or sign in.
+ * Resets counters only while the account is not locked at `now`; otherwise reports the current lock.
+ */
+export async function claimLoginSuccess(
+  db: Db,
+  staffId: string,
+  now: Date,
+): Promise<{ ok: true } | { ok: false; lockedUntil: Date }> {
+  const reset = await db
+    .update(staff)
+    .set({ failedPinAttempts: 0, lockedUntil: null })
+    .where(and(eq(staff.id, staffId), or(isNull(staff.lockedUntil), lte(staff.lockedUntil, now))))
+    .returning({ id: staff.id });
+  if (reset.length > 0) return { ok: true };
+  const [cur] = await db.select({ lockedUntil: staff.lockedUntil }).from(staff).where(eq(staff.id, staffId));
+  return { ok: false, lockedUntil: cur?.lockedUntil ?? new Date(now.getTime() + AUTH.lockMinutes * 60_000) };
+}
+
 export async function loginWithPin(db: Db, input: LoginInput, now = new Date()): Promise<LoginResult> {
   const mobile = normalizeMobile(input.mobile);
   const [row] = mobile ? await db.select().from(staff).where(eq(staff.mobile, mobile)).limit(1) : [];
@@ -34,16 +53,8 @@ export async function loginWithPin(db: Db, input: LoginInput, now = new Date()):
   if (row.lockedUntil && row.lockedUntil > now) return { ok: false, reason: 'LOCKED', lockedUntil: row.lockedUntil };
   if (!(await verifyPin(row.pinHash, input.pin))) return registerFailure(db, row.id, now, input.ip ?? null);
 
-  // Guarded reset: if sibling requests locked the account meanwhile, do not wipe the lock or sign in.
-  const reset = await db
-    .update(staff)
-    .set({ failedPinAttempts: 0, lockedUntil: null })
-    .where(and(eq(staff.id, row.id), or(isNull(staff.lockedUntil), lte(staff.lockedUntil, now))))
-    .returning({ id: staff.id });
-  if (reset.length === 0) {
-    const [cur] = await db.select({ lockedUntil: staff.lockedUntil }).from(staff).where(eq(staff.id, row.id));
-    return { ok: false, reason: 'LOCKED', lockedUntil: cur?.lockedUntil ?? new Date(now.getTime() + AUTH.lockMinutes * 60_000) };
-  }
+  const claim = await claimLoginSuccess(db, row.id, now);
+  if (!claim.ok) return { ok: false, reason: 'LOCKED', lockedUntil: claim.lockedUntil };
   const roles = await rolesOf(db, row.id);
   const token = await createSession(db, row.id, { mfaVerified: false, ip: input.ip, userAgent: input.userAgent }, now);
   await recordAudit(db, { actorStaffId: row.id, action: 'auth.login', entityType: 'staff', entityId: row.id, ip: input.ip });
