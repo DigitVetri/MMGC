@@ -5,6 +5,7 @@ import { beat } from './jobs/heartbeat';
 import { runBackup } from './jobs/backup';
 import { runAndRecordBackup } from './jobs/backup-record';
 import { s3BackupStore } from './s3-store';
+import { WORKFLOW_ESCALATE_CRON, WORKFLOW_ESCALATE_JOB, runWorkflowEscalation } from './jobs/workflow-escalate';
 
 const url = process.env.DATABASE_URL;
 if (!url) throw new Error('DATABASE_URL is not set');
@@ -24,6 +25,8 @@ const jobs: { name: string; cron: string; queue: Omit<PgBoss.Queue, 'name'>; run
     queue: { retryLimit: 1, retryDelay: 600, expireInSeconds: 10800 },
     run: async () => runAndRecordBackup(db, async () => runBackup({ databaseUrl: url, store: await s3BackupStore() })),
   },
+  // Stage 3a: SLA escalation of overdue approval steps (idempotent per level, so a skipped minute is caught up next run).
+  { name: WORKFLOW_ESCALATE_JOB, cron: WORKFLOW_ESCALATE_CRON, queue: { retryLimit: 0, expireInSeconds: 120 }, run: () => runWorkflowEscalation(db) },
 ];
 
 await boss.start();
