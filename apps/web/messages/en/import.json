@@ -295,5 +295,25 @@
     "closingAmount": "Closing amount",
     "dueNow": "Due now",
     "lastPaid": "Last paid (date / amount)"
+  },
+  "job": {
+    "started": {
+      "check": "Checking started. This page updates by itself when it is done.",
+      "commit": "Commit started. This page updates by itself when it is done.",
+      "dryRun": "Dry run started. This page updates by itself when it is done."
+    },
+    "running": {
+      "check": "Checking every row…",
+      "commit": "Committing the import…",
+      "dryRun": "Trying the import (nothing is saved)…"
+    },
+    "elapsed": "Started {seconds, plural, one {# second} other {# seconds}} ago.",
+    "doneTitle": {
+      "check": "Checks",
+      "commit": "Commit",
+      "dryRun": "Dry run"
+    },
+    "alreadyRunning": "This import is already being processed. Wait for it to finish.",
+    "failed": "The step could not finish and nothing was saved. Try again; if it keeps happening, tell IT and quote the reference"
   }
 }

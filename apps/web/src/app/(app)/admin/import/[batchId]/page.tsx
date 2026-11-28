@@ -15,6 +15,8 @@ import { SEVERITY_TONE, STATUS_TONE } from '../_lib/status';
 import { importS3 } from '../_lib/s3';
 import { GroupAccept, IssueDecision, StepButton } from './batch-forms';
 import { MappingForm } from './mapping-form';
+import { JobStatus } from './job-status';
+import { importJobs } from '../_lib/jobs';
 
 type SP = Promise<Record<string, string | string[] | undefined>>;
 const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? '';
@@ -69,9 +71,14 @@ export default async function ImportBatchPage({ params, searchParams }: { params
     pageSize: PAGE_SIZE,
   };
   const showAllSubtotals = first(raw.subtotals) === 'all';
+  // The mapping form is loaded before the checks (DRAFT/MAPPED), or on request afterwards (?mapping=1).
+  const showMapping = editable && (status === 'DRAFT' || status === 'MAPPED' || first(raw.mapping) === '1');
+  const job = importJobs().get(batchId);
+  const busy = job?.state === 'running';
+  const serverNow = Date.now();
 
   const [mapping, issues, facets, subtotals, subtotalCount, staffList] = await Promise.all([
-    editable
+    showMapping
       ? Promise.all([
         suggestImportMapping(db, importS3(), null, user.actor, batchId),
         getMappingSamples(db, importS3(), user.actor, batchId).catch(() => ({})),
@@ -146,11 +153,14 @@ export default async function ImportBatchPage({ params, searchParams }: { params
         </CardBody>
       </Card>
 
-      {editable && mapping && (
+      {editable && !showMapping && (
+        <p><Link href={`/admin/import/${batchId}?mapping=1`} className="inline-flex min-h-11 items-center text-sm text-accent underline-offset-2 hover:underline sm:min-h-0">{t('mapping.change')}</Link></p>
+      )}
+      {showMapping && mapping && (
         <Card>
           <CardHeader title={t('mapping.title')} />
           <CardBody>
-            {status === 'DRAFT' ? (
+            {status === 'DRAFT' || first(raw.mapping) === '1' ? (
               <MappingForm
                 batchId={batchId} version={report.batch.version} sheets={details.layouts} suggestions={mapping[0]} saved={details.mapping}
                 samples={mapping[1]} fields={IMPORT_TARGET_FIELDS.map((f) => f.field)} branches={mapping[2].branches} concerns={mapping[2].concerns}
@@ -176,12 +186,13 @@ export default async function ImportBatchPage({ params, searchParams }: { params
         <Card>
           <CardHeader title={t('actions.title')} />
           <CardBody className="space-y-4">
+            {job && <JobStatus job={job} serverNow={serverNow} />}
             {hasReport && status !== 'COMMITTED' && report.unresolvedBlockers > 0 && <Alert tone="warn">{t('actions.blockersLeft', { count: report.unresolvedBlockers })}</Alert>}
             {status === 'MAPPED' && <Alert tone="ok">{t('mapping.saved')}</Alert>}
             {status === 'CHECKED' && report.unresolvedBlockers === 0 && <Alert tone="info">{t('actions.readyToAccept')}</Alert>}
             {status === 'ACCEPTED' && <Alert tone="info">{t('actions.readyToCommit')}</Alert>}
             {!canCommit && (status === 'CHECKED' || status === 'ACCEPTED') && <p className="text-sm text-muted">{t('actions.mdOnly')}</p>}
-            <div className="flex flex-wrap items-start gap-3">
+            <div className="flex flex-wrap items-start gap-3" hidden={busy}>
               {(status === 'MAPPED' || status === 'CHECKED' || status === 'FAILED') && (
                 <StepButton action="check" batchId={batchId} variant={status === 'CHECKED' ? 'secondary' : 'primary'}
                   label={status === 'CHECKED' ? t('actions.rerunChecks') : t('actions.runChecks')} pendingText={t('actions.running')} />

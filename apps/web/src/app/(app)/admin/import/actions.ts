@@ -3,14 +3,32 @@ import { revalidatePath } from 'next/cache';
 import { getTranslations } from 'next-intl/server';
 import { getAiProvider } from '@mmgc/ai';
 import {
-  acceptImport, commitImport, confirmImportMapping, dryRunImport, explainImportIssues, resolveImportIssue, resolveImportIssueGroup,
-  runImportChecks, suggestImportMapping, type MappingSuggestion,
+  acceptImport, confirmImportMapping, explainImportIssues, resolveImportIssue, resolveImportIssueGroup, suggestImportMapping,
+  type CommitResult, type MappingSuggestion,
 } from '@mmgc/imports';
-import { ValidationError } from '@mmgc/platform';
+import { ConflictError, ValidationError, type Actor } from '@mmgc/platform';
 import type { ActionState } from '@/lib/action-state';
 import { gatedAction, int, json, str } from '@/server/action';
 import { getDb } from '@/server/db';
+import { importJobs, jobFailureMessage, runInWorker } from './_lib/jobs';
+import { JobAlreadyRunningError, type ImportJobKind } from './_lib/job-registry';
 import { importS3 } from './_lib/s3';
+
+/**
+ * Starts a heavy step in a worker thread and returns at once; the page shows progress and refreshes when it ends.
+ * The outcome message is worked out here (translations stay in the web process).
+ */
+async function startJob(kind: ImportJobKind, actor: Actor, batchId: string, done: (result: unknown) => string) {
+  const t = await getTranslations('import');
+  try {
+    // The page is dynamic and polls while the job runs, so no cache revalidation is needed when it ends.
+    importJobs().start(kind, batchId, () => runInWorker({ kind, actor, batchId }), { done, failed: (e) => jobFailureMessage(e, t('job.failed')) });
+  } catch (e) {
+    if (e instanceof JobAlreadyRunningError) throw new ConflictError(t('job.alreadyRunning'));
+    throw e;
+  }
+  return { message: t(`job.started.${kind}`) };
+}
 
 const refresh = (batchId: string) => {
   revalidatePath('/admin/import');
@@ -43,9 +61,8 @@ export async function suggestWithAiAction(_p: ActionState<MappingSuggestion[]>, 
 export async function runChecksAction(_p: ActionState, fd: FormData): Promise<ActionState> {
   return gatedAction({ permission: 'import.run', idempotency: { form: fd, action: 'import.check' } }, async (u) => {
     const batchId = str(fd, 'batchId');
-    await runImportChecks(getDb(), importS3(), u.actor, batchId);
-    refresh(batchId);
-    return { message: (await getTranslations('import'))('actions.checked') };
+    const t = await getTranslations('import');
+    return startJob('check', u.actor, batchId, () => t('actions.checked'));
   });
 }
 
@@ -85,9 +102,11 @@ export async function resolveGroupAction(_p: ActionState, fd: FormData): Promise
 
 export async function dryRunAction(_p: ActionState, fd: FormData): Promise<ActionState> {
   return gatedAction({ permission: 'import.run', idempotency: { form: fd, action: 'import.dryRun' } }, async (u) => {
-    const r = await dryRunImport(getDb(), u.actor, str(fd, 'batchId'));
     const t = await getTranslations('import');
-    return { message: t('actions.dryRunResult', { customers: r.customersCreated, loans: r.loansCreated, mismatches: r.mismatches.length }) };
+    return startJob('dryRun', u.actor, str(fd, 'batchId'), (r) => {
+      const x = r as CommitResult;
+      return t('actions.dryRunResult', { customers: x.customersCreated, loans: x.loansCreated, mismatches: x.mismatches.length });
+    });
   });
 }
 
@@ -104,10 +123,10 @@ export async function acceptAction(_p: ActionState, fd: FormData): Promise<Actio
 
 export async function commitAction(_p: ActionState, fd: FormData): Promise<ActionState> {
   return gatedAction({ permission: 'import.commit', idempotency: { form: fd, action: 'import.commit' } }, async (u) => {
-    const batchId = str(fd, 'batchId');
-    const r = await commitImport(getDb(), u.actor, batchId);
-    refresh(batchId);
     const t = await getTranslations('import');
-    return { message: t('actions.committed', { customers: r.customersCreated, loans: r.loansCreated, aliases: r.aliasesCreated }) };
+    return startJob('commit', u.actor, str(fd, 'batchId'), (r) => {
+      const x = r as CommitResult;
+      return t('actions.committed', { customers: x.customersCreated, loans: x.loansCreated, aliases: x.aliasesCreated });
+    });
   });
 }
