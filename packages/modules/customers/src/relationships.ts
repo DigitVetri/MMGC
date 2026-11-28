@@ -1,7 +1,7 @@
 // Owner: T4 (Customer 360 & relationships).
 import { z } from 'zod';
 import {
-  actionItems, and, asc, complaints, count, customerEvents, customerNotes, customers, desc, eq, inArray, lt, ne, noteMentions, nominees,
+  actionItems, and, asc, complaints, count, customerEvents, customerNotes, customers, desc, eq, inArray, lt, noteMentions, nominees,
   referralPartners, sql, staff, staffRoles, type Db, type DbOrTx,
 } from '@mmgc/db';
 import {
@@ -73,6 +73,19 @@ export async function listStaffForCustomer(
   const ref = await getCustomerRef(db, actor, customerId, 'customers.view');
   return (await staffWithRoles(db))
     .filter((s) => reaches(s, p, ref.branchId))
+    .map((s) => ({ id: s.id, name: s.name }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * Possible complaint owners for a new complaint before the customer is known: active staff with complaints.manage who
+ * can work in the actor's scope (all-branch roles, or the actor's branch). The service still checks the customer's branch.
+ */
+export async function listComplaintOwners(db: DbOrTx, actor: Actor): Promise<StaffOption[]> {
+  assertCan(actor, 'complaints.manage');
+  const scope = branchScope(actor, 'complaints.manage');
+  return (await staffWithRoles(db))
+    .filter((s) => s.active && can({ staffId: s.id, roles: s.roles, branchId: s.branchId, ip: null }, 'complaints.manage', scope ? { branchId: scope } : {}))
     .map((s) => ({ id: s.id, name: s.name }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }

@@ -5,7 +5,7 @@ import { ForbiddenError, NotFoundError, StaleEditError, ValidationError, complet
 import { makeStaff, type TestStaff } from '@mmgc/platform/testing';
 import { recordCustomerEvent } from './events';
 import {
-  addCustomerNote, createReferralPartner, linkCustomerReferral, listComplaints, listCustomerEvents, listCustomerNotes, listNominees,
+  addCustomerNote, createReferralPartner, listComplaintOwners, linkCustomerReferral, listComplaints, listCustomerEvents, listCustomerNotes, listNominees,
   listReferralPartners, listStaffForCustomer, openComplaint, raiseOverdueComplaintItems, saveNominees, setNotePinned, updateComplaint,
   updateReferralPartner,
 } from './relationships';
@@ -116,6 +116,10 @@ describe('notes and @mentions', () => {
     expect(names).not.toContain('Mani');
     const owners = (await listStaffForCustomer(t.db, ops.actor, custId, 'complaints.manage')).map((s) => s.name);
     expect(owners).not.toContain('Chitra');
+    const forNew = (await listComplaintOwners(t.db, ops.actor)).map((s) => s.name);
+    expect(forNew).toEqual(expect.arrayContaining(['Arun', 'Bhavani', 'Meena', 'Olga']));
+    expect(forNew).not.toContain('Bala');
+    expect((await listComplaintOwners(t.db, md.actor)).map((s) => s.name)).toContain('Bala');
   });
 });
 
