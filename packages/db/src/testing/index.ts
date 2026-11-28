@@ -37,11 +37,20 @@ export async function createTestDb(): Promise<TestDb> {
   });
   const url = urlFor(name);
   const { db, pool } = createDb(url, { max: 5 });
+  let dropping = false;
+  // pool.end() resolves once its clients are told to close, not when their sockets have closed. DROP … WITH (FORCE)
+  // can then terminate a backend that is still closing (FATAL 57P01), which the pool re-emits as an 'error' event:
+  // unhandled, that fails the whole vitest run although every test passed (seen in CI). Only that case is ignored.
+  pool.on('error', (e: Error & { code?: string }) => {
+    if (dropping && e.code === '57P01') return;
+    throw e;
+  });
   return {
     db,
     pool,
     url,
     async drop() {
+      dropping = true;
       await pool.end();
       await withAdmin((c) => c.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`));
     },
