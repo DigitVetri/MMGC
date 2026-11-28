@@ -2,8 +2,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
 import { createTestDb, type TestDb } from './testing';
 import {
-  aiCalls, branches, concerns, counters, customerEvents, customers, documents, idempotencyKeys, importBatches, kycSecrets, loanEvents,
-  loans, staff,
+  aiCalls, auditLog, branches, concerns, counters, customerEvents, customerPhones, customers, documents, idempotencyKeys, importBatches,
+  importIssues, kycSecrets, loanEvents, loans, staff,
 } from './schema';
 import { isCheckViolation, isRaisedException, isUniqueViolation } from './errors';
 
@@ -143,6 +143,28 @@ describe('import_batches and idempotency_keys', () => {
 });
 
 describe('mmgc_app role (D10)', () => {
+  const asApp = async (q: ReturnType<typeof sql>) => {
+    try {
+      await t.db.transaction(async (tx) => {
+        await tx.execute(sql`SET LOCAL ROLE mmgc_app`);
+        await tx.execute(q);
+        throw new Error('ROLLBACK_OK');
+      });
+    } catch (e) {
+      if ((e as Error).message === 'ROLLBACK_OK') return;
+      throw e;
+    }
+  };
+  const code = (e: unknown) => (e as { cause?: { code?: string } }).cause?.code ?? (e as { code?: string }).code;
+  it('can insert an audit row and a customer', async () => {
+    await asApp(sql`INSERT INTO audit_log (action, entity_type) VALUES ('test.app', 'test')`);
+    await asApp(sql`INSERT INTO customers (cid, branch_id, full_name, name_normalised) VALUES ('CID7777', ${branchId}, 'App', 'app')`);
+    expect(await t.db.select().from(auditLog).where(eq(auditLog.action, 'test.app'))).toHaveLength(0); // rolled back
+  });
+  it('cannot TRUNCATE (not even an unguarded table) or UPDATE loan events', async () => {
+    await expect(asApp(sql`TRUNCATE idempotency_keys`)).rejects.toSatisfy((e: unknown) => code(e) === '42501');
+    await expect(asApp(sql`UPDATE loan_events SET interest_paise = 0`)).rejects.toSatisfy(isRaisedException);
+  });
   it('exists, can write data but cannot switch off a guard', async () => {
     await t.db.transaction(async (tx) => {
       await tx.execute(sql`SET LOCAL ROLE mmgc_app`);
@@ -153,5 +175,64 @@ describe('mmgc_app role (D10)', () => {
       );
       await tx.execute(sql`ROLLBACK TO SAVEPOINT s`);
     });
+  });
+});
+
+describe('T0 review fixes', () => {
+  it('risk flags must be known flags', async () => {
+    await expect(customer({ riskFlags: ['NOT_A_FLAG'] })).rejects.toSatisfy(isCheckViolation);
+    await customer({ riskFlags: ['AADHAAR_UNVERIFIED', 'DUPLICATE_OVERRIDDEN'] });
+  });
+  it('marketing consent defaults off; opting in needs a time and a source', async () => {
+    const [c] = await customer().returning();
+    expect(c!.marketingOptIn).toBe(false);
+    expect(c!.marketingOptInAt).toBeNull();
+    await expect(customer({ marketingOptIn: true })).rejects.toSatisfy(isCheckViolation);
+    await customer({ marketingOptIn: true, marketingOptInAt: new Date(), marketingOptInSource: 'REGISTRATION' });
+  });
+  it('phone hashes are hex sha-256', async () => {
+    await expect(t.db.insert(customerPhones).values({ customerId, phone: '9876543210', phoneHash: 'not-a-hash' })).rejects.toSatisfy(isCheckViolation);
+    await t.db.insert(customerPhones).values({ customerId, phone: '9876543211', phoneHash: HASH });
+  });
+  it('import batches keep AI explanations and who committed', async () => {
+    const b = { fileName: 'c.xlsx', s3Key: 'imports/c', mime: 'x', sizeBytes: 10, uploadedBy: staffId, status: 'COMMITTED' as const, acceptedBy: staffId, acceptedAt: new Date() };
+    await expect(t.db.insert(importBatches).values({ ...b, fileSha256: 'c'.repeat(64), committedAt: new Date() })).rejects.toSatisfy(isCheckViolation);
+    await expect(t.db.insert(importBatches).values({ ...b, status: 'ACCEPTED', fileSha256: 'd'.repeat(64), committedBy: staffId })).rejects.toSatisfy(isCheckViolation);
+    const [row] = await t.db.insert(importBatches)
+      .values({ ...b, fileSha256: 'e'.repeat(64), committedAt: new Date(), committedBy: staffId, explanations: { summaries: [] } }).returning();
+    expect(row!.explanations).toEqual({ summaries: [] });
+  });
+  it('an import issue is resolved by someone at a time, all or nothing', async () => {
+    const [b] = await t.db.insert(importBatches).values({ fileName: 'f.xlsx', fileSha256: 'f'.repeat(64), s3Key: 'imports/f', mime: 'x', sizeBytes: 10, uploadedBy: staffId }).returning();
+    const issue = { batchId: b!.id, severity: 'WARNING' as const, code: 'X', message: 'm' };
+    await expect(t.db.insert(importIssues).values({ ...issue, resolution: { a: 1 }, resolvedBy: staffId })).rejects.toSatisfy(isCheckViolation);
+    await expect(t.db.insert(importIssues).values({ ...issue, resolvedAt: new Date() })).rejects.toSatisfy(isCheckViolation);
+    await t.db.insert(importIssues).values({ ...issue, resolution: { a: 1 }, resolvedBy: staffId, resolvedAt: new Date() });
+  });
+  it('idempotency keys can carry a payload hash (hex)', async () => {
+    await expect(t.db.insert(idempotencyKeys).values({ staffId, key: 'payloadhash00001', action: 'x.y', payloadHash: 'zz' })).rejects.toSatisfy(isCheckViolation);
+    await t.db.insert(idempotencyKeys).values({ staffId, key: 'payloadhash00002', action: 'x.y', payloadHash: HASH });
+  });
+  it('the vault id cannot change', async () => {
+    const [c] = await customer().returning();
+    const [row] = await t.db.insert(kycSecrets).values({ customerId: c!.id, kind: 'PAN', ciphertext: 'v2.a.b.c', last4: '234F', lookupHash: HASH }).returning();
+    await expect(t.db.update(kycSecrets).set({ id: crypto.randomUUID() }).where(eq(kycSecrets.id, row!.id))).rejects.toSatisfy(isRaisedException);
+  });
+  it('a document keeps its file, hash and customer for ever', async () => {
+    const [c] = await customer().returning();
+    const [c2] = await customer().returning();
+    const [d] = await t.db.insert(documents).values({
+      customerId: c!.id, type: 'PHOTO', category: 'IDENTITY', s3Key: `vault/${Math.random()}`, sha256: HASH, mime: 'image/jpeg', sizeBytes: 10, uploadedBy: staffId,
+    }).returning();
+    await expect(t.db.update(documents).set({ s3Key: 'vault/other' }).where(eq(documents.id, d!.id))).rejects.toSatisfy(isRaisedException);
+    await expect(t.db.update(documents).set({ sha256: 'b'.repeat(64) }).where(eq(documents.id, d!.id))).rejects.toSatisfy(isRaisedException);
+    await expect(t.db.update(documents).set({ customerId: c2!.id }).where(eq(documents.id, d!.id))).rejects.toSatisfy(isRaisedException);
+    await t.db.update(documents).set({ supersededAt: new Date() }).where(eq(documents.id, d!.id)); // other columns still editable
+  });
+  it('knows the new timeline kinds', async () => {
+    for (const kind of ['DOCUMENT_SUPERSEDED', 'PHONE_REMOVED', 'DOCUMENTS_REQUESTED', 'RISK_FLAGS_CHANGED', 'COMPLAINT_RAISED',
+      'COMPLAINT_RESOLVED', 'CHECKLIST_UPDATED', 'DEDUPE_OVERRIDDEN'] as const) {
+      await t.db.insert(customerEvents).values({ customerId, kind, actorStaffId: staffId });
+    }
   });
 });

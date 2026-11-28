@@ -37,7 +37,10 @@ export const importBatches = pgTable(
     checkedAt: ts('checked_at'),
     acceptedBy: uuid('accepted_by').references(() => staff.id),
     acceptedAt: ts('accepted_at'),
+    committedBy: uuid('committed_by').references(() => staff.id),
     committedAt: ts('committed_at'),
+    /** AI explanations of the issue groups (ExplainIssuesResult), kept so they are not asked for again. Null = none. */
+    explanations: jsonb('explanations'),
     failure: text('failure'),
     /** Optimistic concurrency: bump on every status change. */
     version: integer('version').notNull().default(1),
@@ -48,6 +51,7 @@ export const importBatches = pgTable(
     check('import_batches_size', sql`${t.sizeBytes} > 0 AND ${t.sizeBytes} <= 20971520`),
     check('import_batches_accepted', sql`${t.status} NOT IN ('ACCEPTED', 'COMMITTED') OR (${t.acceptedBy} IS NOT NULL AND ${t.acceptedAt} IS NOT NULL)`),
     check('import_batches_committed', sql`(${t.status} = 'COMMITTED') = (${t.committedAt} IS NOT NULL)`),
+    check('import_batches_committed_by', sql`(${t.committedBy} IS NULL) = (${t.committedAt} IS NULL)`),
   ],
 );
 
@@ -94,7 +98,7 @@ export const importIssues = pgTable(
   },
   (t) => [
     index('import_issues_batch_idx').on(t.batchId, t.severity),
-    check('import_issues_resolved', sql`(${t.resolution} IS NULL) = (${t.resolvedBy} IS NULL)`),
+    check('import_issues_resolved', sql`(${t.resolution} IS NULL) = (${t.resolvedBy} IS NULL) AND (${t.resolvedBy} IS NULL) = (${t.resolvedAt} IS NULL)`),
   ],
 );
 
