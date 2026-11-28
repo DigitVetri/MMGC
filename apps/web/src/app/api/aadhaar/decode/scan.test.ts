@@ -40,11 +40,13 @@ describe('scanAadhaar', () => {
     const { qrText } = await buildSecureQr();
     const noCert = await scanAadhaar({ qrText });
     expect(noCert.ok && [noCert.status, noCert.unverifiedReason]).toEqual(['UNVERIFIED', 'NO_CERTIFICATE']);
+    expect(noCert.ok && [noCert.photo, noCert.photoFailed]).toEqual([null, false]); // photo is never decoded unverified
 
     withCert();
     const wrongKey = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
     const forged = await scanAadhaar({ qrText: (await buildSecureQr({ privateKeyPem: wrongKey })).qrText });
     expect(forged.ok && [forged.status, forged.unverifiedReason]).toEqual(['UNVERIFIED', 'BAD_SIGNATURE']);
+    expect(forged.ok && forged.photo).toBeNull();
   });
 
   it('old XML QR / other QR → a reason, and the text is never echoed back', async () => {

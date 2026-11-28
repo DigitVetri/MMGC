@@ -33,7 +33,7 @@ export function AadhaarScanSummary({ result }: { result: Ok }) {
           {result.photo ? (
             <img src={result.photo.dataUrl} alt={t('summary.photoAlt', { name: d.name })} className="h-40 w-32 rounded-lg border border-line object-cover" />
           ) : (
-            <p className="max-w-48 text-sm text-muted">{result.photoFailed ? t('summary.photoFailed') : t('summary.noPhoto')}</p>
+            <p className="max-w-48 text-sm text-muted">{result.photoFailed ? t('summary.photoFailed') : result.status === 'UNVERIFIED' ? t('summary.photoUnverified') : t('summary.noPhoto')}</p>
           )}
         </div>
         <dl className="grid min-w-0 flex-1 grid-cols-1 gap-x-4 gap-y-2 text-sm sm:grid-cols-[max-content_1fr]">

@@ -37,9 +37,11 @@ export async function scanAadhaar(input: ScanInput): Promise<AadhaarScanResult> 
   if (!read.ok) return { ok: false, source, reason: read.reason };
   const { decoded, signature } = read;
 
+  const verified = signature === 'VALID';
   let photo: { mime: 'image/jpeg' | 'image/webp'; dataUrl: string } | null = null;
   let photoFailed = false;
-  if (decoded.photoJp2) {
+  // The photo decoder only ever sees a photo UIDAI signed: an unverified QR's bytes are attacker-controlled.
+  if (verified && decoded.photoJp2) {
     try {
       const out = await convertAadhaarPhoto(decoded.photoJp2);
       photo = { mime: out.mime, dataUrl: `data:${out.mime};base64,${Buffer.from(out.bytes).toString('base64')}` };
@@ -48,7 +50,6 @@ export async function scanAadhaar(input: ScanInput): Promise<AadhaarScanResult> 
     }
   }
 
-  const verified = signature === 'VALID';
   return {
     ok: true,
     source,

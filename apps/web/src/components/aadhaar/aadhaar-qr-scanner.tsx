@@ -40,6 +40,7 @@ export function AadhaarQrScanner({ onResult, mobile, className }: AadhaarQrScann
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const active = useRef(false);
   const statusRef = useRef<HTMLDivElement>(null);
+  const request = useRef<AbortController | null>(null);
   const onResultRef = useRef(onResult);
   const mobileRef = useRef(mobile);
   useEffect(() => {
@@ -54,7 +55,10 @@ export function AadhaarQrScanner({ onResult, mobile, className }: AadhaarQrScann
     stream.current = null;
     if (video.current) video.current.srcObject = null;
   }, []);
-  useEffect(() => stopCamera, [stopCamera]);
+  useEffect(() => () => {
+    stopCamera();
+    request.current?.abort(); // a check still in flight must not update a scanner that is gone
+  }, [stopCamera]);
 
   const finish = useCallback((r: AadhaarScanResult) => {
     setResult(r);
@@ -76,13 +80,17 @@ export function AadhaarQrScanner({ onResult, mobile, className }: AadhaarQrScann
     if ('qrText' in body) fd.set('qrText', body.qrText);
     else fd.set('file', body.file);
     if (mobileRef.current) fd.set('mobile', mobileRef.current);
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
     let res: Response;
     try {
-      res = await fetch(AADHAAR_DECODE_URL, { method: 'POST', body: fd, credentials: 'same-origin' });
+      res = await fetch(AADHAAR_DECODE_URL, { method: 'POST', body: fd, credentials: 'same-origin', signal: controller.signal });
     } catch {
-      fail(t('scanner.networkError'));
+      if (!controller.signal.aborted) fail(t('scanner.networkError'));
       return;
     }
+    if (controller.signal.aborted) return;
     let data: AadhaarScanResponse | null = null;
     if ((res.headers.get('content-type') ?? '').includes('application/json')) {
       try {
@@ -91,6 +99,7 @@ export function AadhaarQrScanner({ onResult, mobile, className }: AadhaarQrScann
         data = null;
       }
     }
+    if (controller.signal.aborted) return;
     if (!data) {
       fail(res.redirected ? t('scanner.signedOut') : t('scanner.unexpected', { ref: String(res.status) }));
       return;
@@ -100,6 +109,7 @@ export function AadhaarQrScanner({ onResult, mobile, className }: AadhaarQrScann
         SIGNED_OUT: t('scanner.signedOut'),
         FORBIDDEN: t('scanner.forbidden'),
         BAD_REQUEST: t('scanner.badRequest'),
+        RATE_LIMITED: t('scanner.rateLimited'),
         UNEXPECTED: t('scanner.unexpected', { ref: data.ref ?? '-' }),
       }[data.error];
       fail(text);

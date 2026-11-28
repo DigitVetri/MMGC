@@ -86,11 +86,36 @@ describe('AadhaarQrScanner', () => {
     expect(screen.getByText(/could not be sent for checking/)).toBeTruthy();
   });
 
+  it('a pending check is aborted when the scanner is removed from the page', async () => {
+    let signal: AbortSignal | undefined;
+    fetchMock.mockImplementationOnce((_url: string, init: RequestInit) => {
+      signal = init.signal ?? undefined;
+      return new Promise(() => {});
+    });
+    const onResult = ui();
+    await upload(jpeg());
+    expect(signal?.aborted).toBe(false);
+    cleanup();
+    expect(signal?.aborted).toBe(true);
+    expect(onResult).not.toHaveBeenCalled();
+  });
+
+  it('busy server and rate limit are explained', async () => {
+    reply({ ok: false, source: 'UPLOAD', reason: 'BUSY' });
+    ui();
+    await upload(jpeg());
+    expect(screen.getByText(/being read right now/)).toBeTruthy();
+    reply({ ok: false, error: 'RATE_LIMITED' }, 429);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Scan again' })); });
+    await upload(jpeg());
+    expect(screen.getByText(/Too many QR checks/)).toBeTruthy();
+  });
+
   it('refuses oversize and unsupported files before uploading', async () => {
     ui();
-    const big = new File([new Uint8Array(10 * 1024 * 1024 + 1)], 'big.jpg', { type: 'image/jpeg' });
+    const big = new File([new Uint8Array(9.5 * 1024 * 1024 + 1)], 'big.jpg', { type: 'image/jpeg' });
     await upload(big);
-    expect(screen.getByText('This file is too large. Upload a file under 10 MB.')).toBeTruthy();
+    expect(screen.getByText('This file is too large. Upload a file under 9.5 MB.')).toBeTruthy();
     await upload(new File(['x'], 'note.txt', { type: 'text/plain' }));
     expect(screen.getByText(/This type of file cannot be read/)).toBeTruthy();
     expect(fetchMock).not.toHaveBeenCalled();

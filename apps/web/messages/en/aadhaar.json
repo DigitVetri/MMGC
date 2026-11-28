@@ -10,7 +10,7 @@
     "startCamera": "Scan with camera",
     "stopCamera": "Stop camera",
     "upload": "Upload photo or PDF",
-    "uploadHint": "JPEG, PNG, WebP or PDF, up to 10 MB. The whole QR code must be visible.",
+    "uploadHint": "JPEG, PNG, WebP or PDF, up to 9.5 MB. The whole QR code must be visible.",
     "scanAgain": "Scan again",
     "cameraStarting": "Starting the camera…",
     "cameraLooking": "Hold the QR code inside the frame. Keep the card flat, close and well lit.",
@@ -28,7 +28,8 @@
     "unexpected": "Something went wrong while reading the QR. Try again. If it keeps happening, tell IT and quote reference {ref}.",
     "verified": "Verified: the QR is signed by UIDAI.",
     "unverified": "Not verified.",
-    "readDetails": "Details read for {name}."
+    "readDetails": "Details read for {name}.",
+    "rateLimited": "Too many QR checks in the last minute. Wait a minute and try again."
   },
   "unverifiedReason": {
     "BAD_SIGNATURE": "The QR's signature does not match UIDAI's certificate, so the details may have been changed. You can still register the customer as unverified; this is shown as a risk flag.",
@@ -40,9 +41,11 @@
     "CORRUPT": "The QR could not be read completely. Scan it again with the card flat and well lit.",
     "NO_QR_FOUND": "No QR code was found in this file. Upload a sharper photo where the whole QR code is visible.",
     "UNSUPPORTED_TYPE": "This type of file cannot be read. Upload a JPEG, PNG or WebP photo, or a PDF.",
-    "TOO_LARGE": "This file is too large. Upload a file under 10 MB.",
+    "TOO_LARGE": "This file is too large. Upload a file under 9.5 MB.",
     "PDF_PASSWORD": "This PDF is protected with a password. Upload a photo or screenshot of the Aadhaar QR instead.",
-    "UNREADABLE": "This file could not be opened. Upload a clear photo of the Aadhaar QR."
+    "UNREADABLE": "This file could not be opened. Upload a clear photo of the Aadhaar QR.",
+    "BUSY": "Many QR codes are being read right now. Wait a moment and try again.",
+    "TIMEOUT": "Reading this file took too long. Upload a smaller, sharper photo of the Aadhaar QR."
   },
   "mobileMatch": {
     "MATCH": "Matches the Aadhaar-linked mobile",
@@ -72,7 +75,8 @@
     "photoAlt": "Photo of {name} from the Aadhaar QR",
     "photoFailed": "The photo in the QR could not be read. Take a new photo of the customer.",
     "noPhoto": "This QR has no photo.",
-    "notGiven": "Not given"
+    "notGiven": "Not given",
+    "photoUnverified": "The photo is shown only for a verified QR. Take a new photo of the customer."
   },
   "gender": {
     "M": "Male",
