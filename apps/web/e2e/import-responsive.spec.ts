@@ -37,7 +37,7 @@ test('mapping step and report fit the screen (tables become cards on phones)', a
   await expect(page.getByRole('heading', { name: 'Issues' })).toBeVisible();
   await noSidewaysScroll(page);
   await bigEnoughOnPhones(page, viewport!.width);
-  const header = page.locator('thead').first();
+  const header = page.locator('section', { hasText: 'Per-customer subtotal check' }).locator('thead').first();
   if (viewport!.width < 640) await expect(header).toBeHidden();
   else await expect(header).toBeVisible();
 });

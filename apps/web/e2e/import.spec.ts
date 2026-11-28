@@ -35,7 +35,7 @@ test('MD imports a synthetic sheet end to end: map, check, decide, accept, commi
 
   // The sheet's "DHEEPAK" is not a staff member: link it as an alias.
   const issues = page.locator('table').filter({ hasText: 'Staff name not known' });
-  await issues.getByText('Decide', { exact: true }).first().click();
+  await issues.locator('summary', { hasText: /^Decide/ }).first().click();
   await page.getByLabel('This name means a staff member').check();
   await page.getByLabel('Staff member', { exact: true }).selectOption({ label: 'Dheepak Collector' });
   await page.getByRole('button', { name: 'Save decision' }).click();

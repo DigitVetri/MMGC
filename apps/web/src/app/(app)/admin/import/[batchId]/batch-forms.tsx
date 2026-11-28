@@ -97,8 +97,8 @@ export function IssueDecision({ issue, batchId, staff }: { issue: IssueForDecisi
   });
   return (
     <details className="group">
-      <summary className="inline-flex min-h-11 cursor-pointer items-center text-sm text-accent sm:min-h-8" aria-label={t('issues.decideFor', { code: issue.codeLabel, where: issue.where })}>
-        {t('issues.decide')}
+      <summary className="inline-flex min-h-11 cursor-pointer items-center text-sm text-accent sm:min-h-8">
+        {t('issues.decide')}<span className="sr-only">: {issue.codeLabel}, {issue.where}</span>
       </summary>
       <form method="post" onSubmit={decide.onSubmit} className="mt-2 space-y-3 text-left">
         <input type="hidden" name="batchId" value={batchId} />
@@ -138,8 +138,8 @@ export function GroupAccept({ batchId, code, codeLabel, count }: { batchId: stri
   useRefreshAfter(state);
   return (
     <details>
-      <summary className="inline-flex min-h-11 cursor-pointer items-center text-sm text-accent sm:min-h-8" aria-label={t('issues.acceptGroupLabel', { code: codeLabel })}>
-        {t('issues.acceptGroup', { count })}
+      <summary className="inline-flex min-h-11 cursor-pointer items-center text-sm text-accent sm:min-h-8">
+        {t('issues.acceptGroup', { count })}<span className="sr-only">: {codeLabel}</span>
       </summary>
       <form method="post" onSubmit={onSubmit} className="mt-2 space-y-2 text-left">
         <input type="hidden" name="batchId" value={batchId} />

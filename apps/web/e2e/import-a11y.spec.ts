@@ -33,8 +33,8 @@ for (const theme of ['light', 'dark'] as const) {
       const id = await ensureImport(page, baseURL!, 'a11y-report', { checked: true, messy: true });
       await page.goto(`/admin/import/${id}?subtotals=all`);
       await expect(page.getByRole('heading', { name: 'Issues' })).toBeVisible();
-      await page.getByText('Decide', { exact: true }).first().click();
-      await page.getByText(/^Accept all \d+ open$/).first().click();
+      await page.locator('summary', { hasText: /^Decide/ }).first().click();
+      await page.locator('summary', { hasText: /^Accept all \d+ open/ }).first().click();
       expect(await seriousViolations(page)).toEqual([]);
     });
   });
