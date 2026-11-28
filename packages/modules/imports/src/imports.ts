@@ -1033,3 +1033,27 @@ export async function exportImportReportXlsx(db: DbOrTx, actor: Actor, batchId: 
   return buildReportWorkbook({ report, issues: issues.map(issueRow), checks: allChecks });
 }
 
+
+/** A few masked values per column (names -> initials, digits of numbers -> X) so a person can confirm the mapping. */
+export async function getMappingSamples(db: DbOrTx, s3: S3Client, actor: Actor, batchId: string): Promise<Record<string, Record<string, string[]>>> {
+  assertCan(actor, 'import.run');
+  const b = await loadBatch(db, batchId);
+  const stored = storedSheets(b);
+  let scan: WorkbookScan;
+  try {
+    scan = scanWorkbook(await fileBytes(s3, b), stored.kind, { samples: 6 });
+  } catch (e) {
+    return unreadable(e);
+  }
+  return Object.fromEntries(Object.entries(scan.samples).map(([sheet, cols]) => [sheet, maskSamples(cols, 3)]));
+}
+
+/** Branches and concerns a person can choose as defaults on the mapping step. */
+export async function getImportChoices(db: DbOrTx, actor: Actor): Promise<{ branches: { code: string; name: string }[]; concerns: { code: string; name: string }[] }> {
+  assertCan(actor, 'import.run');
+  const [b, c] = await Promise.all([
+    db.select({ code: branches.code, name: branches.name }).from(branches).where(eq(branches.active, true)).orderBy(asc(branches.code)),
+    db.select({ code: concerns.code, name: concerns.name }).from(concerns).where(eq(concerns.active, true)).orderBy(asc(concerns.code)),
+  ]);
+  return { branches: b, concerns: c };
+}
