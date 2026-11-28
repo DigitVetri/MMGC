@@ -55,7 +55,14 @@
       "RESOLVED": "Resolved",
       "CLOSED": "Closed"
     },
-    "openIt": "Open the complaint"
+    "openIt": "Open the complaint",
+    "badStatusMove": "A complaint that is {from} cannot be moved to {to}. Pick another status.",
+    "statusWords": {
+      "OPEN": "open",
+      "IN_PROGRESS": "in progress",
+      "RESOLVED": "resolved",
+      "CLOSED": "closed"
+    }
   },
   "referrals": {
     "count": "{count, plural, =0 {No partners} one {# partner} other {# partners}}",

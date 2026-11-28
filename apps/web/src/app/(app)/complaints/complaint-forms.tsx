@@ -116,6 +116,7 @@ export function ComplaintDetailForm({
         <form method="post" onSubmit={onSubmit} className="space-y-4">
           <input type="hidden" name="complaintId" value={complaint.id} />
           <input type="hidden" name="version" value={complaint.version} />
+          <input type="hidden" name="currentStatus" value={complaint.status} />
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label={t('status')} htmlFor="complaint-status" error={fe.status}>
               <Select id="complaint-status" name="status" defaultValue={complaint.status}>

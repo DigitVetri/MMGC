@@ -3,7 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import { getTranslations } from 'next-intl/server';
 import { getCustomerRef, openComplaint, updateComplaint } from '@mmgc/customers';
-import type { ComplaintCategory, ComplaintStatus } from '@mmgc/domain';
+import { COMPLAINT_STATUSES, type ComplaintCategory, type ComplaintStatus } from '@mmgc/domain';
 import { ValidationError } from '@mmgc/platform';
 import type { ActionState } from '@/lib/action-state';
 import { gatedAction, int, str } from '@/server/action';
@@ -38,10 +38,23 @@ export async function openComplaintAction(_p: ActionState, fd: FormData): Promis
 export async function updateComplaintAction(_p: ActionState, fd: FormData): Promise<ActionState> {
   return gatedAction({ ...GATE, idempotency: { form: fd, action: 'complaint.update' } }, async (user) => {
     const resolution = str(fd, 'resolution');
-    await updateComplaint(getDb(), user.actor, str(fd, 'complaintId'), {
-      status: str(fd, 'status') as ComplaintStatus, ownerStaffId: str(fd, 'ownerStaffId') || null, dueDate: str(fd, 'dueDate'),
-      resolution: resolution.trim() ? resolution : undefined,
-    }, int(fd, 'version') ?? 0);
+    const status = str(fd, 'status') as ComplaintStatus;
+    try {
+      await updateComplaint(getDb(), user.actor, str(fd, 'complaintId'), {
+        status, ownerStaffId: str(fd, 'ownerStaffId') || null, dueDate: str(fd, 'dueDate'),
+        resolution: resolution.trim() ? resolution : undefined,
+      }, int(fd, 'version') ?? 0);
+    } catch (e) {
+      // A refused status move: say it with the screen's own words for the statuses.
+      const from = str(fd, 'currentStatus');
+      if (e instanceof ValidationError && e.fieldErrors.status && (COMPLAINT_STATUSES as readonly string[]).includes(from)
+        && (COMPLAINT_STATUSES as readonly string[]).includes(status)) {
+        const t = await getTranslations('relationships.complaints');
+        const msg = t('badStatusMove', { from: t(`statusWords.${from}`), to: t(`statusWords.${status}`) });
+        throw new ValidationError(msg, { status: msg });
+      }
+      throw e;
+    }
     refresh();
     return { message: (await getTranslations('relationships'))('complaints.updated') };
   });

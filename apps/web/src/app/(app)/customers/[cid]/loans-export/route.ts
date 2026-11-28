@@ -5,11 +5,13 @@ import { exportCustomerLoans, type LoansExportLabels } from '@mmgc/customers';
 import { LOAN_STATUSES, LOAN_TYPES, type LoanStatus, type LoanType } from '@mmgc/domain';
 import { NotFoundError } from '@mmgc/platform';
 import { getDb } from '@/server/db';
+import { parseCustomerKey } from '../_components/customer-key';
 import { requireUser } from '@/server/session';
 
 export async function GET(_req: Request, { params }: { params: Promise<{ cid: string }> }): Promise<Response> {
   const user = await requireUser({ permission: 'loans.view' });
-  const { cid } = await params;
+  const key = parseCustomerKey((await params).cid);
+  if (!key) return new Response('Not found', { status: 404, headers: { 'Cache-Control': 'no-store' } });
   const t = await getTranslations('customer360.loans');
   const tl = await getTranslations('loanTypes');
   const ts = await getTranslations('customer360.loanStatus');
@@ -30,7 +32,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ cid: st
     grandTotal: t('grandTotal'),
   };
   try {
-    const { filename, bytes } = await exportCustomerLoans(getDb(), user.actor, decodeURIComponent(cid), labels);
+    const { filename, bytes } = await exportCustomerLoans(getDb(), user.actor, key, labels);
     return new Response(bytes as BodyInit, {
       headers: {
         'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

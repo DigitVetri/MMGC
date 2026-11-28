@@ -57,6 +57,10 @@ export default async function ComplaintsPage({ searchParams }: { searchParams: S
   const owners = sp.open === 'new'
     ? await listComplaintOwners(db, user.actor)
     : selected ? await listStaffForCustomer(db, user.actor, selected.customerId, 'complaints.manage') : [];
+  // Keep the current owner selectable even if they are no longer active, so saving another field does not drop them.
+  if (selected?.ownerStaffId && selected.ownerName && !owners.some((o) => o.id === selected!.ownerStaffId)) {
+    owners.push({ id: selected.ownerStaffId, name: selected.ownerName });
+  }
   const fmtDate = (d: string) => format.dateTime(new Date(`${d}T00:00:00+05:30`), { dateStyle: 'medium' });
 
   const hrefWith = (updates: Record<string, string | null>) => {
@@ -96,6 +100,7 @@ export default async function ComplaintsPage({ searchParams }: { searchParams: S
       </form>
       <Suspense>
         <ComplaintList
+          rowNumberOffset={(query.page! - 1) * PAGE_SIZE}
           rows={result.rows.map((r) => ({
             id: r.id, cid: r.cid, customerName: r.customerName, category: r.category, ownerName: r.ownerName, dueDate: r.dueDate,
             dueLabel: fmtDate(r.dueDate), status: r.status, overdue: r.overdue,

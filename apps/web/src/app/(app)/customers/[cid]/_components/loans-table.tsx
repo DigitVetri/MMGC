@@ -23,6 +23,8 @@ export interface LoanRowView extends LoanTotalsView {
   vehicle: string | null;
   followBy: string | null;
   support: string | null;
+  /** The balance could not be read from the loan's events (shown as zero, flagged). */
+  unreadable: boolean;
 }
 export interface LoanGroupView { type: string; label: string; loans: LoanRowView[]; subtotal: LoanTotalsView }
 
@@ -72,13 +74,12 @@ export function GroupedLoansTable({ groups, grand }: { groups: LoanGroupView[]; 
             <th scope="col" className="px-3 py-2.5"><span className="sr-only">{t('details')}</span></th>
           </tr>
         </thead>
-        <tbody>
-          {groups.map((g) => (
-            <Fragment key={g.type}>
+        {groups.map((g) => (
+            <tbody key={g.type}>
               <tr className="border-t border-line bg-navy-soft/50">
-                <td colSpan={COLS} className="px-3 py-2 text-left font-serif text-base text-ink">
-                  {g.label} <span className="ml-2 font-sans text-xs font-normal text-muted">{t('groupCount', { count: g.loans.length })}</span>
-                </td>
+                <th scope="rowgroup" colSpan={COLS} className="px-3 py-2 text-left font-serif text-base font-normal text-ink">
+                  {g.label} <span className="ml-2 font-sans text-xs text-muted">{t('groupCount', { count: g.loans.length })}</span>
+                </th>
               </tr>
               {g.loans.map((l) => {
                 running += 1;
@@ -98,7 +99,9 @@ export function GroupedLoansTable({ groups, grand }: { groups: LoanGroupView[]; 
                       <td data-label={t('pendingPrincipal')} className="px-3 py-2 text-right">{money(l.pendingPrincipal)}</td>
                       <td data-label={t('pendingInterest')} className="px-3 py-2 text-right">{money(l.pendingInterest)}</td>
                       <td data-label={t('totalDue')} className="px-3 py-2 text-right">{money(l.total, true)}</td>
-                      <td data-label={t('asOf')} className="px-3 py-2 tabular-nums">{l.asOf ?? notSet}</td>
+                      <td data-label={t('asOf')} className="px-3 py-2 tabular-nums">
+                        {l.unreadable ? <Badge tone="danger">{t('unreadable')}</Badge> : l.asOf ?? notSet}
+                      </td>
                       <td className="px-3 py-1 text-right">
                         <button
                           type="button"
@@ -143,10 +146,9 @@ export function GroupedLoansTable({ groups, grand }: { groups: LoanGroupView[]; 
                 );
               })}
               {totals(t('subtotal', { type: g.label }), g.subtotal)}
-            </Fragment>
+            </tbody>
           ))}
-          {totals(t('grandTotal'), grand, true)}
-        </tbody>
+        <tbody>{totals(t('grandTotal'), grand, true)}</tbody>
       </table>
     </div>
   );

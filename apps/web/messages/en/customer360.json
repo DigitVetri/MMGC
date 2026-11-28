@@ -124,7 +124,9 @@
     "exportHint": "Exports these loans with subtotals. The download is recorded in the audit log.",
     "exportSheet": "Loans",
     "exportTitle": "Loans of {name} ({cid})",
-    "exportGeneratedOn": "Exported on {date}"
+    "exportGeneratedOn": "Exported on {date}",
+    "unreadable": "Balance could not be read",
+    "unreadableWarning": "The balance of one or more loans could not be read, so it is shown as zero and left out of the totals. Tell IT."
   },
   "notes": {
     "title": "Notes",

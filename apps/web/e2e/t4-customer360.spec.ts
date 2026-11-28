@@ -14,7 +14,7 @@ test('Customer 360: header, F3 type split, F4 grouped loans with subtotals, expa
   await expect(page.getByRole('heading', { level: 1, name: T4.name })).toBeVisible();
   const summary = page.getByRole('definition').filter({ hasText: 'XXXX XXXX 2346' });
   await expect(summary).toBeVisible();
-  await expect(page.getByText('9876543210')).toBeVisible();
+  await expect(page.getByText(T4.phone)).toBeVisible();
   await expect(page.getByText('Aadhaar not verified').first()).toBeVisible();
 
   // Overview figures come from the opening balances.
@@ -45,7 +45,7 @@ test('Customer 360: header, F3 type split, F4 grouped loans with subtotals, expa
   const download = page.waitForEvent('download');
   await page.getByRole('link', { name: 'Download Excel' }).click();
   const file = await download;
-  expect(file.suggestedFilename()).toMatch(/^loans-CID0001-\d{4}-\d{2}-\d{2}\.xlsx$/);
+  expect(file.suggestedFilename()).toMatch(/^loans-CID9401-\d{4}-\d{2}-\d{2}\.xlsx$/);
   const bytes = readFileSync((await file.path())!);
   expect([...bytes.subarray(0, 2)]).toEqual([0x50, 0x4b]);
 });
@@ -57,6 +57,10 @@ test('Customer 360 is branch-scoped: another branch\'s customer looks like not f
   await expect(page.getByText(T4.otherBranchName)).toHaveCount(0);
   const r = await page.request.get(`/customers/${T4.otherBranchCid}/loans-export`);
   expect(r.status()).toBe(404);
+  // A malformed key is "not found" too, never an error page.
+  await page.goto('/customers/not-a-cid');
+  await expect(page.getByRole('heading', { level: 1, name: 'Customer not found' })).toBeVisible();
+  expect((await page.request.get('/customers/CID12/loans-export')).status()).toBe(404);
 });
 
 test('notes: a pinned note with an @mention reaches the colleague\'s My actions and the timeline', async ({ page }) => {

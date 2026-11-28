@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { getFormatter, getTranslations } from 'next-intl/server';
 import {
   getCustomer360Header, getCustomerOverview, grandTotalOf, groupLoansByType, listComplaints, listCustomerEvents, listCustomerLoans,
-  listCustomerNotes, listNominees, listReferralPartners, listStaffForCustomer, loanTypeSplit, sumLoanTypeSplit,
+  listCustomerNotes, listNominees, markCustomerMentionsSeen, listReferralPartners, listStaffForCustomer, loanTypeSplit, sumLoanTypeSplit,
   type Customer360Header, type LoanGroupSubtotal,
 } from '@mmgc/customers';
 import { addDays, todayIST } from '@mmgc/domain';
@@ -15,6 +15,7 @@ import { getDb } from '@/server/db';
 import { requireUser, type CurrentUser } from '@/server/session';
 import { OpenComplaintForm } from '../../../complaints/complaint-forms';
 import { STATUS_TONE } from '../../../complaints/status-tone';
+import { parseCustomerKey } from './customer-key';
 import { DocumentsSlot } from './documents-slot';
 import { GroupedLoansTable, type LoanTotalsView } from './loans-table';
 import { NomineesSection } from './nominees-form';
@@ -47,7 +48,9 @@ export async function Customer360({ idOrCid, tab: rawTab, before: rawBefore, mod
   const db = getDb();
   let h: Customer360Header;
   try {
-    h = await getCustomer360Header(db, user.actor, idOrCid);
+    const key = parseCustomerKey(idOrCid);
+    if (!key) throw new NotFoundError();
+    h = await getCustomer360Header(db, user.actor, key);
   } catch (e) {
     if (!(e instanceof NotFoundError)) throw e;
     return (
@@ -97,7 +100,7 @@ export async function Customer360({ idOrCid, tab: rawTab, before: rawBefore, mod
       <section aria-labelledby="c360-tab-heading" className="space-y-4">
         <H2 id="c360-tab-heading" className="font-serif text-xl text-ink">{t(`tabs.${tab}`)}</H2>
         {tab === 'overview' && <OverviewTab h={h} user={user} level={level} />}
-        {tab === 'loans' && <LoansTab h={h} actor={user.actor} />}
+        {tab === 'loans' && <LoansTab h={h} actor={user.actor} level={level} />}
         {tab === 'documents' && (
           <DocumentsSlot
             customerId={h.id} cid={h.cid} headingLevel={level}
@@ -172,6 +175,7 @@ async function OverviewTab({ h, user, level }: { h: Customer360Header; user: Cur
   const actor = user.actor;
   const canEdit = can(actor, 'customers.edit', { branchId: h.branchId });
   const canComplaints = can(actor, 'complaints.manage', { branchId: h.branchId });
+  const seesLoans = can(actor, 'loans.view', { branchId: h.branchId });
   const [o, nominees, partners, complaints, owners] = await Promise.all([
     getCustomerOverview(db, actor, h.id),
     listNominees(db, actor, h.id),
@@ -192,11 +196,11 @@ async function OverviewTab({ h, user, level }: { h: Customer360Header; user: Cur
   return (
     <div className="space-y-6">
       <dl className="grid gap-px overflow-hidden rounded-xl border border-line bg-line sm:grid-cols-2 lg:grid-cols-4">
-        {tile(t('overview.outstanding'), <Money paise={o.outstandingPaise} />, t('overview.fromOpeningBalances'))}
-        {tile(t('overview.interestDue'), <Money paise={o.interestDuePaise} />, t('overview.fromOpeningBalances'))}
-        {tile(t('overview.totalDue'), <Money paise={o.outstandingPaise + o.interestDuePaise} />)}
+        {seesLoans && tile(t('overview.outstanding'), <Money paise={o.outstandingPaise} />, t('overview.fromOpeningBalances'))}
+        {seesLoans && tile(t('overview.interestDue'), <Money paise={o.interestDuePaise} />, t('overview.fromOpeningBalances'))}
+        {seesLoans && tile(t('overview.totalDue'), <Money paise={o.outstandingPaise + o.interestDuePaise} />)}
         {tile(t('overview.worstLtv'), o.worstLtvBps === null ? t('header.none') : `${(o.worstLtvBps / 100).toFixed(2)}%`, t('overview.worstLtvLater'))}
-        {tile(t('overview.openLoans'), <span className="tabular-nums">{o.openLoans}</span>)}
+        {seesLoans && tile(t('overview.openLoans'), <span className="tabular-nums">{o.openLoans}</span>)}
         {tile(t('overview.openComplaints'), <span className="tabular-nums">{o.openComplaints}</span>)}
         {tile(t('overview.missingDocuments'), t('overview.missingDocumentsCount', { count: o.missingDocuments.length }), o.missingDocuments.join(', ') || undefined)}
         {tile(t('overview.riskFlags'), o.riskFlags.length === 0 ? t('header.noRiskFlags') : (
@@ -209,7 +213,11 @@ async function OverviewTab({ h, user, level }: { h: Customer360Header; user: Cur
         <NomineesSection
           customerId={h.id}
           canEdit={canEdit}
-          nominees={nominees.map((n) => ({ id: n.id, name: n.name, relation: n.relation, phone: n.phone, dob: n.dob, address: n.address, shareBps: n.shareBps }))}
+          // Phone, DOB and address reach the browser only for staff who may edit them (the editor needs them).
+          nominees={nominees.map((n) => ({
+            id: n.id, name: n.name, relation: n.relation, shareBps: n.shareBps,
+            phone: canEdit ? n.phone : null, dob: canEdit ? n.dob : null, address: canEdit ? n.address : '',
+          }))}
         />
       </section>
 
@@ -269,7 +277,7 @@ const totalsView = (s: LoanGroupSubtotal): LoanTotalsView => ({
   pendingInterest: s.pendingInterestPaise.toString(), total: s.totalPaise.toString(),
 });
 
-async function LoansTab({ h, actor }: { h: Customer360Header; actor: Actor }) {
+async function LoansTab({ h, actor, level }: { h: Customer360Header; actor: Actor; level: 2 | 3 }) {
   const t = await getTranslations('customer360');
   const tl = await getTranslations('loanTypes');
   if (!can(actor, 'loans.view', { branchId: h.branchId })) return <Alert tone="info">{t('loans.empty')}</Alert>;
@@ -277,7 +285,7 @@ async function LoansTab({ h, actor }: { h: Customer360Header; actor: Actor }) {
   const split = loanTypeSplit(loans);
   const sum = sumLoanTypeSplit(split);
   const groups = groupLoansByType(loans);
-  const H = 'h3';
+  const H = level === 2 ? 'h3' : 'h4';
   const cell = 'px-3 py-2';
   return (
     <div className="space-y-6">
@@ -322,6 +330,7 @@ async function LoansTab({ h, actor }: { h: Customer360Header; actor: Actor }) {
           )}
         </div>
         {loans.length > 0 && <p id="loans-export-hint" className="text-xs text-muted">{t('loans.exportHint')}</p>}
+        {loans.some((l) => l.balanceUnreadable) && <Alert tone="warn">{t('loans.unreadableWarning')}</Alert>}
         {loans.length === 0 ? <Card><EmptyState title={t('loans.empty')} /></Card> : (
           <GroupedLoansTable
             grand={totalsView(grandTotalOf(groups))}
@@ -338,6 +347,7 @@ async function LoansTab({ h, actor }: { h: Customer360Header; actor: Actor }) {
                 monthsDue: l.balance.monthsDue, lastPaidDate: l.balance.lastPaidDate,
                 lastPaid: l.balance.lastPaidPaise === null ? null : l.balance.lastPaidPaise.toString(),
                 vehicle: [l.vehicleNo, l.vehicleName].filter(Boolean).join(' ') || null, followBy: l.followByName, support: l.supportName,
+                unreadable: l.balanceUnreadable === true,
               })),
             }))}
           />
@@ -350,6 +360,8 @@ async function LoansTab({ h, actor }: { h: Customer360Header; actor: Actor }) {
 async function NotesTab({ h, user, level }: { h: Customer360Header; user: CurrentUser; level: 2 | 3 }) {
   const format = await getFormatter();
   const db = getDb();
+  // Opening the notes closes this person's @mention reminders for the customer (a read receipt, not a change to the customer).
+  await markCustomerMentionsSeen(db, user.actor, h.id);
   const [notes, staff] = await Promise.all([
     listCustomerNotes(db, user.actor, h.id),
     listStaffForCustomer(db, user.actor, h.id, 'customers.view'),
