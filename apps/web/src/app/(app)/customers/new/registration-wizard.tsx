@@ -237,7 +237,7 @@ export function RegistrationWizard({
         {step === 'aadhaar' && (
           <div className="space-y-4">
             <p className="text-sm text-muted">{t('aadhaar.intro')}</p>
-            <AadhaarCameraScanner onQrText={onQrText} />
+            <AadhaarCameraScanner onQrText={onQrText} onScanFailed={() => { set('manual', true); setErrors({}); }} />
             {data.qr ? (
               <div className="space-y-3">
                 <Alert tone={data.qr.status === 'VERIFIED' ? 'ok' : 'warn'}>
