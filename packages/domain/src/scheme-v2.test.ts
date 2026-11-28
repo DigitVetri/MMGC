@@ -10,6 +10,7 @@ const monthly = (over: Partial<SchemeConfigV2> = {}): SchemeConfigV2 => ({
   schemaVersion: 2,
   interestBasis: 'MONTHLY_RATE',
   rateBps: 300,
+  dayCount: 'LOAN_DAY_CHARGED_ASOF_NOT',
   monthlyToDaily: 'DIV_30',
   annualToDaily: null,
   minimumDays: 15,
@@ -19,8 +20,11 @@ const monthly = (over: Partial<SchemeConfigV2> = {}): SchemeConfigV2 => ({
   penalStart: 'AFTER_INTEREST_DUE',
   penalFrom: 'GRACE_END',
   partMonthAsFull: null,
+  partMonthCharge: null,
+  partMonthAppliesOn: null,
   monthCounting: 'CALENDAR_FROM_LOAN_DATE',
   interestDueCycle: { kind: 'MONTHLY_ON_LOAN_DAY' },
+  firstStubCycle: null,
   roundingMode: 'PAISA',
   roundingTieBreak: 'HALF_UP',
   roundingApplies: 'PER_BREAKDOWN_LINE',
@@ -82,8 +86,43 @@ describe('scheme config v2', () => {
     const { partMonthAsFull: _drop, ...rest } = monthly();
     const parsed = schemeConfigV2Schema.parse(rest);
     expect(parsed.partMonthAsFull).toBeNull();
-    expect(issues(monthly({ partMonthAsFull: { thresholdDays: 16 } }))).toEqual([]);
-    expect(issues(monthly({ partMonthAsFull: { thresholdDays: 0 } }))).toContain('partMonthAsFull.thresholdDays');
+    const on = { partMonthAsFull: { thresholdDays: 16 }, partMonthAppliesOn: 'ANY_SETTLEMENT' as const, partMonthCharge: 'EXTEND_TO_MONTH_END_DAYS' as const };
+    expect(issues(monthly(on))).toEqual([]);
+    expect(issues(monthly({ ...on, partMonthAsFull: { thresholdDays: 0 } }))).toContain('partMonthAsFull.thresholdDays');
+  });
+
+  it('the day count is required, with no default: loan day charged and as-of day not, or both days charged', () => {
+    const { dayCount: _drop, ...rest } = monthly();
+    expect(issues(rest)).toContain('dayCount');
+    expect(issues(monthly({ dayCount: 'BOTH_DAYS_CHARGED' }))).toEqual([]);
+    expect(issues({ ...monthly(), dayCount: 'ACTUAL' })).toContain('dayCount');
+  });
+
+  it('a part month counted as full needs when it applies, and (for day-based conversions) how it is charged', () => {
+    const pm = { partMonthAsFull: { thresholdDays: 10 } };
+    expect(issues(monthly({ ...pm, partMonthCharge: 'EXTEND_TO_MONTH_END_DAYS' }))).toEqual(['partMonthAppliesOn']);
+    expect(issues(monthly({ ...pm, partMonthAppliesOn: 'CLOSING_ONLY' }))).toEqual(['partMonthCharge']);
+    for (const charge of ['ONE_MONTH_AT_MONTHLY_RATE', 'EXTEND_TO_MONTH_END_DAYS'] as const) {
+      for (const on of ['CLOSING_ONLY', 'ANY_SETTLEMENT'] as const) {
+        expect(issues(monthly({ ...pm, partMonthCharge: charge, partMonthAppliesOn: on }))).toEqual([]);
+        expect(issues(monthly({ ...pm, partMonthCharge: charge, partMonthAppliesOn: on, monthlyToDaily: 'ANNUAL_365' }))).toEqual([]);
+      }
+    }
+    // Calendar months: a whole month already costs the monthly rate, so there is nothing to choose.
+    const cal = { ...pm, monthlyToDaily: 'CALENDAR_MONTH_THEN_DAILY' as const, partMonthAppliesOn: 'ANY_SETTLEMENT' as const };
+    expect(issues(monthly(cal))).toEqual([]);
+    expect(issues(monthly({ ...cal, partMonthCharge: 'ONE_MONTH_AT_MONTHLY_RATE' }))).toContain('partMonthCharge');
+    // Off: both stay empty.
+    expect(issues(monthly({ partMonthAppliesOn: 'ANY_SETTLEMENT' }))).toContain('partMonthAppliesOn');
+    expect(issues(monthly({ partMonthCharge: 'EXTEND_TO_MONTH_END_DAYS' }))).toContain('partMonthCharge');
+  });
+
+  it('dues at each month end need the first (part) month rule; other cycles leave it empty', () => {
+    const end = { interestDueCycle: { kind: 'CALENDAR_MONTH_END' as const } };
+    expect(issues(monthly(end))).toEqual(['firstStubCycle']);
+    expect(issues(monthly({ ...end, firstStubCycle: 'OWN_CYCLE' }))).toEqual([]);
+    expect(issues(monthly({ ...end, firstStubCycle: 'FOLD_INTO_NEXT' }))).toEqual([]);
+    expect(issues(monthly({ firstStubCycle: 'OWN_CYCLE' }))).toContain('firstStubCycle');
   });
 
   it('a penal rate needs a basis, a start rule and a from-date; no penal means none of them', () => {
@@ -105,7 +144,7 @@ describe('scheme config v2', () => {
     expect(issues({ ...daysOnly, monthCounting: 'BLOCKS_OF_30_DAYS' })).toContain('monthCounting');
     for (const over of [
       { monthlyToDaily: 'CALENDAR_MONTH_THEN_DAILY' as const },
-      { partMonthAsFull: { thresholdDays: 16 } },
+      { partMonthAsFull: { thresholdDays: 16 }, partMonthAppliesOn: 'ANY_SETTLEMENT' as const, partMonthCharge: 'EXTEND_TO_MONTH_END_DAYS' as const },
       { tenure: { unit: 'MONTHS' as const, count: 12 } },
       { interestDueCycle: { kind: 'MONTHLY_ON_LOAN_DAY' as const } },
     ]) {
@@ -114,13 +153,15 @@ describe('scheme config v2', () => {
       expect(issues(c)).toContain('monthCounting');
       expect(issues({ ...c, monthCounting: 'CALENDAR_FROM_LOAN_DATE' })).toEqual([]);
     }
-    expect(issues({ ...daysOnly, partMonthAsFull: { thresholdDays: 16 }, monthCounting: 'BLOCKS_OF_30_DAYS' })).toEqual([]);
+    expect(issues({
+      ...daysOnly, partMonthAsFull: { thresholdDays: 16 }, partMonthAppliesOn: 'ANY_SETTLEMENT', partMonthCharge: 'EXTEND_TO_MONTH_END_DAYS', monthCounting: 'BLOCKS_OF_30_DAYS',
+    })).toEqual([]);
     // "The loan day each month" is a calendar idea: 30-day blocks there would be the every-30-days cycle.
     expect(issues(monthly({ monthCounting: 'BLOCKS_OF_30_DAYS' }))).toContain('interestDueCycle');
   });
 
   it('the due cycle is every N days, on the loan day each month, or at each calendar month end', () => {
-    expect(issues(monthly({ interestDueCycle: { kind: 'CALENDAR_MONTH_END' } }))).toEqual([]);
+    expect(issues(monthly({ interestDueCycle: { kind: 'CALENDAR_MONTH_END' }, firstStubCycle: 'OWN_CYCLE' }))).toEqual([]);
     expect(issues({ ...monthly(), interestDueCycle: { kind: 'CALENDAR_MONTH' } })).toContain('interestDueCycle.kind');
   });
 
@@ -181,8 +222,19 @@ describe('upgrading v1 configs on read', () => {
   it('lists every rule v1 never captured as assumed, so the scheme cannot be booked until an MD saves it again', () => {
     const { assumed } = upgradeSchemeConfigV1(v1());
     expect(assumed).toEqual([
-      'penalStart', 'penalFrom', 'monthCounting', 'interestDueCycle', 'roundingTieBreak', 'roundingApplies', 'allocationOrder',
+      'dayCount', 'penalStart', 'penalFrom', 'monthCounting', 'interestDueCycle', 'roundingTieBreak', 'roundingApplies', 'allocationOrder',
     ]);
+  });
+
+  it('a v1 round-up part month lists when it applies and (30-day counting) how it is charged; none is never a stub cycle', () => {
+    const up = upgradeSchemeConfigV1(v1({ partMonth: 'ROUND_UP' }));
+    expect(up.config).toMatchObject({ dayCount: 'LOAN_DAY_CHARGED_ASOF_NOT', partMonthAppliesOn: 'ANY_SETTLEMENT', partMonthCharge: 'EXTEND_TO_MONTH_END_DAYS', firstStubCycle: null });
+    expect(up.assumed).toEqual(expect.arrayContaining(['dayCount', 'partMonthCharge', 'partMonthAppliesOn']));
+    const cal = upgradeSchemeConfigV1(v1({ partMonth: 'ROUND_UP', monthCounting: 'CALENDAR' }));
+    expect(cal.config.partMonthCharge).toBeNull();
+    expect(cal.assumed).toContain('partMonthAppliesOn');
+    expect(cal.assumed).not.toContain('partMonthCharge');
+    expect(upgradeSchemeConfigV1(v1()).assumed).not.toContain('partMonthAppliesOn');
   });
 
   it('every upgraded config passes the v2 rules (calendar / 30-day counting, daily, round-up, no penal)', () => {
@@ -235,6 +287,18 @@ describe('parseStoredSchemeConfig', () => {
     expect(r.upgradedFrom).toBe(1);
     expect(r.config.schemaVersion).toBe(2);
     expect(r.assumed.length).toBeGreaterThan(0);
+  });
+  it('a v2 row saved before the review-fix rules existed reads as not bookable, listing them as assumed', () => {
+    const { dayCount: _d, partMonthCharge: _c, partMonthAppliesOn: _a, firstStubCycle: _f, ...old } = monthly({
+      partMonthAsFull: { thresholdDays: 5 }, interestDueCycle: { kind: 'CALENDAR_MONTH_END' }, monthCounting: 'CALENDAR_FROM_LOAN_DATE',
+    });
+    const r = parseStoredSchemeConfig(old);
+    expect(r.upgradedFrom).toBeNull();
+    expect(r.assumed).toEqual(['dayCount', 'partMonthCharge', 'partMonthAppliesOn', 'firstStubCycle']);
+    expect(r.config).toMatchObject({ dayCount: 'LOAN_DAY_CHARGED_ASOF_NOT', partMonthCharge: 'EXTEND_TO_MONTH_END_DAYS', partMonthAppliesOn: 'ANY_SETTLEMENT', firstStubCycle: 'OWN_CYCLE' });
+    expect(() => assertBookableSchemeConfig(r)).toThrow(SchemeNotBookableError);
+    const { dayCount: _x, ...plain } = monthly();
+    expect(parseStoredSchemeConfig(plain).assumed).toEqual(['dayCount']);
   });
   it('a stored v2 config carrying an "assumed" list is refused (v2 is strict; assumed exists only on read)', () => {
     expect(() => parseStoredSchemeConfig({ ...monthly(), assumed: [] })).toThrow(SchemeConfigError);

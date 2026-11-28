@@ -69,6 +69,35 @@ export type RoundingScope = (typeof ROUNDING_SCOPES)[number];
 export const ROUNDING_TIE_BREAKS = ['HALF_UP', 'HALF_EVEN'] as const;
 export type RoundingTieBreak = (typeof ROUNDING_TIE_BREAKS)[number];
 
+/**
+ * Which days a loan is charged for (required, no default): LOAN_DAY_CHARGED_ASOF_NOT = from the loan date up to the day
+ * before the as-of / closing date (1 Jan → 31 Jan = 30 days; closed the same day = 0 days); BOTH_DAYS_CHARGED = the loan
+ * date and the as-of date both count (1 Jan → 31 Jan = 31 days; closed the same day = 1 day).
+ */
+export const DAY_COUNT_RULES = ['LOAN_DAY_CHARGED_ASOF_NOT', 'BOTH_DAYS_CHARGED'] as const;
+export type DayCountRule = (typeof DAY_COUNT_RULES)[number];
+
+/**
+ * How a part month counted as a full month is charged under a day-based conversion (DIV_30 / ANNUAL_365; required there,
+ * no default): ONE_MONTH_AT_MONTHLY_RATE = the month costs exactly the monthly rate; EXTEND_TO_MONTH_END_DAYS = the days
+ * to the month's end are charged at the daily rate (a 31-day month under ÷ 30 costs 31/30 of a month). Under
+ * CALENDAR_MONTH_THEN_DAILY a whole month is the monthly rate already, so it stays empty.
+ */
+export const PART_MONTH_CHARGES = ['ONE_MONTH_AT_MONTHLY_RATE', 'EXTEND_TO_MONTH_END_DAYS'] as const;
+export type PartMonthCharge = (typeof PART_MONTH_CHARGES)[number];
+
+/** When a part month is counted as full (required with partMonthAsFull, no default): only on a closure, or on any settlement / statement. */
+export const PART_MONTH_APPLIES_ON = ['CLOSING_ONLY', 'ANY_SETTLEMENT'] as const;
+export type PartMonthAppliesOn = (typeof PART_MONTH_APPLIES_ON)[number];
+
+/**
+ * Dues at each calendar month end, for a loan not dated the 1st (required for CALENDAR_MONTH_END, no default): OWN_CYCLE =
+ * the first part month falls due at its own month end (20 Jan loan: 12 days due 31 Jan); FOLD_INTO_NEXT = the first part
+ * month is added to the next month (20 Jan loan: 20 Jan – 28 Feb due 28 Feb).
+ */
+export const FIRST_STUB_CYCLES = ['OWN_CYCLE', 'FOLD_INTO_NEXT'] as const;
+export type FirstStubCycle = (typeof FIRST_STUB_CYCLES)[number];
+
 /** Buckets a payment is allocated to, in the scheme's order (3b uses it). */
 export const ALLOCATION_BUCKETS = ['INTEREST', 'PENAL', 'PRINCIPAL'] as const;
 export type AllocationBucket = (typeof ALLOCATION_BUCKETS)[number];
@@ -98,6 +127,8 @@ const baseV2 = z
     schemaVersion: z.literal(2),
     interestBasis: z.enum(INTEREST_BASES, 'Choose whether the rate is per month or per year'),
     rateBps: bps.refine((v) => v > 0, 'Interest rate must be more than 0'),
+    /** Required, no default: which days are charged (see DAY_COUNT_RULES). */
+    dayCount: z.enum(DAY_COUNT_RULES, 'Choose which days are charged'),
     /** Required (no default) when interestBasis is MONTHLY_RATE; null otherwise. */
     monthlyToDaily: z.enum(MONTHLY_TO_DAILY, 'Choose how a monthly rate is turned into a daily rate').nullable(),
     /** Required when interestBasis is ANNUAL_RATE; null otherwise. */
@@ -114,9 +145,15 @@ const baseV2 = z
     penalFrom: z.enum(PENAL_FROM, 'Choose which day penal is charged from').nullable(),
     /** Optional, off by default: a part month counts as a full month when it is at least thresholdDays long. */
     partMonthAsFull: z.object({ thresholdDays: z.number().int().min(1).max(31) }).strict().nullable().default(null),
+    /** Required when partMonthAsFull is on with a day-based conversion (DIV_30 / ANNUAL_365); null otherwise. */
+    partMonthCharge: z.enum(PART_MONTH_CHARGES, 'Choose how a part month counted as full is charged').nullable().default(null),
+    /** Required when partMonthAsFull is on; null otherwise. */
+    partMonthAppliesOn: z.enum(PART_MONTH_APPLIES_ON, 'Choose when a part month counts as full').nullable().default(null),
     /** Required exactly when monthCountingApplies(config); null otherwise. */
     monthCounting: z.enum(MONTH_COUNTING_RULES, 'Choose what one month of a loan is').nullable(),
     interestDueCycle: interestDueCycleSchema,
+    /** Required when interestDueCycle is CALENDAR_MONTH_END; null otherwise. */
+    firstStubCycle: z.enum(FIRST_STUB_CYCLES, 'Choose how the first part month falls due').nullable().default(null),
     roundingMode: z.enum(ROUNDING_MODES, 'Choose how amounts are rounded'),
     /** Required for PAISA and RUPEE (nearest); null for RUPEE_UP. */
     roundingTieBreak: z.enum(ROUNDING_TIE_BREAKS, 'Choose what happens to an exact half when rounding').nullable(),
@@ -169,6 +206,20 @@ function v2Rules(c: z.output<typeof baseV2>, ctx: z.RefinementCtx): void {
     if (c.penalBasis !== null) issue('penalBasis', 'There is no penal rate, so leave this empty');
     if (c.penalStart !== null) issue('penalStart', 'There is no penal rate, so leave this empty');
     if (c.penalFrom !== null) issue('penalFrom', 'There is no penal rate, so leave this empty');
+  }
+  if (c.partMonthAsFull !== null) {
+    if (c.partMonthAppliesOn === null) issue('partMonthAppliesOn', 'Choose when a part month counts as full');
+    const dayBased = c.monthlyToDaily !== 'CALENDAR_MONTH_THEN_DAILY';
+    if (dayBased && c.partMonthCharge === null) issue('partMonthCharge', 'Choose how a part month counted as full is charged');
+    if (!dayBased && c.partMonthCharge !== null) issue('partMonthCharge', 'Whole calendar months already cost the monthly rate, so leave this empty');
+  } else {
+    if (c.partMonthAppliesOn !== null) issue('partMonthAppliesOn', 'Part months are not counted as full, so leave this empty');
+    if (c.partMonthCharge !== null) issue('partMonthCharge', 'Part months are not counted as full, so leave this empty');
+  }
+  if (c.interestDueCycle.kind === 'CALENDAR_MONTH_END') {
+    if (c.firstStubCycle === null) issue('firstStubCycle', 'Choose how the first part month falls due');
+  } else if (c.firstStubCycle !== null) {
+    issue('firstStubCycle', 'Only dues at each month end have a first part month, so leave this empty');
   }
   if (monthCountingApplies(c)) {
     if (c.monthCounting === null) issue('monthCounting', 'Choose what one month of a loan is');
@@ -242,6 +293,14 @@ export function upgradeSchemeConfigV1(v1: SchemeConfig): UpgradedSchemeConfig {
   // months are counted, not the tenure end or the month-end rule, so the reading is listed either way.
   const thirtyDay = v1.monthCounting === 'DAYS_30';
   assumed.push('monthCounting', 'interestDueCycle');
+  // v1 never said which days count; v1's engine charged the loan day and not the as-of day.
+  assumed.push('dayCount');
+  const partMonth = monthly && v1.partMonth === 'ROUND_UP';
+  // A v1 round-up part month: when it applies was never said; under ÷ 30 how the month is charged neither.
+  if (partMonth) {
+    assumed.push('partMonthAppliesOn');
+    if (monthlyToDaily !== 'CALENDAR_MONTH_THEN_DAILY') assumed.push('partMonthCharge');
+  }
   const nearest = v1.rounding !== 'RUPEE_UP';
   // v1 rounded half-up (divRound); MMGC never chose that, so it is listed.
   if (nearest) assumed.push('roundingTieBreak');
@@ -250,6 +309,7 @@ export function upgradeSchemeConfigV1(v1: SchemeConfig): UpgradedSchemeConfig {
     schemaVersion: 2,
     interestBasis: monthly ? 'MONTHLY_RATE' : 'ANNUAL_RATE',
     rateBps: v1.rateBps,
+    dayCount: 'LOAN_DAY_CHARGED_ASOF_NOT',
     monthlyToDaily,
     annualToDaily,
     minimumDays: v1.minimumDays,
@@ -259,9 +319,12 @@ export function upgradeSchemeConfigV1(v1: SchemeConfig): UpgradedSchemeConfig {
     penalStart: hasPenal ? 'AFTER_INTEREST_DUE' : null,
     penalFrom: hasPenal ? 'GRACE_END' : null,
     // v1 ROUND_UP = any part month is charged as a full month.
-    partMonthAsFull: monthly && v1.partMonth === 'ROUND_UP' ? { thresholdDays: 1 } : null,
+    partMonthAsFull: partMonth ? { thresholdDays: 1 } : null,
+    partMonthCharge: partMonth && monthlyToDaily !== 'CALENDAR_MONTH_THEN_DAILY' ? 'EXTEND_TO_MONTH_END_DAYS' : null,
+    partMonthAppliesOn: partMonth ? 'ANY_SETTLEMENT' : null,
     monthCounting: thirtyDay ? 'BLOCKS_OF_30_DAYS' : 'CALENDAR_FROM_LOAN_DATE',
     interestDueCycle: thirtyDay ? { kind: 'DAYS', days: 30 } : { kind: 'MONTHLY_ON_LOAN_DAY' },
+    firstStubCycle: null,
     roundingMode: v1.rounding,
     roundingTieBreak: nearest ? 'HALF_UP' : null,
     roundingApplies: 'PER_BREAKDOWN_LINE',
@@ -297,8 +360,10 @@ export function parseStoredSchemeConfig(raw: unknown): StoredSchemeConfig {
   const version = (raw as { schemaVersion?: unknown }).schemaVersion;
   if (version === 2) {
     const r = schemeConfigV2Schema.safeParse(raw);
-    if (!r.success) throw new SchemeConfigError('This scheme version’s settings could not be read. Ask an MD to save the scheme again.');
-    return { config: r.data, upgradedFrom: null, assumed: [] };
+    if (r.success) return { config: r.data, upgradedFrom: null, assumed: [] };
+    const early = readEarlyV2(raw as Record<string, unknown>);
+    if (early) return early;
+    throw new SchemeConfigError('This scheme version’s settings could not be read. Ask an MD to save the scheme again.');
   }
   if (version === undefined) {
     const r = schemeConfigSchema.safeParse(raw);
@@ -306,6 +371,26 @@ export function parseStoredSchemeConfig(raw: unknown): StoredSchemeConfig {
     return { ...upgradeSchemeConfigV1(r.data), upgradedFrom: 1 };
   }
   throw new SchemeConfigError(`Scheme settings version ${String(version)} is not supported.`);
+}
+
+/**
+ * A v2 row saved before dayCount / partMonthCharge / partMonthAppliesOn / firstStubCycle existed (3a review fixes): filled
+ * with the reading the engine used then and listed as assumed, so it reads but is not bookable until an MD saves it again.
+ */
+function readEarlyV2(raw: Record<string, unknown>): StoredSchemeConfig | null {
+  const filled: Record<string, unknown> = { ...raw };
+  const assumed: SchemeConfigV2Field[] = [];
+  if (!('dayCount' in raw)) { filled.dayCount = 'LOAN_DAY_CHARGED_ASOF_NOT'; assumed.push('dayCount'); }
+  const pm = raw.partMonthAsFull !== null && raw.partMonthAsFull !== undefined;
+  if (pm && !('partMonthCharge' in raw) && raw.monthlyToDaily !== 'CALENDAR_MONTH_THEN_DAILY') {
+    filled.partMonthCharge = 'EXTEND_TO_MONTH_END_DAYS'; assumed.push('partMonthCharge');
+  }
+  if (pm && !('partMonthAppliesOn' in raw)) { filled.partMonthAppliesOn = 'ANY_SETTLEMENT'; assumed.push('partMonthAppliesOn'); }
+  const due = raw.interestDueCycle as { kind?: unknown } | undefined;
+  if (due?.kind === 'CALENDAR_MONTH_END' && !('firstStubCycle' in raw)) { filled.firstStubCycle = 'OWN_CYCLE'; assumed.push('firstStubCycle'); }
+  if (assumed.length === 0) return null;
+  const r = schemeConfigV2Schema.safeParse(filled);
+  return r.success ? { config: r.data, upgradedFrom: null, assumed } : null;
 }
 
 /** A loan may be booked under this version only when no v2 rule had to be assumed during the upgrade. */

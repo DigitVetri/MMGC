@@ -1,5 +1,5 @@
 // Owner: 3a track A. How a payment is split across the dues, in the scheme's allocationOrder (used by 3b payments).
-import type { AllocationBucket } from './scheme-v2';
+import { ALLOCATION_BUCKETS, type AllocationBucket } from './scheme-v2';
 
 export type AllocationDues = Record<AllocationBucket, bigint>;
 
@@ -14,7 +14,10 @@ export interface PaymentAllocation extends AllocationDues {
  */
 export function allocatePayment(amountPaise: bigint, dues: AllocationDues, order: readonly AllocationBucket[]): PaymentAllocation {
   if (amountPaise < 0n) throw new RangeError('A payment cannot be negative.');
-  if (order.length !== 3 || new Set(order).size !== 3) throw new RangeError('The allocation order must list interest, penal and principal once each.');
+  if (order.length !== 3 || new Set(order).size !== 3 || !order.every((b) => (ALLOCATION_BUCKETS as readonly string[]).includes(b))) {
+    throw new RangeError('The allocation order must list interest, penal and principal once each.');
+  }
+  for (const b of ALLOCATION_BUCKETS) if (typeof dues[b] !== 'bigint') throw new RangeError(`The ${b.toLowerCase()} due is missing.`);
   const out: PaymentAllocation = { INTEREST: 0n, PENAL: 0n, PRINCIPAL: 0n, excessPaise: 0n };
   let left = amountPaise;
   for (const bucket of order) {
