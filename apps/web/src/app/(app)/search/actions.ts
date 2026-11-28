@@ -26,7 +26,7 @@ export interface GlobalSearchResult {
   staff: { id: string; name: string; mobile: string; roles: Role[] }[];
 }
 
-export const GLOBAL_SEARCH_LIMIT = 20;
+const GLOBAL_SEARCH_LIMIT = 20;
 const schema = z.object({ q: z.string().trim().min(2).max(GLOBAL_SEARCH_MAX) });
 
 /**

@@ -9,7 +9,7 @@ import {
   listCustomerNotes, listNominees, markCustomerMentionsSeen, listReferralPartners, listStaffForCustomer, loanTypeSplit, sumLoanTypeSplit,
   type Customer360Header, type LoanGroupSubtotal,
 } from '@mmgc/customers';
-import { addDays, todayIST } from '@mmgc/domain';
+import { addDays, formatINR, todayIST } from '@mmgc/domain';
 import { missingRegistrationDocuments } from '@mmgc/kyc';
 import { NotFoundError, can, type Actor } from '@mmgc/platform';
 import { Alert, Badge, Card, EmptyState, Money, PageHeader, buttonClass, cn } from '@mmgc/ui';
@@ -23,6 +23,8 @@ import { GroupedLoansTable, type LoanTotalsView } from './loans-table';
 import { NomineesSection } from './nominees-form';
 import { NotesPanel } from './notes-panel';
 import { ReferralLinkForm } from './referral-link-form';
+import { legacyTermEntries } from './legacy-terms';
+import { timelineDetail, type TimelineDetail } from './timeline-detail';
 import { CustomerDetailsSection } from '../../customer-panel';
 
 export const CUSTOMER_360_TABS = ['overview', 'loans', 'documents', 'notes', 'timeline', 'requests', 'gold', 'money'] as const;
@@ -360,6 +362,11 @@ async function LoansTab({ h, actor, level }: { h: Customer360Header; actor: Acto
                 lastPaid: l.balance.lastPaidPaise === null ? null : l.balance.lastPaidPaise.toString(),
                 vehicle: [l.vehicleNo, l.vehicleName].filter(Boolean).join(' ') || null, followBy: l.followByName, support: l.supportName,
                 unreadable: l.balanceUnreadable === true,
+                legacy: legacyTermEntries(l.legacyTerms).map((e) => ({
+                  label: e.key === 'source' ? t('loans.legacy.where') : t(`loans.legacy.${e.key}`),
+                  value: e.key === 'source' ? t('loans.legacy.source', { sheet: e.sheet, row: e.row })
+                    : 'paise' in e ? formatINR(BigInt(e.paise), { paise: 'auto' }) : e.text,
+                })),
               })),
             }))}
           />
@@ -402,7 +409,21 @@ async function TimelineTab({
   h, actor, before, href,
 }: { h: Customer360Header; actor: Actor; before?: string; href: (p: Record<string, string | null>) => string }) {
   const t = await getTranslations('customer360.timeline');
+  const tRisk = await getTranslations('customer360.riskFlags');
+  const tDoc = await getTranslations('documents.types');
   const format = await getFormatter();
+  const detailText = (d: TimelineDetail): string => {
+    switch (d.key) {
+      case 'fields': return t('detail.fields', { fields: d.fields.map((f) => t(`fields.${f}`)).join(', ') });
+      case 'imported': return t('detail.imported', d.values);
+      case 'kyc': return t('detail.kyc', d.values);
+      case 'document': return t('detail.document', { type: tDoc(d.values.type), version: d.values.version });
+      case 'flags': return [
+        d.added.length ? t('detail.flagsAdded', { flags: d.added.map((f) => tRisk(f)).join(', ') }) : null,
+        d.removed.length ? t('detail.flagsRemoved', { flags: d.removed.map((f) => tRisk(f)).join(', ') }) : null,
+      ].filter(Boolean).join(' · ');
+    }
+  };
   const beforeDate = before && !Number.isNaN(Date.parse(before)) ? new Date(before) : undefined;
   const events = await listCustomerEvents(getDb(), actor, h.id, { before: beforeDate, limit: TIMELINE_PAGE });
   const last = events.at(-1);
@@ -415,6 +436,7 @@ async function TimelineTab({
               <span>
                 <span className="font-medium text-ink">{t(`kinds.${e.kind}`)}</span>
                 <span className="ml-2 text-muted">{e.actorName ? t('by', { name: e.actorName }) : t('system')}</span>
+                {(() => { const d = timelineDetail(e.kind, e.summary); return d ? <span className="block text-muted">{detailText(d)}</span> : null; })()}
               </span>
               <time dateTime={e.at.toISOString()} className="tabular-nums text-muted">{format.dateTime(e.at, { dateStyle: 'medium', timeStyle: 'short' })}</time>
             </li>

@@ -25,6 +25,8 @@ export interface LoanRowView extends LoanTotalsView {
   support: string | null;
   /** The balance could not be read from the loan's events (shown as zero, flagged). */
   unreadable: boolean;
+  /** Imported loans: what the old sheet said, as label + value (money already formatted on the server). */
+  legacy: { label: string; value: string }[];
 }
 export interface LoanGroupView { type: string; label: string; loans: LoanRowView[]; subtotal: LoanTotalsView }
 
@@ -138,6 +140,21 @@ export function GroupedLoansTable({ groups, grand }: { groups: LoanGroupView[]; 
                               <dt className="text-xs text-muted">{t('lastPaidAmount')}</dt>
                               <dd>{l.lastPaid === null ? notSet : money(l.lastPaid)}</dd>
                             </div>
+                            {l.legacy.length > 0 && (
+                              <div className="sm:col-span-3">
+                                <dt className="text-xs font-medium text-muted">{t('legacy.title')}</dt>
+                                <dd>
+                                  <dl className="mt-1 grid gap-x-6 gap-y-1 sm:grid-cols-3">
+                                    {l.legacy.map((e) => (
+                                      <div key={e.label} className="flex justify-between gap-3 sm:block">
+                                        <dt className="text-xs text-muted">{e.label}</dt>
+                                        <dd className="tabular-nums">{e.value}</dd>
+                                      </div>
+                                    ))}
+                                  </dl>
+                                </dd>
+                              </div>
+                            )}
                           </dl>
                         </td>
                       </tr>

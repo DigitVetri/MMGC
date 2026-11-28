@@ -69,8 +69,11 @@ test('Operations registers a customer by hand; the vault keeps the numbers, the 
   await expect(page).toHaveURL(new RegExp(`/customers\\?open=${cid}$`));
   const panel = page.getByRole('dialog', { name });
   await expect(panel).toBeVisible();
-  await expect(panel.getByText('XXXX XXXX 2346 · QR not scanned')).toBeVisible();
-  await expect(panel.getByText('Aadhaar not verified')).toBeVisible();
+  // The panel is the Customer 360: masked Aadhaar + QR status in its header strip, the flag in header and overview.
+  const header = panel.getByLabel('Customer details');
+  await expect(header.getByText('XXXX XXXX 2346')).toBeVisible();
+  await expect(header.getByText('Aadhaar QR not scanned')).toBeVisible();
+  await expect(panel.getByText('Aadhaar not verified').first()).toBeVisible();
   await expect(panel.getByText('XXXXXX234F')).toBeVisible();
   await expect(panel.getByRole('button', { name: /Show full/ })).toHaveCount(0);
   // The list shows the mobile partly hidden.
@@ -99,7 +102,7 @@ test('a possible duplicate needs "a different person" and a reason, and is flagg
   await page.getByLabel('Why is this a different person?').fill('Sister-in-law sharing the family phone');
   const cid = await save(page);
   await page.getByRole('link', { name: 'Open customer' }).click();
-  await expect(page.getByRole('dialog').getByText('Possible duplicate')).toBeVisible();
+  await expect(page.getByRole('dialog').getByText('Possible duplicate').first()).toBeVisible();
   expect(cid).toMatch(/^CID\d{4,}$/);
 });
 

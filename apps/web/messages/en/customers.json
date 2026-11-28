@@ -46,13 +46,7 @@
     "dob": "Date of birth",
     "gender": "Gender",
     "careOf": "Care of",
-    "language": "Message language",
     "address": "Address",
-    "aadhaar": "Aadhaar",
-    "referral": "Referred by",
-    "phones": "Mobile numbers",
-    "primary": "Primary",
-    "whatsapp": "WhatsApp",
     "kyc": "KYC numbers",
     "noKyc": "No PAN, Aadhaar or bank account number saved."
   },

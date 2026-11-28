@@ -8,7 +8,7 @@ import { RevealKyc } from './reveal-kyc';
 /**
  * T2's customer details inside the Customer 360 overview (page and side panel): personal details, masked KYC numbers
  * with the audited reveal for Compliance, and the WhatsApp offers consent. The 360's header strip already shows the
- * CID, branch, phones and risk flags, so they are not repeated here.
+ * CID, branch, masked Aadhaar with its QR status, phones and risk flags, so they are not repeated here.
  */
 export async function CustomerDetailsSection({
   customer: c, canReveal, canEdit, headingLevel,
@@ -26,7 +26,6 @@ export async function CustomerDetailsSection({
           <Item label={t('detail.gender')} value={c.gender ? t(`genders.${c.gender}`) : null} />
           <Item label={t('detail.careOf')} value={c.careOf} />
           <Item label={t('detail.address')} value={[c.address, c.pincode].filter(Boolean).join(' – ')} wide />
-          <Item label={t('detail.aadhaar')} value={c.aadhaarMasked ? `${c.aadhaarMasked} · ${t(`qrStatus.${c.aadhaarQrStatus}`)}` : t(`qrStatus.${c.aadhaarQrStatus}`)} />
         </dl>
         {canEdit && (
           <CustomerDetailsEditor

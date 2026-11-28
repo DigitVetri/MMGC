@@ -125,7 +125,20 @@
     "exportTitle": "Loans of {name} ({cid})",
     "exportGeneratedOn": "Exported on {date}",
     "unreadable": "Balance could not be read",
-    "unreadableWarning": "The balance of one or more loans could not be read, so it is shown as zero and left out of the totals. Tell IT."
+    "unreadableWarning": "The balance of one or more loans could not be read, so it is shown as zero and left out of the totals. Tell IT.",
+    "legacy": {
+      "title": "As written on the old sheet",
+      "where": "Sheet and row",
+      "source": "Sheet “{sheet}”, row {row}",
+      "subHeadAsWritten": "Sub head",
+      "interestOrEmiPaise": "Int/EMI",
+      "closingPaise": "Closing",
+      "dueNowPaise": "Due now",
+      "ltv": "DIFF/LTV",
+      "remarks": "Remarks",
+      "followByAsWritten": "Follow by",
+      "supportAsWritten": "Support by"
+    }
   },
   "notes": {
     "title": "Notes",
@@ -185,6 +198,35 @@
       "COMPLAINT_RESOLVED": "Complaint resolved",
       "CHECKLIST_UPDATED": "Checklist updated",
       "DEDUPE_OVERRIDDEN": "Duplicate warning overridden"
+    },
+    "fields": {
+      "fullName": "name",
+      "nickname": "nickname",
+      "nameOnId": "name on Aadhaar",
+      "careOf": "care of",
+      "dob": "date of birth",
+      "gender": "gender",
+      "address": "address",
+      "pincode": "pincode",
+      "idLast4": "Aadhaar last 4",
+      "qrStatus": "Aadhaar QR status",
+      "preferredLanguage": "message language",
+      "referralPartnerId": "referral partner",
+      "marketingOptIn": "WhatsApp offers consent",
+      "riskFlags": "risk flags",
+      "phone": "number",
+      "label": "label",
+      "isPrimary": "primary mark",
+      "whatsapp": "WhatsApp",
+      "aadhaarMatch": "Aadhaar mobile check"
+    },
+    "detail": {
+      "fields": "Changed: {fields}",
+      "imported": "{loans, plural, one {# loan} other {# loans}} from sheet “{sheet}”, row {row}",
+      "kyc": "{kind, select, AADHAAR {Aadhaar} PAN {PAN} other {Bank account}} ending {last4}",
+      "flagsAdded": "Added: {flags}",
+      "flagsRemoved": "Removed: {flags}",
+      "document": "{type} · version {version}"
     }
   },
   "nominees": {

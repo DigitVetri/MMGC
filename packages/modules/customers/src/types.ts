@@ -310,6 +310,8 @@ export interface CustomerLoanRow {
   balance: LoanBalance;
   /** T4: true when the loan's events could not be turned into a balance (shown as zero, flagged on screen). */
   balanceUnreadable?: boolean;
+  /** Imported loans: what the old sheet said (importer's loans.legacy_terms jsonb); null for native loans. */
+  legacyTerms?: Record<string, unknown> | null;
 }
 
 /** F3: Gold / Unsecured / Bike / Car with counts and totals. */

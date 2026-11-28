@@ -19,6 +19,7 @@ async function loansFor(db: DbOrTx, customerId: string): Promise<CustomerLoanRow
       id: loans.id, legacySno: loans.legacySno, concernCode: concerns.code, type: loans.type, subHead: loans.subHead, status: loans.status,
       source: loans.source, principalPaise: loans.principalPaise, roiBpsPerMonth: loans.roiBpsPerMonth, loanDate: loans.loanDate,
       vehicleNo: loans.vehicleNo, vehicleName: loans.vehicleName, followByName: followBy.name, supportName: support.name,
+      legacyTerms: loans.legacyTerms,
     })
     .from(loans)
     .innerJoin(concerns, eq(concerns.id, loans.concernId))
@@ -30,7 +31,7 @@ async function loansFor(db: DbOrTx, customerId: string): Promise<CustomerLoanRow
   return rows
     .map((r) => {
       const d = balances.get(r.id)!;
-      return { ...r, balance: d.balance, balanceUnreadable: d.unreadable };
+      return { ...r, legacyTerms: (r.legacyTerms ?? null) as Record<string, unknown> | null, balance: d.balance, balanceUnreadable: d.unreadable };
     })
     .sort((a, b) => typeOrder(a.type) - typeOrder(b.type) || subHeadCompare(a.subHead, b.subHead));
 }
