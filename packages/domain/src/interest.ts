@@ -1,7 +1,10 @@
 // Owner: 3a track A (Interest engine). Pure, property-tested; replace the body, keep the signature.
-import type { LoanEventLike } from './loan-balance';
-import { notImplemented3a } from './not-implemented';
+import { isIsoDate } from './dates';
+import { computeAccrual, type AccrualTimeline } from './interest-engine';
+import { LoanEventError, openingBalancePayloadSchema, type LoanEventLike } from './loan-balance';
 import { assertBookableSchemeConfig, type AnnualToDaily, type InterestBasis, type MonthlyToDaily, type StoredSchemeConfig } from './scheme-v2';
+
+export { allocatePayment, type AllocationDues, type PaymentAllocation } from './interest-allocation';
 
 /**
  * What a breakdown line charges. MINIMUM_DAYS = the top-up to the minimum-days floor on an early closure.
@@ -74,7 +77,49 @@ export interface AccrueOptions {
  * (SchemeNotBookableError — an upgraded v1 version whose rules were assumed). Throws LoanEventError for events it cannot
  * apply (e.g. 3b kinds before 3b).
  */
-export function accrue(_events: readonly LoanEventLike[], scheme: StoredSchemeConfig, _asOf: string, _opts?: AccrueOptions): Accrual {
-  assertBookableSchemeConfig(scheme);
-  return notImplemented3a('A', 'accrue');
+export function accrue(events: readonly LoanEventLike[], scheme: StoredSchemeConfig, asOf: string, opts?: AccrueOptions): Accrual {
+  const config = assertBookableSchemeConfig(scheme);
+  if (!isIsoDate(asOf)) throw new RangeError(`Not a date: ${asOf}`);
+  const timeline = timelineFromEvents(events);
+  if (!timeline) {
+    return {
+      asOf, principalPaise: 0n, interestPaise: 0n, penalPaise: 0n, unroundedPaise: '0', roundingAdjustmentPaise: 0n, totalPaise: 0n,
+      breakdown: [],
+    };
+  }
+  return computeAccrual(timeline, config, asOf, opts?.closing ?? false);
+}
+
+/**
+ * The principal timeline of a loan's events. 3a knows how a loan starts: a DISBURSAL (native) or an OPENING_BALANCE
+ * (imported; accrues from its as-of date, its pending interest carried as already charged). Servicing events (3b)
+ * add principal changes here (TOP_UP +, principal repaid −) — until then they are refused.
+ */
+function timelineFromEvents(events: readonly LoanEventLike[]): AccrualTimeline | null {
+  let timeline: AccrualTimeline | null = null;
+  for (const e of [...events].sort((x, y) => x.seq - y.seq)) {
+    if (!isIsoDate(e.eventDate)) throw new LoanEventError('A loan event has no valid date.');
+    switch (e.kind) {
+      case 'DISBURSAL': {
+        if (timeline) throw new LoanEventError('A loan starts with one disbursal or one opening balance, not both or two.');
+        if (e.principalPaise <= 0n) throw new LoanEventError('A disbursal must pay out more than zero.');
+        if (e.interestPaise !== 0n) throw new LoanEventError('A disbursal cannot carry interest.');
+        timeline = { start: e.eventDate, openingInterestPaise: 0n, minimumDaysApply: true, changes: [{ date: e.eventDate, deltaPaise: e.principalPaise }] };
+        break;
+      }
+      case 'OPENING_BALANCE': {
+        if (timeline) throw new LoanEventError('A loan starts with one disbursal or one opening balance, not both or two.');
+        if (e.principalPaise < 0n || e.interestPaise < 0n) throw new LoanEventError('An opening balance cannot be negative.');
+        if (!openingBalancePayloadSchema.safeParse(e.payload).success) throw new LoanEventError('The opening balance details could not be read.');
+        timeline = {
+          start: e.eventDate, openingInterestPaise: e.interestPaise, minimumDaysApply: false,
+          changes: e.principalPaise > 0n ? [{ date: e.eventDate, deltaPaise: e.principalPaise }] : [],
+        };
+        break;
+      }
+      default:
+        throw new LoanEventError(`Loan event ${e.kind} is not supported yet (Stage 3b).`);
+    }
+  }
+  return timeline;
 }

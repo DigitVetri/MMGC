@@ -148,8 +148,6 @@ describe('templates', () => {
 
 describe('3a stubs', () => {
   it('throw "not implemented" naming their track', () => {
-    const bookable = { config: {} as never, upgradedFrom: null, assumed: [] };
-    expect(() => accrue([], bookable, '2026-11-28')).toThrow('not implemented: 3a-A (accrue)');
     expect(() => valueGold([], [])).toThrow('not implemented: 3a-B (valueGold)');
     expect(() => eligibilityForSchemes({ rateDate: '', byPurity: [], totalNetMg: 0, metalValuePaise: 0n }, [], [])).toThrow('3a-B');
     expect(() => bestFit([], 'HIGHEST_ELIGIBLE_AMOUNT', { safeBelowBps: 9000 })).toThrow('3a-B');
