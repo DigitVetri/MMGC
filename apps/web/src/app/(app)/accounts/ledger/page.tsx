@@ -12,6 +12,7 @@ import { NotFoundError, can } from '@mmgc/platform';
 import { Alert, Badge, Card, CardBody, CardHeader, EmptyState, Money, PageHeader } from '@mmgc/ui';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
+import { accountLabel, narrationLabel } from './labels';
 import { AddBankAccountForm, DecideReversalForms, OpeningBalancesForm, PostingsList, RequestReversalForm } from './ledger-forms';
 
 type SP = Promise<{ open?: string; account?: string; page?: string; sort?: string }>;
@@ -21,6 +22,9 @@ export default async function LedgerPage({ searchParams }: { searchParams: SP })
   const user = await requireUser({ permission: 'ledger.view' });
   const sp = await searchParams;
   const t = await getTranslations('ledger');
+  const tLoanType = await getTranslations('loanTypes');
+  const lt = (k: string) => (tLoanType.has(k as never) ? tLoanType(k as never) : k);
+  const name = (a: { code: string; name: string }) => accountLabel(t as never, lt, a);
   const format = await getFormatter();
   const db = getDb();
   const accountId = sp.account && isUuid(sp.account) ? sp.account : undefined;
@@ -69,8 +73,8 @@ export default async function LedgerPage({ searchParams }: { searchParams: SP })
           <div><dt className="text-xs uppercase tracking-wide text-muted">{t('detailLoan')}</dt><dd><Link className="text-accent underline" href={`/loans/${detail.loanId}`}>{t('openLoan')}</Link></dd></div>
         )}
       </dl>
-      <p className="text-ink">{detail.narration}</p>
-      <div className="overflow-x-auto">
+      <p className="text-ink">{narrationLabel(t as never, detail)}</p>
+      <div tabIndex={0} role="region" aria-label={t('linesCaption')} className="overflow-x-auto focus-visible:outline-2 focus-visible:outline-accent">
         <table className="w-full text-sm" data-cards>
           <caption className="sr-only">{t('linesCaption')}</caption>
           <thead className="bg-sunken text-left text-xs uppercase text-muted">
@@ -82,7 +86,7 @@ export default async function LedgerPage({ searchParams }: { searchParams: SP })
           <tbody>
             {detail.lines.map((l) => (
               <tr key={l.lineNo} className="border-t border-line">
-                <td data-label={t('colName')} className="px-3 py-2">{l.accountName} <span className="block text-xs text-muted">{l.accountCode}</span></td>
+                <td data-label={t('colName')} className="px-3 py-2">{name({ code: l.accountCode, name: l.accountName })} <span className="block text-xs text-muted">{l.accountCode}</span></td>
                 <td data-label={t('colSide')} className="px-3 py-2">{t(`side.${l.side}`)}</td>
                 <td data-label={t('colDebit')} className="px-3 py-2 text-right">{l.side === 'DR' ? <Money paise={l.amountPaise} /> : '—'}</td>
                 <td data-label={t('colCredit')} className="px-3 py-2 text-right">{l.side === 'CR' ? <Money paise={l.amountPaise} /> : '—'}</td>
@@ -168,12 +172,12 @@ export default async function LedgerPage({ searchParams }: { searchParams: SP })
       )}
 
       <Card>
-        <CardHeader title={account ? t('transactionsFor', { account: account.name }) : t('transactionsTitle')}
+        <CardHeader title={account ? t('transactionsFor', { account: name(account) }) : t('transactionsTitle')}
           actions={account ? <Link className="text-sm text-accent underline" href="/accounts/ledger">{t('showAll')}</Link> : undefined} />
         <Suspense>
           <PostingsList
             rows={txns.rows.map((r) => ({
-              id: r.id, txnNo: r.txnNo, businessDate: r.businessDate, kind: r.kind, narration: r.narration, amountPaise: r.amountPaise.toString(), reversed: r.reversed,
+              id: r.id, txnNo: r.txnNo, businessDate: r.businessDate, kind: r.kind, narration: narrationLabel(t as never, r), amountPaise: r.amountPaise.toString(), reversed: r.reversed,
             }))}
             caption={t('transactionsCaption')}
             panelTitle={detail ? t('postingTitle', { txnNo: detail.txnNo }) : missing ? t('notFoundTitle') : ''}
@@ -195,7 +199,7 @@ export default async function LedgerPage({ searchParams }: { searchParams: SP })
         {accounts.length === 0 ? (
           <CardBody><EmptyState title={t('accountsEmpty')} /></CardBody>
         ) : (
-          <div className="overflow-x-auto">
+          <div tabIndex={0} role="region" aria-label={t('accountsCaption')} className="overflow-x-auto focus-visible:outline-2 focus-visible:outline-accent">
             <table className="w-full text-sm" data-cards>
               <caption className="sr-only">{t('accountsCaption')}</caption>
               <thead className="bg-sunken text-left text-xs uppercase text-muted">
@@ -209,7 +213,7 @@ export default async function LedgerPage({ searchParams }: { searchParams: SP })
                 {accounts.map((a) => (
                   <tr key={a.id} className="border-t border-line">
                     <td data-label={t('colName')} className="px-3 py-2">
-                      <Link className="text-accent underline" href={`/accounts/ledger?account=${a.id}`} aria-label={t('showFor', { account: a.name })}>{a.name}</Link>
+                      <Link className="text-accent underline" href={`/accounts/ledger?account=${a.id}`} aria-label={t('showFor', { account: name(a) })}>{name(a)}</Link>
                       <span className="block text-xs text-muted">{a.code}</span>
                       {!a.active && <Badge tone="neutral">{t('closed')}</Badge>}
                     </td>

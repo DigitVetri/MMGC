@@ -2,8 +2,8 @@
 import { Suspense } from 'react';
 import { getFormatter, getTranslations } from 'next-intl/server';
 import { formatINR } from '@mmgc/domain';
-import { listPayouts, listPayoutsToCheck, listPayoutsToPrepare } from '@mmgc/lending';
-import { can, getSetting } from '@mmgc/platform';
+import { BRANCH_CASH, listPayouts, listPayoutsToCheck, listPayoutsToPrepare } from '@mmgc/lending';
+import { SettingUnreadableError, can, getSettingStrict } from '@mmgc/platform';
 import { Alert, Badge, Card, CardBody, CardHeader, EmptyState, Money, PageHeader } from '@mmgc/ui';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
@@ -21,9 +21,13 @@ export default async function PayoutsPage({ searchParams }: { searchParams: SP }
     listPayoutsToPrepare(db, user.actor),
     listPayoutsToCheck(db, user.actor),
     listPayouts(db, user.actor, {}),
-    getSetting(db, 'cash.limits'),
+    // Same fail-closed read as the service: an unreadable stored limit blocks cash.
+    getSettingStrict(db, 'cash.limits').catch((e: unknown) => {
+      if (e instanceof SettingUnreadableError) return null;
+      throw e;
+    }),
   ]);
-  const cashLimit = BigInt(limits.loanCashBlockAtPaise);
+  const cashLimit = limits ? BigInt(limits.loanCashBlockAtPaise) : null;
   const canPrepare = can(user.actor, 'payout.prepare');
   const canCheck = can(user.actor, 'payout.check') && can(user.actor, 'loans.book');
   const me = user.staff.id;
@@ -80,10 +84,14 @@ export default async function PayoutsPage({ searchParams }: { searchParams: SP }
                     requestId={prep.requestId}
                     requestRef={prep.ref}
                     version={prep.version}
-                    cashAllowed={prep.amountPaise < cashLimit}
-                    cashBlockedText={t('cashBlocked', { amount: formatINR(prep.amountPaise), limit: formatINR(cashLimit) })}
-                    cashLimitHint={t('cashLimitHint', { limit: formatINR(cashLimit) })}
-                    cashAccounts={prep.sourceAccounts.filter((a) => a.kind === 'CASH').map((a) => ({ id: a.id, name: a.name }))}
+                    cashAllowed={cashLimit !== null && prep.amountPaise < cashLimit}
+                    cashBlockedText={cashLimit === null ? t('cashLimitUnreadable') : t('cashBlocked', { amount: formatINR(prep.amountPaise), limit: formatINR(cashLimit) })}
+                    cashLimitHint={cashLimit === null ? t('cashLimitUnreadable') : t('cashLimitHint', { limit: formatINR(cashLimit) })}
+                    cashAccounts={(() => {
+                      const cash = prep.sourceAccounts.filter((a) => a.kind === 'CASH').map((a) => ({ id: a.id, name: a.name }));
+                      // No cash account yet for this branch: it is created when this payout is prepared.
+                      return cash.length ? cash : [{ id: BRANCH_CASH, name: t('branchCash') }];
+                    })()}
                     bankSources={prep.sourceAccounts.filter((a) => a.kind === 'BANK').map((a) => ({
                       id: a.id, label: a.last4 ? `${a.name} — ${a.bankName ?? ''} ••${a.last4}` : a.name,
                     }))}
@@ -145,7 +153,7 @@ export default async function PayoutsPage({ searchParams }: { searchParams: SP }
         {recentDone.length === 0 ? (
           <CardBody><EmptyState title={t('recentEmpty')} /></CardBody>
         ) : (
-          <div className="overflow-x-auto">
+          <div tabIndex={0} role="region" aria-label={t('recentTitle')} className="overflow-x-auto focus-visible:outline-2 focus-visible:outline-accent">
             <table className="w-full text-sm" data-cards>
               <caption className="sr-only">{t('recentTitle')}</caption>
               <thead className="bg-sunken text-left text-xs uppercase text-muted">

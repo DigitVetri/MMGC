@@ -1,5 +1,5 @@
 // Owner: 3a track D. Upload of a bank / UPI payment proof (a route handler: server actions cap the body at 1 MB).
-// Same-origin only; the session and payout.prepare are checked; the form's idempotencyKey makes a retry return the
+// Multipart only (415 otherwise); the body is counted while read (413 past the cap). Same-origin only; the session and payout.prepare are checked; the form's idempotencyKey makes a retry return the
 // first result (withIdempotency, bound to the submitted values).
 import { NextResponse } from 'next/server';
 import { getTranslations } from 'next-intl/server';
@@ -8,6 +8,7 @@ import { DomainError, ValidationError, can, idempotencyPayloadHash, withIdempote
 import { IDEMPOTENCY_FIELD } from '@/lib/idempotency';
 import { getDb } from '@/server/db';
 import { env } from '@/server/env';
+import { isMultipart, readCappedBody } from '../proof-http';
 import { routeActor } from '../route-auth';
 import { payoutS3 } from '../s3';
 
@@ -25,10 +26,19 @@ export async function POST(req: Request) {
   const actor = await routeActor();
   if (!actor) return fail(401, t('proofFailed'));
   if (!can(actor, 'payout.prepare')) return fail(403, tc('unexpectedError'));
-  const length = Number(req.headers.get('content-length') ?? 'NaN');
-  if (!Number.isFinite(length) || length > BODY_CAP) return fail(413, t('proofTooLarge'), { proof: t('proofTooLarge') });
+  const contentType = req.headers.get('content-type');
+  if (!isMultipart(contentType)) return fail(415, t('proofFailed'));
+  if (Number(req.headers.get('content-length') ?? '0') > BODY_CAP) return fail(413, t('proofTooLarge'), { proof: t('proofTooLarge') });
   try {
-    const fd = await req.formData();
+    // Counted while it is read, so a chunked body without Content-Length cannot get past the cap either.
+    const raw = await readCappedBody(req, BODY_CAP);
+    if (raw === null) return fail(413, t('proofTooLarge'), { proof: t('proofTooLarge') });
+    let fd: FormData;
+    try {
+      fd = await new Response(raw as Uint8Array<ArrayBuffer>, { headers: { 'content-type': contentType! } }).formData();
+    } catch {
+      throw new ValidationError(t('proofFailed'), { proof: t('proofFailed') });
+    }
     const file = fd.get('file');
     const requestId = fd.get('requestId');
     const key = fd.get(IDEMPOTENCY_FIELD);

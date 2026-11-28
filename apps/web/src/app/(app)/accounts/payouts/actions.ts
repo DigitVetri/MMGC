@@ -3,7 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { getTranslations } from 'next-intl/server';
-import { attachPayoutProof, cancelPayout, checkPayout, preparePayout } from '@mmgc/lending';
+import { BRANCH_CASH, attachPayoutProof, cancelPayout, checkPayout, ensurePayoutCashAccount, preparePayout } from '@mmgc/lending';
 import type { ActionState } from '@/lib/action-state';
 import { gatedAction, str } from '@/server/action';
 import { getDb } from '@/server/db';
@@ -13,12 +13,16 @@ const PATH = '/accounts/payouts';
 export async function preparePayoutAction(_p: ActionState, fd: FormData): Promise<ActionState> {
   return gatedAction({ permission: 'payout.prepare', idempotency: { form: fd, action: 'payout.prepare' } }, async (u) => {
     const mode = str(fd, 'mode');
-    await preparePayout(getDb(), u.actor, {
+    const db = getDb();
+    // The branch's cash account is created here, when the first cash payout is prepared (never on a page load).
+    let sourceAccountId = str(fd, mode === 'CASH' ? 'sourceCash' : 'sourceBank');
+    if (mode === 'CASH' && sourceAccountId === BRANCH_CASH) sourceAccountId = (await ensurePayoutCashAccount(db, u.actor, str(fd, 'requestId'))).id;
+    await preparePayout(db, u.actor, {
       requestId: str(fd, 'requestId'),
       expectedVersion: str(fd, 'expectedVersion'),
       purpose: 'LOAN_DISBURSAL',
       mode,
-      sourceAccountId: str(fd, mode === 'CASH' ? 'sourceCash' : 'sourceBank'),
+      sourceAccountId,
       reference: str(fd, 'reference') || null,
       proofDocumentId: mode === 'CASH' ? null : str(fd, 'proofDocumentId') || null,
       beneficiaryKycSecretId: mode === 'BANK' ? str(fd, 'beneficiaryKycSecretId') || null : null,

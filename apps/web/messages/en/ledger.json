@@ -19,7 +19,13 @@
   "colCredit": "Credits",
   "colBalance": "Balance",
   "closed": "Closed",
-  "type": { "ASSET": "Asset", "LIABILITY": "Liability", "EQUITY": "Equity", "INCOME": "Income", "EXPENSE": "Expense" },
+  "type": {
+    "ASSET": "Asset",
+    "LIABILITY": "Liability",
+    "EQUITY": "Equity",
+    "INCOME": "Income",
+    "EXPENSE": "Expense"
+  },
   "transactionsTitle": "Postings",
   "transactionsFor": "Postings for {account}",
   "transactionsCaption": "Ledger postings, newest first",
@@ -32,9 +38,19 @@
   "colNarration": "Narration",
   "colAmount": "Amount",
   "kind": {
-    "DISBURSAL": "Disbursal", "PAYMENT": "Payment", "REVERSAL": "Reversal", "ADJUSTMENT": "Adjustment", "OPENING_BALANCE": "Opening balance",
-    "INTEREST_CHARGE": "Interest charge", "PENAL_CHARGE": "Penal charge", "WAIVER": "Waiver", "TOPUP": "Top-up", "PART_RELEASE": "Part release",
-    "CLOSURE": "Closure", "RENEWAL": "Renewal", "GOLD_PURCHASE": "Gold purchase"
+    "DISBURSAL": "Disbursal",
+    "PAYMENT": "Payment",
+    "REVERSAL": "Reversal",
+    "ADJUSTMENT": "Adjustment",
+    "OPENING_BALANCE": "Opening balance",
+    "INTEREST_CHARGE": "Interest charge",
+    "PENAL_CHARGE": "Penal charge",
+    "WAIVER": "Waiver",
+    "TOPUP": "Top-up",
+    "PART_RELEASE": "Part release",
+    "CLOSURE": "Closure",
+    "RENEWAL": "Renewal",
+    "GOLD_PURCHASE": "Gold purchase"
   },
   "reversedBadge": "Reversed",
   "pageOf": "Page {page} of {pages}",
@@ -51,10 +67,17 @@
   "detailSource": "Caused by",
   "detailLoan": "Loan",
   "openLoan": "Open the loan",
-  "source": { "payout": "A payout", "loan_event": "An imported loan's opening balance", "ledger_transaction": "A reversal" },
+  "source": {
+    "payout": "A payout",
+    "loan_event": "An imported loan's opening balance",
+    "ledger_transaction": "A reversal"
+  },
   "linesCaption": "Lines of the posting",
   "colSide": "Side",
-  "side": { "DR": "Debit", "CR": "Credit" },
+  "side": {
+    "DR": "Debit",
+    "CR": "Credit"
+  },
   "totals": "Totals",
   "reversesLine": "Reverses posting {txnNo}.",
   "reversalReason": "Reason: {reason}",
@@ -83,7 +106,7 @@
   "openingPending": "{count, plural, =0 {Every imported loan's opening balance is posted.} one {# imported loan has no opening-balance posting yet.} other {# imported loans have no opening-balance posting yet.}}",
   "openingHelp": "Posts each imported loan's opening principal and interest receivable against opening equity. Safe to run again: a loan is never posted twice.",
   "openingSubmit": "Post opening balances",
-  "openingDone": "{posted} posted, {skipped} skipped.",
+  "openingDone": "{posted} posted, {skipped} already posted by someone else, {failed} could not be posted (ask IT to check those loans).",
   "bankTitle": "Add a bank account",
   "bankHelp": "MMGC's own bank accounts, for bank and UPI payouts. Only the last 4 digits of the account number are kept.",
   "bankName": "Name in the ledger",
@@ -91,5 +114,20 @@
   "bankBank": "Bank",
   "bankLast4": "Last 4 digits of the account number",
   "bankSubmit": "Add bank account",
-  "bankAdded": "Bank account added."
+  "bankAdded": "Bank account added.",
+  "narration": {
+    "DISBURSAL": "Loan {subHead} disbursed",
+    "OPENING_BALANCE": "Opening balance of imported loan {subHead}",
+    "REVERSAL": "Reversal of posting {txnNo}"
+  },
+  "accountName": {
+    "CASH": "Cash — branch {branch}",
+    "LOAN_PRINCIPAL": "{concern} {type} loans — principal",
+    "INTEREST_RECEIVABLE": "{concern} {type} loans — interest receivable",
+    "INTEREST_INCOME": "{concern} {type} loans — interest income",
+    "PENAL_INCOME": "{concern} {type} loans — penal interest income",
+    "FEE_INCOME": "{concern} {type} loans — fees",
+    "OPENING_EQUITY": "{concern} opening equity",
+    "SUSPENSE": "Suspense"
+  }
 }

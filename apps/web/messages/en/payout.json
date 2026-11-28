@@ -19,8 +19,16 @@
   "colLoan": "Loan",
   "stagePrepare": "To prepare",
   "stageCheck": "To check",
-  "status": { "PREPARED": "Prepared", "PAID": "Paid", "CANCELLED": "Cancelled" },
-  "mode": { "CASH": "Cash", "BANK": "Bank transfer", "UPI": "UPI" },
+  "status": {
+    "PREPARED": "Prepared",
+    "PAID": "Paid",
+    "CANCELLED": "Cancelled"
+  },
+  "mode": {
+    "CASH": "Cash",
+    "BANK": "Bank transfer",
+    "UPI": "UPI"
+  },
   "notFound": "This payout is no longer waiting. It may have been prepared, checked or cancelled by someone else.",
   "notFoundTitle": "Not waiting",
   "prepared": "Payout for {ref} prepared. A different person must now check it.",
@@ -77,5 +85,7 @@
   "cancelReason": "Reason",
   "cancelSubmit": "Cancel payout",
   "cancelConfirm": "Yes, cancel it",
-  "proofPageTitle": "Payment proof"
+  "proofPageTitle": "Payment proof",
+  "cashLimitUnreadable": "The cash limit setting cannot be read, so cash payouts are blocked. Ask an MD to save the cash limits again, or pay by bank or UPI.",
+  "branchCash": "This branch’s cash"
 }
