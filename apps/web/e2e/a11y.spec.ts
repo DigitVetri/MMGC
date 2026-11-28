@@ -5,7 +5,7 @@ import { login } from './helpers';
 
 const PAGES = [
   '/', '/admin/staff', '/admin/staff?open=new', '/admin/settings', '/admin/schemes', '/admin/gold-rates', '/admin/audit',
-  '/admin/org', '/account', '/search?q=MD', '/search?q=000000', '/this-page-does-not-exist',
+  '/admin/org', '/account', '/search', '/this-page-does-not-exist',
   // Stage 2 screens (placeholders from T0 until each track lands)
   '/customers', '/customers/new', '/customers/CID0001', '/admin/import', '/complaints', '/referrals',
 ];
@@ -35,6 +35,17 @@ for (const theme of ['light', 'dark'] as const) {
         await page.goto(path);
         await expect(page.getByRole('heading', { level: 1 }).or(page.getByRole('dialog')).first()).toBeVisible();
         await expect(page.locator('html')).toHaveClass(new RegExp(`\\b${theme}\\b`));
+        expect(await seriousViolations(page)).toEqual([]);
+      });
+    }
+
+    // Global search goes by POST (no text in the URL): type into the page's box, then check the results.
+    for (const q of ['MD', '000000']) {
+      test(`accessibility: /search with results for "${q}"`, async ({ page }) => {
+        await page.goto('/search');
+        await page.locator('#search-page-q').fill(q);
+        await page.getByRole('button', { name: 'Search', exact: true }).click();
+        await expect(page.getByRole('status').filter({ hasText: `Results for “${q}”` })).toBeVisible();
         expect(await seriousViolations(page)).toEqual([]);
       });
     }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { CLIENT_PII_OWNER_KEY, clearClientPii, ensureClientPiiOwner } from './client-pii';
+import { GLOBAL_SEARCH_KEY as SHELL_KEY } from '@/lib/global-search';
+import { CLIENT_PII_OWNER_KEY, GLOBAL_SEARCH_KEY, clearClientPii, ensureClientPiiOwner } from './client-pii';
 
 class MemoryStorage {
   map = new Map<string, string>();
@@ -18,6 +19,7 @@ describe('client PII clean-up', () => {
     local.setItem('mmgc.registration.draft.v1:staff-b', '{}');
     local.setItem('theme', 'dark');
     session.setItem('mmgc.customers.search', '9876543210');
+    session.setItem('mmgc.search.global', '9876543210');
     session.setItem('other', 'x');
     clearClientPii(local, session);
     expect([...local.map.keys()]).toEqual(['theme']);
@@ -41,3 +43,5 @@ describe('client PII clean-up', () => {
     expect(local.getItem(CLIENT_PII_OWNER_KEY)).toBe('staff-b');
   });
 });
+
+it('uses the same key as the shell search hand-over', () => { expect(GLOBAL_SEARCH_KEY).toBe(SHELL_KEY); });

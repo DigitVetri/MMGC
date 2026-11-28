@@ -1,15 +1,16 @@
 'use client';
 import Image from 'next/image';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
-  Building2, Coins, Contact, Handshake, Inbox, LogOut, Menu, MessageSquareWarning, Percent, ScrollText, Search, Settings, Upload, UserRound,
+  Building2, Coins, Contact, Handshake, Inbox, Menu, MessageSquareWarning, Percent, ScrollText, Search, Settings, Upload, UserRound,
   Users, X,
 } from 'lucide-react';
 import { cn } from '@mmgc/ui';
+import { GLOBAL_SEARCH_EVENT, stashGlobalSearch } from '@/lib/global-search';
 import type { IconName } from '@/nav';
-import { logoutAction } from '@/app/(auth)/login/actions';
+import { SignOutForm } from './sign-out';
 import { ThemeToggle } from './theme-toggle';
 
 const ICONS = {
@@ -55,6 +56,18 @@ export function AppShell({
   children: ReactNode;
 }) {
   const pathname = usePathname();
+  const router = useRouter();
+  const onGlobalSearch = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const input = searchRef.current;
+    let session: Storage | null = null;
+    try { session = window.sessionStorage; } catch { /* blocked */ }
+    if (!input || !stashGlobalSearch(session, input.value)) return;
+    input.value = '';
+    input.blur();
+    if (pathname === '/search') window.dispatchEvent(new Event(GLOBAL_SEARCH_EVENT));
+    else router.push('/search');
+  };
   const [drawer, setDrawer] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const menuBtnRef = useRef<HTMLButtonElement>(null);
@@ -158,12 +171,7 @@ export function AppShell({
         {labels.account}
       </Link>
       <ThemeToggle label={labels.theme} />
-      <form action={logoutAction}>
-        <button type="submit" className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm text-ink hover:bg-surface">
-          <LogOut className="size-4" aria-hidden />
-          {labels.signOut}
-        </button>
-      </form>
+      <SignOutForm label={labels.signOut} />
     </div>
   );
 
@@ -222,7 +230,8 @@ export function AppShell({
           >
             <Menu className="size-5" aria-hidden />
           </button>
-          <form action="/search" role="search" className="max-w-xl flex-1">
+          {/* Search text is handed to /search in sessionStorage and searched by POST: never in a URL (spec §2.8). */}
+          <form method="post" role="search" className="max-w-xl flex-1" onSubmit={onGlobalSearch}>
             <label className="sr-only" htmlFor="global-search">{labels.searchLabel}</label>
             <div className="relative">
               <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" aria-hidden />

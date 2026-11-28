@@ -4,6 +4,11 @@
   "title": "Search",
   "resultsFor": "Results for “{q}”",
   "staffGroup": "Staff",
-  "noResults": "No matches. Try part of a name or at least 3 digits of a mobile number.",
-  "typeMore": "Type at least 2 letters."
+  "noResults": "No matches. Try part of a name, a CID or at least 3 digits of a mobile number.",
+  "typeMore": "Type at least 2 letters.",
+  "button": "Search",
+  "searching": "Searching…",
+  "customersGroup": "Customers",
+  "moreCustomers": "{count, plural, one {# more customer matches.} other {# more customers match.}}",
+  "openCustomers": "Search in Customers"
 }

@@ -9,6 +9,8 @@ type KeyedStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key'> 
 
 export const REGISTRATION_KEY_PREFIX = 'mmgc.registration.';
 export const CUSTOMERS_SEARCH_KEY = 'mmgc.customers.search';
+/** The shell search box's hand-over to /search (lib/global-search.ts GLOBAL_SEARCH_KEY; kept equal by a test). */
+export const GLOBAL_SEARCH_KEY = 'mmgc.search.global';
 /** Staff id of whoever last used the customers screens on this device. */
 export const CLIENT_PII_OWNER_KEY = 'mmgc.customers.owner';
 
@@ -26,10 +28,12 @@ function removeWhere(storage: KeyedStorage | null, match: (key: string) => boole
   }
 }
 
-/** Removes every registration draft and the customers search text. Safe to call with blocked or missing storage. */
+const isClientPii = (k: string) => k.startsWith(REGISTRATION_KEY_PREFIX) || k === CUSTOMERS_SEARCH_KEY || k === GLOBAL_SEARCH_KEY;
+
+/** Removes every registration draft and the search texts. Safe to call with blocked or missing storage. */
 export function clearClientPii(local: KeyedStorage | null, session: KeyedStorage | null): void {
-  removeWhere(local, (k) => k.startsWith(REGISTRATION_KEY_PREFIX) || k === CUSTOMERS_SEARCH_KEY);
-  removeWhere(session, (k) => k.startsWith(REGISTRATION_KEY_PREFIX) || k === CUSTOMERS_SEARCH_KEY);
+  removeWhere(local, isClientPii);
+  removeWhere(session, isClientPii);
 }
 
 /** When the signed-in staff member differs from the last one on this device, clear first; then record the owner. */
