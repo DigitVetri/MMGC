@@ -1,10 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
-import { actionItems, and, authAttempts, authChallenges, eq, ilike, isNull, staff } from '@mmgc/db';
+import { actionItems, and, authAttempts, eq, isNull, staff } from '@mmgc/db';
 import { makeStaff } from '../testing/fixtures';
 import {
-  AUTH, RateLimitError, THROTTLE, finishPasskeyLogin, ipThrottledUntil, loginWithPin, recordAuthAttempt, registerFailure,
-  startPasskeyLogin,
+  AUTH, RateLimitError, THROTTLE, finishPasskeyLogin, ipKey, ipThrottledUntil, lockMinutesFor, loginWithPin, recordAuthAttempt,
+  registerFailure, startPasskeyLogin,
 } from '../index';
 
 let t: TestDb;
@@ -15,15 +15,15 @@ const T0 = new Date('2026-11-27T05:00:00Z');
 const at = (min: number) => new Date(T0.getTime() + min * 60_000);
 const cfg = { rpId: 'localhost', rpName: 'MMGC-360', origin: 'http://localhost:3200' };
 let ipSeq = 0;
-/** A fresh documentation-range IP per test so windows never overlap between tests. */
-const freshIp = () => `198.51.100.${++ipSeq}`;
+/** A fresh IP per use so throttle windows never overlap between tests. */
+const freshIp = () => { ipSeq++; return `10.${Math.floor(ipSeq / 250)}.${ipSeq % 250}.7`; };
 
 async function staffRow(id: string) {
   const [row] = await t.db.select().from(staff).where(eq(staff.id, id));
   return row!;
 }
 
-async function lockOnce(mobile: string, now: Date, ip: string | null = null) {
+async function lockOnce(mobile: string, now: Date, ip: string | null = freshIp()) {
   for (let i = 0; i < AUTH.maxFailures; i++) await loginWithPin(t.db, { mobile, pin: '000001', ip }, now);
 }
 
@@ -81,14 +81,28 @@ describe('escalating lock (D9)', () => {
   });
 });
 
-describe('no account enumeration through the lock', () => {
-  it('a wrong PIN always answers INVALID, even the one that locks and those during the lock', async () => {
+describe('the lock stops guessing and leaks nothing (C1)', () => {
+  it('during a lock every PIN, right or wrong, answers INVALID; the right PIN works once the lock ends', async () => {
     const s = await makeStaff(t.db, { roles: ['COLLECTION'] });
+    const ip = freshIp();
     for (let i = 0; i < AUTH.maxFailures + 3; i++) {
-      expect(await loginWithPin(t.db, { mobile: s.mobile, pin: '000001' }, at(0))).toEqual({ ok: false, reason: 'INVALID' });
+      expect(await loginWithPin(t.db, { mobile: s.mobile, pin: '000001', ip }, at(0))).toEqual({ ok: false, reason: 'INVALID' });
     }
-    // Only someone who knows the PIN learns about the lock.
-    expect(await loginWithPin(t.db, { mobile: s.mobile, pin: s.pin }, at(1))).toEqual({ ok: false, reason: 'LOCKED', lockedUntil: at(15) });
+    expect(await loginWithPin(t.db, { mobile: s.mobile, pin: s.pin, ip }, at(1))).toEqual({ ok: false, reason: 'INVALID' });
+    // Guesses during the lock are not checked, so they neither extend the lock nor count towards the next one.
+    const row = await staffRow(s.id);
+    expect(row.lockedUntil).toEqual(at(15));
+    expect(row.failedPinAttempts).toBe(0);
+    expect((await loginWithPin(t.db, { mobile: s.mobile, pin: s.pin, ip }, at(16))).ok).toBe(true);
+  });
+});
+
+describe('escalation levels come from AUTH.lockMinutesByLevel', () => {
+  it('lockMinutesFor follows the table and stays at the last level', () => {
+    const levels = AUTH.lockMinutesByLevel;
+    levels.forEach((m, i) => expect(lockMinutesFor(i)).toBe(m));
+    expect(lockMinutesFor(levels.length + 5)).toBe(levels.at(-1));
+    expect(lockMinutesFor(-1)).toBe(levels[0]);
   });
 });
 
@@ -109,18 +123,31 @@ describe('repeated-lock alert (D9)', () => {
       expect(i.params).toEqual({ name: 'Ravi Locked' });
     }
     const quiet = at(80 + 24 * 60 + AUTH.lockQuietHours * 60 + 1);
-    expect((await loginWithPin(t.db, { mobile: s.mobile, pin: s.pin }, quiet)).ok).toBe(true);
+    expect((await loginWithPin(t.db, { mobile: s.mobile, pin: s.pin, ip: freshIp() }, quiet)).ok).toBe(true);
     const after = await t.db.select().from(actionItems).where(and(eq(actionItems.entityId, s.id), isNull(actionItems.doneAt)));
     expect(after).toHaveLength(0);
   });
 });
 
+describe('ipKey', () => {
+  it('keeps IPv4, groups IPv6 by /64, unwraps IPv4-mapped addresses and bounds junk', () => {
+    expect(ipKey('192.0.2.10')).toBe('192.0.2.10');
+    expect(ipKey('2001:db8:1:2:aaaa:bbbb:cccc:dddd')).toBe('2001:db8:1:2::/64');
+    expect(ipKey('2001:db8:1:2::9')).toBe('2001:db8:1:2::/64');
+    expect(ipKey('2001:DB8:0001:0002::1')).toBe('2001:db8:1:2::/64');
+    expect(ipKey('::ffff:192.0.2.10')).toBe('192.0.2.10');
+    expect(ipKey('fe80::1%eth0')).toBe('fe80:0:0:0::/64');
+    expect(ipKey('')).toBeNull();
+    expect(ipKey(null)).toBeNull();
+    expect(ipKey('x'.repeat(200))!.length).toBeLessThanOrEqual(64);
+  });
+});
+
 describe('per-IP sign-in throttle (D9)', () => {
-  it('stops every sign-in from an IP after too many failures, with one answer for real and unknown mobiles', async () => {
+  it('stops every sign-in from an IP that tried too many different accounts, with one answer for real and unknown mobiles', async () => {
     const ip = freshIp();
     const victim = await makeStaff(t.db, { roles: ['COLLECTION'] });
-    for (let i = 0; i < THROTTLE.maxFailedSignInsPerIp; i++) {
-      // Spread over unknown numbers so no single account locks.
+    for (let i = 0; i < THROTTLE.maxTargetsPerIp; i++) {
       const r = await loginWithPin(t.db, { mobile: `98765${String(i).padStart(5, '0')}`, pin: '000001', ip }, at(i % 10));
       expect(r).toEqual({ ok: false, reason: 'INVALID' });
     }
@@ -128,20 +155,39 @@ describe('per-IP sign-in throttle (D9)', () => {
     const real = await loginWithPin(t.db, { mobile: victim.mobile, pin: victim.pin, ip }, at(10));
     expect(unknown).toMatchObject({ ok: false, reason: 'THROTTLED' });
     expect(real).toEqual(unknown);
-    // Another IP and unknown IPs are not affected.
     expect((await loginWithPin(t.db, { mobile: victim.mobile, pin: victim.pin, ip: freshIp() }, at(10))).ok).toBe(true);
-    expect((await loginWithPin(t.db, { mobile: victim.mobile, pin: victim.pin, ip: null }, at(10))).ok).toBe(true);
-    // The window slides: once the old failures age out the IP may try again.
     const retryAt = (unknown as { retryAt: Date }).retryAt;
-    expect(retryAt.getTime()).toBeGreaterThan(at(10).getTime());
+    expect(retryAt).toEqual(at(9 + THROTTLE.windowMinutes)); // the newest failure leaves the window
     expect((await loginWithPin(t.db, { mobile: victim.mobile, pin: victim.pin, ip }, retryAt)).ok).toBe(true);
+  });
+
+  it('a shared office network survives typos: one account mistyped many times is one target', async () => {
+    const ip = freshIp();
+    const staffers = await Promise.all(Array.from({ length: 3 }, () => makeStaff(t.db, { roles: ['COLLECTION'] })));
+    for (const s of staffers) for (let i = 0; i < AUTH.maxFailures - 1; i++) await loginWithPin(t.db, { mobile: s.mobile, pin: '000001', ip }, at(0));
+    expect(await ipThrottledUntil(t.db, ip, 'SIGN_IN', at(1))).toBeNull();
+    for (const s of staffers) expect((await loginWithPin(t.db, { mobile: s.mobile, pin: s.pin, ip }, at(1))).ok).toBe(true);
+  });
+
+  it('still has a raw-failure ceiling for one IP', async () => {
+    const ip = freshIp();
+    const s = await makeStaff(t.db, { roles: ['COLLECTION'] });
+    for (let i = 0; i < THROTTLE.maxFailuresPerIp; i++) await recordAuthAttempt(t.db, { kind: 'TOTP', ip, staffId: s.id, ok: false, at: at(0) });
+    expect(await ipThrottledUntil(t.db, ip, 'SIGN_IN', at(1))).toEqual(at(THROTTLE.windowMinutes));
+  });
+
+  it('25 parallel guesses from one IP cannot get past the limit (claim before checking)', async () => {
+    const ip = freshIp();
+    const results = await Promise.all(
+      Array.from({ length: 25 }, (_, i) => loginWithPin(t.db, { mobile: `97654${String(i).padStart(5, '0')}`, pin: '000001', ip }, at(0))),
+    );
+    expect(results.filter((r) => !r.ok && r.reason === 'INVALID')).toHaveLength(THROTTLE.maxTargetsPerIp);
+    expect(results.filter((r) => !r.ok && r.reason === 'THROTTLED')).toHaveLength(25 - THROTTLE.maxTargetsPerIp);
   });
 
   it('throttled requests do not touch the account (no failure counted, no lock)', async () => {
     const ip = freshIp();
-    for (let i = 0; i < THROTTLE.maxFailedSignInsPerIp; i++) {
-      await recordAuthAttempt(t.db, { kind: 'PIN', ip, ok: false, at: at(0) });
-    }
+    for (let i = 0; i < THROTTLE.maxTargetsPerIp; i++) await recordAuthAttempt(t.db, { kind: 'PIN', ip, ok: false, at: at(0) });
     const s = await makeStaff(t.db, { roles: ['COLLECTION'] });
     for (let i = 0; i < AUTH.maxFailures; i++) await loginWithPin(t.db, { mobile: s.mobile, pin: '000001', ip }, at(1));
     const row = await staffRow(s.id);
@@ -149,7 +195,7 @@ describe('per-IP sign-in throttle (D9)', () => {
     expect(row.lockedUntil).toBeNull();
   });
 
-  it('records every attempt with kind, IP, staff and outcome', async () => {
+  it('records every attempt with kind, IP, staff and outcome (written before the PIN check, settled after)', async () => {
     const ip = freshIp();
     const s = await makeStaff(t.db, { roles: ['COLLECTION'] });
     await loginWithPin(t.db, { mobile: s.mobile, pin: '000001', ip }, at(0));
@@ -163,44 +209,62 @@ describe('per-IP sign-in throttle (D9)', () => {
 
   it('ipThrottledUntil ignores successes and old failures', async () => {
     const ip = freshIp();
-    for (let i = 0; i < THROTTLE.maxFailedSignInsPerIp; i++) await recordAuthAttempt(t.db, { kind: 'PIN', ip, ok: true, at: at(0) });
+    for (let i = 0; i < THROTTLE.maxTargetsPerIp; i++) await recordAuthAttempt(t.db, { kind: 'PIN', ip, ok: true, at: at(0) });
     expect(await ipThrottledUntil(t.db, ip, 'SIGN_IN', at(1))).toBeNull();
-    for (let i = 0; i < THROTTLE.maxFailedSignInsPerIp; i++) await recordAuthAttempt(t.db, { kind: 'TOTP', ip, ok: false, at: at(0) });
+    for (let i = 0; i < THROTTLE.maxTargetsPerIp; i++) await recordAuthAttempt(t.db, { kind: 'TOTP', ip, ok: false, at: at(0) });
     expect(await ipThrottledUntil(t.db, ip, 'SIGN_IN', at(1))).toEqual(at(THROTTLE.windowMinutes));
     expect(await ipThrottledUntil(t.db, ip, 'SIGN_IN', at(THROTTLE.windowMinutes + 1))).toBeNull();
-    expect(await ipThrottledUntil(t.db, null, 'SIGN_IN', at(1))).toBeNull();
+  });
+});
+
+describe('unknown client IP (TRUSTED_PROXY_HOPS=0) still has a throttle (I2)', () => {
+  // Far from the other tests' times, so this bucket is empty here.
+  const U = (min: number) => new Date(T0.getTime() + 400 * 86_400_000 + min * 60_000);
+
+  it('uses one shared bucket with higher limits and alerts IT Admin once', async () => {
+    for (let i = 0; i < THROTTLE.maxTargetsUnknownIp; i++) await recordAuthAttempt(t.db, { kind: 'PIN', ip: null, ok: false, at: U(0) });
+    const s = await makeStaff(t.db, { roles: ['COLLECTION'] });
+    expect(await loginWithPin(t.db, { mobile: s.mobile, pin: s.pin, ip: null }, U(1))).toMatchObject({ ok: false, reason: 'THROTTLED' });
+    expect(await loginWithPin(t.db, { mobile: s.mobile, pin: s.pin, ip: null }, U(2))).toMatchObject({ ok: false, reason: 'THROTTLED' });
+    const items = await t.db.select().from(actionItems).where(and(eq(actionItems.kind, 'security.unknownIpThrottled'), isNull(actionItems.doneAt)));
+    expect(items.map((i) => i.assigneeRole)).toEqual(['IT_ADMIN']);
+    // A known IP is not in that bucket.
+    expect((await loginWithPin(t.db, { mobile: s.mobile, pin: s.pin, ip: freshIp() }, U(2))).ok).toBe(true);
+    expect(THROTTLE.maxTargetsUnknownIp).toBeGreaterThan(THROTTLE.maxTargetsPerIp);
   });
 });
 
 describe('passkey sign-in throttle (D9)', () => {
-  it('limits passkey starts per IP', async () => {
+  it('limits passkey starts per IP, also under parallel requests', async () => {
     const ip = freshIp();
-    for (let i = 0; i < THROTTLE.maxPasskeyStartsPerIp; i++) await startPasskeyLogin(t.db, cfg, { ip, now: at(0) });
-    await expect(startPasskeyLogin(t.db, cfg, { ip, now: at(1) })).rejects.toThrow(RateLimitError);
-    await expect(startPasskeyLogin(t.db, cfg, { ip: freshIp(), now: at(1) })).resolves.toMatchObject({ challengeId: expect.any(String) });
-    expect(await startPasskeyLogin(t.db, cfg, { ip, now: at(THROTTLE.windowMinutes + 1) })).toMatchObject({ challengeId: expect.any(String) });
+    const now = new Date();
+    const results = await Promise.allSettled(
+      Array.from({ length: THROTTLE.maxPasskeyStartsPerIp + 5 }, () => startPasskeyLogin(t.db, cfg, { ip, now })),
+    );
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(THROTTLE.maxPasskeyStartsPerIp);
+    for (const r of results) if (r.status === 'rejected') expect(r.reason).toBeInstanceOf(RateLimitError);
+    await expect(startPasskeyLogin(t.db, cfg, { ip: freshIp(), now })).resolves.toMatchObject({ challengeId: expect.any(String) });
+    const later = new Date(now.getTime() + (THROTTLE.windowMinutes + 1) * 60_000);
+    expect(await startPasskeyLogin(t.db, cfg, { ip, now: later })).toMatchObject({ challengeId: expect.any(String) });
   });
 
   it('refuses a start from an IP that is already throttled for failed sign-ins', async () => {
     const ip = freshIp();
-    for (let i = 0; i < THROTTLE.maxFailedSignInsPerIp; i++) await recordAuthAttempt(t.db, { kind: 'PASSKEY', ip, ok: false, at: at(0) });
+    for (let i = 0; i < THROTTLE.maxTargetsPerIp; i++) await recordAuthAttempt(t.db, { kind: 'PASSKEY', ip, ok: false, at: at(0) });
     await expect(startPasskeyLogin(t.db, cfg, { ip, now: at(1) })).rejects.toThrow(RateLimitError);
   });
 
-  it('caps open sign-in challenges overall (unknown IPs cannot fill the table)', async () => {
-    const now = new Date();
-    const n = THROTTLE.maxOpenPasskeyChallenges;
-    await t.db.insert(authChallenges).values(
-      Array.from({ length: n }, (_, i) => ({ purpose: 'passkey-login', challenge: `cap-${i}`, expiresAt: new Date(now.getTime() + 60_000) })),
-    );
-    await expect(startPasskeyLogin(t.db, cfg, { ip: null, now })).rejects.toThrow(RateLimitError);
-    await t.db.delete(authChallenges).where(ilike(authChallenges.challenge, 'cap-%'));
+  it('caps starts without a known IP in their own bucket, not globally', async () => {
+    const U = new Date(T0.getTime() + 500 * 86_400_000);
+    for (let i = 0; i < THROTTLE.maxPasskeyStartsUnknownIp; i++) await recordAuthAttempt(t.db, { kind: 'PASSKEY_START', ip: null, ok: true, at: U });
+    await expect(startPasskeyLogin(t.db, cfg, { ip: null, now: U })).rejects.toThrow(RateLimitError);
+    await expect(startPasskeyLogin(t.db, cfg, { ip: freshIp(), now: U })).resolves.toMatchObject({ challengeId: expect.any(String) });
   });
 
   it('a throttled IP cannot finish a passkey sign-in either', async () => {
     const ip = freshIp();
     const { challengeId } = await startPasskeyLogin(t.db, cfg, { ip, now: new Date() });
-    for (let i = 0; i < THROTTLE.maxFailedSignInsPerIp; i++) await recordAuthAttempt(t.db, { kind: 'PIN', ip, ok: false });
+    for (let i = 0; i < THROTTLE.maxTargetsPerIp; i++) await recordAuthAttempt(t.db, { kind: 'PIN', ip, ok: false });
     const r = await finishPasskeyLogin(t.db, cfg, { challengeId, response: { id: 'nope' } as never, ip });
     expect(r).toMatchObject({ ok: false, reason: 'THROTTLED' });
   });

@@ -55,7 +55,8 @@ describe('loginWithPin', () => {
     }
     // The locking attempt still answers INVALID (D9: no lock oracle); only the right PIN reveals the lock.
     expect(await loginWithPin(t.db, { mobile: s.mobile, pin: '000001' }, now)).toEqual({ ok: false, reason: 'INVALID' });
-    expect(await loginWithPin(t.db, { mobile: s.mobile, pin: s.pin }, now)).toMatchObject({ ok: false, reason: 'LOCKED' });
+    // C1: during a lock the PIN is never checked, so even the right PIN gets the generic answer.
+    expect(await loginWithPin(t.db, { mobile: s.mobile, pin: s.pin }, now)).toEqual({ ok: false, reason: 'INVALID' });
     const later = new Date(now.getTime() + (AUTH.lockMinutes + 1) * 60_000);
     expect((await loginWithPin(t.db, { mobile: s.mobile, pin: s.pin }, later)).ok).toBe(true);
     const [row] = await t.db.select().from(staff).where(eq(staff.id, s.id));
@@ -94,12 +95,12 @@ describe('loginWithPin', () => {
     expect(row!.lockedUntil).toEqual(lockedUntil);
   });
 
-  it('never creates a session for a locked account', async () => {
+  it('never creates a session for a locked account, and never says the PIN was right', async () => {
     const s = await makeStaff(t.db, { roles: ['COLLECTION'] });
     const now = new Date('2026-11-27T05:00:00Z');
     const lockedUntil = new Date(now.getTime() + AUTH.lockMinutes * 60_000);
     await t.db.update(staff).set({ lockedUntil }).where(eq(staff.id, s.id));
-    expect(await loginWithPin(t.db, { mobile: s.mobile, pin: s.pin }, now)).toMatchObject({ ok: false, reason: 'LOCKED' });
+    expect(await loginWithPin(t.db, { mobile: s.mobile, pin: s.pin }, now)).toEqual({ ok: false, reason: 'INVALID' });
     expect(await t.db.select().from(sessions).where(eq(sessions.staffId, s.id))).toHaveLength(0);
     const [row] = await t.db.select().from(staff).where(eq(staff.id, s.id));
     expect(row!.lockedUntil).toEqual(lockedUntil);
@@ -117,7 +118,7 @@ describe('loginWithPin', () => {
     for (const r of results.slice(0, 10)) expect(r).toEqual({ ok: false, reason: 'INVALID' });
     const [row] = await t.db.select().from(staff).where(eq(staff.id, s.id));
     expect(row!.lockedUntil!.getTime()).toBeGreaterThan(now.getTime());
-    expect(await loginWithPin(t.db, { mobile: s.mobile, pin: s.pin }, now)).toMatchObject({ ok: false, reason: 'LOCKED' });
+    expect(await loginWithPin(t.db, { mobile: s.mobile, pin: s.pin }, now)).toEqual({ ok: false, reason: 'INVALID' });
     const audit = await t.db.select().from(auditLog).where(eq(auditLog.entityId, s.id));
     expect(audit.filter((a) => a.action === 'auth.locked')).toHaveLength(1);
     expect(audit.filter((a) => a.action === 'auth.login_failed').length).toBeLessThanOrEqual(2 * (AUTH.maxFailures - 1));

@@ -5,7 +5,7 @@ import { recordAudit } from '../audit';
 import { requiresMfa } from '../permissions';
 import { hashPin, verifyPin } from './pin';
 import { AUTH, createSession, rolesOf } from './sessions';
-import { ipThrottledUntil, recordAuthAttempt } from './throttle';
+import { claimAuthAttempt, settleAuthAttempt } from './throttle';
 
 export interface LoginInput {
   mobile: string;
@@ -72,36 +72,33 @@ export async function clearLockEscalation(db: DbOrTx, staffId: string, doneBy: s
 
 export async function loginWithPin(db: Db, input: LoginInput, now = new Date()): Promise<LoginResult> {
   const ip = input.ip ?? null;
-  const retryAt = await ipThrottledUntil(db, ip, 'SIGN_IN', now);
-  if (retryAt) return { ok: false, reason: 'THROTTLED', retryAt };
-
   const mobile = normalizeMobile(input.mobile);
   const [row] = mobile ? await db.select().from(staff).where(eq(staff.mobile, mobile)).limit(1) : [];
+  // I1: the attempt is counted (as a failure) before anything is checked, so parallel guesses cannot slip past.
+  // The throttle answer is the same whatever the mobile number, so the lookup above reveals nothing.
+  const claim = await claimAuthAttempt(db, { kind: 'PIN', ip, staffId: row?.id ?? null, now });
+  if (!claim.ok) return { ok: false, reason: 'THROTTLED', retryAt: claim.retryAt };
+
   if (!row || !row.active || // 4-6 digits: legacy 4-digit PINs may exist; new PINs are 6 (validateNewPin).
     !/^\d{4,6}$/.test(input.pin)) {
     await verifyPin(await dummyHash, input.pin); // same timing as a real check
-    await recordAuthAttempt(db, { kind: 'PIN', ip, staffId: row?.id ?? null, ok: false, at: now });
     await recordAudit(db, { actorStaffId: null, action: 'auth.login_failed', entityType: 'staff', entityId: row?.id ?? null, ip });
     return { ok: false, reason: 'INVALID' };
   }
-  // The PIN is checked even on a locked account: only someone who knows it learns about the lock, so a lock never
-  // tells a guesser that a mobile number belongs to a staff member.
-  const pinOk = await verifyPin(row.pinHash, input.pin);
-  if (!pinOk) {
-    await registerFailure(db, row.id, now, ip); // records the attempt; a no-op on an already-locked account
+  // C1: while locked the real PIN is never checked — not even to tell the person it was right — so a lock really stops
+  // guessing and says nothing. Same timing as a real check; the generic answer says sign-in pauses after mistakes.
+  if (row.lockedUntil && row.lockedUntil > now) {
+    await verifyPin(await dummyHash, input.pin);
     return { ok: false, reason: 'INVALID' };
   }
-  if (row.lockedUntil && row.lockedUntil > now) {
-    await recordAuthAttempt(db, { kind: 'PIN', ip, staffId: row.id, ok: false, at: now });
-    return { ok: false, reason: 'LOCKED', lockedUntil: row.lockedUntil };
+  if (!(await verifyPin(row.pinHash, input.pin))) {
+    await registerFailure(db, row.id, now, ip);
+    return { ok: false, reason: 'INVALID' };
   }
-
-  const claim = await claimLoginSuccess(db, row.id, now);
-  if (!claim.ok) {
-    await recordAuthAttempt(db, { kind: 'PIN', ip, staffId: row.id, ok: false, at: now });
-    return { ok: false, reason: 'LOCKED', lockedUntil: claim.lockedUntil };
-  }
-  await recordAuthAttempt(db, { kind: 'PIN', ip, staffId: row.id, ok: true, at: now });
+  // Sibling requests may have locked the account meanwhile: then this is a failure too, with the same answer.
+  const claimed = await claimLoginSuccess(db, row.id, now);
+  if (!claimed.ok) return { ok: false, reason: 'INVALID' };
+  await settleAuthAttempt(db, claim.id, { ok: true });
   // With 2-step set up, the sign-in is complete only after the code (verifySessionMfa).
   if (row.totpEnabledAt === null) await noteCleanSignIn(db, row.id, now);
   const roles = await rolesOf(db, row.id);
@@ -134,7 +131,7 @@ export function lockMinutesFor(lockCount: number): number {
 }
 
 /**
- * Counts a wrong PIN or 2FA code on its own counter (kind) and records the attempt for the per-IP throttle.
+ * Counts a wrong PIN or 2FA code on its own counter (kind). Callers record the attempt row (auth_attempts) themselves.
  * One atomic statement increments and, on reaching AUTH.maxFailures, locks the account (15 min -> 1 h -> 24 h by
  * staff.lock_count) and resets the counter. An already-locked account is left untouched (LOCKED).
  * The second and later locks raise a My-actions alert for IT Admin and MD.
@@ -146,10 +143,15 @@ export async function registerFailure(
   ip: string | null,
   kind: 'PIN' | 'TOTP' = 'PIN',
 ): Promise<LoginFailure> {
-  await recordAuthAttempt(db, { kind, ip, staffId, ok: false, at: now });
   // A TOTP lock resets only the TOTP counter; PIN failures carry over by design.
   const col = kind === 'TOTP' ? sql.raw('failed_totp_attempts') : sql.raw('failed_pin_attempts');
+  // One WHEN per escalation level, from AUTH.lockMinutesByLevel; the last level repeats.
+  const levels = AUTH.lockMinutesByLevel;
   const lockAt = (n: number) => new Date(now.getTime() + lockMinutesFor(n) * 60_000);
+  const levelCase = sql`CASE ${sql.join(
+    levels.slice(0, -1).map((_, i) => sql`WHEN s.lock_count <= ${i} THEN ${lockAt(i)}::timestamptz`),
+    sql` `,
+  )} ELSE ${lockAt(levels.length - 1)}::timestamptz END`;
   const reaches = sql`(o.locked_until IS NULL OR o.locked_until <= ${now}) AND s.${col} + 1 >= ${AUTH.maxFailures}`;
   const res = await db.execute(sql`
     UPDATE staff s SET
@@ -158,10 +160,7 @@ export async function registerFailure(
         WHEN s.${col} + 1 >= ${AUTH.maxFailures} THEN 0
         ELSE s.${col} + 1 END,
       locked_until = CASE
-        WHEN ${reaches} THEN CASE
-          WHEN s.lock_count <= 0 THEN ${lockAt(0)}::timestamptz
-          WHEN s.lock_count = 1 THEN ${lockAt(1)}::timestamptz
-          ELSE ${lockAt(2)}::timestamptz END
+        WHEN ${reaches} THEN ${levelCase}
         ELSE s.locked_until END,
       lock_count = CASE WHEN ${reaches} THEN LEAST(s.lock_count, 1000) + 1 ELSE s.lock_count END,
       last_locked_at = CASE WHEN ${reaches} THEN ${now}::timestamptz ELSE s.last_locked_at END

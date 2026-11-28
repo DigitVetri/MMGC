@@ -11,7 +11,7 @@ import { requiresMfa } from '../permissions';
 import { lockedMessage, noteCleanSignIn, registerFailure, type LoginResult } from './login';
 import { verifyPin } from './pin';
 import { createSession, revokeAllSessions, rolesOf } from './sessions';
-import { assertPasskeyStartAllowed, ipThrottledUntil, recordAuthAttempt } from './throttle';
+import { claimAuthAttempt, claimPasskeyStart, recordAuthAttempt, settleAuthAttempt } from './throttle';
 
 export interface WebAuthnConfig {
   rpId: string;
@@ -59,6 +59,7 @@ export async function startPasskeyRegistration(
   if (!s || !s.active) throw new NotFoundError();
   if (s.lockedUntil && s.lockedUntil > now) throw new ValidationError(lockedMessage(s.lockedUntil, now));
   if (!(await verifyPin(s.pinHash, opts.pin))) {
+    await recordAuthAttempt(db, { kind: 'PIN', ip: opts.ip, staffId, ok: false, at: now });
     const r = await registerFailure(db, staffId, now, opts.ip ?? null, 'PIN');
     if (r.reason === 'LOCKED') {
       await revokeAllSessions(db, staffId);
@@ -131,13 +132,12 @@ export async function startPasskeyLogin(
   opts: { ip?: string | null; now?: Date } = {},
 ): Promise<{ challengeId: string; options: PublicKeyCredentialRequestOptionsJSON }> {
   const now = opts.now ?? new Date();
-  await assertPasskeyStartAllowed(db, LOGIN, opts.ip, now);
+  await claimPasskeyStart(db, opts.ip, now); // counted before the challenge row is written (I1)
   const options = await generateAuthenticationOptions({ rpID: cfg.rpId, userVerification: 'required', allowCredentials: [] });
   const [row] = await db
     .insert(authChallenges)
     .values({ purpose: LOGIN, challenge: options.challenge, expiresAt: new Date(now.getTime() + CHALLENGE_MS) })
     .returning({ id: authChallenges.id });
-  await recordAuthAttempt(db, { kind: 'PASSKEY_START', ip: opts.ip, ok: true, at: now });
   return { challengeId: row!.id, options };
 }
 
@@ -149,10 +149,11 @@ export async function finishPasskeyLogin(
 ): Promise<LoginResult> {
   const invalid = { ok: false as const, reason: 'INVALID' as const };
   const ip = input.ip ?? null;
-  const retryAt = await ipThrottledUntil(db, ip, 'SIGN_IN', now);
-  if (retryAt) return { ok: false, reason: 'THROTTLED', retryAt };
+  const claim = await claimAuthAttempt(db, { kind: 'PASSKEY', ip, now });
+  if (!claim.ok) return { ok: false, reason: 'THROTTLED', retryAt: claim.retryAt };
+  // The claimed row already counts as a failure; name the account once it is known.
   const fail = async (staffId: string | null = null) => {
-    await recordAuthAttempt(db, { kind: 'PASSKEY', ip, staffId, ok: false, at: now });
+    if (staffId) await settleAuthAttempt(db, claim.id, { staffId });
     return invalid;
   };
   if (!isUuid(input.challengeId)) return fail();
@@ -193,12 +194,9 @@ export async function finishPasskeyLogin(
     await recordAudit(db, { actorStaffId: null, action: 'auth.passkey_login_failed', entityType: 'staff', entityId: s.id, reason: failure, ip: input.ip });
     return fail(s.id);
   }
-  // Only someone holding the authenticator learns that the account is locked.
-  if (s.lockedUntil && s.lockedUntil > now) {
-    await recordAuthAttempt(db, { kind: 'PASSKEY', ip, staffId: s.id, ok: false, at: now });
-    return { ok: false, reason: 'LOCKED', lockedUntil: s.lockedUntil };
-  }
-  await recordAuthAttempt(db, { kind: 'PASSKEY', ip, staffId: s.id, ok: true, at: now });
+  // A verified passkey (this device + fingerprint / face) cannot be guessed, so a lock from PIN or code guesses does not
+  // stop it; the lock stays in place for the PIN path.
+  await settleAuthAttempt(db, claim.id, { ok: true, staffId: s.id });
   await noteCleanSignIn(db, s.id, now);
   await db.update(passkeys).set({ counter: newCounter, lastUsedAt: now }).where(eq(passkeys.id, pk.id));
   const roles = await rolesOf(db, s.id);

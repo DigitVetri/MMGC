@@ -5,7 +5,7 @@ import { ConflictError, NotFoundError, ValidationError } from '../errors';
 import { lockedMessage, noteCleanSignIn, registerFailure } from './login';
 import { hashPin, validateNewPin, verifyPin } from './pin';
 import { revokeAllSessions, rotateSessionAfterMfa, sessionBelongsToStaff } from './sessions';
-import { ipThrottledUntil, recordAuthAttempt } from './throttle';
+import { claimAuthAttempt, recordAuthAttempt, settleAuthAttempt } from './throttle';
 import { matchTotpStep, newTotpSecret, totpUri } from './totp';
 
 async function loadStaff(db: Db, staffId: string) {
@@ -82,8 +82,8 @@ export async function verifySessionMfa(
 ): Promise<MfaResult> {
   const now = input.now ?? new Date();
   const ip = input.ip ?? null;
-  const retryAt = await ipThrottledUntil(db, ip, 'SIGN_IN', now);
-  if (retryAt) return { status: 'THROTTLED', retryAt };
+  const claim = await claimAuthAttempt(db, { kind: 'TOTP', ip, staffId: input.staffId, now });
+  if (!claim.ok) return { status: 'THROTTLED', retryAt: claim.retryAt };
   const row = await loadStaff(db, input.staffId);
   if (row.lockedUntil && row.lockedUntil > now) return { status: 'LOCKED', lockedUntil: row.lockedUntil };
   if (!row.totpSecretEnc || !row.totpEnabledAt) return { status: 'INVALID' };
@@ -115,7 +115,7 @@ export async function verifySessionMfa(
   const token = await db.transaction(async (tx) => {
     const fresh = await rotateSessionAfterMfa(tx, input.sessionId, input.staffId, now);
     if (!fresh) return null;
-    await recordAuthAttempt(tx, { kind: 'TOTP', ip, staffId: input.staffId, ok: true, at: now });
+    await settleAuthAttempt(tx, claim.id, { ok: true });
     await noteCleanSignIn(tx, input.staffId, now);
     await recordAudit(tx, { actorStaffId: input.staffId, action: 'auth.mfa_verified', entityType: 'staff', entityId: input.staffId, ip });
     return fresh;
@@ -138,6 +138,7 @@ export async function changePin(
     throw new ValidationError('Finish 2-step verification before changing your PIN.');
   }
   if (!(await verifyPin(row.pinHash, input.oldPin))) {
+    await recordAuthAttempt(db, { kind: 'PIN', ip: input.ip, staffId: input.staffId, ok: false, at: now });
     const r = await registerFailure(db, input.staffId, now, input.ip ?? null, 'PIN');
     if (r.reason === 'LOCKED') {
       await revokeAllSessions(db, input.staffId);
@@ -150,18 +151,22 @@ export async function changePin(
   if (input.newPin === input.oldPin) {
     throw new ValidationError('Choose a PIN different from the current one.', { newPin: 'Choose a different PIN' });
   }
-  // Compare-and-swap on the hash we verified, so a concurrent change cannot be silently overwritten.
-  const updated = await db
-    .update(staff)
-    .set({ pinHash: await hashPin(input.newPin), pinIsStarter: false, updatedAt: now })
-    .where(and(eq(staff.id, input.staffId), eq(staff.pinHash, row.pinHash)))
-    .returning({ id: staff.id });
-  if (updated.length === 0) throw new ConflictError('Your PIN was just changed elsewhere. Sign in again.');
-  await revokeAllSessions(db, input.staffId, input.sessionId);
-  // D12: a new PIN also drops every fingerprint / Face ID device, so one added with a stolen PIN cannot outlive it.
-  const removed = await db.delete(passkeys).where(eq(passkeys.staffId, input.staffId)).returning({ id: passkeys.id });
-  await recordAudit(db, {
-    actorStaffId: input.staffId, action: 'auth.pin_changed', entityType: 'staff', entityId: input.staffId, ip: input.ip,
-    after: { passkeysRemoved: removed.length },
+  const newHash = await hashPin(input.newPin);
+  // PIN, sessions, devices and the audit row change together (D12: no window where the new PIN works but an old device
+  // added with the old PIN still does).
+  await db.transaction(async (tx) => {
+    // Compare-and-swap on the hash we verified, so a concurrent change cannot be silently overwritten.
+    const updated = await tx
+      .update(staff)
+      .set({ pinHash: newHash, pinIsStarter: false, updatedAt: now })
+      .where(and(eq(staff.id, input.staffId), eq(staff.pinHash, row.pinHash)))
+      .returning({ id: staff.id });
+    if (updated.length === 0) throw new ConflictError('Your PIN was just changed elsewhere. Sign in again.');
+    await revokeAllSessions(tx, input.staffId, input.sessionId);
+    const removed = await tx.delete(passkeys).where(eq(passkeys.staffId, input.staffId)).returning({ id: passkeys.id });
+    await recordAudit(tx, {
+      actorStaffId: input.staffId, action: 'auth.pin_changed', entityType: 'staff', entityId: input.staffId, ip: input.ip,
+      after: { passkeysRemoved: removed.length },
+    });
   });
 }

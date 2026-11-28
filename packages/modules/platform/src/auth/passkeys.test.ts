@@ -110,7 +110,7 @@ describe('fix round 1: passkey hardening', () => {
     expect(live.some((r) => r.id === sha256Hex(otherTok))).toBe(false);
   });
 
-  it('does not reveal a lock to someone who fails the assertion; locks apply after verification', async () => {
+  it('a failed assertion says nothing about a lock; a valid passkey signs in even while PIN guessing locked the account', async () => {
     const s = await makeStaff(t.db, { roles: ['COLLECTION'] });
     await register(s.id, 'cred-lock');
     await t.db.update(staff).set({ lockedUntil: new Date(Date.now() + 3_600_000) }).where(eq(staff.id, s.id));
@@ -120,7 +120,11 @@ describe('fix round 1: passkey hardening', () => {
     ({ challengeId } = await startPasskeyLogin(t.db, cfg));
     vi.mocked(verifyAuthenticationResponse).mockResolvedValueOnce({ verified: true, authenticationInfo: { newCounter: 1 } } as never);
     const r = await finishPasskeyLogin(t.db, cfg, { challengeId, response: { id: 'cred-lock' } as never });
-    expect(r).toMatchObject({ ok: false, reason: 'LOCKED' });
+    // A passkey cannot be guessed (device + fingerprint / face), so a lock from PIN guesses does not stop it.
+    expect(r).toMatchObject({ ok: true, mfaRequired: false });
+    // The lock stays for the PIN path.
+    const [row] = await t.db.select().from(staff).where(eq(staff.id, s.id));
+    expect(row!.lockedUntil!.getTime()).toBeGreaterThan(Date.now());
   });
 
   it('audits failed passkey sign-ins without secrets', async () => {

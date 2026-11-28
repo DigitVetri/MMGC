@@ -203,7 +203,7 @@ describe('2-step failure counter', () => {
       }
     }
     expect(last).toBe('LOCKED');
-    expect(await loginWithPin(t.db, { mobile: md.mobile, pin: md.pin })).toMatchObject({ ok: false, reason: 'LOCKED' });
+    expect(await loginWithPin(t.db, { mobile: md.mobile, pin: md.pin })).toEqual({ ok: false, reason: 'INVALID' });
   });
 
   it('returns LOCKED for a valid code on a locked account', async () => {
