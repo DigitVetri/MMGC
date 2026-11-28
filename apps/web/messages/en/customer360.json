@@ -76,7 +76,9 @@
     "openComplaints": "Open complaints",
     "missingDocuments": "Missing documents",
     "missingDocumentsCount": "{count, plural, =0 {None missing} one {# missing} other {# missing}}",
-    "riskFlags": "Risk flags"
+    "riskFlags": "Risk flags",
+    "unreadableLoans": "{count, plural, one {# loan} other {# loans}}: balance could not be read, so it is left out of these figures. Tell IT.",
+    "partialFigures": "Some loan balances could not be read"
   },
   "loanStatus": {
     "OPEN": "Open",

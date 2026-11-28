@@ -30,6 +30,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ cid: st
     statuses: Object.fromEntries(LOAN_STATUSES.map((x) => [x, ts(x)])) as Record<LoanStatus, string>,
     subtotal: (type) => t('subtotal', { type }),
     grandTotal: t('grandTotal'),
+    balanceUnreadable: t('unreadable'),
   };
   try {
     const { filename, bytes } = await exportCustomerLoans(getDb(), user.actor, key, labels);

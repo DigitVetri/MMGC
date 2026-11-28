@@ -131,5 +131,6 @@ export async function getCustomerOverview(db: DbOrTx, actor: Actor, customerId: 
     missingDocuments,
     openLoans: loanRows.filter((l) => l.status !== 'CLOSED').length,
     openComplaints: openC?.n ?? 0,
+    unreadableLoans: loanRows.filter((l) => l.balanceUnreadable).length,
   };
 }

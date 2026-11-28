@@ -1,6 +1,7 @@
 // Owner: T4. Customer 360 content: header strip + tabs. Used by the full page (/customers/[cid]) and, through
 // T2's side panel over the customers list, as the panel body (mode="panel").
 import 'server-only';
+import { randomBytes } from 'node:crypto';
 import Link from 'next/link';
 import { getFormatter, getTranslations } from 'next-intl/server';
 import {
@@ -195,9 +196,10 @@ async function OverviewTab({ h, user, level }: { h: Customer360Header; user: Cur
 
   return (
     <div className="space-y-6">
+      {seesLoans && (o.unreadableLoans ?? 0) > 0 && <Alert tone="warn">{t('overview.unreadableLoans', { count: o.unreadableLoans ?? 0 })}</Alert>}
       <dl className="grid gap-px overflow-hidden rounded-xl border border-line bg-line sm:grid-cols-2 lg:grid-cols-4">
-        {seesLoans && tile(t('overview.outstanding'), <Money paise={o.outstandingPaise} />, t('overview.fromOpeningBalances'))}
-        {seesLoans && tile(t('overview.interestDue'), <Money paise={o.interestDuePaise} />, t('overview.fromOpeningBalances'))}
+        {seesLoans && tile(t('overview.outstanding'), <Money paise={o.outstandingPaise} />, (o.unreadableLoans ?? 0) > 0 ? t('overview.partialFigures') : t('overview.fromOpeningBalances'))}
+        {seesLoans && tile(t('overview.interestDue'), <Money paise={o.interestDuePaise} />, (o.unreadableLoans ?? 0) > 0 ? t('overview.partialFigures') : t('overview.fromOpeningBalances'))}
         {seesLoans && tile(t('overview.totalDue'), <Money paise={o.outstandingPaise + o.interestDuePaise} />)}
         {tile(t('overview.worstLtv'), o.worstLtvBps === null ? t('header.none') : `${(o.worstLtvBps / 100).toFixed(2)}%`, t('overview.worstLtvLater'))}
         {seesLoans && tile(t('overview.openLoans'), <span className="tabular-nums">{o.openLoans}</span>)}
@@ -361,7 +363,12 @@ async function NotesTab({ h, user, level }: { h: Customer360Header; user: Curren
   const format = await getFormatter();
   const db = getDb();
   // Opening the notes closes this person's @mention reminders for the customer (a read receipt, not a change to the customer).
-  await markCustomerMentionsSeen(db, user.actor, h.id);
+  // Best effort: a failed read receipt must never take the tab down (log name + reference only, D2).
+  try {
+    await markCustomerMentionsSeen(db, user.actor, h.id);
+  } catch (e) {
+    console.error('[customer360] mention read receipt failed', { name: e instanceof Error ? e.name : typeof e, ref: randomBytes(4).toString('hex') });
+  }
   const [notes, staff] = await Promise.all([
     listCustomerNotes(db, user.actor, h.id),
     listStaffForCustomer(db, user.actor, h.id, 'customers.view'),

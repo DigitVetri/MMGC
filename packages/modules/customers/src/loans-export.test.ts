@@ -21,6 +21,7 @@ const LOANS_EXPORT_TEST_LABELS: LoansExportLabels = {
   statuses: { OPEN: 'Open', REVIEW: 'Review', CLOSED: 'Closed' },
   subtotal: (type) => `${type} subtotal`,
   grandTotal: 'Grand total',
+  balanceUnreadable: 'Balance could not be read',
 };
 
 let t: TestDb;
@@ -69,6 +70,15 @@ describe('buildLoansWorkbook', () => {
     const xml = sheetText(await buildLoansWorkbook({ cid: 'CID0187', customerName: 'Kumar', today: '2026-11-28', loans: [huge], labels: LOANS_EXPORT_TEST_LABELS }));
     expect(xml).toContain('1234567890123456.78');
     expect(xml).not.toMatch(/<v>1\.23456789012345\d*E\+?15<\/v>/);
+  });
+});
+
+describe('buildLoansWorkbook with an unreadable balance', () => {
+  it('writes "balance could not be read" in that row instead of zero amounts', async () => {
+    const [loan] = await listCustomerLoans(t.db, ops.actor, custId);
+    const bad = { ...loan!, subHead: 'GRC 9999', balanceUnreadable: true, balance: { ...loan!.balance, principalPaise: 0n, interestPaise: 0n, totalPaise: 0n } };
+    const xml = sheetText(await buildLoansWorkbook({ cid: 'CID0187', customerName: 'Kumar', today: '2026-11-28', loans: [bad], labels: LOANS_EXPORT_TEST_LABELS }));
+    expect(xml).toContain('Balance could not be read');
   });
 });
 
