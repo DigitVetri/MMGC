@@ -50,7 +50,7 @@ export default async function WorkflowAdminPage() {
           ))}
         </div>
         <p className="text-xs text-muted">{ta('previewHint')}</p>
-        <div className="overflow-x-auto rounded-xl border border-line">
+        <div className="overflow-x-auto rounded-xl border border-line focus-visible:outline-2 focus-visible:outline-accent" tabIndex={0} role="region" aria-label={ta('previewTitle')}>
           <table data-cards className="w-full text-sm">
             <caption className="sr-only">{ta('previewTitle')}</caption>
             <thead className="bg-sunken text-left text-xs uppercase tracking-wide text-muted">
