@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cspReportLimiter, summariseCspReport } from './csp-report';
+import { cspReportLimiter, readCapped, summariseCspReport } from './csp-report';
 import { buildCsp, responseSecurityHeaders } from './security-headers';
 
 describe('summariseCspReport', () => {
@@ -34,11 +34,30 @@ describe('summariseCspReport', () => {
   });
 });
 
-describe('cspReportLimiter', () => {
-  it('lets a burst through, then drops until the minute rolls over', () => {
-    const allow = cspReportLimiter(3, 60_000);
-    expect([allow(0), allow(1), allow(2), allow(3)]).toEqual([true, true, true, false]);
-    expect(allow(60_001)).toBe(true);
+describe('cspReportLimiter (per client IP)', () => {
+  it('limits each IP separately, then resets when the window rolls over', () => {
+    const allow = cspReportLimiter(3, 60_000, 100);
+    expect([allow('a', 0), allow('a', 1), allow('a', 2), allow('a', 3)]).toEqual([true, true, true, false]);
+    expect(allow('b', 3)).toBe(true); // another IP is not affected
+    expect(allow('a', 60_001)).toBe(true);
+  });
+
+  it('keeps memory bounded: when too many IPs are tracked it forgets them and starts again', () => {
+    const allow = cspReportLimiter(1, 60_000, 2);
+    expect([allow('a', 0), allow('b', 0), allow('c', 0)]).toEqual([true, true, true]);
+    expect(allow('a', 1)).toBe(true); // forgotten when the map was reset
+  });
+});
+
+const streamOf = (chunks: string[]) => new ReadableStream<Uint8Array>({
+  start(c) { for (const x of chunks) c.enqueue(new TextEncoder().encode(x)); c.close(); },
+});
+
+describe('readCapped', () => {
+  it('reads the body up to the cap without trusting Content-Length', async () => {
+    expect(await readCapped(streamOf(['{"a":', '1}']), 100)).toBe('{"a":1}');
+    expect(await readCapped(streamOf(['x'.repeat(60), 'y'.repeat(60)]), 100)).toBeNull();
+    expect(await readCapped(null, 100)).toBe('');
   });
 });
 

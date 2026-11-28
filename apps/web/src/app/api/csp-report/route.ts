@@ -1,14 +1,18 @@
-import { cspReportLimiter, summariseCspReport } from '@/server/csp-report';
+import { ipKey } from '@mmgc/platform';
+import { cspReportLimiter, readCapped, summariseCspReport } from '@/server/csp-report';
+import { getRequestInfo } from '@/server/request';
 
 const MAX_BYTES = 16 * 1024;
-const allow = cspReportLimiter(30, 60_000);
+/** 10 reports a minute per client IP (IPv6 per /64; unknown IPs share one bucket). */
+const allow = cspReportLimiter(10, 60_000);
 
 /** Browsers post CSP violations here (report-uri / report-to). Unauthenticated by nature: logs a redacted summary only. */
 export async function POST(req: Request): Promise<Response> {
-  const len = Number(req.headers.get('content-length') ?? '0');
-  if (len > MAX_BYTES) return new Response(null, { status: 413 });
-  if (!allow()) return new Response(null, { status: 204 });
-  const text = (await req.text()).slice(0, MAX_BYTES);
+  const { ip } = await getRequestInfo();
+  if (!allow(ipKey(ip) ?? 'unknown')) return new Response(null, { status: 204 });
+  // The body is read with a hard byte cap; Content-Length is not trusted.
+  const text = await readCapped(req.body, MAX_BYTES);
+  if (text === null) return new Response(null, { status: 413 });
   let body: unknown = null;
   try {
     body = JSON.parse(text);

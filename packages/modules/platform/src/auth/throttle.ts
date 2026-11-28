@@ -103,6 +103,17 @@ export async function ipThrottledUntil(db: DbOrTx, ip: string | null | undefined
   return Number(r.targets) >= maxTargets || r.raw >= maxRaw ? windowEnd(r.last) : null;
 }
 
+/** True at most once per `everyMs` (per process). */
+export function unknownIpAlertGate(everyMs: number): (nowMs: number) => boolean {
+  let last = -Infinity;
+  return (nowMs) => {
+    if (nowMs - last < everyMs) return false;
+    last = nowMs;
+    return true;
+  };
+}
+const raiseUnknownIpAlert = unknownIpAlertGate(60_000);
+
 const LOCK_NS = 727361; // advisory-lock namespace for per-bucket throttle claims
 
 export type AttemptClaim = { ok: true; id: string } | { ok: false; retryAt: Date };
@@ -120,7 +131,10 @@ export async function claimAuthAttempt(
   const key = ipKey(a.ip);
   const res = await db.transaction(async (tx) => {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(${LOCK_NS}, hashtext(${key ?? '<unknown-ip>'}))`);
-    const until = (await ipThrottledUntil(tx, key, 'SIGN_IN', now))
+    // Without a client IP the sign-in bucket is shared by everyone, so it must not stop passkey starts (a verified
+    // passkey cannot be guessed); those have their own cap. With a known IP, sign-in failures also stop starts.
+    const signInChecked = !(a.kind === 'PASSKEY_START' && key === null);
+    const until = (signInChecked ? await ipThrottledUntil(tx, key, 'SIGN_IN', now) : null)
       ?? (a.kind === 'PASSKEY_START' ? await ipThrottledUntil(tx, key, 'PASSKEY_START', now) : null);
     if (until) return { ok: false as const, retryAt: until };
     const [row] = await tx
@@ -129,8 +143,9 @@ export async function claimAuthAttempt(
       .returning({ id: authAttempts.id });
     return { ok: true as const, id: row!.id };
   });
-  if (!res.ok && key === null) {
+  if (!res.ok && key === null && raiseUnknownIpAlert(now.getTime())) {
     // Without a client IP everyone shares this bucket: tell IT (usually TRUSTED_PROXY_HOPS is wrong, or an attack).
+    // Gated to once a minute per process, so a flood of refused requests is not a flood of inserts.
     await createActionItem(db, {
       kind: 'security.unknownIpThrottled', assigneeRole: 'IT_ADMIN', href: '/admin/audit', dedupeKey: 'security.unknownIpThrottled',
     });

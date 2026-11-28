@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
-import { auditLog, authChallenges, eq, passkeys, sessions, staff, and, isNull } from '@mmgc/db';
+import { auditLog, authAttempts, authChallenges, eq, passkeys, sessions, staff, and, isNull } from '@mmgc/db';
 
 vi.mock('@simplewebauthn/server', async (orig) => ({
   ...(await orig<typeof import('@simplewebauthn/server')>()),
@@ -13,7 +13,7 @@ import { makeStaff } from '../testing/fixtures';
 import { createSession } from './sessions';
 import { sha256Hex } from '../crypto';
 import {
-  ValidationError, changePin, finishPasskeyLogin, finishPasskeyRegistration, getSessionContext, listPasskeys, removePasskey,
+  THROTTLE, ValidationError, changePin, finishPasskeyLogin, loginWithPin, recordAuthAttempt, finishPasskeyRegistration, getSessionContext, listPasskeys, removePasskey,
   startPasskeyLogin, startPasskeyRegistration,
 } from '../index';
 
@@ -188,5 +188,27 @@ describe('D12: PIN before adding a device, PIN change removes devices', () => {
     expect(await listPasskeys(t.db, s.id)).toHaveLength(0);
     const rows = await t.db.select().from(auditLog).where(and(eq(auditLog.entityId, s.id), eq(auditLog.action, 'auth.pin_changed')));
     expect(rows[0]!.after).toEqual({ passkeysRemoved: 1 });
+  });
+});
+
+describe('unknown-IP bucket full (TRUSTED_PROXY_HOPS=0): a verified passkey still signs in', () => {
+  // Last in this file: it fills the shared unknown-IP bucket for "now".
+  it('starts and verified finishes are not paused by the sign-in throttle; failures are still recorded', async () => {
+    const s = await makeStaff(t.db, { roles: ['COLLECTION'] });
+    await register(s.id, 'cred-unknown-ip');
+    for (let i = 0; i < THROTTLE.maxTargetsUnknownIp; i++) await recordAuthAttempt(t.db, { kind: 'PIN', ip: null, ok: false });
+    expect(await loginWithPin(t.db, { mobile: s.mobile, pin: s.pin, ip: null })).toMatchObject({ ok: false, reason: 'THROTTLED' });
+
+    let { challengeId } = await startPasskeyLogin(t.db, cfg, { ip: null });
+    vi.mocked(verifyAuthenticationResponse).mockResolvedValueOnce({ verified: true, authenticationInfo: { newCounter: 1 } } as never);
+    expect(await finishPasskeyLogin(t.db, cfg, { challengeId, response: { id: 'cred-unknown-ip' } as never, ip: null })).toMatchObject({ ok: true });
+
+    ({ challengeId } = await startPasskeyLogin(t.db, cfg, { ip: null }));
+    vi.mocked(verifyAuthenticationResponse).mockRejectedValueOnce(new Error('bad signature'));
+    expect(await finishPasskeyLogin(t.db, cfg, { challengeId, response: { id: 'cred-unknown-ip' } as never, ip: null })).toEqual({
+      ok: false, reason: 'INVALID',
+    });
+    const rows = await t.db.select().from(authAttempts).where(and(eq(authAttempts.kind, 'PASSKEY'), eq(authAttempts.staffId, s.id)));
+    expect(rows.map((r) => r.ok).sort()).toEqual([false, true]);
   });
 });

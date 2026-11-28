@@ -1,10 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
-import { actionItems, and, authAttempts, eq, isNull, staff } from '@mmgc/db';
+import { actionItems, and, auditLog, authAttempts, eq, isNull, staff } from '@mmgc/db';
 import { makeStaff } from '../testing/fixtures';
 import {
   AUTH, RateLimitError, THROTTLE, finishPasskeyLogin, ipKey, ipThrottledUntil, lockMinutesFor, loginWithPin, recordAuthAttempt,
-  registerFailure, startPasskeyLogin,
+  registerFailure, startPasskeyLogin, unknownIpAlertGate,
 } from '../index';
 
 let t: TestDb;
@@ -94,6 +94,21 @@ describe('the lock stops guessing and leaks nothing (C1)', () => {
     expect(row.lockedUntil).toEqual(at(15));
     expect(row.failedPinAttempts).toBe(0);
     expect((await loginWithPin(t.db, { mobile: s.mobile, pin: s.pin, ip }, at(16))).ok).toBe(true);
+  });
+
+  it('an attempt during a lock leaves the same audit row as any other failed sign-in', async () => {
+    const s = await makeStaff(t.db, { roles: ['COLLECTION'] });
+    await t.db.update(staff).set({ lockedUntil: at(30) }).where(eq(staff.id, s.id));
+    await loginWithPin(t.db, { mobile: s.mobile, pin: s.pin, ip: '192.0.2.77' }, at(0));
+    const rows = await t.db.select().from(auditLog).where(eq(auditLog.entityId, s.id));
+    expect(rows.map((r) => [r.action, r.actorStaffId, r.ip])).toEqual([['auth.login_failed', null, '192.0.2.77']]);
+  });
+});
+
+describe('unknown-IP alert gate', () => {
+  it('raises the IT Admin item at most once a minute per process', () => {
+    const gate = unknownIpAlertGate(60_000);
+    expect([gate(0), gate(1_000), gate(59_999), gate(60_000), gate(60_500)]).toEqual([true, false, false, true, false]);
   });
 });
 

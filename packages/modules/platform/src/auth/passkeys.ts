@@ -11,7 +11,7 @@ import { requiresMfa } from '../permissions';
 import { lockedMessage, noteCleanSignIn, registerFailure, type LoginResult } from './login';
 import { verifyPin } from './pin';
 import { createSession, revokeAllSessions, rolesOf } from './sessions';
-import { claimAuthAttempt, claimPasskeyStart, recordAuthAttempt, settleAuthAttempt } from './throttle';
+import { claimAuthAttempt, claimPasskeyStart, ipKey, recordAuthAttempt, settleAuthAttempt } from './throttle';
 
 export interface WebAuthnConfig {
   rpId: string;
@@ -150,10 +150,17 @@ export async function finishPasskeyLogin(
   const invalid = { ok: false as const, reason: 'INVALID' as const };
   const ip = input.ip ?? null;
   const claim = await claimAuthAttempt(db, { kind: 'PASSKEY', ip, now });
-  if (!claim.ok) return { ok: false, reason: 'THROTTLED', retryAt: claim.retryAt };
+  // A known IP that is throttled stops here. Without a client IP the bucket is shared by the whole company, so a
+  // *verified* passkey (cannot be guessed) still gets through; its outcome is recorded below either way.
+  if (!claim.ok && ipKey(ip) !== null) return { ok: false, reason: 'THROTTLED', retryAt: claim.retryAt };
+  const attemptId = claim.ok ? claim.id : null;
   // The claimed row already counts as a failure; name the account once it is known.
   const fail = async (staffId: string | null = null) => {
-    if (staffId) await settleAuthAttempt(db, claim.id, { staffId });
+    if (attemptId) {
+      if (staffId) await settleAuthAttempt(db, attemptId, { staffId });
+    } else {
+      await recordAuthAttempt(db, { kind: 'PASSKEY', ip, staffId, ok: false, at: now });
+    }
     return invalid;
   };
   if (!isUuid(input.challengeId)) return fail();
@@ -196,7 +203,8 @@ export async function finishPasskeyLogin(
   }
   // A verified passkey (this device + fingerprint / face) cannot be guessed, so a lock from PIN or code guesses does not
   // stop it; the lock stays in place for the PIN path.
-  await settleAuthAttempt(db, claim.id, { ok: true, staffId: s.id });
+  if (attemptId) await settleAuthAttempt(db, attemptId, { ok: true, staffId: s.id });
+  else await recordAuthAttempt(db, { kind: 'PASSKEY', ip, staffId: s.id, ok: true, at: now });
   await noteCleanSignIn(db, s.id, now);
   await db.update(passkeys).set({ counter: newCounter, lastUsedAt: now }).where(eq(passkeys.id, pk.id));
   const roles = await rolesOf(db, s.id);
