@@ -6,7 +6,7 @@ export default tseslint.config(
   {
     ignores: [
       '**/node_modules/**', '**/.next/**', '**/dist/**', '**/coverage/**',
-      '**/drizzle/**', '**/playwright-report/**', '**/test-results/**', '.superpowers/**',
+      '**/drizzle/**', '**/playwright-report/**', '**/test-results/**', '.superpowers/**', '.worktrees/**',
       '**/next-env.d.ts',
     ],
   },
