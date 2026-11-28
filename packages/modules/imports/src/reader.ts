@@ -94,7 +94,7 @@ const localName = (n: string) => n.slice(n.lastIndexOf(':') + 1);
 /** Streams the named entries of the zip through `onText` (UTF-8 decoded chunks). */
 function streamEntries(bytes: Uint8Array, wanted: (name: string) => boolean, onText: (name: string, text: string) => boolean | void): void {
   // Errors from our own callbacks (the visitor, a damaged-XML report) pass through unchanged; only zip errors are reworded.
-  let callbackError: { e: unknown } | null = null;
+  const failed: { error: { e: unknown } | null } = { error: null };
   const unzip = new Unzip((file) => {
     if (!wanted(file.name)) {
       file.ondata = () => {};
@@ -110,7 +110,7 @@ function streamEntries(bytes: Uint8Array, wanted: (name: string) => boolean, onT
       try {
         more = onText(file.name, final ? `${text}\u0000END` : text);
       } catch (e) {
-        callbackError = { e };
+        failed.error = { e };
         throw e;
       }
       if (more === false) {
@@ -125,7 +125,7 @@ function streamEntries(bytes: Uint8Array, wanted: (name: string) => boolean, onT
   try {
     unzip.push(bytes, true);
   } catch (e) {
-    if (callbackError) throw callbackError.e;
+    if (failed.error) throw failed.error.e;
     throw new UnreadableFileError('This Excel file could not be opened. Save it again as .xlsx (Excel Workbook) and upload that.');
   }
 }
