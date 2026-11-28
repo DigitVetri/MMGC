@@ -7,8 +7,8 @@ import { Badge, Card, CardBody, CardHeader, PageHeader } from '@mmgc/ui';
 import { getChain, listChainVersions } from '@mmgc/workflow';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
-import { ChainEditor, permissionKey } from './chain-editor';
-import { chainPaths, humanStep } from './chain-preview';
+import { ChainEditor } from './chain-editor';
+import { chainPaths, humanStep, permissionKey } from './chain-preview';
 import { EscalationThresholdsForm, RoleDepartmentsForm } from './escalation-forms';
 
 export default async function WorkflowAdminPage() {

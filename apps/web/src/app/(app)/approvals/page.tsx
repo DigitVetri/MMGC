@@ -92,7 +92,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams: SP
           panelTitle={detail ? `${detail.ref} · ${detail.customerName}` : missing ? t('notFoundTitle') : ''}
         >
           {detail ? (
-            <RequestPanel key={`${detail.id}:${detail.version}`} r={detail} people={people} roles={roles} />
+            <RequestPanel key={detail.id} r={detail} people={people} roles={roles} />
           ) : missing ? (
             <Alert tone="danger">{t('notFound')}</Alert>
           ) : null}

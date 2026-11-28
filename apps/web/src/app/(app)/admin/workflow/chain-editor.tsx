@@ -10,6 +10,7 @@ import { ConfirmButton } from '@/components/confirm-button';
 import { useFormAction } from '@/components/use-form-action';
 import { IDLE, type ActionState } from '@/lib/action-state';
 import { addChainVersionAction } from './actions';
+import { permissionKey } from './chain-preview';
 
 type When = 'always' | 'LTE' | 'GT';
 interface Row {
@@ -25,10 +26,6 @@ interface Row {
   /** Earlier steps (by row key) whose decider must differ. */
   refs: number[];
 }
-
-/** 'requests.approve.oh' → message key 'approveOh' (dots are message paths). */
-export const permissionKey = (p: StepPermission) =>
-  ({ 'requests.check': 'check', 'requests.approve.oh': 'approveOh', 'requests.approve.md': 'approveMd', 'payout.prepare': 'payoutPrepare', 'payout.check': 'payoutCheck' })[p];
 
 let nextKey = 1;
 function toRows(def: ChainDefinition): Row[] {
