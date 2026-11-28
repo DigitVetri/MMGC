@@ -12,10 +12,17 @@ export function proxyHopsWarning(env: Env): string | null {
     + 'Set TRUSTED_PROXY_HOPS=1 behind one proxy.';
 }
 
+const hopsOf = (env: Env) => {
+  const n = Number.parseInt(env.TRUSTED_PROXY_HOPS ?? '0', 10);
+  return Number.isInteger(n) && n > 0 ? n : 0;
+};
+
 /**
- * Production server start (not `next build`, not `next dev`). I3: refuses to run with a database user that is a
- * superuser or (a member of) the owner of the app tables — such a user could switch off the append-only guards.
- * A database that cannot be reached yet is only warned about; /api/health reports it.
+ * Production server start (not `next build`, not `next dev`). Refuses to start (exit 1) when:
+ * - APP_ORIGIN is https and no proxy hop is trusted (TRUSTED_PROXY_HOPS < 1): every request would then have no client
+ *   IP, the whole company would share the unknown-IP sign-in bucket, and ~30 bad sign-ins could pause everyone's
+ *   sign-in. ALLOW_UNKNOWN_CLIENT_IP=true overrides it (browsers really do hit the app directly) with a loud warning;
+ * - the database user is a superuser or (a member of) the owner of the app tables (D10), or it cannot be checked.
  */
 export async function runStartupChecks(o: {
   env: Env;
@@ -25,17 +32,26 @@ export async function runStartupChecks(o: {
   log: { error: (...a: unknown[]) => void; warn: (...a: unknown[]) => void };
 }): Promise<void> {
   if (o.env.NODE_ENV !== 'production' || o.env.NEXT_PHASE === 'phase-production-build') return;
+  const exit = o.exit ?? ((code: number) => process.exit(code));
+  const refuse = (why: string) => {
+    o.log.error(`[startup] REFUSING TO START: ${why}`);
+    exit(1);
+  };
+  const httpsOrigin = /^https:\/\//i.test(o.env.APP_ORIGIN ?? '');
+  if (httpsOrigin && hopsOf(o.env) < 1 && o.env.ALLOW_UNKNOWN_CLIENT_IP !== 'true') {
+    refuse('APP_ORIGIN is https but TRUSTED_PROXY_HOPS is 0, so no client IP is known and one shared sign-in throttle '
+      + 'bucket would cover every user. Set TRUSTED_PROXY_HOPS=1 behind one reverse proxy, or ALLOW_UNKNOWN_CLIENT_IP=true '
+      + 'if browsers really reach the app directly.');
+    return;
+  }
   const hops = proxyHopsWarning(o.env);
   if (hops) o.log.warn(`[startup] ${hops}`);
   let problem: string | null;
   try {
     problem = await o.dbRoleProblem();
   } catch (e) {
-    o.log.warn('[startup] could not check the database user yet', { name: e instanceof Error ? e.name : typeof e });
+    refuse(`could not check the database user (${e instanceof Error ? e.name : typeof e}); is the database up?`);
     return;
   }
-  if (problem) {
-    o.log.error(`[startup] REFUSING TO START: ${problem}`);
-    (o.exit ?? ((code: number) => process.exit(code)))(1);
-  }
+  if (problem) refuse(problem);
 }

@@ -121,7 +121,8 @@ describe('loginWithPin', () => {
     expect(await loginWithPin(t.db, { mobile: s.mobile, pin: s.pin }, now)).toEqual({ ok: false, reason: 'INVALID' });
     const audit = await t.db.select().from(auditLog).where(eq(auditLog.entityId, s.id));
     expect(audit.filter((a) => a.action === 'auth.locked')).toHaveLength(1);
-    expect(audit.filter((a) => a.action === 'auth.login_failed').length).toBeLessThanOrEqual(2 * (AUTH.maxFailures - 1));
+    // One failure row per wrong guess (attempts that hit the lock are audited the same way) and exactly one lock.
+    expect(audit.filter((a) => a.action === 'auth.login_failed').length).toBeLessThanOrEqual(10 - 1);
   });
 
   it('registerFailure on an already-locked account reports LOCKED without extending the lock', async () => {

@@ -89,6 +89,7 @@ export async function loginWithPin(db: Db, input: LoginInput, now = new Date()):
   // guessing and says nothing. Same timing as a real check; the generic answer says sign-in pauses after mistakes.
   if (row.lockedUntil && row.lockedUntil > now) {
     await verifyPin(await dummyHash, input.pin);
+    await recordAudit(db, { actorStaffId: null, action: 'auth.login_failed', entityType: 'staff', entityId: row.id, ip });
     return { ok: false, reason: 'INVALID' };
   }
   if (!(await verifyPin(row.pinHash, input.pin))) {

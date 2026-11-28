@@ -1,6 +1,6 @@
 import PgBoss from 'pg-boss';
 import { createDb } from '@mmgc/db';
-import { dbRoleProblem } from '@mmgc/platform';
+import { dbRoleProblem, errorSummary } from '@mmgc/platform';
 import { runAuditVerify } from './jobs/audit-verify';
 import { cleanupAuth } from './jobs/cleanup';
 import { beat } from './jobs/heartbeat';
@@ -12,7 +12,8 @@ const url = process.env.DATABASE_URL;
 if (!url) throw new Error('DATABASE_URL is not set');
 const { db, pool } = createDb(url, { max: 5 });
 const boss = new PgBoss({ connectionString: url, schema: 'pgboss' });
-boss.on('error', (e) => console.error('[worker] pg-boss error', e));
+// D2: like the web app, logs carry only the error summary (name, code, stack frames), never the message.
+boss.on('error', (e) => console.error('[worker] pg-boss error', errorSummary(e)));
 
 const TZ = { tz: 'Asia/Kolkata' };
 
@@ -51,7 +52,7 @@ for (const j of jobs) {
       const result = await j.run();
       console.log(`[worker] ${j.name} done in ${Date.now() - started} ms`, result ?? '');
     } catch (e) {
-      console.error(`[worker] ${j.name} FAILED after ${Date.now() - started} ms:`, e);
+      console.error(`[worker] ${j.name} FAILED after ${Date.now() - started} ms:`, errorSummary(e));
       throw e;
     }
   });
