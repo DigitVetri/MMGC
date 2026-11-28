@@ -4,7 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { getTranslations } from 'next-intl/server';
 import { getAiProvider, type ExtractedField } from '@mmgc/ai';
 import { CHECKLIST_STATUSES, type ChecklistStatus } from '@mmgc/domain';
-import { confirmDocumentFields, markChecklistItem, readDocumentWithAi, verifyDocument } from '@mmgc/kyc';
+import { confirmDocumentFields, markChecklistItem, readDocumentWithAi, recordDocumentsRequested, verifyDocument } from '@mmgc/kyc';
 import { ValidationError, updateSetting } from '@mmgc/platform';
 import type { ActionState } from '@/lib/action-state';
 import { gatedAction, int, json, str } from '@/server/action';
@@ -77,5 +77,18 @@ export async function saveChecklistsAction(_p: ActionState, fd: FormData): Promi
     revalidatePath('/admin/document-checklists');
     refresh();
     return { message: t('saved') };
+  });
+}
+
+/**
+ * Called when staff open the WhatsApp request link: records DOCUMENTS_REQUESTED (item labels only). Not a form
+ * submit, so no idempotency storage (`idempotency: false`): a second click is a second request and is recorded as one.
+ */
+export async function recordDocumentsRequestedAction(fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: 'documents.upload', idempotency: false }, async (user) => {
+    await recordDocumentsRequested(getDb(), user.actor, {
+      customerId: str(fd, 'customerId'), requestType: str(fd, 'requestType'), items: fd.getAll('item').map(String), channel: 'WHATSAPP',
+    });
+    refresh();
   });
 }

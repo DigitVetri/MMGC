@@ -148,7 +148,7 @@ export async function markChecklistItem(
 
 /**
  * After an upload: items satisfied by the new document's type become "with us" (marked by the uploader), in every
- * configured checklist. Run inside the upload transaction.
+ * configured checklist, each with a CHECKLIST_UPDATED event (byUpload). Run inside the upload transaction.
  */
 export async function markChecklistForUpload(tx: DbOrTx, actor: Actor, customerId: string, type: DocumentType): Promise<number> {
   const templates = await getSetting(tx, 'documents.checklists');
@@ -163,6 +163,10 @@ export async function markChecklistForUpload(tx: DbOrTx, actor: Actor, customerI
           target: [customerChecklistItems.customerId, customerChecklistItems.requestType, customerChecklistItems.itemCode, customerChecklistItems.loanId],
           set: values,
         });
+      await recordCustomerEvent(tx, {
+        customerId, kind: 'CHECKLIST_UPDATED', actorStaffId: actor.staffId, entityType: 'checklist', entityId: `${tpl.requestType}:${item.code}`,
+        summary: { requestType: tpl.requestType, itemCode: item.code, status: 'WITH_US', byUpload: true },
+      });
       marked += 1;
     }
   }
@@ -192,6 +196,32 @@ export async function getDocumentContact(db: DbOrTx, actor: Actor, customerId: s
     .orderBy(desc(customerPhones.whatsapp), desc(customerPhones.isPrimary), asc(customerPhones.phone));
   const pick = phones.find((p) => p.whatsapp) ?? phones.find((p) => p.isPrimary) ?? null;
   return { customerId: ref.id, cid: ref.cid, fullName: c!.fullName, preferredLanguage: c!.preferredLanguage, whatsappPhone: pick?.phone ?? null };
+}
+
+const requestSchema = z.object({
+  customerId: z.string().min(1),
+  requestType: z.string().min(1).max(40),
+  items: z.array(z.string().trim().min(1).max(80)).min(1, 'Nothing is missing, so there is nothing to request.').max(30),
+  channel: z.enum(['WHATSAPP']),
+});
+
+/**
+ * documents.upload: records that the customer was asked for the missing items (DOCUMENTS_REQUESTED event + audit
+ * 'documents.requested'). Item labels only — never the phone number or the message text.
+ */
+export async function recordDocumentsRequested(
+  db: Db, actor: Actor, input: { customerId: string; requestType: string; items: string[]; channel: 'WHATSAPP' },
+): Promise<void> {
+  assertCan(actor, 'documents.upload');
+  const p = parseInput(requestSchema, input);
+  const ref = await getCustomerRef(db, actor, p.customerId, 'documents.upload');
+  const summary = { requestType: p.requestType, items: p.items, channel: p.channel };
+  await db.transaction(async (tx) => {
+    await recordCustomerEvent(tx, {
+      customerId: ref.id, kind: 'DOCUMENTS_REQUESTED', actorStaffId: actor.staffId, entityType: 'checklist', entityId: p.requestType, summary,
+    });
+    await recordAudit(tx, { actorStaffId: actor.staffId, action: 'documents.requested', entityType: 'customer', entityId: ref.id, after: summary, ip: actor.ip });
+  });
 }
 
 const REQUEST_TEXT: Record<'ta' | 'en', (items: string) => string> = {

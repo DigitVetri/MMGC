@@ -6,7 +6,7 @@ import { CHECKLIST_STATUSES } from '@mmgc/domain';
 import { Alert, Badge, Card, buttonClass } from '@mmgc/ui';
 import { useFormAction } from '@/components/use-form-action';
 import { IDLE, type ActionState } from '@/lib/action-state';
-import { markChecklistAction } from './actions';
+import { markChecklistAction, recordDocumentsRequestedAction } from './actions';
 import type { ChecklistDto, ChecklistItemDto } from './types';
 
 function ChecklistRow({ customerId, requestType, item, canMark }: { customerId: string; requestType: string; item: ChecklistItemDto; canMark: boolean }) {
@@ -75,6 +75,14 @@ export function ChecklistCard({ customerId, checklist, canMark }: { customerId: 
             rel="noopener noreferrer"
             aria-label={t('whatsappLabel')}
             className={buttonClass('secondary', 'sm')}
+            onClick={() => {
+              // Record the request on the customer's timeline; the link opens WhatsApp either way.
+              const fd = new FormData();
+              fd.set('customerId', customerId);
+              fd.set('requestType', checklist.requestType);
+              for (const m of checklist.missing) fd.append('item', m);
+              void recordDocumentsRequestedAction(fd).catch(() => undefined);
+            }}
           >
             {t('whatsapp')}
           </a>

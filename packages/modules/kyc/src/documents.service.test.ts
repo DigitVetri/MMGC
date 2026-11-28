@@ -80,6 +80,8 @@ describe('uploadCustomerDocument', () => {
     expect(all.map((d) => d.version)).toEqual([2, 1]);
     expect(all[1]!.supersededAt).toBeInstanceOf(Date);
     expect(all[0]!.uploadedByName).toBe('Arun Ops');
+    const superseded = (await t.db.select().from(customerEvents).where(eq(customerEvents.customerId, c.id))).filter((e) => e.kind === 'DOCUMENT_SUPERSEDED');
+    expect(superseded).toEqual([expect.objectContaining({ entityId: first.documentId, summary: { type: 'AADHAAR', version: 1, supersededBy: second.documentId } })]);
   });
 
   it('two uploads of the same type at once leave exactly one current version', async () => {
@@ -153,6 +155,11 @@ describe('uploadCustomerDocument', () => {
     await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type: 'CHEQUE', file: jpeg() });
     const after = await t.db.select().from(customerChecklistItems).where(eq(customerChecklistItems.customerId, c.id));
     expect(after.find((i) => i.itemCode === 'PASSBOOK')?.status).toBe('WITH_US');
+    const updates = (await t.db.select().from(customerEvents).where(eq(customerEvents.customerId, c.id))).filter((e) => e.kind === 'CHECKLIST_UPDATED');
+    expect(updates.map((e) => e.summary)).toEqual([
+      { requestType: 'REGISTRATION', itemCode: 'PHOTO', status: 'WITH_US', byUpload: true },
+      { requestType: 'REGISTRATION', itemCode: 'PASSBOOK', status: 'WITH_US', byUpload: true },
+    ]);
   });
 });
 

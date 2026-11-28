@@ -3,7 +3,7 @@
 import { NextResponse } from 'next/server';
 import { DOCUMENT_TYPES, type DocumentType } from '@mmgc/domain';
 import { DOCUMENT_MAX_BYTES, uploadCustomerDocument } from '@mmgc/kyc';
-import { ValidationError, withIdempotency } from '@mmgc/platform';
+import { ValidationError, idempotencyPayloadHash, withIdempotency } from '@mmgc/platform';
 import { getDb } from '@/server/db';
 import { authenticateRoute, getFilesS3, isSameOrigin, routeError, routeTranslations } from '@/server/documents';
 import { IDEMPOTENCY_FIELD } from '@/lib/idempotency';
@@ -44,6 +44,10 @@ export async function POST(req: Request) {
     const db = getDb();
     const s3 = await getFilesS3();
     const actor = auth.user.actor;
+    // Same payload-hash rule as gatedAction: a reused key with different values (or another file) is refused.
+    const payloadHash = idempotencyPayloadHash(
+      [...fd.entries()].map(([name, v]) => [name, typeof v === 'string' ? v : `file:${v.name}:${v.size}:${v.type}`] as const),
+    );
     const result = await withIdempotency(db, actor, key, 'documents.upload', () =>
       uploadCustomerDocument(db, s3, actor, {
         customerId: field('customerId'),
@@ -51,7 +55,7 @@ export async function POST(req: Request) {
         file: { bytes, mime: file.type, name: file.name },
         expiryDate: field('expiryDate') || null,
         source: 'MANUAL',
-      }));
+      }), { payloadHash });
     return NextResponse.json({ ok: true, documentId: result.documentId, version: result.version });
   } catch (e) {
     const { status, body } = await routeError(e);

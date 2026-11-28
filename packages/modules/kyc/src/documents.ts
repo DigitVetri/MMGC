@@ -172,6 +172,10 @@ export async function uploadCustomerDocument(
       if (previous) {
         await completeActionItemsByDedupeKey(tx, expiryKey(previous.id), actor.staffId);
         await completeActionItemsByDedupeKey(tx, rejectedKey(previous.id), actor.staffId);
+        await recordCustomerEvent(tx, {
+          customerId: ref.id, kind: 'DOCUMENT_SUPERSEDED', actorStaffId: actor.staffId, entityType: 'document', entityId: previous.id,
+          summary: { type: p.type, version: previous.version, supersededBy: documentId },
+        });
       }
       await markChecklistForUpload(tx, actor, ref.id, p.type);
       await checkDocumentMismatches(tx, ref.id);

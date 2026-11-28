@@ -3,7 +3,9 @@ import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { auditLog, branches, customerChecklistItems, customerEvents, customerPhones, customers, eq } from '@mmgc/db';
 import { ForbiddenError, NotFoundError, ValidationError, updateSetting } from '@mmgc/platform';
 import { makeStaff, type TestStaff } from '@mmgc/platform/testing';
-import { getCustomerChecklist, getDocumentContact, markChecklistItem, missingChecklistLabels, missingItemsWhatsAppLink } from './checklist';
+import {
+  getCustomerChecklist, getDocumentContact, markChecklistItem, missingChecklistLabels, missingItemsWhatsAppLink, recordDocumentsRequested,
+} from './checklist';
 import { uploadCustomerDocument } from './documents';
 import { memoryS3, SAMPLE } from './testing/memory-s3';
 
@@ -98,6 +100,23 @@ describe('getDocumentContact', () => {
       customerId: custId, cid: 'CID7001', fullName: 'Kumar', preferredLanguage: 'en', whatsappPhone: '9123456780',
     });
     await expect(getDocumentContact(t.db, ops.actor, b2CustId)).rejects.toThrow(NotFoundError);
+  });
+});
+
+describe('recordDocumentsRequested', () => {
+  it('records that the missing items were requested (timeline + audit), within scope', async () => {
+    await recordDocumentsRequested(t.db, ops.actor, { customerId: custId, requestType: 'REGISTRATION', items: ['PAN card', 'Photo'], channel: 'WHATSAPP' });
+    const ev = (await t.db.select().from(customerEvents).where(eq(customerEvents.customerId, custId))).filter((e) => e.kind === 'DOCUMENTS_REQUESTED');
+    expect(ev.map((e) => e.summary)).toEqual([{ requestType: 'REGISTRATION', items: ['PAN card', 'Photo'], channel: 'WHATSAPP' }]);
+    const audits = await t.db.select().from(auditLog).where(eq(auditLog.action, 'documents.requested'));
+    expect(audits).toHaveLength(1);
+    expect(JSON.stringify(audits[0]!.after)).not.toContain('9123456780');
+    await expect(recordDocumentsRequested(t.db, ops.actor, { customerId: b2CustId, requestType: 'REGISTRATION', items: ['PAN card'], channel: 'WHATSAPP' }))
+      .rejects.toThrow(NotFoundError);
+    await expect(recordDocumentsRequested(t.db, collector.actor, { customerId: custId, requestType: 'REGISTRATION', items: ['PAN card'], channel: 'WHATSAPP' }))
+      .rejects.toThrow(ForbiddenError);
+    await expect(recordDocumentsRequested(t.db, ops.actor, { customerId: custId, requestType: 'REGISTRATION', items: [], channel: 'WHATSAPP' }))
+      .rejects.toThrow(ValidationError);
   });
 });
 
