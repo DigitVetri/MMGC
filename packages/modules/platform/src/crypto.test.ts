@@ -44,11 +44,14 @@ describe('crypto v2 (associated data)', () => {
     expect(() => decryptSecret(c, 'kyc:cust-2:AADHAAR')).toThrow();
     expect(() => decryptSecret(c)).toThrow(/associated data/);
   });
-  it('still reads v1 secrets (with or without associated data passed)', () => {
+  it('still reads v1 secrets without associated data', () => {
     const v1 = encryptSecret('JBSWY3DPEHPK3PXP');
     expect(v1.startsWith('v1.')).toBe(true);
     expect(decryptSecret(v1)).toBe('JBSWY3DPEHPK3PXP');
-    expect(decryptSecret(v1, 'ignored')).toBe('JBSWY3DPEHPK3PXP');
+  });
+  it('refuses a v1 secret when associated data is expected (no downgrade to unbound ciphertext)', () => {
+    const v1 = encryptSecret('234123412346');
+    expect(() => decryptSecret(v1, 'kyc:cust-1:AADHAAR')).toThrow(/associated data/);
   });
   it('refuses empty associated data and unknown versions', () => {
     expect(() => encryptSecret('x', '')).toThrow(/associated data/);

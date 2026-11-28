@@ -101,11 +101,12 @@ export function assertCan(actor: Actor, p: Permission, opts: CanOptions = {}): v
 
 /**
  * Branch filter for read services: null = every branch, otherwise the actor's branch id.
- * With `p`, only roles that grant `p` count (an IT Admin who is also Operations sees customers of one branch).
+ * Only roles that grant `p` count (an IT Admin who is also Operations sees customers of one branch), so `p` is required.
  */
-export function branchScope(actor: Actor, p?: Permission): string | null {
-  const roles = p ? actor.roles.filter((r) => MATRIX[p].includes(r)) : actor.roles;
-  return roles.some((r) => ALL_BRANCH_ROLES.has(r)) ? null : actor.branchId;
+export function branchScope(actor: Actor, p: Permission): string | null {
+  const allowed = MATRIX[p];
+  if (!allowed) throw new Error('branchScope needs the permission being used');
+  return actor.roles.some((r) => allowed.includes(r) && ALL_BRANCH_ROLES.has(r)) ? null : actor.branchId;
 }
 
 export const MFA_REQUIRED_ROLES: ReadonlySet<Role> = new Set<Role>(['MD', 'OH', 'ACCOUNTS', 'COMPLIANCE', 'IT_ADMIN', 'HR_ADMIN']);
