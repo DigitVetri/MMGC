@@ -1,0 +1,410 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  and, approvals, auditLog, count, customerChecklistItems, customerEvents, desc, documents, eq, goldLots, jewels, ledgerAccounts, ledgerEntries,
+  ledgerTransactions, loanEvents, loanGoldRates, loans, payouts, requestHistory, requests, schemeVersions, settings, sql, goldRates,
+  isCheckViolation, isRaisedException,
+} from '@mmgc/db';
+import { createTestDb, type TestDb } from '@mmgc/db/testing';
+import { addDays, todayIST } from '@mmgc/domain';
+import {
+  ConflictError, ForbiddenError, SettingNotSetError, SettingUnreadableError, StaleEditError, TwoPersonViolation, ValidationError, updateSetting,
+} from '@mmgc/platform';
+import { makeStaff } from '@mmgc/platform/testing';
+import {
+  assertCashAllowed, attachPayoutProof, cancelPayout, checkPayout, getPayoutProofFile, listPayouts, listPayoutsToCheck, listPayoutsToPrepare,
+  preparePayout, uploadPayoutProof,
+} from './index';
+import { BOOK_DATE, RATE_DATE, completePayoutStepShim, goldLoanAtPayout, setupPayoutWorld, withWorkflowFallback, type PayoutWorld } from './test-support/payout-world';
+
+// Track C's completePayoutStep is used when implemented; until then the shim (same contract) stands in.
+// `control.failCheck` makes the PAYOUT_CHECK step fail, to prove the whole booking rolls back.
+const control = vi.hoisted(() => ({ failCheck: false }));
+vi.mock('@mmgc/workflow', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@mmgc/workflow')>();
+  return {
+    ...real,
+    completePayoutStep: async (...args: Parameters<typeof real.completePayoutStep>) => {
+      if (control.failCheck && args[2].kind === 'PAYOUT_CHECK') throw new Error('workflow step failed');
+      return withWorkflowFallback(() => real.completePayoutStep(...args), () => completePayoutStepShim(...args));
+    },
+  };
+});
+
+let t: TestDb;
+let w: PayoutWorld;
+beforeAll(async () => {
+  t = await createTestDb();
+  w = await setupPayoutWorld(t.db);
+});
+afterAll(async () => { await t.drop(); });
+beforeEach(() => { control.failCheck = false; });
+
+const cash = (requestId: string, version: number, over: Record<string, unknown> = {}) => ({
+  requestId, expectedVersion: version, purpose: 'LOAN_DISBURSAL', mode: 'CASH', sourceAccountId: w.cashAccountId, ...over,
+});
+const proofDoc = async (customerId = w.customerId) =>
+  (await t.db.insert(documents).values({
+    customerId, type: 'PAYMENT_PROOF', category: 'PAYMENT', s3Key: `vault/customers/${customerId}/${crypto.randomUUID()}.png`, sha256: 'a'.repeat(64),
+    mime: 'image/png', sizeBytes: 10, uploadedBy: w.acc1.id,
+  }).returning())[0]!.id;
+const payoutOf = async (requestId: string) => (await t.db.select().from(payouts).where(eq(payouts.requestId, requestId)).orderBy(desc(payouts.createdAt)))[0]!;
+const requestOf = async (id: string) => (await t.db.select().from(requests).where(eq(requests.id, id)))[0]!;
+const tableCounts = async () => {
+  const [l] = await t.db.select({ n: count() }).from(loans);
+  const [g] = await t.db.select({ n: count() }).from(goldLots);
+  const [x] = await t.db.select({ n: count() }).from(ledgerTransactions);
+  const [e] = await t.db.select({ n: count() }).from(ledgerEntries);
+  const [v] = await t.db.select({ n: count() }).from(loanEvents);
+  return { loans: l!.n, lots: g!.n, txns: x!.n, lines: e!.n, events: v!.n };
+};
+/** Prepares a CASH payout for a fresh request and returns both. */
+const prepared = async (opts: Parameters<typeof goldLoanAtPayout>[2] = {}) => {
+  const r = await goldLoanAtPayout(t.db, w, opts);
+  const { payoutId } = await preparePayout(t.db, w.acc1.actor, cash(r.requestId, r.version));
+  return { ...r, payoutId, payout: await payoutOf(r.requestId) };
+};
+
+describe('assertCashAllowed (hard block, fail closed)', () => {
+  it('allows cash below the limit, refuses at or above it, ignores bank / UPI', async () => {
+    await assertCashAllowed(t.db, 1_999_999n, 'CASH');
+    await expect(assertCashAllowed(t.db, 2_000_000n, 'CASH')).rejects.toBeInstanceOf(ValidationError);
+    await assertCashAllowed(t.db, 50_000_000n, 'BANK');
+    await assertCashAllowed(t.db, 50_000_000n, 'UPI');
+  });
+  it('an unreadable stored limit blocks cash (never falls back to the default)', async () => {
+    const db2 = await createTestDb();
+    try {
+      await db2.db.insert(settings).values({ key: 'cash.limits', version: 1, value: { loanCashBlockAtPaise: 'oops' } });
+      await expect(assertCashAllowed(db2.db, 1n, 'CASH')).rejects.toBeInstanceOf(SettingUnreadableError);
+    } finally {
+      await db2.drop();
+    }
+  });
+});
+
+describe('preparePayout', () => {
+  it('Accounts prepares a cash payout: PREPARED, the step decided (approvals row), the request moves to the check, audited', async () => {
+    const r = await goldLoanAtPayout(t.db, w);
+    const { payoutId } = await preparePayout(t.db, w.acc1.actor, cash(r.requestId, r.version, { reference: 'RCPT-1' }));
+    const p = await payoutOf(r.requestId);
+    expect(p).toMatchObject({
+      id: payoutId, status: 'PREPARED', purpose: 'LOAN_DISBURSAL', beneficiaryType: 'CUSTOMER', customerId: w.customerId, amountPaise: 1_500_000n,
+      mode: 'CASH', preparedBy: w.acc1.id, checkedBy: null, sourceAccountId: w.cashAccountId, reference: 'RCPT-1',
+    });
+    const req = await requestOf(r.requestId);
+    expect(req.currentStep).toBe('PAYOUT_CHECK');
+    const [ap] = await t.db.select().from(approvals).where(eq(approvals.requestId, r.requestId));
+    expect(ap).toMatchObject({ stepCode: 'PAYOUT_PREPARE', decidedBy: w.acc1.id, raiserStaffId: w.ops.id, decision: 'APPROVED' });
+    const [a] = await t.db.select().from(auditLog).where(eq(auditLog.entityId, payoutId));
+    expect(a!.action).toBe('payout.prepared');
+  });
+  it('needs payout.prepare (OH and Operations cannot prepare)', async () => {
+    const r = await goldLoanAtPayout(t.db, w);
+    await expect(preparePayout(t.db, w.oh.actor, cash(r.requestId, r.version))).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(preparePayout(t.db, w.ops.actor, cash(r.requestId, r.version))).rejects.toBeInstanceOf(ForbiddenError);
+  });
+  it('the raiser never prepares their own request (service and DB)', async () => {
+    const both = await makeStaff(t.db, { roles: ['OPERATIONS', 'ACCOUNTS'] });
+    const r = await goldLoanAtPayout(t.db, w, { raisedBy: both.id });
+    await expect(preparePayout(t.db, both.actor, cash(r.requestId, r.version))).rejects.toBeInstanceOf(TwoPersonViolation);
+    await expect(t.db.insert(approvals).values({
+      requestId: r.requestId, round: 1, stepCode: 'PAYOUT_PREPARE', stepKind: 'PAYOUT_PREPARE', decision: 'APPROVED', decidedBy: both.id, raiserStaffId: w.ops.id,
+    })).rejects.toSatisfy(isCheckViolation);
+  });
+  it('cash at or above the limit is refused by the service and by the DB trigger; nothing is written', async () => {
+    const r = await goldLoanAtPayout(t.db, w, { amountPaise: 2_000_000n });
+    await expect(preparePayout(t.db, w.acc1.actor, cash(r.requestId, r.version))).rejects.toThrow(/Cash payouts must be below/);
+    expect(await t.db.select().from(payouts).where(eq(payouts.requestId, r.requestId))).toEqual([]);
+    expect((await requestOf(r.requestId)).currentStep).toBe('PAYOUT_PREPARE');
+    await expect(t.db.insert(payouts).values({
+      requestId: r.requestId, purpose: 'LOAN_DISBURSAL', beneficiaryType: 'CUSTOMER', customerId: w.customerId, branchId: w.branchId,
+      amountPaise: 2_000_000n, mode: 'CASH', sourceAccountId: w.cashAccountId, preparedBy: w.acc1.id,
+    })).rejects.toSatisfy(isRaisedException);
+    // The same amount by bank is fine.
+    await preparePayout(t.db, w.acc1.actor, {
+      ...cash(r.requestId, r.version), mode: 'BANK', reference: 'UTR123456', sourceAccountId: w.bankAccountId, beneficiaryKycSecretId: w.bankSecretId,
+    });
+  });
+  it('mode rules: bank needs a UTR and the customer’s bank account; UPI needs a UPI id; the source matches the mode', async () => {
+    const r = await goldLoanAtPayout(t.db, w);
+    const base = cash(r.requestId, r.version);
+    const fieldOf = async (input: object) => {
+      const e = await preparePayout(t.db, w.acc1.actor, input).catch((x: unknown) => x);
+      expect(e).toBeInstanceOf(ValidationError);
+      return Object.keys((e as ValidationError).fieldErrors);
+    };
+    expect(await fieldOf({ ...base, mode: 'BANK', sourceAccountId: w.bankAccountId })).toEqual(expect.arrayContaining(['reference', 'beneficiaryKycSecretId']));
+    expect(await fieldOf({ ...base, mode: 'UPI', sourceAccountId: w.bankAccountId, reference: 'UPI12345', beneficiaryUpi: 'not-an-upi' })).toContain('beneficiaryUpi');
+    expect(await fieldOf({ ...base, mode: 'CASH', beneficiaryUpi: 'kumar@okaxis' })).toContain('beneficiaryUpi');
+    expect(await fieldOf({ ...base, mode: 'CASH', sourceAccountId: w.bankAccountId })).toContain('sourceAccountId');
+    expect(await fieldOf({ ...base, mode: 'UPI', sourceAccountId: w.cashAccountId, reference: 'UPI12345', beneficiaryUpi: 'kumar@okaxis' })).toContain('sourceAccountId');
+    // Another customer's bank account is refused (service; the DB trigger repeats it).
+    const [other] = await t.db.execute<{ id: string }>(sql`INSERT INTO customers (cid, branch_id, full_name, name_normalised) VALUES ('CID90000001', ${w.branchId}, 'Other', 'other') RETURNING id`).then((x) => x.rows);
+    const [sec] = await t.db.execute<{ id: string }>(sql`INSERT INTO kyc_secrets (customer_id, kind, ciphertext, last4, lookup_hash) VALUES (${other!.id}, 'BANK_ACCOUNT', 'v2.y', '1111', ${'f'.repeat(64)}) RETURNING id`).then((x) => x.rows);
+    expect(await fieldOf({ ...base, mode: 'BANK', sourceAccountId: w.bankAccountId, reference: 'UTR999999', beneficiaryKycSecretId: sec!.id })).toContain('beneficiaryKycSecretId');
+    expect(await t.db.select().from(payouts).where(eq(payouts.requestId, r.requestId))).toEqual([]);
+  });
+  it('refuses a stale screen, a request not at the prepare step, and a second prepare', async () => {
+    const r = await goldLoanAtPayout(t.db, w);
+    await expect(preparePayout(t.db, w.acc1.actor, cash(r.requestId, r.version + 1))).rejects.toBeInstanceOf(StaleEditError);
+    await preparePayout(t.db, w.acc1.actor, cash(r.requestId, r.version));
+    const now = await requestOf(r.requestId);
+    await expect(preparePayout(t.db, w.acc2.actor, cash(r.requestId, now.version))).rejects.toBeInstanceOf(ConflictError);
+  });
+  it('the funding hook can refuse (Stage 7); nothing is written', async () => {
+    const r = await goldLoanAtPayout(t.db, w);
+    await expect(preparePayout(t.db, w.acc1.actor, cash(r.requestId, r.version), async () => ({ ok: false, message: 'No funds in the branch.' }))).rejects.toThrow('No funds in the branch.');
+    expect(await t.db.select().from(payouts).where(eq(payouts.requestId, r.requestId))).toEqual([]);
+  });
+});
+
+describe('checkPayout = booking (one transaction)', () => {
+  it('a different person checks: the loan is booked, pinned, posted and the request completes', async () => {
+    const p = await prepared();
+    await expect(checkPayout(t.db, w.acc1.actor, { payoutId: p.payoutId, expectedVersion: p.payout.version })).rejects.toBeInstanceOf(TwoPersonViolation);
+    const booked = await checkPayout(t.db, w.acc2.actor, { payoutId: p.payoutId, expectedVersion: p.payout.version });
+    expect(booked.subHead).toMatch(/^GRC\d{4}$/);
+    expect(booked.lotNo).toMatch(/^LOT\d{6}$/);
+
+    const paid = await payoutOf(p.requestId);
+    expect(paid).toMatchObject({ status: 'PAID', checkedBy: w.acc2.id, loanId: booked.loanId, ledgerTransactionId: booked.ledgerTransactionId });
+    const [loan] = await t.db.select().from(loans).where(eq(loans.id, booked.loanId));
+    expect(loan).toMatchObject({
+      customerId: w.customerId, concernId: w.concernId, type: 'GOLD', subHead: booked.subHead, status: 'OPEN', principalPaise: 1_500_000n,
+      source: 'NATIVE', schemeId: w.scheme.schemeId, schemeVersion: w.scheme.schemeVersion, appraisalId: p.appraisalId, goldLotId: booked.goldLotId,
+      loanDate: BOOK_DATE, roiBpsPerMonth: 300,
+    });
+    expect(loan!.agreementTemplateId).not.toBeNull();
+    expect(await t.db.select().from(loanGoldRates).where(eq(loanGoldRates.loanId, booked.loanId))).toEqual([{ loanId: booked.loanId, purity: 916, goldRateId: w.rateId }]);
+    const [lot] = await t.db.select().from(goldLots).where(eq(goldLots.id, booked.goldLotId));
+    expect(lot).toMatchObject({ ownerKind: 'LOAN', customerId: w.customerId, status: 'UNDER_LOAN', referenceGrossMg: 14_500, referenceNetMg: 14_000, location: 'COUNTER' });
+    expect(lot!.referencePhotoKeys).toEqual([expect.stringMatching(/^vault\/appraisals\//)]);
+    const js = await t.db.select().from(jewels).where(eq(jewels.appraisalId, p.appraisalId));
+    expect(js.every((j) => j.goldLotId === booked.goldLotId)).toBe(true);
+
+    const [ev] = await t.db.select().from(loanEvents).where(eq(loanEvents.loanId, booked.loanId));
+    expect(ev).toMatchObject({ id: booked.disbursalEventId, seq: 1, kind: 'DISBURSAL', eventDate: BOOK_DATE, principalPaise: 1_500_000n });
+    expect(ev!.payload).toEqual({ requestId: p.requestId, payoutId: p.payoutId, mode: 'CASH', ledgerTransactionId: booked.ledgerTransactionId });
+    const lines = await t.db
+      .select({ code: ledgerAccounts.code, side: ledgerEntries.side, amount: ledgerEntries.amountPaise, loanId: ledgerEntries.loanId })
+      .from(ledgerEntries).innerJoin(ledgerAccounts, eq(ledgerAccounts.id, ledgerEntries.accountId))
+      .where(eq(ledgerEntries.transactionId, booked.ledgerTransactionId)).orderBy(ledgerEntries.lineNo);
+    expect(lines).toEqual([
+      { code: 'LOAN_PRINCIPAL:GRC:GOLD', side: 'DR', amount: 1_500_000n, loanId: booked.loanId },
+      { code: 'CASH:HO', side: 'CR', amount: 1_500_000n, loanId: booked.loanId },
+    ]);
+    const [txn] = await t.db.select().from(ledgerTransactions).where(eq(ledgerTransactions.id, booked.ledgerTransactionId));
+    expect(txn).toMatchObject({ kind: 'DISBURSAL', businessDate: BOOK_DATE, loanId: booked.loanId, sourceType: 'payout', sourceId: p.payoutId, postedBy: w.acc2.id });
+
+    const req = await requestOf(p.requestId);
+    expect(req).toMatchObject({ status: 'COMPLETED', loanId: booked.loanId, currentStep: null });
+    const aps = await t.db.select().from(approvals).where(eq(approvals.requestId, p.requestId)).orderBy(approvals.decidedAt);
+    expect(aps.map((a) => [a.stepCode, a.decidedBy])).toEqual([['PAYOUT_PREPARE', w.acc1.id], ['PAYOUT_CHECK', w.acc2.id]]);
+    const items = await t.db.select().from(customerChecklistItems).where(eq(customerChecklistItems.loanId, booked.loanId));
+    expect(items.map((i) => [i.itemCode, i.status]).sort()).toEqual([['AADHAAR', 'WITH_US'], ['PHOTO', 'NOT_MARKED']]);
+    const [ce] = await t.db.select().from(customerEvents).where(and(eq(customerEvents.entityId, booked.loanId), eq(customerEvents.kind, 'LOAN_BOOKED')));
+    expect(ce!.summary).toMatchObject({ subHead: booked.subHead, lotNo: booked.lotNo });
+    const audits = await t.db.select({ action: auditLog.action }).from(auditLog).where(sql`${auditLog.entityId} IN (${booked.loanId}, ${p.payoutId})`).orderBy(auditLog.seq);
+    expect(audits.map((a) => a.action)).toEqual(['payout.prepared', 'loan.booked', 'payout.checked']);
+  });
+  it('OH may check (payout.check + loans.book); Operations and the raiser may not', async () => {
+    const p = await prepared();
+    await expect(checkPayout(t.db, w.ops.actor, { payoutId: p.payoutId, expectedVersion: p.payout.version })).rejects.toBeInstanceOf(ForbiddenError);
+    const booked = await checkPayout(t.db, w.oh.actor, { payoutId: p.payoutId, expectedVersion: p.payout.version });
+    expect((await payoutOf(p.requestId)).checkedBy).toBe(w.oh.id);
+    expect(booked.loanId).toBeTruthy();
+    const raiserOh = await makeStaff(t.db, { roles: ['OH'] });
+    const q = await prepared({ raisedBy: raiserOh.id });
+    await expect(checkPayout(t.db, raiserOh.actor, { payoutId: q.payoutId, expectedVersion: q.payout.version })).rejects.toBeInstanceOf(TwoPersonViolation);
+  });
+  it('the DB refuses checker = preparer and a PAID bank payout without proof', async () => {
+    const p = await prepared();
+    await expect(t.db.update(payouts).set({ checkedBy: w.acc1.id, checkedAt: new Date() }).where(eq(payouts.id, p.payoutId))).rejects.toSatisfy(isCheckViolation);
+    // PAYOUT_CHECK approval by the preparer is refused by the approvals trigger (differentFrom PAYOUT_PREPARE).
+    await expect(t.db.insert(approvals).values({
+      requestId: p.requestId, round: 1, stepCode: 'PAYOUT_CHECK', stepKind: 'PAYOUT_CHECK', decision: 'APPROVED', decidedBy: w.acc1.id, raiserStaffId: w.ops.id,
+    })).rejects.toSatisfy(isRaisedException);
+  });
+  it('bank / UPI: the check needs the payment proof; attach it, then check', async () => {
+    const r = await goldLoanAtPayout(t.db, w, { amountPaise: 5_000_000n });
+    await preparePayout(t.db, w.acc1.actor, {
+      ...cash(r.requestId, r.version), mode: 'UPI', reference: 'UPI998877', sourceAccountId: w.bankAccountId, beneficiaryUpi: 'kumar@okaxis',
+    });
+    let p = await payoutOf(r.requestId);
+    const before = await tableCounts();
+    await expect(checkPayout(t.db, w.acc2.actor, { payoutId: p.id, expectedVersion: p.version })).rejects.toThrow(/payment proof/);
+    expect(await tableCounts()).toEqual(before);
+    const [other] = await t.db.execute<{ id: string }>(sql`INSERT INTO customers (cid, branch_id, full_name, name_normalised)
+      VALUES ('CID90000002', ${w.branchId}, 'Someone Else', 'someone else') RETURNING id`).then((x) => x.rows);
+    const othersProof = await proofDoc(other!.id);
+    await expect(attachPayoutProof(t.db, w.acc1.actor, { payoutId: p.id, expectedVersion: p.version, proofDocumentId: othersProof })).rejects.toBeInstanceOf(ValidationError);
+    await attachPayoutProof(t.db, w.acc1.actor, { payoutId: p.id, expectedVersion: p.version, proofDocumentId: await proofDoc() });
+    p = await payoutOf(r.requestId);
+    const booked = await checkPayout(t.db, w.acc2.actor, { payoutId: p.id, expectedVersion: p.version });
+    const [txn] = await t.db.select({ code: ledgerAccounts.code }).from(ledgerEntries)
+      .innerJoin(ledgerAccounts, eq(ledgerAccounts.id, ledgerEntries.accountId))
+      .where(and(eq(ledgerEntries.transactionId, booked.ledgerTransactionId), eq(ledgerEntries.side, 'CR')));
+    expect(txn!.code).toBe('BANK:MAIN');
+    // A PAID payout never changes.
+    await expect(t.db.update(payouts).set({ reference: 'CHANGED' }).where(eq(payouts.id, p.id))).rejects.toSatisfy(isRaisedException);
+  });
+  it('the cash limit is checked again at the check (service) and at PAID (DB trigger)', async () => {
+    const p = await prepared({ amountPaise: 1_000_000n });
+    await updateSetting(t.db, w.md.actor, 'cash.limits', { receiptBlockAtPaise: '20000000', loanCashBlockAtPaise: '1000000' });
+    try {
+      const before = await tableCounts();
+      await expect(checkPayout(t.db, w.acc2.actor, { payoutId: p.payoutId, expectedVersion: p.payout.version })).rejects.toThrow(/Cash payouts must be below/);
+      expect(await tableCounts()).toEqual(before);
+      expect((await payoutOf(p.requestId)).status).toBe('PREPARED');
+      // The DB repeats it on the PAID update even if the service were bypassed.
+      await expect(t.db.update(payouts).set({ version: 99 }).where(eq(payouts.id, p.payoutId))).rejects.toSatisfy(isRaisedException);
+    } finally {
+      await updateSetting(t.db, w.md.actor, 'cash.limits', { receiptBlockAtPaise: '20000000', loanCashBlockAtPaise: '2000000' });
+    }
+  });
+  it('any failure after booking rolls everything back: no loan, lot, posting or event; payout still PREPARED', async () => {
+    const p = await prepared();
+    const before = await tableCounts();
+    control.failCheck = true;
+    await expect(checkPayout(t.db, w.acc2.actor, { payoutId: p.payoutId, expectedVersion: p.payout.version })).rejects.toThrow('workflow step failed');
+    expect(await tableCounts()).toEqual(before);
+    expect(await payoutOf(p.requestId)).toMatchObject({ status: 'PREPARED', loanId: null, ledgerTransactionId: null });
+    expect((await t.db.select().from(jewels).where(eq(jewels.appraisalId, p.appraisalId))).every((j) => j.goldLotId === null)).toBe(true);
+    control.failCheck = false;
+    await checkPayout(t.db, w.acc2.actor, { payoutId: p.payoutId, expectedVersion: p.payout.version });
+  });
+  it('two people checking at once: exactly one loan is booked', async () => {
+    const p = await prepared();
+    const acc3 = await makeStaff(t.db, { roles: ['ACCOUNTS'] });
+    const res = await Promise.allSettled([w.acc2, acc3].map((s) => checkPayout(t.db, s.actor, { payoutId: p.payoutId, expectedVersion: p.payout.version })));
+    expect(res.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect(await t.db.select().from(loans).where(eq(loans.appraisalId, p.appraisalId))).toHaveLength(1);
+  });
+  it('a stale screen is refused', async () => {
+    const p = await prepared();
+    await expect(checkPayout(t.db, w.acc2.actor, { payoutId: p.payoutId, expectedVersion: p.payout.version + 1 })).rejects.toBeInstanceOf(StaleEditError);
+  });
+});
+
+describe('bookGoldLoan refusals (inside the check)', () => {
+  it('a gold rate superseded on the same date is stale; nothing is booked', async () => {
+    const db2 = await createTestDb();
+    try {
+      const w2 = await setupPayoutWorld(db2.db);
+      const r = await goldLoanAtPayout(db2.db, w2);
+      await preparePayout(db2.db, w2.acc1.actor, { requestId: r.requestId, expectedVersion: r.version, purpose: 'LOAN_DISBURSAL', mode: 'CASH', sourceAccountId: w2.cashAccountId });
+      const [p] = await db2.db.select().from(payouts).where(eq(payouts.requestId, r.requestId));
+      await db2.db.insert(goldRates).values({
+        rateDate: RATE_DATE, purity: 916, ratePaisePerGram: 710_000n, status: 'APPROVED', proposedBy: w2.acc1.id, decidedBy: w2.md.id,
+        decidedAt: new Date(Date.now() + 60_000),
+      });
+      await expect(checkPayout(db2.db, w2.acc2.actor, { payoutId: p!.id, expectedVersion: p!.version })).rejects.toThrow(/no longer the approved rate/);
+      expect(await db2.db.select().from(loans)).toEqual([]);
+      expect(await db2.db.select().from(ledgerTransactions)).toEqual([]);
+    } finally {
+      await db2.drop();
+    }
+  });
+  it('an appraisal rate older than appraisal.maxRateAgeDays is refused', async () => {
+    const old = addDays(todayIST(), -5);
+    const [rate] = await t.db.insert(goldRates).values({
+      rateDate: old, purity: 916, ratePaisePerGram: 690_000n, status: 'APPROVED', proposedBy: w.acc1.id, decidedBy: w.md.id, decidedAt: new Date(),
+    }).returning();
+    const p = await prepared({ rateDate: old, rateId: rate!.id });
+    await expect(checkPayout(t.db, w.acc2.actor, { payoutId: p.payoutId, expectedVersion: p.payout.version })).rejects.toThrow(/more than 3 day/);
+  });
+  it('booking is refused until an MD sets appraisal.maxRateAgeDays (required, no default)', async () => {
+    const db2 = await createTestDb();
+    try {
+      const w2 = await setupPayoutWorld(db2.db, { maxRateAgeDays: null });
+      const r = await goldLoanAtPayout(db2.db, w2);
+      await preparePayout(db2.db, w2.acc1.actor, { requestId: r.requestId, expectedVersion: r.version, purpose: 'LOAN_DISBURSAL', mode: 'CASH', sourceAccountId: w2.cashAccountId });
+      const [p] = await db2.db.select().from(payouts).where(eq(payouts.requestId, r.requestId));
+      await expect(checkPayout(db2.db, w2.acc2.actor, { payoutId: p!.id, expectedVersion: p!.version })).rejects.toBeInstanceOf(SettingNotSetError);
+    } finally {
+      await db2.drop();
+    }
+  });
+  it('a scheme version that is not bookable (v1, upgraded with assumed rules) is refused', async () => {
+    const r = await goldLoanAtPayout(t.db, w);
+    const [s] = await t.db.execute<{ id: string }>(sql`INSERT INTO schemes (code, name, concern_id, loan_type) VALUES ('OLDV1', 'Old', ${w.concernId}, 'GOLD') RETURNING id`).then((x) => x.rows);
+    await t.db.insert(schemeVersions).values({ schemeId: s!.id, version: 1, config: { ratePerMonthBps: 200, dayCount: 'DAYS_30', partMonth: 'ROUND_UP', minimumDays: 15, graceDays: 0, penalRateBps: 0, penalOn: 'OUTSTANDING_PRINCIPAL', rounding: 'PAISA', tenureMonths: 12, loanPerGramPaise: { '916': '500000' }, maxLtvBps: 7500 } });
+    const req = await requestOf(r.requestId);
+    await t.db.update(requests).set({ data: { ...(req.data as object), schemeId: s!.id, schemeVersion: 1 } }).where(eq(requests.id, r.requestId));
+    await preparePayout(t.db, w.acc1.actor, cash(r.requestId, r.version));
+    const p = await payoutOf(r.requestId);
+    await expect(checkPayout(t.db, w.acc2.actor, { payoutId: p.id, expectedVersion: p.version })).rejects.toBeInstanceOf(ValidationError);
+  });
+  it('a sub-head already used by an imported loan is skipped', async () => {
+    const [series] = await t.db.select().from(settings).where(eq(settings.key, 'loan.series')).orderBy(desc(settings.version));
+    expect(series).toBeTruthy();
+    const next = Number((await t.db.execute<{ n: string }>(sql`SELECT next_value AS n FROM counters WHERE name = 'loan.series:GRC:GOLD'`)).rows[0]!.n);
+    const taken = `GRC${String(next).padStart(4, '0')}`;
+    const [batch] = await t.db.execute<{ id: string }>(sql`INSERT INTO import_batches (file_name, file_sha256, s3_key, mime, size_bytes, uploaded_by)
+      VALUES ('a.xlsx', ${'b'.repeat(64)}, 'imports/a', 'x', 1, ${w.md.id}) RETURNING id`).then((x) => x.rows);
+    await t.db.insert(loans).values({ customerId: w.customerId, concernId: w.concernId, type: 'GOLD', subHead: taken, principalPaise: 1n, source: 'IMPORT', importBatchId: batch!.id });
+    const p = await prepared();
+    const booked = await checkPayout(t.db, w.acc2.actor, { payoutId: p.payoutId, expectedVersion: p.payout.version });
+    expect(booked.subHead).toBe(`GRC${String(next + 1).padStart(4, '0')}`);
+  });
+});
+
+describe('cancelPayout', () => {
+  it('cancels a prepared payout with a reason; the request goes back to the prepare step', async () => {
+    const p = await prepared();
+    await expect(cancelPayout(t.db, w.acc1.actor, { payoutId: p.payoutId, expectedVersion: p.payout.version, reason: 'x' })).rejects.toBeInstanceOf(ValidationError);
+    await cancelPayout(t.db, w.acc2.actor, { payoutId: p.payoutId, expectedVersion: p.payout.version, reason: 'Wrong account chosen' });
+    expect(await payoutOf(p.requestId)).toMatchObject({ status: 'CANCELLED', cancelledBy: w.acc2.id, cancelReason: 'Wrong account chosen' });
+    const req = await requestOf(p.requestId);
+    expect(req).toMatchObject({ status: 'PENDING', currentStep: 'PAYOUT_PREPARE', assigneeRole: 'ACCOUNTS' });
+    const [h] = await t.db.select().from(requestHistory).where(eq(requestHistory.requestId, p.requestId)).orderBy(desc(requestHistory.seq));
+    expect(h).toMatchObject({ action: 'REASSIGNED', fromStep: 'PAYOUT_CHECK', toStep: 'PAYOUT_PREPARE' });
+    await expect(cancelPayout(t.db, w.acc2.actor, { payoutId: p.payoutId, expectedVersion: p.payout.version + 1, reason: 'Again please' })).rejects.toBeInstanceOf(ConflictError);
+  });
+  it('a paid payout cannot be cancelled; Operations cannot cancel', async () => {
+    const p = await prepared();
+    await expect(cancelPayout(t.db, w.ops.actor, { payoutId: p.payoutId, expectedVersion: p.payout.version, reason: 'Nope nope' })).rejects.toBeInstanceOf(ForbiddenError);
+    await checkPayout(t.db, w.acc2.actor, { payoutId: p.payoutId, expectedVersion: p.payout.version });
+    await expect(cancelPayout(t.db, w.acc1.actor, { payoutId: p.payoutId, expectedVersion: p.payout.version + 1, reason: 'Too late' })).rejects.toBeInstanceOf(ConflictError);
+  });
+});
+
+describe('queues and proof files', () => {
+  it('lists requests to prepare (with bank accounts, last 4 only) and payouts to check', async () => {
+    const r = await goldLoanAtPayout(t.db, w);
+    const toPrepare = await listPayoutsToPrepare(t.db, w.acc1.actor);
+    const row = toPrepare.find((x) => x.requestId === r.requestId)!;
+    expect(row).toMatchObject({ ref: r.ref, amountPaise: 1_500_000n, raisedBy: w.ops.id });
+    expect(row.bankAccounts).toEqual([{ id: w.bankSecretId, bankName: null, last4: '4321', ifsc: null }]);
+    expect(row.sourceAccounts.map((a) => a.code)).toEqual(expect.arrayContaining(['CASH:HO', 'BANK:MAIN']));
+    await preparePayout(t.db, w.acc1.actor, cash(r.requestId, r.version));
+    expect((await listPayoutsToPrepare(t.db, w.acc1.actor)).find((x) => x.requestId === r.requestId)).toBeUndefined();
+    const toCheck = await listPayoutsToCheck(t.db, w.acc2.actor);
+    expect(toCheck.find((x) => x.requestId === r.requestId)).toMatchObject({ preparedBy: w.acc1.id, preparedByName: 'Accounts One', sourceAccount: { code: 'CASH:HO' } });
+    expect((await listPayouts(t.db, w.acc2.actor, { status: 'PREPARED' })).some((x) => x.requestId === r.requestId)).toBe(true);
+    await expect(listPayouts(t.db, w.ops.actor, {})).rejects.toBeInstanceOf(ForbiddenError);
+  });
+  it('uploads a proof to the vault and serves it back to the checker', async () => {
+    process.env.S3_BUCKET_FILES ??= 'test-files';
+    const stored = new Map<string, Uint8Array>();
+    const s3 = {
+      send: vi.fn(async (cmd: { constructor: { name: string }; input: { Key: string; Body?: Uint8Array } }) => {
+        if (cmd.constructor.name === 'PutObjectCommand') { stored.set(cmd.input.Key, cmd.input.Body!); return {}; }
+        return { Body: { transformToByteArray: async () => stored.get(cmd.input.Key)! } };
+      }),
+    } as unknown as Parameters<typeof uploadPayoutProof>[1];
+    const r = await goldLoanAtPayout(t.db, w);
+    await expect(uploadPayoutProof(t.db, s3, w.acc1.actor, { requestId: r.requestId, file: { bytes: new Uint8Array([1]), mime: 'text/plain' } })).rejects.toBeInstanceOf(ValidationError);
+    const { documentId } = await uploadPayoutProof(t.db, s3, w.acc1.actor, { requestId: r.requestId, file: { bytes: new Uint8Array([1, 2, 3]), mime: 'image/png', name: 'utr.png' } });
+    const [doc] = await t.db.select().from(documents).where(eq(documents.id, documentId));
+    expect(doc).toMatchObject({ type: 'PAYMENT_PROOF', category: 'PAYMENT', customerId: w.customerId, mime: 'image/png', sizeBytes: 3 });
+    expect(doc!.s3Key).toMatch(new RegExp(`^vault/customers/${w.customerId}/${documentId}\\.png$`));
+    await preparePayout(t.db, w.acc1.actor, {
+      ...cash(r.requestId, r.version), mode: 'BANK', reference: 'UTR777777', sourceAccountId: w.bankAccountId, beneficiaryKycSecretId: w.bankSecretId, proofDocumentId: documentId,
+    });
+    const p = await payoutOf(r.requestId);
+    const file = await getPayoutProofFile(t.db, s3, w.acc2.actor, p.id);
+    expect([...file.bytes]).toEqual([1, 2, 3]);
+    await expect(getPayoutProofFile(t.db, s3, w.ops.actor, p.id)).rejects.toBeInstanceOf(ForbiddenError);
+  });
+});

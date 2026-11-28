@@ -1,8 +1,26 @@
 // Owner: 3a track D (Payout + booking + ledger). Replace the bodies, keep the signatures.
-import type { Db, DbOrTx } from '@mmgc/db';
-import { notImplemented3a, type PayoutMode } from '@mmgc/domain';
-import type { Actor } from '@mmgc/platform';
+import { createHash, randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import {
+  alias, and, approvalChainVersions, asc, customers, desc, documents, eq, inArray, isNull, isUniqueViolation, jewels, kycSecrets,
+  ledgerAccounts, payouts, requestHistory, requests, staff, max, type Db, type DbOrTx, type Tx,
+} from '@mmgc/db';
+import {
+  PAYOUT_MODES, PAYOUT_PURPOSES, UPI_ID_PATTERN, chainDefinitionSchema, formatINR, goldLoanRequestDataSchema, todayIST,
+  type ChainStep, type PayoutMode,
+} from '@mmgc/domain';
+import { payoutSourceAccounts } from '@mmgc/ledger';
+import {
+  ConflictError, ForbiddenError, NotFoundError, StaleEditError, ValidationError, assertCan, assertDifferentPeople, branchScope, can,
+  completeActionItemsByDedupeKey, createActionItem, filesBucket, getObjectBytes, getSetting, getSettingStrict, parseInput, putObject, recordAudit,
+  type Actor,
+} from '@mmgc/platform';
+import { completePayoutStep } from '@mmgc/workflow';
+import { bookGoldLoan } from './booking';
+import { generateLoanDocuments } from './loan-documents';
 import type { BookedLoan, FundingCheck, PayoutRow } from './types-3a';
+
+type S3 = Parameters<typeof putObject>[0];
 
 /** Stage 7 replaces this hook with the real funding check. */
 export const noFundingCheck: FundingCheck = async () => ({ ok: true });
@@ -11,8 +29,75 @@ export const noFundingCheck: FundingCheck = async () => ({ ok: true });
  * Cash hard block (no override): a CASH payout at or above cash.limits.loanCashBlockAtPaise (read with
  * getSettingStrict — fails closed) throws ValidationError. The DB trigger payouts_cash_limit repeats the per-payout rule.
  */
-export async function assertCashAllowed(_db: DbOrTx, _amountPaise: bigint, _mode: PayoutMode): Promise<void> {
-  return notImplemented3a('D', 'assertCashAllowed');
+export async function assertCashAllowed(db: DbOrTx, amountPaise: bigint, mode: PayoutMode): Promise<void> {
+  if (mode !== 'CASH') return;
+  const limits = await getSettingStrict(db, 'cash.limits');
+  const limit = BigInt(limits.loanCashBlockAtPaise);
+  if (amountPaise >= limit) {
+    const message = `Cash payouts must be below ${formatINR(limit)}. Pay ${formatINR(amountPaise)} by bank transfer or UPI.`;
+    throw new ValidationError(message, { mode: message });
+  }
+}
+
+// ---------- helpers ----------
+
+/** The chain step a request is waiting at (from its pinned chain version). */
+async function currentChainStep(db: DbOrTx, r: { type: string; chainVersion: number; currentStep: string | null }): Promise<ChainStep | null> {
+  if (!r.currentStep) return null;
+  const [c] = await db
+    .select({ definition: approvalChainVersions.definition })
+    .from(approvalChainVersions)
+    .where(and(eq(approvalChainVersions.requestType, r.type), eq(approvalChainVersions.version, r.chainVersion)));
+  const def = c ? chainDefinitionSchema.safeParse(c.definition) : null;
+  return def?.success ? def.data.steps.find((s) => s.code === r.currentStep) ?? null : null;
+}
+
+async function chainSteps(db: DbOrTx, r: { type: string; chainVersion: number }): Promise<ChainStep[]> {
+  const [c] = await db
+    .select({ definition: approvalChainVersions.definition })
+    .from(approvalChainVersions)
+    .where(and(eq(approvalChainVersions.requestType, r.type), eq(approvalChainVersions.version, r.chainVersion)));
+  const def = c ? chainDefinitionSchema.safeParse(c.definition) : null;
+  return def?.success ? def.data.steps : [];
+}
+
+const lockRequest = async (tx: Tx, id: string) => (await tx.select().from(requests).where(eq(requests.id, id)).for('update'))[0];
+const lockPayout = async (tx: Tx, id: string) => (await tx.select().from(payouts).where(eq(payouts.id, id)).for('update'))[0];
+
+const uuid = (msg: string) => z.uuid(msg);
+const version = z.coerce.number().int().min(1);
+const optionalText = (maxLen: number) => z.string().trim().max(maxLen).nullish().transform((v) => (v ? v : null));
+
+// ---------- prepare ----------
+
+const prepareSchema = z
+  .object({
+    requestId: uuid('Pick a request'),
+    expectedVersion: version,
+    purpose: z.enum(PAYOUT_PURPOSES),
+    mode: z.enum(PAYOUT_MODES, 'Choose cash, bank transfer or UPI'),
+    reference: optionalText(64),
+    proofDocumentId: z.uuid().nullish().transform((v) => v ?? null),
+    sourceAccountId: uuid('Choose the account the money comes from'),
+    beneficiaryKycSecretId: z.uuid().nullish().transform((v) => v ?? null),
+    beneficiaryUpi: optionalText(130),
+  })
+  .superRefine((v, ctx) => {
+    const issue = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message });
+    if (v.mode !== 'CASH' && (!v.reference || v.reference.length < 4)) issue('reference', 'Enter the UTR / UPI reference (at least 4 characters)');
+    if (v.reference && !/^[A-Za-z0-9/-]+$/.test(v.reference)) issue('reference', 'Use letters, digits, / or - only');
+    if (v.mode === 'BANK' && !v.beneficiaryKycSecretId) issue('beneficiaryKycSecretId', 'Choose the customer’s bank account');
+    if (v.mode !== 'BANK' && v.beneficiaryKycSecretId) issue('beneficiaryKycSecretId', 'A bank account is only for bank transfers');
+    if (v.mode === 'UPI' && (!v.beneficiaryUpi || !UPI_ID_PATTERN.test(v.beneficiaryUpi))) issue('beneficiaryUpi', 'Enter the UPI id, like name@bank');
+    if (v.mode !== 'UPI' && v.beneficiaryUpi) issue('beneficiaryUpi', 'A UPI id is only for UPI payouts');
+  });
+
+/** Checks a proof document can be attached to a payout of this customer (PAYMENT_PROOF, not a loan document). */
+async function assertProof(db: DbOrTx, documentId: string, customerId: string | null): Promise<void> {
+  const [doc] = await db.select({ type: documents.type, customerId: documents.customerId, loanId: documents.loanId }).from(documents).where(eq(documents.id, documentId));
+  if (!doc || doc.type !== 'PAYMENT_PROOF' || doc.customerId !== customerId || doc.loanId) {
+    throw new ValidationError('The payment proof was not found for this customer. Upload it again.', { proofDocumentId: 'Upload the payment proof again' });
+  }
 }
 
 /**
@@ -21,9 +106,68 @@ export async function assertCashAllowed(_db: DbOrTx, _amountPaise: bigint, _mode
  * funding check hook; inserts payouts (PREPARED) and completes the step (completePayoutStep — which writes its
  * approvals row) in one transaction; audit 'payout.prepared'.
  */
-export async function preparePayout(_db: Db, _actor: Actor, _input: unknown, _funding: FundingCheck = noFundingCheck): Promise<{ payoutId: string }> {
-  return notImplemented3a('D', 'preparePayout');
+export async function preparePayout(db: Db, actor: Actor, input: unknown, funding: FundingCheck = noFundingCheck): Promise<{ payoutId: string }> {
+  assertCan(actor, 'payout.prepare');
+  const v = parseInput(prepareSchema, input);
+  if (v.purpose !== 'LOAN_DISBURSAL') throw new ValidationError('Only gold-loan disbursals are paid out here for now.', { purpose: 'Choose loan disbursal' });
+  return db.transaction(async (tx) => {
+    const r = await lockRequest(tx, v.requestId);
+    if (!r) throw new NotFoundError('This request was not found.');
+    assertCan(actor, 'payout.prepare', { branchId: r.branchId });
+    if (r.type !== 'GOLD_LOAN') throw new ValidationError('Only gold-loan requests are paid out here for now.');
+    if (r.version !== v.expectedVersion) throw new StaleEditError();
+    const step = await currentChainStep(tx, r);
+    if (r.status !== 'PENDING' || step?.kind !== 'PAYOUT_PREPARE') throw new ConflictError('This request is not waiting for a payout to be prepared.');
+    assertDifferentPeople(r.raisedBy, actor.staffId, 'raise a request and prepare its payout');
+    const data = goldLoanRequestDataSchema.safeParse(r.data);
+    if (!data.success || r.amountPaise == null) throw new ValidationError('This request’s details could not be read.');
+    const amountPaise = r.amountPaise;
+
+    const [acc] = await tx.select().from(ledgerAccounts).where(eq(ledgerAccounts.id, v.sourceAccountId));
+    const sourceOk = acc?.active && (v.mode === 'CASH' ? acc.kind === 'CASH' && acc.branchId === r.branchId : acc.kind === 'BANK');
+    if (!sourceOk) {
+      const message = v.mode === 'CASH' ? 'Choose the cash account of this branch.' : 'Choose one of MMGC’s bank accounts.';
+      throw new ValidationError(message, { sourceAccountId: message });
+    }
+    if (v.beneficiaryKycSecretId) {
+      const [sec] = await tx.select().from(kycSecrets).where(eq(kycSecrets.id, v.beneficiaryKycSecretId));
+      if (!sec || sec.kind !== 'BANK_ACCOUNT' || sec.customerId !== r.customerId || sec.supersededAt) {
+        throw new ValidationError('Choose a current bank account of this customer.', { beneficiaryKycSecretId: 'Choose a current bank account of this customer' });
+      }
+    }
+    if (v.proofDocumentId) await assertProof(tx, v.proofDocumentId, r.customerId);
+    await assertCashAllowed(tx, amountPaise, v.mode);
+    const f = await funding({ branchId: r.branchId, concernId: data.data.concernId, amountPaise, mode: v.mode });
+    if (!f.ok) throw new ValidationError(f.message);
+
+    let payoutId: string;
+    try {
+      const [p] = await tx
+        .insert(payouts)
+        .values({
+          requestId: r.id, purpose: 'LOAN_DISBURSAL', beneficiaryType: 'CUSTOMER', customerId: r.customerId, branchId: r.branchId, amountPaise,
+          mode: v.mode, reference: v.reference, proofDocumentId: v.proofDocumentId, sourceAccountId: acc!.id,
+          beneficiaryKycSecretId: v.beneficiaryKycSecretId, beneficiaryUpi: v.beneficiaryUpi, preparedBy: actor.staffId,
+        })
+        .returning({ id: payouts.id });
+      payoutId = p!.id;
+    } catch (e) {
+      if (isUniqueViolation(e)) throw new ConflictError('A payout for this request has already been prepared.');
+      throw e;
+    }
+    await completePayoutStep(tx, actor, { requestId: r.id, expectedVersion: r.version, kind: 'PAYOUT_PREPARE' });
+    await recordAudit(tx, {
+      actorStaffId: actor.staffId, action: 'payout.prepared', entityType: 'payout', entityId: payoutId,
+      after: { requestId: r.id, ref: r.ref, amountPaise, mode: v.mode, purpose: v.purpose, reference: v.reference, proof: Boolean(v.proofDocumentId), sourceCode: acc!.code },
+      ip: actor.ip,
+    });
+    return { payoutId };
+  });
 }
+
+// ---------- check (= booking) ----------
+
+const checkSchema = z.object({ payoutId: uuid('Pick a payout'), expectedVersion: version });
 
 /**
  * payout.check + loans.book: a different person than the preparer (service + DB CHECK + approvals differentFrom).
@@ -32,16 +176,312 @@ export async function preparePayout(_db: Db, _actor: Actor, _input: unknown, _fu
  * document — DB CHECK payouts_proof) → completePayoutStep(PAYOUT_CHECK) → audit. PDFs are generated after commit
  * (generateLoanDocuments).
  */
-export async function checkPayout(_db: Db, _actor: Actor, _input: unknown): Promise<BookedLoan> {
-  return notImplemented3a('D', 'checkPayout');
+export async function checkPayout(db: Db, actor: Actor, input: unknown): Promise<BookedLoan> {
+  assertCan(actor, 'payout.check');
+  assertCan(actor, 'loans.book');
+  const v = parseInput(checkSchema, input);
+  const booked = await db.transaction(async (tx) => {
+    const p = await lockPayout(tx, v.payoutId);
+    if (!p) throw new NotFoundError('This payout was not found.');
+    assertCan(actor, 'payout.check', { branchId: p.branchId });
+    assertCan(actor, 'loans.book', { branchId: p.branchId });
+    if (p.status !== 'PREPARED') throw new ConflictError('This payout was already checked or cancelled.');
+    if (p.version !== v.expectedVersion) throw new StaleEditError();
+    assertDifferentPeople(p.preparedBy, actor.staffId, 'prepare and check the same payout');
+    const r = await lockRequest(tx, p.requestId);
+    if (!r) throw new NotFoundError('This request was not found.');
+    assertDifferentPeople(r.raisedBy, actor.staffId, 'raise a request and check its payout');
+    const step = await currentChainStep(tx, r);
+    if (r.status !== 'PENDING' || step?.kind !== 'PAYOUT_CHECK') throw new ConflictError('This request is not waiting for its payout to be checked.');
+    if (p.mode !== 'CASH' && !p.proofDocumentId) {
+      throw new ValidationError('Attach the bank or UPI payment proof before checking this payout.', { proofDocumentId: 'Attach the payment proof' });
+    }
+    await assertCashAllowed(tx, p.amountPaise, p.mode);
+
+    // Whole-lot reference photos: the jewels' appraisal photos (Stage 4 adds hand-over photos of the lot).
+    const photos = r.appraisalId
+      ? (await tx.select({ keys: jewels.photoKeys }).from(jewels).where(eq(jewels.appraisalId, r.appraisalId)).orderBy(asc(jewels.lineNo))).flatMap((j) => j.keys)
+      : [];
+    const booked = await bookGoldLoan(tx, actor, { requestId: r.id, payoutId: p.id, businessDate: todayIST(), referencePhotoKeys: photos });
+    await tx
+      .update(payouts)
+      .set({ status: 'PAID', checkedBy: actor.staffId, checkedAt: new Date(), loanId: booked.loanId, ledgerTransactionId: booked.ledgerTransactionId, version: p.version + 1 })
+      .where(and(eq(payouts.id, p.id), eq(payouts.version, p.version)));
+    await completePayoutStep(tx, actor, { requestId: r.id, expectedVersion: r.version, kind: 'PAYOUT_CHECK' });
+    await recordAudit(tx, {
+      actorStaffId: actor.staffId, action: 'payout.checked', entityType: 'payout', entityId: p.id,
+      after: { requestId: r.id, ref: r.ref, amountPaise: p.amountPaise, mode: p.mode, loanId: booked.loanId, subHead: booked.subHead, ledgerTransactionId: booked.ledgerTransactionId },
+      ip: actor.ip,
+    });
+    return booked;
+  });
+  // PDFs after commit: a failure here never undoes the booking (generateLoanDocuments is idempotent; retry from the loan page).
+  try {
+    await generateLoanDocuments(db, actor, booked.loanId);
+  } catch (e) {
+    console.error(`[payout] loan documents were not generated for loan ${booked.loanId} (${e instanceof Error ? e.name : 'error'})`);
+  }
+  return booked;
 }
 
+// ---------- cancel ----------
+
+const cancelSchema = z.object({
+  payoutId: uuid('Pick a payout'),
+  expectedVersion: version,
+  reason: z.string().trim().min(3, 'Say why the payout is cancelled (at least 3 characters)').max(500, 'At most 500 characters'),
+});
+
 /** CancelPayoutInput: a PREPARED payout is cancelled (reason); the request returns to PAYOUT_PREPARE. */
-export async function cancelPayout(_db: Db, _actor: Actor, _input: unknown): Promise<void> {
-  return notImplemented3a('D', 'cancelPayout');
+export async function cancelPayout(db: Db, actor: Actor, input: unknown): Promise<void> {
+  if (!can(actor, 'payout.prepare') && !can(actor, 'payout.check')) throw new ForbiddenError();
+  const v = parseInput(cancelSchema, input);
+  await db.transaction(async (tx) => {
+    const p = await lockPayout(tx, v.payoutId);
+    if (!p) throw new NotFoundError('This payout was not found.');
+    if (!can(actor, 'payout.prepare', { branchId: p.branchId }) && !can(actor, 'payout.check', { branchId: p.branchId })) throw new ForbiddenError();
+    if (p.status !== 'PREPARED') throw new ConflictError('Only a payout that has not been checked can be cancelled.');
+    if (p.version !== v.expectedVersion) throw new StaleEditError();
+    await tx
+      .update(payouts)
+      .set({ status: 'CANCELLED', cancelledBy: actor.staffId, cancelledAt: new Date(), cancelReason: v.reason, version: p.version + 1 })
+      .where(eq(payouts.id, p.id));
+    const r = await lockRequest(tx, p.requestId);
+    if (r && r.status === 'PENDING') {
+      const steps = await chainSteps(tx, r);
+      const prepare = steps.find((s) => s.kind === 'PAYOUT_PREPARE');
+      if (prepare && r.currentStep !== prepare.code) {
+        const sla = await getSetting(tx, 'sla.hours');
+        const hours = (sla as Record<string, number>)[prepare.slaKey] ?? 4;
+        const now = new Date();
+        await tx
+          .update(requests)
+          .set({
+            currentStep: prepare.code, assigneeRole: prepare.assigneeRole, assigneeStaffId: null, stepStartedAt: now,
+            slaDueAt: new Date(now.getTime() + hours * 3_600_000), escalationLevel: 0, escalatedAt: null, version: r.version + 1,
+          })
+          .where(eq(requests.id, r.id));
+        const [h] = await tx.select({ n: max(requestHistory.seq) }).from(requestHistory).where(eq(requestHistory.requestId, r.id));
+        await tx.insert(requestHistory).values({
+          requestId: r.id, seq: (h?.n ?? 0) + 1, action: 'REASSIGNED', actorStaffId: actor.staffId, round: r.round, fromStep: r.currentStep,
+          toStep: prepare.code, fromStatus: 'PENDING', toStatus: 'PENDING', reason: `Payout cancelled: ${v.reason}`, details: { payoutId: p.id },
+        });
+        if (r.currentStep) await completeActionItemsByDedupeKey(tx, `workflow.step:${r.id}:${r.round}:${r.currentStep}`, actor.staffId);
+        await createActionItem(tx, {
+          kind: 'workflow.stepPending', assigneeRole: prepare.assigneeRole, branchId: r.branchId, entityType: 'request', entityId: r.id,
+          href: '/accounts/payouts', params: { ref: r.ref, step: prepare.code, customer: (await tx.select({ cid: customers.cid }).from(customers).where(eq(customers.id, r.customerId)))[0]?.cid ?? '' }, dedupeKey: `workflow.step:${r.id}:${r.round}:${prepare.code}`,
+          dueAt: new Date(now.getTime() + hours * 3_600_000),
+        });
+      }
+    }
+    await recordAudit(tx, {
+      actorStaffId: actor.staffId, action: 'payout.cancelled', entityType: 'payout', entityId: p.id,
+      after: { requestId: p.requestId, amountPaise: p.amountPaise, mode: p.mode }, reason: v.reason, ip: actor.ip,
+    });
+  });
+}
+
+// ---------- proof ----------
+
+/** Files accepted as payment proof (same allowlist as customer documents). */
+export const PAYMENT_PROOF_MIME_TYPES: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'application/pdf': 'pdf' };
+export const PAYMENT_PROOF_MAX_BYTES = 10 * 1024 * 1024;
+
+/**
+ * payout.prepare: stores a bank / UPI payment proof (screenshot or PDF ≤ 10 MB) as the customer's PAYMENT_PROOF
+ * document (vault/ prefix) for a request waiting for its payout. Attach it with the prepare form or attachPayoutProof.
+ */
+export async function uploadPayoutProof(
+  db: Db,
+  s3: S3,
+  actor: Actor,
+  input: { requestId: string; file: { bytes: Uint8Array; mime: string; name?: string | null } },
+): Promise<{ documentId: string }> {
+  assertCan(actor, 'payout.prepare');
+  if (!z.uuid().safeParse(input.requestId).success) throw new NotFoundError('This request was not found.');
+  const ext = PAYMENT_PROOF_MIME_TYPES[input.file.mime];
+  if (!ext) throw new ValidationError('Upload a JPEG, PNG, WebP image or a PDF.', { proof: 'Upload a JPEG, PNG, WebP image or a PDF' });
+  if (input.file.bytes.byteLength === 0 || input.file.bytes.byteLength > PAYMENT_PROOF_MAX_BYTES) {
+    throw new ValidationError('The proof must be a file of at most 10 MB.', { proof: 'The file must be at most 10 MB' });
+  }
+  const [r] = await db.select().from(requests).where(eq(requests.id, input.requestId));
+  if (!r) throw new NotFoundError('This request was not found.');
+  assertCan(actor, 'payout.prepare', { branchId: r.branchId });
+  if (r.status !== 'PENDING') throw new ConflictError('This request is no longer waiting for a payout.');
+  const documentId = randomUUID();
+  const s3Key = `vault/customers/${r.customerId}/${documentId}.${ext}`;
+  const sha256 = createHash('sha256').update(input.file.bytes).digest('hex');
+  await putObject(s3, filesBucket(), s3Key, input.file.bytes, input.file.mime);
+  const name = input.file.name?.trim().slice(0, 200) || null;
+  await db.transaction(async (tx) => {
+    await tx.insert(documents).values({
+      id: documentId, customerId: r.customerId, type: 'PAYMENT_PROOF', category: 'PAYMENT', s3Key, sha256, mime: input.file.mime,
+      sizeBytes: input.file.bytes.byteLength, originalName: name, uploadedBy: actor.staffId,
+    });
+    await recordAudit(tx, {
+      actorStaffId: actor.staffId, action: 'payout.proof_uploaded', entityType: 'document', entityId: documentId,
+      after: { requestId: r.id, ref: r.ref, mime: input.file.mime, sizeBytes: input.file.bytes.byteLength }, ip: actor.ip,
+    });
+  });
+  return { documentId };
+}
+
+const attachSchema = z.object({ payoutId: uuid('Pick a payout'), expectedVersion: version, proofDocumentId: uuid('Upload the payment proof') });
+
+/** payout.prepare: attaches (or replaces) the proof of a PREPARED payout before it is checked. Audit 'payout.proof_attached'. */
+export async function attachPayoutProof(db: Db, actor: Actor, input: unknown): Promise<void> {
+  assertCan(actor, 'payout.prepare');
+  const v = parseInput(attachSchema, input);
+  await db.transaction(async (tx) => {
+    const p = await lockPayout(tx, v.payoutId);
+    if (!p) throw new NotFoundError('This payout was not found.');
+    assertCan(actor, 'payout.prepare', { branchId: p.branchId });
+    if (p.status !== 'PREPARED') throw new ConflictError('The proof can only be changed before the payout is checked.');
+    if (p.version !== v.expectedVersion) throw new StaleEditError();
+    await assertProof(tx, v.proofDocumentId, p.customerId);
+    await tx.update(payouts).set({ proofDocumentId: v.proofDocumentId, version: p.version + 1 }).where(eq(payouts.id, p.id));
+    await recordAudit(tx, {
+      actorStaffId: actor.staffId, action: 'payout.proof_attached', entityType: 'payout', entityId: p.id,
+      before: { proofDocumentId: p.proofDocumentId }, after: { proofDocumentId: v.proofDocumentId }, ip: actor.ip,
+    });
+  });
+}
+
+/** payout.prepare or payout.check: the proof file of a payout (for the checker to compare with the bank). */
+export async function getPayoutProofFile(db: DbOrTx, s3: S3, actor: Actor, payoutId: string): Promise<{ bytes: Uint8Array; mime: string; name: string }> {
+  if (!can(actor, 'payout.prepare') && !can(actor, 'payout.check')) throw new ForbiddenError();
+  if (!z.uuid().safeParse(payoutId).success) throw new NotFoundError('This payout was not found.');
+  const [row] = await db
+    .select({ branchId: payouts.branchId, s3Key: documents.s3Key, mime: documents.mime, name: documents.originalName })
+    .from(payouts)
+    .innerJoin(documents, eq(documents.id, payouts.proofDocumentId))
+    .where(eq(payouts.id, payoutId));
+  if (!row) throw new NotFoundError('This payout has no proof attached.');
+  if (!can(actor, 'payout.prepare', { branchId: row.branchId }) && !can(actor, 'payout.check', { branchId: row.branchId })) throw new NotFoundError();
+  const ext = PAYMENT_PROOF_MIME_TYPES[row.mime] ?? 'bin';
+  return { bytes: await getObjectBytes(s3, filesBucket(), row.s3Key), mime: row.mime, name: row.name ?? `payment-proof.${ext}` };
+}
+
+// ---------- lists ----------
+
+const preparer = alias(staff, 'preparer');
+
+const payoutRowCols = {
+  id: payouts.id, requestId: payouts.requestId, requestRef: requests.ref, customerId: payouts.customerId, customerCid: customers.cid,
+  customerName: customers.fullName, branchId: payouts.branchId, amountPaise: payouts.amountPaise, purpose: payouts.purpose,
+  beneficiaryType: payouts.beneficiaryType, mode: payouts.mode, reference: payouts.reference, status: payouts.status, preparedBy: payouts.preparedBy,
+  preparedByName: preparer.name, preparedAt: payouts.preparedAt, checkedBy: payouts.checkedBy, checkedAt: payouts.checkedAt, loanId: payouts.loanId,
+  version: payouts.version,
+};
+
+function payoutScope(actor: Actor) {
+  const viaPrepare = can(actor, 'payout.prepare') ? branchScope(actor, 'payout.prepare') : undefined;
+  const viaCheck = can(actor, 'payout.check') ? branchScope(actor, 'payout.check') : undefined;
+  if (viaPrepare === null || viaCheck === null) return null;
+  return viaPrepare ?? viaCheck ?? actor.branchId;
 }
 
 /** payout.prepare or payout.check; waiting = PREPARED (to check) plus requests at PAYOUT_PREPARE. */
-export async function listPayouts(_db: DbOrTx, _actor: Actor, _query: { status?: 'PREPARED' | 'PAID' | 'CANCELLED' }): Promise<PayoutRow[]> {
-  return notImplemented3a('D', 'listPayouts');
+export async function listPayouts(db: DbOrTx, actor: Actor, query: { status?: 'PREPARED' | 'PAID' | 'CANCELLED' }): Promise<PayoutRow[]> {
+  if (!can(actor, 'payout.prepare') && !can(actor, 'payout.check')) throw new ForbiddenError();
+  const scope = payoutScope(actor);
+  const rows = await db
+    .select(payoutRowCols)
+    .from(payouts)
+    .innerJoin(requests, eq(requests.id, payouts.requestId))
+    .leftJoin(customers, eq(customers.id, payouts.customerId))
+    .innerJoin(preparer, eq(preparer.id, payouts.preparedBy))
+    .where(and(query.status ? eq(payouts.status, query.status) : undefined, scope === null ? undefined : eq(payouts.branchId, scope)))
+    .orderBy(query.status === 'PREPARED' ? asc(payouts.preparedAt) : desc(payouts.preparedAt))
+    .limit(200);
+  return rows.map((r) => ({ ...r, preparedByName: r.preparedByName ?? '' }));
+}
+
+/** A request waiting for its payout to be prepared, with what the prepare form needs. */
+export interface PayoutPrepareRow {
+  requestId: string;
+  ref: string;
+  version: number;
+  customerId: string;
+  customerCid: string;
+  customerName: string;
+  branchId: string;
+  amountPaise: bigint;
+  raisedBy: string;
+  raisedByName: string;
+  stepStartedAt: Date | null;
+  slaDueAt: Date | null;
+  /** The customer's current bank accounts (vault; last 4 digits only) for a bank transfer. */
+  bankAccounts: { id: string; bankName: string | null; last4: string; ifsc: string | null }[];
+  /** Accounts the money may come from (branch cash; MMGC's bank accounts). */
+  sourceAccounts: { id: string; code: string; name: string; kind: string; bankName: string | null; last4: string | null }[];
+}
+
+/** payout.prepare or payout.check: GOLD_LOAN requests waiting at a PAYOUT_PREPARE step (oldest first). */
+export async function listPayoutsToPrepare(db: DbOrTx, actor: Actor): Promise<PayoutPrepareRow[]> {
+  if (!can(actor, 'payout.prepare') && !can(actor, 'payout.check')) throw new ForbiddenError();
+  const scope = payoutScope(actor);
+  const raiser = alias(staff, 'raiser');
+  const pending = await db
+    .select({
+      requestId: requests.id, ref: requests.ref, version: requests.version, type: requests.type, chainVersion: requests.chainVersion,
+      currentStep: requests.currentStep, customerId: requests.customerId, customerCid: customers.cid, customerName: customers.fullName,
+      branchId: requests.branchId, amountPaise: requests.amountPaise, raisedBy: requests.raisedBy, raisedByName: raiser.name,
+      stepStartedAt: requests.stepStartedAt, slaDueAt: requests.slaDueAt,
+    })
+    .from(requests)
+    .innerJoin(customers, eq(customers.id, requests.customerId))
+    .innerJoin(raiser, eq(raiser.id, requests.raisedBy))
+    .where(and(eq(requests.status, 'PENDING'), eq(requests.type, 'GOLD_LOAN'), scope === null ? undefined : eq(requests.branchId, scope)))
+    .orderBy(asc(requests.stepStartedAt))
+    .limit(500);
+  const waiting = [];
+  for (const r of pending) if ((await currentChainStep(db, r))?.kind === 'PAYOUT_PREPARE') waiting.push(r);
+  if (waiting.length === 0) return [];
+  const secrets = await db
+    .select({ id: kycSecrets.id, customerId: kycSecrets.customerId, bankName: kycSecrets.bankName, last4: kycSecrets.last4, ifsc: kycSecrets.ifsc })
+    .from(kycSecrets)
+    .where(and(inArray(kycSecrets.customerId, waiting.map((w) => w.customerId)), eq(kycSecrets.kind, 'BANK_ACCOUNT'), isNull(kycSecrets.supersededAt)));
+  const sources = new Map<string, PayoutPrepareRow['sourceAccounts']>();
+  for (const b of new Set(waiting.map((w) => w.branchId))) sources.set(b, await payoutSourceAccounts(db, b));
+  return waiting.map((w) => ({
+    requestId: w.requestId, ref: w.ref, version: w.version, customerId: w.customerId, customerCid: w.customerCid, customerName: w.customerName,
+    branchId: w.branchId, amountPaise: w.amountPaise ?? 0n, raisedBy: w.raisedBy, raisedByName: w.raisedByName, stepStartedAt: w.stepStartedAt,
+    slaDueAt: w.slaDueAt,
+    bankAccounts: secrets.filter((s) => s.customerId === w.customerId).map(({ customerId: _c, ...s }) => s),
+    sourceAccounts: sources.get(w.branchId) ?? [],
+  }));
+}
+
+/** A prepared payout with what the checker compares (proof, source, beneficiary — last 4 only). */
+export interface PayoutCheckRow extends PayoutRow {
+  proofDocumentId: string | null;
+  sourceAccount: { code: string; name: string };
+  beneficiaryBank: { bankName: string | null; last4: string } | null;
+  beneficiaryUpi: string | null;
+  raisedBy: string;
+}
+
+/** payout.prepare or payout.check: PREPARED payouts waiting for the second person (oldest first). */
+export async function listPayoutsToCheck(db: DbOrTx, actor: Actor): Promise<PayoutCheckRow[]> {
+  if (!can(actor, 'payout.prepare') && !can(actor, 'payout.check')) throw new ForbiddenError();
+  const scope = payoutScope(actor);
+  const rows = await db
+    .select({
+      ...payoutRowCols, proofDocumentId: payouts.proofDocumentId, sourceCode: ledgerAccounts.code, sourceName: ledgerAccounts.name,
+      bankName: kycSecrets.bankName, bankLast4: kycSecrets.last4, beneficiaryUpi: payouts.beneficiaryUpi, raisedBy: requests.raisedBy,
+    })
+    .from(payouts)
+    .innerJoin(requests, eq(requests.id, payouts.requestId))
+    .leftJoin(customers, eq(customers.id, payouts.customerId))
+    .innerJoin(preparer, eq(preparer.id, payouts.preparedBy))
+    .innerJoin(ledgerAccounts, eq(ledgerAccounts.id, payouts.sourceAccountId))
+    .leftJoin(kycSecrets, eq(kycSecrets.id, payouts.beneficiaryKycSecretId))
+    .where(and(eq(payouts.status, 'PREPARED'), scope === null ? undefined : eq(payouts.branchId, scope)))
+    .orderBy(asc(payouts.preparedAt))
+    .limit(500);
+  return rows.map(({ sourceCode, sourceName, bankName, bankLast4, ...r }) => ({
+    ...r, preparedByName: r.preparedByName ?? '', sourceAccount: { code: sourceCode, name: sourceName },
+    beneficiaryBank: bankLast4 ? { bankName, last4: bankLast4 } : null,
+  }));
 }
