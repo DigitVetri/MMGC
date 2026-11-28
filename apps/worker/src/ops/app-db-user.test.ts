@@ -12,6 +12,10 @@ import { ensureAppDbUser } from './app-db-user';
 const USER = `mmgc_web_t${randomBytes(4).toString('hex')}`;
 const PASSWORD = randomBytes(18).toString('hex');
 const APPEND_ONLY = ['audit_log', 'settings', 'scheme_versions', 'customer_events', 'loan_events', 'ai_calls'];
+/** A real column per table, so the UPDATE probe fails on privilege, not on a missing column. */
+const UPDATE_COLUMN: Record<string, string> = {
+  audit_log: 'action', settings: 'version', scheme_versions: 'version', customer_events: 'kind', loan_events: 'seq', ai_calls: 'purpose',
+};
 
 let t: TestDb;
 let owner: pg.Client;
@@ -89,14 +93,33 @@ describe('ensureAppDbUser (D10 ops step)', () => {
         expect(await sqlState(c, `TRUNCATE ${table}`)).toBe('42501');
         expect(await sqlState(c, `DROP TABLE ${table}`)).toBe('42501');
       }
-      expect(await sqlState(c, `UPDATE audit_log SET action = 'tampered'`)).toBe('P0001'); // append-only trigger
-      expect(await sqlState(c, `DELETE FROM audit_log`)).toBe('P0001');
+      // Append-only tables: no UPDATE / DELETE privilege at all (the triggers are the second line, not the only one).
+      for (const table of APPEND_ONLY) {
+        expect(await sqlState(c, `UPDATE ${table} SET ${UPDATE_COLUMN[table]} = ${UPDATE_COLUMN[table]} WHERE false`), `UPDATE ${table}`).toBe('42501');
+        expect(await sqlState(c, `DELETE FROM ${table} WHERE false`), `DELETE ${table}`).toBe('42501');
+      }
       expect(await sqlState(c, `SET session_replication_role = replica`)).toBe('42501'); // would skip triggers
       expect(await sqlState(c, `CREATE TABLE public.sneaky (id int)`)).toBe('42501');
       expect(await sqlState(c, `DROP FUNCTION forbid_mutation() CASCADE`)).toBe('42501');
       const [seq] = (await c.query(`SELECT schemaname || '.' || sequencename AS s FROM pg_sequences WHERE schemaname = 'public' LIMIT 1`)).rows;
       expect(await sqlState(c, `SELECT setval('${seq.s}', 1)`)).toBe('42501'); // cannot rewind a sequence
     });
+  });
+
+  it('re-running restores the append-only REVOKE if a later grant put UPDATE / DELETE back, and the app still appends', async () => {
+    await owner.query(`GRANT UPDATE, DELETE ON audit_log, customer_events TO mmgc_app`);
+    expect(await asApp((c) => sqlState(c, `DELETE FROM customer_events WHERE false`))).toBe('ok');
+    const database = new URL(t.url).pathname.slice(1);
+    await ensureAppDbUser(owner, { user: USER, password: PASSWORD, database });
+    expect(await asApp((c) => sqlState(c, `DELETE FROM customer_events WHERE false`))).toBe('42501');
+    expect(await asApp((c) => sqlState(c, `UPDATE audit_log SET action = action WHERE false`))).toBe('42501');
+    const { db, pool } = createDb(urlAs(USER, PASSWORD), { max: 1 });
+    try {
+      await recordAudit(db, { actorStaffId: null, action: 'test.after_revoke', entityType: 'x' });
+      expect(await db.select().from(auditLog).where(eq(auditLog.action, 'test.after_revoke'))).toHaveLength(1);
+    } finally {
+      await pool.end();
+    }
   });
 
   it.skipIf(spawnSync('pg_dump', ['--version']).status !== 0)('the nightly pg_dump can run as the app user', () => {

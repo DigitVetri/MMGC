@@ -5,6 +5,14 @@ import PgBoss from 'pg-boss';
 export const APP_ROLE = 'mmgc_app';
 export const BOSS_SCHEMA = 'pgboss';
 
+/**
+ * Append-only tables (contract §2): their BEFORE UPDATE/DELETE triggers already reject changes, and the app holds no
+ * UPDATE or DELETE privilege on them either, so the triggers are a second line rather than the only one. Revoked on
+ * every run (idempotent), so a later migration that re-grants DML on ALL TABLES cannot silently undo it.
+ * kyc_secrets is not here: superseding a value sets superseded_at (UPDATE), guarded by its own trigger.
+ */
+export const APPEND_ONLY_TABLES = ['audit_log', 'settings', 'scheme_versions', 'customer_events', 'loan_events', 'ai_calls'] as const;
+
 export interface AppDbUserOptions {
   /** LOGIN user the web app and worker connect as (DATABASE_URL). e.g. mmgc_web */
   user: string;
@@ -26,7 +34,8 @@ const PASSWORD_RE = /^[A-Za-z0-9_-]{16,128}$/;
 /**
  * D10 ops step, run with the owner (migration) connection after migrations: creates or updates the LOGIN user the app
  * runs as and makes it a member of mmgc_app. Being neither superuser nor owner, it cannot ALTER/DROP/TRUNCATE tables,
- * DISABLE TRIGGER or set session_replication_role, so the append-only guards hold even if the app is compromised.
+ * DISABLE TRIGGER or set session_replication_role, so the append-only guards hold even if the app is compromised;
+ * it has no UPDATE / DELETE on the append-only tables at all (APPEND_ONLY_TABLES).
  * It also owns the pg-boss schema (job queue only; no guarded data). Idempotent; re-run to rotate the password.
  */
 export async function ensureAppDbUser(client: pg.ClientBase, o: AppDbUserOptions): Promise<AppDbUserResult> {
@@ -68,6 +77,8 @@ export async function ensureAppDbUser(client: pg.ClientBase, o: AppDbUserOptions
     }
     await client.query(`GRANT ${client.escapeIdentifier(APP_ROLE)} TO ${user}`);
     await client.query(`GRANT CONNECT ON DATABASE ${client.escapeIdentifier(o.database)} TO ${user}`);
+    const appendOnly = APPEND_ONLY_TABLES.map((tbl) => `public.${client.escapeIdentifier(tbl)}`).join(', ');
+    await client.query(`REVOKE UPDATE, DELETE, TRUNCATE ON ${appendOnly} FROM ${client.escapeIdentifier(APP_ROLE)}, ${user}, PUBLIC`);
     // Nightly pg_dump runs as this user too: it must be able to read the migrations journal.
     const drizzle = await client.query(`SELECT 1 FROM pg_namespace WHERE nspname = 'drizzle'`);
     if (drizzle.rowCount) {
