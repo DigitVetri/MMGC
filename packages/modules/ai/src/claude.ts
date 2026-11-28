@@ -3,6 +3,7 @@ import type { DbOrTx } from '@mmgc/db';
 import type { ZodType } from 'zod';
 import { AiError } from './errors';
 import { logAiCall, type AiOutcome, type AiPurpose } from './log';
+import { maskIssueExample } from './mask';
 import {
   EXPLAIN_JSON_SCHEMA, MAPPING_JSON_SCHEMA, documentJsonSchema, documentResultSchema, explainResultSchema, mappingResultSchema,
   normaliseMappings,
@@ -19,15 +20,45 @@ export const MODELS = {
   explain: 'claude-sonnet-5-5',
 } as const;
 
-const TIMEOUT_MS = 60_000;
-const MAX_RETRIES = 2;
+/** Per call type: reading a document is slow (big images, high effort) but rarely worth retrying twice. */
+const LIMITS = {
+  DOCUMENT_EXTRACT: { timeout: 90_000, maxRetries: 1 },
+  COLUMN_MAPPING: { timeout: 45_000, maxRetries: 2 },
+  ISSUE_EXPLAIN: { timeout: 45_000, maxRetries: 2 },
+} as const satisfies Record<AiPurpose, { timeout: number; maxRetries: number }>;
 /** Re-runs a declined request on Anthropic's recommended fallback model, server-side. */
 const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
 
 type CreateParams = Anthropic.Beta.Messages.MessageCreateParamsNonStreaming;
 /** The slice of the SDK client this provider uses (lets tests pass a stub; tests never call the real API). */
 export interface MessagesClient {
-  beta: { messages: { create(params: CreateParams): Promise<Anthropic.Beta.Messages.BetaMessage> } };
+  beta: {
+    messages: {
+      create(params: CreateParams, options?: { timeout?: number; maxRetries?: number }): Promise<Anthropic.Beta.Messages.BetaMessage>;
+    };
+  };
+}
+
+type UsageLike = {
+  input_tokens?: number | null;
+  output_tokens?: number | null;
+  cache_creation_input_tokens?: number | null;
+  cache_read_input_tokens?: number | null;
+};
+
+/**
+ * Tokens actually used: the sum over usage.iterations when present (a declined hop + the fallback, compaction …),
+ * else the top-level usage. Input includes cache reads and writes.
+ */
+function usageTotals(usage: (UsageLike & { iterations?: readonly UsageLike[] | null }) | null | undefined): { tokensIn: number; tokensOut: number } {
+  const items: readonly UsageLike[] = usage?.iterations?.length ? usage.iterations : usage ? [usage] : [];
+  let tokensIn = 0;
+  let tokensOut = 0;
+  for (const u of items) {
+    tokensIn += (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0);
+    tokensOut += u.output_tokens ?? 0;
+  }
+  return { tokensIn, tokensOut };
 }
 
 export interface ClaudeAiOptions {
@@ -43,7 +74,10 @@ function errorOutcome(e: unknown): { outcome: AiOutcome; code: string } {
   return { outcome: 'ERROR', code: name };
 }
 
-/** Claude via the Anthropic SDK: structured JSON output (output_config.format), 60 s timeout, 2 retries, every call logged. */
+/**
+ * Claude via the Anthropic SDK: structured JSON output (output_config.format), per-purpose timeout/retries (LIMITS),
+ * every call logged with the model that actually answered and the real token usage.
+ */
 export class ClaudeAiProvider implements AiProvider {
   readonly name = 'anthropic';
   private readonly db: DbOrTx;
@@ -51,7 +85,7 @@ export class ClaudeAiProvider implements AiProvider {
 
   constructor(opts: ClaudeAiOptions) {
     this.db = opts.db;
-    this.client = opts.client ?? new Anthropic({ apiKey: opts.apiKey, timeout: TIMEOUT_MS, maxRetries: MAX_RETRIES });
+    this.client = opts.client ?? new Anthropic({ apiKey: opts.apiKey });
   }
 
   private async call<T>(
@@ -67,8 +101,9 @@ export class ClaudeAiProvider implements AiProvider {
     const started = Date.now();
     let tokensIn = 0;
     let tokensOut = 0;
+    let answeredBy: string = model;
     const log = (outcome: AiOutcome, errorCode: string | null = null) =>
-      logAiCall(this.db, { purpose, provider: this.name, model, tokensIn, tokensOut, outcome, latencyMs: Date.now() - started, errorCode, ctx });
+      logAiCall(this.db, { purpose, provider: this.name, model: answeredBy, tokensIn, tokensOut, outcome, latencyMs: Date.now() - started, errorCode, ctx });
     let msg: Anthropic.Beta.Messages.BetaMessage;
     try {
       msg = await this.client.beta.messages.create({
@@ -79,14 +114,15 @@ export class ClaudeAiProvider implements AiProvider {
         system,
         output_config: { effort, format: { type: 'json_schema', schema: jsonSchema } },
         messages: [{ role: 'user', content }],
-      });
+      }, LIMITS[purpose]);
     } catch (e) {
       const { outcome, code } = errorOutcome(e);
       await log(outcome, code);
       throw new AiError();
     }
-    tokensIn = msg.usage?.input_tokens ?? 0;
-    tokensOut = msg.usage?.output_tokens ?? 0;
+    // After a server-side fallback the answering model differs from the one requested.
+    if (typeof msg.model === 'string' && msg.model !== '') answeredBy = msg.model;
+    ({ tokensIn, tokensOut } = usageTotals(msg.usage as Parameters<typeof usageTotals>[0]));
     if (msg.stop_reason === 'refusal') {
       await log('ERROR', 'refusal');
       throw new AiError();
@@ -144,10 +180,12 @@ export class ClaudeAiProvider implements AiProvider {
   }
 
   async explainIssues(input: ExplainIssuesInput, ctx?: AiCallContext): Promise<ExplainIssuesResult> {
+    // Defence in depth: examples should already be masked; mask their identifiers again before they leave.
+    const groups = input.groups.map((g) => ({ ...g, examples: g.examples.map(maskIssueExample) }));
     return this.call(
       'ISSUE_EXPLAIN', MODELS.explain, 'low',
       'You explain data-import problems to office staff in plain English. Suggest a fix; never assume a value.',
-      [{ type: 'text', text: `Issue groups:\n${JSON.stringify(input.groups)}\n\nOne short summary and suggested fix per code.` }],
+      [{ type: 'text', text: `Issue groups:\n${JSON.stringify(groups)}\n\nOne short summary and suggested fix per code.` }],
       EXPLAIN_JSON_SCHEMA, explainResultSchema, ctx,
     );
   }

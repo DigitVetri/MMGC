@@ -2,7 +2,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { eq, idempotencyKeys } from '@mmgc/db';
 import { ConflictError, ValidationError } from './errors';
-import { IDEMPOTENCY_KEY_FIELD, isIdempotencyKey, withIdempotency } from './idempotency';
+import { IDEMPOTENCY_KEY_FIELD, idempotencyPayloadHash, isIdempotencyKey, withIdempotency } from './idempotency';
+import { sha256Hex } from './crypto';
 import { MASKED } from './audit';
 import { makeStaff, type TestStaff } from './testing/fixtures';
 
@@ -84,3 +85,53 @@ describe('withIdempotency', () => {
     expect(IDEMPOTENCY_KEY_FIELD).toBe('idempotencyKey');
   });
 });
+
+describe('withIdempotency (T0 review)', () => {
+  it('hashes the stored (masked) result, never the unmasked one (a hash of a 6-digit PIN can be brute-forced)', async () => {
+    const k = key();
+    await withIdempotency(t.db, a.actor, k, 'staff.resetPin', async () => ({ data: { starterPin: '482913' } }));
+    const [row] = await t.db.select().from(idempotencyKeys).where(eq(idempotencyKeys.key, k));
+    expect(row!.result).toEqual({ data: { starterPin: MASKED } });
+    expect(row!.resultHash).toBe(sha256Hex(JSON.stringify(row!.result)));
+    expect(row!.resultHash).not.toBe(sha256Hex(JSON.stringify({ data: { starterPin: '482913' } })));
+  });
+  it('a revealed KYC value never reaches idempotency_keys: not on success, failure or replay', async () => {
+    const aadhaar = '234123412346';
+    const pan = 'ABCPE1234F';
+    const leaks = async (k: string) => {
+      const rows = await t.db.select().from(idempotencyKeys).where(eq(idempotencyKeys.key, k));
+      const text = JSON.stringify(rows);
+      return [aadhaar, pan, sha256Hex(aadhaar), sha256Hex(JSON.stringify({ secret: aadhaar }))].some((v) => text.includes(v));
+    };
+    // Success, with the value under the denylisted `secret` key and (defence in depth) under a harmless key.
+    const k1 = key();
+    expect(await withIdempotency(t.db, a.actor, k1, 'kyc.reveal', async () => ({ secret: aadhaar, value: aadhaar, note: pan }))).toEqual({ secret: aadhaar, value: aadhaar, note: pan });
+    expect(await leaks(k1)).toBe(false);
+    // Replay returns only the masked copy.
+    expect(await withIdempotency(t.db, a.actor, k1, 'kyc.reveal', async () => ({}))).toEqual({ secret: MASKED, value: MASKED, note: MASKED });
+    // Failure: nothing is kept at all.
+    const k2 = key();
+    await expect(withIdempotency(t.db, a.actor, k2, 'kyc.reveal', async () => { throw new ValidationError(`bad ${aadhaar}`); })).rejects.toThrow();
+    expect(await t.db.select().from(idempotencyKeys).where(eq(idempotencyKeys.key, k2))).toHaveLength(0);
+  });
+  it('binds the key to the submitted values: same key with different values is refused', async () => {
+    const k = key();
+    const p1 = idempotencyPayloadHash([['name', 'Kumar'], ['amount', '100']]);
+    const fn = vi.fn(async () => ({ message: 'saved' }));
+    await withIdempotency(t.db, a.actor, k, 'test.payload', fn, { payloadHash: p1 });
+    expect(await withIdempotency(t.db, a.actor, k, 'test.payload', fn, { payloadHash: p1 })).toEqual({ message: 'saved' });
+    const p2 = idempotencyPayloadHash([['name', 'Kumar'], ['amount', '900']]);
+    await expect(withIdempotency(t.db, a.actor, k, 'test.payload', fn, { payloadHash: p2 }))
+      .rejects.toThrow(new ConflictError('This form was already submitted with different values. Reload and try again.'));
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+  it('the payload hash is keyed, ignores the key field and field order, and keeps repeated values in order', () => {
+    const h = idempotencyPayloadHash([['a', '1'], ['b', '2']]);
+    expect(h).toMatch(/^[0-9a-f]{64}$/);
+    expect(idempotencyPayloadHash([['b', '2'], ['a', '1'], [IDEMPOTENCY_KEY_FIELD, crypto.randomUUID()]])).toBe(h);
+    expect(h).not.toBe(sha256Hex(JSON.stringify([['a', '1'], ['b', '2']])));
+    expect(idempotencyPayloadHash([['r', 'x'], ['r', 'y']])).not.toBe(idempotencyPayloadHash([['r', 'y'], ['r', 'x']]));
+    expect(idempotencyPayloadHash([['a', '1']])).not.toBe(idempotencyPayloadHash([['a', '2']]));
+  });
+});
+
