@@ -43,8 +43,9 @@ export default async function SchemesPage({ searchParams }: { searchParams: SP }
         <SchemeList
           rows={schemes.map((s) => ({
             id: s.id, code: s.code, name: s.name, concernCode: s.concernCode, loanType: s.loanType,
-            interestBasis: s.config.config.interestBasis, rateBps: s.config.config.rateBps, maxLtvBps: s.config.config.maxLtvBps, version: s.version,
-            active: s.active, needsUpgrade: !isBookableSchemeConfig(s.config),
+            interestBasis: s.config?.config.interestBasis ?? null, rateBps: s.config?.config.rateBps ?? null,
+            maxLtvBps: s.config?.config.maxLtvBps ?? null, version: s.version, active: s.active,
+            needsUpgrade: s.config !== null && !isBookableSchemeConfig(s.config), unreadable: s.config === null,
           }))}
           panelTitle={sp.open === 'new' ? t('add') : selected?.name ?? (missing ? t('notFoundTitle') : '')}
         >
@@ -58,7 +59,7 @@ export default async function SchemesPage({ searchParams }: { searchParams: SP }
                   key={selected.id}
                   formKey={selected.version}
                   mode="version" schemeId={selected.id} nextVersion={selected.version + 1} loanType={selected.loanType}
-                  config={selected.config} concerns={concernOptions} purities={purities} today={today}
+                  config={selected.config} configError={selected.configError} concerns={concernOptions} purities={purities} today={today}
                 />
               </section>
               <section className="space-y-2">
@@ -68,8 +69,10 @@ export default async function SchemesPage({ searchParams }: { searchParams: SP }
                     <li key={v.version} className="text-muted">
                       {t('versionLine', { version: v.version, name: v.createdByName ?? '—', date: format.dateTime(v.createdAt, { dateStyle: 'medium', timeStyle: 'short' }) })}
                       {' · '}
-                      {t(v.config.config.interestBasis === 'MONTHLY_RATE' ? 'perMonth' : 'perYear', { rate: formatBps(v.config.config.rateBps) })}
-                      {!isBookableSchemeConfig(v.config) && ` · ${t('upgradeBadge')}`}
+                      {v.config
+                        ? t(v.config.config.interestBasis === 'MONTHLY_RATE' ? 'perMonth' : 'perYear', { rate: formatBps(v.config.config.rateBps) })
+                        : t('unreadableBadge')}
+                      {v.config && !isBookableSchemeConfig(v.config) && ` · ${t('upgradeBadge')}`}
                     </li>
                   ))}
                 </ul>

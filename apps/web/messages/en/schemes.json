@@ -73,7 +73,11 @@
     "maxLtvBps": "Maximum loan-to-value",
     "loanPerGramPaise": "Loan per gram",
     "minAmountPaise": "Smallest loan",
-    "maxAmountPaise": "Largest loan"
+    "maxAmountPaise": "Largest loan",
+    "dayCount": "Which days are charged",
+    "partMonthCharge": "How the part month is charged",
+    "partMonthAppliesOn": "When a part month counts as full",
+    "firstStubCycle": "The first part month (loans not dated the 1st)"
   },
   "hints": {
     "minimumDays": "If a loan is closed sooner, interest is charged for this many days. 0 = none.",
@@ -227,7 +231,7 @@
       },
       "MONTHS": {
         "label": "Months",
-        "help": "The loan runs for a number of months (counted as chosen above)."
+        "help": "The loan runs for a number of months; one month is what you choose under “What one month of a loan is”."
       }
     },
     "emiMethod": {
@@ -238,6 +242,46 @@
       "REDUCING": {
         "label": "Reducing balance",
         "help": "Interest on the balance still owed."
+      }
+    },
+    "dayCount": {
+      "LOAN_DAY_CHARGED_ASOF_NOT": {
+        "label": "The loan day, not the closing day",
+        "help": "1 Jan → 31 Jan is 30 days; a loan closed the day it was given is charged 0 days."
+      },
+      "BOTH_DAYS_CHARGED": {
+        "label": "Both the loan day and the closing day",
+        "help": "1 Jan → 31 Jan is 31 days; a loan closed the day it was given is charged 1 day."
+      }
+    },
+    "partMonthCharge": {
+      "ONE_MONTH_AT_MONTHLY_RATE": {
+        "label": "Exactly one month at the monthly rate",
+        "help": "The part month costs the monthly rate whatever its length (₹1,00,000 at 3% = ₹3,000). A finished 28-day month charged by day (28 ÷ 30) then costs less than an unfinished one."
+      },
+      "EXTEND_TO_MONTH_END_DAYS": {
+        "label": "The days to the month's end",
+        "help": "The rest of that month is charged by day, so a 31-day month at ÷ 30 costs 31/30 of a month."
+      }
+    },
+    "partMonthAppliesOn": {
+      "CLOSING_ONLY": {
+        "label": "Only when the loan is closed",
+        "help": "Statements and part payments charge just the days."
+      },
+      "ANY_SETTLEMENT": {
+        "label": "On every statement and payment",
+        "help": "Any amount worked out part-way through a month counts that month as full."
+      }
+    },
+    "firstStubCycle": {
+      "OWN_CYCLE": {
+        "label": "Falls due at its own month end",
+        "help": "A loan from 20 Jan owes its 12 January days on 31 Jan."
+      },
+      "FOLD_INTO_NEXT": {
+        "label": "Is added to the next month",
+        "help": "A loan from 20 Jan owes 20 Jan – 28 Feb on 28 Feb."
       }
     }
   },
@@ -272,6 +316,14 @@
     "tenureCount": "Enter the tenure length.",
     "maxLtv": "Enter the maximum loan-to-value.",
     "emiMethod": "Choose how the EMI is calculated.",
-    "wholeNumber": "Enter a whole number, like 15."
-  }
+    "wholeNumber": "Enter a whole number, like 15.",
+    "dayCount": "Choose which days are charged.",
+    "partMonthCharge": "Choose how the part month is charged.",
+    "partMonthAppliesOn": "Choose when a part month counts as full.",
+    "firstStubCycle": "Choose how the first part month falls due."
+  },
+  "perDayRupeeWarning": "Rounding each day to a rupee distorts small loans: at 3% a month a ₹400 loan costs ₹0.40 a day, which becomes ₹1 a day rounded up (2.5 times as much) or ₹0 to the nearest rupee. Choose it only if it is MMGC's rule.",
+  "unreadableBadge": "Settings unreadable",
+  "unreadableTitle": "This scheme's saved settings could not be read",
+  "unreadableBody": "{error} Choose every rule below and save a new version."
 }

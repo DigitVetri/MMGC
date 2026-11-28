@@ -2,7 +2,8 @@
 // Every money-changing choice starts empty ('') — nothing is preselected — and must be chosen before saving.
 import {
   monthCountingApplies, parsePercentToBps, parseRupees, schemeConfigV2For,
-  type AllocationBucket, type AnnualToDaily, type InterestBasis, type InterestDueCycleKind, type LoanType, type MonthCountingRule,
+  type AllocationBucket, type AnnualToDaily, type DayCountRule, type FirstStubCycle, type InterestBasis, type PartMonthAppliesOn,
+  type PartMonthCharge, type InterestDueCycleKind, type LoanType, type MonthCountingRule,
   type MonthlyToDaily, type PenalBasis, type PenalFrom, type PenalStartRule, type RoundingMode, type RoundingScope, type RoundingTieBreak,
   type SchemeConfigV2, type SchemeConfigV2Field, type StoredSchemeConfig, type TenureUnit,
 } from '@mmgc/domain';
@@ -12,10 +13,13 @@ type Choice<T extends string> = '' | T;
 export interface EditorState {
   interestBasis: Choice<InterestBasis>;
   rate: string;
+  dayCount: Choice<DayCountRule>;
   monthlyToDaily: Choice<MonthlyToDaily>;
   annualToDaily: Choice<AnnualToDaily>;
   partMonth: Choice<'OFF' | 'ON'>;
   partMonthDays: string;
+  partMonthCharge: Choice<PartMonthCharge>;
+  partMonthAppliesOn: Choice<PartMonthAppliesOn>;
   monthCounting: Choice<MonthCountingRule>;
   minimumDays: string;
   graceDays: string;
@@ -25,6 +29,7 @@ export interface EditorState {
   penalFrom: Choice<PenalFrom>;
   dueKind: Choice<InterestDueCycleKind>;
   dueDays: string;
+  firstStubCycle: Choice<FirstStubCycle>;
   roundingMode: Choice<RoundingMode>;
   roundingTieBreak: Choice<RoundingTieBreak>;
   roundingApplies: Choice<RoundingScope>;
@@ -40,8 +45,9 @@ export interface EditorState {
 }
 
 export const EMPTY_STATE: EditorState = {
-  interestBasis: '', rate: '', monthlyToDaily: '', annualToDaily: '', partMonth: '', partMonthDays: '', monthCounting: '',
-  minimumDays: '', graceDays: '', penalRate: '', penalBasis: '', penalStart: '', penalFrom: '', dueKind: '', dueDays: '',
+  interestBasis: '', rate: '', dayCount: '', monthlyToDaily: '', annualToDaily: '', partMonth: '', partMonthDays: '', partMonthCharge: '',
+  partMonthAppliesOn: '', monthCounting: '', minimumDays: '', graceDays: '', penalRate: '', penalBasis: '', penalStart: '', penalFrom: '',
+  dueKind: '', dueDays: '', firstStubCycle: '',
   roundingMode: '', roundingTieBreak: '', roundingApplies: '', allocation: ['', '', ''], tenureUnit: '', tenureCount: '',
   maxLtv: '', lpg: {}, minAmount: '', maxAmount: '', emiMethod: '',
 };
@@ -69,10 +75,13 @@ export function stateFromStored(stored: StoredSchemeConfig): EditorState {
   return {
     interestBasis: c.interestBasis,
     rate: pctText(c.rateBps),
+    dayCount: keep('dayCount', c.dayCount),
     monthlyToDaily: keep('monthlyToDaily', c.monthlyToDaily),
     annualToDaily: keep('annualToDaily', c.annualToDaily),
     partMonth: c.interestBasis === 'MONTHLY_RATE' ? (c.partMonthAsFull ? 'ON' : 'OFF') : '',
     partMonthDays: c.partMonthAsFull ? String(c.partMonthAsFull.thresholdDays) : '',
+    partMonthCharge: keep('partMonthCharge', c.partMonthCharge),
+    partMonthAppliesOn: keep('partMonthAppliesOn', c.partMonthAppliesOn),
     monthCounting: keep('monthCounting', c.monthCounting),
     minimumDays: String(c.minimumDays),
     graceDays: String(c.graceDays),
@@ -82,6 +91,7 @@ export function stateFromStored(stored: StoredSchemeConfig): EditorState {
     penalFrom: keep('penalFrom', c.penalFrom),
     dueKind: due?.kind ?? '',
     dueDays: due?.kind === 'DAYS' ? String(due.days) : '',
+    firstStubCycle: keep('firstStubCycle', c.firstStubCycle),
     roundingMode: c.roundingMode,
     roundingTieBreak: keep('roundingTieBreak', c.roundingTieBreak),
     roundingApplies: keep('roundingApplies', c.roundingApplies),
@@ -112,6 +122,12 @@ export function visibleFields(s: EditorState) {
     annualToDaily: s.interestBasis === 'ANNUAL_RATE',
     partMonth: monthly,
     partMonthDays: monthly && s.partMonth === 'ON',
+    partMonthAppliesOn: monthly && s.partMonth === 'ON',
+    /** Only day-based conversions: under calendar months a whole month already costs the monthly rate. */
+    partMonthCharge: monthly && s.partMonth === 'ON' && s.monthlyToDaily !== 'CALENDAR_MONTH_THEN_DAILY',
+    firstStubCycle: s.dueKind === 'CALENDAR_MONTH_END',
+    /** Rounding each day to a rupee makes small loans pay much more — shown as a warning, not refused. */
+    perDayRupeeWarning: s.roundingApplies === 'PER_DAY' && (s.roundingMode === 'RUPEE' || s.roundingMode === 'RUPEE_UP'),
     monthCounting: needsMonths,
     penal: penalBps > 0,
     dueDays: s.dueKind === 'DAYS',
@@ -163,10 +179,13 @@ export function buildConfig(s: EditorState, loanType: LoanType, purities: readon
 
   need('interestBasis', s.interestBasis);
   const rateBps = percent('rate', s.rate);
+  need('dayCount', s.dayCount);
   if (v.monthlyToDaily) need('monthlyToDaily', s.monthlyToDaily);
   if (v.annualToDaily) need('annualToDaily', s.annualToDaily);
   if (v.partMonth) need('partMonth', s.partMonth);
   const partDays = v.partMonthDays ? whole('partMonthDays', s.partMonthDays) : 0;
+  if (v.partMonthAppliesOn) need('partMonthAppliesOn', s.partMonthAppliesOn);
+  if (v.partMonthCharge) need('partMonthCharge', s.partMonthCharge);
   if (v.monthCounting) need('monthCounting', s.monthCounting);
   const minimumDays = whole('minimumDays', s.minimumDays);
   const graceDays = whole('graceDays', s.graceDays);
@@ -178,6 +197,7 @@ export function buildConfig(s: EditorState, loanType: LoanType, purities: readon
   }
   need('dueKind', s.dueKind);
   const dueDays = v.dueDays ? whole('dueDays', s.dueDays) : 0;
+  if (v.firstStubCycle) need('firstStubCycle', s.firstStubCycle);
   need('roundingMode', s.roundingMode);
   if (v.roundingTieBreak) need('roundingTieBreak', s.roundingTieBreak);
   need('roundingApplies', s.roundingApplies);
@@ -204,6 +224,7 @@ export function buildConfig(s: EditorState, loanType: LoanType, purities: readon
     schemaVersion: 2,
     interestBasis: s.interestBasis,
     rateBps,
+    dayCount: s.dayCount,
     monthlyToDaily: v.monthlyToDaily ? s.monthlyToDaily : null,
     annualToDaily: v.annualToDaily ? s.annualToDaily : null,
     minimumDays,
@@ -213,8 +234,11 @@ export function buildConfig(s: EditorState, loanType: LoanType, purities: readon
     penalStart: v.penal ? s.penalStart : null,
     penalFrom: v.penal ? s.penalFrom : null,
     partMonthAsFull: v.partMonthDays ? { thresholdDays: partDays } : null,
+    partMonthCharge: v.partMonthCharge ? s.partMonthCharge : null,
+    partMonthAppliesOn: v.partMonthAppliesOn ? s.partMonthAppliesOn : null,
     monthCounting: v.monthCounting ? s.monthCounting : null,
     interestDueCycle: s.dueKind === 'DAYS' ? { kind: 'DAYS', days: dueDays } : { kind: s.dueKind },
+    firstStubCycle: v.firstStubCycle ? s.firstStubCycle : null,
     roundingMode: s.roundingMode,
     roundingTieBreak: v.roundingTieBreak ? s.roundingTieBreak : null,
     roundingApplies: s.roundingApplies,

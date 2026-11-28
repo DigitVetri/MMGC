@@ -1,8 +1,9 @@
 'use client';
 // Owner: 3a track A. "Explain every number": an accrue() result as totals plus one card per breakdown line with its formula.
-// Reusable by the loan page (track F): pass the Accrual from accrue().
+// Reusable by the loan page (track F): pass the Accrual from accrue(). Lines are [from, to) internally; the period is shown
+// as "from … up to <last charged day>".
 import { useFormatter, useTranslations } from 'next-intl';
-import type { Accrual } from '@mmgc/domain';
+import { addDays, type Accrual } from '@mmgc/domain';
 import { Money } from '@mmgc/ui';
 
 export function AccrualBreakdown({ accrual, title }: { accrual: Accrual; title?: string }) {
@@ -42,7 +43,7 @@ export function AccrualBreakdown({ accrual, title }: { accrual: Accrual; title?:
                 <Money paise={l.amountPaise} display="always" className="text-sm font-medium" />
               </div>
               {l.kind !== 'ROUNDING' && l.days > 0 && (
-                <p className="text-xs text-muted">{t('period', { from: day(l.from), to: day(l.to), days: l.days })}</p>
+                <p className="text-xs text-muted">{t('period', { from: day(l.from), last: day(addDays(l.to, -1)), days: l.days })}</p>
               )}
               <p className="mt-1 break-words text-xs text-ink">{l.formula}</p>
             </li>

@@ -15,6 +15,7 @@ const pick = (panel: Locator, legend: string, option: string) =>
 async function chooseRules(panel: Locator) {
   await pick(panel, 'The interest rate is', 'Per month');
   await panel.getByLabel('Interest rate (%)').fill('3');
+  await pick(panel, 'Which days are charged', 'The loan day, not the closing day');
   await pick(panel, 'How a monthly rate becomes a daily charge', 'Monthly rate ÷ 30 for each day');
   await pick(panel, 'Count a part month as a full month?', 'No — charge only the days');
   await panel.getByLabel('Minimum days of interest on closing').fill('15');
@@ -66,6 +67,7 @@ test('an MD creates a v2 scheme choosing every rule, checks the sample, then add
   await expect(sample.getByText('₹1,00,000 × 3% a month ÷ 30 × 15 days = ₹1,500')).toBeVisible();
   await expect(sample.getByText(/: ₹3,000 × 2% a month ÷ 30 × 8 days = ₹16$/)).toBeVisible();
   await expect(sample.getByText('₹1,04,516.00')).toBeVisible();
+  await expect(sample.getByText('Feb 14, 2026 up to Feb 28, 2026 · 15 days')).toBeVisible();
   await sample.getByLabel('Number of days').fill('10');
   await sample.getByLabel('The loan is closed on the last day (applies the minimum days)').check();
   await expect(sample.getByText(/^Minimum 15 days of interest on closing/)).toBeVisible();
@@ -109,6 +111,7 @@ test('a Stage 1 (v1) scheme shows "upgrade needed" until an MD chooses the assum
   await expect(detail.getByText('Upgrade needed: choose these rules')).toBeVisible();
   await expect(detail.getByRole('listitem').filter({ hasText: 'When interest falls due' })).toBeVisible();
 
+  await pick(detail, 'Which days are charged', 'The loan day, not the closing day');
   await pick(detail, 'When interest falls due', 'Every so many days');
   await detail.getByLabel('Every how many days').fill('30');
   await pick(detail, 'What one month of a loan is', 'Blocks of 30 days');

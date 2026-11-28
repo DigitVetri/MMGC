@@ -21,11 +21,12 @@
   "rounding": "Rounding",
   "total": "Total due",
   "noLines": "Nothing is due yet.",
-  "period": "{from} → {to} · {days, plural, =0 {no days} one {# day} other {# days}}",
+  "period": "{from} up to {last} · {days, plural, =0 {no days} one {# day} other {# days}}",
   "kinds": {
     "INTEREST": "Interest",
     "PENAL": "Penal",
     "MINIMUM_DAYS": "Minimum days (closing)",
     "ROUNDING": "Rounding"
-  }
+  },
+  "liveTotal": "Sample total due: {total}"
 }

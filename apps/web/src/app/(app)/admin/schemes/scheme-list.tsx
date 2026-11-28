@@ -8,9 +8,11 @@ import { useListPanel } from '@/components/use-list-panel';
 
 export interface SchemeRow {
   id: string; code: string; name: string; concernCode: string; loanType: LoanType;
-  interestBasis: InterestBasis; rateBps: number; maxLtvBps: number | null; version: number; active: boolean;
+  /** null when the latest version cannot be read (`unreadable`). */
+  interestBasis: InterestBasis | null; rateBps: number | null; maxLtvBps: number | null; version: number; active: boolean;
   /** The latest version is an upgraded v1 with assumed rules: loans cannot be booked until an MD saves it again. */
   needsUpgrade: boolean;
+  unreadable: boolean;
 }
 
 export function SchemeList({ rows, panelTitle, children }: { rows: SchemeRow[]; panelTitle: string; children: ReactNode }) {
@@ -29,7 +31,8 @@ export function SchemeList({ rows, panelTitle, children }: { rows: SchemeRow[]; 
     { id: 'type', accessorFn: (r) => t(`loanTypes.${r.loanType}`), header: t('schemes.loanType'), meta: { label: t('schemes.loanType') } },
     {
       id: 'interest', accessorKey: 'rateBps', header: t('schemes.interest'), meta: { label: t('schemes.interest'), align: 'right' },
-      cell: ({ row: { original: r } }) => t(r.interestBasis === 'MONTHLY_RATE' ? 'schemes.perMonth' : 'schemes.perYear', { rate: formatBps(r.rateBps) }),
+      cell: ({ row: { original: r } }) => (r.rateBps === null ? '—'
+        : t(r.interestBasis === 'MONTHLY_RATE' ? 'schemes.perMonth' : 'schemes.perYear', { rate: formatBps(r.rateBps) })),
     },
     { id: 'ltv', accessorKey: 'maxLtvBps', header: t('schemes.maxLtv'), meta: { label: t('schemes.maxLtv'), align: 'right' }, cell: ({ row }) => (row.original.maxLtvBps ? formatBps(row.original.maxLtvBps) : '—') },
     { id: 'version', accessorKey: 'version', header: t('schemes.version'), meta: { label: t('schemes.version'), align: 'right' }, cell: ({ getValue }) => t('schemes.versionShort', { version: Number(getValue()) }) },
@@ -39,6 +42,7 @@ export function SchemeList({ rows, panelTitle, children }: { rows: SchemeRow[]; 
         <span className="inline-flex flex-wrap gap-1">
           {row.original.active ? <Badge tone="ok">{t('common.active')}</Badge> : <Badge>{t('common.inactive')}</Badge>}
           {row.original.needsUpgrade && <Badge tone="warn">{t('schemes.upgradeBadge')}</Badge>}
+          {row.original.unreadable && <Badge tone="danger">{t('schemes.unreadableBadge')}</Badge>}
         </span>
       ),
     },

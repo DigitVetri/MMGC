@@ -30,6 +30,7 @@ function fillAll() {
   type('Code', 'X'); type('Name', 'X');
   pick('The interest rate is', 'Per month');
   type('Interest rate (%)', '3');
+  pick('Which days are charged', 'The loan day, not the closing day');
   pick('How a monthly rate becomes a daily charge', 'Monthly rate ÷ 30 for each day');
   pick('Count a part month as a full month?', 'No — charge only the days');
   type('Minimum days of interest on closing', '15');
@@ -60,6 +61,25 @@ describe('SchemeForm (config v2)', () => {
     expect(describedBy(group('Round amounts'))).toContain('Choose how amounts are rounded.');
     expect(describedBy(screen.getByLabelText('Minimum days of interest on closing'))).toContain('Enter the minimum days (0 for none).');
     expect(screen.getByText('Choose what a payment pays first, second and third.')).toBeTruthy();
+    expect(describedBy(group('Which days are charged'))).toContain('Choose which days are charged.');
+  });
+
+  it('asks the part-month, first-month and day-rounding questions only where they apply', () => {
+    wrap(<SchemeForm mode="create" concerns={[]} purities={PURITIES} today="2026-01-15" />);
+    pick('The interest rate is', 'Per month');
+    pick('How a monthly rate becomes a daily charge', 'Monthly rate ÷ 30 for each day');
+    expect(screen.queryByRole('group', { name: 'When a part month counts as full' })).toBeNull();
+    pick('Count a part month as a full month?', 'Yes — count it as a full month');
+    expect(group('When a part month counts as full')).toBeTruthy();
+    expect(group('How the part month is charged')).toBeTruthy();
+    pick('How a monthly rate becomes a daily charge', 'Whole months, then the remaining days');
+    expect(screen.queryByRole('group', { name: 'How the part month is charged' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'The first part month (loans not dated the 1st)' })).toBeNull();
+    pick('When interest falls due', 'At each month end');
+    expect(group('The first part month (loans not dated the 1st)')).toBeTruthy();
+    pick('Round', "Each day's charge");
+    pick('Round amounts', 'Up to the next rupee');
+    expect(screen.getByText(/Rounding each day to a rupee distorts small loans/)).toBeTruthy();
   });
 
   it('shows the follow-up choices only where they apply (penal, tie-break, month counting)', () => {
@@ -84,12 +104,15 @@ describe('SchemeForm (config v2)', () => {
     // Due every 30 days, so the 45 days are two periods: 30 days (₹3,000) and 15 days (₹1,500).
     expect(screen.getByText('₹1,00,000 × 3% a month ÷ 30 × 30 days = ₹3,000')).toBeTruthy();
     expect(screen.getByText('₹1,00,000 × 3% a month ÷ 30 × 15 days = ₹1,500')).toBeTruthy();
+    // Periods read "from … up to <last charged day>"; only the total is announced.
+    expect(screen.getByText('Feb 14, 2026 up to Feb 28, 2026 · 15 days')).toBeTruthy();
+    expect(screen.getByText('Sample total due: ₹1,04,500.00')).toBeTruthy();
     expect(within(screen.getByRole('region', { name: 'Try these rules' })).getByText('₹1,04,500.00')).toBeTruthy();
     await submit();
     expect(create).toHaveBeenCalledTimes(1);
     const cfg = JSON.parse(String((create.mock.calls[0]![1] as FormData).get('config')));
     expect(cfg).toMatchObject({
-      schemaVersion: 2, interestBasis: 'MONTHLY_RATE', rateBps: 300, monthlyToDaily: 'DIV_30', minimumDays: 15, graceDays: 7, penalRateBps: 0,
+      schemaVersion: 2, interestBasis: 'MONTHLY_RATE', rateBps: 300, dayCount: 'LOAN_DAY_CHARGED_ASOF_NOT', monthlyToDaily: 'DIV_30', minimumDays: 15, graceDays: 7, penalRateBps: 0,
       penalBasis: null, interestDueCycle: { kind: 'DAYS', days: 30 }, roundingMode: 'PAISA', roundingTieBreak: 'HALF_UP',
       roundingApplies: 'PER_BREAKDOWN_LINE', allocationOrder: ['INTEREST', 'PENAL', 'PRINCIPAL'], loanPerGramPaise: { '916': '650000' },
       tenure: { unit: 'DAYS', count: 365 }, maxLtvBps: 7500,
@@ -125,12 +148,13 @@ describe('SchemeForm (config v2)', () => {
     };
     wrap(<SchemeForm mode="version" schemeId="s1" nextVersion={4} loanType="GOLD" config={parseStoredSchemeConfig(v1)} concerns={[]} purities={PURITIES} today="2026-01-15" />);
     expect(screen.getByText('Upgrade needed: choose these rules')).toBeTruthy();
-    for (const f of ['What one month of a loan is', 'When interest falls due', 'An exact half', 'Round']) expect(screen.getAllByText(f).length).toBeGreaterThan(0);
+    for (const f of ['Which days are charged', 'What one month of a loan is', 'When interest falls due', 'An exact half', 'Round']) expect(screen.getAllByText(f).length).toBeGreaterThan(0);
     expect((screen.getByLabelText('916 · 22K') as HTMLInputElement).value).toBe('6500');
     expect((within(group('How a monthly rate becomes a daily charge')).getByLabelText('Monthly rate ÷ 30 for each day') as HTMLInputElement).checked).toBe(true);
     expect((within(group('Round')).getByLabelText('Each line of the breakdown') as HTMLInputElement).checked).toBe(false);
     await submit('Save as version 4');
     expect(addVersion).not.toHaveBeenCalled();
+    pick('Which days are charged', 'The loan day, not the closing day');
     pick('When interest falls due', 'On the loan day each month');
     pick('What one month of a loan is', 'Calendar months from the loan date');
     pick('An exact half', 'Goes up');
@@ -142,6 +166,15 @@ describe('SchemeForm (config v2)', () => {
     expect(addVersion).toHaveBeenCalledTimes(1);
     const fd = addVersion.mock.calls[0]![1] as FormData;
     expect(fd.get('expectedVersion')).toBe('3');
-    expect(JSON.parse(String(fd.get('config')))).toMatchObject({ schemaVersion: 2, monthCounting: 'CALENDAR_FROM_LOAN_DATE', interestDueCycle: { kind: 'MONTHLY_ON_LOAN_DAY' } });
+    expect(JSON.parse(String(fd.get('config')))).toMatchObject({
+      schemaVersion: 2, dayCount: 'LOAN_DAY_CHARGED_ASOF_NOT', monthCounting: 'CALENDAR_FROM_LOAN_DATE', interestDueCycle: { kind: 'MONTHLY_ON_LOAN_DAY' },
+    });
+  });
+
+  it('an unreadable saved version shows why and starts the form empty', () => {
+    wrap(<SchemeForm mode="version" schemeId="s1" nextVersion={2} loanType="GOLD" config={null} configError="Scheme settings version 3 is not supported." concerns={[]} purities={PURITIES} today="2026-01-15" />);
+    expect(screen.getByText("This scheme's saved settings could not be read")).toBeTruthy();
+    expect(screen.getByText(/Scheme settings version 3 is not supported\. Choose every rule below/)).toBeTruthy();
+    for (const r of screen.getAllByRole('radio')) expect((r as HTMLInputElement).checked).toBe(false);
   });
 });

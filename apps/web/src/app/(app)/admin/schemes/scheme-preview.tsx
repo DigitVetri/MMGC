@@ -2,7 +2,7 @@
 // Owner: 3a track A. Live sample accrual for the rules being edited (pure domain code in the browser; nothing is saved).
 import { useId, useMemo, useState } from 'react';
 import { useTranslations } from 'next-intl';
-import { accrue, addDays, isIsoDate, parseRupees, type Accrual, type SchemeConfigV2 } from '@mmgc/domain';
+import { accrue, addDays, formatINR, isIsoDate, parseRupees, type Accrual, type SchemeConfigV2 } from '@mmgc/domain';
 import { Field, Input } from '@mmgc/ui';
 import { AccrualBreakdown } from './accrual-breakdown';
 
@@ -47,7 +47,9 @@ export function SchemePreview({ config, today }: { config: SchemeConfigV2 | null
         <input type="checkbox" checked={closing} onChange={(e) => setClosing(e.target.checked)} className="h-4 w-4" />
         {t('sampleClosing')}
       </label>
-      <div aria-live="polite">
+      {/* Only the total is announced as the rules or sample change; the breakdown is read on demand. */}
+      <p className="sr-only" aria-live="polite">{accrual ? t('liveTotal', { total: formatINR(accrual.totalPaise, { paise: 'always' }) }) : ''}</p>
+      <div>
         {!config ? (
           <p className="text-sm text-muted">{t('previewIncomplete')}</p>
         ) : accrual ? (

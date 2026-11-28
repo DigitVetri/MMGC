@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import {
-  ALLOCATION_BUCKETS, ANNUAL_TO_DAILY, EMI_METHODS, INTEREST_BASES, INTEREST_DUE_CYCLE_KINDS, LOAN_TYPES, MONTHLY_TO_DAILY, MONTH_COUNTING_RULES,
+  ALLOCATION_BUCKETS, ANNUAL_TO_DAILY, DAY_COUNT_RULES, EMI_METHODS, FIRST_STUB_CYCLES, INTEREST_BASES, PART_MONTH_APPLIES_ON, PART_MONTH_CHARGES, INTEREST_DUE_CYCLE_KINDS, LOAN_TYPES, MONTHLY_TO_DAILY, MONTH_COUNTING_RULES,
   PENAL_BASES, PENAL_FROM, PENAL_START_RULES, ROUNDING_MODES, ROUNDING_SCOPES, ROUNDING_TIE_BREAKS, TENURE_UNITS,
   type LoanType, type SchemeConfigV2Field, type StoredSchemeConfig,
 } from '@mmgc/domain';
@@ -24,8 +24,10 @@ export interface SchemeFormProps {
   schemeId?: string;
   nextVersion?: number;
   loanType?: LoanType;
-  /** The latest version, parsed on read (v1 rows upgraded, with `assumed` listing the rules to choose). */
-  config?: StoredSchemeConfig;
+  /** The latest version, parsed on read (v1 rows upgraded, with `assumed` listing the rules to choose); null if unreadable. */
+  config?: StoredSchemeConfig | null;
+  /** Why the latest version could not be read (the form then starts empty). */
+  configError?: string | null;
   concerns: { id: string; code: string }[];
   purities: { ppt: number; label: string }[];
   /** Today (IST) — the sample's default loan date. */
@@ -34,7 +36,7 @@ export interface SchemeFormProps {
   formKey?: string | number;
 }
 
-export function SchemeForm({ mode, schemeId, nextVersion, loanType: fixedType, config, concerns, purities, today, formKey }: SchemeFormProps) {
+export function SchemeForm({ mode, schemeId, nextVersion, loanType: fixedType, config, configError, concerns, purities, today, formKey }: SchemeFormProps) {
   const t = useTranslations('schemes');
   const tl = useTranslations('loanTypes');
   const router = useRouter();
@@ -73,8 +75,9 @@ export function SchemeForm({ mode, schemeId, nextVersion, loanType: fixedType, c
     for (const [k, m] of Object.entries(state.fieldErrors)) fe[editorFieldOf(k)] ??= m;
   }
   const shown = new Set([
-    'interestBasis', 'rate', 'monthlyToDaily', 'annualToDaily', 'partMonth', 'partMonthDays', 'monthCounting', 'minimumDays', 'graceDays',
-    'penalRate', 'penalBasis', 'penalStart', 'penalFrom', 'dueKind', 'dueDays', 'roundingMode', 'roundingTieBreak', 'roundingApplies',
+    'interestBasis', 'rate', 'dayCount', 'monthlyToDaily', 'annualToDaily', 'partMonth', 'partMonthDays', 'partMonthAppliesOn', 'partMonthCharge',
+    'monthCounting', 'minimumDays', 'graceDays', 'penalRate', 'penalBasis', 'penalStart', 'penalFrom', 'dueKind', 'dueDays', 'firstStubCycle',
+    'roundingMode', 'roundingTieBreak', 'roundingApplies',
     'allocation', 'tenureUnit', 'tenureCount', 'minAmount', 'maxAmount',
     ...(mode === 'create' ? ['code', 'name', 'concernId'] : []),
     ...(gold ? ['maxLtv', 'loanPerGramPaise', ...purities.map((p) => `loanPerGramPaise.${p.ppt}`)] : ['emiMethod']),
@@ -103,6 +106,12 @@ export function SchemeForm({ mode, schemeId, nextVersion, loanType: fixedType, c
 
   return (
     <form key={formKey} method="post" onSubmit={onSubmit} className="space-y-4" noValidate>
+      {configError && (
+        <Alert tone="danger">
+          <p className="font-medium">{t('unreadableTitle')}</p>
+          <p className="mt-1">{t('unreadableBody', { error: configError })}</p>
+        </Alert>
+      )}
       {assumed.length > 0 && (
         <Alert tone="warn">
           <p className="font-medium">{t('upgradeTitle')}</p>
@@ -131,10 +140,13 @@ export function SchemeForm({ mode, schemeId, nextVersion, loanType: fixedType, c
         <h4 className="text-sm font-semibold">{t('rulesInterest')}</h4>
         {choice('interestBasis', 'interestBasis', INTEREST_BASES, t('fields.interestBasis'))}
         {text('rate', t('fields.rate'), t('rateHint'))}
+        {choice('dayCount', 'dayCount', DAY_COUNT_RULES, t('fields.dayCount'))}
         {vis.monthlyToDaily && choice('monthlyToDaily', 'monthlyToDaily', MONTHLY_TO_DAILY, t('fields.monthlyToDaily'))}
         {vis.annualToDaily && choice('annualToDaily', 'annualToDaily', ANNUAL_TO_DAILY, t('fields.annualToDaily'))}
         {vis.partMonth && choice('partMonth', 'partMonth', ['OFF', 'ON'] as const, t('fields.partMonthAsFull'))}
         {vis.partMonthDays && text('partMonthDays', t('fields.partMonthDays'), t('hints.partMonthDays'), true)}
+        {vis.partMonthAppliesOn && choice('partMonthAppliesOn', 'partMonthAppliesOn', PART_MONTH_APPLIES_ON, t('fields.partMonthAppliesOn'))}
+        {vis.partMonthCharge && choice('partMonthCharge', 'partMonthCharge', PART_MONTH_CHARGES, t('fields.partMonthCharge'))}
         {text('minimumDays', t('fields.minimumDays'), t('hints.minimumDays'), true)}
       </div>
 
@@ -142,6 +154,7 @@ export function SchemeForm({ mode, schemeId, nextVersion, loanType: fixedType, c
         <h4 className="text-sm font-semibold">{t('rulesDue')}</h4>
         {choice('dueKind', 'dueKind', INTEREST_DUE_CYCLE_KINDS, t('fields.interestDueCycle'))}
         {vis.dueDays && text('dueDays', t('fields.dueDays'), undefined, true)}
+        {vis.firstStubCycle && choice('firstStubCycle', 'firstStubCycle', FIRST_STUB_CYCLES, t('fields.firstStubCycle'))}
         {choice('tenureUnit', 'tenureUnit', TENURE_UNITS, t('fields.tenureUnit'))}
         {text('tenureCount', t('fields.tenureCount'), undefined, true)}
         {vis.monthCounting && choice('monthCounting', 'monthCounting', MONTH_COUNTING_RULES, t('fields.monthCounting'), t('hints.monthCounting'))}
@@ -161,6 +174,7 @@ export function SchemeForm({ mode, schemeId, nextVersion, loanType: fixedType, c
         {choice('roundingMode', 'roundingMode', ROUNDING_MODES, t('fields.roundingMode'))}
         {vis.roundingTieBreak && choice('roundingTieBreak', 'roundingTieBreak', ROUNDING_TIE_BREAKS, t('fields.roundingTieBreak'))}
         {choice('roundingApplies', 'roundingApplies', ROUNDING_SCOPES, t('fields.roundingApplies'))}
+        {vis.perDayRupeeWarning && <Alert tone="warn">{t('perDayRupeeWarning')}</Alert>}
         <fieldset className="space-y-2" aria-describedby={fe.allocation ? 'sc-allocation-error' : undefined}>
           <legend className="text-sm font-medium">{t('fields.allocationOrder')}</legend>
           <div className="grid gap-3 sm:grid-cols-3">
