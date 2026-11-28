@@ -110,7 +110,7 @@ export async function buildSecureQr(opts: BuildSecureQrOptions = {}): Promise<Bu
     ...(version ? [f.mobileLast4] : []),
   ];
   const parts: Buffer[] = [];
-  for (const t of text) parts.push(Buffer.from(t, 'utf8'), Buffer.from([0xff]));
+  for (const t of text) parts.push(Buffer.from(t, 'latin1'), Buffer.from([0xff])); // ISO-8859-1, as UIDAI encodes
   if (photo) parts.push(Buffer.from(photo));
   if (email) parts.push(syntheticContactHash(email, f.referenceId));
   if (mobile) parts.push(syntheticContactHash(mobile, f.referenceId));

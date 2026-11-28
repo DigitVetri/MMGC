@@ -1,5 +1,5 @@
 import { generateKeyPairSync, X509Certificate } from 'node:crypto';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -103,6 +103,22 @@ describe('decodeSecureQr — V2 layout', () => {
     expect(d.data.address).toBe('12A, Coimbatore, Test Nagar, Tamil Nadu - 641001');
     expect(decodeSecureQr((await buildSecureQr({ fields: { gender: 'M' } })).qrText).data.gender).toBe('M');
     expect(decodeSecureQr((await buildSecureQr({ fields: { gender: 'T' } })).qrText).data.gender).toBe('T');
+  });
+});
+
+describe('decodeSecureQr — versions and text encoding', () => {
+  it('accepts only V2 and the unversioned layout; any other version → CORRUPT', async () => {
+    for (const version of ['V3', 'V4', 'V1']) {
+      expect(readAadhaarQr((await buildSecureQr({ version })).qrText, { certificatesPem: CERTS })).toEqual({ ok: false, reason: 'CORRUPT' });
+    }
+  });
+
+  it('decodes fields as ISO-8859-1, like UIDAI reference readers', async () => {
+    const qr = await buildSecureQr({ fields: { name: 'Test Sé Person' } }); // builder writes ISO-8859-1 (é = 0xE9)
+    expect(Buffer.from(qr.signedBytes).includes(Buffer.from([0x53, 0xe9, 0x20]))).toBe(true);
+    const d = decodeSecureQr(qr.qrText);
+    expect(d.data.name).toBe('Test Sé Person');
+    expect(verifySecureQrSignature(d, CERTS)).toBe('VALID');
   });
 });
 
@@ -220,6 +236,46 @@ describe('uidaiCertificates — from AADHAAR_QR_CERT_PEM_PATH (ops installs the 
     expect(verifySecureQrSignature(d, [certs[0]!])).toBe('VALID'); // the DER certificate
   });
 
+  it('in production the bundled TEST signer certificate is never trusted (subject or fingerprint), logged once', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mmgc-cert-'));
+    const other = generateKeyPairSync('rsa', { modulusLength: 2048 }).publicKey.export({ type: 'spki', format: 'pem' }).toString();
+    const real = join(dir, 'uidai.pem');
+    writeFileSync(real, other);
+    const der = join(dir, 'renamed.cer');
+    writeFileSync(der, new X509Certificate(TEST_QR_SIGNER_CERT_PEM).raw);
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('AADHAAR_QR_CERT_PEM_PATH', `${TEST_QR_SIGNER_CERT_PATH},${der},${real}`);
+    expect(uidaiCertificates()).toEqual([other.trim()]);
+    expect(uidaiCertificates()).toEqual([other.trim()]);
+    expect(err).toHaveBeenCalledTimes(1);
+    err.mockRestore();
+    vi.stubEnv('NODE_ENV', 'test');
+    expect(uidaiCertificates()).toHaveLength(3); // tests and E2E may use it
+  });
+
+  it('parsed certificates are cached by path + modification time; a replaced file is picked up', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mmgc-cert-'));
+    const file = join(dir, 'uidai.pem');
+    const k1 = generateKeyPairSync('rsa', { modulusLength: 2048 }).publicKey.export({ type: 'spki', format: 'pem' }).toString();
+    writeFileSync(file, k1);
+    vi.stubEnv('AADHAAR_QR_CERT_PEM_PATH', file);
+    expect(uidaiCertificates()).toEqual([k1.trim()]);
+    const later = new Date(Date.now() + 5_000);
+    writeFileSync(file, TEST_QR_SIGNER_CERT_PEM);
+    utimesSync(file, later, later);
+    expect(uidaiCertificates()).toEqual([TEST_QR_SIGNER_CERT_PEM.trim()]);
+  });
+
+  it('a missing file is warned about once, not on every scan', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.stubEnv('AADHAAR_QR_CERT_PEM_PATH', join(tmpdir(), `mmgc-missing-${Date.now()}.pem`));
+    uidaiCertificates();
+    uidaiCertificates();
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
   it('readAadhaarQr uses the configured certificates by default', async () => {
     vi.stubEnv('AADHAAR_QR_CERT_PEM_PATH', TEST_QR_SIGNER_CERT_PATH);
     const r = readAadhaarQr((await buildSecureQr()).qrText);
@@ -276,6 +332,12 @@ describe('matchAadhaarMobile — SHA-256 repeated N times, N = last Aadhaar digi
     const d = decodeSecureQr((await buildSecureQr({ fields: { referenceId: '123320261128103000123' } })).qrText);
     const once = decodeSecureQr((await buildSecureQr({ fields: { referenceId: '123120261128103000123' } })).qrText);
     expect(d.mobileHashHex).not.toBe(once.mobileHashHex);
+  });
+
+  it('known answer: last Aadhaar digit 3 → sha256 hex applied 3 times (reference id ends in 5, not 3)', async () => {
+    const d = decodeSecureQr((await buildSecureQr({ fields: { referenceId: '123320261128103000125' } })).qrText);
+    expect(d.mobileHashHex).toBe('452731fff430ee488fd77e6e17633f84a0555369e17d7b1f6182ed2399473439');
+    expect(matchAadhaarMobile('9876543210', d)).toBe('MATCH');
   });
 
   it('NOT_IN_QR when the QR carries no mobile hash', async () => {

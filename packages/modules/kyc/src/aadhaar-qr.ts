@@ -13,7 +13,8 @@
  *      over every byte before it (signedBytes = text fields + photo + hashes).
  *   4. The text fields are separated by byte 255 (0xFF), read as UTF-8 (UTF-8 never contains 0xFF).
  *
- * Text field order — V2 (first field is the version, "V2"; later versions are read with the same layout):
+ * Text field order — V2 (first field is the version, "V2"). Any other version field (V1, V3 …) is rejected as CORRUPT
+ * until its layout is known:
  *   0 version · 1 email/mobile indicator · 2 reference id · 3 name · 4 date of birth · 5 gender · 6 care of
  *   7 district · 8 landmark · 9 house · 10 location · 11 pincode · 12 post office · 13 state · 14 street
  *   15 sub-district · 16 VTC · 17 last 4 digits of mobile                    → the photo starts after the 18th 0xFF
@@ -39,7 +40,7 @@
  * FULL Aadhaar number: it is recognised (OLD_XML_QR) and never parsed, logged or returned.
  */
 import { X509Certificate, createHash, createPublicKey, timingSafeEqual, verify as cryptoVerify, type KeyObject } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { gunzipSync, inflateSync } from 'node:zlib';
 import type { MobileMatchResult } from '@mmgc/domain';
 
@@ -145,13 +146,12 @@ function decompress(bytes: Buffer): Buffer {
 
 /** Splits the first `count` 0xFF-delimited fields; returns them and the offset just after the last delimiter. */
 function splitFields(bytes: Uint8Array, count: number): { fields: string[]; rest: number } {
-  const decoder = new TextDecoder('utf-8');
   const fields: string[] = [];
   let start = 0;
   for (let i = 0; i < count; i++) {
     const end = bytes.indexOf(DELIMITER, start);
     if (end < 0) throw corrupt();
-    fields.push(decoder.decode(bytes.subarray(start, end)).trim());
+    fields.push(Buffer.from(bytes.buffer, bytes.byteOffset + start, end - start).toString('latin1').trim());
     start = end + 1;
   }
   return { fields, rest: start };
@@ -191,8 +191,9 @@ export function decodeSecureQr(qrText: string): AadhaarQrDecoded {
   if (looksLikeOldXml(qrText)) {
     throw new AadhaarQrError('OLD_XML_QR', 'This is the old Aadhaar QR, which cannot be verified. Use a newer Aadhaar print or the mAadhaar app.');
   }
+  if (qrText.length > MAX_QR_TEXT_LENGTH + 64) throw notSecure(); // bound the work before any regex/BigInt
   const text = qrText.trim();
-  if (!/^\d+$/.test(text) || text.length > MAX_QR_TEXT_LENGTH) throw notSecure();
+  if (text.length > MAX_QR_TEXT_LENGTH || !/^\d+$/.test(text)) throw notSecure();
 
   const payload = decompress(bigDecimalToBytes(text));
   if (payload.length <= SIGNATURE_BYTES) throw corrupt();
@@ -202,8 +203,10 @@ export function decodeSecureQr(qrText: string): AadhaarQrDecoded {
   // Version field present? ("V2", "V3" …). The oldest format starts directly with the indicator digit.
   const firstEnd = signedBytes.indexOf(DELIMITER);
   if (firstEnd < 0) throw corrupt();
-  const first = new TextDecoder().decode(signedBytes.subarray(0, firstEnd)).trim();
-  const version = /^V\d{1,3}$/i.test(first) ? first.toUpperCase() : null;
+  const first = Buffer.from(signedBytes.subarray(0, firstEnd)).toString('latin1').trim();
+  const isVersion = /^V\d{1,3}$/i.test(first);
+  if (isVersion && first.toUpperCase() !== 'V2') throw corrupt(); // only the V2 layout is known
+  const version = isVersion ? 'V2' : null;
   const count = version ? TEXT_FIELDS.length + 2 : TEXT_FIELDS.length; // + version + last 4 of mobile
   const { fields, rest } = splitFields(signedBytes, count);
   const values = version ? fields.slice(1, 1 + TEXT_FIELDS.length) : fields;
@@ -283,22 +286,69 @@ function pemBlocks(content: string): string[] {
 }
 
 /**
- * The UIDAI certificate(s), rotatable via config: read (each call, so a replaced file is picked up) from the files
- * named in AADHAAR_QR_CERT_PEM_PATH. Files may be PEM (certificate or public key, several blocks allowed) or DER
- * (UIDAI publishes a `.cer`). Nothing is downloaded: ops installs UIDAI's published certificate. Unset → [] (every
- * QR then reads as "not verified").
+ * The synthetic test signer committed in ./testing/fixtures (its private key is public). Never trusted in production,
+ * whatever the file is called: matched by subject and by SHA-256 fingerprint.
+ */
+const TEST_SIGNER_SUBJECT = 'MMGC-360 TEST ONLY';
+const TEST_SIGNER_FINGERPRINT = '9C:4E:67:91:B0:7D:DD:6A:C4:B7:A5:F3:33:9D:AE:6C:30:77:3E:C9:76:33:67:07:55:BC:0D:A8:85:EE:C8:44';
+
+function isTestSigner(pem: string): boolean {
+  if (!pem.includes('CERTIFICATE')) return false;
+  try {
+    const cert = new X509Certificate(pem);
+    return cert.subject.includes(TEST_SIGNER_SUBJECT) || cert.fingerprint256 === TEST_SIGNER_FINGERPRINT;
+  } catch {
+    return false;
+  }
+}
+
+/** Parsed file contents by path, reused while the file's modification time and size are unchanged. */
+const certCache = new Map<string, { stamp: string; pems: string[] }>();
+const warned = new Set<string>();
+const warnOnce = (key: string, log: () => void) => {
+  if (warned.has(key)) return;
+  warned.add(key);
+  log();
+};
+
+function readCertificateFile(path: string): string[] {
+  const st = statSync(path);
+  const stamp = `${st.mtimeMs}:${st.size}`;
+  const hit = certCache.get(path);
+  if (hit?.stamp === stamp) return hit.pems;
+  const raw = readFileSync(path);
+  const blocks = pemBlocks(raw.toString('latin1'));
+  const pems = blocks.length ? blocks : [new X509Certificate(raw).toString()];
+  certCache.set(path, { stamp, pems });
+  return pems;
+}
+
+/**
+ * The UIDAI certificate(s), rotatable via config: the files named in AADHAAR_QR_CERT_PEM_PATH (comma-separated),
+ * cached by path + modification time, so a replaced file is picked up without a restart. Files may be PEM
+ * (certificate or public key, several blocks allowed) or DER (UIDAI publishes a `.cer`). Nothing is downloaded: ops
+ * installs UIDAI's published certificate. Unset → [] (every QR then reads as "not verified"). In production the
+ * committed test signer is dropped (logged once).
  */
 export function uidaiCertificates(): string[] {
   const paths = (process.env[AADHAAR_QR_CERT_ENV] ?? '').split(',').map((p) => p.trim()).filter(Boolean);
+  const production = process.env.NODE_ENV === 'production';
   const out: string[] = [];
   for (const path of paths) {
+    let pems: string[];
     try {
-      const raw = readFileSync(path);
-      const blocks = pemBlocks(raw.toString('latin1'));
-      if (blocks.length) out.push(...blocks);
-      else out.push(new X509Certificate(raw).toString());
+      pems = readCertificateFile(path);
     } catch {
-      console.warn('[aadhaar-qr] a certificate file in AADHAAR_QR_CERT_PEM_PATH could not be read', { path });
+      certCache.delete(path);
+      warnOnce(`read:${path}`, () => console.warn('[aadhaar-qr] a certificate file in AADHAAR_QR_CERT_PEM_PATH could not be read', { path }));
+      continue;
+    }
+    for (const pem of pems) {
+      if (production && isTestSigner(pem)) {
+        warnOnce('test-signer', () => console.error('[aadhaar-qr] the TEST ONLY Secure QR signer certificate is configured in production; it is ignored'));
+        continue;
+      }
+      out.push(pem);
     }
   }
   return out;
@@ -340,7 +390,7 @@ export function matchAadhaarMobile(mobile: string, decoded: AadhaarQrDecoded): M
   return a.length === b.length && timingSafeEqual(a, b) ? 'MATCH' : 'NO_MATCH';
 }
 
-export type QrUploadErrorCode = 'UNSUPPORTED_TYPE' | 'TOO_LARGE' | 'PDF_PASSWORD' | 'UNREADABLE';
+export type QrUploadErrorCode = 'UNSUPPORTED_TYPE' | 'TOO_LARGE' | 'PDF_PASSWORD' | 'UNREADABLE' | 'BUSY' | 'TIMEOUT';
 
 /** Thrown by decodeQrFromUpload when the file itself cannot be used (not when it simply has no QR: that is null). */
 export class QrUploadError extends Error {
@@ -350,6 +400,8 @@ export class QrUploadError extends Error {
       TOO_LARGE: 'This file is too large. Upload a file under 10 MB.',
       PDF_PASSWORD: 'This PDF is protected with a password. Upload a photo of the Aadhaar QR instead.',
       UNREADABLE: 'This file could not be opened. Upload a clear photo of the Aadhaar QR.',
+      BUSY: 'Many QR codes are being read right now. Wait a moment and try again.',
+      TIMEOUT: 'Reading this file took too long. Upload a smaller, clearer photo of the Aadhaar QR.',
     }[code]);
     this.name = 'QrUploadError';
   }

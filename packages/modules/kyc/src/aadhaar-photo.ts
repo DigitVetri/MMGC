@@ -1,37 +1,16 @@
-// eslint-disable-next-line @typescript-eslint/triple-slash-reference -- ambient types must also reach apps that compile this package (web)
-/// <reference path="./untyped-modules.d.ts" />
 // Owner: T1. JPEG 2000 photo from the Aadhaar Secure QR → JPEG, server-side (loaded lazily by convertAadhaarPhoto).
 //
-// Decoder: @cornerstonejs/codec-openjpeg (OpenJPEG 2.5 compiled to JavaScript by the Cornerstone medical-imaging
-// project, MIT/BSD). We use its pure-JS decode build, so no .wasm file has to be located at run time.
-// Encoder for the output: sharp (already in the tree via Next).
-import sharp from 'sharp';
+// Checked here, before anything is decoded: input size, the JP2 box structure, and the image size and component
+// count from the codestream's SIZ marker (a decompression bomb is refused without decoding). The decoding itself —
+// OpenJPEG (@cornerstonejs/codec-openjpeg pure-JS build) + sharp for the JPEG — runs in the sandboxed decoder worker.
+import { PhotoDecodeError, runDecoder } from './decode-sandbox';
 
 /** The photo inside a QR is ~1–2 KB; anything this large did not come from a QR. */
 export const AADHAAR_PHOTO_MAX_BYTES = 64 * 1024;
 const MAX_SIDE = 2_000;
+const MAX_COMPONENTS = 4;
 
-interface FrameInfo { width: number; height: number; bitsPerSample: number; componentCount: number; isSigned: boolean }
-interface J2KDecoder {
-  getEncodedBuffer(length: number): Uint8Array;
-  decode(): void;
-  getDecodedBuffer(): Uint8Array;
-  getFrameInfo(): FrameInfo;
-  delete?(): void;
-}
-type OpenJpeg = { J2KDecoder: new () => J2KDecoder };
-
-let lib: Promise<OpenJpeg> | null = null;
-function openJpeg(): Promise<OpenJpeg> {
-  // print/printErr silenced: OpenJPEG logs header details to stdout by default.
-  lib ??= import('@cornerstonejs/codec-openjpeg/decode').then((m) => (m.default as (opts: object) => Promise<OpenJpeg>)({
-    print() {},
-    printErr() {},
-  }));
-  return lib;
-}
-
-const photoError = () => new Error('The photo in the Aadhaar QR could not be read.');
+const photoError = () => new PhotoDecodeError();
 
 interface Jp2Parts { codestream: Uint8Array; sycc: boolean }
 
@@ -66,61 +45,33 @@ function unwrap(bytes: Uint8Array): Jp2Parts {
   return { codestream, sycc };
 }
 
-const clamp = (v: number) => (v < 0 ? 0 : v > 255 ? 255 : Math.round(v));
-
-/** Decoded samples → 8-bit interleaved pixels (1 or 3 channels). */
-function toEightBit(decoded: Uint8Array, info: FrameInfo, sycc: boolean): { pixels: Buffer; channels: 1 | 3 } {
-  const { width, height, bitsPerSample, componentCount } = info;
-  const count = width * height * componentCount;
-  let samples: Uint8Array;
-  if (bitsPerSample <= 8) samples = decoded.subarray(0, count);
-  else {
-    const wide = new Uint16Array(decoded.buffer, decoded.byteOffset, count);
-    samples = new Uint8Array(count);
-    const shift = bitsPerSample - 8;
-    for (let i = 0; i < count; i++) samples[i] = wide[i]! >> shift;
-  }
-  if (componentCount === 1) return { pixels: Buffer.from(samples), channels: 1 };
-  const out = Buffer.alloc(width * height * 3);
-  for (let p = 0, s = 0; p < out.length; p += 3, s += componentCount) {
-    const a = samples[s]!, b = samples[s + 1]!, c = samples[s + 2]!;
-    if (sycc) {
-      out[p] = clamp(a + 1.402 * (c - 128));
-      out[p + 1] = clamp(a - 0.344136 * (b - 128) - 0.714136 * (c - 128));
-      out[p + 2] = clamp(a + 1.772 * (b - 128));
-    } else {
-      out[p] = a;
-      out[p + 1] = b;
-      out[p + 2] = c;
-    }
-  }
-  return { pixels: out, channels: 3 };
+/**
+ * Image size from the J2K SIZ marker, which must directly follow SOC (FF4F): FF51, Lsiz, Rsiz, Xsiz, Ysiz, XOsiz,
+ * YOsiz, XTsiz, YTsiz, XTOsiz, YTOsiz, Csiz. Width = Xsiz − XOsiz, height = Ysiz − YOsiz. Null when malformed.
+ */
+export function readJ2kSize(codestream: Uint8Array): { width: number; height: number; components: number } | null {
+  if (codestream.length < 42 || codestream[0] !== 0xff || codestream[1] !== 0x4f || codestream[2] !== 0xff || codestream[3] !== 0x51) return null;
+  const v = new DataView(codestream.buffer, codestream.byteOffset, codestream.byteLength);
+  const lsiz = v.getUint16(4);
+  if (lsiz < 41 || 4 + lsiz > codestream.length) return null;
+  const width = v.getUint32(8) - v.getUint32(16);
+  const height = v.getUint32(12) - v.getUint32(20);
+  const components = v.getUint16(40);
+  return width > 0 && height > 0 ? { width, height, components } : null;
 }
 
 export async function convertJp2ToJpeg(jp2: Uint8Array): Promise<{ mime: 'image/jpeg'; bytes: Uint8Array }> {
   if (!(jp2 instanceof Uint8Array) || jp2.length < 8 || jp2.length > AADHAAR_PHOTO_MAX_BYTES) throw photoError();
   const { codestream, sycc } = unwrap(jp2);
-  const { J2KDecoder } = await openJpeg();
-  const decoder = new J2KDecoder();
+  const size = readJ2kSize(codestream);
+  if (!size || size.width > MAX_SIDE || size.height > MAX_SIDE || size.components < 1 || size.components > MAX_COMPONENTS) {
+    throw photoError();
+  }
   try {
-    let info: FrameInfo;
-    let decoded: Uint8Array;
-    try {
-      decoder.getEncodedBuffer(codestream.length).set(codestream);
-      decoder.decode();
-      info = decoder.getFrameInfo();
-      decoded = decoder.getDecodedBuffer();
-    } catch {
-      throw photoError();
-    }
-    const { width, height, componentCount, bitsPerSample } = info;
-    if (!width || !height || width > MAX_SIDE || height > MAX_SIDE || ![1, 3, 4].includes(componentCount) || bitsPerSample > 16) {
-      throw photoError();
-    }
-    const { pixels, channels } = toEightBit(decoded, info, sycc && componentCount >= 3);
-    const bytes = await sharp(pixels, { raw: { width, height, channels } }).jpeg({ quality: 88 }).toBuffer();
+    const bytes = await runDecoder<Uint8Array>({ kind: 'jp2ToJpeg', codestream, sycc, width: size.width, height: size.height });
     return { mime: 'image/jpeg', bytes: new Uint8Array(bytes) };
-  } finally {
-    decoder.delete?.();
+  } catch (e) {
+    if (e instanceof PhotoDecodeError) throw e;
+    throw photoError(); // busy / timeout / crash: the photo is optional
   }
 }

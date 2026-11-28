@@ -5,7 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./testing": "./src/testing/index.ts"
+    "./testing": "./src/testing/index.ts",
+    "./decode-worker": "./src/workers/decode-worker.mjs"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json"
