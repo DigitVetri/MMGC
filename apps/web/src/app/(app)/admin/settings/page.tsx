@@ -1,6 +1,7 @@
+import Link from 'next/link';
 import { getTranslations } from 'next-intl/server';
 import { TEMPLATE_PLACEHOLDERS, listConcerns, listSettings, type SettingKey, type SettingValue } from '@mmgc/platform';
-import { Card, CardBody, CardHeader, PageHeader } from '@mmgc/ui';
+import { Card, CardBody, CardHeader, PageHeader, buttonClass } from '@mmgc/ui';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
 import {
@@ -10,6 +11,7 @@ import {
 export default async function SettingsPage() {
   await requireUser({ permission: 'settings.manage' });
   const t = await getTranslations('settings');
+  const td = await getTranslations('documents.checklistSettings');
   const db = getDb();
   const [list, concerns] = await Promise.all([listSettings(db), listConcerns(db, { activeOnly: true })]);
   const get = <K extends SettingKey>(key: K) => {
@@ -39,6 +41,10 @@ export default async function SettingsPage() {
       {section(t('templates.title'), t('templates.desc'), <TemplatesForm {...get('whatsapp.templates')} placeholders={TEMPLATE_PLACEHOLDERS} />)}
       {section(t('sla.title'), t('sla.desc'), <SlaForm {...get('sla.hours')} />)}
       {section(t('company.title'), t('company.desc'), <CompanyForm {...get('company')} />)}
+      {/* Checklists have their own editor (one card per request type), owned by the documents module. */}
+      {section(td('title'), td('subtitle'), (
+        <Link href="/admin/document-checklists" className={buttonClass('secondary')}>{td('link')}</Link>
+      ))}
     </div>
   );
 }

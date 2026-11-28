@@ -12,5 +12,8 @@
   "pinChanged": "Your new PIN is saved.",
   "totpOn": "2-step verification is on.",
   "actionItemFallback": "Something needs your attention.",
-  "itemDue": "Due {when}"
+  "itemDue": "Due {when}",
+  "markDone": "Mark done",
+  "markDoneFor": "Mark done: {item}",
+  "itemNotYours": "This item is already done or is not yours."
 }

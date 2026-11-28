@@ -6,6 +6,7 @@ import { currentGoldRates, pendingGoldRatesFor } from '@mmgc/lending';
 import { getSetting, listMyActionItems } from '@mmgc/platform';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
+import { MarkDone } from './_home/mark-done';
 
 export default async function HomePage({ searchParams }: { searchParams: Promise<{ notice?: string }> }) {
   const user = await requireUser();
@@ -54,18 +55,20 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
                 </Link>
               </li>
             ))}
-            {items.map((i) => (
-              <li key={i.id}>
-                <Link href={i.href ?? '/'} className="flex items-center justify-between gap-4 px-4 py-3 hover:bg-sunken">
-                  <div>
-                    <p className="font-medium">{itemText(i.kind, i.params)}</p>
+            {items.map((i) => {
+              const text = itemText(i.kind, i.params);
+              return (
+                <li key={i.id} className="flex items-center gap-2 pr-4 hover:bg-sunken">
+                  <Link href={i.href ?? '/'} className="min-w-0 flex-1 px-4 py-3">
+                    <p className="font-medium">{text}</p>
                     <p className="text-sm text-muted">
                       {i.dueAt ? t('itemDue', { when: format.relativeTime(i.dueAt) }) : format.relativeTime(i.createdAt)}
                     </p>
-                  </div>
-                </Link>
-              </li>
-            ))}
+                  </Link>
+                  <MarkDone itemId={i.id} itemText={text} />
+                </li>
+              );
+            })}
           </ul>
         )}
       </Card>
