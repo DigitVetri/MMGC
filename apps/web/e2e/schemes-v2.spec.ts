@@ -58,12 +58,14 @@ test('an MD creates a v2 scheme choosing every rule, checks the sample, then add
   await expect(panel.getByLabel('Ordinary')).toHaveAccessibleDescription(/\S/);
   await panel.getByLabel('Ordinary').fill('');
 
-  // Sample: ₹1,00,000 for 45 days at 3% a month ÷ 30, due every 30 days → ₹3,000 + ₹1,500.
+  // Sample: ₹1,00,000 for 45 days at 3% a month ÷ 30, due every 30 days → ₹3,000 + ₹1,500. The ₹3,000 due on day 30 is
+  // 15 days late by day 45; after 7 grace days, 8 days of penal at 2% a month: 3,00,000 × 2% × 8/30 = 1,600 paise = ₹16.
   const sample = panel.getByRole('region', { name: 'Try these rules' });
   await sample.getByLabel('Loan date').fill('2026-01-15');
   await expect(sample.getByText('₹1,00,000 × 3% a month ÷ 30 × 30 days = ₹3,000')).toBeVisible();
   await expect(sample.getByText('₹1,00,000 × 3% a month ÷ 30 × 15 days = ₹1,500')).toBeVisible();
-  await expect(sample.getByText('₹1,04,500.00')).toBeVisible();
+  await expect(sample.getByText(/: ₹3,000 × 2% a month ÷ 30 × 8 days = ₹16$/)).toBeVisible();
+  await expect(sample.getByText('₹1,04,516.00')).toBeVisible();
   await sample.getByLabel('Number of days').fill('10');
   await sample.getByLabel('The loan is closed on the last day (applies the minimum days)').check();
   await expect(sample.getByText(/^Minimum 15 days of interest on closing/)).toBeVisible();
