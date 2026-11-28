@@ -20,7 +20,8 @@ export function proxyHopsWarning(env: Env): string | null {
 export async function runStartupChecks(o: {
   env: Env;
   dbRoleProblem: () => Promise<string | null>;
-  exit: (code: number) => void;
+  /** Defaults to process.exit (kept out of instrumentation.ts, which is also compiled for the Edge runtime). */
+  exit?: (code: number) => void;
   log: { error: (...a: unknown[]) => void; warn: (...a: unknown[]) => void };
 }): Promise<void> {
   if (o.env.NODE_ENV !== 'production' || o.env.NEXT_PHASE === 'phase-production-build') return;
@@ -35,6 +36,6 @@ export async function runStartupChecks(o: {
   }
   if (problem) {
     o.log.error(`[startup] REFUSING TO START: ${problem}`);
-    o.exit(1);
+    (o.exit ?? ((code: number) => process.exit(code)))(1);
   }
 }

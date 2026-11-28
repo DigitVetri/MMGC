@@ -25,7 +25,6 @@ export async function register(): Promise<void> {
         await pool.end();
       }
     },
-    exit: (code) => process.exit(code),
     log: console,
   });
 }
