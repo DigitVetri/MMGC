@@ -10,7 +10,21 @@ const nextConfig: NextConfig = {
   transpilePackages: [
     '@mmgc/domain', '@mmgc/db', '@mmgc/platform', '@mmgc/lending', '@mmgc/ui', '@mmgc/ai', '@mmgc/customers', '@mmgc/kyc', '@mmgc/imports',
   ],
-  serverExternalPackages: ['@node-rs/argon2', 'pg'],
+  // T1 (Aadhaar QR): pdf.js loads its worker and @napi-rs/canvas (native) at run time; the QR/JPEG 2000 decoders are
+  // wasm/asm.js builds — all are loaded from node_modules rather than bundled.
+  serverExternalPackages: ['@node-rs/argon2', 'pg', 'pdfjs-dist', '@napi-rs/canvas', 'zxing-wasm', '@cornerstonejs/codec-openjpeg'],
+  // The decoder worker (@mmgc/kyc decode-sandbox) imports these libraries by resolved file path, which file tracing
+  // cannot see; list them so the standalone build carries them.
+  outputFileTracingIncludes: {
+    '/api/aadhaar/decode': [
+      './node_modules/zxing-wasm/package.json', './node_modules/zxing-wasm/dist/reader/**', './node_modules/zxing-wasm/dist/cjs/**',
+      './node_modules/pdfjs-dist/package.json', './node_modules/pdfjs-dist/legacy/build/pdf.mjs', './node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs',
+      './node_modules/@napi-rs/canvas/**', './node_modules/sharp/**',
+      // pdf.js loads @napi-rs/canvas itself (its optional dependency, linked next to it by pnpm)
+      '../../node_modules/.pnpm/pdfjs-dist@*/node_modules/@napi-rs/canvas/**',
+      './node_modules/@cornerstonejs/codec-openjpeg/package.json', './node_modules/@cornerstonejs/codec-openjpeg/dist/openjpegjs_decode.js',
+    ],
+  },
   poweredByHeader: false,
   async headers() {
     return [

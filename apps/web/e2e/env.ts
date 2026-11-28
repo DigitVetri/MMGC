@@ -1,3 +1,5 @@
+import { e2eQrSigner } from './aadhaar-signer';
+
 /** Override per worktree when several agents run E2E at once. */
 export const E2E_PORT = Number(process.env.E2E_PORT ?? 3210);
 export const E2E_DB = process.env.E2E_DB ?? 'mmgc_e2e';
@@ -33,4 +35,8 @@ export const E2E_SERVER_ENV = {
   APP_ORIGIN: `http://localhost:${E2E_PORT}`,
   WEBAUTHN_RP_ID: 'localhost',
   SESSION_COOKIE_SECURE: 'false',
+  /** T1: the server trusts only this run's throwaway Secure QR signer (aadhaar-signer.ts). */
+  get AADHAAR_QR_CERT_PEM_PATH() {
+    return e2eQrSigner().publicKeyPath;
+  },
 };
