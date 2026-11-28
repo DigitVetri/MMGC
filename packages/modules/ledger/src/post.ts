@@ -483,7 +483,7 @@ export async function requestReversal(db: DbOrTx, actor: Actor, input: unknown):
     if (done) throw new ConflictError(`Posting ${t.txnNo} has already been reversed.`);
     const item = await createActionItem(tx, {
       kind: REVERSAL_ACTION_KIND, assigneeRole: 'MD', entityType: 'ledger_transaction', entityId: t.id,
-      href: `/accounts/ledger?txn=${t.id}`, params: { txnNo: t.txnNo, reason: v.reason, requestedById: actor.staffId },
+      href: `/accounts/ledger?open=${t.id}`, params: { txnNo: t.txnNo, reason: v.reason, requestedById: actor.staffId },
       dedupeKey: reversalKey(t.id),
     });
     if (!item) throw new ConflictError(`A reversal of posting ${t.txnNo} has already been asked for. Wait for the MD's decision.`);
