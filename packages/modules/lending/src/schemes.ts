@@ -1,8 +1,9 @@
+// Owner: 3a track A (scheme config v2). Versions are validated and stored as v2; older v1 rows are upgraded on read.
 import { z } from 'zod';
 import {
-  concerns, desc, eq, isUniqueViolation, schemeVersions, schemes, staff, type Db, type DbOrTx,
+  and, concerns, desc, eq, isUniqueViolation, schemeVersions, schemes, staff, type Db, type DbOrTx,
 } from '@mmgc/db';
-import { LOAN_TYPES, schemeConfigFor, type LoanType, type SchemeConfig } from '@mmgc/domain';
+import { LOAN_TYPES, parseStoredSchemeConfig, schemeConfigV2For, type LoanType, type SchemeConfigV2, type StoredSchemeConfig } from '@mmgc/domain';
 import {
   ConflictError, NotFoundError, StaleEditError, ValidationError, assertCan, getSetting, parseInput, recordAudit, type Actor,
 } from '@mmgc/platform';
@@ -16,7 +17,11 @@ export interface SchemeSummary {
   loanType: LoanType;
   active: boolean;
   version: number;
-  config: SchemeConfig;
+  /**
+   * The latest version's rules, parsed on read: v2 as stored, a Stage 1 (v1) row upgraded with the rules it had to
+   * assume listed in `assumed` (not bookable until an MD saves the scheme again — isBookableSchemeConfig).
+   */
+  config: StoredSchemeConfig;
 }
 
 const baseSchema = z.object({
@@ -26,8 +31,9 @@ const baseSchema = z.object({
   loanType: z.enum(LOAN_TYPES, 'Pick a loan type'),
 });
 
-async function validateConfig(db: DbOrTx, loanType: LoanType, config: unknown): Promise<SchemeConfig> {
-  const parsed = parseInput(schemeConfigFor(loanType), config);
+/** Every money-changing rule must be chosen (scheme config v2, no defaults); purities must be in Settings. */
+async function validateConfig(db: DbOrTx, loanType: LoanType, config: unknown): Promise<SchemeConfigV2> {
+  const parsed = parseInput(schemeConfigV2For(loanType), config);
   const purities = new Set((await getSetting(db, 'gold.purities')).map((p) => String(p.ppt)));
   const unknown = Object.keys(parsed.loanPerGramPaise).filter((k) => !purities.has(k));
   if (unknown.length) {
@@ -53,7 +59,7 @@ export async function listSchemes(db: DbOrTx): Promise<SchemeSummary[]> {
     const v = byId.get(s.id);
     return {
       id: s.id, code: s.code, name: s.name, concernId: s.concernId, concernCode, loanType: s.loanType,
-      active: s.active, version: v?.version ?? 0, config: v?.config as SchemeConfig,
+      active: s.active, version: v?.version ?? 0, config: parseStoredSchemeConfig(v?.config),
     };
   });
 }
@@ -67,7 +73,18 @@ export async function getScheme(db: DbOrTx, id: string) {
     .leftJoin(staff, eq(staff.id, schemeVersions.createdBy))
     .where(eq(schemeVersions.schemeId, id))
     .orderBy(desc(schemeVersions.version));
-  return { ...summary, versions };
+  return { ...summary, versions: versions.map((v) => ({ ...v, config: parseStoredSchemeConfig(v.config) })) };
+}
+
+/**
+ * One pinned version's rules, parsed on read (a loan's scheme_id + scheme_version). Pass the result to accrue(),
+ * which refuses a version whose rules were assumed.
+ */
+export async function getSchemeVersionConfig(db: DbOrTx, schemeId: string, version: number): Promise<StoredSchemeConfig> {
+  const [v] = await db.select({ config: schemeVersions.config }).from(schemeVersions)
+    .where(and(eq(schemeVersions.schemeId, schemeId), eq(schemeVersions.version, version)));
+  if (!v) throw new NotFoundError('This scheme version was not found.');
+  return parseStoredSchemeConfig(v.config);
 }
 
 export async function createScheme(
