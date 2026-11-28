@@ -13,39 +13,13 @@
   "empty": "No schemes yet.",
   "perMonth": "{rate} / month",
   "perYear": "{rate} / year",
-  "method": "Interest method",
-  "methodMONTHLY": "Monthly rate",
-  "methodDAILY": "Daily (annual rate)",
   "rate": "Interest rate (%)",
-  "rateHintMONTHLY": "Per month, e.g. 3 for 3% a month",
-  "rateHintDAILY": "Per year, charged daily, e.g. 18",
-  "monthCounting": "How a month is counted",
-  "CALENDAR": "Calendar month",
-  "DAYS_30": "Every 30 days",
-  "partMonth": "Part of a month",
-  "ROUND_UP": "Charge a full month",
-  "PRO_RATA": "Charge only the days",
-  "minimumDays": "Minimum days charged",
-  "graceDays": "Grace days after due date",
-  "penalRate": "Penal interest (%)",
-  "penalBasis": "Penal interest is charged on",
-  "OVERDUE_INTEREST": "Overdue interest",
-  "OUTSTANDING_PRINCIPAL": "Outstanding principal",
-  "rounding": "Rounding",
-  "PAISA": "To the paisa",
-  "RUPEE": "To the nearest rupee",
-  "RUPEE_UP": "Up to the next rupee",
-  "tenureMonths": "Tenure (months)",
   "maxLtvPct": "Maximum loan-to-value (%)",
   "loanPerGram": "Loan per gram (₹)",
   "loanPerGramHint": "The most this scheme lends per gram of gold. Leave blank for purities this scheme does not lend on.",
-  "emiMethod": "EMI method",
-  "FLAT": "Flat",
-  "REDUCING": "Reducing balance",
   "create": "Create scheme",
   "newVersion": "Save as version {next}",
   "fixFields": "Please correct the highlighted fields.",
-  "wholeNumber": "{field} must be a whole number, like 15.",
   "fieldProblem": "{field}: {problem}",
   "versions": "Versions",
   "versionShort": "v{version}",
@@ -55,5 +29,301 @@
   "deactivateConfirm": "Yes, deactivate now",
   "current": "Current rules",
   "notFoundTitle": "Scheme not found",
-  "notFound": "This scheme was not found. Close this panel and pick one from the list."
+  "notFound": "This scheme was not found. Close this panel and pick one from the list.",
+  "upgradeBadge": "Upgrade needed",
+  "upgradeTitle": "Upgrade needed: choose these rules",
+  "upgradeBody": "This scheme was set up before the full interest rules existed, so loans cannot be booked under it yet. Choose each rule below (they are left empty) and save a new version:",
+  "rateHint": "Up to 2 decimals, e.g. 3 or 2.75",
+  "rulesInterest": "Interest",
+  "rulesPenal": "Grace and penal",
+  "rulesDue": "Due dates and tenure",
+  "rulesRounding": "Rounding and payments",
+  "rulesLending": "Lending limits",
+  "fields": {
+    "interestBasis": "The interest rate is",
+    "rate": "Interest rate (%)",
+    "monthlyToDaily": "How a monthly rate becomes a daily charge",
+    "annualToDaily": "How a yearly rate becomes a daily charge",
+    "partMonthAsFull": "Count a part month as a full month?",
+    "partMonthDays": "From how many days into the month",
+    "monthCounting": "What one month of a loan is",
+    "minimumDays": "Minimum days of interest on closing",
+    "graceDays": "Grace days after a due date",
+    "penalRateBps": "Penal rate (%)",
+    "penalBasis": "Penal is charged on",
+    "penalStart": "Penal starts",
+    "penalFrom": "Penal is charged from",
+    "interestDueCycle": "When interest falls due",
+    "dueDays": "Every how many days",
+    "roundingMode": "Round amounts",
+    "roundingTieBreak": "An exact half",
+    "roundingApplies": "Round",
+    "allocationOrder": "When a payment comes in, it pays",
+    "allocation1": "First",
+    "allocation2": "Second",
+    "allocation3": "Third",
+    "tenureUnit": "Tenure in",
+    "tenure": "Tenure",
+    "tenureCount": "Tenure length",
+    "maxLtv": "Maximum loan-to-value (%)",
+    "minAmount": "Smallest loan (₹)",
+    "maxAmount": "Largest loan (₹)",
+    "emiMethod": "EMI method",
+    "rateBps": "Interest rate",
+    "maxLtvBps": "Maximum loan-to-value",
+    "loanPerGramPaise": "Loan per gram",
+    "minAmountPaise": "Smallest loan",
+    "maxAmountPaise": "Largest loan",
+    "dayCount": "Which days are charged",
+    "partMonthCharge": "How the part month is charged",
+    "partMonthAppliesOn": "When a part month counts as full",
+    "firstStubCycle": "The first part month (loans not dated the 1st)"
+  },
+  "hints": {
+    "minimumDays": "If a loan is closed sooner, interest is charged for this many days. 0 = none.",
+    "graceDays": "Days after interest falls due before penal starts. 0 = none.",
+    "penalRate": "Same period as the interest rate. 0 = no penal.",
+    "partMonthDays": "1 = any part of a month counts as the full month.",
+    "monthCounting": "Needed because this scheme counts whole months (for interest, part months, a tenure in months or dues on the loan day).",
+    "amountLimit": "Leave blank for no limit."
+  },
+  "options": {
+    "interestBasis": {
+      "MONTHLY_RATE": {
+        "label": "Per month",
+        "help": "A monthly rate, e.g. 3% a month."
+      },
+      "ANNUAL_RATE": {
+        "label": "Per year",
+        "help": "A yearly rate, e.g. 18% a year, charged by the day."
+      }
+    },
+    "monthlyToDaily": {
+      "DIV_30": {
+        "label": "Monthly rate ÷ 30 for each day",
+        "help": "Every day costs one-thirtieth of the monthly rate, whatever the month. 45 days = 1.5 months."
+      },
+      "ANNUAL_365": {
+        "label": "Monthly rate × 12 ÷ 365 for each day",
+        "help": "The monthly rate is made yearly and spread over 365 days, so 30 days costs a little less than a month."
+      },
+      "CALENDAR_MONTH_THEN_DAILY": {
+        "label": "Whole months, then the remaining days",
+        "help": "Each whole month (counted as chosen below) costs the monthly rate; the days left over cost the monthly rate ÷ the days in that month."
+      }
+    },
+    "annualToDaily": {
+      "DIV_365": {
+        "label": "Yearly rate ÷ 365 for each day",
+        "help": "Every day costs 1/365 of the yearly rate, in leap years too."
+      },
+      "DIV_DAYS_IN_YEAR": {
+        "label": "Yearly rate ÷ the days in that year",
+        "help": "Days in a leap year cost 1/366 of the yearly rate, other days 1/365."
+      }
+    },
+    "partMonth": {
+      "OFF": {
+        "label": "No — charge only the days",
+        "help": "An unfinished month is charged by its days."
+      },
+      "ON": {
+        "label": "Yes — count it as a full month",
+        "help": "When the unfinished month has at least the days entered below, the whole month is charged."
+      }
+    },
+    "monthCounting": {
+      "CALENDAR_FROM_LOAN_DATE": {
+        "label": "Calendar months from the loan date",
+        "help": "15 Jan → 15 Feb is one month. A loan dated the 29th–31st uses the last day of a shorter month (31 Jan → 28 Feb)."
+      },
+      "BLOCKS_OF_30_DAYS": {
+        "label": "Blocks of 30 days",
+        "help": "Every 30 days from the loan date is one month."
+      }
+    },
+    "penalBasis": {
+      "PRINCIPAL": {
+        "label": "The outstanding principal",
+        "help": "Penal is charged on the whole principal while something is overdue."
+      },
+      "OVERDUE_INTEREST": {
+        "label": "The overdue interest",
+        "help": "Penal is charged only on interest that fell due and is unpaid."
+      }
+    },
+    "penalStart": {
+      "AFTER_INTEREST_DUE": {
+        "label": "When interest is overdue",
+        "help": "Each interest due date that passes unpaid, once the grace days are over."
+      },
+      "AFTER_TENURE_END": {
+        "label": "When the tenure ends unpaid",
+        "help": "Only once the loan's end date passes unpaid and the grace days are over."
+      }
+    },
+    "penalFrom": {
+      "DUE_DATE": {
+        "label": "From the due date",
+        "help": "Once the grace days pass unpaid, penal goes back to the due date — the grace days are charged too."
+      },
+      "GRACE_END": {
+        "label": "From the end of the grace days",
+        "help": "Penal is charged only for the days after the grace days."
+      }
+    },
+    "dueKind": {
+      "DAYS": {
+        "label": "Every so many days",
+        "help": "Interest falls due every set number of days from the loan date."
+      },
+      "MONTHLY_ON_LOAN_DAY": {
+        "label": "On the loan day each month",
+        "help": "For example the 15th of every month for a loan dated the 15th."
+      },
+      "CALENDAR_MONTH_END": {
+        "label": "At each month end",
+        "help": "On the last day of every calendar month."
+      }
+    },
+    "roundingMode": {
+      "PAISA": {
+        "label": "To the paisa",
+        "help": "Amounts are kept to the nearest paisa."
+      },
+      "RUPEE": {
+        "label": "To the nearest rupee",
+        "help": "₹4,438.36 becomes ₹4,438."
+      },
+      "RUPEE_UP": {
+        "label": "Up to the next rupee",
+        "help": "₹4,438.36 becomes ₹4,439."
+      }
+    },
+    "roundingTieBreak": {
+      "HALF_UP": {
+        "label": "Goes up",
+        "help": "₹100.50 becomes ₹101."
+      },
+      "HALF_EVEN": {
+        "label": "Goes to the even amount",
+        "help": "₹100.50 becomes ₹100 and ₹101.50 becomes ₹102."
+      }
+    },
+    "roundingApplies": {
+      "PER_DAY": {
+        "label": "Each day's charge",
+        "help": "Each day is rounded, then the days are added up."
+      },
+      "PER_BREAKDOWN_LINE": {
+        "label": "Each line of the breakdown",
+        "help": "Each stretch of days at one rate is rounded once."
+      },
+      "PER_STATEMENT": {
+        "label": "Once, on the total",
+        "help": "Nothing is rounded until the statement or payment total."
+      }
+    },
+    "tenureUnit": {
+      "DAYS": {
+        "label": "Days",
+        "help": "The loan runs for a number of days."
+      },
+      "MONTHS": {
+        "label": "Months",
+        "help": "The loan runs for a number of months; one month is what you choose under “What one month of a loan is”."
+      }
+    },
+    "emiMethod": {
+      "FLAT": {
+        "label": "Flat",
+        "help": "Interest on the original amount for the whole term."
+      },
+      "REDUCING": {
+        "label": "Reducing balance",
+        "help": "Interest on the balance still owed."
+      }
+    },
+    "dayCount": {
+      "LOAN_DAY_CHARGED_ASOF_NOT": {
+        "label": "The loan day, not the closing day",
+        "help": "1 Jan → 31 Jan is 30 days; a loan closed the day it was given is charged 0 days."
+      },
+      "BOTH_DAYS_CHARGED": {
+        "label": "Both the loan day and the closing day",
+        "help": "1 Jan → 31 Jan is 31 days; a loan closed the day it was given is charged 1 day."
+      }
+    },
+    "partMonthCharge": {
+      "ONE_MONTH_AT_MONTHLY_RATE": {
+        "label": "Exactly one month at the monthly rate",
+        "help": "The part month costs the monthly rate whatever its length (₹1,00,000 at 3% = ₹3,000). A finished 28-day month charged by day (28 ÷ 30) then costs less than an unfinished one."
+      },
+      "EXTEND_TO_MONTH_END_DAYS": {
+        "label": "The days to the month's end",
+        "help": "The rest of that month is charged by day, so a 31-day month at ÷ 30 costs 31/30 of a month."
+      }
+    },
+    "partMonthAppliesOn": {
+      "CLOSING_ONLY": {
+        "label": "Only when the loan is closed",
+        "help": "Statements and part payments charge just the days."
+      },
+      "ANY_SETTLEMENT": {
+        "label": "On every statement and payment",
+        "help": "Any amount worked out part-way through a month counts that month as full."
+      }
+    },
+    "firstStubCycle": {
+      "OWN_CYCLE": {
+        "label": "Falls due at its own month end",
+        "help": "A loan from 20 Jan owes its 12 January days on 31 Jan."
+      },
+      "FOLD_INTO_NEXT": {
+        "label": "Is added to the next month",
+        "help": "A loan from 20 Jan owes 20 Jan – 28 Feb on 28 Feb."
+      }
+    }
+  },
+  "buckets": {
+    "INTEREST": "Interest",
+    "PENAL": "Penal",
+    "PRINCIPAL": "Principal"
+  },
+  "choose": "Choose…",
+  "required": {
+    "interestBasis": "Choose whether the rate is per month or per year.",
+    "rate": "Enter the interest rate.",
+    "monthlyToDaily": "Choose how a monthly rate is turned into a daily charge.",
+    "annualToDaily": "Choose how a yearly rate is turned into a daily charge.",
+    "partMonth": "Choose whether a part month counts as a full month.",
+    "partMonthDays": "Enter from how many days a part month counts as full.",
+    "monthCounting": "Choose what one month of a loan is.",
+    "minimumDays": "Enter the minimum days (0 for none).",
+    "graceDays": "Enter the grace days (0 for none).",
+    "penalRate": "Enter the penal rate (0 for no penal).",
+    "penalBasis": "Choose what penal is charged on.",
+    "penalStart": "Choose when penal starts.",
+    "penalFrom": "Choose which day penal is charged from.",
+    "dueKind": "Choose when interest falls due.",
+    "dueDays": "Enter every how many days interest falls due.",
+    "roundingMode": "Choose how amounts are rounded.",
+    "roundingTieBreak": "Choose what happens to an exact half.",
+    "roundingApplies": "Choose where rounding applies.",
+    "allocation": "Choose what a payment pays first, second and third.",
+    "allocationTwice": "Use interest, penal and principal once each.",
+    "tenureUnit": "Choose days or months for the tenure.",
+    "tenureCount": "Enter the tenure length.",
+    "maxLtv": "Enter the maximum loan-to-value.",
+    "emiMethod": "Choose how the EMI is calculated.",
+    "wholeNumber": "Enter a whole number, like 15.",
+    "dayCount": "Choose which days are charged.",
+    "partMonthCharge": "Choose how the part month is charged.",
+    "partMonthAppliesOn": "Choose when a part month counts as full.",
+    "firstStubCycle": "Choose how the first part month falls due."
+  },
+  "perDayRupeeWarning": "Rounding each day to a rupee distorts small loans: at 3% a month a ₹400 loan costs ₹0.40 a day, which becomes ₹1 a day rounded up (2.5 times as much) or ₹0 to the nearest rupee. Choose it only if it is MMGC's rule.",
+  "unreadableBadge": "Settings unreadable",
+  "unreadableTitle": "This scheme's saved settings could not be read",
+  "unreadableBody": "{error} Choose every rule below and save a new version."
 }

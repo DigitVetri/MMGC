@@ -94,35 +94,4 @@ test('a save on top of a newer save from another tab is refused, not silently ov
   await other.close();
 });
 
-test('an MD creates a 3% monthly gold scheme and adds a new version', async ({ page }) => {
-  const code = `GRC-${run}`;
-  await loginAs(page, E2E.md1);
-  await page.goto('/admin/schemes?open=new');
-  const panel = page.getByRole('dialog', { name: 'Add scheme' });
-  await panel.getByLabel('Code').fill(code);
-  await panel.getByLabel('Name').fill(`GRC 3% ${run}`);
-  await panel.getByLabel('Concern').selectOption({ label: 'GRC' });
-  await panel.getByLabel('Interest rate (%)').fill('3');
-  await panel.getByLabel('Minimum days charged').fill('15');
-  await panel.getByLabel('Grace days after due date').fill('7');
-  await panel.getByLabel('Maximum loan-to-value (%)').fill('75');
-
-  // A bad per-purity rate is reported next to that purity's input.
-  await panel.getByLabel('Ordinary').fill('abc');
-  await panel.getByLabel('916 · 22K').fill('6,500');
-  await panel.getByRole('button', { name: 'Create scheme' }).click();
-  await expect(panel.getByLabel('Ordinary')).toHaveAccessibleDescription(/\S/);
-  await expect(panel.getByLabel('916 · 22K')).not.toHaveAttribute('aria-invalid', 'true');
-  await panel.getByLabel('Ordinary').fill('');
-
-  await panel.getByRole('button', { name: 'Create scheme' }).click();
-  await page.getByRole('cell', { name: code, exact: true }).click();
-  const detail = page.getByRole('dialog', { name: `GRC 3% ${run}` });
-  await expect(detail.getByRole('button', { name: 'Save as version 2' })).toBeVisible();
-  await detail.getByLabel('Interest rate (%)').fill('2.75');
-  await detail.getByRole('button', { name: 'Save as version 2' }).click();
-  await expect(detail.getByText('Saved.')).toBeVisible();
-  await expect(detail.getByRole('button', { name: 'Save as version 3' })).toBeVisible();
-  await expect(detail.getByText(/^v2 · Meena MD/)).toBeVisible();
-  await expect(detail.getByText(/2\.75% \/ month/)).toBeVisible();
-});
+// The scheme editor journey moved to schemes-v2.spec.ts (Stage 3a track A, scheme config v2).
