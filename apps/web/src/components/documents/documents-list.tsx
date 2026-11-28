@@ -122,32 +122,52 @@ function UploadForm({ customerId, currentTypes, onUploaded }: { customerId: stri
   );
 }
 
-function FieldsForm({ doc, canEdit, aiOn }: { doc: DocView; canEdit: boolean; aiOn: boolean }) {
+function FieldsForm({ doc, canEdit, canIdNumbers, aiOn, aadhaarQrVerified }: {
+  doc: DocView; canEdit: boolean; canIdNumbers: boolean; aiOn: boolean; aadhaarQrVerified: boolean;
+}) {
   const t = useTranslations('documents');
   const read = useFormAction(readWithAiAction, IDLE as ActionState<AiReadResult>);
   const ai = read.state.status === 'ok' && read.state.data?.documentId === doc.id ? read.state.data : null;
+  // Fields the person must tick "I checked this" for (AI confidence under LOW_CONFIDENCE), M-4.
+  const lowFields = new Set<string>();
   const confirm = useFormAction(confirmFieldsAction, IDLE as ActionState, {
     prepare: (fd) => {
+      for (const f of lowFields) if (fd.get(`checked-${f}`) !== 'on') throw new Error(t('read.checkLowFirst'));
       fd.set('fields', JSON.stringify(Object.fromEntries(doc.fieldNames.map((f) => [f, String(fd.get(`f-${f}`) ?? '')]))));
-      for (const f of doc.fieldNames) fd.delete(`f-${f}`);
+      for (const f of doc.fieldNames) { fd.delete(`f-${f}`); fd.delete(`checked-${f}`); }
     },
   });
   if (doc.fieldNames.length === 0) return null;
   const errors = confirm.state.status === 'error' ? confirm.state.fieldErrors ?? {} : {};
-  const canAi = aiOn && doc.aiReadable && canEdit;
+  const isAadhaar = doc.type === 'AADHAAR';
+  const canAi = aiOn && doc.aiReadable && canEdit && !(isAadhaar && aadhaarQrVerified);
   return (
     <section aria-labelledby={`fields-${doc.id}`} className="space-y-3">
       <h4 id={`fields-${doc.id}`} className="font-medium text-ink">{t('read.title')}</h4>
       {canEdit && (canAi ? (
-        <form method="post" onSubmit={read.onSubmit} className="flex flex-wrap items-center gap-3">
+        <form method="post" onSubmit={read.onSubmit} className="space-y-2">
           <input type="hidden" name="documentId" value={doc.id} />
-          <Button type="submit" variant="secondary" disabled={read.pending} aria-busy={read.pending}>
-            {read.pending ? t('read.aiReading') : t('read.aiButton')}
-          </Button>
-          {read.state.status === 'ok' && <span role="status" className="text-sm text-muted">{read.state.message}</span>}
+          {isAadhaar && (
+            // I-2: the printed Aadhaar goes to AI only when its QR code could not be read; the person says so.
+            <label className="flex min-h-11 items-start gap-2 text-sm sm:min-h-9">
+              <input type="checkbox" name="qrUnreadable" required className="mt-1 size-4 accent-[var(--color-navy)]" aria-describedby={`${doc.id}-qr-hint`} />
+              <span>
+                {t('read.qrUnreadable')}
+                <span id={`${doc.id}-qr-hint`} className="block text-xs text-muted">{t('read.qrUnreadableHint')}</span>
+              </span>
+            </label>
+          )}
+          <div className="flex flex-wrap items-center gap-3">
+            <Button type="submit" variant="secondary" disabled={read.pending} aria-busy={read.pending}>
+              {read.pending ? t('read.aiReading') : t('read.aiButton')}
+            </Button>
+            {read.state.status === 'ok' && <span role="status" className="text-sm text-muted">{read.state.message}</span>}
+          </div>
         </form>
       ) : (
-        <p className="text-sm text-muted">{aiOn && !doc.aiReadable ? t('read.aiCannot') : t('read.aiOff')}</p>
+        <p className="text-sm text-muted">
+          {aiOn && isAadhaar && aadhaarQrVerified ? t('read.qrVerified') : aiOn && !doc.aiReadable ? t('read.aiCannot') : t('read.aiOff')}
+        </p>
       ))}
       {read.state.status === 'error' && <Alert tone="danger">{read.state.message}</Alert>}
       {doc.fieldsConfirmed && !ai && <p className="text-sm text-ok">{t('read.confirmedBy')}</p>}
@@ -157,22 +177,33 @@ function FieldsForm({ doc, canEdit, aiOn }: { doc: DocView; canEdit: boolean; ai
         <div className="grid gap-3 sm:grid-cols-2">
           {doc.fieldNames.map((f) => {
             const aiField = ai?.fields[f];
-            const conf = aiField ? aiField.confidence : ai ? undefined : doc.source === 'AI' ? doc.confidence?.[f] : undefined;
-            const value = aiField ? aiField.value ?? '' : doc.extracted?.[f] ?? '';
-            const low = conf !== undefined && conf < LOW_CONFIDENCE;
+            // Stored confidences describe an AI read nobody has confirmed yet; after confirmation they are not shown (M-3).
+            const conf = aiField ? aiField.confidence : ai ? undefined : doc.source === 'AI' && !doc.fieldsConfirmed ? doc.confidence?.[f] : undefined;
+            const id = `${doc.id}-${f}`;
+            const lockedId = VAULT_FIELDS.has(f) && !canIdNumbers;
+            // Without customers.edit the full number cannot be confirmed: show (and send back) only the masked value on file.
+            const value = lockedId ? doc.extracted?.[f] ?? '' : aiField ? aiField.value ?? '' : doc.extracted?.[f] ?? '';
+            const low = !lockedId && conf !== undefined && conf < LOW_CONFIDENCE;
+            if (low) lowFields.add(f);
             const percent = conf !== undefined ? Math.round(conf * 100) : 0;
             const hint = [
-              conf === undefined ? null : aiField && aiField.value === null ? t('read.notRead') : low ? t('read.lowConfidence', { percent }) : t('read.confidence', { percent }),
-              VAULT_FIELDS.has(f) ? t('read.vaultHint') : null,
+              lockedId ? t('read.idNumbersOnlyDesk') : null,
+              lockedId || conf === undefined ? null : aiField && aiField.value === null ? t('read.notRead') : low ? t('read.lowConfidence', { percent }) : t('read.confidence', { percent }),
+              VAULT_FIELDS.has(f) && !lockedId ? t('read.vaultHint') : null,
             ].filter(Boolean).join(' ');
-            const id = `${doc.id}-${f}`;
             return (
               <div key={f} className={cn(low && 'rounded-lg border border-warn bg-warn-soft p-2', f === 'address' && 'sm:col-span-2')} data-low-confidence={low || undefined}>
                 <Field label={t(`fields.${f}` as 'fields.name')} htmlFor={id} hint={hint || undefined} error={errors[f]}>
                   {f === 'address'
                     ? <Textarea id={id} name={`f-${f}`} defaultValue={value} disabled={!canEdit} />
-                    : <Input id={id} name={`f-${f}`} type={f === 'dob' ? 'date' : 'text'} defaultValue={value} disabled={!canEdit} autoComplete="off" />}
+                    : <Input id={id} name={`f-${f}`} type={f === 'dob' ? 'date' : 'text'} defaultValue={value} disabled={!canEdit} readOnly={lockedId} autoComplete="off" />}
                 </Field>
+                {low && canEdit && (
+                  <label className="mt-1 flex min-h-11 items-center gap-2 text-sm sm:min-h-9">
+                    <input type="checkbox" name={`checked-${f}`} required className="size-4 accent-[var(--color-navy)]" />
+                    {t('read.checked')}
+                  </label>
+                )}
               </div>
             );
           })}
@@ -213,8 +244,9 @@ function VerifyForm({ doc }: { doc: DocView }) {
   );
 }
 
-function DocumentItem({ doc, perms, aiOn, today, expanded, onToggle }: {
-  doc: DocView; perms: DocumentsPermissions; aiOn: boolean; today: string; expanded: boolean; onToggle: () => void;
+function DocumentItem({ doc, perms, aiOn, aadhaarQrVerified, currentStaffId, today, expanded, onToggle }: {
+  doc: DocView; perms: DocumentsPermissions; aiOn: boolean; aadhaarQrVerified: boolean; currentStaffId: string; today: string;
+  expanded: boolean; onToggle: () => void;
 }) {
   const t = useTranslations('documents');
   const d = useDates();
@@ -266,8 +298,9 @@ function DocumentItem({ doc, perms, aiOn, today, expanded, onToggle }: {
               : <p className="text-sm text-muted">{t('list.pdfPreview')}</p>}
           </div>
           <div className="space-y-6">
-            <FieldsForm doc={doc} canEdit={perms.upload} aiOn={aiOn} />
-            {perms.verify && <VerifyForm doc={doc} />}
+            <FieldsForm doc={doc} canEdit={perms.upload} canIdNumbers={perms.idNumbers} aiOn={aiOn} aadhaarQrVerified={aadhaarQrVerified} />
+            {/* Two-person rule: the uploader never sees the verify form for their own upload (the server refuses it too). */}
+            {perms.verify && doc.uploadedById !== currentStaffId && <VerifyForm doc={doc} />}
           </div>
         </div>
       )}
@@ -275,8 +308,9 @@ function DocumentItem({ doc, perms, aiOn, today, expanded, onToggle }: {
   );
 }
 
-export function DocumentsList({ customerId, current, history, perms, aiOn, today }: {
-  customerId: string; current: DocView[]; history: DocView[]; perms: DocumentsPermissions; aiOn: boolean; today: string;
+export function DocumentsList({ customerId, current, history, perms, aiOn, aadhaarQrVerified = false, currentStaffId, today }: {
+  customerId: string; current: DocView[]; history: DocView[]; perms: DocumentsPermissions; aiOn: boolean; aadhaarQrVerified?: boolean;
+  currentStaffId: string; today: string;
 }) {
   const t = useTranslations('documents');
   const ta = useTranslations('documents.auditPack');
@@ -303,7 +337,7 @@ export function DocumentsList({ customerId, current, history, perms, aiOn, today
         <ul className="divide-y divide-line border-t border-line">
           {current.map((doc) => (
             <DocumentItem
-              key={doc.id} doc={doc} perms={perms} aiOn={aiOn} today={today}
+              key={doc.id} doc={doc} perms={perms} aiOn={aiOn} aadhaarQrVerified={aadhaarQrVerified} currentStaffId={currentStaffId} today={today}
               expanded={openId === doc.id} onToggle={() => setOpenId(openId === doc.id ? null : doc.id)}
             />
           ))}

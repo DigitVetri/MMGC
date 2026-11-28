@@ -5,7 +5,7 @@ import { getAiProvider } from '@mmgc/ai';
 import { todayIST } from '@mmgc/domain';
 import {
   AI_SCHEMA_FOR_TYPE, documentFieldNames, getCustomerChecklist, getDocumentContact, listChecklistTemplates, listCustomerDocuments,
-  listDocumentMismatches, missingChecklistLabels, missingItemsWhatsAppLink, type DocumentRow,
+  listDocumentMismatches, missingChecklistLabels, whatsAppLink, type DocumentRow,
 } from '@mmgc/kyc';
 import { can } from '@mmgc/platform';
 import { Alert } from '@mmgc/ui';
@@ -31,7 +31,9 @@ export async function DocumentsTab({ customer }: { customer: string }) {
     const missing = missingChecklistLabels(v);
     let whatsappHref: string | null = null;
     if (missing.length && contact.whatsappPhone) {
-      try { whatsappHref = missingItemsWhatsAppLink(contact.whatsappPhone, missing, contact.preferredLanguage); } catch { whatsappHref = null; }
+      // Message text from messages in the customer's language; item names are the checklist template labels.
+      const text = t(contact.preferredLanguage === 'en' ? 'whatsappText.en' : 'whatsappText.ta', { items: missing.join(', ') });
+      try { whatsappHref = whatsAppLink(contact.whatsappPhone, text); } catch { whatsappHref = null; }
     }
     return {
       requestType: v.requestType, label: v.label, missing, whatsappHref,
@@ -47,7 +49,8 @@ export async function DocumentsTab({ customer }: { customer: string }) {
     verificationStatus: d.verificationStatus, verifiedByName: d.verifiedByName, verifiedAt: d.verifiedAt?.toISOString() ?? null,
     rejectionReason: d.rejectionReason, expiryDate: d.expiryDate, uploadedByName: d.uploadedByName, uploadedAt: d.uploadedAt.toISOString(),
     supersededAt: d.supersededAt?.toISOString() ?? null,
-    viewUrl: documentFileUrl(d.id, user.actor.staffId), downloadUrl: documentFileUrl(d.id, user.actor.staffId, { download: true }),
+    uploadedById: d.uploadedById,
+    viewUrl: documentFileUrl(d.id, user.actor.staffId, { inline: true }), downloadUrl: documentFileUrl(d.id, user.actor.staffId, { download: true }),
     fieldNames: [...documentFieldNames(d.type)], aiReadable: Boolean(AI_SCHEMA_FOR_TYPE[d.type]),
   });
   const current = all.filter((d) => !d.supersededAt).map(view);
@@ -56,6 +59,8 @@ export async function DocumentsTab({ customer }: { customer: string }) {
     upload: can(user.roles, 'documents.upload'),
     verify: can(user.roles, 'documents.verify'),
     auditPack: can(user.roles, 'documents.auditPack'),
+    // Full PAN / account numbers go to the KYC vault, which needs customers.edit (or create).
+    idNumbers: can(user.roles, 'customers.edit') || can(user.roles, 'customers.create'),
   };
   return (
     <div className="space-y-6">
@@ -80,6 +85,8 @@ export async function DocumentsTab({ customer }: { customer: string }) {
         history={history}
         perms={perms}
         aiOn={getAiProvider(db) !== null}
+        aadhaarQrVerified={contact.aadhaarQrStatus === 'VERIFIED'}
+        currentStaffId={user.actor.staffId}
         today={todayIST()}
       />
     </div>

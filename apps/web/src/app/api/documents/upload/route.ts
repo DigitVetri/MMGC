@@ -1,31 +1,36 @@
 // Owner: T3. Multipart upload of a customer document (a route handler: server actions cap the body at 1 MB).
 // D3: the form carries an idempotencyKey like every mutating form, applied here with withIdempotency.
+// Size: the body is counted while it is read (also for chunked requests without Content-Length) and refused above
+// UPLOAD_BODY_CAP; deployment must let this route's bodies through the proxy (see the T3 report).
 import { NextResponse } from 'next/server';
 import { DOCUMENT_TYPES, type DocumentType } from '@mmgc/domain';
 import { DOCUMENT_MAX_BYTES, uploadCustomerDocument } from '@mmgc/kyc';
 import { ValidationError, idempotencyPayloadHash, withIdempotency } from '@mmgc/platform';
 import { getDb } from '@/server/db';
-import { authenticateRoute, getFilesS3, isSameOrigin, routeError, routeTranslations } from '@/server/documents';
+import {
+  UPLOAD_BODY_CAP, authenticateRoute, getFilesS3, isSameOrigin, readCappedBody, routeError, routeTranslations,
+} from '@/server/documents';
 import { IDEMPOTENCY_FIELD } from '@/lib/idempotency';
 
 export const dynamic = 'force-dynamic';
-
-/** Room for the multipart envelope and the small text fields around the file. */
-const ENVELOPE_BYTES = 256 * 1024;
 
 export async function POST(req: Request) {
   const t = await routeTranslations('documents');
   if (!isSameOrigin(req)) return NextResponse.json({ ok: false, message: t('errors.refused') }, { status: 403 });
   const auth = await authenticateRoute('documents.upload');
   if (!auth.ok) return NextResponse.json({ ok: false, message: auth.message }, { status: auth.status });
-  const declared = Number(req.headers.get('content-length') ?? '0');
-  if (declared > DOCUMENT_MAX_BYTES + ENVELOPE_BYTES) {
-    return NextResponse.json({ ok: false, message: t('upload.tooLarge'), fieldErrors: { file: t('upload.tooLarge') } }, { status: 413 });
+  const tooLarge = () => NextResponse.json({ ok: false, message: t('upload.tooLarge'), fieldErrors: { file: t('upload.tooLarge') } }, { status: 413 });
+  const contentType = req.headers.get('content-type') ?? '';
+  if (!/^multipart\/form-data;\s*boundary=/i.test(contentType)) {
+    return NextResponse.json({ ok: false, message: t('upload.failed') }, { status: 415 });
   }
+  if (Number(req.headers.get('content-length') ?? '0') > UPLOAD_BODY_CAP) return tooLarge();
   try {
+    const raw = await readCappedBody(req, UPLOAD_BODY_CAP);
+    if (raw === null) return tooLarge();
     let fd: FormData;
     try {
-      fd = await req.formData();
+      fd = await new Response(raw as Uint8Array<ArrayBuffer>, { headers: { 'content-type': contentType } }).formData();
     } catch {
       throw new ValidationError(t('upload.failed'));
     }

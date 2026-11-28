@@ -19,6 +19,7 @@ export interface DocView {
   rejectionReason: string | null;
   expiryDate: string | null;
   uploadedByName: string;
+  uploadedById: string;
   uploadedAt: string;
   supersededAt: string | null;
   /** Short-lived signed links (see server/documents.ts). */
@@ -53,4 +54,6 @@ export interface DocumentsPermissions {
   upload: boolean;
   verify: boolean;
   auditPack: boolean;
+  /** May confirm full PAN / account numbers (customers.edit or customers.create). */
+  idNumbers: boolean;
 }

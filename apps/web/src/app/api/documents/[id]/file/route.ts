@@ -25,15 +25,19 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   if (link !== 'OK') return text(t(link === 'EXPIRED' ? 'errors.linkExpired' : 'errors.refused'), 403);
   try {
     const f = await getDocumentFile(getDb(), await getFilesS3(), auth.user.actor, id);
+    // Images open in the browser; PDFs download unless the view link asks for ?inline=1 (M-7). ?download=1 always downloads.
+    const inline = url.searchParams.get('download') !== '1' && (f.mime.startsWith('image/') || url.searchParams.get('inline') === '1');
     const headers: Record<string, string> = {
       'Content-Type': f.mime,
-      'Content-Disposition': disposition(url.searchParams.get('download') === '1' ? 'attachment' : 'inline', f.name),
+      'Content-Disposition': disposition(inline ? 'inline' : 'attachment', f.name),
       'Cache-Control': 'private, no-store',
       'X-Content-Type-Options': 'nosniff',
+      'Cross-Origin-Resource-Policy': 'same-origin',
     };
     // Images get a locked-down policy; PDFs are left to the browser's own viewer.
     if (f.mime.startsWith('image/')) headers['Content-Security-Policy'] = "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'";
-    return new Response(new Uint8Array(f.bytes), { headers });
+    // getObjectBytes returns an ArrayBuffer-backed array: no copy needed.
+    return new Response(f.bytes as Uint8Array<ArrayBuffer>, { headers });
   } catch (e) {
     const { status, body } = await routeError(e);
     return text(body.message, status);

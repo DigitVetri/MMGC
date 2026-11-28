@@ -31,14 +31,18 @@ export interface AiReadResult {
   readAt: number;
 }
 
+/**
+ * I-3: no idempotency storage (`idempotency: false`) — the result holds AI-read personal data, which must never sit in
+ * idempotency_keys. A double-click reads twice; nothing is saved except the document's confidence map.
+ */
 export async function readWithAiAction(_p: ActionState<AiReadResult>, fd: FormData): Promise<ActionState<AiReadResult>> {
-  return gatedAction<AiReadResult>({ permission: 'documents.upload', idempotency: { form: fd, action: 'documents.readWithAi' } }, async (user) => {
+  return gatedAction<AiReadResult>({ permission: 'documents.upload', idempotency: false }, async (user) => {
     const t = await getTranslations('documents.read');
     const db = getDb();
     const ai = getAiProvider(db);
     if (!ai) throw new ValidationError(t('aiOffAction'));
     const documentId = str(fd, 'documentId');
-    const { fields } = await readDocumentWithAi(db, await getFilesS3(), ai, user.actor, documentId);
+    const { fields } = await readDocumentWithAi(db, await getFilesS3(), ai, user.actor, documentId, { qrUnreadable: fd.get('qrUnreadable') === 'on' });
     return { message: t('aiDone'), data: { documentId, fields, readAt: Date.now() } };
   });
 }

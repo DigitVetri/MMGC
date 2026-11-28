@@ -59,6 +59,10 @@ test('operations uploads, types the details and marks the checklist; compliance 
 
   // Checklist: Aadhaar is still with the customer.
   await page.getByTestId('cl-REGISTRATION-AADHAAR-WITH_CUSTOMER').check();
+  const save = page.getByRole('button', { name: 'Save Aadhaar' });
+  await save.click();
+  await expect(page.getByText('Checklist updated.')).toBeVisible();
+  await expect(save).toBeFocused();
   await expect(page.getByText(/Marked by Arun Operations/).first()).toBeVisible();
   await page.reload();
   await expect(page.getByTestId('cl-REGISTRATION-AADHAAR-WITH_CUSTOMER')).toBeChecked();

@@ -84,8 +84,9 @@ export function verifyDocumentLink(token: string | null, documentId: string, sta
   return exp * 1000 < now ? 'EXPIRED' : 'OK';
 }
 
-export const documentFileUrl = (documentId: string, staffId: string, opts: { download?: boolean } = {}) =>
-  `/api/documents/${documentId}/file?t=${signDocumentLink(documentId, staffId)}${opts.download ? '&download=1' : ''}`;
+/** download: always an attachment; inline: show a PDF in the browser (images are inline by default). */
+export const documentFileUrl = (documentId: string, staffId: string, opts: { download?: boolean; inline?: boolean } = {}) =>
+  `/api/documents/${documentId}/file?t=${signDocumentLink(documentId, staffId)}${opts.download ? '&download=1' : opts.inline ? '&inline=1' : ''}`;
 
 export interface RouteErrorBody {
   ok: false;
@@ -111,4 +112,32 @@ export async function routeError(e: unknown): Promise<{ status: number; body: Ro
   const code = (e as { code?: unknown } | null)?.code;
   console.error('[documents] unexpected error', { name: e instanceof Error ? e.name : typeof e, code: typeof code === 'string' ? code : null, ref });
   return { status: 500, body: { ok: false, message: tc('unexpectedErrorRef', { ref }) } };
+}
+
+/** Upload request cap: the 10 MB file limit plus room for the multipart envelope and the small text fields. */
+export const UPLOAD_BODY_CAP = 10 * 1024 * 1024 + 256 * 1024;
+
+/**
+ * Reads a request body but stops (and cancels the stream) as soon as it passes `cap` bytes, whatever the
+ * Content-Length said (or when there is none: chunked uploads). Returns null when the body is too large.
+ */
+export async function readCappedBody(req: Request, cap: number): Promise<Uint8Array | null> {
+  if (!req.body) return new Uint8Array(0);
+  const reader = req.body.getReader();
+  const parts: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > cap) {
+      await reader.cancel().catch(() => undefined);
+      return null;
+    }
+    parts.push(value);
+  }
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const p of parts) { out.set(p, at); at += p.byteLength; }
+  return out;
 }

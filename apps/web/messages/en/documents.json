@@ -117,7 +117,13 @@
     "confirm": "Confirm details",
     "confirming": "Saving…",
     "confirmed": "Details saved.",
-    "confirmedBy": "These details were confirmed by a person."
+    "confirmedBy": "These details were confirmed by a person.",
+    "qrUnreadable": "The QR code on this Aadhaar could not be read",
+    "qrUnreadableHint": "A printed Aadhaar goes to the AI reader only when its QR code cannot be read. Scan the QR code first.",
+    "qrVerified": "This customer's Aadhaar was read from its QR code, so the printed card is not sent to AI.",
+    "checked": "I checked this against the document",
+    "checkLowFirst": "Tick \"I checked this\" for every highlighted field before confirming.",
+    "idNumbersOnlyDesk": "Front desk or Compliance confirms ID numbers."
   },
   "verify": {
     "title": "Verification",
@@ -151,7 +157,9 @@
     "whatsappLabel": "Request missing documents on WhatsApp (opens WhatsApp)",
     "noPhone": "Add a WhatsApp number for this customer to send a request.",
     "allHere": "All required documents are with us.",
-    "missing": "Missing: {items}"
+    "missing": "Missing: {items}",
+    "save": "Save",
+    "saveLabel": "Save {item}"
   },
   "auditPack": {
     "button": "Download audit pack",
@@ -180,5 +188,9 @@
     "removeItem": "Remove item {label}",
     "addChecklist": "Add checklist",
     "removeChecklist": "Remove checklist {label}"
+  },
+  "whatsappText": {
+    "en": "Dear customer, to complete your records with us we still need: {items}. Please bring or send them at your convenience. Thank you.",
+    "ta": "வணக்கம். உங்கள் பதிவை முடிக்க பின்வரும் ஆவணங்கள் இன்னும் தேவை: {items}. உங்களுக்கு வசதியான நேரத்தில் கொண்டு வரவும் அல்லது அனுப்பவும். நன்றி."
   }
 }

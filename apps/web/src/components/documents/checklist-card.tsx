@@ -1,9 +1,8 @@
 'use client';
 // Owner: T3. Document checklist: each item "with us / with customer / not marked" with who and when.
-import { useRef } from 'react';
 import { useFormatter, useTranslations } from 'next-intl';
 import { CHECKLIST_STATUSES } from '@mmgc/domain';
-import { Alert, Badge, Card, buttonClass } from '@mmgc/ui';
+import { Alert, Badge, Button, Card, buttonClass } from '@mmgc/ui';
 import { useFormAction } from '@/components/use-form-action';
 import { IDLE, type ActionState } from '@/lib/action-state';
 import { markChecklistAction, recordDocumentsRequestedAction } from './actions';
@@ -12,16 +11,16 @@ import type { ChecklistDto, ChecklistItemDto } from './types';
 function ChecklistRow({ customerId, requestType, item, canMark }: { customerId: string; requestType: string; item: ChecklistItemDto; canMark: boolean }) {
   const t = useTranslations('documents.checklist');
   const format = useFormatter();
-  const formRef = useRef<HTMLFormElement>(null);
   const { state, pending, onSubmit } = useFormAction(markChecklistAction, IDLE as ActionState);
   const name = `cl-${requestType}-${item.code}`;
   return (
     <li className="px-4 py-3">
-      <form ref={formRef} method="post" onSubmit={onSubmit} aria-busy={pending}>
+      {/* Explicit Save (no submit on change), so arrow keys move between options and focus stays on Save after it (M-11). */}
+      <form method="post" onSubmit={onSubmit} aria-busy={pending}>
         <input type="hidden" name="customerId" value={customerId} />
         <input type="hidden" name="requestType" value={requestType} />
         <input type="hidden" name="itemCode" value={item.code} />
-        <fieldset className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between" disabled={!canMark || pending}>
+        <fieldset className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between" disabled={!canMark}>
           <legend className="sr-only">{t('statusLegend', { item: item.label })}</legend>
           <div className="min-w-0">
             <p className="font-medium text-ink">{item.label}</p>
@@ -35,8 +34,7 @@ function ChecklistRow({ customerId, requestType, item, canMark }: { customerId: 
               )}
             </div>
           </div>
-          {/* key: re-sync the checked radio with the saved status after each refresh */}
-          <div key={item.status} className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {CHECKLIST_STATUSES.map((s) => (
               <label
                 key={s}
@@ -49,14 +47,19 @@ function ChecklistRow({ customerId, requestType, item, canMark }: { customerId: 
                   defaultChecked={item.status === s}
                   className="accent-[var(--color-navy)]"
                   data-testid={`${name}-${s}`}
-                  onChange={() => formRef.current?.requestSubmit()}
                 />
                 {t(s)}
               </label>
             ))}
+            {canMark && (
+              <Button type="submit" size="sm" aria-busy={pending}>
+                {t('save')}<span className="sr-only"> {item.label}</span>
+              </Button>
+            )}
           </div>
         </fieldset>
         {state.status === 'error' && <div className="mt-2"><Alert tone="danger">{state.message}</Alert></div>}
+        {state.status === 'ok' && <p role="status" className="mt-1 text-xs text-ok">{state.message}</p>}
       </form>
     </li>
   );

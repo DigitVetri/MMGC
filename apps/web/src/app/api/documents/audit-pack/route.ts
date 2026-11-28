@@ -1,6 +1,6 @@
 // Owner: T3. Audit pack download (documents.auditPack: COMPLIANCE, MD). A same-origin form POST (not a GET link),
-// so it cannot be triggered by a link or a prefetch; buildAuditPack writes the audit row and the timeline event.
-import { buildAuditPack } from '@mmgc/kyc';
+// so it cannot be triggered by a link or a prefetch; streamAuditPack writes the audit row and the timeline event.
+import { streamAuditPack } from '@mmgc/kyc';
 import { getDb } from '@/server/db';
 import { authenticateRoute, getFilesS3, isSameOrigin, routeError, routeTranslations } from '@/server/documents';
 
@@ -17,13 +17,15 @@ export async function POST(req: Request) {
   try {
     const fd = await req.formData();
     const customerId = fd.get('customerId');
-    const pack = await buildAuditPack(getDb(), await getFilesS3(), auth.user.actor, typeof customerId === 'string' ? customerId : '');
-    return new Response(new Uint8Array(pack.bytes), {
+    // Streamed: one stored file at a time from S3, never the whole pack in memory (the audit row is written first).
+    const pack = await streamAuditPack(getDb(), await getFilesS3(), auth.user.actor, typeof customerId === 'string' ? customerId : '');
+    return new Response(pack.stream, {
       headers: {
         'Content-Type': 'application/zip',
         'Content-Disposition': `attachment; filename="${pack.filename}"`,
         'Cache-Control': 'private, no-store',
         'X-Content-Type-Options': 'nosniff',
+        'Cross-Origin-Resource-Policy': 'same-origin',
       },
     });
   } catch (e) {
