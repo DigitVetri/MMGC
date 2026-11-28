@@ -55,7 +55,7 @@ export function GroupedLoansTable({ groups, grand }: { groups: LoanGroupView[]; 
   );
 
   return (
-    <div className="overflow-x-auto rounded-xl border border-line bg-surface">
+    <div className="relative overflow-x-auto rounded-xl border border-line bg-surface">
       <table data-cards className="w-full border-collapse text-sm">
         <caption className="sr-only">{t('tableCaption')}</caption>
         <thead className="bg-sunken text-left text-xs uppercase tracking-wide text-muted">

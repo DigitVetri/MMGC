@@ -283,7 +283,7 @@ async function LoansTab({ h, actor }: { h: Customer360Header; actor: Actor }) {
     <div className="space-y-6">
       <section className="space-y-3">
         <H className="font-serif text-lg text-ink">{t('loans.splitTitle')}</H>
-        <div className="overflow-x-auto rounded-xl border border-line bg-surface">
+        <div className="relative overflow-x-auto rounded-xl border border-line bg-surface">
           <table data-cards className="w-full border-collapse text-sm">
             <caption className="sr-only">{t('loans.splitCaption')}</caption>
             <thead className="bg-sunken text-left text-xs uppercase tracking-wide text-muted">
