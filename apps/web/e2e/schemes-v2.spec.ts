@@ -66,7 +66,7 @@ test('an MD creates a v2 scheme choosing every rule, checks the sample, then add
   await expect(sample.getByText('₹1,00,000 × 3% a month ÷ 30 × 30 days = ₹3,000')).toBeVisible();
   await expect(sample.getByText('₹1,00,000 × 3% a month ÷ 30 × 15 days = ₹1,500')).toBeVisible();
   await expect(sample.getByText(/: ₹3,000 × 2% a month ÷ 30 × 8 days = ₹16$/)).toBeVisible();
-  await expect(sample.getByText('₹1,04,516.00')).toBeVisible();
+  await expect(sample.getByText('₹1,04,516.00', { exact: true })).toBeVisible();
   await expect(sample.getByText('Feb 14, 2026 up to Feb 28, 2026 · 15 days')).toBeVisible();
   await sample.getByLabel('Number of days').fill('10');
   await sample.getByLabel('The loan is closed on the last day (applies the minimum days)').check();
