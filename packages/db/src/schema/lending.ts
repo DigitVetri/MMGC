@@ -52,5 +52,7 @@ export const goldRates = pgTable(
     check('gold_rates_positive', sql`${t.ratePaisePerGram} > 0`),
     check('gold_rates_two_person', sql`${t.decidedBy} IS NULL OR ${t.proposedBy} IS NULL OR ${t.decidedBy} <> ${t.proposedBy}`),
     check('gold_rates_decided_consistent', sql`(${t.status} = 'PROPOSED') = (${t.decidedAt} IS NULL)`),
+    // A decided rate always names who decided it; a proposed one never does.
+    check('gold_rates_decided_by_consistent', sql`(${t.status} = 'PROPOSED') = (${t.decidedBy} IS NULL)`),
   ],
 );

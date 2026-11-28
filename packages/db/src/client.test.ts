@@ -16,3 +16,13 @@ describe('test database', () => {
     expect(r.rows[0]).toEqual({ n: 1 });
   });
 });
+
+describe('error helpers', () => {
+  it('recognises invalid text for a typed column (22P02), e.g. a bad uuid', async () => {
+    const { isInvalidTextRepresentation, isUniqueViolation } = await import('./errors');
+    const err = await t.db.execute(sql`SELECT 'not-a-uuid'::uuid`).catch((e: unknown) => e);
+    expect(isInvalidTextRepresentation(err)).toBe(true);
+    expect(isUniqueViolation(err)).toBe(false);
+    expect(isInvalidTextRepresentation(new Error('x'))).toBe(false);
+  });
+});

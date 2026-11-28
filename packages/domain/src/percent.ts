@@ -17,10 +17,13 @@ export function parsePercentToBps(input: string): number {
   return whole * 100 + frac;
 }
 
-/** 275 -> "2.75%", 300 -> "3%". */
+/** 275 -> "2.75%", 300 -> "3%", -50 -> "-0.5%". Basis points must be an integer. */
 export function formatBps(bps: number): string {
-  const whole = Math.trunc(bps / 100);
-  const frac = Math.abs(bps % 100);
-  if (frac === 0) return `${whole}%`;
-  return `${whole}.${frac.toString().padStart(2, '0').replace(/0$/, '')}%`;
+  if (!Number.isInteger(bps)) throw new RangeError('Basis points must be a whole number');
+  const sign = bps < 0 ? '-' : '';
+  const abs = Math.abs(bps);
+  const whole = Math.trunc(abs / 100);
+  const frac = abs % 100;
+  if (frac === 0) return `${sign}${whole}%`;
+  return `${sign}${whole}.${frac.toString().padStart(2, '0').replace(/0$/, '')}%`;
 }

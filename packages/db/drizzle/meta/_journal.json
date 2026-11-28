@@ -85,6 +85,13 @@
       "when": 1795815653028,
       "tag": "0011_system",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1795827379197,
+      "tag": "0012_gold_rates_delete_guard",
+      "breakpoints": true
     }
   ]
 }
