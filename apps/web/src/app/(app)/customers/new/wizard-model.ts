@@ -70,7 +70,10 @@ const blankToNull = (s: string) => (s.trim() === '' ? null : s.trim());
 
 // ---------- draft ----------
 
-export const DRAFT_KEY = 'mmgc.registration.draft.v1';
+/** One draft per staff member on a device (a shared desk never shows one person's draft to another). */
+export const draftKey = (staffId: string) => `mmgc.registration.draft.v1:${staffId}`;
+/** A draft older than this is dropped on load (an abandoned registration should not linger with personal data). */
+export const DRAFT_MAX_AGE_MS = 12 * 60 * 60 * 1000;
 export type DraftStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
 /**
@@ -81,35 +84,63 @@ export function draftFromData(d: WizardData): WizardData {
   return { ...d, aadhaarInput: isFullAadhaarInput(d.aadhaarInput) ? '' : d.aadhaarInput, pan: '', accountNumber: '' };
 }
 
-export function saveDraft(storage: DraftStorage | null, d: WizardData): void {
+export function saveDraft(storage: DraftStorage | null, staffId: string, d: WizardData, now = Date.now()): void {
   try {
-    storage?.setItem(DRAFT_KEY, JSON.stringify({ savedAt: Date.now(), data: draftFromData(d) }));
+    storage?.setItem(draftKey(staffId), JSON.stringify({ savedAt: now, data: draftFromData(d) }));
   } catch {
     // Private mode / blocked storage: the wizard still works, just without a draft.
   }
 }
 
-export function loadDraft(storage: DraftStorage | null): { savedAt: number; data: WizardData } | null {
+/** `keepBranch`: only staff who may choose the branch get the saved branch back (others always use their own). */
+export function loadDraft(
+  storage: DraftStorage | null, staffId: string, opts: { keepBranch: boolean; now?: number },
+): { savedAt: number; data: WizardData } | null {
   try {
-    const raw = storage?.getItem(DRAFT_KEY);
+    const raw = storage?.getItem(draftKey(staffId));
     if (!raw) return null;
     const parsed = JSON.parse(raw) as { savedAt?: unknown; data?: Partial<WizardData> };
     if (typeof parsed.savedAt !== 'number' || typeof parsed.data !== 'object' || parsed.data === null) return null;
+    if ((opts.now ?? Date.now()) - parsed.savedAt > DRAFT_MAX_AGE_MS) {
+      storage?.removeItem(draftKey(staffId));
+      return null;
+    }
     const base = emptyWizard();
     const data = { ...base, ...parsed.data, override: { ...base.override, ...parsed.data.override } };
     if (!Array.isArray(data.phones) || data.phones.length === 0) data.phones = base.phones;
+    if (!opts.keepBranch) data.branchId = '';
     return { savedAt: parsed.savedAt, data: draftFromData(data) };
   } catch {
     return null;
   }
 }
 
-export function clearDraft(storage: DraftStorage | null): void {
+export function clearDraft(storage: DraftStorage | null, staffId: string): void {
   try {
-    storage?.removeItem(DRAFT_KEY);
+    storage?.removeItem(draftKey(staffId));
   } catch {
     // ignore
   }
+}
+
+// ---------- QR consistency ----------
+
+const comparable = (s: string | null | undefined) => (s ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+/**
+ * Fields read from the Secure QR that the form now shows differently (case, spaces and punctuation ignored). Any
+ * difference means the saved details are no longer the ones UIDAI signed, so the server saves the QR as UNVERIFIED.
+ */
+export function qrDetailMismatches(
+  qr: { name: string; address: string; pincode: string; careOf: string },
+  form: { fullName: string; address: string; pincode: string | null; careOf: string | null },
+): ('fullName' | 'address' | 'pincode' | 'careOf')[] {
+  const out: ('fullName' | 'address' | 'pincode' | 'careOf')[] = [];
+  if (comparable(qr.name) !== comparable(form.fullName)) out.push('fullName');
+  if (comparable(qr.address) !== comparable(form.address)) out.push('address');
+  if (comparable(qr.pincode) !== comparable(form.pincode)) out.push('pincode');
+  if (comparable(qr.careOf) !== comparable(form.careOf)) out.push('careOf');
+  return out;
 }
 
 // ---------- payloads ----------

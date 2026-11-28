@@ -1,5 +1,4 @@
 import 'server-only';
-import type { AadhaarQrOutcome } from '@mmgc/customers';
 import type { Gender, MobileMatchResult } from '@mmgc/domain';
 import { matchAadhaarMobile, readAadhaarQr, type AadhaarQrDecoded } from '@mmgc/kyc';
 import type { QrSummary } from './wizard-model';
@@ -33,10 +32,6 @@ export function readQr(qrText: string): QrRead {
       pincode: d.pincode, aadhaarLast4: d.aadhaarLast4, hasMobileHash: d.hasMobileHash,
     },
   };
-}
-
-export function qrOutcome(read: QrRead): AadhaarQrOutcome | null {
-  return read.ok ? { status: read.summary.status, scannedAt: new Date() } : null;
 }
 
 export function mobileMatch(read: QrRead | null, phone: string): MobileMatchResult {

@@ -1,14 +1,17 @@
 'use server';
 import { revalidatePath } from 'next/cache';
-import { findDuplicateCandidates, registerCustomer, type DedupeInput, type DuplicateCandidate } from '@mmgc/customers';
+import { DuplicateCustomerError, findDuplicateCandidates, registerCustomer, type DedupeInput, type DuplicateCandidate } from '@mmgc/customers';
 import { normalizeMobile, type MobileMatchResult } from '@mmgc/domain';
 import { ValidationError } from '@mmgc/platform';
 import type { ActionState } from '@/lib/action-state';
 import { gatedAction, json, runAction, str } from '@/server/action';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
-import { mobileMatch, qrOutcome, readQr, type QrReadFailure } from './qr';
+import { mobileMatch, readQr, type QrReadFailure } from './qr';
+import { buildRegisterInput } from './register-input';
 import type { QrSummary } from './wizard-model';
+
+export type RegisterResult = { customerId: string; cid: string; duplicates?: undefined } | { duplicates: DuplicateCandidate[]; customerId?: undefined; cid?: undefined };
 
 export type QrStepResult = { ok: true; summary: QrSummary } | { ok: false; reason: QrReadFailure };
 
@@ -42,38 +45,23 @@ export async function findDuplicatesAction(input: DedupeInput): Promise<ActionSt
 }
 
 /**
- * Step 5: save. `payload` is the wizard's JSON (toRegisterPayload); `qrText` (optional) is re-read here so the QR
- * status, Aadhaar last 4 / name and each phone's Aadhaar match come from the server, not from the form.
+ * Step 5: save. `payload` is the wizard's JSON (toRegisterPayload); `qrText` (optional) is re-read here, and
+ * buildRegisterInput derives every QR-dependent value from that server read (see register-input.ts).
+ * A duplicate that appeared since step 4 comes back as `{ duplicates }` so the wizard can show it again.
  */
-export async function registerCustomerAction(_p: ActionState, fd: FormData): Promise<ActionState<{ customerId: string; cid: string }>> {
-  return gatedAction({ permission: 'customers.create', idempotency: { form: fd, action: 'customers.register' } }, async (user) => {
-    const payload = json(fd, 'payload');
-    if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
-      throw new ValidationError('The form could not be read. Reload the page and try again.');
-    }
-    const input = { ...(payload as Record<string, unknown>) };
-    delete input.aadhaarQr;
+export async function registerCustomerAction(_p: ActionState, fd: FormData): Promise<ActionState<RegisterResult>> {
+  return gatedAction<RegisterResult>({ permission: 'customers.create', idempotency: { form: fd, action: 'customers.register' } }, async (user) => {
     const qrText = str(fd, 'qrText').trim();
-    if (qrText) {
-      const read = readQr(qrText);
-      const outcome = qrOutcome(read);
-      if (read.ok && outcome) {
-        input.aadhaarQr = outcome;
-        input.aadhaarLast4 = read.summary.aadhaarLast4;
-        input.aadhaarName = read.summary.name;
-        if (Array.isArray(input.phones)) {
-          input.phones = input.phones.map((p: unknown) => {
-            const phone = typeof p === 'object' && p !== null ? (p as Record<string, unknown>) : {};
-            const m = normalizeMobile(String(phone.phone ?? ''));
-            return { ...phone, aadhaarMatch: m ? (read.summary.hasMobileHash ? mobileMatch(read, m) : 'NOT_IN_QR') : 'UNCHECKED' };
-          });
-        }
-      }
-    } else if (Array.isArray(input.phones)) {
-      input.phones = input.phones.map((p: unknown) => ({ ...(p as object), aadhaarMatch: 'UNCHECKED' }));
+    const read = qrText ? readQr(qrText) : null;
+    const serverQr = read?.ok ? { summary: read.summary, matchMobile: (m: string) => mobileMatch(read, m) } : null;
+    const input = buildRegisterInput(json(fd, 'payload'), serverQr);
+    try {
+      const r = await registerCustomer(getDb(), user.actor, input);
+      revalidatePath('/customers');
+      return { data: r };
+    } catch (e) {
+      if (e instanceof DuplicateCustomerError) return { data: { duplicates: e.candidates } };
+      throw e;
     }
-    const r = await registerCustomer(getDb(), user.actor, input);
-    revalidatePath('/customers');
-    return { data: r };
   });
 }

@@ -7,20 +7,27 @@ import { parseCid } from '@mmgc/domain';
 import { Alert, Badge, Button, DataTable, Input, Money, SidePanel, buttonClass } from '@mmgc/ui';
 import { useListPanel } from '@/components/use-list-panel';
 import { searchCustomersAction } from './actions';
+import { CUSTOMERS_SEARCH_KEY, browserStorages, ensureClientPiiOwner } from './client-pii';
 import type { CustomerListItem, CustomerPageData } from './list-rows';
 
 /** Search text is kept per browser tab (sessionStorage), so Back from a customer's full page keeps the search. */
-const SEARCH_KEY = 'mmgc.customers.search';
-const readSearch = () => { try { return sessionStorage.getItem(SEARCH_KEY) ?? ''; } catch { return ''; } };
-const writeSearch = (v: string) => { try { if (v) sessionStorage.setItem(SEARCH_KEY, v); else sessionStorage.removeItem(SEARCH_KEY); } catch { /* blocked */ } };
+const readSearch = () => { try { return browserStorages().session?.getItem(CUSTOMERS_SEARCH_KEY) ?? ''; } catch { return ''; } };
+const writeSearch = (v: string) => {
+  try {
+    const s = browserStorages().session;
+    if (v) s?.setItem(CUSTOMERS_SEARCH_KEY, v); else s?.removeItem(CUSTOMERS_SEARCH_KEY);
+  } catch { /* blocked */ }
+};
 
 /**
  * Customers list: server-paged / server-sorted, search by POST, side panel over the list (F2).
  * The panel body is the `children` slot (T4 mounts the Customer 360 panel there).
  */
 export function CustomersBrowser({
-  initial, panelTitle, panelSubtitle, children,
+  staffId, initial, panelTitle, panelSubtitle, children,
 }: {
+  /** Signed-in staff member: a different person on this device first clears the previous one's search and drafts. */
+  staffId: string;
   /** The unfiltered page for the URL's ?page=&sort= (server-rendered). */
   initial: CustomerPageData;
   panelTitle: string;
@@ -52,8 +59,11 @@ export function CustomersBrowser({
 
   // Restore the tab's search once, after hydration.
   useEffect(() => {
+    const { local, session } = browserStorages();
+    ensureClientPiiOwner(local, session, staffId);
     const saved = readSearch();
     if (saved) { setText(saved); setSearch({ text: saved, page: 1 }); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once on mount
   }, []);
   // Re-run the active search when it or the sort changes.
   useEffect(() => { if (search) run(search); }, [search, run]);

@@ -15,7 +15,7 @@ export default async function NewCustomerPage() {
   return (
     <div className="space-y-6">
       <PageHeader title={t('title')} subtitle={t('subtitle')} />
-      <RegistrationWizard branches={branches} defaultBranchId={user.actor.branchId} />
+      <RegistrationWizard staffId={user.actor.staffId} branches={branches} defaultBranchId={user.actor.branchId} />
     </div>
   );
 }

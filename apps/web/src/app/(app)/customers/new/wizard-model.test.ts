@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DRAFT_KEY, clearDraft, draftFromData, emptyWizard, loadDraft, nameMatchScore, saveDraft, stepErrors, toDedupeInput, toRegisterPayload,
-  type WizardData,
+  DRAFT_MAX_AGE_MS, clearDraft, draftFromData, draftKey, emptyWizard, loadDraft, nameMatchScore, qrDetailMismatches, saveDraft, stepErrors,
+  toDedupeInput, toRegisterPayload, type WizardData,
 } from './wizard-model';
 
 const VALID_AADHAAR = '234123412346';
@@ -45,22 +45,43 @@ describe('draft (localStorage)', () => {
     expect(draftFromData(filled({ aadhaarInput: '2346' })).aadhaarInput).toBe('2346');
   });
 
-  it('saves, loads and clears; a broken or blocked storage never throws', () => {
+  it('saves, loads and clears per staff member; a broken or blocked storage never throws', () => {
     const s = new MemoryStorage();
-    saveDraft(s, filled());
-    const loaded = loadDraft(s)!;
+    saveDraft(s, 'staff-a', filled());
+    const loaded = loadDraft(s, 'staff-a', { keepBranch: true })!;
     expect(loaded.data.fullName).toBe('Kumar Ramasamy');
     expect(loaded.data.pan).toBe('');
     expect(loaded.savedAt).toBeTypeOf('number');
-    clearDraft(s);
-    expect(loadDraft(s)).toBeNull();
-    s.setItem(DRAFT_KEY, '{not json');
-    expect(loadDraft(s)).toBeNull();
+    expect(s.getItem(draftKey('staff-a'))).not.toBeNull();
+    // Another staff member on the same device never sees it.
+    expect(loadDraft(s, 'staff-b', { keepBranch: true })).toBeNull();
+    clearDraft(s, 'staff-a');
+    expect(loadDraft(s, 'staff-a', { keepBranch: true })).toBeNull();
+    s.setItem(draftKey('staff-a'), '{not json');
+    expect(loadDraft(s, 'staff-a', { keepBranch: true })).toBeNull();
     const blocked = { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); }, removeItem() { throw new Error('blocked'); } };
-    expect(loadDraft(blocked)).toBeNull();
-    expect(() => saveDraft(blocked, filled())).not.toThrow();
-    expect(() => clearDraft(blocked)).not.toThrow();
-    expect(loadDraft(null)).toBeNull();
+    expect(loadDraft(blocked, 'staff-a', { keepBranch: true })).toBeNull();
+    expect(() => saveDraft(blocked, 'staff-a', filled())).not.toThrow();
+    expect(() => clearDraft(blocked, 'staff-a')).not.toThrow();
+    expect(loadDraft(null, 'staff-a', { keepBranch: true })).toBeNull();
+  });
+
+  it('drops drafts older than 12 hours, and restores the branch only for staff who may choose it', () => {
+    const s = new MemoryStorage();
+    const t0 = Date.UTC(2026, 10, 28, 4, 0, 0);
+    saveDraft(s, 'staff-a', filled({ branchId: 'b2' }), t0);
+    expect(loadDraft(s, 'staff-a', { keepBranch: true, now: t0 + DRAFT_MAX_AGE_MS - 1 })!.data.branchId).toBe('b2');
+    expect(loadDraft(s, 'staff-a', { keepBranch: false, now: t0 + 1 })!.data.branchId).toBe('');
+    expect(loadDraft(s, 'staff-a', { keepBranch: true, now: t0 + DRAFT_MAX_AGE_MS + 1 })).toBeNull();
+    expect(s.getItem(draftKey('staff-a'))).toBeNull();
+  });
+});
+
+describe('qrDetailMismatches', () => {
+  it('lists QR fields that were changed (ignoring case, spaces and punctuation)', () => {
+    const q = { name: 'Kumar Ramasamy', address: '12, Gandhi St', pincode: '641001', careOf: 'S/O Ramasamy' };
+    expect(qrDetailMismatches(q, { fullName: 'kumar  ramasamy', address: '12 gandhi st', pincode: '641001', careOf: 'S/O Ramasamy' })).toEqual([]);
+    expect(qrDetailMismatches(q, { fullName: 'Kumar R', address: 'Other', pincode: '641002', careOf: '' })).toEqual(['fullName', 'address', 'pincode', 'careOf']);
   });
 });
 

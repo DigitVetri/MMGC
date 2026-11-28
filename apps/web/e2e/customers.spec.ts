@@ -71,6 +71,12 @@ test('Operations registers a customer by hand; the vault keeps the numbers, the 
   const row = page.locator(`[data-row-id="${cid}"]`);
   await expect(row).toContainText(`${mobile.slice(0, 2)}XXXX${mobile.slice(-4)}`);
   await expect(page.locator('main')).not.toContainText(AADHAAR);
+  // Consent given at registration, withdrawn from the panel; dates show as DD-MM-YYYY.
+  await expect(panel.getByText('17-05-1980')).toBeVisible();
+  await expect(panel.getByText('The customer agreed to receive offers on WhatsApp.')).toBeVisible();
+  await panel.getByRole('button', { name: 'Stop WhatsApp offers' }).click();
+  await expect(panel.getByText('Saved: no more WhatsApp offers to this customer.')).toBeVisible();
+  await expect(panel.getByText('No offers on WhatsApp.')).toBeVisible();
 });
 
 test('a possible duplicate needs "a different person" and a reason, and is flagged', async ({ page }, info) => {

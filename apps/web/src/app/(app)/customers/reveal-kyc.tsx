@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { Alert, Button, Field, Textarea } from '@mmgc/ui';
 import { SubmitButton } from '@/components/submit-button';
@@ -8,26 +8,32 @@ import { IDLE, type ActionState } from '@/lib/action-state';
 import { revealKycAction } from './actions';
 
 /** How long a revealed value stays on screen before it is hidden again. */
-const SHOW_MS = 60_000;
+export const REVEAL_SHOW_MS = 60_000;
+
+type Props = { customerId: string; secretId: string; masked: string; label: string };
 
 /**
  * Compliance-only "Show full number": a typed reason, then the value for a minute (audited on the server).
- * Exported for the Customer 360 (T4) to reuse: `<RevealKyc customerId secretId masked />`.
+ * Hiding (button or timeout) remounts the inner form, so the value is dropped from component state as well as the
+ * screen. Exported for the Customer 360 (T4) to reuse: `<RevealKyc customerId secretId masked label />`.
  */
-export function RevealKyc({ customerId, secretId, masked, label }: { customerId: string; secretId: string; masked: string; label: string }) {
+export function RevealKyc(props: Props) {
+  const [generation, setGeneration] = useState(0);
+  const hide = useCallback(() => setGeneration((g) => g + 1), []);
+  return <RevealKycInner key={generation} {...props} onHide={hide} />;
+}
+
+function RevealKycInner({ customerId, secretId, masked, label, onHide }: Props & { onHide: () => void }) {
   const t = useTranslations('customers');
   const [openForm, setOpenForm] = useState(false);
-  const [shown, setShown] = useState<string | null>(null);
   const { state, pending, onSubmit } = useFormAction(revealKycAction, IDLE as ActionState<{ secretId: string; secret: string }>);
+  const shown = state.status === 'ok' && state.data?.secretId === secretId ? state.data.secret : null;
 
   useEffect(() => {
-    if (state.status === 'ok' && state.data?.secretId === secretId) {
-      setShown(state.data.secret);
-      setOpenForm(false);
-      const timer = setTimeout(() => setShown(null), SHOW_MS);
-      return () => clearTimeout(timer);
-    }
-  }, [state, secretId]);
+    if (!shown) return;
+    const timer = setTimeout(onHide, REVEAL_SHOW_MS);
+    return () => clearTimeout(timer);
+  }, [shown, onHide]);
 
   const fieldId = `reveal-reason-${secretId}`;
   const fe = state.status === 'error' ? state.fieldErrors ?? {} : {};
@@ -36,7 +42,7 @@ export function RevealKyc({ customerId, secretId, masked, label }: { customerId:
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-medium tabular-nums">{shown ?? masked}</span>
         {shown ? (
-          <Button size="sm" variant="ghost" onClick={() => setShown(null)}>{t('reveal.hide')}</Button>
+          <Button size="sm" variant="ghost" onClick={onHide}>{t('reveal.hide')}</Button>
         ) : !openForm && (
           <Button size="sm" variant="secondary" onClick={() => setOpenForm(true)} aria-label={t('reveal.showFor', { label })}>{t('reveal.show')}</Button>
         )}

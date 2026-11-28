@@ -27,7 +27,9 @@
     "inputHint": "The full 12-digit number (kept encrypted), or only the last 4 digits. You can leave it empty.",
     "verifiedShort": "QR verified",
     "notVerifiedShort": "QR not verified",
-    "manualShort": "Typed by hand (not verified)"
+    "manualShort": "Typed by hand (not verified)",
+    "fromQrNote": "Date of birth and gender come from the Aadhaar QR and cannot be changed here.",
+    "changedFromQr": "You changed {fields} from what the Aadhaar QR says. The customer will be saved as “Aadhaar not verified”."
   },
   "qrErrors": {
     "NOT_SECURE_QR": "This is not an Aadhaar Secure QR. Scan the large QR on the Aadhaar letter or e-Aadhaar, or enter the details manually.",
@@ -63,8 +65,15 @@
     "ifsc": "IFSC",
     "bankName": "Bank name"
   },
-  "genders": { "MALE": "Male", "FEMALE": "Female", "OTHER": "Other" },
-  "languages": { "ta": "Tamil", "en": "English" },
+  "genders": {
+    "MALE": "Male",
+    "FEMALE": "Female",
+    "OTHER": "Other"
+  },
+  "languages": {
+    "ta": "Tamil",
+    "en": "English"
+  },
   "mobile": {
     "check": "Check against Aadhaar",
     "checkN": "Check mobile {n} against Aadhaar",
@@ -108,7 +117,9 @@
     "otherBranch": "Another branch",
     "confirm": "This is a different person",
     "reason": "Why is this a different person?",
-    "reasonHint": "Recorded in the audit log. The customer is marked “Possible duplicate”."
+    "reasonHint": "Recorded in the audit log. The customer is marked “Possible duplicate”.",
+    "newSinceCheck": "Someone else registered a possible match while you were working. Check the list again before saving.",
+    "more": "{count, plural, one {# more possible match is} other {# more possible matches are}} not listed here. Ticking the box covers all of them."
   },
   "review": {
     "documents": "Document photos",
@@ -119,7 +130,10 @@
     "save": "Save customer",
     "saving": "Saving…"
   },
-  "nav": { "back": "Back", "continue": "Continue" },
+  "nav": {
+    "back": "Back",
+    "continue": "Continue"
+  },
   "done": {
     "title": "Registered as {cid}",
     "body": "{name} is saved as {cid}.",

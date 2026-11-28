@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useRef, useState, useTransition, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 import type { DuplicateCandidate } from '@mmgc/customers';
@@ -10,17 +10,22 @@ import { Alert, Badge, Button, Field, Input, Select, Textarea, buttonClass } fro
 import { SubmitButton } from '@/components/submit-button';
 import { useFormAction } from '@/components/use-form-action';
 import { IDLE, type ActionState } from '@/lib/action-state';
-import { checkMobileAction, findDuplicatesAction, readAadhaarQrAction, registerCustomerAction } from './actions';
+import { browserStorages, ensureClientPiiOwner } from '../client-pii';
+import { formatDateIN } from '../format';
+import { checkMobileAction, findDuplicatesAction, readAadhaarQrAction, registerCustomerAction, type RegisterResult } from './actions';
 import {
   AadhaarCameraScanner, uploadRegistrationDocuments, type CapturedDocument, type RegistrationDocumentType, type UploadOutcome,
 } from './integrations';
 import {
-  WIZARD_STEPS, clearDraft, emptyWizard, loadDraft, nameMatchScore, saveDraft, stepErrors, toDedupeInput, toRegisterPayload,
+  WIZARD_STEPS, clearDraft, emptyWizard, loadDraft, nameMatchScore, qrDetailMismatches, saveDraft, stepErrors, toDedupeInput, toRegisterPayload,
   type WizardData, type WizardStep,
 } from './wizard-model';
 
-const storage = () => { try { return window.localStorage; } catch { return null; } };
+const storage = () => browserStorages().local;
 const MAX_PHONES = 5;
+/** Candidates listed on screen; the override still covers every one returned. */
+const SHOW_CANDIDATES = 20;
+const idsKey = (c: DuplicateCandidate[] | null) => (c ?? []).map((x) => x.customerId).sort().join(',');
 
 export interface BranchOption { id: string; name: string }
 
@@ -29,7 +34,9 @@ export interface BranchOption { id: string; name: string }
  * Phone-first single column; a draft autosaves to this browser (no full Aadhaar / PAN / account numbers) and is
  * cleared on save.
  */
-export function RegistrationWizard({ branches, defaultBranchId }: { branches: BranchOption[] | null; defaultBranchId: string }) {
+export function RegistrationWizard({
+  staffId, branches, defaultBranchId,
+}: { staffId: string; branches: BranchOption[] | null; defaultBranchId: string }) {
   const t = useTranslations('registration');
   const [data, setData] = useState<WizardData>(() => ({ ...emptyWizard(), branchId: branches ? defaultBranchId : '' }));
   const [stepIndex, setStepIndex] = useState(0);
@@ -41,6 +48,10 @@ export function RegistrationWizard({ branches, defaultBranchId }: { branches: Br
   const [mobileChecks, setMobileChecks] = useState<Record<string, MobileMatchResult>>({});
   const [candidates, setCandidates] = useState<DuplicateCandidate[] | null>(null);
   const [lookupError, setLookupError] = useState<string | null>(null);
+  const [newDuplicates, setNewDuplicates] = useState(false);
+  const [checkingDups, setCheckingDups] = useState(false);
+  const candidatesRef = useRef<DuplicateCandidate[] | null>(null);
+  useEffect(() => { candidatesRef.current = candidates; }, [candidates]);
   const [docs, setDocs] = useState<CapturedDocument[]>([]);
   const [upload, setUpload] = useState<UploadOutcome | null>(null);
   const [busy, startBusy] = useTransition();
@@ -50,7 +61,7 @@ export function RegistrationWizard({ branches, defaultBranchId }: { branches: Br
 
   const { state: saveState, pending: saving, onSubmit: onSave } = useFormAction(
     registerCustomerAction,
-    IDLE as ActionState<{ customerId: string; cid: string }>,
+    IDLE as ActionState<RegisterResult>,
     {
       prepare: (fd) => {
         fd.set('payload', JSON.stringify(toRegisterPayload(data, (candidates ?? []).map((c) => c.customerId))));
@@ -58,24 +69,41 @@ export function RegistrationWizard({ branches, defaultBranchId }: { branches: Br
       },
     },
   );
-  const saved = saveState.status === 'ok' && saveState.data ? saveState.data : null;
+  const saved = useMemo(
+    () => (saveState.status === 'ok' && saveState.data?.cid ? { customerId: saveState.data.customerId, cid: saveState.data.cid } : null),
+    [saveState],
+  );
 
-  // Restore a draft once (after hydration, so server and client render the same first).
+  // A possible duplicate appeared after step 4: show the new list and ask again (the earlier tick no longer counts).
   useEffect(() => {
-    const d = loadDraft(storage());
+    if (saveState.status !== 'ok' || !saveState.data?.duplicates) return;
+    setCandidates(saveState.data.duplicates);
+    setData((d) => ({ ...d, override: { ...d.override, confirmed: false } }));
+    setNewDuplicates(true);
+    setStepIndex(WIZARD_STEPS.indexOf('duplicates'));
+  }, [saveState]);
+
+  // Restore a draft once (after hydration, so server and client render the same first). A different staff member on
+  // this device first clears the previous person's drafts and search.
+  useEffect(() => {
+    const { local, session } = browserStorages();
+    ensureClientPiiOwner(local, session, staffId);
+    const d = loadDraft(local, staffId, { keepBranch: branches !== null });
     if (d) {
       // The QR text is never in the draft, so a restored QR result is dropped (scan again, or continue manually).
-      setData({ ...d.data, qr: null, manual: d.data.manual || d.data.qr !== null });
+      const branchOk = branches?.some((b) => b.id === d.data.branchId);
+      setData({ ...d.data, qr: null, manual: d.data.manual || d.data.qr !== null, branchId: branches ? (branchOk ? d.data.branchId : defaultBranchId) : '' });
       setRestoredAt(d.savedAt);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once on mount
   }, []);
   useEffect(() => {
     if (firstRender.current) { firstRender.current = false; return; }
-    if (!saved) saveDraft(storage(), data);
-  }, [data, saved]);
+    if (!saved) saveDraft(storage(), staffId, data);
+  }, [data, saved, staffId]);
   useEffect(() => {
     if (!saved) return;
-    clearDraft(storage());
+    clearDraft(storage(), staffId);
     if (docs.length) void uploadRegistrationDocuments(saved.customerId, docs).then(setUpload);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per save
   }, [saved]);
@@ -116,13 +144,19 @@ export function RegistrationWizard({ branches, defaultBranchId }: { branches: Br
   };
 
   const lookupDuplicates = () => {
-    setCandidates(null);
+    setNewDuplicates(false);
     setLookupError(null);
+    setCheckingDups(true);
     startBusy(async () => {
       const r = await findDuplicatesAction(toDedupeInput(data));
       startBusy(() => {
-        if (r.status === 'ok' && r.data) setCandidates(r.data.candidates);
-        else setLookupError(r.status === 'error' ? r.message : t('errors.lookupFailed'));
+        setCheckingDups(false);
+        if (r.status === 'ok' && r.data) {
+          const found = r.data.candidates;
+          // A changed set of possible duplicates must be checked (and confirmed) again.
+          if (idsKey(candidatesRef.current) !== idsKey(found)) setData((d) => ({ ...d, override: { ...d.override, confirmed: false } }));
+          setCandidates(found);
+        } else setLookupError(r.status === 'error' ? r.message : t('errors.lookupFailed'));
       });
     });
   };
@@ -134,7 +168,7 @@ export function RegistrationWizard({ branches, defaultBranchId }: { branches: Br
   };
   const next = () => {
     const e = stepErrors(step, data, candidates?.length ?? 0);
-    if (step === 'duplicates' && candidates === null) return;
+    if (step === 'duplicates' && (checkingDups || candidates === null)) return;
     setErrors(e);
     if (Object.keys(e).length) {
       const first = Object.keys(e)[0]!;
@@ -145,7 +179,7 @@ export function RegistrationWizard({ branches, defaultBranchId }: { branches: Br
   };
   const back = () => goTo(stepIndex - 1);
   const discardDraft = () => {
-    clearDraft(storage());
+    clearDraft(storage(), staffId);
     setData({ ...emptyWizard(), branchId: branches ? defaultBranchId : '' });
     setRestoredAt(null);
     clearQr();
@@ -172,6 +206,7 @@ export function RegistrationWizard({ branches, defaultBranchId }: { branches: Br
   }
 
   const stepLabel = (s: WizardStep) => t(`steps.${s}`);
+  const qrChanged = data.qr ? qrDetailMismatches(data.qr, { fullName: data.fullName, address: data.address, pincode: data.pincode, careOf: data.careOf }) : [];
   const referenceName = data.qr?.name || data.fullName;
   const saveFe = saveState.status === 'error' ? saveState.fieldErrors ?? {} : {};
 
@@ -210,7 +245,7 @@ export function RegistrationWizard({ branches, defaultBranchId }: { branches: Br
                 <dl className="grid gap-3 text-sm sm:grid-cols-2">
                   <Summary label={t('fields.fullName')} value={data.qr.name} />
                   <Summary label={t('fields.aadhaar')} value={maskAadhaar(data.qr.aadhaarLast4)} />
-                  <Summary label={t('fields.dob')} value={data.qr.dob} />
+                  <Summary label={t('fields.dob')} value={formatDateIN(data.qr.dob)} />
                   <Summary label={t('fields.address')} value={data.qr.address} />
                 </dl>
                 <Button variant="secondary" onClick={clearQr}>{t('aadhaar.scanAgain')}</Button>
@@ -239,6 +274,10 @@ export function RegistrationWizard({ branches, defaultBranchId }: { branches: Br
 
         {step === 'details' && (
           <div className="space-y-4">
+            {data.qr && <p id="f-fromQr" className="text-sm text-muted">{t('aadhaar.fromQrNote')}</p>}
+            {data.qr?.status === 'VERIFIED' && qrChanged.length > 0 && (
+              <Alert tone="warn">{t('aadhaar.changedFromQr', { fields: qrChanged.map((f) => t(`fields.${f}`)).join(', ') })}</Alert>
+            )}
             {branches && (
               <Field label={t('fields.branch')} htmlFor="f-branchId">
                 <Select id="f-branchId" value={data.branchId} onChange={(e) => set('branchId', e.target.value)}>
@@ -257,10 +296,10 @@ export function RegistrationWizard({ branches, defaultBranchId }: { branches: Br
                 <Input id="f-careOf" autoComplete="off" value={data.careOf} onChange={(e) => set('careOf', e.target.value)} />
               </Field>
               <Field label={t('fields.dob')} htmlFor="f-dob" error={err('dob')}>
-                <Input id="f-dob" type="date" value={data.dob} onChange={(e) => set('dob', e.target.value)} />
+                <Input id="f-dob" type="date" value={data.dob} onChange={(e) => set('dob', e.target.value)} readOnly={!!data.qr?.dob} aria-describedby={data.qr?.dob ? 'f-fromQr' : undefined} />
               </Field>
               <Field label={t('fields.gender')} htmlFor="f-gender">
-                <Select id="f-gender" value={data.gender} onChange={(e) => set('gender', e.target.value as WizardData['gender'])}>
+                <Select id="f-gender" value={data.gender} onChange={(e) => set('gender', e.target.value as WizardData['gender'])} disabled={!!data.qr?.gender}>
                   <option value="">{t('fields.genderNone')}</option>
                   {GENDERS.map((g) => <option key={g} value={g}>{t(`genders.${g}`)}</option>)}
                 </Select>
@@ -361,21 +400,22 @@ export function RegistrationWizard({ branches, defaultBranchId }: { branches: Br
         )}
 
         {step === 'duplicates' && (
-          <div className="space-y-4" aria-busy={candidates === null}>
+          <div className="space-y-4" aria-busy={checkingDups}>
             {lookupError ? (
               <div className="space-y-2">
                 <Alert tone="danger">{lookupError}</Alert>
                 <Button variant="secondary" onClick={lookupDuplicates}>{t('dup.retry')}</Button>
               </div>
-            ) : candidates === null ? (
+            ) : checkingDups || candidates === null ? (
               <p className="text-sm text-muted" role="status">{t('dup.checking')}</p>
             ) : candidates.length === 0 ? (
               <Alert tone="ok">{t('dup.none')}</Alert>
             ) : (
               <>
+                {newDuplicates && <Alert tone="danger">{t('dup.newSinceCheck')}</Alert>}
                 <Alert tone="warn">{t('dup.found', { count: candidates.length })}</Alert>
                 <ul className="divide-y divide-line rounded-lg border border-line">
-                  {candidates.map((c) => (
+                  {candidates.slice(0, SHOW_CANDIDATES).map((c) => (
                     <li key={c.customerId} className="space-y-1 px-3 py-2 text-sm">
                       <p><span className="font-medium">{c.fullName}</span> <span className="tabular-nums text-muted">· {c.cid}</span></p>
                       <p className="flex flex-wrap gap-1">
@@ -386,6 +426,7 @@ export function RegistrationWizard({ branches, defaultBranchId }: { branches: Br
                     </li>
                   ))}
                 </ul>
+                {candidates.length > SHOW_CANDIDATES && <p className="text-sm text-muted">{t('dup.more', { count: candidates.length - SHOW_CANDIDATES })}</p>}
                 <label className="flex min-h-11 items-center gap-2 text-sm">
                   <input id="f-override" type="checkbox" checked={data.override.confirmed} className="size-4"
                     onChange={(e) => set('override', { ...data.override, confirmed: e.target.checked })} aria-describedby={errors.override ? 'f-override-error' : undefined} />
@@ -406,8 +447,8 @@ export function RegistrationWizard({ branches, defaultBranchId }: { branches: Br
           <form method="post" onSubmit={onSave} className="space-y-4">
             <dl className="grid gap-3 text-sm sm:grid-cols-2">
               <Summary label={t('fields.fullName')} value={data.fullName} />
-              <Summary label={t('fields.aadhaar')} value={reviewAadhaar(data, t)} />
-              <Summary label={t('fields.dob')} value={data.dob} />
+              <Summary label={t('fields.aadhaar')} value={reviewAadhaar(data, qrChanged.length > 0, t)} />
+              <Summary label={t('fields.dob')} value={formatDateIN(data.dob)} />
               <Summary label={t('fields.gender')} value={data.gender ? t(`genders.${data.gender}`) : ''} />
               <Summary label={t('fields.address')} value={[data.address, data.pincode].filter(Boolean).join(' – ')} />
               <Summary label={t('fields.phones')} value={data.phones.filter((p) => p.phone.trim()).map((p) => p.phone.trim()).join(', ')} />
@@ -438,7 +479,7 @@ export function RegistrationWizard({ branches, defaultBranchId }: { branches: Br
         {step !== 'review' && (
           <div className="flex flex-wrap gap-2 border-t border-line pt-4">
             {stepIndex > 0 && <Button variant="secondary" onClick={back}>{t('nav.back')}</Button>}
-            <Button onClick={next} disabled={busy || (step === 'duplicates' && candidates === null && !lookupError)}>{t('nav.continue')}</Button>
+            <Button onClick={next} disabled={busy || (step === 'duplicates' && (checkingDups || candidates === null) && !lookupError)}>{t('nav.continue')}</Button>
           </div>
         )}
       </section>
@@ -446,8 +487,8 @@ export function RegistrationWizard({ branches, defaultBranchId }: { branches: Br
   );
 }
 
-function reviewAadhaar(d: WizardData, t: ReturnType<typeof useTranslations<'registration'>>): string {
-  if (d.qr) return `${maskAadhaar(d.qr.aadhaarLast4)} · ${t(d.qr.status === 'VERIFIED' ? 'aadhaar.verifiedShort' : 'aadhaar.notVerifiedShort')}`;
+function reviewAadhaar(d: WizardData, changedFromQr: boolean, t: ReturnType<typeof useTranslations<'registration'>>): string {
+  if (d.qr) return `${maskAadhaar(d.qr.aadhaarLast4)} · ${t(d.qr.status === 'VERIFIED' && !changedFromQr ? 'aadhaar.verifiedShort' : 'aadhaar.notVerifiedShort')}`;
   const v = d.aadhaarInput.replace(/[\s-]+/g, '');
   return v ? `${maskAadhaar(v)} · ${t('aadhaar.manualShort')}` : t('aadhaar.manualShort');
 }

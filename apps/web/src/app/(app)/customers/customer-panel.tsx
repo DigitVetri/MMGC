@@ -2,13 +2,15 @@ import Link from 'next/link';
 import { getTranslations } from 'next-intl/server';
 import type { CustomerDetail } from '@mmgc/customers';
 import { Badge, buttonClass } from '@mmgc/ui';
+import { formatDateIN } from './format';
+import { MarketingConsent } from './marketing-consent';
 import { RevealKyc } from './reveal-kyc';
 
 /**
  * Default body of the customers side panel (T2 shell). T4's Customer 360 replaces this in page.tsx — the slot is the
  * `children` of <CustomersBrowser>, rendered for `?open=<CID>` with the CustomerDetail already loaded.
  */
-export async function CustomerPanelSummary({ customer: c, canReveal }: { customer: CustomerDetail; canReveal: boolean }) {
+export async function CustomerPanelSummary({ customer: c, canReveal, canEdit }: { customer: CustomerDetail; canReveal: boolean; canEdit: boolean }) {
   const t = await getTranslations('customers');
   const kycLabel = (kind: string) => t(`kycKinds.${kind}`);
   return (
@@ -25,7 +27,7 @@ export async function CustomerPanelSummary({ customer: c, canReveal }: { custome
         <Item label={t('sno')} value={c.legacySno} />
         <Item label={t('branch')} value={c.branchName} />
         <Item label={t('detail.nickname')} value={c.nickname} />
-        <Item label={t('detail.dob')} value={c.dob} />
+        <Item label={t('detail.dob')} value={formatDateIN(c.dob)} />
         <Item label={t('detail.gender')} value={c.gender ? t(`genders.${c.gender}`) : null} />
         <Item label={t('detail.careOf')} value={c.careOf} />
         <Item label={t('detail.language')} value={t(`languages.${c.preferredLanguage}`)} />
@@ -48,6 +50,11 @@ export async function CustomerPanelSummary({ customer: c, canReveal }: { custome
           ))}
         </ul>
       </section>
+
+      <MarketingConsent
+        key={`${c.id}:${c.version}`} customerId={c.id} optIn={c.marketing.optIn} canEdit={canEdit}
+        since={c.marketing.at ? formatDateIN(c.marketing.at.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })) : null}
+      />
 
       <section className="space-y-2">
         <h3 className="font-serif text-lg">{t('detail.kyc')}</h3>

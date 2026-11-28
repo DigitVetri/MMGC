@@ -44,12 +44,13 @@ export default async function CustomersPage({ searchParams }: { searchParams: SP
       />
       <Suspense>
         <CustomersBrowser
+          staffId={user.actor.staffId}
           initial={initial}
           panelTitle={selected?.fullName ?? (missing ? t('notFoundTitle') : '')}
           panelSubtitle={selected ? `${selected.cid} · ${selected.branchName}` : undefined}
         >
           {selected ? (
-            <CustomerPanelSummary key={selected.id} customer={selected} canReveal={can(user.actor, 'kyc.reveal')} />
+            <CustomerPanelSummary key={selected.id} customer={selected} canReveal={can(user.actor, 'kyc.reveal')} canEdit={can(user.actor, 'customers.edit', { branchId: selected.branchId })} />
           ) : missing ? (
             <Alert tone="danger">{t('notFound')}</Alert>
           ) : null}
