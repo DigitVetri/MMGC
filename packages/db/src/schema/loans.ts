@@ -1,0 +1,87 @@
+import { sql } from 'drizzle-orm';
+import {
+  bigint, check, date, foreignKey, index, integer, jsonb, pgEnum, pgTable, text, timestamp, unique, uniqueIndex, uuid,
+} from 'drizzle-orm/pg-core';
+import { LOAN_EVENT_KINDS, LOAN_SOURCES, LOAN_STATUSES } from '@mmgc/domain';
+import { customers } from './customers';
+import { importBatches } from './imports';
+import { loanTypeEnum, schemeVersions, schemes } from './lending';
+import { concerns, staff } from './org';
+
+export const loanStatusEnum = pgEnum('loan_status', LOAN_STATUSES);
+export const loanSourceEnum = pgEnum('loan_source', LOAN_SOURCES);
+export const loanEventKindEnum = pgEnum('loan_event_kind', LOAN_EVENT_KINDS);
+
+const ts = (name: string) => timestamp(name, { withTimezone: true, mode: 'date' });
+
+/** Minimal loan record for the import and Customer 360. Balances are derived from loan_events, never stored here. */
+export const loans = pgTable(
+  'loans',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    customerId: uuid('customer_id').notNull().references(() => customers.id),
+    concernId: uuid('concern_id').notNull().references(() => concerns.id),
+    type: loanTypeEnum('type').notNull(),
+    /** Loan number as MMGC writes it (GRC 5970, MAX578, BIKE-Bi013). Unique per concern. */
+    subHead: text('sub_head').notNull(),
+    /** S.No from the sheet, kept as written. */
+    legacySno: text('legacy_sno'),
+    status: loanStatusEnum('status').notNull().default('OPEN'),
+    /** Original principal (paise). */
+    principalPaise: bigint('principal_paise', { mode: 'bigint' }).notNull(),
+    /** Rate in basis points per month (3% = 300). Null when the sheet does not say. */
+    roiBpsPerMonth: integer('roi_bps_per_month'),
+    loanDate: date('loan_date', { mode: 'string' }),
+    billDate: date('bill_date', { mode: 'string' }),
+    vehicleNo: text('vehicle_no'),
+    vehicleName: text('vehicle_name'),
+    followByStaffId: uuid('follow_by_staff_id').references(() => staff.id),
+    supportStaffId: uuid('support_staff_id').references(() => staff.id),
+    source: loanSourceEnum('source').notNull(),
+    schemeId: uuid('scheme_id').references(() => schemes.id),
+    schemeVersion: integer('scheme_version'),
+    /** Imported loans keep the sheet's terms here ("legacy terms"), e.g. { interestText: '2%', emi: '…' }. */
+    legacyTerms: jsonb('legacy_terms'),
+    importBatchId: uuid('import_batch_id').references(() => importBatches.id),
+    createdBy: uuid('created_by').references(() => staff.id),
+    createdAt: ts('created_at').notNull().defaultNow(),
+    updatedAt: ts('updated_at').notNull().defaultNow().$onUpdate(() => new Date()),
+  },
+  (t) => [
+    unique('loans_concern_sub_head').on(t.concernId, t.subHead),
+    foreignKey({ columns: [t.schemeId, t.schemeVersion], foreignColumns: [schemeVersions.schemeId, schemeVersions.version], name: 'loans_scheme_version_fk' }),
+    check('loans_principal', sql`${t.principalPaise} >= 0`),
+    check('loans_roi', sql`${t.roiBpsPerMonth} IS NULL OR ${t.roiBpsPerMonth} >= 0`),
+    check('loans_sub_head', sql`length(trim(${t.subHead})) > 0`),
+    check('loans_scheme_pair', sql`(${t.schemeId} IS NULL) = (${t.schemeVersion} IS NULL)`),
+    check('loans_import_source', sql`(${t.source} = 'IMPORT') = (${t.importBatchId} IS NOT NULL)`),
+    index('loans_customer_idx').on(t.customerId),
+  ],
+);
+
+/** Append-only (DB trigger). Stage 2 writes only OPENING_BALANCE; the balance is deriveLoanBalance(events). */
+export const loanEvents = pgTable(
+  'loan_events',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    loanId: uuid('loan_id').notNull().references(() => loans.id),
+    /** Per-loan order 1, 2, 3 … */
+    seq: integer('seq').notNull(),
+    kind: loanEventKindEnum('kind').notNull(),
+    /** Business date (IST). For OPENING_BALANCE: the as-of date. */
+    eventDate: date('event_date', { mode: 'string' }).notNull(),
+    principalPaise: bigint('principal_paise', { mode: 'bigint' }).notNull().default(sql`0`),
+    interestPaise: bigint('interest_paise', { mode: 'bigint' }).notNull().default(sql`0`),
+    /** Kind-specific details; OPENING_BALANCE: openingBalancePayloadSchema. */
+    payload: jsonb('payload').notNull().default({}),
+    importBatchId: uuid('import_batch_id').references(() => importBatches.id),
+    createdBy: uuid('created_by').references(() => staff.id),
+    createdAt: ts('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    unique('loan_events_loan_seq').on(t.loanId, t.seq),
+    uniqueIndex('loan_events_one_opening').on(t.loanId).where(sql`${t.kind} = 'OPENING_BALANCE'`),
+    check('loan_events_seq', sql`${t.seq} >= 1`),
+    check('loan_events_opening_non_negative', sql`${t.kind} <> 'OPENING_BALANCE' OR (${t.principalPaise} >= 0 AND ${t.interestPaise} >= 0)`),
+  ],
+);

@@ -1,4 +1,4 @@
-import { bigint, boolean, index, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { bigint, boolean, index, pgEnum, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 import { staff } from './org';
 
 const ts = (name: string) => timestamp(name, { withTimezone: true, mode: 'date' });
@@ -44,3 +44,20 @@ export const authChallenges = pgTable('auth_challenges', {
   expiresAt: ts('expires_at').notNull(),
   createdAt: ts('created_at').notNull().defaultNow(),
 });
+
+export const authAttemptKindEnum = pgEnum('auth_attempt_kind', ['PIN', 'TOTP', 'PASSKEY_START', 'PASSKEY']);
+
+/** D9: every sign-in attempt by IP, for per-IP throttling and lock alerts. Pruned by the worker. */
+export const authAttempts = pgTable(
+  'auth_attempts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    kind: authAttemptKindEnum('kind').notNull(),
+    /** Client IP (null when unknown — then only per-staff limits apply). */
+    ip: text('ip'),
+    staffId: uuid('staff_id').references(() => staff.id, { onDelete: 'cascade' }),
+    ok: boolean('ok').notNull(),
+    at: ts('at').notNull().defaultNow(),
+  },
+  (t) => [index('auth_attempts_ip_idx').on(t.ip, t.kind, t.at), index('auth_attempts_at_idx').on(t.at)],
+);

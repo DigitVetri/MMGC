@@ -4,3 +4,8 @@ export * from './audit';
 export * from './settings';
 export * from './lending';
 export * from './system';
+export * from './imports';
+export * from './customers';
+export * from './loans';
+export * from './documents';
+export * from './platform';
