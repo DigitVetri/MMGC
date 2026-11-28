@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
-import { complaints, customerChecklistItems, documents, loanEvents } from '@mmgc/db';
+import { complaints, loanEvents } from '@mmgc/db';
 import { NotFoundError } from '@mmgc/platform';
 import { makeStaff, type TestStaff } from '@mmgc/platform/testing';
 import { getCustomer360Header } from './customer360';
@@ -104,13 +104,13 @@ describe('getCustomerOverview', () => {
       outstandingPaise: 15_500_000n, interestDuePaise: 120_149n, worstLtvBps: null, riskFlags: ['AADHAAR_UNVERIFIED'], openLoans: 3, openComplaints: 1,
     });
   });
-  it('lists required registration checklist items not with us (a current document also counts)', async () => {
-    expect((await getCustomerOverview(t.db, ops.actor, emptyCustId)).missingDocuments).toEqual(['Aadhaar', 'Photo']);
-    await t.db.insert(customerChecklistItems).values({ customerId: emptyCustId, requestType: 'REGISTRATION', itemCode: 'AADHAAR', status: 'WITH_US', markedBy: ops.id, markedAt: new Date() });
-    await t.db.insert(documents).values({
-      customerId: emptyCustId, type: 'PHOTO', category: 'IDENTITY', s3Key: `vault/customers/${emptyCustId}/p.jpg`, sha256: 'a'.repeat(64),
-      mime: 'image/jpeg', sizeBytes: 10, uploadedBy: ops.id,
+  it('takes missing documents from the documents module (kyc depends on customers, so it is passed in), within scope', async () => {
+    const seen: string[] = [];
+    const o = await getCustomerOverview(t.db, ops.actor, emptyCustId, {
+      missingDocuments: async (id) => { seen.push(id); return ['Aadhaar', 'Photo']; },
     });
+    expect(o.missingDocuments).toEqual(['Aadhaar', 'Photo']);
+    expect(seen).toEqual([emptyCustId]);
     expect((await getCustomerOverview(t.db, ops.actor, emptyCustId)).missingDocuments).toEqual([]);
   });
   it('is branch-scoped', async () => {

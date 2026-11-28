@@ -17,6 +17,7 @@
     "primary": "Primary",
     "whatsapp": "WhatsApp",
     "aadhaarLinked": "Aadhaar-linked",
+    "aadhaarNotLinked": "Not the Aadhaar mobile",
     "branch": "Branch",
     "followBy": "Follow by",
     "support": "Support",
@@ -59,10 +60,6 @@
     "requests": "Loan requests and approvals will appear here.",
     "gold": "Gold lots, weights and photos will appear here.",
     "money": "Payments, receipts and refunds will appear here."
-  },
-  "documentsSlot": {
-    "title": "Documents",
-    "body": "The documents list for this customer will appear here."
   },
   "overview": {
     "title": "Overview",

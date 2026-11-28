@@ -4,11 +4,12 @@ import 'server-only';
 import Link from 'next/link';
 import { getFormatter, getTranslations } from 'next-intl/server';
 import {
-  getCustomer360Header, getCustomerOverview, grandTotalOf, groupLoansByType, listComplaints, listCustomerEvents, listCustomerLoans,
+  getCustomer, getCustomer360Header, getCustomerOverview, grandTotalOf, groupLoansByType, listComplaints, listCustomerEvents, listCustomerLoans,
   listCustomerNotes, listNominees, markCustomerMentionsSeen, listReferralPartners, listStaffForCustomer, loanTypeSplit, sumLoanTypeSplit,
   type Customer360Header, type LoanGroupSubtotal,
 } from '@mmgc/customers';
 import { addDays, todayIST } from '@mmgc/domain';
+import { missingRegistrationDocuments } from '@mmgc/kyc';
 import { NotFoundError, can, type Actor } from '@mmgc/platform';
 import { Alert, Badge, Card, EmptyState, Money, PageHeader, buttonClass, cn } from '@mmgc/ui';
 import { getDb } from '@/server/db';
@@ -21,6 +22,7 @@ import { GroupedLoansTable, type LoanTotalsView } from './loans-table';
 import { NomineesSection } from './nominees-form';
 import { NotesPanel } from './notes-panel';
 import { ReferralLinkForm } from './referral-link-form';
+import { CustomerDetailsSection } from '../../customer-panel';
 
 export const CUSTOMER_360_TABS = ['overview', 'loans', 'documents', 'notes', 'timeline', 'requests', 'gold', 'money'] as const;
 export type Customer360Tab = (typeof CUSTOMER_360_TABS)[number];
@@ -142,10 +144,11 @@ async function HeaderStrip({ h }: { h: Customer360Header }) {
           <ul className="space-y-1">
             {h.phones.map((p) => (
               <li key={p.id} className="flex flex-wrap items-center gap-1.5">
-                <span className="tabular-nums">{p.phone}</span>
+                <a href={`tel:+91${p.phone}`} className="inline-flex min-h-11 items-center tabular-nums text-accent underline sm:min-h-0">{p.phone}</a>
                 {p.isPrimary && <Badge tone="navy">{t('header.primary')}</Badge>}
                 {p.whatsapp && <Badge tone="ok">{t('header.whatsapp')}</Badge>}
                 {p.aadhaarMatch === 'MATCH' && <Badge tone="gold">{t('header.aadhaarLinked')}</Badge>}
+                {p.aadhaarMatch === 'NO_MATCH' && <Badge tone="danger">{t('header.aadhaarNotLinked')}</Badge>}
               </li>
             ))}
           </ul>
@@ -176,8 +179,10 @@ async function OverviewTab({ h, user, level }: { h: Customer360Header; user: Cur
   const canEdit = can(actor, 'customers.edit', { branchId: h.branchId });
   const canComplaints = can(actor, 'complaints.manage', { branchId: h.branchId });
   const seesLoans = can(actor, 'loans.view', { branchId: h.branchId });
-  const [o, nominees, partners, complaints, owners] = await Promise.all([
-    getCustomerOverview(db, actor, h.id),
+  const [o, detail, nominees, partners, complaints, owners] = await Promise.all([
+    // Missing documents by the documents tab's own rule (T3), so the tile and the tab never disagree.
+    getCustomerOverview(db, actor, h.id, { missingDocuments: (id) => missingRegistrationDocuments(db, actor, id) }),
+    getCustomer(db, actor, h.id),
     listNominees(db, actor, h.id),
     canEdit ? listReferralPartners(db, actor) : Promise.resolve([]),
     canComplaints ? listComplaints(db, actor, { customerId: h.id, pageSize: 20, sort: { id: 'createdAt', desc: true } }) : Promise.resolve(null),
@@ -207,6 +212,11 @@ async function OverviewTab({ h, user, level }: { h: Customer360Header; user: Cur
           <span className="flex flex-wrap gap-1 text-sm font-normal">{o.riskFlags.map((f) => <Badge key={f} tone="danger">{t(`riskFlags.${f}`)}</Badge>)}</span>
         ))}
       </dl>
+
+      <CustomerDetailsSection
+        customer={detail} headingLevel={level === 2 ? 3 : 4}
+        canReveal={can(actor, 'kyc.reveal', { branchId: h.branchId })} canEdit={canEdit}
+      />
 
       <section className="space-y-3">
         <H className="font-serif text-lg text-ink">{t('nominees.title')}</H>

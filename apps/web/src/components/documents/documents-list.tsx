@@ -11,6 +11,7 @@ import { IDLE, type ActionState } from '@/lib/action-state';
 import { IDEMPOTENCY_FIELD, newIdempotencyKey } from '@/lib/idempotency';
 import { confirmFieldsAction, readWithAiAction, verifyDocumentAction, type AiReadResult } from './actions';
 import type { DocView, DocumentsPermissions } from './types';
+import { DocHeading } from './heading';
 
 /** Mirrors @mmgc/kyc DOCUMENT_MAX_BYTES / LOW_CONFIDENCE (kept here so the client bundle does not pull in the server package). */
 const MAX_BYTES = 10 * 1024 * 1024;
@@ -88,7 +89,7 @@ function UploadForm({ customerId, currentTypes, onUploaded }: { customerId: stri
   }
   return (
     <form method="post" encType="multipart/form-data" onSubmit={onSubmit} className="space-y-4 border-b border-line px-4 py-4" aria-labelledby="doc-upload-title">
-      <h3 id="doc-upload-title" className="font-medium text-ink">{t('upload.title')}</h3>
+      <DocHeading offset={1} id="doc-upload-title" className="font-medium text-ink">{t('upload.title')}</DocHeading>
       <input type="hidden" name="customerId" value={customerId} />
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label={t('upload.type')} htmlFor="doc-type" error={err.type} hint={type && currentTypes.has(type as DocumentType) && type !== 'OTHER' ? t('upload.replaces', { type: t(`types.${type as DocumentType}`) }) : undefined}>
@@ -143,7 +144,7 @@ function FieldsForm({ doc, canEdit, canIdNumbers, aiOn, aadhaarQrVerified }: {
   const canAi = aiOn && doc.aiReadable && canEdit && !(isAadhaar && aadhaarQrVerified);
   return (
     <section aria-labelledby={`fields-${doc.id}`} className="space-y-3">
-      <h4 id={`fields-${doc.id}`} className="font-medium text-ink">{t('read.title')}</h4>
+      <DocHeading offset={2} id={`fields-${doc.id}`} className="font-medium text-ink">{t('read.title')}</DocHeading>
       {canEdit && (canAi ? (
         <form method="post" onSubmit={read.onSubmit} className="space-y-2">
           <input type="hidden" name="documentId" value={doc.id} />
@@ -226,7 +227,7 @@ function VerifyForm({ doc }: { doc: DocView }) {
   const id = `${doc.id}-reason`;
   return (
     <form method="post" onSubmit={onSubmit} className="space-y-3" aria-labelledby={`verify-${doc.id}`}>
-      <h4 id={`verify-${doc.id}`} className="font-medium text-ink">{t('title')}</h4>
+      <DocHeading offset={2} id={`verify-${doc.id}`} className="font-medium text-ink">{t('title')}</DocHeading>
       <input type="hidden" name="documentId" value={doc.id} />
       <Field label={t('reason')} htmlFor={id} hint={t('reasonHint')} error={state.status === 'error' ? state.fieldErrors?.reason : undefined}>
         <Textarea id={id} name="reason" maxLength={500} />
@@ -263,9 +264,9 @@ function DocumentItem({ doc, perms, aiOn, aadhaarQrVerified, currentStaffId, tod
     <li className="px-4 py-4" data-doc-id={doc.id} data-doc-type={doc.type}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h3 className="font-medium text-ink">
+          <DocHeading offset={1} className="font-medium text-ink">
             {typeLabel} <span className="text-sm font-normal text-muted">· {t('list.version', { version: doc.version })} · {t(`categories.${doc.category}`)}</span>
-          </h3>
+          </DocHeading>
           <p className="text-sm text-muted">{t('list.uploaded', { name: doc.uploadedByName, when: d.when(doc.uploadedAt) })}</p>
           <div className="mt-1.5 flex flex-wrap gap-1.5">
             <Badge tone={STATUS_TONE[doc.verificationStatus]}>{t(`status.${doc.verificationStatus}`)}</Badge>
@@ -321,7 +322,7 @@ export function DocumentsList({ customerId, current, history, perms, aiOn, aadha
   return (
     <Card aria-labelledby="documents-list-title">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
-        <h2 id="documents-list-title" className="font-serif text-lg text-ink">{t('list.title')}</h2>
+        <DocHeading id="documents-list-title" className="font-serif text-lg text-ink">{t('list.title')}</DocHeading>
         {perms.auditPack && (
           <form method="post" action="/api/documents/audit-pack">
             <input type="hidden" name="customerId" value={customerId} />

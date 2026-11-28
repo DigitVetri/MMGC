@@ -1,13 +1,6 @@
-// Owner: T4 (slot) / T3 (content). Placeholder until T3's documents tab merges.
-//
-// Prop contract for T3's component (T7 swaps the body of DocumentsSlot for it):
-//   <CustomerDocumentsTab customerId cid canUpload canVerify canAuditPack headingLevel />
-// - customerId: customers.id (uuid); cid: 'CID0187' (for links); can*: the actor's permissions for this customer's branch
-//   (documents.upload / documents.verify / documents.auditPack); headingLevel: 2 on the full page, 3 inside the side panel.
-// It must be a React Server Component (or a client component taking only serialisable props) and do its own
-// branch-scoped reads (listCustomerDocuments, getCustomerChecklist).
-import { getTranslations } from 'next-intl/server';
-import { EmptyState } from '@mmgc/ui';
+// Owner: T4 (slot) / T3 (content). The Customer 360 "Documents" tab is T3's <DocumentsTab>: it does its own
+// branch-scoped reads (getDocumentContact, listCustomerDocuments, getCustomerChecklist) and permission checks.
+import { DocumentsTab } from '@/components/documents/documents-tab';
 
 export interface DocumentsSlotProps {
   customerId: string;
@@ -15,14 +8,11 @@ export interface DocumentsSlotProps {
   canUpload: boolean;
   canVerify: boolean;
   canAuditPack: boolean;
+  /** Level of the 360 tab heading: 2 on the full page, 3 inside the side panel. */
   headingLevel: 2 | 3;
 }
 
-export async function DocumentsSlot(_props: DocumentsSlotProps) {
-  const t = await getTranslations('customer360.documentsSlot');
-  return (
-    <div className="rounded-xl border border-dashed border-line">
-      <EmptyState title={t('title')} body={t('body')} />
-    </div>
-  );
+export async function DocumentsSlot({ customerId, headingLevel }: DocumentsSlotProps) {
+  // The documents' own sections sit one level below the tab heading.
+  return <DocumentsTab customer={customerId} headingLevel={headingLevel === 2 ? 3 : 4} />;
 }

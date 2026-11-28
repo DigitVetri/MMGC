@@ -1,10 +1,7 @@
 // Owner: T4 (Customer 360). Loans are written only by the importer (T5) in Stage 2.
-import {
-  alias, and, complaints, concerns, count, customerChecklistItems, customers, documents, eq, inArray, isNull, loanEvents, loans, ne,
-  staff, type DbOrTx,
-} from '@mmgc/db';
+import { alias, and, complaints, concerns, count, customers, eq, inArray, loanEvents, loans, staff, type DbOrTx } from '@mmgc/db';
 import { LOAN_TYPES, LoanEventError, deriveLoanBalance, type LoanEventLike, type RiskFlag } from '@mmgc/domain';
-import { can, getSetting, type Actor } from '@mmgc/platform';
+import { can, type Actor } from '@mmgc/platform';
 import { getCustomerRef } from './access';
 import type { CustomerLoanRow, CustomerOverview, LoanTypeSplitRow } from './types';
 
@@ -91,29 +88,19 @@ export function sumLoanTypeSplit(split: readonly LoanTypeSplitRow[]): Omit<LoanT
  * Labels of required REGISTRATION checklist items that are not satisfied. An item is satisfied when it is marked
  * WITH_US, or when a current, not-rejected customer document of its type exists (T3 keeps both in step).
  */
-async function missingRegistrationDocuments(db: DbOrTx, customerId: string): Promise<string[]> {
-  const templates = await getSetting(db, 'documents.checklists');
-  const reg = templates.find((c) => c.requestType === 'REGISTRATION');
-  if (!reg) return [];
-  const [marks, docs] = await Promise.all([
-    db
-      .select({ itemCode: customerChecklistItems.itemCode, status: customerChecklistItems.status })
-      .from(customerChecklistItems)
-      .where(and(eq(customerChecklistItems.customerId, customerId), eq(customerChecklistItems.requestType, 'REGISTRATION'), isNull(customerChecklistItems.loanId))),
-    db
-      .select({ type: documents.type })
-      .from(documents)
-      .where(and(eq(documents.customerId, customerId), isNull(documents.supersededAt), isNull(documents.loanId), ne(documents.verificationStatus, 'REJECTED'))),
-  ]);
-  const withUs = new Set(marks.filter((m) => m.status === 'WITH_US').map((m) => m.itemCode));
-  const haveTypes = new Set<string>(docs.map((d) => d.type));
-  return reg.items
-    .filter((i) => i.required && !withUs.has(i.code) && !(i.documentType && haveTypes.has(i.documentType)))
-    .map((i) => i.label);
+export interface CustomerOverviewOptions {
+  /**
+   * Missing registration documents come from the documents module (`@mmgc/kyc` missingRegistrationDocuments: the
+   * same rule as the documents tab). kyc depends on this package, so the caller passes it in; without it the list
+   * is empty. Called only after the customer is found in the actor's scope.
+   */
+  missingDocuments?: (customerId: string) => Promise<string[]>;
 }
 
 /** 360 overview card. customers.view. */
-export async function getCustomerOverview(db: DbOrTx, actor: Actor, customerId: string): Promise<CustomerOverview> {
+export async function getCustomerOverview(
+  db: DbOrTx, actor: Actor, customerId: string, opts: CustomerOverviewOptions = {},
+): Promise<CustomerOverview> {
   const ref = await getCustomerRef(db, actor, customerId, 'customers.view');
   // Loan figures need loans.view as well (today the same roles; kept separate in case the matrix diverges).
   const seesLoans = can(actor, 'loans.view', { branchId: ref.branchId });
@@ -121,7 +108,7 @@ export async function getCustomerOverview(db: DbOrTx, actor: Actor, customerId: 
     seesLoans ? loansFor(db, ref.id) : Promise.resolve([] as CustomerLoanRow[]),
     db.select({ riskFlags: customers.riskFlags }).from(customers).where(eq(customers.id, ref.id)),
     db.select({ n: count() }).from(complaints).where(and(eq(complaints.customerId, ref.id), inArray(complaints.status, ['OPEN', 'IN_PROGRESS']))),
-    missingRegistrationDocuments(db, ref.id),
+    opts.missingDocuments ? opts.missingDocuments(ref.id) : Promise.resolve([] as string[]),
   ]);
   return {
     outstandingPaise: loanRows.reduce((s, l) => s + l.balance.principalPaise, 0n),

@@ -7,6 +7,7 @@ import { useFormAction } from '@/components/use-form-action';
 import { IDLE, type ActionState } from '@/lib/action-state';
 import { markChecklistAction, recordDocumentsRequestedAction } from './actions';
 import type { ChecklistDto, ChecklistItemDto } from './types';
+import { DocHeading } from './heading';
 
 function ChecklistRow({ customerId, requestType, item, canMark }: { customerId: string; requestType: string; item: ChecklistItemDto; canMark: boolean }) {
   const t = useTranslations('documents.checklist');
@@ -74,7 +75,7 @@ export function ChecklistCard({ customerId, checklist, canMark }: { customerId: 
   return (
     <Card aria-labelledby={`checklist-${checklist.requestType}`}>
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
-        <h2 id={`checklist-${checklist.requestType}`} className="font-serif text-lg text-ink">{t('title', { label: checklist.label })}</h2>
+        <DocHeading id={`checklist-${checklist.requestType}`} className="font-serif text-lg text-ink">{t('title', { label: checklist.label })}</DocHeading>
         {checklist.whatsappHref && (
           <a
             href={checklist.whatsappHref}

@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
-import { auditLog, branches, customerChecklistItems, customerEvents, customerPhones, customers, eq } from '@mmgc/db';
+import { auditLog, branches, customerChecklistItems, customerEvents, customerPhones, customers, documents, eq } from '@mmgc/db';
 import { ForbiddenError, NotFoundError, ValidationError, updateSetting } from '@mmgc/platform';
 import { makeStaff, type TestStaff } from '@mmgc/platform/testing';
 import {
-  getCustomerChecklist, getDocumentContact, markChecklistItem, missingChecklistLabels, missingItemsWhatsAppLink, recordDocumentsRequested, whatsAppLink,
+  getCustomerChecklist, getDocumentContact, markChecklistItem, missingChecklistLabels, missingItemsWhatsAppLink, missingRegistrationDocuments,
+  recordDocumentsRequested, whatsAppLink,
 } from './checklist';
 import { uploadCustomerDocument } from './documents';
 import { memoryS3, SAMPLE } from './testing/memory-s3';
@@ -91,6 +92,38 @@ describe('markChecklistItem', () => {
     ]);
     const gold = await getCustomerChecklist(t.db, ops.actor, custId, 'GOLD_LOAN');
     expect(gold.items).toEqual([expect.objectContaining({ code: 'PLEDGE_FORM', hasDocument: false, status: 'NOT_MARKED' })]);
+  });
+});
+
+describe('missingRegistrationDocuments (the Customer 360 overview uses this; one rule with the documents tab)', () => {
+  it('required registration items that are not with us and have no current, not-rejected document; a cheque counts for the passbook', async () => {
+    await updateSetting(t.db, md.actor, 'documents.checklists', [{
+      requestType: 'REGISTRATION', label: 'Registration', items: [
+        { code: 'AADHAAR', label: 'Aadhaar', documentType: 'AADHAAR', required: true },
+        { code: 'PHOTO', label: 'Photo', documentType: 'PHOTO', required: true },
+        { code: 'PASSBOOK', label: 'Passbook', documentType: 'PASSBOOK', required: true },
+        { code: 'PAN', label: 'PAN card', documentType: 'PAN', required: false },
+      ],
+    }]);
+    const [c] = await t.db.insert(customers).values({ cid: 'CID7003', branchId: ops.actor.branchId, fullName: 'Ravi', nameNormalised: 'ravi' }).returning();
+    const id = c!.id;
+    expect(await missingRegistrationDocuments(t.db, ops.actor, id)).toEqual(['Aadhaar', 'Photo', 'Passbook']);
+    const doc = (type: 'PHOTO' | 'CHEQUE', verificationStatus: 'PENDING' | 'REJECTED') => ({
+      customerId: id, type, category: type === 'PHOTO' ? 'IDENTITY' as const : 'FINANCIAL' as const, s3Key: `vault/customers/${id}/${type}.jpg`,
+      sha256: 'c'.repeat(64), mime: 'image/jpeg', sizeBytes: 10, uploadedBy: ops.id, verificationStatus,
+      ...(verificationStatus === 'REJECTED' ? { rejectionReason: 'Blurred photo', verifiedBy: md.id, verifiedAt: new Date() } : {}),
+    });
+    await t.db.insert(documents).values(doc('PHOTO', 'REJECTED'));
+    await t.db.insert(documents).values(doc('CHEQUE', 'PENDING'));
+    await t.db.insert(customerChecklistItems).values({ customerId: id, requestType: 'REGISTRATION', itemCode: 'AADHAAR', status: 'WITH_US', markedBy: ops.id, markedAt: new Date() });
+    expect(await missingRegistrationDocuments(t.db, ops.actor, id)).toEqual(['Photo']);
+    const v = await getCustomerChecklist(t.db, ops.actor, id, 'REGISTRATION');
+    expect(v.items.find((i) => i.code === 'PHOTO')).toMatchObject({ hasDocument: false });
+    await expect(missingRegistrationDocuments(t.db, ops.actor, b2CustId)).rejects.toThrow(NotFoundError);
+    await updateSetting(t.db, md.actor, 'documents.checklists', [
+      { requestType: 'GOLD_LOAN', label: 'Gold loan', items: [{ code: 'PLEDGE_FORM', label: 'Signed pledge form', documentType: null, required: true }] },
+    ]);
+    expect(await missingRegistrationDocuments(t.db, ops.actor, id)).toEqual([]);
   });
 });
 

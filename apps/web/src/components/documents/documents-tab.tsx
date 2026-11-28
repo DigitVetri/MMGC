@@ -1,5 +1,6 @@
 // Owner: T3. The Customer 360 "Documents" tab: checklist, documents with versions, verification, AI reading.
-// Mount it anywhere under /customers/[cid] as <DocumentsTab customer={cid} /> (server component).
+// Mount it anywhere under /customers/[cid] as <DocumentsTab customer={cid} /> (server component). `headingLevel` is the
+// level of its top section headings: 2 on its own page, 3 in the Customer 360 page, 4 in the customers side panel.
 import { getTranslations } from 'next-intl/server';
 import { getAiProvider } from '@mmgc/ai';
 import { todayIST } from '@mmgc/domain';
@@ -14,9 +15,10 @@ import { documentFileUrl } from '@/server/documents';
 import { requireUser } from '@/server/session';
 import { ChecklistCard } from './checklist-card';
 import { DocumentsList } from './documents-list';
+import { DocHeadingLevel, type DocHeadingBase } from './heading';
 import type { ChecklistDto, DocView } from './types';
 
-export async function DocumentsTab({ customer }: { customer: string }) {
+export async function DocumentsTab({ customer, headingLevel = 2 }: { customer: string; headingLevel?: DocHeadingBase }) {
   const user = await requireUser({ permission: 'customers.view' });
   const t = await getTranslations('documents');
   const db = getDb();
@@ -63,32 +65,34 @@ export async function DocumentsTab({ customer }: { customer: string }) {
     idNumbers: can(user.roles, 'customers.edit') || can(user.roles, 'customers.create'),
   };
   return (
-    <div className="space-y-6">
-      {mismatches.length > 0 && (
-        <Alert tone="warn">
-          <p className="font-medium">{t('mismatch.title')}</p>
-          <p>{t('mismatch.body')}</p>
-          <ul className="mt-1 list-disc pl-5">
-            {mismatches.map((m) => {
-              const [what, type] = m.split(':') as ['NAME' | 'DOB', string];
-              return <li key={m}>{t(`mismatch.${what}`, { type: t(`types.${type}` as 'types.PAN') })}</li>;
-            })}
-          </ul>
-        </Alert>
-      )}
-      {checklists.map((c) => (
-        <ChecklistCard key={c.requestType} customerId={contact.customerId} checklist={c} canMark={perms.upload} />
-      ))}
-      <DocumentsList
-        customerId={contact.customerId}
-        current={current}
-        history={history}
-        perms={perms}
-        aiOn={getAiProvider(db) !== null}
-        aadhaarQrVerified={contact.aadhaarQrStatus === 'VERIFIED'}
-        currentStaffId={user.actor.staffId}
-        today={todayIST()}
-      />
-    </div>
+    <DocHeadingLevel base={headingLevel}>
+      <div className="space-y-6">
+        {mismatches.length > 0 && (
+          <Alert tone="warn">
+            <p className="font-medium">{t('mismatch.title')}</p>
+            <p>{t('mismatch.body')}</p>
+            <ul className="mt-1 list-disc pl-5">
+              {mismatches.map((m) => {
+                const [what, type] = m.split(':') as ['NAME' | 'DOB', string];
+                return <li key={m}>{t(`mismatch.${what}`, { type: t(`types.${type}` as 'types.PAN') })}</li>;
+              })}
+            </ul>
+          </Alert>
+        )}
+        {checklists.map((c) => (
+          <ChecklistCard key={c.requestType} customerId={contact.customerId} checklist={c} canMark={perms.upload} />
+        ))}
+        <DocumentsList
+          customerId={contact.customerId}
+          current={current}
+          history={history}
+          perms={perms}
+          aiOn={getAiProvider(db) !== null}
+          aadhaarQrVerified={contact.aadhaarQrStatus === 'VERIFIED'}
+          currentStaffId={user.actor.staffId}
+          today={todayIST()}
+        />
+      </div>
+    </DocHeadingLevel>
   );
 }

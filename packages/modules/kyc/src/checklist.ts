@@ -1,6 +1,6 @@
 // Owner: T3 (Documents & checklist). Templates: setting 'documents.checklists'.
 import {
-  and, asc, customerChecklistItems, customerPhones, customers, desc, documents, eq, isNull, sql, staff, type Db, type DbOrTx,
+  and, asc, customerChecklistItems, customerPhones, customers, desc, documents, eq, isNull, ne, sql, staff, type Db, type DbOrTx,
 } from '@mmgc/db';
 import {
   CHECKLIST_STATUSES, normalizeMobile, type AadhaarQrStatus, type ChecklistStatus, type CustomerLanguage, type DocumentType,
@@ -38,7 +38,10 @@ async function currentDocumentTypes(db: DbOrTx, customerId: string): Promise<Doc
   const rows = await db
     .select({ type: documents.type })
     .from(documents)
-    .where(and(eq(documents.customerId, customerId), isNull(documents.supersededAt), isNull(documents.loanId)));
+    // A rejected document does not satisfy an item: it has to be brought again.
+    .where(and(
+      eq(documents.customerId, customerId), isNull(documents.supersededAt), isNull(documents.loanId), ne(documents.verificationStatus, 'REJECTED'),
+    ));
   return rows.map((r) => r.type);
 }
 
@@ -98,6 +101,18 @@ export function missingChecklistLabels(view: ChecklistView, opts: { includeOptio
   return view.items
     .filter((i) => (i.required || opts.includeOptional) && i.status !== 'WITH_US' && !i.hasDocument)
     .map((i) => i.label);
+}
+
+/**
+ * Required REGISTRATION items still missing for a customer (the Customer 360 overview tile), by the same rule as the
+ * documents tab. customers.view + branch scope (NotFoundError outside it). No REGISTRATION template → nothing missing.
+ */
+export async function missingRegistrationDocuments(db: DbOrTx, actor: Actor, customerId: string): Promise<string[]> {
+  if (!(await template(db, 'REGISTRATION'))) {
+    await getCustomerRef(db, actor, customerId, 'customers.view');
+    return [];
+  }
+  return missingChecklistLabels(await getCustomerChecklist(db, actor, customerId, 'REGISTRATION'));
 }
 
 const markSchema = z.object({
