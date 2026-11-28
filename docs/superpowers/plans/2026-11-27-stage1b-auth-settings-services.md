@@ -1340,7 +1340,7 @@ export async function resetStaffPin(db: Db, actor: Actor, staffId: string): Prom
   const pinHash = await hashPin(starterPin);
   await db.transaction(async (tx) => {
     await assertMayManage(tx, actor, staffId);
-    await tx.update(staff).set({ pinHash, pinIsStarter: true, failedPinAttempts: 0, lockedUntil: null, updatedAt: new Date() }).where(eq(staff.id, staffId));
+    await tx.update(staff).set({ pinHash, pinIsStarter: true, failedPinAttempts: 0, failedTotpAttempts: 0, lockedUntil: null, updatedAt: new Date() }).where(eq(staff.id, staffId));
     await revokeAllSessions(tx, staffId);
     await recordAudit(tx, { actorStaffId: actor.staffId, action: 'staff.pin_reset', entityType: 'staff', entityId: staffId });
   });
@@ -1351,7 +1351,7 @@ export async function resetStaffTotp(db: Db, actor: Actor, staffId: string): Pro
   if (actor.staffId === staffId) throw new ForbiddenError('Ask another admin to reset your 2-step verification.');
   await db.transaction(async (tx) => {
     await assertMayManage(tx, actor, staffId);
-    await tx.update(staff).set({ totpSecretEnc: null, totpEnabledAt: null, totpLastStep: null, updatedAt: new Date() }).where(eq(staff.id, staffId));
+    await tx.update(staff).set({ totpSecretEnc: null, totpEnabledAt: null, totpLastStep: null, failedTotpAttempts: 0, updatedAt: new Date() }).where(eq(staff.id, staffId));
     await revokeAllSessions(tx, staffId);
     await recordAudit(tx, { actorStaffId: actor.staffId, action: 'staff.totp_reset', entityType: 'staff', entityId: staffId });
   });

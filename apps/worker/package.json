@@ -1,0 +1,24 @@
+{
+  "name": "@mmgc/worker",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "tsx src/index.ts",
+    "backup:now": "tsx src/backup-now.ts",
+    "restore-drill": "tsx src/restore-drill.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1178.0",
+    "@aws-sdk/lib-storage": "^3.1178.0",
+    "@mmgc/db": "workspace:*",
+    "@mmgc/platform": "workspace:*",
+    "pg": "^8.23.1",
+    "pg-boss": "~10.4.2",
+    "tsx": "^4.23.15"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.23.1"
+  }
+}

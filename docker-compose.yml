@@ -1,0 +1,70 @@
+# Local / VPS-dev compose. Production: set APP_ORIGIN, WEBAUTHN_RP_ID, SESSION_COOKIE_SECURE=true, TRUSTED_PROXY_HOPS, DATABASE_URL_DOCKER (and DATABASE_ADMIN_URL_DOCKER) in .env.
+name: mmgc360
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: mmgc
+      POSTGRES_PASSWORD: mmgc
+      POSTGRES_DB: mmgc
+      TZ: Asia/Kolkata
+    ports: ["127.0.0.1:55432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mmgc -d mmgc"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  seaweedfs:
+    # Local S3 for backups. The S3 identity in docker/seaweedfs/s3.json is DEV-ONLY - never reuse it elsewhere.
+    image: chrislusf/seaweedfs:4.55
+    command: server -dir=/data -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json
+    ports: ["127.0.0.1:58333:8333"]
+    volumes:
+      - seaweeddata:/data
+      - ./docker/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
+  migrate:
+    build: { context: ., dockerfile: docker/worker.Dockerfile }
+    profiles: ["app"]
+    depends_on: { postgres: { condition: service_healthy } }
+    environment: { DATABASE_URL: "${DATABASE_URL_DOCKER:-postgres://mmgc:mmgc@postgres:5432/mmgc}" }
+    working_dir: /app/packages/db
+    command: ["node_modules/.bin/tsx", "src/migrate.ts"]
+  web:
+    build: { context: ., dockerfile: docker/web.Dockerfile }
+    profiles: ["app"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      seaweedfs: { condition: service_started }
+    env_file: [.env]
+    environment:
+      DATABASE_URL: "${DATABASE_URL_DOCKER:-postgres://mmgc:mmgc@postgres:5432/mmgc}"
+      S3_ENDPOINT: "http://seaweedfs:8333"
+      APP_ORIGIN: "${APP_ORIGIN:-http://localhost:3200}"
+      WEBAUTHN_RP_ID: "${WEBAUTHN_RP_ID:-localhost}"
+      SESSION_COOKIE_SECURE: "${SESSION_COOKIE_SECURE:-false}"
+      # 0 when browsers hit this container directly; 1 behind one reverse proxy (the client IP is read from X-Forwarded-For).
+      TRUSTED_PROXY_HOPS: "${TRUSTED_PROXY_HOPS:-0}"
+    ports: ["127.0.0.1:3200:3000"]
+    restart: unless-stopped
+  worker:
+    build: { context: ., dockerfile: docker/worker.Dockerfile }
+    profiles: ["app"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      seaweedfs: { condition: service_started }
+    env_file: [.env]
+    environment:
+      DATABASE_URL: "${DATABASE_URL_DOCKER:-postgres://mmgc:mmgc@postgres:5432/mmgc}"
+      DATABASE_ADMIN_URL: "${DATABASE_ADMIN_URL_DOCKER:-postgres://mmgc:mmgc@postgres:5432/postgres}"
+      S3_ENDPOINT: "http://seaweedfs:8333"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "healthcheck.mjs"]
+      interval: 30s
+      timeout: 8s
+      start_period: 90s
+      retries: 3
+volumes:
+  pgdata:
+  seaweeddata:

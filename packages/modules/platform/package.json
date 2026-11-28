@@ -1,0 +1,28 @@
+{
+  "name": "@mmgc/platform",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./testing": "./src/testing/fixtures.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "seed": "tsx src/seed-dev.ts"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1178.0",
+    "@aws-sdk/lib-storage": "^3.1178.0",
+    "@mmgc/db": "workspace:*",
+    "@mmgc/domain": "workspace:*",
+    "@node-rs/argon2": "^2.2.2",
+    "@simplewebauthn/server": "^13.3.3",
+    "otplib": "~12.0.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "pg": "^8.23.1",
+    "tsx": "^4.23.15"
+  }
+}

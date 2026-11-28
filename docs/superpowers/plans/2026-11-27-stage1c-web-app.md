@@ -455,9 +455,9 @@ Expected: PASS.
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "next dev --port 3000",
+    "dev": "next dev --port 3200",
     "build": "next build",
-    "start": "next start --port 3000",
+    "start": "next start --port 3200",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test:e2e": "tsx e2e/reset-db.ts && playwright test"
   }
@@ -961,6 +961,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 **Interfaces:**
 - Consumes: `loginWithPin`, `verifySessionMfa`, `getSessionContext`, `actorFromSession`, `revokeSession`, `changePin`, `beginTotpEnrollment`, `confirmTotpEnrollment`, `can`, `AUTH`, `DomainError`, `ValidationError` (platform); `pendingGoldRatesFor`, `currentGoldRates` (lending); `getSetting`.
+- Note (changed during Stage 1B review): `changePin` refuses unless the session is live and, when 2-step is enabled, 2-step-verified. So the sign-in order is: 2-step code (if enrolled) → starter-PIN change → 2-step setup (if the role needs it).
 - Produces:
   - `type ActionState<T>` and `IDLE` (`@/lib/action-state`)
   - `runAction(fn)`, `str`, `strs`, `bool`, `json` (`@/server/action`)
@@ -1075,7 +1076,12 @@ export const getCurrentUser = cache(async (): Promise<SessionContext | null> => 
 
 /**
  * Gate for every protected page and action. Unless allowPending, it sends the
- * user to finish PIN change / 2FA first. A missing permission shows 404.
+ * user to finish pending steps first, in this order:
+ *   1. 2-step code, if 2-step is already set up (a PIN alone must never be enough
+ *      to change anything — including the PIN itself);
+ *   2. replace a starter PIN;
+ *   3. set up 2-step, if the role needs it and it is not set up yet.
+ * A missing permission shows 404.
  */
 export async function requireUser(
   opts: { permission?: Permission; allowPending?: boolean } = {},
@@ -1083,9 +1089,9 @@ export async function requireUser(
   const user = await getCurrentUser();
   if (!user) redirect('/login');
   if (!opts.allowPending) {
+    if (user.staff.totpEnabled && !user.mfaVerified) redirect('/login/2fa');
     if (user.staff.pinIsStarter) redirect('/account/pin');
     if (user.mfaRequired && !user.staff.totpEnabled) redirect('/account/2fa');
-    if (user.mfaRequired && !user.mfaVerified) redirect('/login/2fa');
   }
   if (opts.permission && !can(user.roles, opts.permission)) notFound();
   return { ...user, actor: actorFromSession(user) };
@@ -1433,8 +1439,9 @@ export async function loginAction(_prev: ActionState, fd: FormData): Promise<Act
     };
   }
   await setSessionCookie(r.token);
+  if (r.mfaEnrolled) redirect('/login/2fa'); // 2-step first, even before a starter-PIN change
   if (r.mustChangePin) redirect('/account/pin');
-  if (r.mfaRequired) redirect(r.mfaEnrolled ? '/login/2fa' : '/account/2fa');
+  if (r.mfaRequired) redirect('/account/2fa');
   redirect(safeNext(str(fd, 'next')));
 }
 
@@ -1606,9 +1613,8 @@ import { MfaForm } from './mfa-form';
 
 export default async function MfaPage() {
   const user = await requireUser({ allowPending: true });
-  if (user.staff.pinIsStarter) redirect('/account/pin');
-  if (!user.mfaRequired || user.mfaVerified) redirect('/');
-  if (!user.staff.totpEnabled) redirect('/account/2fa');
+  if (!user.staff.totpEnabled) redirect(user.staff.pinIsStarter ? '/account/pin' : '/account/2fa');
+  if (user.mfaVerified) redirect('/');
   const t = await getTranslations('auth');
   return (
     <main className="flex min-h-dvh items-center justify-center p-6">
@@ -1636,6 +1642,7 @@ import { beginTotpEnrollment, changePin, confirmTotpEnrollment } from '@mmgc/pla
 import type { ActionState } from '@/lib/action-state';
 import { runAction, str } from '@/server/action';
 import { getDb } from '@/server/db';
+import { getRequestInfo } from '@/server/request';
 import { requireUser } from '@/server/session';
 
 export async function changePinAction(_prev: ActionState, fd: FormData): Promise<ActionState> {
@@ -1644,12 +1651,12 @@ export async function changePinAction(_prev: ActionState, fd: FormData): Promise
   if (str(fd, 'newPin') !== str(fd, 'confirmPin')) {
     return { status: 'error', message: t('pinMismatch'), fieldErrors: { confirmPin: t('pinMismatch') } };
   }
+  const { ip } = await getRequestInfo();
   const res = await runAction(() =>
-    changePin(getDb(), { staffId: user.staff.id, sessionId: user.sessionId, oldPin: str(fd, 'oldPin'), newPin: str(fd, 'newPin') }),
+    changePin(getDb(), { staffId: user.staff.id, sessionId: user.sessionId, oldPin: str(fd, 'oldPin'), newPin: str(fd, 'newPin'), ip }),
   );
   if (res.status === 'error') return res;
   if (user.mfaRequired && !user.staff.totpEnabled) redirect('/account/2fa');
-  if (user.mfaRequired && !user.mfaVerified) redirect('/login/2fa');
   redirect('/?notice=pinChanged');
 }
 
@@ -1665,7 +1672,7 @@ export async function beginTotpAction(): Promise<ActionState<{ qr: string; secre
 export async function confirmTotpAction(_prev: ActionState, fd: FormData): Promise<ActionState> {
   const user = await requireUser({ allowPending: true });
   const res = await runAction(() =>
-    confirmTotpEnrollment(getDb(), { staffId: user.staff.id, sessionId: user.sessionId, code: str(fd, 'code') }),
+    confirmTotpEnrollment(getDb(), { staffId: user.staff.id, sessionId: user.sessionId, code: str(fd, 'code'), ip: (await getRequestInfo()).ip }),
   );
   if (res.status === 'error') return res;
   redirect('/?notice=totpOn');
@@ -1707,12 +1714,14 @@ export function PinForm({ starter }: { starter: boolean }) {
 
 `apps/web/src/app/(auth)/account/pin/page.tsx`:
 ```tsx
+import { redirect } from 'next/navigation';
 import { getTranslations } from 'next-intl/server';
 import { requireUser } from '@/server/session';
 import { PinForm } from './pin-form';
 
 export default async function PinPage() {
   const user = await requireUser({ allowPending: true });
+  if (user.staff.totpEnabled && !user.mfaVerified) redirect('/login/2fa');
   const t = await getTranslations('account');
   return (
     <main className="flex min-h-dvh items-center justify-center p-6">
@@ -1974,7 +1983,7 @@ In `packages/modules/platform/package.json` add the script `"seed": "tsx src/see
 
 `apps/web/e2e/env.ts`:
 ```ts
-export const E2E_PORT = 3100;
+export const E2E_PORT = 3210;
 export const E2E_DB = 'mmgc_e2e';
 export const ADMIN_URL = process.env.DATABASE_ADMIN_URL ?? 'postgres://mmgc:mmgc@localhost:55432/postgres';
 export const E2E_DATABASE_URL = (() => {
@@ -3005,15 +3014,17 @@ export function StaffDetail({
       <p className="text-sm text-muted tabular-nums">{staff.mobile}</p>
       {isSelf && <Alert tone="info">{t('staff.selfNote')}</Alert>}
 
-      <section className="space-y-4">
-        <h3 className="font-serif text-lg">{t('staff.details')}</h3>
-        <form action={updAction} className="space-y-4">
-          {hidden}
-          <DetailFields branches={branches} defaults={staff} fieldErrors={fe} />
-          <Result state={upd} />
-          <SubmitButton variant="secondary">{t('staff.saveDetails')}</SubmitButton>
-        </form>
-      </section>
+      {!isSelf && (
+        <section className="space-y-4">
+          <h3 className="font-serif text-lg">{t('staff.details')}</h3>
+          <form action={updAction} className="space-y-4">
+            {hidden}
+            <DetailFields branches={branches} defaults={staff} fieldErrors={fe} />
+            <Result state={upd} />
+            <SubmitButton variant="secondary">{t('staff.saveDetails')}</SubmitButton>
+          </form>
+        </section>
+      )}
 
       {!isSelf && (
         <section className="space-y-4">

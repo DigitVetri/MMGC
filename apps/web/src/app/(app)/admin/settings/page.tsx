@@ -1,0 +1,44 @@
+import { getTranslations } from 'next-intl/server';
+import { TEMPLATE_PLACEHOLDERS, listConcerns, listSettings, type SettingKey, type SettingValue } from '@mmgc/platform';
+import { Card, CardBody, CardHeader, PageHeader } from '@mmgc/ui';
+import { getDb } from '@/server/db';
+import { requireUser } from '@/server/session';
+import {
+  ApprovalLimitsForm, CashLimitsForm, CompanyForm, LoanSeriesForm, LtvBandsForm, PuritiesForm, SlaForm, TemplatesForm,
+} from './settings-forms';
+
+export default async function SettingsPage() {
+  await requireUser({ permission: 'settings.manage' });
+  const t = await getTranslations('settings');
+  const db = getDb();
+  const [list, concerns] = await Promise.all([listSettings(db), listConcerns(db, { activeOnly: true })]);
+  const get = <K extends SettingKey>(key: K) => {
+    const row = list.find((r) => r.key === key)!;
+    return {
+      value: row.value as SettingValue<K>,
+      meta: { version: row.version, updatedBy: row.updatedBy, updatedAt: row.updatedAt?.toISOString() ?? null },
+    };
+  };
+  const section = (title: string, desc: string, form: React.ReactNode) => (
+    <Card>
+      <CardHeader title={title} />
+      <CardBody className="space-y-4">
+        <p className="text-sm text-muted">{desc}</p>
+        {form}
+      </CardBody>
+    </Card>
+  );
+  return (
+    <div className="mx-auto max-w-4xl space-y-6">
+      <PageHeader title={t('title')} subtitle={t('subtitle')} />
+      {section(t('ltv.title'), t('ltv.desc'), <LtvBandsForm {...get('ltv.bands')} />)}
+      {section(t('approval.title'), t('approval.desc'), <ApprovalLimitsForm {...get('approval.limits')} />)}
+      {section(t('cash.title'), t('cash.desc'), <CashLimitsForm {...get('cash.limits')} />)}
+      {section(t('purities.title'), t('purities.desc'), <PuritiesForm {...get('gold.purities')} />)}
+      {section(t('series.title'), t('series.desc'), <LoanSeriesForm {...get('loan.series')} concernCodes={concerns.map((c) => c.code)} />)}
+      {section(t('templates.title'), t('templates.desc'), <TemplatesForm {...get('whatsapp.templates')} placeholders={TEMPLATE_PLACEHOLDERS} />)}
+      {section(t('sla.title'), t('sla.desc'), <SlaForm {...get('sla.hours')} />)}
+      {section(t('company.title'), t('company.desc'), <CompanyForm {...get('company')} />)}
+    </div>
+  );
+}

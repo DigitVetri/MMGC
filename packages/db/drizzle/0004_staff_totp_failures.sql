@@ -1,0 +1,1 @@
+ALTER TABLE "staff" ADD COLUMN "failed_totp_attempts" integer DEFAULT 0 NOT NULL;

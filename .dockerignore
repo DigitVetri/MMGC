@@ -1,0 +1,14 @@
+**/node_modules
+**/.next
+**/coverage
+**/playwright-report
+**/test-results
+**/.auth
+.git
+.superpowers
+client-material
+docs
+*.mp4
+**/.env
+**/.env.*
+!**/.env.example

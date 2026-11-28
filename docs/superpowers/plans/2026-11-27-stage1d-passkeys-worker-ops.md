@@ -114,7 +114,7 @@ import {
   startPasskeyLogin, startPasskeyRegistration,
 } from '../index';
 
-const cfg = { rpId: 'localhost', rpName: 'MMGC-360', origin: 'http://localhost:3000' };
+const cfg = { rpId: 'localhost', rpName: 'MMGC-360', origin: 'http://localhost:3200' };
 let t: TestDb;
 beforeAll(async () => { t = await createTestDb(); });
 afterAll(async () => { await t.drop(); });
@@ -1197,7 +1197,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 **Interfaces:**
 - Produces:
-  - `docker compose --profile app up -d --build`: postgres, minio, buckets, migrate, web (:3000), worker
+  - `docker compose --profile app up -d --build`: postgres, minio, buckets, migrate, web (:3200), worker
   - Playwright projects:
     - `setup`
     - `phone-s` (360×740), `phone` (390×844), `tablet` (768×1024), `laptop-s` (1024×768), `laptop` (1440×900), `desktop` (1920×1080)
@@ -1423,7 +1423,7 @@ Append to `docker-compose.yml` under `services:` (the existing `postgres` and `m
     environment:
       DATABASE_URL: "postgres://mmgc:mmgc@postgres:5432/mmgc"
       S3_ENDPOINT: "http://minio:9000"
-    ports: ["3000:3000"]
+    ports: ["3200:3000"]
   worker:
     build: { context: ., dockerfile: docker/worker.Dockerfile }
     profiles: ["app"]
@@ -1437,7 +1437,7 @@ Append to `docker-compose.yml` under `services:` (the existing `postgres` and `m
 Run:
 ```bash
 docker compose --profile app up -d --build
-sleep 20 && curl -s localhost:3000/api/health; echo
+sleep 20 && curl -s localhost:3200/api/health; echo
 docker compose --profile app logs worker | tail -5
 ```
 Expected: health shows `"db":"up"` and a `worker` status of `"ok"` within about a minute; the worker log lists its 3 schedules.
@@ -1510,7 +1510,7 @@ ln -s ../../.env apps/web/.env
 pnpm services:up        # Postgres + MinIO in Docker
 pnpm db:migrate
 SEED_MD_MOBILE=98xxxxxxxx SEED_MD_NAME="Your Name" pnpm db:seed   # prints the first MD's starter PIN
-pnpm dev                # http://localhost:3000
+pnpm dev                # http://localhost:3200
 ```
 
 ## Quality gate
@@ -1520,12 +1520,12 @@ pnpm typecheck && pnpm lint && pnpm test && pnpm test:e2e
 ```
 
 - **Unit and integration tests:** they run against a real Postgres. Each test file gets its own database.
-- **E2E:** runs the production build on port 3100 against a throwaway `mmgc_e2e` database. It covers 6 screen sizes and the axe accessibility rules.
+- **E2E:** runs the production build on port 3210 against a throwaway `mmgc_e2e` database. It covers 6 screen sizes and the axe accessibility rules.
 
 ## Full stack in Docker
 
 ```bash
-docker compose --profile app up -d --build   # web on :3000, worker, Postgres, MinIO
+docker compose --profile app up -d --build   # web on :3200, worker, Postgres, MinIO
 ```
 
 ## Backups

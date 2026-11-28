@@ -1,0 +1,1 @@
+ALTER TABLE "gold_rates" ADD CONSTRAINT "gold_rates_decided_consistent" CHECK (("gold_rates"."status" = 'PROPOSED') = ("gold_rates"."decided_at" IS NULL));
