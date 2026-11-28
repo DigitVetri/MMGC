@@ -16,7 +16,9 @@
     "@mmgc/db": "workspace:*",
     "@mmgc/domain": "workspace:*",
     "@mmgc/kyc": "workspace:*",
+    "@mmgc/lending": "workspace:*",
     "@mmgc/platform": "workspace:*",
+    "@mmgc/workflow": "workspace:*",
     "pg": "^8.23.1",
     "pg-boss": "~10.4.2",
     "tsx": "^4.23.15"

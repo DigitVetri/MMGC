@@ -1,0 +1,9 @@
+{
+  "title": "Interest",
+  "breakdownTitle": "How this amount was worked out",
+  "monthlyToDaily": {
+    "DIV_30": "Monthly rate ÷ 30 per day",
+    "ANNUAL_365": "Monthly rate × 12 ÷ 365 per day",
+    "CALENDAR_MONTH_THEN_DAILY": "Whole calendar months, then the remaining days at monthly rate ÷ days in that month"
+  }
+}

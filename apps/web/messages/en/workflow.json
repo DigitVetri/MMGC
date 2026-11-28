@@ -1,0 +1,14 @@
+{
+  "title": "Approvals",
+  "subtitle": "Requests waiting for a decision, with their deadlines.",
+  "chainsTitle": "Approval chains",
+  "chainsSubtitle": "Who checks and approves each type of request, in order.",
+  "requestTypes": {
+    "GOLD_LOAN": "Gold loan"
+  },
+  "actionItems": {
+    "stepPending": "{ref}: {step} for {customer} is waiting for you",
+    "stepOverdue": "{ref}: {step} for {customer} is past its deadline",
+    "escalated": "{ref}: {step} for {customer} is overdue and has come to you"
+  }
+}

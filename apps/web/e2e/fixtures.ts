@@ -32,4 +32,16 @@ export const E2E = {
   compliance: { name: 'Kavya Compliance', mobile: '9000000011', pin: '482915', roles: ['COMPLIANCE'], totpSecret: 'GM2DGNZXGQ3TQOBR' },
   operations: { name: 'Arun Operations', mobile: '9000000012', pin: '482915', roles: ['OPERATIONS'] },
   operationsB2: { name: 'Bala Operations B2', mobile: '9000000013', pin: '482915', roles: ['OPERATIONS'], branch: 'B2' },
+  /**
+   * Stage 3a users (contracts). The gold-loan journey: operations raises → appraiser checks → OH approves → accounts1
+   * prepares the payout → accounts2 checks (two different Accounts people). OH and Accounts need 2-step.
+   */
+  appraiser: { name: 'Anand Appraiser', mobile: '9000000014', pin: '482915', roles: ['APPRAISER'] },
+  accounts1: { name: 'Lakshmi Accounts', mobile: '9000000015', pin: '482915', roles: ['ACCOUNTS'], totpSecret: 'MNUGC2DBNZQXGZLT' },
+  accounts2: { name: 'Ravi Accounts', mobile: '9000000016', pin: '482915', roles: ['ACCOUNTS'], totpSecret: 'OJQXM2LBMNRW65LO' },
+  oh: { name: 'Gopal OH', mobile: '9000000017', pin: '482915', roles: ['OH'], totpSecret: 'M5XXAYLMN5UGQ33I' },
+  /** Stage 3a accessibility-only viewers (stage3a-auth.setup.ts saves their sessions; no functional spec touches them). */
+  viewOps: { name: 'Vasanth Viewer Operations', mobile: '9000000018', pin: '482915', roles: ['OPERATIONS'] },
+  viewAppraiser: { name: 'Vani Viewer Appraiser', mobile: '9000000019', pin: '482915', roles: ['APPRAISER'] },
+  viewAccounts: { name: 'Varun Viewer Accounts', mobile: '9000000020', pin: '482915', roles: ['ACCOUNTS'], totpSecret: 'ORUWK53BMNRW65LO' },
 } satisfies Record<string, E2EUser>;

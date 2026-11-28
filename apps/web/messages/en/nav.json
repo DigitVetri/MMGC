@@ -20,5 +20,11 @@
   "customers": "Customers",
   "complaints": "Complaints",
   "referrals": "Referral partners",
-  "import": "Import"
+  "import": "Import",
+  "loans": "Loans",
+  "approvals": "Approvals",
+  "payouts": "Payouts",
+  "ledger": "Ledger",
+  "workflow": "Approval chains",
+  "templates": "Document templates"
 }

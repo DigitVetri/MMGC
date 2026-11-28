@@ -9,6 +9,7 @@ const nextConfig: NextConfig = {
   outputFileTracingRoot: path.join(process.cwd(), '../..'),
   transpilePackages: [
     '@mmgc/domain', '@mmgc/db', '@mmgc/platform', '@mmgc/lending', '@mmgc/ui', '@mmgc/ai', '@mmgc/customers', '@mmgc/kyc', '@mmgc/imports',
+    '@mmgc/workflow', '@mmgc/ledger', '@mmgc/pdf',
   ],
   serverExternalPackages: ['@node-rs/argon2', 'pg'],
   poweredByHeader: false,

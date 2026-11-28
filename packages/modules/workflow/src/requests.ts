@@ -2,9 +2,9 @@
 import type { Db, DbOrTx, Tx } from '@mmgc/db';
 import { notImplemented3a } from '@mmgc/domain';
 import type { Actor } from '@mmgc/platform';
-import type {
-  CancelInput, DecideStepInput, Page, ReassignInput, RequestDetail, RequestListQuery, RequestSummary, ResubmitInput, StepTransition,
-} from './types';
+// Inputs are validated inside (services accept `unknown`): RaiseRequestInput, DecideStepInput, ResubmitInput, ReassignInput,
+// CancelInput in ./types.
+import type { Page, RequestDetail, RequestListQuery, RequestSummary, StepTransition } from './types';
 
 /**
  * Raises and submits a request (requests.raise; branch = the customer's). Validates `input` (RaiseRequestInput) and its

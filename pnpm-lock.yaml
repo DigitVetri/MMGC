@@ -233,15 +233,24 @@ importers:
       '@mmgc/kyc':
         specifier: workspace:*
         version: link:../../packages/modules/kyc
+      '@mmgc/ledger':
+        specifier: workspace:*
+        version: link:../../packages/modules/ledger
       '@mmgc/lending':
         specifier: workspace:*
         version: link:../../packages/modules/lending
+      '@mmgc/pdf':
+        specifier: workspace:*
+        version: link:../../packages/modules/pdf
       '@mmgc/platform':
         specifier: workspace:*
         version: link:../../packages/modules/platform
       '@mmgc/ui':
         specifier: workspace:*
         version: link:../../packages/ui
+      '@mmgc/workflow':
+        specifier: workspace:*
+        version: link:../../packages/modules/workflow
       '@simplewebauthn/browser':
         specifier: ^13.3.0
         version: 13.3.0
@@ -339,9 +348,15 @@ importers:
       '@mmgc/kyc':
         specifier: workspace:*
         version: link:../../packages/modules/kyc
+      '@mmgc/lending':
+        specifier: workspace:*
+        version: link:../../packages/modules/lending
       '@mmgc/platform':
         specifier: workspace:*
         version: link:../../packages/modules/platform
+      '@mmgc/workflow':
+        specifier: workspace:*
+        version: link:../../packages/modules/workflow
       pg:
         specifier: ^8.23.1
         version: 8.23.1

@@ -4,8 +4,8 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  Building2, Coins, Contact, Handshake, Inbox, LogOut, Menu, MessageSquareWarning, Percent, ScrollText, Search, Settings, Upload, UserRound,
-  Users, X,
+  BookOpenText, Building2, ClipboardCheck, Coins, Contact, FileText, HandCoins, Handshake, Inbox, LogOut, Menu, MessageSquareWarning,
+  Percent, ScrollText, Search, Settings, Upload, UserRound, Users, Wallet, Workflow, X,
 } from 'lucide-react';
 import { cn } from '@mmgc/ui';
 import type { IconName } from '@/nav';
@@ -16,6 +16,7 @@ const ICONS = {
   inbox: Inbox, search: Search, coins: Coins, users: Users, building: Building2,
   percent: Percent, settings: Settings, scroll: ScrollText,
   contact: Contact, complaint: MessageSquareWarning, handshake: Handshake, upload: Upload,
+  loan: HandCoins, approval: ClipboardCheck, wallet: Wallet, ledger: BookOpenText, workflow: Workflow, template: FileText,
 } satisfies Record<IconName, unknown>;
 
 export interface ShellNavItem {
