@@ -204,7 +204,9 @@ describe('clean sheet end to end', () => {
     const rows = await db.select().from(customers).where(eq(customers.importBatchId, batchId));
     expect(rows.map((c) => c.cid).sort()).toEqual(custs.map((c) => c.cid).sort());
     const c0 = rows.find((c) => c.cid === 'CID0187')!;
-    expect(c0).toMatchObject({ fullName: 'Test Customer 187', source: 'IMPORT', riskFlags: ['IMPORTED_UNCHECKED'], aadhaarLast4: fakeAadhaar(187).slice(-4) });
+    expect(c0).toMatchObject({ fullName: 'Test Customer 187', source: 'IMPORT', aadhaarLast4: fakeAadhaar(187).slice(-4) });
+    // Same rule as registration (T2): no verified Aadhaar QR backs an imported record, so it is flagged unverified.
+    expect(c0).toMatchObject({ aadhaarQrStatus: 'NOT_SCANNED', riskFlags: ['IMPORTED_UNCHECKED', 'AADHAAR_UNVERIFIED'] });
     const [phone] = await db.select().from(customerPhones).where(eq(customerPhones.customerId, c0.id));
     expect(phone).toMatchObject({ isPrimary: true, phoneHash: lookupHash('PHONE', phone!.phone) });
     const [secret] = await db.select().from(kycSecrets).where(eq(kycSecrets.customerId, c0.id));

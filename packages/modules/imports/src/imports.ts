@@ -893,7 +893,9 @@ async function applyCommit(tx: Tx, actor: Actor, b: BatchRow): Promise<Applied> 
     const inserted = await tx.insert(customers).values(part.map((c: PlannedCustomer) => ({
       cid: c.cid, legacySno: c.legacySno, branchId: (c.branchCode && branchId.get(c.branchCode)) || defaultBranch, fullName: c.fullName,
       nameNormalised: normaliseName(c.fullName), nickname: c.nickname, aadhaarName: c.aadhaarName, dob: c.dob, address: c.address,
-      aadhaarLast4: c.aadhaarLast4, riskFlags: ['IMPORTED_UNCHECKED'], source: 'IMPORT' as const, importBatchId: b.id, createdBy: actor.staffId,
+      aadhaarLast4: c.aadhaarLast4,
+      // A sheet is not a verified Aadhaar QR: same rule as registration (AADHAAR_UNVERIFIED until a QR is verified).
+      riskFlags: ['IMPORTED_UNCHECKED', 'AADHAAR_UNVERIFIED'], aadhaarQrStatus: 'NOT_SCANNED' as const, source: 'IMPORT' as const, importBatchId: b.id, createdBy: actor.staffId,
     }))).returning({ id: customers.id, cid: customers.cid });
     for (const r of inserted) idByCid.set(r.cid, r.id);
   }
