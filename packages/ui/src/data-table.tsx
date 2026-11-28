@@ -23,10 +23,13 @@ export interface DataTableProps<T> {
   onSortingChange?: (s: SortingState) => void;
   onRowOpen?: (id: string) => void;
   onOrderChange?: (ids: string[]) => void;
+  /** Server-paged lists: rows before this page, so the running # continues (page 2 of 50 starts at 51). */
+  rowNumberOffset?: number;
 }
 
 export function DataTable<T>({
   columns, data, getRowId, caption, emptyText, numberLabel = '#', activeRowId, sorting, onSortingChange, onRowOpen, onOrderChange,
+  rowNumberOffset = 0,
 }: DataTableProps<T>) {
   const table = useReactTable({
     data,
@@ -118,7 +121,7 @@ export function DataTable<T>({
                   onRowOpen && 'cursor-pointer hover:bg-sunken focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent',
                 )}
               >
-                <td data-label={numberLabel} className="px-3 py-2 text-right tabular-nums text-muted">{i + 1}</td>
+                <td data-label={numberLabel} className="px-3 py-2 text-right tabular-nums text-muted">{rowNumberOffset + i + 1}</td>
                 {row.getVisibleCells().map((c) => (
                   <td
                     key={c.id}

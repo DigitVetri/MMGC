@@ -308,6 +308,8 @@ export interface CustomerLoanRow {
   supportName: string | null;
   /** deriveLoanBalance(events) */
   balance: LoanBalance;
+  /** T4: true when the loan's events could not be turned into a balance (shown as zero, flagged on screen). */
+  balanceUnreadable?: boolean;
 }
 
 /** F3: Gold / Unsecured / Bike / Car with counts and totals. */

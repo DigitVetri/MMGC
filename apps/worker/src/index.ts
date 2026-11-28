@@ -3,6 +3,7 @@ import { createDb } from '@mmgc/db';
 import { dbRoleProblem } from '@mmgc/platform';
 import { runAuditVerify } from './jobs/audit-verify';
 import { cleanupAuth } from './jobs/cleanup';
+import { runComplaintOverdue } from './jobs/complaint-overdue';
 import { beat } from './jobs/heartbeat';
 import { runBackup } from './jobs/backup';
 import { runAndRecordBackup } from './jobs/backup-record';
@@ -24,6 +25,8 @@ const jobs: { name: string; cron: string; queue: Omit<PgBoss.Queue, 'name'>; run
   { name: 'audit-verify', cron: '30 3 * * *', queue: { retryLimit: 1, retryDelay: 300, expireInSeconds: 3600 }, run: () => runAuditVerify(db) },
   // T3: My-actions alerts 30 days before a document expires (once per document).
   { name: 'document-expiry', cron: '15 6 * * *', queue: { retryLimit: 2, retryDelay: 300, expireInSeconds: 900 }, run: () => runDocumentExpiryJob(db) },
+  // T4: overdue complaints -> My actions (owner + OH), every morning IST.
+  { name: 'complaint-overdue', cron: '15 7 * * *', queue: { retryLimit: 2, retryDelay: 300, expireInSeconds: 900 }, run: () => runComplaintOverdue(db) },
   {
     name: 'nightly-backup',
     cron: '0 1 * * *',
