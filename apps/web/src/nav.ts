@@ -3,7 +3,7 @@ import { can, type Permission, type Role } from '@mmgc/platform';
 export type IconName =
   | 'inbox' | 'search' | 'coins' | 'users' | 'building' | 'percent' | 'settings' | 'scroll'
   | 'contact' | 'complaint' | 'handshake' | 'upload'
-  | 'loan' | 'approval' | 'wallet' | 'ledger' | 'workflow' | 'template';
+  | 'loan' | 'approval' | 'wallet' | 'ledger' | 'workflow' | 'template' | 'gem';
 
 export interface NavItem {
   href: string;
@@ -19,6 +19,8 @@ export const NAV: NavItem[] = [
   { href: '/customers', key: 'customers', icon: 'contact', section: 'work', permission: 'customers.view' },
   // Stage 3a: loans (journey starts from /loans/new), approvals (requests + My actions items), payouts
   { href: '/loans', key: 'loans', icon: 'loan', section: 'work', permission: 'loans.view' },
+  // Stage 3a: the appraiser's queue (Operations hands customers over with requestAppraisal).
+  { href: '/appraisals', key: 'appraisals', icon: 'gem', section: 'work', permission: 'appraisal.create' },
   { href: '/approvals', key: 'approvals', icon: 'approval', section: 'work', permission: 'requests.view' },
   { href: '/accounts/payouts', key: 'payouts', icon: 'wallet', section: 'work', permission: 'payout.check' },
   { href: '/complaints', key: 'complaints', icon: 'complaint', section: 'work', permission: 'complaints.manage' },

@@ -9,6 +9,7 @@
   "actionItems": {
     "stepPending": "{ref}: {step} for {customer} is waiting for you",
     "stepOverdue": "{ref}: {step} for {customer} is past its deadline",
-    "escalated": "{ref}: {step} for {customer} is overdue and has come to you"
+    "escalated": "{ref}: {step} for {customer} is overdue and has come to you",
+    "escalationBlocked": "Overdue steps cannot reach a department head: choose each role’s department in Settings"
   }
 }

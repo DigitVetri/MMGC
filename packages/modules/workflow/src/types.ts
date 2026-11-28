@@ -52,6 +52,8 @@ export interface ResubmitInput {
   /** Replaces requests.data (validated per type) and the amount, when given. */
   data?: unknown;
   amountPaise?: string | null;
+  /** GOLD_LOAN: a new (COMPLETED) appraisal replaces the old one; re-checked by the service and the DB. */
+  appraisalId?: string | null;
 }
 
 export interface ReassignInput {
@@ -97,6 +99,8 @@ export interface RequestSummary {
   raisedBy: string;
   raisedByName: string;
   raisedAt: Date;
+  /** When the current step started (requests.step_started_at). */
+  stepStartedAt: Date | null;
   slaDueAt: Date | null;
   escalationLevel: number;
   version: number;
@@ -186,4 +190,6 @@ export interface EscalationResult {
   reminded: number;
   /** Steps moved to the department head (2) or the OH (3). */
   escalated: number;
+  /** Steps due for level 2 that could not reach a department head because org.roleDepartments is not set (or lacks the role). */
+  blocked: number;
 }

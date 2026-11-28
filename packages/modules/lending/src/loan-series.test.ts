@@ -1,15 +1,18 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createTestDb, type TestDb } from '@mmgc/db/testing';
-import { counters, eq } from '@mmgc/db';
-import { ValidationError, updateSetting } from '@mmgc/platform';
+import { createTestDb, insertTestScheme, type TestDb } from '@mmgc/db/testing';
+import { branches, concerns, counters, customers, eq, loans, settings } from '@mmgc/db';
+import { SettingUnreadableError, ValidationError, updateSetting } from '@mmgc/platform';
 import { makeStaff } from '@mmgc/platform/testing';
-import { GOLD_LOT_COUNTER, formatSubHead, loanSeriesCounterName, nextGoldLotNo, nextLoanSubHead } from './index';
+import { GOLD_LOT_COUNTER, LOAN_SUB_HEAD_MAX_SKIP, formatSubHead, loanSeriesCounterName, nextGoldLotNo, nextLoanSubHead } from './index';
 
 let t: TestDb;
 let md: Awaited<ReturnType<typeof makeStaff>>;
+let concernId: string;
 beforeAll(async () => {
   t = await createTestDb();
   md = await makeStaff(t.db, { roles: ['MD'] });
+  concernId = (await t.db.insert(concerns).values({ code: 'GRC', name: 'GRC' }).returning())[0]!.id;
+  await t.db.insert(concerns).values({ code: 'MAX', name: 'MAX' });
 });
 afterAll(async () => { await t.drop(); });
 
@@ -37,6 +40,28 @@ describe('loan series (D8)', () => {
     expect(await nextLoanSubHead(t.db, 'GRC', 'GOLD')).toBe('GRC 6000');
     await series(10);
     expect(await nextLoanSubHead(t.db, 'GRC', 'GOLD')).toBe('GRC 6001');
+  });
+  it('skips forward past numbers already taken by imported loans (bounded), instead of failing every booking', async () => {
+    await series(7000);
+    const [b] = await t.db.select().from(branches).limit(1);
+    const [c] = await t.db.insert(customers).values({ cid: 'CID0900', branchId: b!.id, fullName: 'Kumar', nameNormalised: 'kumar' }).returning();
+    const scheme = await insertTestScheme(t.db, concernId);
+    for (const n of [7000, 7001, 7003]) {
+      await t.db.insert(loans).values({ customerId: c!.id, concernId, type: 'GOLD', subHead: `GRC ${n}`, principalPaise: 100n, source: 'NATIVE', ...scheme });
+    }
+    expect(await nextLoanSubHead(t.db, 'GRC', 'GOLD')).toBe('GRC 7002');
+    expect(await nextLoanSubHead(t.db, 'GRC', 'GOLD')).toBe('GRC 7004');
+    // A thousand taken numbers in a row: refuse with what to do (raise the next number in Settings).
+    await series(20_000);
+    await t.db.insert(loans).values(Array.from({ length: LOAN_SUB_HEAD_MAX_SKIP }, (_, i) => ({
+      customerId: c!.id, concernId, type: 'GOLD' as const, subHead: `GRC ${20_000 + i}`, principalPaise: 100n, source: 'NATIVE' as const, ...scheme,
+    })));
+    await expect(nextLoanSubHead(t.db, 'GRC', 'GOLD')).rejects.toThrow(/next number/);
+  });
+  it('reads loan.series fail-closed (an unreadable stored value is refused, not replaced by the default)', async () => {
+    await t.db.insert(settings).values({ key: 'loan.series', version: 99, value: [{ concernCode: 'grc' }] });
+    await expect(nextLoanSubHead(t.db, 'GRC', 'GOLD')).rejects.toThrow(SettingUnreadableError);
+    await t.db.insert(settings).values({ key: 'loan.series', version: 100, value: [{ concernCode: 'GRC', loanType: 'GOLD', prefix: 'GRC ', nextNumber: 30_000, padding: 0 }] });
   });
   it('concurrent bookings never get the same number', async () => {
     const got = await Promise.all(Array.from({ length: 8 }, () => t.db.transaction((tx) => nextLoanSubHead(tx, 'GRC', 'GOLD'))));

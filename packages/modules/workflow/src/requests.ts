@@ -8,8 +8,10 @@ import type { Page, RequestDetail, RequestListQuery, RequestSummary, StepTransit
 
 /**
  * Raises and submits a request (requests.raise; branch = the customer's). Validates `input` (RaiseRequestInput) and its
- * data per type, pins the current chain version, asks evaluatePolicies (null in 3a), moves to the first step whose
- * `when` holds (writing STEP_SKIPPED for the others), sets sla_due_at from sla.hours[step.slaKey], creates the
+ * data per type, pins the current chain version (frozen for the request's life — DB guard), asks evaluatePolicies
+ * (null in 3a), moves to the first step whose `when` holds (writing STEP_SKIPPED for the others; `when` limits such as
+ * approval.limits are read with getSettingStrict — fail closed), sets step_started_at = now and sla_due_at from
+ * sla.hours[step.slaKey], creates the
  * My-actions item `workflow.stepPending` (dedupeKey `workflow.step:<requestId>:<round>:<step>`), history SUBMITTED,
  * customer event REQUEST_RAISED, audit 'request.raised'. Ref from nextRequestRef. May run inside a caller's transaction.
  */
@@ -20,7 +22,8 @@ export async function raiseRequest(_db: DbOrTx, _actor: Actor, _input: unknown):
 /**
  * Approve / return / reject the current CHECK or APPROVE step (DecideStepInput). The actor needs the step's
  * permission (in the request's branch), must not be the raiser (DB CHECK too) nor anyone listed in the step's
- * differentFrom. RETURN → RETURNED (raiser resubmits); REJECT → REJECTED; APPROVE → next applicable step or, at the
+ * differentFrom — earlier steps' deciders this round and APPRAISER_OF_RECORD (the request's appraisal's appraiser);
+ * the DB trigger approvals_before_insert repeats all of it. Every step move sets step_started_at. RETURN → RETURNED (raiser resubmits); REJECT → REJECTED; APPROVE → next applicable step or, at the
  * end, COMPLETED. PAYOUT_* steps are refused here (use preparePayout / checkPayout). Closes/opens action items,
  * history, customer event REQUEST_DECIDED, audit. StaleEditError on an old expectedVersion.
  */
@@ -30,7 +33,9 @@ export async function decideStep(_db: DbOrTx, _actor: Actor, _input: unknown): P
 
 /**
  * Completes the current PAYOUT_PREPARE / PAYOUT_CHECK step inside the payout service's transaction (track D calls it
- * from preparePayout / checkPayout). Same two-person rules as decideStep; PAYOUT_CHECK completing the last step → COMPLETED.
+ * from preparePayout / checkPayout). Inserts the step's `approvals` row (decision APPROVED, decided_by = actor), so
+ * approvals_two_person (raiser) and the chain's differentFrom (check ≠ prepare) hold at the DB for payout steps too;
+ * history, action items as decideStep. PAYOUT_CHECK completing the last step → COMPLETED.
  */
 export async function completePayoutStep(
   _tx: Tx,
@@ -40,7 +45,12 @@ export async function completePayoutStep(
   return notImplemented3a('C', 'completePayoutStep');
 }
 
-/** RETURNED → PENDING at the first step of the next round (raiser only; requests.raise). ResubmitInput. */
+/**
+ * RETURNED → PENDING at the first step of the next round (raiser only; requests.raise). ResubmitInput — may carry a
+ * new appraisalId (GOLD_LOAN: the new appraisal must be COMPLETED; it is marked USED in the same transaction, and the
+ * old one freed with freeAppraisal). The DB (requests_appraisal_guard) refuses PENDING unless the appraisal is USED and
+ * the customer's. Same chain version (frozen).
+ */
 export async function resubmitRequest(_db: Db, _actor: Actor, _input: unknown): Promise<StepTransition> {
   return notImplemented3a('C', 'resubmitRequest');
 }

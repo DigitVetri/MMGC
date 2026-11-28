@@ -17,17 +17,20 @@ export async function assertCashAllowed(_db: DbOrTx, _amountPaise: bigint, _mode
 
 /**
  * payout.prepare (Accounts): PreparePayoutInput for a request waiting on its PAYOUT_PREPARE step. Amount = the
- * request amount; cash block; funding check hook; inserts payouts (PREPARED) and completes the step
- * (completePayoutStep) in one transaction; audit 'payout.prepared'.
+ * request amount; purpose LOAN_DISBURSAL + beneficiary CUSTOMER for GOLD_LOAN; cash block (assertCashAllowed);
+ * funding check hook; inserts payouts (PREPARED) and completes the step (completePayoutStep — which writes its
+ * approvals row) in one transaction; audit 'payout.prepared'.
  */
 export async function preparePayout(_db: Db, _actor: Actor, _input: unknown, _funding: FundingCheck = noFundingCheck): Promise<{ payoutId: string }> {
   return notImplemented3a('D', 'preparePayout');
 }
 
 /**
- * payout.check + loans.book: a different person than the preparer (service + DB CHECK). One transaction: payout
- * checked → bookGoldLoan → payout PAID with loan + ledger transaction → completePayoutStep(PAYOUT_CHECK) → audit.
- * PDFs are generated after commit (generateLoanDocuments).
+ * payout.check + loans.book: a different person than the preparer (service + DB CHECK + approvals differentFrom).
+ * One transaction: assertCashAllowed again (the limit may have changed since prepare; the DB trigger re-checks at PAID
+ * too) → payout checked → bookGoldLoan → payout PAID with loan + ledger transaction (BANK / UPI need the proof
+ * document — DB CHECK payouts_proof) → completePayoutStep(PAYOUT_CHECK) → audit. PDFs are generated after commit
+ * (generateLoanDocuments).
  */
 export async function checkPayout(_db: Db, _actor: Actor, _input: unknown): Promise<BookedLoan> {
   return notImplemented3a('D', 'checkPayout');

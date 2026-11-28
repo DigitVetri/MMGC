@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { makeStaff } from '@mmgc/platform/testing';
 import {
-  addJewel, addJewelPhoto, assertCashAllowed, bookGoldLoan, cancelAppraisal, cancelPayout, checkPayout, completeAppraisal, findDuplicateJewels,
+  addJewel, addJewelPhoto, assertCashAllowed, freeAppraisal, listAppraisalQueue, requestAppraisal, takeAppraisal, bookGoldLoan, cancelAppraisal, cancelPayout, checkPayout, completeAppraisal, findDuplicateJewels,
   generateLoanDocuments, getAppraisal, getLoanDetail, goldLotPhotoS3Key, jewelPhotoS3Key, listLoans, listPayouts, noFundingCheck, preparePayout,
   removeJewel, reopenAppraisal, schemeCandidates, startAppraisal, submitGoldLoanRequest, updateJewel,
 } from './index';
@@ -26,7 +26,8 @@ describe('lending 3a contract', () => {
       ['B', () => startAppraisal(t.db, actor, {})], ['B', () => addJewel(t.db, actor, 'a', {})], ['B', () => updateJewel(t.db, actor, 'j', {}, 1)],
       ['B', () => removeJewel(t.db, actor, 'j')], ['B', () => addJewelPhoto(t.db, actor, 'j', { bytes: new Uint8Array(), mime: 'image/png' })],
       ['B', () => completeAppraisal(t.db, actor, 'a', 1)], ['B', () => reopenAppraisal(t.db, actor, 'a', 1)], ['B', () => cancelAppraisal(t.db, actor, 'a', 'r')],
-      ['B', () => getAppraisal(t.db, actor, 'a')], ['B', () => findDuplicateJewels(t.db, actor, 'h', 'c')], ['B', () => schemeCandidates(t.db)],
+      ['B', () => getAppraisal(t.db, actor, 'a')], ['B', () => requestAppraisal(t.db, actor, {})], ['B', () => takeAppraisal(t.db, actor, 'a', 1)],
+      ['B', () => listAppraisalQueue(t.db, actor)], ['B', () => freeAppraisal(t.db, actor, {})], ['B', () => findDuplicateJewels(t.db, actor, 'h', 'c')], ['B', () => schemeCandidates(t.db)],
       ['D', () => assertCashAllowed(t.db, 1n, 'CASH')], ['D', () => preparePayout(t.db, actor, {})], ['D', () => checkPayout(t.db, actor, {})],
       ['D', () => cancelPayout(t.db, actor, {})], ['D', () => listPayouts(t.db, actor, {})],
       ['D', () => t.db.transaction((tx) => bookGoldLoan(tx, actor, { requestId: 'r', payoutId: 'p', businessDate: '2026-11-28', referencePhotoKeys: [] }))],

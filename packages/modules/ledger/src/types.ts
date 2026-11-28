@@ -80,3 +80,19 @@ export interface DisbursalPostingInput {
   sourceAccountCode: string;
   payoutId: string;
 }
+
+/** postOpeningBalance input: one imported loan's opening principal / interest receivable. */
+export interface OpeningBalancePostingInput {
+  loanId: string;
+  subHead: string;
+  concernId: string;
+  concernCode: string;
+  loanType: LoanType;
+  branchId: string;
+  /** YYYY-MM-DD — the OPENING_BALANCE event's as-of date. */
+  businessDate: string;
+  principalPaise: bigint;
+  interestPaise: bigint;
+  /** loan_events.id of the OPENING_BALANCE event (the posting's source). */
+  loanEventId: string;
+}

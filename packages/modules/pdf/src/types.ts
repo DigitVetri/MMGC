@@ -1,4 +1,4 @@
-import type { CustomerLanguage, PayoutMode, PurityTestMethod, TemplateKind } from '@mmgc/domain';
+import type { CustomerLanguage, PayoutMode, PurityTestMethod, SchemeConfigV2, TemplateKind } from '@mmgc/domain';
 
 /** Company branding on every PDF (from setting `company` + the logo asset). */
 export interface Branding {
@@ -49,7 +49,17 @@ export interface PdfJewelLine {
 export interface AgreementData {
   branchName: string;
   customer: { name: string; cid: string; address: string };
-  loan: { subHead: string; loanDate: string; principalPaise: bigint; schemeName: string; interestRateText: string; tenureText: string };
+  loan: {
+    subHead: string; loanDate: string; principalPaise: bigint; schemeName: string; interestRateText: string; tenureText: string;
+    /** YYYY-MM-DD: loanDate + tenure (months counted per terms.monthCounting). */
+    tenureEndDate: string;
+    /**
+     * The pinned scheme version's full v2 config: every money rule the agreement must state ({{schemeTerms}} renders
+     * rate + basis, daily conversion, month counting, minimum days, grace, penal rate / basis / start / from, part
+     * months, due cycle, rounding mode / tie-break / granularity, allocation order, tenure, max LTV).
+     */
+    terms: SchemeConfigV2;
+  };
   gold: { jewels: PdfJewelLine[]; totalNetMg: number; metalValuePaise: bigint; goldRateDate: string };
 }
 

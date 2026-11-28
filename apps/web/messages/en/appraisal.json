@@ -1,5 +1,10 @@
 {
   "title": "Appraisal",
   "subtitle": "Add each jewel with a photo, weights and purity; the system values the gold.",
-  "actionItems": {}
+  "actionItems": {
+    "waiting": "{cid} {customer} is waiting for an appraisal",
+    "completed": "Appraisal for {cid} {customer} is done — continue the gold loan"
+  },
+  "queueTitle": "Appraisals",
+  "queueSubtitle": "Customers waiting for an appraisal, and the appraisals you are doing."
 }

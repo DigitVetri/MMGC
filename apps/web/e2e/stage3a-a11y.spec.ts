@@ -10,7 +10,7 @@ const ID = '00000000-0000-4000-8000-000000000000';
 const GROUPS: { storageState?: string; pages: string[] }[] = [
   { pages: ['/loans', `/loans/${ID}`, '/approvals', '/accounts/ledger', '/admin/workflow', '/admin/templates'] },
   { storageState: 'e2e/.auth/viewOps.json', pages: ['/loans/new'] },
-  { storageState: 'e2e/.auth/viewAppraiser.json', pages: [`/appraisals/${ID}`] },
+  { storageState: 'e2e/.auth/viewAppraiser.json', pages: ['/appraisals', `/appraisals/${ID}`] },
   { storageState: 'e2e/.auth/viewAccounts.json', pages: ['/accounts/payouts'] },
 ];
 

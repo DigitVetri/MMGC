@@ -1,6 +1,6 @@
 import type {
   AppraisalEligibilitySnapshot, AppraisalStatus, AppraisalValuationSnapshot, GoldLotLocation, GoldLotStatus, LoanStatus, LoanType,
-  PayoutMode, PayoutStatus, PurityTestMethod, SchemeConfigV2,
+  PayoutBeneficiaryType, PayoutMode, PayoutPurpose, PayoutStatus, PurityTestMethod, SchemeConfigV2,
 } from '@mmgc/domain';
 
 // ---------- Appraisal (track B) ----------
@@ -40,8 +40,11 @@ export interface AppraisalDetail {
   customerName: string;
   branchId: string;
   status: AppraisalStatus;
-  appraiserStaffId: string;
-  appraiserName: string;
+  /** Null only while a requested appraisal waits in the queue (DRAFT, not yet taken). */
+  appraiserStaffId: string | null;
+  appraiserName: string | null;
+  /** The Operations person who queued it (requestAppraisal); null when the appraiser started it directly. */
+  requestedBy: string | null;
   jewels: JewelRow[];
   /** Set once COMPLETED. */
   rateDate: string | null;
@@ -58,6 +61,30 @@ export interface DuplicateJewelHit {
   customerId: string;
   customerCid: string;
   appraisedAt: Date;
+}
+
+/** One line of the appraiser's queue (/appraisals). */
+export interface AppraisalQueueRow {
+  /** WAITING = requested by Operations, not taken yet; MINE = a DRAFT the actor is appraising. */
+  kind: 'WAITING' | 'MINE';
+  appraisalId: string;
+  customerId: string;
+  customerCid: string;
+  customerName: string;
+  branchId: string;
+  requestedByName: string | null;
+  /** When it was requested (WAITING) or started (MINE). */
+  since: Date;
+  version: number;
+}
+
+/** freeAppraisal input: a USED appraisal whose request was returned / rejected / cancelled goes back for reuse or is cancelled. */
+export interface FreeAppraisalInput {
+  appraisalId: string;
+  expectedVersion: number;
+  to: 'COMPLETED' | 'CANCELLED';
+  /** Required for CANCELLED. */
+  reason?: string | null;
 }
 
 // ---------- Journey (track F) ----------
@@ -106,15 +133,19 @@ export interface PreparePayoutInput {
   requestId: string;
   /** requests.version the screen showed. */
   expectedVersion: number;
+  /** Gold-loan journey: LOAN_DISBURSAL (beneficiary CUSTOMER). The DB knows the other purposes for 3b/5/7. */
+  purpose: PayoutPurpose;
   mode: PayoutMode;
   /** UTR / UPI reference; required for BANK and UPI. */
   reference?: string | null;
-  /** documents.id of the uploaded proof (type PAYMENT_PROOF). */
+  /** documents.id of the uploaded proof (type PAYMENT_PROOF). Required for BANK / UPI before the check (DB CHECK payouts_proof). */
   proofDocumentId?: string | null;
-  /** ledger_accounts.id of the branch cash account or a bank account. */
+  /** ledger_accounts.id: an active CASH account for CASH, an active BANK account for BANK / UPI (DB trigger). */
   sourceAccountId: string;
-  /** BANK: the customer's bank account in the vault. */
+  /** BANK (required): the customer's current bank account in the vault. */
   beneficiaryKycSecretId?: string | null;
+  /** UPI (required): the beneficiary's UPI id (UPI_ID_PATTERN). */
+  beneficiaryUpi?: string | null;
 }
 
 export interface CheckPayoutInput {
@@ -132,11 +163,14 @@ export interface PayoutRow {
   id: string;
   requestId: string;
   requestRef: string;
-  customerId: string;
-  customerCid: string;
-  customerName: string;
+  /** Null only for non-customer beneficiaries (not in 3a). */
+  customerId: string | null;
+  customerCid: string | null;
+  customerName: string | null;
   branchId: string;
   amountPaise: bigint;
+  purpose: PayoutPurpose;
+  beneficiaryType: PayoutBeneficiaryType;
   mode: PayoutMode;
   reference: string | null;
   status: PayoutStatus;
