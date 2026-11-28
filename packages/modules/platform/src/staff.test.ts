@@ -246,14 +246,14 @@ describe('fix round 1: passkeys and admin resets', () => {
 describe('final review: privileged roles and audit IP', () => {
   const details = (over: Record<string, unknown> = {}) => ({ name: 'Someone', branchId, department: 'ACCOUNTS', isDepartmentHead: false, ...over });
 
-  it('IT/HR cannot create an Accounts or Compliance user; an MD can', async () => {
+  it('IT/HR cannot create an Appraiser, Accounts or Compliance user; an MD can', async () => {
     const hr = await makeStaff(t.db, { roles: ['HR_ADMIN'] });
     let n = 20;
     for (const actor of [it_.actor, hr.actor]) {
-      for (const role of ['ACCOUNTS', 'COMPLIANCE', 'OH']) {
+      for (const role of ['ACCOUNTS', 'APPRAISER', 'COMPLIANCE', 'OH']) {
         const err = await createStaff(t.db, actor, input({ mobile: `98431000${n++}`, roles: [role] })).catch((e: unknown) => e);
         expect(err).toBeInstanceOf(ForbiddenError);
-        expect((err as Error).message).toBe('Only an MD can give or change the MD, OH, Accounts, Compliance, IT Admin or HR Admin roles.');
+        expect((err as Error).message).toBe('Only an MD can give or change the MD, OH, Appraiser, Accounts, Compliance, IT Admin or HR Admin roles.');
       }
     }
     await expect(createStaff(t.db, md.actor, input({ mobile: '9843100040', roles: ['ACCOUNTS'] }))).resolves.toBeDefined();

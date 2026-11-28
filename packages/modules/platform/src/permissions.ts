@@ -145,17 +145,18 @@ export function branchScope(actor: Actor, p: Permission): string | null {
   return actor.roles.some((r) => allowed.includes(r) && ALL_BRANCH_ROLES.has(r)) ? null : actor.branchId;
 }
 
-export const MFA_REQUIRED_ROLES: ReadonlySet<Role> = new Set<Role>(['MD', 'OH', 'ACCOUNTS', 'COMPLIANCE', 'IT_ADMIN', 'HR_ADMIN']);
+/** APPRAISER added 28 Nov 2026 (product decision): the Appraiser decides the approval chain's check step. */
+export const MFA_REQUIRED_ROLES: ReadonlySet<Role> = new Set<Role>(['MD', 'OH', 'APPRAISER', 'ACCOUNTS', 'COMPLIANCE', 'IT_ADMIN', 'HR_ADMIN']);
 export const requiresMfa = (roles: readonly Role[]) => roles.some((r) => MFA_REQUIRED_ROLES.has(r));
 
 /**
- * Roles that only an MD may grant, change or reset: every role that needs 2-step verification (MD, OH, Accounts,
- * Compliance, IT Admin, HR Admin), so IT/HR cannot reset the 2-step of, or hand out, a role that guards money or compliance.
+ * Roles that only an MD may grant, change or reset: every role that needs 2-step verification (MD, OH, Appraiser,
+ * Accounts, Compliance, IT Admin, HR Admin), so IT/HR cannot reset the 2-step of, or hand out, a role that guards money or compliance.
  */
 export const PRIVILEGED_ROLES: ReadonlySet<Role> = new Set<Role>(MFA_REQUIRED_ROLES);
 
 /** Plain-English refusal when a non-MD tries to grant or touch a privileged role. */
-export const PRIVILEGED_ROLES_MESSAGE = 'Only an MD can give or change the MD, OH, Accounts, Compliance, IT Admin or HR Admin roles.';
+export const PRIVILEGED_ROLES_MESSAGE = 'Only an MD can give or change the MD, OH, Appraiser, Accounts, Compliance, IT Admin or HR Admin roles.';
 
 export function canAssignRoles(actorRoles: readonly Role[], roles: readonly Role[]): boolean {
   if (actorRoles.includes('MD')) return true;
