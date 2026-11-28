@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { branches, customerEvents, customers, eq, kycSecrets } from '@mmgc/db';
-import { NotFoundError, decryptSecret, lookupHash } from '@mmgc/platform';
+import { ForbiddenError, NotFoundError, decryptSecret, isSensitiveKey, lookupHash } from '@mmgc/platform';
 import { makeStaff, type TestStaff } from '@mmgc/platform/testing';
 import { ensureCidCounterAbove, nextCid } from './cid';
 import { customerScope, getCustomerRef } from './access';
@@ -62,6 +62,24 @@ describe('vault', () => {
     await expect(storeKycSecret(t.db, ops.actor, { customerId: custId, kind: 'PAN', value: 'BAD' })).rejects.toThrow(/PAN/);
     await expect(storeKycSecret(t.db, ops.actor, { customerId: custId, kind: 'AADHAAR', value: '234123412345' })).rejects.toThrow(/Aadhaar/);
     await storeKycSecret(t.db, ops.actor, { customerId: custId, kind: 'BANK_ACCOUNT', value: '1234 5678 9012', ifsc: 'sbin0001234', bankName: 'SBI' });
+  });
+});
+
+describe('vault access (T0 review)', () => {
+  it('needs customers.create or customers.edit', async () => {
+    const appraiser = await makeStaff(t.db, { roles: ['APPRAISER'] });
+    await expect(storeKycSecret(t.db, appraiser.actor, { customerId: custId, kind: 'BANK_ACCOUNT', value: '123456789012' })).rejects.toThrow(ForbiddenError);
+    await storeKycSecret(t.db, compliance.actor, { customerId: custId, kind: 'BANK_ACCOUNT', value: '123456789013' }); // customers.edit
+  });
+  it('only for a customer in the actor\'s branch (out of branch looks like not found)', async () => {
+    await expect(storeKycSecret(t.db, ops.actor, { customerId: otherBranchCustId, kind: 'BANK_ACCOUNT', value: '123456789012' })).rejects.toThrow(NotFoundError);
+    await expect(storeKycSecret(t.db, ops.actor, { customerId: crypto.randomUUID(), kind: 'BANK_ACCOUNT', value: '123456789012' })).rejects.toThrow(NotFoundError);
+    await storeKycSecret(t.db, compliance.actor, { customerId: otherBranchCustId, kind: 'BANK_ACCOUNT', value: '123456789012' });
+  });
+  it('revealKycSecret returns the value under a denylisted key, so it is masked anywhere it is stored', () => {
+    // Type-level contract: { secret: string }. `secret` is denylisted.
+    const shape: Awaited<ReturnType<typeof import('./customers').revealKycSecret>> = { secret: 'x' };
+    expect(Object.keys(shape).every(isSensitiveKey)).toBe(true);
   });
 });
 
