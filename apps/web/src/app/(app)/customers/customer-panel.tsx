@@ -1,6 +1,7 @@
+import Link from 'next/link';
 import { getTranslations } from 'next-intl/server';
 import type { CustomerDetail } from '@mmgc/customers';
-import { Badge } from '@mmgc/ui';
+import { Badge, buttonClass } from '@mmgc/ui';
 import { RevealKyc } from './reveal-kyc';
 
 /**
@@ -12,6 +13,8 @@ export async function CustomerPanelSummary({ customer: c, canReveal }: { custome
   const kycLabel = (kind: string) => t(`kycKinds.${kind}`);
   return (
     <div className="space-y-6">
+      {/* Phones: the panel header hides "Open full page", so offer it here (the 360 is a full page on phones). */}
+      <Link href={`/customers/${c.cid}`} className={buttonClass('secondary', 'sm', 'w-full sm:hidden')}>{t('openFullPage')}</Link>
       {c.riskFlags.length > 0 && (
         <div className="flex flex-wrap gap-1" aria-label={t('risk')}>
           {c.riskFlags.map((f) => <Badge key={f} tone="warn">{t(`riskFlags.${f}`)}</Badge>)}

@@ -4,6 +4,8 @@ import { loginAs } from './helpers';
 
 // Synthetic, Verhoeff-valid test Aadhaar number (no real person).
 const AADHAAR = '234123412346';
+/** A second one for the reveal journey (the same Aadhaar twice is a duplicate, by design). */
+const AADHAAR_2 = '567856785670';
 
 /** Unique per retry so a retried test never trips over its own earlier customer. */
 const uniq = (n: number, retry: number) => `9${String(700_000_000 + retry * 1000 + n).padStart(9, '0')}`;
@@ -127,7 +129,7 @@ test('branch staff only see their own branch', async ({ page }, info) => {
 test('Compliance reveals a full Aadhaar number after giving a reason', async ({ page }, info) => {
   const name = `Reveal Person ${info.retry}`;
   await loginAs(page, E2E.operations);
-  await registerManually(page, { name, mobile: uniq(5, info.retry), aadhaar: AADHAAR });
+  await registerManually(page, { name, mobile: uniq(5, info.retry), aadhaar: AADHAAR_2 });
   const cid = await save(page);
   await page.context().clearCookies();
   await loginAs(page, E2E.compliance);
@@ -136,10 +138,10 @@ test('Compliance reveals a full Aadhaar number after giving a reason', async ({ 
   await panel.getByRole('button', { name: 'Show full Aadhaar number' }).click();
   await panel.getByLabel('Why do you need the full number?').fill('Bank asked to confirm the KYC record');
   await panel.getByRole('button', { name: 'Show number' }).click();
-  await expect(panel.getByText(AADHAAR)).toBeVisible();
+  await expect(panel.getByText(AADHAAR_2)).toBeVisible();
   await expect(panel.getByText('Shown for one minute. This view is recorded in the audit log.')).toBeVisible();
   await panel.getByRole('button', { name: 'Hide' }).click();
-  await expect(panel.getByText(AADHAAR)).toBeHidden();
+  await expect(panel.getByText(AADHAAR_2)).toBeHidden();
 });
 
 test('the registration draft survives a reload, without the full numbers', async ({ page }) => {

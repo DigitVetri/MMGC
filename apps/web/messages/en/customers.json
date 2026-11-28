@@ -4,6 +4,7 @@
   "newTitle": "Register a customer",
   "detailTitle": "Customer",
   "register": "Register a customer",
+  "openFullPage": "Open full page",
   "notFoundTitle": "Customer not found",
   "notFound": "This customer was not found. It may be in another branch, or the link is wrong.",
   "sno": "S.No",
