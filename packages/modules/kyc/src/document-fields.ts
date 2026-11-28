@@ -1,7 +1,7 @@
 // Owner: T3. Pure helpers for document files and the fields read from them (no database).
 import {
   isIsoDate, isValidBankAccount, isValidIfsc, isValidPan, isValidPincode, maskAccount, maskAadhaar, maskPan, nameSimilarity,
-  normaliseIfsc, normalisePan, NAME_MATCH_THRESHOLD, type DocumentType,
+  normaliseIfsc, normalisePan, todayIST, NAME_MATCH_THRESHOLD, type DocumentType,
 } from '@mmgc/domain';
 import { DOCUMENT_SCHEMAS } from '@mmgc/ai';
 import { ValidationError } from '@mmgc/platform';
@@ -16,6 +16,12 @@ export function fileLooksLike(bytes: Uint8Array, mime: string): boolean {
     case 'application/pdf': return starts([0x25, 0x50, 0x44, 0x46, 0x2d]);
     default: return false;
   }
+}
+
+/** The allowed type the bytes really are (JPEG, PNG, WebP, PDF), whatever the browser claimed; null for anything else. */
+export function sniffDocumentMime(bytes: Uint8Array): 'image/jpeg' | 'image/png' | 'image/webp' | 'application/pdf' | null {
+  for (const m of ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'] as const) if (fileLooksLike(bytes, m)) return m;
+  return null;
 }
 
 /** A file name safe to show and to put in a Content-Disposition header: no paths, control characters or quotes. */
@@ -110,7 +116,7 @@ export function prepareConfirmedFields(
     if (v === null) continue;
     switch (k) {
       case 'dob':
-        if (!isIsoDate(v) || v < '1900-01-01' || v > new Date().toISOString().slice(0, 10)) errors[k] = 'Enter the date of birth as a real past date.';
+        if (!isIsoDate(v) || v < '1900-01-01' || v > todayIST()) errors[k] = 'Enter the date of birth as a real past date.';
         break;
       case 'gender': {
         const g = ({ m: 'M', male: 'M', f: 'F', female: 'F', t: 'T', transgender: 'T' } as Record<string, string>)[v.toLowerCase()];
@@ -157,7 +163,8 @@ export const NAME_FIELD: Partial<Record<DocumentType, string>> = {
 };
 
 export interface MismatchInput {
-  customer: { fullName: string; aadhaarName: string | null; nickname: string | null; dob: string | null };
+  /** Compared with the full name and the name on the Aadhaar only (a nickname is not an identity name). */
+  customer: { fullName: string; aadhaarName: string | null; dob: string | null };
   documents: { type: DocumentType; extracted: Record<string, unknown> | null }[];
 }
 
@@ -166,7 +173,7 @@ export interface MismatchInput {
  * first document that has one). Returns codes like 'NAME:PAN', 'DOB:AADHAAR' (sorted, unique). Pure.
  */
 export function findMismatches({ customer, documents }: MismatchInput): string[] {
-  const names = [customer.fullName, customer.aadhaarName, customer.nickname].filter((n): n is string => !!n?.trim());
+  const names = [customer.fullName, customer.aadhaarName].filter((n): n is string => !!n?.trim());
   const out = new Set<string>();
   let refDob = customer.dob;
   for (const d of documents) {

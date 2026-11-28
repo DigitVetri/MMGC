@@ -330,7 +330,7 @@ describe('raiseDocumentExpiryAlerts', () => {
     expect(items).toEqual([expect.objectContaining({
       kind: 'documents.expiry', assigneeRole: 'OPERATIONS', branchId: ops.actor.branchId, href: `/customers/${c.cid}/documents`,
     })]);
-    expect(items[0]!.params).toMatchObject({ cid: c.cid, type: 'DRIVING_LICENCE', expiryDate: '2026-12-20' });
+    expect(items[0]!.params).toMatchObject({ cid: c.cid, type: 'DRIVING_LICENCE', expiryDate: '20-12-2026' });
     expect(await t.db.select().from(actionItems).where(eq(actionItems.dedupeKey, `documents.expiry:${old.documentId}`))).toHaveLength(0);
   });
   it('closes the alert when the document is replaced', async () => {

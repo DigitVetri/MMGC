@@ -4,7 +4,7 @@ import { auditLog, branches, customerChecklistItems, customerEvents, customerPho
 import { ForbiddenError, NotFoundError, ValidationError, updateSetting } from '@mmgc/platform';
 import { makeStaff, type TestStaff } from '@mmgc/platform/testing';
 import {
-  getCustomerChecklist, getDocumentContact, markChecklistItem, missingChecklistLabels, missingItemsWhatsAppLink, recordDocumentsRequested,
+  getCustomerChecklist, getDocumentContact, markChecklistItem, missingChecklistLabels, missingItemsWhatsAppLink, recordDocumentsRequested, whatsAppLink,
 } from './checklist';
 import { uploadCustomerDocument } from './documents';
 import { memoryS3, SAMPLE } from './testing/memory-s3';
@@ -97,7 +97,7 @@ describe('markChecklistItem', () => {
 describe('getDocumentContact', () => {
   it('gives the WhatsApp number and language for the request link, within scope', async () => {
     expect(await getDocumentContact(t.db, ops.actor, custId)).toEqual({
-      customerId: custId, cid: 'CID7001', fullName: 'Kumar', preferredLanguage: 'en', whatsappPhone: '9123456780',
+      customerId: custId, cid: 'CID7001', fullName: 'Kumar', preferredLanguage: 'en', whatsappPhone: '9123456780', aadhaarQrStatus: 'NOT_SCANNED',
     });
     await expect(getDocumentContact(t.db, ops.actor, b2CustId)).rejects.toThrow(NotFoundError);
   });
@@ -130,6 +130,10 @@ describe('missingItemsWhatsAppLink', () => {
     const ta = decodeURIComponent(missingItemsWhatsAppLink('+91 98765 43210', ['PAN card'], 'ta').split('?text=')[1]!);
     expect(ta).toMatch(/வணக்கம்/);
     expect(ta).toContain('PAN card');
+  });
+  it('whatsAppLink takes the text as given (from messages)', () => {
+    expect(whatsAppLink('9876543210', 'வணக்கம் PAN')).toBe(`https://wa.me/919876543210?text=${encodeURIComponent('வணக்கம் PAN')}`);
+    expect(() => whatsAppLink('9876543210', '  ')).toThrow(ValidationError);
   });
   it('refuses a number that is not an Indian mobile and an empty list', () => {
     expect(() => missingItemsWhatsAppLink('12345', ['PAN card'], 'en')).toThrow(ValidationError);

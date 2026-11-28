@@ -12,7 +12,15 @@ export function memoryS3(): { s3: S3Client; objects: Map<string, { body: Uint8Ar
       case 'GetObjectCommand': {
         const o = objects.get(`${Bucket}/${Key}`);
         if (!o) throw Object.assign(new Error('NoSuchKey'), { name: 'NoSuchKey' });
-        return { Body: { transformToByteArray: async () => new Uint8Array(o.body) } };
+        const copy = new Uint8Array(o.body);
+        const half = Math.ceil(copy.byteLength / 2);
+        return {
+          Body: {
+            transformToByteArray: async () => copy,
+            // Like a Node stream: the body arrives in more than one chunk.
+            async *[Symbol.asyncIterator]() { yield copy.subarray(0, half); if (half < copy.byteLength) yield copy.subarray(half); },
+          },
+        };
       }
       case 'DeleteObjectsCommand': {
         const del = (cmd.input.Delete as { Objects: { Key: string }[] }).Objects;

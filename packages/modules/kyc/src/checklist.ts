@@ -2,7 +2,9 @@
 import {
   and, asc, customerChecklistItems, customerPhones, customers, desc, documents, eq, isNull, sql, staff, type Db, type DbOrTx,
 } from '@mmgc/db';
-import { CHECKLIST_STATUSES, normalizeMobile, type ChecklistStatus, type CustomerLanguage, type DocumentType } from '@mmgc/domain';
+import {
+  CHECKLIST_STATUSES, normalizeMobile, type AadhaarQrStatus, type ChecklistStatus, type CustomerLanguage, type DocumentType,
+} from '@mmgc/domain';
 import { NotFoundError, ValidationError, assertCan, getSetting, parseInput, recordAudit, type Actor } from '@mmgc/platform';
 import { getCustomerRef, recordCustomerEvent } from '@mmgc/customers';
 import { z } from 'zod';
@@ -147,8 +149,9 @@ export async function markChecklistItem(
 }
 
 /**
- * After an upload: items satisfied by the new document's type become "with us" (marked by the uploader), in every
- * configured checklist, each with a CHECKLIST_UPDATED event (byUpload). Run inside the upload transaction.
+ * After an upload: items satisfied by the new document's type that are still NOT_MARKED become "with us" (marked by the
+ * uploader), in every configured checklist, each with a CHECKLIST_UPDATED event (byUpload). Manual marks are never
+ * overridden. Run inside the upload transaction.
  */
 export async function markChecklistForUpload(tx: DbOrTx, actor: Actor, customerId: string, type: DocumentType): Promise<number> {
   const templates = await getSetting(tx, 'documents.checklists');
@@ -156,13 +159,17 @@ export async function markChecklistForUpload(tx: DbOrTx, actor: Actor, customerI
   for (const tpl of templates) {
     for (const item of tpl.items.filter((i) => documentSatisfies(i.documentType, type))) {
       const values = { status: 'WITH_US' as const, markedBy: actor.staffId, markedAt: sql`now()` };
-      await tx
+      // Only an item nobody has marked yet: a manual "with us" or "with customer" stays as the person set it.
+      const changed = await tx
         .insert(customerChecklistItems)
         .values({ customerId, requestType: tpl.requestType, itemCode: item.code, ...values })
         .onConflictDoUpdate({
           target: [customerChecklistItems.customerId, customerChecklistItems.requestType, customerChecklistItems.itemCode, customerChecklistItems.loanId],
           set: values,
-        });
+          setWhere: eq(customerChecklistItems.status, 'NOT_MARKED'),
+        })
+        .returning({ id: customerChecklistItems.id });
+      if (changed.length === 0) continue;
       await recordCustomerEvent(tx, {
         customerId, kind: 'CHECKLIST_UPDATED', actorStaffId: actor.staffId, entityType: 'checklist', entityId: `${tpl.requestType}:${item.code}`,
         summary: { requestType: tpl.requestType, itemCode: item.code, status: 'WITH_US', byUpload: true },
@@ -180,13 +187,15 @@ export interface DocumentContact {
   preferredLanguage: CustomerLanguage;
   /** A WhatsApp-capable number (primary first), else the primary number; null when none. */
   whatsappPhone: string | null;
+  /** VERIFIED = the Aadhaar was read from its signed QR (the printed card is then never sent to AI). */
+  aadhaarQrStatus: AadhaarQrStatus;
 }
 
 /** What the documents tab needs about the customer (name, language, WhatsApp number). customers.view, branch-scoped. */
 export async function getDocumentContact(db: DbOrTx, actor: Actor, customerId: string): Promise<DocumentContact> {
   const ref = await getCustomerRef(db, actor, customerId, 'customers.view');
   const [c] = await db
-    .select({ fullName: customers.fullName, preferredLanguage: customers.preferredLanguage })
+    .select({ fullName: customers.fullName, preferredLanguage: customers.preferredLanguage, aadhaarQrStatus: customers.aadhaarQrStatus })
     .from(customers)
     .where(eq(customers.id, ref.id));
   const phones = await db
@@ -195,7 +204,10 @@ export async function getDocumentContact(db: DbOrTx, actor: Actor, customerId: s
     .where(eq(customerPhones.customerId, ref.id))
     .orderBy(desc(customerPhones.whatsapp), desc(customerPhones.isPrimary), asc(customerPhones.phone));
   const pick = phones.find((p) => p.whatsapp) ?? phones.find((p) => p.isPrimary) ?? null;
-  return { customerId: ref.id, cid: ref.cid, fullName: c!.fullName, preferredLanguage: c!.preferredLanguage, whatsappPhone: pick?.phone ?? null };
+  return {
+    customerId: ref.id, cid: ref.cid, fullName: c!.fullName, preferredLanguage: c!.preferredLanguage, whatsappPhone: pick?.phone ?? null,
+    aadhaarQrStatus: c!.aadhaarQrStatus,
+  };
 }
 
 const requestSchema = z.object({
@@ -231,12 +243,20 @@ const REQUEST_TEXT: Record<'ta' | 'en', (items: string) => string> = {
     `வணக்கம். உங்கள் பதிவை முடிக்க பின்வரும் ஆவணங்கள் இன்னும் தேவை: ${items}. உங்களுக்கு வசதியான நேரத்தில் கொண்டு வரவும் அல்லது அனுப்பவும். நன்றி.`,
 };
 
-/** wa.me link with a prefilled request for the missing items, in the customer's language. Pure. */
-export function missingItemsWhatsAppLink(phone: string, missingLabels: string[], language: 'ta' | 'en'): string {
+/** wa.me link with the given prefilled text (the web builds the text from its i18n messages). Pure. */
+export function whatsAppLink(phone: string, text: string): string {
   const mobile = normalizeMobile(phone);
   if (!mobile) throw new ValidationError('This customer has no valid mobile number for WhatsApp.');
+  if (!text.trim()) throw new ValidationError('Nothing is missing, so there is nothing to request.');
+  return `https://wa.me/91${mobile}?text=${encodeURIComponent(text)}`;
+}
+
+/**
+ * wa.me link with a prefilled request for the missing items, in the customer's language. Pure. Built-in fallback text;
+ * the documents view uses whatsAppLink with the text from messages (documents.whatsappText.en / .ta).
+ */
+export function missingItemsWhatsAppLink(phone: string, missingLabels: string[], language: 'ta' | 'en'): string {
   const items = missingLabels.map((l) => l.trim()).filter(Boolean);
   if (items.length === 0) throw new ValidationError('Nothing is missing, so there is nothing to request.');
-  const text = (REQUEST_TEXT[language] ?? REQUEST_TEXT.en)(items.join(', '));
-  return `https://wa.me/91${mobile}?text=${encodeURIComponent(text)}`;
+  return whatsAppLink(phone, (REQUEST_TEXT[language] ?? REQUEST_TEXT.en)(items.join(', ')));
 }

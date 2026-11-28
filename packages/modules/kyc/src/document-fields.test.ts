@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-  fileLooksLike, findMismatches, maskExtractedForStorage, maskNumbersInText, prepareConfirmedFields, safeFileName,
+  fileLooksLike, findMismatches, maskExtractedForStorage, maskNumbersInText, prepareConfirmedFields, safeFileName, sniffDocumentMime,
 } from './document-fields';
+import { addDays, todayIST } from '@mmgc/domain';
 import { SAMPLE } from './testing/memory-s3';
 
 describe('fileLooksLike', () => {
@@ -12,6 +13,22 @@ describe('fileLooksLike', () => {
     expect(fileLooksLike(SAMPLE.pdf(), 'application/pdf')).toBe(true);
     expect(fileLooksLike(SAMPLE.pdf(), 'image/jpeg')).toBe(false);
     expect(fileLooksLike(SAMPLE.jpeg(), 'text/html')).toBe(false);
+  });
+});
+
+describe('sniffDocumentMime', () => {
+  it('names the real type of the bytes', () => {
+    expect(sniffDocumentMime(SAMPLE.jpeg())).toBe('image/jpeg');
+    expect(sniffDocumentMime(SAMPLE.pdf())).toBe('application/pdf');
+    expect(sniffDocumentMime(new TextEncoder().encode('GIF89a'))).toBeNull();
+  });
+});
+
+describe('date of birth upper bound (M-10)', () => {
+  it('accepts today in India and refuses tomorrow', () => {
+    const today = todayIST();
+    expect(prepareConfirmedFields('PAN', { dob: today }).stored.dob).toBe(today);
+    expect(() => prepareConfirmedFields('PAN', { dob: addDays(today, 1) })).toThrow();
   });
 });
 
@@ -60,7 +77,7 @@ describe('prepareConfirmedFields', () => {
 });
 
 describe('findMismatches', () => {
-  const customer = { fullName: 'Kumar Selvam', aadhaarName: null, nickname: null, dob: '1980-05-01' };
+  const customer = { fullName: 'Kumar Selvam', aadhaarName: null, dob: '1980-05-01' };
   it('flags names and dates of birth that differ from the customer record', () => {
     expect(findMismatches({
       customer,
