@@ -16,6 +16,8 @@ Rules
 • Interest: 3% per month, simple interest on the outstanding principal, charged for each day the loan is
 open.
 • Daily interest: the monthly rate divided by 30 for each day.
+• Days charged: the loan date is charged and the day of payment or closing is not (a loan from 1 Jan to
+31 Jan is charged 30 days; a loan closed on the day it was taken, 0 days).
 • A month of the loan runs from the loan date to the same date in the next month (or that month's last
 day when it has no such date).
 • Part months: a part month is charged only for its days.

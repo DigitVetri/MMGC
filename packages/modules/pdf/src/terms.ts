@@ -14,6 +14,7 @@ export const SCHEME_RULE_WORDING = {
   schemaVersion: 'not-a-charging-rule',
   interestBasis: 'worded',
   rateBps: 'worded',
+  dayCount: 'worded',
   monthlyToDaily: 'worded',
   annualToDaily: 'worded',
   minimumDays: 'worded',
@@ -23,8 +24,11 @@ export const SCHEME_RULE_WORDING = {
   penalStart: 'worded',
   penalFrom: 'worded',
   partMonthAsFull: 'worded',
+  partMonthCharge: 'worded',
+  partMonthAppliesOn: 'worded',
   monthCounting: 'worded',
   interestDueCycle: 'worded',
+  firstStubCycle: 'worded',
   roundingMode: 'worded',
   roundingTieBreak: 'worded',
   roundingApplies: 'worded',
@@ -96,10 +100,43 @@ function dailyLine(t: SchemeConfigV2): string {
     case 'ANNUAL_365': return 'Daily interest: the monthly rate multiplied by 12 and divided by 365 for each day.';
     case 'CALENDAR_MONTH_THEN_DAILY':
       return `Daily interest: whole months are charged at the monthly rate; the remaining days are charged at the monthly rate divided by ${
-        t.monthCounting === 'BLOCKS_OF_30_DAYS' ? '30' : 'the number of days in that month'} for each day.`;
+        t.monthCounting === 'BLOCKS_OF_30_DAYS' ? '30' : 'the number of days in that month of the loan'} for each day.`;
     case null: throw new RangeError('A monthly rate needs its daily conversion');
     default: return never(t.monthlyToDaily);
   }
+}
+
+function dayCountLine(t: SchemeConfigV2): string {
+  switch (t.dayCount) {
+    case 'LOAN_DAY_CHARGED_ASOF_NOT':
+      return 'Days charged: the loan date is charged and the day of payment or closing is not (a loan from 1 Jan to 31 Jan is charged 30 days; a loan closed on the day it was taken, 0 days).';
+    case 'BOTH_DAYS_CHARGED':
+      return 'Days charged: both the loan date and the day of payment or closing are charged (a loan from 1 Jan to 31 Jan is charged 31 days; a loan closed on the day it was taken, 1 day).';
+    default: return never(t.dayCount);
+  }
+}
+
+/** Only where months are counted (monthCounting set) on a monthly rate; true for every part-month combination. */
+function partMonthLine(t: SchemeConfigV2): string {
+  const pm = t.partMonthAsFull;
+  if (!pm) return 'Part months: a part month is charged only for its days.';
+  let when: string;
+  let rest: string;
+  switch (t.partMonthAppliesOn) {
+    case 'CLOSING_ONLY': when = 'only when the loan is closed'; rest = 'At other times, and when shorter, a part month is charged only for its days.'; break;
+    case 'ANY_SETTLEMENT': when = 'at any payment, closing or statement'; rest = 'A shorter part month is charged only for its days.'; break;
+    case null: throw new RangeError('A part month counted as full needs to say when it applies');
+    default: return never(t.partMonthAppliesOn);
+  }
+  let cost: string;
+  switch (t.partMonthCharge) {
+    // CALENDAR_MONTH_THEN_DAILY: a whole month already costs the monthly rate.
+    case null: cost = ' at the monthly rate'; break;
+    case 'ONE_MONTH_AT_MONTHLY_RATE': cost = ' — exactly one month at the monthly rate'; break;
+    case 'EXTEND_TO_MONTH_END_DAYS': cost = ' — the days to the end of that month are charged at the daily rate'; break;
+    default: return never(t.partMonthCharge);
+  }
+  return `Part months: ${when}, a part month of ${plural(pm.thresholdDays, 'day', 'days')} or more is charged as a full month${cost}. ${rest}`;
 }
 
 function monthLine(t: SchemeConfigV2): string | null {
@@ -117,7 +154,18 @@ function dueLine(t: SchemeConfigV2): string {
   switch (c.kind) {
     case 'DAYS': return c.days === 1 ? 'Interest falls due every day.' : `Interest falls due every ${c.days} days from the loan date.`;
     case 'MONTHLY_ON_LOAN_DAY': return "Interest falls due every month on the loan date (or that month's last day when it has no such date).";
-    case 'CALENDAR_MONTH_END': return 'Interest falls due on the last day of every calendar month.';
+    case 'CALENDAR_MONTH_END': {
+      let stub: string;
+      switch (t.firstStubCycle) {
+        case 'OWN_CYCLE':
+          stub = 'the first part month falls due at the end of its own month (a loan of 20 Jan has its first interest due on 31 Jan)'; break;
+        case 'FOLD_INTO_NEXT':
+          stub = 'the first part month is added to the next month (a loan of 20 Jan has its first interest, from 20 Jan, due at the end of February)'; break;
+        case null: throw new RangeError('Dues at each month end need to say how the first part month falls due');
+        default: return never(t.firstStubCycle);
+      }
+      return `Interest falls due on the last day of every calendar month. For a loan not taken on the 1st, ${stub}.`;
+    }
     default: return never(c);
   }
 }
@@ -186,21 +234,21 @@ function roundingLine(t: SchemeConfigV2): string {
 const BUCKET: Record<AllocationBucket, string> = { INTEREST: 'interest', PENAL: 'penal interest', PRINCIPAL: 'principal' };
 
 /**
- * Every rule the loan is charged by, one sentence each, in a fixed order: rate, daily conversion, month counting,
- * part months, minimum days, due cycle, grace + penal, rounding, allocation, tenure (+ end date), maximum LTV.
+ * Every rule the loan is charged by, one sentence each, in a fixed order: rate, daily conversion, days charged, month
+ * counting, part months, minimum days, due cycle (+ first part month), grace + penal, rounding, allocation, tenure
+ * (+ end date), maximum LTV.
  */
 export function schemeTermsLines(t: SchemeConfigV2, ctx: { tenureEndDate?: string | null } = {}): string[] {
   const lines: string[] = [
     `Interest: ${interestRateText(t)}, simple interest on the outstanding principal, charged for each day the loan is open.`,
     dailyLine(t),
+    dayCountLine(t),
   ];
   const month = monthLine(t);
   if (month) lines.push(month);
   // Part months exist only where whole months are counted (monthCounting is set exactly then).
   if (t.interestBasis === 'MONTHLY_RATE' && t.monthCounting !== null) {
-    lines.push(t.partMonthAsFull
-      ? `Part months: a part month of ${plural(t.partMonthAsFull.thresholdDays, 'day', 'days')} or more is charged as a full month; a shorter part month is charged only for its days.`
-      : 'Part months: a part month is charged only for its days.');
+    lines.push(partMonthLine(t));
   }
   lines.push(t.minimumDays === 0
     ? 'Minimum interest: there is no minimum interest period.'
