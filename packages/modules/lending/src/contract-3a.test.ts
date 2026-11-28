@@ -3,8 +3,8 @@ import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { makeStaff } from '@mmgc/platform/testing';
 import {
   addJewel, addJewelPhoto, assertCashAllowed, freeAppraisal, listAppraisalQueue, requestAppraisal, takeAppraisal, bookGoldLoan, cancelAppraisal, cancelPayout, checkPayout, completeAppraisal, findDuplicateJewels,
-  generateLoanDocuments, getAppraisal, getLoanDetail, goldLotPhotoS3Key, jewelPhotoS3Key, listLoans, listPayouts, noFundingCheck, preparePayout,
-  removeJewel, reopenAppraisal, schemeCandidates, startAppraisal, submitGoldLoanRequest, updateJewel,
+  generateLoanDocuments, getAppraisal, goldLotPhotoS3Key, jewelPhotoS3Key, listPayouts, noFundingCheck, preparePayout,
+  removeJewel, reopenAppraisal, schemeCandidates, startAppraisal, updateJewel,
 } from './index';
 
 let t: TestDb;
@@ -31,7 +31,6 @@ describe('lending 3a contract', () => {
       ['D', () => assertCashAllowed(t.db, 1n, 'CASH')], ['D', () => preparePayout(t.db, actor, {})], ['D', () => checkPayout(t.db, actor, {})],
       ['D', () => cancelPayout(t.db, actor, {})], ['D', () => listPayouts(t.db, actor, {})],
       ['D', () => t.db.transaction((tx) => bookGoldLoan(tx, actor, { requestId: 'r', payoutId: 'p', businessDate: '2026-11-28', referencePhotoKeys: [] }))],
-      ['F', () => submitGoldLoanRequest(t.db, actor, {})], ['F', () => getLoanDetail(t.db, actor, 'l')], ['F', () => listLoans(t.db, actor, {})],
       ['E', () => generateLoanDocuments(t.db, actor, 'l')],
     ];
     for (const [track, c] of cases) await expect(c()).rejects.toThrow(`not implemented: 3a-${track}`);

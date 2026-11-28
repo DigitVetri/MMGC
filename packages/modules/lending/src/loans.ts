@@ -1,19 +1,369 @@
 // Owner: 3a track F (loan page). Replace the bodies, keep the signatures.
-import type { DbOrTx } from '@mmgc/db';
-import { notImplemented3a } from '@mmgc/domain';
-import type { Actor } from '@mmgc/platform';
+import {
+  and, asc, concerns, count, customers, desc, documentTemplateVersions, documents, eq, generatedDocuments, goldLots, ilike, inArray,
+  isNull, jewels, loanEvents, loanGoldRates, loans, or, requests, schemeVersions, schemes, sql, staff, branches, type DbOrTx,
+} from '@mmgc/db';
+import {
+  LoanEventError, SchemeConfigError, accrue, deriveLoanBalance, isUuid, normaliseName, parseStoredSchemeConfig, todayIST,
+  type Accrual, type DocumentType, type LoanEventKind, type LoanEventLike, type LoanStatus, type PurityTestMethod, type SchemeConfigV2Field,
+  type StoredSchemeConfig, type TemplateKind,
+} from '@mmgc/domain';
+import { NotFoundError, assertCan, branchScope, type Actor } from '@mmgc/platform';
+import { normaliseCidInput } from './gold-loan';
 import type { LoanDetail, LoanListRow } from './types-3a';
 
-/** loans.view, branch-scoped through the customer; balance from accrue() as of today. */
-export async function getLoanDetail(_db: DbOrTx, _actor: Actor, _loanId: string): Promise<LoanDetail> {
-  return notImplemented3a('F', 'getLoanDetail');
+export type LoanSortId = 'loanDate' | 'subHead';
+export interface LoanListQuery {
+  q?: string;
+  status?: 'OPEN' | 'REVIEW' | 'CLOSED';
+  page?: number;
+  pageSize?: number;
+  sort?: { id: LoanSortId; desc: boolean };
 }
+
+export const LOAN_PAGE_SIZE = 50;
+const MAX_PAGE_SIZE = 200;
+
+/** LIKE pattern for "contains `s`", with the wildcards escaped. */
+const containsPattern = (s: string) => `%${s.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+
+const listColumns = {
+  id: loans.id,
+  subHead: loans.subHead,
+  customerId: loans.customerId,
+  customerCid: customers.cid,
+  customerName: customers.fullName,
+  concernCode: concerns.code,
+  type: loans.type,
+  status: loans.status,
+  principalPaise: loans.principalPaise,
+  loanDate: loans.loanDate,
+  source: loans.source,
+};
 
 /** loans.view; server-paged (sort by loanDate/subHead), branch-scoped. Search text comes from a POST body. */
 export async function listLoans(
-  _db: DbOrTx,
-  _actor: Actor,
-  _query: { q?: string; status?: 'OPEN' | 'REVIEW' | 'CLOSED'; page?: number; pageSize?: number; sort?: { id: 'loanDate' | 'subHead'; desc: boolean } },
+  db: DbOrTx,
+  actor: Actor,
+  query: { q?: string; status?: 'OPEN' | 'REVIEW' | 'CLOSED'; page?: number; pageSize?: number; sort?: { id: 'loanDate' | 'subHead'; desc: boolean } },
 ): Promise<{ rows: LoanListRow[]; total: number; page: number; pageSize: number }> {
-  return notImplemented3a('F', 'listLoans');
+  assertCan(actor, 'loans.view');
+  const scope = branchScope(actor, 'loans.view');
+  const pageSize = Number.isSafeInteger(query.pageSize) && query.pageSize! >= 1 ? Math.min(query.pageSize!, MAX_PAGE_SIZE) : LOAN_PAGE_SIZE;
+  const page = Number.isSafeInteger(query.page) && query.page! >= 1 ? query.page! : 1;
+
+  const conds: Parameters<typeof and> = [scope ? eq(customers.branchId, scope) : undefined];
+  if (query.status) conds.push(eq(loans.status, query.status));
+  const text = (query.q ?? '').trim().slice(0, 100);
+  if (text) {
+    const name = normaliseName(text);
+    const cid = normaliseCidInput(text);
+    conds.push(or(
+      cid ? eq(customers.cid, cid) : undefined,
+      ilike(loans.subHead, containsPattern(text)),
+      name ? ilike(customers.nameNormalised, containsPattern(name)) : undefined,
+    ));
+  }
+  const where = and(...conds);
+
+  const sort = query.sort ?? { id: 'loanDate', desc: true };
+  const dir = sort.desc ? sql`desc` : sql`asc`;
+  const orderBy = sort.id === 'subHead'
+    ? [sql`${loans.subHead} ${dir}`, asc(loans.id)]
+    : [sql`${loans.loanDate} ${dir} nulls last`, sql`${loans.subHead} ${dir}`, asc(loans.id)];
+
+  const from = () => db.select(listColumns).from(loans)
+    .innerJoin(customers, eq(customers.id, loans.customerId))
+    .innerJoin(concerns, eq(concerns.id, loans.concernId));
+  const [rows, [{ n } = { n: 0 }]] = await Promise.all([
+    from().where(where).orderBy(...orderBy).limit(pageSize).offset((page - 1) * pageSize),
+    db.select({ n: count() }).from(loans).innerJoin(customers, eq(customers.id, loans.customerId)).where(where),
+  ]);
+  return { rows, total: Number(n), page, pageSize };
 }
+
+interface LoadedLoan {
+  detail: Omit<LoanDetail, 'balance'>;
+  stored: StoredSchemeConfig | null;
+  roiBpsPerMonth: number | null;
+  legacyTerms: unknown;
+  branchName: string;
+}
+
+async function loadLoan(db: DbOrTx, actor: Actor, loanId: string): Promise<LoadedLoan> {
+  assertCan(actor, 'loans.view');
+  if (!isUuid(loanId)) throw new NotFoundError('This loan was not found.');
+  const scope = branchScope(actor, 'loans.view');
+  const [row] = await db
+    .select({
+      ...listColumns,
+      branchId: customers.branchId,
+      branchName: branches.name,
+      schemeId: loans.schemeId,
+      schemeVersion: loans.schemeVersion,
+      appraisalId: loans.appraisalId,
+      goldLotId: loans.goldLotId,
+      agreementTemplateId: loans.agreementTemplateId,
+      roiBpsPerMonth: loans.roiBpsPerMonth,
+      legacyTerms: loans.legacyTerms,
+    })
+    .from(loans)
+    .innerJoin(customers, eq(customers.id, loans.customerId))
+    .innerJoin(branches, eq(branches.id, customers.branchId))
+    .innerJoin(concerns, eq(concerns.id, loans.concernId))
+    .where(and(eq(loans.id, loanId), scope ? eq(customers.branchId, scope) : undefined));
+  if (!row) throw new NotFoundError('This loan was not found.');
+
+  const [schemeRow, lot, rates, template, docs] = await Promise.all([
+    row.schemeId && row.schemeVersion !== null
+      ? db.select({ id: schemes.id, code: schemes.code, name: schemes.name, config: schemeVersions.config })
+        .from(schemeVersions).innerJoin(schemes, eq(schemes.id, schemeVersions.schemeId))
+        .where(and(eq(schemeVersions.schemeId, row.schemeId), eq(schemeVersions.version, row.schemeVersion)))
+        .then((r) => r[0] ?? null)
+      : null,
+    row.goldLotId
+      ? db.select({
+        id: goldLots.id, lotNo: goldLots.lotNo, status: goldLots.status, location: goldLots.location, referenceNetMg: goldLots.referenceNetMg,
+        frozen: goldLots.frozen,
+      }).from(goldLots).where(eq(goldLots.id, row.goldLotId)).then((r) => r[0] ?? null)
+      : null,
+    db.select({ purity: loanGoldRates.purity, goldRateId: loanGoldRates.goldRateId }).from(loanGoldRates)
+      .where(eq(loanGoldRates.loanId, row.id)).orderBy(desc(loanGoldRates.purity)),
+    row.agreementTemplateId
+      ? db.select({ id: documentTemplateVersions.id, version: documentTemplateVersions.version, isDraft: documentTemplateVersions.isDraft })
+        .from(documentTemplateVersions).where(eq(documentTemplateVersions.id, row.agreementTemplateId)).then((r) => r[0] ?? null)
+      : null,
+    db.select({ id: documents.id, type: documents.type, uploadedAt: documents.uploadedAt }).from(documents)
+      .where(and(eq(documents.loanId, row.id), isNull(documents.supersededAt))).orderBy(asc(documents.uploadedAt), asc(documents.id)),
+  ]);
+
+  const stored = schemeRow ? parseStoredSchemeConfig(schemeRow.config) : null;
+  return {
+    detail: {
+      id: row.id, subHead: row.subHead, customerId: row.customerId, customerCid: row.customerCid, customerName: row.customerName,
+      concernCode: row.concernCode, type: row.type, status: row.status, principalPaise: row.principalPaise, loanDate: row.loanDate,
+      source: row.source, branchId: row.branchId,
+      scheme: schemeRow && stored ? { id: schemeRow.id, code: schemeRow.code, name: schemeRow.name, version: row.schemeVersion!, config: stored.config } : null,
+      appraisalId: row.appraisalId,
+      goldLot: lot,
+      goldRateIds: rates.map((r) => r.goldRateId),
+      agreementTemplate: template,
+      documents: docs,
+    },
+    stored,
+    roiBpsPerMonth: row.roiBpsPerMonth,
+    legacyTerms: row.legacyTerms,
+    branchName: row.branchName,
+  };
+}
+
+async function loanEventsOf(db: DbOrTx, loanId: string) {
+  return db
+    .select({
+      seq: loanEvents.seq, kind: loanEvents.kind, eventDate: loanEvents.eventDate, principalPaise: loanEvents.principalPaise,
+      interestPaise: loanEvents.interestPaise, payload: loanEvents.payload, createdAt: loanEvents.createdAt, createdByName: staff.name,
+    })
+    .from(loanEvents)
+    .leftJoin(staff, eq(staff.id, loanEvents.createdBy))
+    .where(eq(loanEvents.loanId, loanId))
+    .orderBy(asc(loanEvents.seq));
+}
+
+const toBalance = (a: Accrual): NonNullable<LoanDetail['balance']> => ({
+  principalPaise: a.principalPaise, interestPaise: a.interestPaise, penalPaise: a.penalPaise, totalPaise: a.totalPaise, asOf: a.asOf,
+});
+
+/** loans.view, branch-scoped through the customer; balance from accrue() as of today. */
+export async function getLoanDetail(db: DbOrTx, actor: Actor, loanId: string): Promise<LoanDetail> {
+  const loaded = await loadLoan(db, actor, loanId);
+  if (!loaded.stored) return { ...loaded.detail, balance: null };
+  const events: LoanEventLike[] = await loanEventsOf(db, loaded.detail.id);
+  return { ...loaded.detail, balance: toBalance(accrue(events, loaded.stored, todayIST())) };
+}
+
+// ---------- The loan page (/loans/[id]) ----------
+
+export interface LoanEventRow {
+  seq: number;
+  kind: LoanEventKind;
+  eventDate: string;
+  principalPaise: bigint;
+  interestPaise: bigint;
+  createdAt: Date;
+  createdByName: string | null;
+}
+
+export interface LoanJewelRow {
+  id: string;
+  lineNo: number;
+  description: string;
+  category: string;
+  grossMg: number;
+  stoneMg: number;
+  netMg: number;
+  purityPpt: number;
+  testedPurityPpt: number;
+  declaredPurityPpt: number | null;
+  testMethod: PurityTestMethod;
+  huid: string | null;
+  photoCount: number;
+  releasedAt: Date | null;
+}
+
+export interface LoanGeneratedDocument {
+  documentId: string;
+  kind: TemplateKind;
+  isDraft: boolean;
+  generatedAt: Date;
+}
+
+/**
+ * Why the amount due could not be worked out: NOT_BOOKABLE = the pinned scheme version has assumed rules (an MD must
+ * re-save it); EVENTS = an event the interest engine cannot apply yet; UNAVAILABLE = anything else (logged with a ref).
+ */
+export type AccrualProblem = 'NOT_BOOKABLE' | 'EVENTS' | 'UNAVAILABLE';
+
+export interface LoanPageData {
+  /** `balance` is the accrual's (null when there is none). */
+  loan: LoanDetail;
+  branchName: string;
+  /** As of today (null without a scheme or when it could not be worked out). */
+  accrual: Accrual | null;
+  accrualProblem: AccrualProblem | null;
+  /** Correlation reference logged for UNAVAILABLE (quote it to IT); never the error text. */
+  accrualRef: string | null;
+  /** Rules an upgraded v1 scheme version had to assume (the loan page lists them). */
+  schemeAssumed: SchemeConfigV2Field[];
+  /** Imported loans: the opening balance from the sheet (deriveLoanBalance), when it can be read. */
+  importedBalance: { principalPaise: bigint; interestPaise: bigint; totalPaise: bigint; asOf: string | null } | null;
+  roiBpsPerMonth: number | null;
+  events: LoanEventRow[];
+  jewels: LoanJewelRow[];
+  lotReferencePhotoCount: number;
+  generated: LoanGeneratedDocument[];
+  /** The request that booked the loan (GOLD_LOAN). */
+  request: { id: string; ref: string } | null;
+}
+
+/**
+ * Everything the loan page shows, in one read (loans.view, branch-scoped). Unlike getLoanDetail, a balance that cannot
+ * be worked out does not fail the page: the gold, documents and events still show, with the reason (accrualProblem).
+ */
+export async function getLoanPage(db: DbOrTx, actor: Actor, loanId: string, asOf: string = todayIST()): Promise<LoanPageData> {
+  const loaded = await loadLoan(db, actor, loanId);
+  const id = loaded.detail.id;
+  const [events, jewelRows, lot, generated, [request]] = await Promise.all([
+    loanEventsOf(db, id),
+    loaded.detail.goldLot
+      ? db.select({
+        id: jewels.id, lineNo: jewels.lineNo, description: jewels.description, category: jewels.category, grossMg: jewels.grossMg,
+        stoneMg: jewels.stoneMg, netMg: jewels.netMg, purityPpt: jewels.purityPpt, testedPurityPpt: jewels.testedPurityPpt,
+        declaredPurityPpt: jewels.declaredPurityPpt, testMethod: jewels.testMethod, huid: jewels.huid, photoKeys: jewels.photoKeys,
+        releasedAt: jewels.releasedAt,
+      }).from(jewels).where(eq(jewels.goldLotId, loaded.detail.goldLot.id)).orderBy(asc(jewels.lineNo))
+      : [],
+    loaded.detail.goldLot
+      ? db.select({ keys: goldLots.referencePhotoKeys }).from(goldLots).where(eq(goldLots.id, loaded.detail.goldLot.id)).then((r) => r[0] ?? null)
+      : null,
+    loaded.detail.documents.length > 0
+      ? db.select({
+        documentId: generatedDocuments.documentId, kind: generatedDocuments.kind, isDraft: generatedDocuments.isDraft, generatedAt: generatedDocuments.generatedAt,
+      }).from(generatedDocuments).where(inArray(generatedDocuments.documentId, loaded.detail.documents.map((d) => d.id)))
+      : [],
+    db.select({ id: requests.id, ref: requests.ref }).from(requests).where(and(eq(requests.loanId, id), eq(requests.type, 'GOLD_LOAN'))).limit(1),
+  ]);
+
+  let accrual: Accrual | null = null;
+  let accrualProblem: AccrualProblem | null = null;
+  let accrualRef: string | null = null;
+  if (loaded.stored) {
+    try {
+      accrual = accrue(events, loaded.stored, asOf);
+    } catch (e) {
+      if (e instanceof SchemeConfigError) accrualProblem = 'NOT_BOOKABLE';
+      else if (e instanceof LoanEventError) accrualProblem = 'EVENTS';
+      else {
+        accrualProblem = 'UNAVAILABLE';
+        accrualRef = crypto.randomUUID().slice(0, 8).toUpperCase();
+        // Only the error name and the reference: messages may carry query parameters (personal data).
+        console.error('[loans] accrual failed', { name: e instanceof Error ? e.name : typeof e, ref: accrualRef });
+      }
+    }
+  }
+  let importedBalance: LoanPageData['importedBalance'] = null;
+  if (loaded.detail.source === 'IMPORT') {
+    try {
+      const b = deriveLoanBalance(events);
+      importedBalance = { principalPaise: b.principalPaise, interestPaise: b.interestPaise, totalPaise: b.totalPaise, asOf: b.asOf };
+    } catch (e) {
+      if (!(e instanceof LoanEventError)) throw e;
+    }
+  }
+
+  return {
+    loan: { ...loaded.detail, balance: accrual ? toBalance(accrual) : null },
+    branchName: loaded.branchName,
+    accrual,
+    accrualProblem,
+    accrualRef,
+    schemeAssumed: loaded.stored?.assumed ?? [],
+    importedBalance,
+    roiBpsPerMonth: loaded.roiBpsPerMonth,
+    events: events.map(({ payload: _p, ...e }) => e),
+    jewels: jewelRows.map(({ photoKeys, ...j }) => ({ ...j, photoCount: photoKeys.length })),
+    lotReferencePhotoCount: lot?.keys.length ?? 0,
+    generated,
+    request: request ?? null,
+  };
+}
+
+// ---------- Files of a loan (documents, jewel photos, lot reference photos) ----------
+
+export type LoanFileRef =
+  | { kind: 'document'; documentId: string }
+  | { kind: 'jewelPhoto'; jewelId: string; index: number }
+  | { kind: 'lotPhoto'; index: number };
+
+const PHOTO_MIME: Record<string, string> = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp' };
+const photoMime = (key: string): string => PHOTO_MIME[key.slice(key.lastIndexOf('.') + 1).toLowerCase()] ?? 'application/octet-stream';
+const notFound = () => new NotFoundError('This file was not found.');
+
+/**
+ * Where a file of a loan is (loans.view, branch-scoped through the loan): a document linked to the loan, a photo of a
+ * jewel in the loan's gold lot, or a reference photo of the lot. `index` is 1-based. NotFound for anything else, so a
+ * file of another loan can never be fetched through this one.
+ */
+export async function getLoanFile(db: DbOrTx, actor: Actor, loanId: string, ref: LoanFileRef): Promise<{ s3Key: string; mime: string; fileName: string }> {
+  const loaded = await loadLoan(db, actor, loanId);
+  const base = loaded.detail.subHead.replace(/[^A-Za-z0-9-]+/g, '_');
+  if (ref.kind === 'document') {
+    if (!isUuid(ref.documentId)) throw notFound();
+    const [d] = await db.select({ s3Key: documents.s3Key, mime: documents.mime, type: documents.type }).from(documents)
+      .where(and(eq(documents.id, ref.documentId), eq(documents.loanId, loaded.detail.id)));
+    if (!d) throw notFound();
+    const ext = d.mime === 'application/pdf' ? 'pdf' : d.s3Key.slice(d.s3Key.lastIndexOf('.') + 1);
+    return { s3Key: d.s3Key, mime: d.mime, fileName: `${base}-${(d.type as DocumentType).toLowerCase()}.${ext}` };
+  }
+  const lot = loaded.detail.goldLot;
+  if (!lot || !Number.isSafeInteger(ref.index) || ref.index < 1) throw notFound();
+  let keys: string[];
+  let name: string;
+  if (ref.kind === 'jewelPhoto') {
+    if (!isUuid(ref.jewelId)) throw notFound();
+    const [j] = await db.select({ keys: jewels.photoKeys, lineNo: jewels.lineNo }).from(jewels)
+      .where(and(eq(jewels.id, ref.jewelId), eq(jewels.goldLotId, lot.id)));
+    if (!j) throw notFound();
+    keys = j.keys;
+    name = `${base}-jewel-${j.lineNo}-${ref.index}`;
+  } else {
+    const [l] = await db.select({ keys: goldLots.referencePhotoKeys }).from(goldLots).where(eq(goldLots.id, lot.id));
+    keys = l?.keys ?? [];
+    name = `${base}-${lot.lotNo}-${ref.index}`;
+  }
+  const key = keys[ref.index - 1];
+  if (!key) throw notFound();
+  return { s3Key: key, mime: photoMime(key), fileName: `${name}.${key.slice(key.lastIndexOf('.') + 1)}` };
+}
+
+/** Status values the list filter offers (LOAN_STATUSES). */
+export const LOAN_LIST_STATUSES: readonly LoanStatus[] = ['OPEN', 'REVIEW', 'CLOSED'];
