@@ -2,8 +2,8 @@
 // overdue-step escalation settings (org.roleDepartments, workflow.escalation — linked from /admin/settings#escalation).
 import { getFormatter, getTranslations } from 'next-intl/server';
 import { REQUEST_TYPES, formatINR, type ChainDefinition, type Department, type Role } from '@mmgc/domain';
-import { getSetting, listAudit, listSettings, type SettingKey } from '@mmgc/platform';
-import { Badge, Card, CardBody, CardHeader, PageHeader } from '@mmgc/ui';
+import { SettingUnreadableError, getSetting, getSettingStrict, listAudit, listSettings, type SettingKey } from '@mmgc/platform';
+import { Alert, Badge, Card, CardBody, CardHeader, PageHeader } from '@mmgc/ui';
 import { getChain, listChainVersions } from '@mmgc/workflow';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
@@ -19,7 +19,12 @@ export default async function WorkflowAdminPage() {
   const tAll = await getTranslations();
   const format = await getFormatter();
   const db = getDb();
-  const [limits, sla, settingRows] = await Promise.all([getSetting(db, 'approval.limits'), getSetting(db, 'sla.hours'), listSettings(db)]);
+  // The preview shows the limit the engine will use: read strictly (an unreadable stored limit puts approvals on hold).
+  const limits = await getSettingStrict(db, 'approval.limits').catch((e: unknown) => {
+    if (e instanceof SettingUnreadableError) return null;
+    throw e;
+  });
+  const [sla, settingRows] = await Promise.all([getSetting(db, 'sla.hours'), listSettings(db)]);
   const chains = await Promise.all(REQUEST_TYPES.map(async (type) => ({
     type,
     current: await getChain(db, type),
@@ -33,23 +38,27 @@ export default async function WorkflowAdminPage() {
   const roleDepts = meta('org.roleDepartments');
   const escalation = meta('workflow.escalation');
   const when = (d: Date) => format.dateTime(d, { dateStyle: 'medium', timeStyle: 'short' });
-  const limit = formatINR(BigInt(limits.ohMaxPaise));
+  const limit = limits ? formatINR(BigInt(limits.ohMaxPaise)) : '—';
   const stepName = (code: string) => (t.has(`steps.${code}`) ? t(`steps.${code}`) : humanStep(code));
   const refName = (ref: string) => (ref === 'RAISER' || ref === 'APPRAISER_OF_RECORD' ? ta(`differentFrom.${ref}`) : stepName(ref));
 
   const preview = (def: ChainDefinition) => {
-    const p = chainPaths(def, limits);
+    const p = limits ? chainPaths(def, limits) : null;
     return (
       <div className="space-y-3">
-        <div className="grid gap-3 sm:grid-cols-2">
-          {([['previewUpTo', p.atOrBelow], ['previewAbove', p.above]] as const).map(([k, steps]) => (
-            <div key={k} className="rounded-lg border border-line bg-sunken p-3">
-              <p className="text-sm font-semibold">{ta(k, { limit })}</p>
-              <p className="text-sm">{steps.map(stepName).join(' → ')}</p>
-            </div>
-          ))}
-        </div>
-        <p className="text-xs text-muted">{ta('previewHint')}</p>
+        {p ? (
+          <div className="grid gap-3 sm:grid-cols-2">
+            {([['previewUpTo', p.atOrBelow], ['previewAbove', p.above]] as const).map(([k, steps]) => (
+              <div key={k} className="rounded-lg border border-line bg-sunken p-3">
+                <p className="text-sm font-semibold">{ta(k, { limit })}</p>
+                <p className="text-sm">{steps.map(stepName).join(' → ')}</p>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <Alert tone="danger">{ta('limitsUnreadable')}</Alert>
+        )}
+        <p className="text-xs text-muted">{ta('previewHint')} {ta('slaPlaceholder')}</p>
         <div className="overflow-x-auto rounded-xl border border-line focus-visible:outline-2 focus-visible:outline-accent" tabIndex={0} role="region" aria-label={ta('previewTitle')}>
           <table data-cards className="w-full text-sm">
             <caption className="sr-only">{ta('previewTitle')}</caption>
@@ -83,11 +92,13 @@ export default async function WorkflowAdminPage() {
   return (
     <div className="mx-auto max-w-5xl space-y-6">
       <PageHeader title={t('chainsTitle')} subtitle={t('chainsSubtitle')} />
+      <Alert tone="info">{ta('placeholderNotice')}</Alert>
       {chains.map(({ type, current, versions, audit }) => (
         <div key={type} className="space-y-6">
           <Card>
             <CardHeader title={`${t(`requestTypes.${type}`)} · ${ta('currentVersion', { version: current.version })}`} />
             <CardBody className="space-y-4">
+              {!current.createdByName && <p><Badge tone="warn">{ta('seeded')}</Badge></p>}
               <h2 className="text-base font-semibold">{ta('previewTitle')}</h2>
               {preview(current.definition)}
             </CardBody>
@@ -106,8 +117,9 @@ export default async function WorkflowAdminPage() {
                   <li key={v.version}>
                     <details className="rounded-lg border border-line p-3">
                       <summary className="flex min-h-11 cursor-pointer flex-wrap items-center gap-2">
-                        <span className="font-medium">{ta('versionBy', { version: v.version, name: v.createdByName ?? ta('seeded'), date: when(v.createdAt) })}</span>
+                        <span className="font-medium">{ta('versionBy', { version: v.version, name: v.createdByName ?? tAll('common.system'), date: when(v.createdAt) })}</span>
                         {v.version === current.version && <Badge tone="ok">{ta('currentVersion', { version: v.version })}</Badge>}
+                        {!v.createdByName && <Badge tone="warn">{ta('seeded')}</Badge>}
                       </summary>
                       <p className="mt-2 text-sm text-muted">{v.note ?? ta('noNote')}</p>
                       <p className="mt-1 text-sm">{v.definition.steps.map((s) => stepName(s.code)).join(' → ')}</p>

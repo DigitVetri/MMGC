@@ -89,6 +89,7 @@ export function EscalationThresholdsForm({ value, meta }: { value: { personAfter
     <SettingForm
       settingKey="workflow.escalation"
       meta={meta}
+      unsetText={t('placeholder')}
       build={(fd) => ({
         personAfterHours: int(fd, 'esc-person', t('personAfter')),
         departmentHeadAfterHours: int(fd, 'esc-head', t('headAfter')),

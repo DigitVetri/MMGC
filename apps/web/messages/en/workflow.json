@@ -7,11 +7,11 @@
     "GOLD_LOAN": "Gold loan"
   },
   "actionItems": {
-    "stepPending": "{ref}: {step} for {customer} is waiting for you",
-    "stepOverdue": "{ref}: {step} for {customer} is past its deadline",
-    "escalated": "{ref}: {step} for {customer} is overdue and has come to you",
+    "stepPending": "{ref}: {step, select, APPRAISER_CHECK {Appraiser check} OH_APPROVAL {OH approval} MD_APPROVAL {MD approval} PAYOUT_PREPARE {Prepare payout} PAYOUT_CHECK {Check payout} other {{stepName}}} for {customer} is waiting for you",
+    "stepOverdue": "{ref}: {step, select, APPRAISER_CHECK {Appraiser check} OH_APPROVAL {OH approval} MD_APPROVAL {MD approval} PAYOUT_PREPARE {Prepare payout} PAYOUT_CHECK {Check payout} other {{stepName}}} for {customer} is past its deadline",
+    "escalated": "{ref}: {step, select, APPRAISER_CHECK {Appraiser check} OH_APPROVAL {OH approval} MD_APPROVAL {MD approval} PAYOUT_PREPARE {Prepare payout} PAYOUT_CHECK {Check payout} other {{stepName}}} for {customer} is overdue and has come to you",
     "escalationBlocked": "Overdue steps cannot reach a department head: choose each role’s department in Settings",
-    "returned": "{ref}: {customer}’s request was sent back at {step}. Correct it and send it again"
+    "returned": "{ref}: {customer}’s request was sent back at {step, select, APPRAISER_CHECK {Appraiser check} OH_APPROVAL {OH approval} MD_APPROVAL {MD approval} PAYOUT_PREPARE {Prepare payout} PAYOUT_CHECK {Check payout} other {{stepName}}}. Correct it and send it again"
   },
   "steps": {
     "APPRAISER_CHECK": "Appraiser check",
@@ -132,7 +132,7 @@
   "decide": {
     "title": "Your decision",
     "reason": "Reason",
-    "reasonHint": "Needed to send back or reject. The person who raised the request sees it.",
+    "reasonHint": "Needed to send back or reject; an optional note when approving. Everyone who opens the request sees it.",
     "approve": "Approve",
     "approveConfirm": "Yes, approve",
     "return": "Send back",
@@ -218,11 +218,14 @@
     "fixErrors": "Please correct these:",
     "versionsTitle": "Versions",
     "versionBy": "Version {version} · {name} · {date}",
-    "seeded": "Set up with the system",
+    "seeded": "Placeholder set up with the system — not yet confirmed by MMGC",
     "noNote": "No note",
     "auditTitle": "Recent changes",
     "auditRow": "{name} saved version {to}",
-    "noAudit": "No changes yet."
+    "noAudit": "No changes yet.",
+    "placeholderNotice": "The approval chain, step deadlines and escalation hours are placeholders until MMGC confirms them.",
+    "limitsUnreadable": "The OH approval limit in Settings cannot be read, so approvals above and below it are on hold. Ask an MD to open Settings and save it again.",
+    "slaPlaceholder": "Step deadlines come from Settings (SLA hours) — placeholders until MMGC confirms them."
   },
   "escalationSettings": {
     "title": "Overdue steps",
@@ -238,6 +241,7 @@
     "headAfter": "Send to the department head after (hours)",
     "ohAfter": "Send to the OH after (hours)",
     "saved": "Saved as a new version.",
-    "unknownSetting": "This setting cannot be changed here."
+    "unknownSetting": "This setting cannot be changed here.",
+    "placeholder": "Placeholder — not yet confirmed by MMGC"
   }
 }
