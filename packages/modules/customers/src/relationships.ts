@@ -1,7 +1,7 @@
 // Owner: T4 (Customer 360 & relationships).
 import { z } from 'zod';
 import {
-  actionItems, and, asc, complaints, count, customerEvents, customerNotes, customers, desc, eq, inArray, lt, noteMentions, nominees,
+  actionItems, and, asc, complaints, count, customerEvents, customerNotes, customers, desc, eq, inArray, isNull, lt, noteMentions, nominees,
   referralPartners, sql, staff, staffRoles, type Db, type DbOrTx,
 } from '@mmgc/db';
 import {
@@ -186,6 +186,25 @@ export async function addCustomerNote(db: Db, actor: Actor, input: AddNoteInput)
   });
 }
 
+/**
+ * The mentioned colleague has opened this customer's notes: close their open 'customer360.mention' items for it.
+ * customers.view (branch-scoped). Returns how many were closed.
+ */
+export async function markCustomerMentionsSeen(db: DbOrTx, actor: Actor, customerId: string): Promise<number> {
+  const ref = await getCustomerRef(db, actor, customerId, 'customers.view');
+  const open = await db
+    .select({ key: actionItems.dedupeKey })
+    .from(actionItems)
+    .innerJoin(customerNotes, sql`${customerNotes.id}::text = ${actionItems.entityId}`)
+    .where(and(
+      eq(actionItems.kind, 'customer360.mention'), eq(actionItems.assigneeStaffId, actor.staffId), eq(actionItems.entityType, 'customer_note'),
+      eq(customerNotes.customerId, ref.id), isNull(actionItems.doneAt),
+    ));
+  let closed = 0;
+  for (const { key } of open) if (key) closed += await completeActionItemsByDedupeKey(db, key, actor.staffId);
+  return closed;
+}
+
 export async function setNotePinned(db: Db, actor: Actor, noteId: string, pinned: boolean): Promise<void> {
   if (!isUuid(noteId)) throw new NotFoundError('This note was not found.');
   const [note] = await db.select({ customerId: customerNotes.customerId }).from(customerNotes).where(eq(customerNotes.id, noteId));
@@ -262,6 +281,8 @@ export async function saveNominees(db: Db, actor: Actor, customerId: string, nom
     throw new ValidationError('The nominees\' shares add up to more than 100%. Lower them so the total is 100% or less.', { shareBps: 'Total over 100%' });
   }
   await db.transaction(async (tx) => {
+    // Serialise saves for one customer: without the lock two saves could each delete, then both insert.
+    await tx.select({ id: customers.id }).from(customers).where(eq(customers.id, ref.id)).for('update');
     const before = await tx.select().from(nominees).where(eq(nominees.customerId, ref.id));
     await tx.delete(nominees).where(eq(nominees.customerId, ref.id));
     if (list.length) {
@@ -269,6 +290,10 @@ export async function saveNominees(db: Db, actor: Actor, customerId: string, nom
         customerId: ref.id, name: n.name, relation: n.relation, phone: n.phone, dob: n.dob ?? null, address: n.address ?? '',
         shareBps: n.shareBps, createdBy: actor.staffId,
       })));
+    }
+    const [sum] = await tx.select({ bps: sql<number>`coalesce(sum(${nominees.shareBps}), 0)::int` }).from(nominees).where(eq(nominees.customerId, ref.id));
+    if ((sum?.bps ?? 0) > 10000) {
+      throw new ValidationError('The nominees\' shares add up to more than 100%. Lower them so the total is 100% or less.', { shareBps: 'Total over 100%' });
     }
     await recordCustomerEvent(tx, {
       customerId: ref.id, kind: 'NOMINEE_CHANGED', actorStaffId: actor.staffId, summary: { nominees: list.length, totalShareBps: total },
@@ -292,7 +317,8 @@ const partnerSchema = z.object({
 });
 
 const partnerAudit = (p: { name: string; type: string; active: boolean; phone: string | null; notes: string }) => ({
-  name: p.name, type: p.type, active: p.active, hasPhone: p.phone !== null, notes: p.notes,
+  // Free-text notes can hold personal details: the audit records only whether there are any.
+  name: p.name, type: p.type, active: p.active, hasPhone: p.phone !== null, hasNotes: p.notes.trim() !== '',
 });
 
 export async function listReferralPartners(db: DbOrTx, actor: Actor, opts: { includeInactive?: boolean } = {}): Promise<ReferralPartnerRow[]> {
@@ -352,6 +378,11 @@ export async function updateReferralPartner(db: Db, actor: Actor, id: string, in
 export async function linkCustomerReferral(db: Db, actor: Actor, customerId: string, partnerId: string | null): Promise<void> {
   const ref = await getCustomerRef(db, actor, customerId, 'customers.edit');
   let partnerName: string | null = null;
+  const [linked] = await db.select({ partnerId: customers.referralPartnerId }).from(customers).where(eq(customers.id, ref.id));
+  if (partnerId !== null && partnerId === linked?.partnerId) {
+    // Unchanged (the partner may have gone inactive since): nothing to do, and no error for saving the form as it is.
+    return;
+  }
   if (partnerId !== null) {
     const [p] = isUuid(partnerId)
       ? await db.select({ name: referralPartners.name, active: referralPartners.active }).from(referralPartners).where(eq(referralPartners.id, partnerId))
@@ -402,6 +433,8 @@ const updateComplaintSchema = z.object({
   resolution: z.string().trim().max(2000, 'Keep the resolution under 2,000 characters').nullish(),
 });
 
+const STATUS_WORDS: Record<ComplaintStatus, string> = { OPEN: 'open', IN_PROGRESS: 'in progress', RESOLVED: 'resolved', CLOSED: 'closed' };
+
 const overdueKeys = (id: string, dueDate: string, ownerStaffId: string | null) => ({
   owner: ownerStaffId ? `customer360.complaintOverdue:${id}:${dueDate}:${ownerStaffId}` : null,
   oh: `customer360.complaintOverdue:${id}:${dueDate}:OH`,
@@ -446,7 +479,10 @@ export async function updateComplaint(db: Db, actor: Actor, id: string, input: U
   if (cur.version !== expectedVersion) throw new StaleEditError();
   const status = v.status ?? cur.status;
   if (status !== cur.status && !COMPLAINT_TRANSITIONS[cur.status].includes(status)) {
-    throw new ValidationError(`A complaint cannot move from ${cur.status} to ${status}.`, { status: 'Pick another status' });
+    throw new ValidationError(
+      `A complaint that is ${STATUS_WORDS[cur.status]} cannot be moved to ${STATUS_WORDS[status]}. Pick another status.`,
+      { status: 'Pick another status' },
+    );
   }
   const ownerStaffId = v.ownerStaffId === undefined ? cur.ownerStaffId : v.ownerStaffId;
   if (ownerStaffId && ownerStaffId !== cur.ownerStaffId) await assertOwnerCanManage(db, ownerStaffId, ref.branchId);
@@ -455,6 +491,7 @@ export async function updateComplaint(db: Db, actor: Actor, id: string, input: U
   const done = DONE_STATUSES.includes(status);
   if (done && !resolution) throw new ValidationError('Write how the complaint was resolved.', { resolution: 'Write the resolution' });
   const enteringDone = done && !DONE_STATUSES.includes(cur.status);
+  const reopening = !done && DONE_STATUSES.includes(cur.status);
 
   await db.transaction(async (tx) => {
     const updated = await tx
@@ -473,9 +510,17 @@ export async function updateComplaint(db: Db, actor: Actor, id: string, input: U
     if (done || dueDate !== cur.dueDate) await completeActionItemsByDedupeKey(tx, old.oh, actor.staffId);
     if (old.owner && (done || dueDate !== cur.dueDate || ownerStaffId !== cur.ownerStaffId)) await completeActionItemsByDedupeKey(tx, old.owner, actor.staffId);
     await recordCustomerEvent(tx, {
-      customerId: ref.id, kind: done && status !== cur.status ? 'COMPLAINT_RESOLVED' : 'COMPLAINT_UPDATED', actorStaffId: actor.staffId, entityType: 'complaint', entityId: id,
+      customerId: ref.id, kind: enteringDone ? 'COMPLAINT_RESOLVED' : 'COMPLAINT_UPDATED', actorStaffId: actor.staffId, entityType: 'complaint', entityId: id,
       summary: { from: cur.status, status, dueDate, ownerChanged: ownerStaffId !== cur.ownerStaffId },
     });
+    // Reopened while already past its deadline: remind the owner and the OH again now (the daily job counts
+    // earlier, done reminders for the same deadline and would stay silent).
+    if (reopening && dueDate < todayIST()) {
+      const [c] = await tx
+        .select({ cid: customers.cid, branchId: customers.branchId, ownerActive: staff.active })
+        .from(customers).leftJoin(staff, eq(staff.id, sql`${ownerStaffId}::uuid`)).where(eq(customers.id, ref.id));
+      await raiseOverdueFor(tx, { id, dueDate, ownerStaffId, ownerActive: c?.ownerActive ?? null, cid: c!.cid, branchId: c!.branchId });
+    }
     await recordAudit(tx, {
       actorStaffId: actor.staffId, action: 'complaint.updated', entityType: 'complaint', entityId: id,
       before: { status: cur.status, ownerStaffId: cur.ownerStaffId, dueDate: cur.dueDate },
@@ -485,6 +530,20 @@ export async function updateComplaint(db: Db, actor: Actor, id: string, input: U
 }
 
 const COMPLAINT_SORT = { dueDate: complaints.dueDate, createdAt: complaints.createdAt, status: complaints.status } as const;
+
+const complaintSelect = (db: DbOrTx) =>
+  db
+    .select({
+      id: complaints.id, customerId: complaints.customerId, cid: customers.cid, customerName: customers.fullName, category: complaints.category,
+      description: complaints.description, ownerStaffId: complaints.ownerStaffId, ownerName: staff.name, dueDate: complaints.dueDate,
+      status: complaints.status, resolution: complaints.resolution, createdAt: complaints.createdAt, version: complaints.version,
+    })
+    .from(complaints)
+    .innerJoin(customers, eq(customers.id, complaints.customerId))
+    .leftJoin(staff, eq(staff.id, complaints.ownerStaffId));
+
+const withOverdue = <R extends { status: ComplaintStatus; dueDate: string }>(r: R, today: string) =>
+  ({ ...r, overdue: OPEN_STATUSES.includes(r.status) && r.dueDate < today });
 
 export async function listComplaints(db: DbOrTx, actor: Actor, query: ComplaintListQuery): Promise<Page<ComplaintRow>> {
   assertCan(actor, 'complaints.manage');
@@ -504,39 +563,48 @@ export async function listComplaints(db: DbOrTx, actor: Actor, query: ComplaintL
   const dir = query.sort?.desc ? desc : asc;
   const [[total], rows] = await Promise.all([
     db.select({ n: count() }).from(complaints).innerJoin(customers, eq(customers.id, complaints.customerId)).where(where),
-    db
-      .select({
-        id: complaints.id, customerId: complaints.customerId, cid: customers.cid, customerName: customers.fullName, category: complaints.category,
-        description: complaints.description, ownerStaffId: complaints.ownerStaffId, ownerName: staff.name, dueDate: complaints.dueDate,
-        status: complaints.status, resolution: complaints.resolution, createdAt: complaints.createdAt, version: complaints.version,
-      })
-      .from(complaints)
-      .innerJoin(customers, eq(customers.id, complaints.customerId))
-      .leftJoin(staff, eq(staff.id, complaints.ownerStaffId))
+    complaintSelect(db)
       .where(where)
       .orderBy(dir(sortCol), desc(complaints.createdAt), asc(complaints.id))
       .limit(pageSize)
       .offset((page - 1) * pageSize),
   ]);
-  return {
-    rows: rows.map((r) => ({ ...r, overdue: OPEN_STATUSES.includes(r.status) && r.dueDate < today })),
-    total: total?.n ?? 0,
-    page,
-    pageSize,
-  };
+  return { rows: rows.map((r) => withOverdue(r, today)), total: total?.n ?? 0, page, pageSize };
 }
 
-/** One complaint for the side panel (complaints.manage, branch-scoped via the customer). */
+/** One complaint for the side panel (complaints.manage, branch-scoped via the customer; NotFound outside it). */
 export async function getComplaint(db: DbOrTx, actor: Actor, id: string): Promise<ComplaintRow> {
   assertCan(actor, 'complaints.manage');
   if (!isUuid(id)) throw new NotFoundError('This complaint was not found.');
-  const [c] = await db.select({ customerId: complaints.customerId }).from(complaints).where(eq(complaints.id, id));
-  if (!c) throw new NotFoundError('This complaint was not found.');
-  await getCustomerRef(db, actor, c.customerId, 'complaints.manage');
-  const { rows } = await listComplaints(db, actor, { customerId: c.customerId, pageSize: 200 });
-  const row = rows.find((r) => r.id === id);
+  const scope = branchScope(actor, 'complaints.manage');
+  const [row] = await complaintSelect(db).where(and(eq(complaints.id, id), scope ? eq(customers.branchId, scope) : undefined));
   if (!row) throw new NotFoundError('This complaint was not found.');
-  return row;
+  return withOverdue(row, todayIST());
+}
+
+interface OverdueCandidate {
+  id: string; dueDate: string; ownerStaffId: string | null; ownerActive: boolean | null; cid: string; branchId: string;
+}
+
+/** Creates the owner (if active) and OH reminders for one overdue complaint; `skipKeys` = keys already raised once. */
+async function raiseOverdueFor(db: DbOrTx, c: OverdueCandidate, skipKeys: ReadonlySet<string | null> = new Set()): Promise<number> {
+  const k = overdueKeys(c.id, c.dueDate, c.ownerStaffId);
+  const wanted = [
+    ...(k.owner && c.ownerActive ? [{ key: k.owner, owner: true }] : []),
+    { key: k.oh, owner: false },
+  ];
+  let raised = 0;
+  for (const w of wanted) {
+    if (skipKeys.has(w.key)) continue;
+    const r = await createActionItem(db, {
+      kind: 'customer360.complaintOverdue',
+      ...(w.owner ? { assigneeStaffId: c.ownerStaffId } : { assigneeRole: 'OH' as const, branchId: c.branchId }),
+      entityType: 'complaint', entityId: c.id, href: `/complaints?open=${c.id}`,
+      params: { cid: c.cid, dueDate: c.dueDate }, dedupeKey: w.key,
+    });
+    if (r) raised++;
+  }
+  return raised;
 }
 
 /**
@@ -545,38 +613,33 @@ export async function getComplaint(db: DbOrTx, actor: Actor, id: string): Promis
  */
 export async function raiseOverdueComplaintItems(db: DbOrTx, today: string): Promise<number> {
   if (!isIsoDate(today)) throw new RangeError(`Not a date: ${today}`);
-  const overdue = await db
-    .select({
-      id: complaints.id, dueDate: complaints.dueDate, ownerStaffId: complaints.ownerStaffId, ownerActive: staff.active,
-      cid: customers.cid, branchId: customers.branchId,
-    })
+  const candidates = await db
+    .select({ id: complaints.id })
     .from(complaints)
-    .innerJoin(customers, eq(customers.id, complaints.customerId))
-    .leftJoin(staff, eq(staff.id, complaints.ownerStaffId))
     .where(and(inArray(complaints.status, OPEN_STATUSES), lt(complaints.dueDate, today)));
-  if (overdue.length === 0) return 0;
-  const wanted = overdue.flatMap((c) => {
-    const k = overdueKeys(c.id, c.dueDate, c.ownerStaffId);
-    return [
-      ...(k.owner && c.ownerActive ? [{ c, key: k.owner, owner: true }] : []),
-      { c, key: k.oh, owner: false },
-    ];
-  });
-  // Any item ever raised for the key (open or done) counts: one reminder per complaint, deadline and person.
-  const existing = new Set(
-    (await db.select({ key: actionItems.dedupeKey }).from(actionItems).where(inArray(actionItems.dedupeKey, wanted.map((w) => w.key))))
-      .map((r) => r.key),
-  );
   let raised = 0;
-  for (const w of wanted) {
-    if (existing.has(w.key)) continue;
-    const r = await createActionItem(db, {
-      kind: 'customer360.complaintOverdue',
-      ...(w.owner ? { assigneeStaffId: w.c.ownerStaffId } : { assigneeRole: 'OH' as const, branchId: w.c.branchId }),
-      entityType: 'complaint', entityId: w.c.id, href: `/complaints?open=${w.c.id}`,
-      params: { cid: w.c.cid, dueDate: w.c.dueDate }, dedupeKey: w.key,
+  for (const { id } of candidates) {
+    raised += await db.transaction(async (tx) => {
+      // Re-read under a row lock: a complaint resolved (or re-dated) since the scan above gets no reminder.
+      const [c] = await tx
+        .select({
+          id: complaints.id, status: complaints.status, dueDate: complaints.dueDate, ownerStaffId: complaints.ownerStaffId,
+          cid: customers.cid, branchId: customers.branchId,
+        })
+        .from(complaints)
+        .innerJoin(customers, eq(customers.id, complaints.customerId))
+        .where(eq(complaints.id, id))
+        .for('update', { of: complaints });
+      if (!c || !OPEN_STATUSES.includes(c.status) || !(c.dueDate < today)) return 0;
+      const [owner] = c.ownerStaffId ? await tx.select({ active: staff.active }).from(staff).where(eq(staff.id, c.ownerStaffId)) : [];
+      const keys = overdueKeys(c.id, c.dueDate, c.ownerStaffId);
+      // Any item ever raised for the key (open or done) counts: one reminder per complaint, deadline and person.
+      const existing = new Set(
+        (await tx.select({ key: actionItems.dedupeKey }).from(actionItems)
+          .where(inArray(actionItems.dedupeKey, [keys.oh, ...(keys.owner ? [keys.owner] : [])]))).map((r) => r.key),
+      );
+      return raiseOverdueFor(tx, { ...c, ownerActive: owner?.active ?? null }, existing);
     });
-    if (r) raised++;
   }
   return raised;
 }

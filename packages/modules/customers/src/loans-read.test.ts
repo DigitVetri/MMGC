@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
-import { complaints, customerChecklistItems, documents } from '@mmgc/db';
+import { complaints, customerChecklistItems, documents, loanEvents } from '@mmgc/db';
 import { NotFoundError } from '@mmgc/platform';
 import { makeStaff, type TestStaff } from '@mmgc/platform/testing';
 import { getCustomer360Header } from './customer360';
@@ -59,6 +59,23 @@ describe('listCustomerLoans', () => {
     expect((await listCustomerLoans(t.db, md.actor, custId)).length).toBe(4);
     const it = await makeStaff(t.db, { roles: ['IT_ADMIN'] });
     await expect(listCustomerLoans(t.db, it.actor, custId)).rejects.toThrow(/permission/);
+  });
+});
+
+describe('a loan whose events cannot be read (e.g. a Stage 3 event kind)', () => {
+  it('is flagged with a zero balance instead of failing the whole list', async () => {
+    const grc = await seedConcernRow(t.db, 'GRC');
+    const c = await insertCustomer(t.db, { branchId: ops.actor.branchId });
+    const good = await insertLoan(t.db, { customerId: c.id, concernId: grc.id, type: 'GOLD', subHead: 'GRC 9001', principal: 100n, pendingPrincipal: 100n, pendingInterest: 1n });
+    const bad = await insertLoan(t.db, { customerId: c.id, concernId: grc.id, type: 'GOLD', subHead: 'GRC 9002', principal: 200n, pendingPrincipal: 200n, pendingInterest: 2n });
+    await t.db.insert(loanEvents).values({ loanId: bad.id, seq: 2, kind: 'PAYMENT', eventDate: '2026-11-10', principalPaise: 0n, interestPaise: 0n });
+    const rows = await listCustomerLoans(t.db, ops.actor, c.id);
+    expect(rows.find((r) => r.id === good.id)).toMatchObject({ balanceUnreadable: false });
+    expect(rows.find((r) => r.id === good.id)!.balance.totalPaise).toBe(101n);
+    const b = rows.find((r) => r.id === bad.id)!;
+    expect(b.balanceUnreadable).toBe(true);
+    expect(b.balance.totalPaise).toBe(0n);
+    expect((await getCustomerOverview(t.db, ops.actor, c.id)).outstandingPaise).toBe(100n);
   });
 });
 

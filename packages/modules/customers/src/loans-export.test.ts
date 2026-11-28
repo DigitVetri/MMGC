@@ -4,7 +4,7 @@ import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { auditLog, desc, eq } from '@mmgc/db';
 import { NotFoundError } from '@mmgc/platform';
 import { makeStaff, type TestStaff } from '@mmgc/platform/testing';
-import { exportCustomerLoans, groupLoansByType, paiseToRupeesNumber, type LoansExportLabels } from './loans-export';
+import { buildLoansWorkbook, exportCustomerLoans, groupLoansByType, paiseToRupeesNumber, type LoansExportLabels } from './loans-export';
 import { listCustomerLoans } from './loans-read';
 import { insertCustomer, insertLoan, makeStaffIn, seedBranchRow, seedConcernRow } from './test-fixtures';
 
@@ -59,6 +59,16 @@ describe('paiseToRupeesNumber', () => {
     expect(paiseToRupeesNumber(1n)).toBe(0.01);
     expect(paiseToRupeesNumber(-12_345n)).toBe(-123.45);
     expect(paiseToRupeesNumber(0n)).toBe(0);
+  });
+});
+
+describe('buildLoansWorkbook', () => {
+  it('writes amounts of ₹10 lakh crore (10^15 paise) or more as exact text, not a rounded number', async () => {
+    const [loan] = await listCustomerLoans(t.db, ops.actor, custId);
+    const huge = { ...loan!, principalPaise: 123_456_789_012_345_678n };
+    const xml = sheetText(await buildLoansWorkbook({ cid: 'CID0187', customerName: 'Kumar', today: '2026-11-28', loans: [huge], labels: LOANS_EXPORT_TEST_LABELS }));
+    expect(xml).toContain('1234567890123456.78');
+    expect(xml).not.toMatch(/<v>1\.23456789012345\d*E\+?15<\/v>/);
   });
 });
 

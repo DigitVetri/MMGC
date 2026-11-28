@@ -6,7 +6,7 @@ import { makeStaff, type TestStaff } from '@mmgc/platform/testing';
 import { recordCustomerEvent } from './events';
 import {
   addCustomerNote, createReferralPartner, listComplaintOwners, linkCustomerReferral, listComplaints, listCustomerEvents, listCustomerNotes, listNominees,
-  listReferralPartners, listStaffForCustomer, openComplaint, raiseOverdueComplaintItems, saveNominees, setNotePinned, updateComplaint,
+  listReferralPartners, listStaffForCustomer, openComplaint, getComplaint, markCustomerMentionsSeen, raiseOverdueComplaintItems, saveNominees, setNotePinned, updateComplaint,
   updateReferralPartner,
 } from './relationships';
 import { insertCustomer, makeStaffIn, seedBranchRow } from './test-fixtures';
@@ -109,6 +109,13 @@ describe('notes and @mentions', () => {
     expect(notes[0]!.body).toBe('newest');
     await expect(setNotePinned(t.db, opsB2.actor, a.noteId, true)).rejects.toThrow(NotFoundError);
   });
+  it('closes the mention items when the mentioned colleague opens the customer\'s notes', async () => {
+    expect((await listMyActionItems(t.db, ops2.actor)).filter((i) => i.kind === 'customer360.mention')).toHaveLength(1);
+    expect(await markCustomerMentionsSeen(t.db, ops.actor, custId)).toBe(0);
+    expect(await markCustomerMentionsSeen(t.db, ops2.actor, custId)).toBe(1);
+    expect((await listMyActionItems(t.db, ops2.actor)).filter((i) => i.kind === 'customer360.mention')).toEqual([]);
+    await expect(markCustomerMentionsSeen(t.db, opsB2.actor, custId)).rejects.toThrow(NotFoundError);
+  });
   it('lists staff who can see the customer (for the mention and owner pickers)', async () => {
     const names = (await listStaffForCustomer(t.db, ops.actor, custId, 'customers.view')).map((s) => s.name);
     expect(names).toEqual(expect.arrayContaining(['Arun', 'Bhavani', 'Chitra', 'Meena', 'Olga']));
@@ -149,10 +156,29 @@ describe('nominees', () => {
   });
 });
 
+describe('nominees under concurrent saves', () => {
+  it('two saves at once never leave more than 100% (the customer row is locked; the total is re-checked)', async () => {
+    const c = await insertCustomer(t.db, { branchId: ops.actor.branchId });
+    const results = await Promise.allSettled([
+      saveNominees(t.db, ops.actor, c.id, [{ name: 'A', relation: 'Wife', shareBps: 6000 }]),
+      saveNominees(t.db, ops2.actor, c.id, [{ name: 'B', relation: 'Son', shareBps: 6000 }]),
+      saveNominees(t.db, ops.actor, c.id, [{ name: 'C', relation: 'Daughter', shareBps: 7000 }]),
+    ]);
+    expect(results.every((r) => r.status === 'fulfilled')).toBe(true);
+    const rows = await listNominees(t.db, ops.actor, c.id);
+    expect(rows).toHaveLength(1);
+    expect(rows.reduce((sum, r) => sum + r.shareBps, 0)).toBeLessThanOrEqual(10000);
+  });
+});
+
 describe('referral partners', () => {
   let partnerId: string;
   it('creates, updates and lists partners with customer counts (referrals.manage)', async () => {
     partnerId = (await createReferralPartner(t.db, marketing.actor, { name: ' Sri Jewellers ', phone: '9876500000', type: 'JEWELLER', notes: 'Town hall' })).id;
+    const created = await lastAudit('referralPartner.created');
+    expect(JSON.stringify(created)).not.toContain('9876500000');
+    expect(JSON.stringify(created)).not.toContain('Town hall');
+    expect(created!.after).toMatchObject({ hasNotes: true, hasPhone: true });
     await expect(createReferralPartner(t.db, ops.actor, { name: 'X', type: 'AGENT' })).rejects.toThrow(ForbiddenError);
     await expect(createReferralPartner(t.db, md.actor, { name: '', type: 'AGENT' })).rejects.toThrow(ValidationError);
     await expect(createReferralPartner(t.db, md.actor, { name: 'X', type: 'AGENT', phone: '123' })).rejects.toThrow(ValidationError);
@@ -160,7 +186,7 @@ describe('referral partners', () => {
     await updateReferralPartner(t.db, md.actor, old, { name: 'Old agent', type: 'AGENT', active: false });
     expect((await listReferralPartners(t.db, md.actor)).map((p) => p.name)).toEqual(['Sri Jewellers']);
     expect((await listReferralPartners(t.db, md.actor, { includeInactive: true })).map((p) => p.name)).toEqual(['Old agent', 'Sri Jewellers']);
-    expect(JSON.stringify(await lastAudit('referralPartner.created'))).not.toContain('9876500000');
+
   });
   it('links and unlinks a customer (customers.edit), counted on the partner, logged on the timeline', async () => {
     await linkCustomerReferral(t.db, ops.actor, custId, partnerId);
@@ -171,6 +197,12 @@ describe('referral partners', () => {
     await expect(listReferralPartners(t.db, appraiser.actor)).rejects.toThrow(ForbiddenError);
     const inactive = (await listReferralPartners(t.db, md.actor, { includeInactive: true })).find((p) => !p.active)!;
     await expect(linkCustomerReferral(t.db, ops.actor, custId, inactive.id)).rejects.toThrow(ValidationError);
+    // A customer already linked to a partner that later went inactive can be saved again without change.
+    const other = await insertCustomer(t.db, { branchId: ops.actor.branchId });
+    const later = (await createReferralPartner(t.db, md.actor, { name: 'Later inactive', type: 'AGENT' })).id;
+    await linkCustomerReferral(t.db, ops.actor, other.id, later);
+    await updateReferralPartner(t.db, md.actor, later, { name: 'Later inactive', type: 'AGENT', active: false });
+    await linkCustomerReferral(t.db, ops.actor, other.id, later);
     await linkCustomerReferral(t.db, ops.actor, custId, null);
     expect((await listReferralPartners(t.db, md.actor)).find((p) => p.id === partnerId)!.customerCount).toBe(0);
     const evs = await t.db.select().from(customerEvents).where(and(eq(customerEvents.customerId, custId), eq(customerEvents.kind, 'REFERRAL_LINKED')));
@@ -242,10 +274,31 @@ describe('complaints', () => {
     const evs = await t.db.select({ kind: customerEvents.kind, summary: customerEvents.summary }).from(customerEvents)
       .where(and(eq(customerEvents.customerId, custId), eq(customerEvents.entityId, cId)));
     expect(evs.map((e) => [e.kind, (e.summary as { status?: string }).status ?? null])).toEqual(expect.arrayContaining([
-      ['COMPLAINT_RAISED', null], ['COMPLAINT_UPDATED', 'IN_PROGRESS'], ['COMPLAINT_RESOLVED', 'RESOLVED'], ['COMPLAINT_RESOLVED', 'CLOSED'],
+      ['COMPLAINT_RAISED', null], ['COMPLAINT_UPDATED', 'IN_PROGRESS'], ['COMPLAINT_RESOLVED', 'RESOLVED'], ['COMPLAINT_UPDATED', 'CLOSED'],
     ]));
     expect(evs).toHaveLength(4);
     expect((await lastAudit('complaint.updated'))!.after).toMatchObject({ status: 'CLOSED' });
+  });
+  it('reads one complaint by id within scope; explains a refused status move in plain words', async () => {
+    const id = (await openComplaint(t.db, ops.actor, { customerId: custId, category: 'GOLD', description: 'Scratch', dueDate: '2099-01-01' })).id;
+    expect(await getComplaint(t.db, ops.actor, id)).toMatchObject({ id, cid: custCid, status: 'OPEN', version: 1 });
+    await expect(getComplaint(t.db, opsB2.actor, id)).rejects.toThrow(NotFoundError);
+    await expect(getComplaint(t.db, ops.actor, 'nope')).rejects.toThrow(NotFoundError);
+    const err = await updateComplaint(t.db, ops.actor, id, { status: 'CLOSED', resolution: 'x' }, 1).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ValidationError);
+    expect((err as Error).message).toBe('A complaint that is open cannot be moved to closed. Pick another status.');
+  });
+  it('reopening an overdue complaint alerts the owner and the OH again at once', async () => {
+    const id = (await openComplaint(t.db, ops.actor, { customerId: custId, category: 'SERVICE', description: 'Reopen me', ownerStaffId: ops2.id, dueDate: '2026-01-05' })).id;
+    await raiseOverdueComplaintItems(t.db, '2026-11-28');
+    await updateComplaint(t.db, ops.actor, id, { status: 'RESOLVED', resolution: 'Done' }, 1);
+    const openItems = async () => t.db.select().from(actionItems).where(and(eq(actionItems.entityId, id), sql`${actionItems.doneAt} IS NULL`));
+    expect(await openItems()).toEqual([]);
+    await updateComplaint(t.db, ops.actor, id, { status: 'IN_PROGRESS' }, 2);
+    expect((await openItems()).map((i) => i.assigneeRole ?? 'owner').sort()).toEqual(['OH', 'owner']);
+    // The job does not add a second pair.
+    await raiseOverdueComplaintItems(t.db, '2026-11-28');
+    expect(await openItems()).toHaveLength(2);
   });
   it('the overdue job without an owner raises only the OH item', async () => {
     const lone = (await openComplaint(t.db, md.actor, { customerId: b2CustId, category: 'OTHER', description: 'No owner', dueDate: '2026-01-01' })).id;

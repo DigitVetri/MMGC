@@ -1,5 +1,5 @@
 // Owner: T4 (Customer 360, F4). Excel export of a customer's grouped loans table.
-import writeXlsxFile, { type Cell, type Row } from 'write-excel-file/node';
+import type { Cell, Row } from 'write-excel-file/node';
 import { customers, eq, type DbOrTx } from '@mmgc/db';
 import { LOAN_TYPES, todayIST, type LoanStatus, type LoanType } from '@mmgc/domain';
 import { recordAudit, type Actor } from '@mmgc/platform';
@@ -77,7 +77,17 @@ export interface LoansExportLabels {
 const INR_FORMAT = '[>=10000000]##\\,##\\,##\\,##0.00;[>=100000]##\\,##\\,##0.00;##,##0.00';
 const COLUMN_WIDTHS = [5, 7, 10, 9, 14, 9, 11, 8, 14, 14, 14, 14, 11, 8, 12, 13, 14, 16, 16];
 
-const money = (paise: bigint, bold = false): Cell => ({ value: paiseToRupeesNumber(paise), type: Number, format: INR_FORMAT, fontWeight: bold ? 'bold' : undefined });
+/** Above this a double cannot hold every paisa exactly: such amounts are written as exact text. */
+const EXACT_NUMBER_LIMIT = 10n ** 15n;
+const paiseText = (paise: bigint) => {
+  const abs = paise < 0n ? -paise : paise;
+  return `${paise < 0n ? '-' : ''}${abs / 100n}.${String(abs % 100n).padStart(2, '0')}`;
+};
+const money = (paise: bigint, bold = false): Cell => {
+  const fontWeight = bold ? ('bold' as const) : undefined;
+  if ((paise < 0n ? -paise : paise) >= EXACT_NUMBER_LIMIT) return { value: paiseText(paise), type: String, fontWeight, align: 'right' };
+  return { value: paiseToRupeesNumber(paise), type: Number, format: INR_FORMAT, fontWeight };
+};
 const text = (v: string | null | undefined, bold = false): Cell => (v ? { value: v, type: String, fontWeight: bold ? 'bold' : undefined } : null);
 
 /** Builds the .xlsx bytes for a customer's grouped loans table. */
@@ -122,6 +132,8 @@ export async function buildLoansWorkbook(input: {
   }
   rows.push(totalsRow(L.grandTotal, grandTotalOf(groups)));
 
+  // Loaded on first use, so importing @mmgc/customers never pulls the Excel writer (node:stream) into other bundles.
+  const { default: writeXlsxFile } = await import('write-excel-file/node');
   const buffer = await writeXlsxFile(rows, {
     sheet: L.sheetName.slice(0, 31),
     columns: COLUMN_WIDTHS.map((w) => ({ width: w })),

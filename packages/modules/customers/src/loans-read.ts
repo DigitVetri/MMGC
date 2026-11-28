@@ -3,8 +3,8 @@ import {
   alias, and, complaints, concerns, count, customerChecklistItems, customers, documents, eq, inArray, isNull, loanEvents, loans, ne,
   staff, type DbOrTx,
 } from '@mmgc/db';
-import { LOAN_TYPES, deriveLoanBalance, type LoanEventLike, type RiskFlag } from '@mmgc/domain';
-import { getSetting, type Actor } from '@mmgc/platform';
+import { LOAN_TYPES, LoanEventError, deriveLoanBalance, type LoanEventLike, type RiskFlag } from '@mmgc/domain';
+import { can, getSetting, type Actor } from '@mmgc/platform';
 import { getCustomerRef } from './access';
 import type { CustomerLoanRow, CustomerOverview, LoanTypeSplitRow } from './types';
 
@@ -42,7 +42,15 @@ async function loansFor(db: DbOrTx, customerId: string): Promise<CustomerLoanRow
     byLoan.set(e.loanId, list);
   }
   return rows
-    .map((r) => ({ ...r, balance: deriveLoanBalance(byLoan.get(r.id) ?? []) }))
+    .map((r) => {
+      try {
+        return { ...r, balance: deriveLoanBalance(byLoan.get(r.id) ?? []), balanceUnreadable: false };
+      } catch (e) {
+        // One unreadable loan (e.g. a Stage 3 event kind before that code lands) must not take the whole 360 down.
+        if (!(e instanceof LoanEventError)) throw e;
+        return { ...r, balance: deriveLoanBalance([]), balanceUnreadable: true };
+      }
+    })
     .sort((a, b) => typeOrder(a.type) - typeOrder(b.type) || subHeadCompare(a.subHead, b.subHead));
 }
 
@@ -107,8 +115,10 @@ async function missingRegistrationDocuments(db: DbOrTx, customerId: string): Pro
 /** 360 overview card. customers.view. */
 export async function getCustomerOverview(db: DbOrTx, actor: Actor, customerId: string): Promise<CustomerOverview> {
   const ref = await getCustomerRef(db, actor, customerId, 'customers.view');
+  // Loan figures need loans.view as well (today the same roles; kept separate in case the matrix diverges).
+  const seesLoans = can(actor, 'loans.view', { branchId: ref.branchId });
   const [loanRows, [cust], [openC], missingDocuments] = await Promise.all([
-    loansFor(db, ref.id),
+    seesLoans ? loansFor(db, ref.id) : Promise.resolve([] as CustomerLoanRow[]),
     db.select({ riskFlags: customers.riskFlags }).from(customers).where(eq(customers.id, ref.id)),
     db.select({ n: count() }).from(complaints).where(and(eq(complaints.customerId, ref.id), inArray(complaints.status, ['OPEN', 'IN_PROGRESS']))),
     missingRegistrationDocuments(db, ref.id),
