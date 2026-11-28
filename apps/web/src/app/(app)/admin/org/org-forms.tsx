@@ -19,7 +19,7 @@ export function CreateBranchForm() {
   const { state, pending, onSubmit } = useFormAction(createBranchAction, IDLE as ActionState);
   const fe = fieldErrors(state);
   return (
-    <form onSubmit={onSubmit} className="grid gap-3 sm:grid-cols-[8rem_1fr_1fr_auto] sm:items-end">
+    <form method="post" onSubmit={onSubmit} className="grid gap-3 sm:grid-cols-[8rem_1fr_1fr_auto] sm:items-end">
       <Field label={t('code')} htmlFor="b-code" hint={t('codeHintBranch')} error={fe.code}>
         <Input id="b-code" name="code" required aria-invalid={!!fe.code} />
       </Field>
@@ -40,7 +40,7 @@ export function EditBranchForm({ branch }: { branch: { id: string; name: string;
   const { state, pending, onSubmit } = useFormAction(updateBranchAction, IDLE as ActionState);
   const fe = fieldErrors(state);
   return (
-    <form onSubmit={onSubmit} aria-label={branch.name} className="space-y-4">
+    <form method="post" onSubmit={onSubmit} aria-label={branch.name} className="space-y-4">
       <input type="hidden" name="id" value={branch.id} />
       <Field label={t('org.name')} htmlFor={`bn-${branch.id}`} error={fe.name}>
         <Input id={`bn-${branch.id}`} name="name" defaultValue={branch.name} required aria-invalid={!!fe.name} />
@@ -60,7 +60,7 @@ export function CreateConcernForm() {
   const { state, pending, onSubmit } = useFormAction(createConcernAction, IDLE as ActionState);
   const fe = fieldErrors(state);
   return (
-    <form onSubmit={onSubmit} className="grid gap-3 sm:grid-cols-[8rem_1fr_auto] sm:items-end">
+    <form method="post" onSubmit={onSubmit} className="grid gap-3 sm:grid-cols-[8rem_1fr_auto] sm:items-end">
       <Field label={t('code')} htmlFor="c-code" hint={t('codeHintConcern')} error={fe.code}><Input id="c-code" name="code" required aria-invalid={!!fe.code} /></Field>
       <Field label={t('name')} htmlFor="c-name" error={fe.name}><Input id="c-name" name="name" required aria-invalid={!!fe.name} /></Field>
       <SubmitButton pending={pending}>{t('addConcern')}</SubmitButton>
@@ -74,7 +74,7 @@ export function EditConcernForm({ concern }: { concern: { id: string; name: stri
   const { state, pending, onSubmit } = useFormAction(updateConcernAction, IDLE as ActionState);
   const fe = fieldErrors(state);
   return (
-    <form onSubmit={onSubmit} aria-label={concern.name} className="space-y-4">
+    <form method="post" onSubmit={onSubmit} aria-label={concern.name} className="space-y-4">
       <input type="hidden" name="id" value={concern.id} />
       <Field label={t('org.name')} htmlFor={`cn-${concern.id}`} error={fe.name}>
         <Input id={`cn-${concern.id}`} name="name" defaultValue={concern.name} required aria-invalid={!!fe.name} />

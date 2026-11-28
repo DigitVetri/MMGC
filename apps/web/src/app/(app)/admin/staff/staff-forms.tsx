@@ -97,7 +97,7 @@ export function CreateStaffForm({ branches, canGrantPrivileged }: { branches: Br
     );
   }
   return (
-    <form onSubmit={onSubmit} className="space-y-4">
+    <form method="post" onSubmit={onSubmit} className="space-y-4">
       <DetailFields branches={branches} fieldErrors={fe} />
       <Field label={t('staff.mobile')} htmlFor="mobile" error={fe.mobile}>
         <Input id="mobile" name="mobile" inputMode="tel" required aria-invalid={!!fe.mobile} />
@@ -130,7 +130,7 @@ export function StaffDetail({
       {!isSelf && (
         <section className="space-y-4">
           <h3 className="font-serif text-lg">{t('staff.details')}</h3>
-          <form onSubmit={updSubmit} className="space-y-4">
+          <form method="post" onSubmit={updSubmit} className="space-y-4">
             {hidden}
             <DetailFields branches={branches} defaults={staff} fieldErrors={fe} />
             <Result state={upd} />
@@ -142,7 +142,7 @@ export function StaffDetail({
       {!isSelf && (
         <section className="space-y-4">
           <h3 className="font-serif text-lg">{t('staff.rolesTitle')}</h3>
-          <form onSubmit={rolesSubmit} className="space-y-4">
+          <form method="post" onSubmit={rolesSubmit} className="space-y-4">
             {hidden}
             <RoleChecks selected={staff.roles} canGrantPrivileged={canGrantPrivileged} />
             <Result state={roles} />
@@ -154,7 +154,7 @@ export function StaffDetail({
       {!isSelf && (
         <section className="space-y-3">
           <h3 className="font-serif text-lg">{t('staff.security')}</h3>
-          <form onSubmit={pinSubmit} className="space-y-2">
+          <form method="post" onSubmit={pinSubmit} className="space-y-2">
             {hidden}
             <ConfirmButton label={t('staff.resetPin')} confirmLabel={t('staff.resetPinConfirm')} cancelLabel={t('common.cancel')} resetKey={staff.id} pending={pinPending} />
             {pin.status === 'ok' && pin.data && (
@@ -162,18 +162,18 @@ export function StaffDetail({
             )}
             {pin.status === 'error' && <Alert tone="danger">{pin.message}</Alert>}
           </form>
-          <form onSubmit={totpSubmit} className="space-y-2">
+          <form method="post" onSubmit={totpSubmit} className="space-y-2">
             {hidden}
             <ConfirmButton label={t('staff.reset2fa')} confirmLabel={t('staff.reset2faConfirm')} cancelLabel={t('common.cancel')} resetKey={staff.id} pending={totpPending} />
             <Result state={totp} />
           </form>
-          <form onSubmit={pkSubmit} className="space-y-2">
+          <form method="post" onSubmit={pkSubmit} className="space-y-2">
             {hidden}
             <p className="text-sm text-muted tabular-nums">{t('staff.passkeyDevices', { count: staff.passkeyCount })}</p>
             <ConfirmButton label={t('staff.removeAllDevices')} confirmLabel={t('staff.removeAllDevicesConfirm')} cancelLabel={t('common.cancel')} resetKey={staff.id} pending={pkPending} />
             <Result state={pk} />
           </form>
-          <form onSubmit={actSubmit} className="space-y-2">
+          <form method="post" onSubmit={actSubmit} className="space-y-2">
             {hidden}
             <input type="hidden" name="active" value={staff.active ? 'false' : 'true'} />
             {staff.active ? (

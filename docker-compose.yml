@@ -22,6 +22,37 @@ services:
     volumes:
       - seaweeddata:/data
       - ./docker/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
+  migrate:
+    build: { context: ., dockerfile: docker/worker.Dockerfile }
+    profiles: ["app"]
+    depends_on: { postgres: { condition: service_healthy } }
+    environment: { DATABASE_URL: "postgres://mmgc:mmgc@postgres:5432/mmgc" }
+    command: ["pnpm", "--filter", "@mmgc/db", "migrate"]
+  web:
+    build: { context: ., dockerfile: docker/web.Dockerfile }
+    profiles: ["app"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      seaweedfs: { condition: service_started }
+    env_file: [.env]
+    environment:
+      DATABASE_URL: "postgres://mmgc:mmgc@postgres:5432/mmgc"
+      S3_ENDPOINT: "http://seaweedfs:8333"
+      APP_ORIGIN: "http://localhost:3200"
+      # 0 when browsers hit this container directly; 1 behind one reverse proxy (the client IP is read from X-Forwarded-For).
+      TRUSTED_PROXY_HOPS: "${TRUSTED_PROXY_HOPS:-0}"
+    ports: ["3200:3000"]
+  worker:
+    build: { context: ., dockerfile: docker/worker.Dockerfile }
+    profiles: ["app"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      seaweedfs: { condition: service_started }
+    env_file: [.env]
+    environment:
+      DATABASE_URL: "postgres://mmgc:mmgc@postgres:5432/mmgc"
+      DATABASE_ADMIN_URL: "postgres://mmgc:mmgc@postgres:5432/postgres"
+      S3_ENDPOINT: "http://seaweedfs:8333"
 volumes:
   pgdata:
   seaweeddata:

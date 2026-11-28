@@ -10,13 +10,13 @@ test('add this device, then sign in with fingerprint / Face ID — no PIN, no co
     options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
   });
 
-  await loginAs(page, E2E.md2);
+  await loginAs(page, E2E.pkMd);
   await page.goto('/account');
-  await page.getByLabel('Device name').fill('Karthik laptop');
+  await page.getByLabel('Device name').fill('Pooja laptop');
   await page.getByRole('button', { name: 'Add this device' }).click();
   await expect(page.getByText('This device can now sign you in.')).toBeVisible();
   await page.reload();
-  await expect(page.getByText('Karthik laptop')).toBeVisible();
+  await expect(page.getByText('Pooja laptop')).toBeVisible();
 
   await logout(page);
   await page.getByRole('button', { name: 'Sign in with fingerprint / Face ID' }).click();
@@ -26,7 +26,7 @@ test('add this device, then sign in with fingerprint / Face ID — no PIN, no co
   // Lost-phone case: an admin resets their 2-step verification, which must also remove the device.
   await logout(page);
   await loginAs(page, E2E.md1);
-  await page.goto('/admin/staff?q=Karthik');
+  await page.goto('/admin/staff?q=Pooja');
   await page.locator('tbody tr').first().click();
   const panel = page.getByRole('dialog');
   await expect(panel.getByText('Fingerprint / Face ID devices: 1')).toBeVisible();
