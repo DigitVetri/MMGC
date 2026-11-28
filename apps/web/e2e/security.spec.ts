@@ -127,4 +127,5 @@ test('the audit page shows the nightly check instead of walking the chain', asyn
   );
   await page.reload();
   await expect(page.getByText(/Nightly audit check on .*: no tampering found\./)).toBeVisible();
+  await sql(`DELETE FROM system_job_runs WHERE job = 'audit.verify'`); // leave the page as other specs expect it
 });
