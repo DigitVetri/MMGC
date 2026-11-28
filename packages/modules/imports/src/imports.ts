@@ -1,7 +1,7 @@
 // Owner: T5 (Importer).
 import { createHash, randomUUID } from 'node:crypto';
 import type { S3Client } from '@aws-sdk/client-s3';
-import { AiError, maskSamples, type AiProvider } from '@mmgc/ai';
+import { AiError, maskIssueExample, maskSamples, type AiProvider } from '@mmgc/ai';
 import { CID_COUNTER, ensureCidCounterAbove, vaultAad } from '@mmgc/customers';
 import {
   alias, and, asc, branches, concerns, count, customerEvents, customerPhones, customers, desc, eq, importBatches, importIssues,
@@ -57,7 +57,6 @@ interface StoredTotals {
   totals: TotalsJson;
   subtotalChecks: SubtotalCheckJson[];
   rows: { data: number; subtotal: number; ignored: number };
-  explanations?: Explanation[];
 }
 /** import_batches.committed_totals */
 interface StoredCommitted { perCustomerPaise: Record<string, string>; mismatches: { cid: string; sheetPaise: string; dbPaise: string }[]; customersCreated: number; loansCreated: number; aliasesCreated: number; checkedAt: string }
@@ -81,11 +80,6 @@ const fromTotalsJson = (t: TotalsJson): ImportTotals => ({
   perCustomerPaise: Object.fromEntries(Object.entries(t.perCustomerPaise).map(([k, v]) => [k, BigInt(v)])),
 });
 
-/**
- * AAD for a sealed import cell, bound to the batch, the row (its index in the batch) and the field.
- * (Contract note: T0 is moving importCellAad to (batchId, rowIndex, field); this builds the same binding until then.)
- */
-export const importRowCellAad = (batchId: string, rowIndex: number, field: string) => `${importCellAad(batchId)}:${rowIndex}:${field}`;
 
 // ------------------------------------------------------------------ helpers
 
@@ -414,7 +408,7 @@ async function checkContext(db: DbOrTx, batchId: string) {
     existingLoanKeys: new Set(loanRows.map((r) => loanKey(r.code, r.subHead))),
     existingAadhaarHashes: new Map(aadhaarRows.map((r) => [r.hash, r.cid])),
     hashAadhaar: (v: string) => lookupHash('AADHAAR', v),
-    encryptCell: (value: string, rowIndex: number, field: string) => encryptSecret(value, importRowCellAad(batchId, rowIndex, field)),
+    encryptCell: (value: string, rowIndex: number, field: ImportTargetField) => encryptSecret(value, importCellAad(batchId, rowIndex, field)),
   };
 }
 
@@ -474,7 +468,7 @@ export async function runImportChecks(db: Db, s3: S3Client, actor: Actor, batchI
       v: 1, totals: toTotalsJson(out.totals), rows: rowsByKind,
       subtotalChecks: out.subtotalChecks.map((c: SubtotalCheck) => ({ ...c, sheetPaise: c.sheetPaise.toString(), computedPaise: c.computedPaise.toString() })),
     };
-    await tx.update(importBatches).set({ status: 'CHECKED', checkedAt: new Date(), totals, version: locked.version + 1, failure: null })
+    await tx.update(importBatches).set({ status: 'CHECKED', checkedAt: new Date(), totals, explanations: null, version: locked.version + 1, failure: null })
       .where(eq(importBatches.id, b.id));
     const bySeverity = Object.fromEntries(IMPORT_ISSUE_SEVERITIES.map((s) => [s, out.issues.filter((i) => i.severity === s).length]));
     await recordAudit(tx, {
@@ -490,7 +484,7 @@ export async function runImportChecks(db: Db, s3: S3Client, actor: Actor, batchI
 /** Masked, data-free examples for the AI: position and the rule's fixed description, never cell values. */
 function issueExamples(code: IssueCode, rows: { sheet: string | null; rowNumber: number | null; column: string | null }[]): string[] {
   const about = ISSUE_CODES[code]?.about ?? code;
-  return rows.slice(0, 3).map((r) => [r.sheet ? `sheet ${r.sheet}` : null, r.rowNumber ? `row ${r.rowNumber}` : null, r.column ? `column "${r.column}"` : null, about].filter(Boolean).join(', '));
+  return rows.slice(0, 3).map((r) => maskIssueExample([r.sheet ? `sheet ${r.sheet}` : null, r.rowNumber ? `row ${r.rowNumber}` : null, r.column ? `column "${r.column}"` : null, about].filter(Boolean).join(', ')));
 }
 
 /** AI plain-English summaries per issue group (when `ai` is non-null); suggestions only. */
@@ -512,11 +506,7 @@ export async function explainImportIssues(db: Db, ai: AiProvider, actor: Actor, 
   const explanations: Explanation[] = res.summaries
     .filter((s) => known.has(s.code))
     .map((s) => ({ code: s.code, summary: String(s.summary).slice(0, 1000), suggestedFix: s.suggestedFix ? String(s.suggestedFix).slice(0, 1000) : null }));
-  const totals = storedTotals(b);
-  if (totals) {
-    // Persisted with the batch's totals until the dedicated explanations column lands (T0 contract change).
-    await db.update(importBatches).set({ totals: { ...totals, explanations } }).where(eq(importBatches.id, b.id));
-  }
+  await db.update(importBatches).set({ explanations }).where(eq(importBatches.id, b.id));
   return explanations;
 }
 
@@ -554,7 +544,7 @@ export async function getImportReport(db: DbOrTx, actor: Actor, batchId: string)
     totals: totals ? fromTotalsJson(totals.totals) : null,
     issueCounts,
     unresolvedBlockers: Number(counts.find((c) => c.severity === 'BLOCKER')?.open ?? 0),
-    explanations: totals?.explanations ?? [],
+    explanations: (r.b.explanations as Explanation[] | null) ?? [],
   };
 }
 
@@ -846,11 +836,11 @@ async function applyCommit(tx: Tx, actor: Actor, b: BatchRow): Promise<Applied> 
     const customerId = idByCid.get(c.cid)!;
     const out: (typeof kycSecrets.$inferInsert)[] = [];
     if (c.aadhaar) {
-      const value = decryptSecret(c.aadhaar.enc, importRowCellAad(b.id, c.aadhaar.rowIndex, 'aadhaar'));
+      const value = decryptSecret(c.aadhaar.enc, importCellAad(b.id, c.aadhaar.rowIndex, 'aadhaar'));
       out.push({ customerId, kind: 'AADHAAR', ciphertext: encryptSecret(value, vaultAad(customerId, 'AADHAAR')), last4: value.slice(-4), lookupHash: lookupHash('AADHAAR', value), createdBy: actor.staffId });
     }
     if (c.pan) {
-      const value = decryptSecret(c.pan.enc, importRowCellAad(b.id, c.pan.rowIndex, 'pan'));
+      const value = decryptSecret(c.pan.enc, importCellAad(b.id, c.pan.rowIndex, 'pan'));
       out.push({ customerId, kind: 'PAN', ciphertext: encryptSecret(value, vaultAad(customerId, 'PAN')), last4: value.slice(-4), lookupHash: lookupHash('PAN', value), createdBy: actor.staffId });
     }
     return out;
@@ -947,7 +937,7 @@ export async function commitImport(db: Db, actor: Actor, batchId: string): Promi
       if (b.status !== 'ACCEPTED') throw new ValidationError('An MD must accept the import report before it is committed.');
       if ((await openBlockers(tx, b.id)) > 0) throw new ValidationError('There are blocking issues without a decision. Run the checks again.');
       const a = await applyCommit(tx, actor, b);
-      await tx.update(importBatches).set({ status: 'COMMITTED', committedAt: new Date(), version: b.version + 1, failure: null }).where(eq(importBatches.id, b.id));
+      await tx.update(importBatches).set({ status: 'COMMITTED', committedAt: new Date(), committedBy: actor.staffId, version: b.version + 1, failure: null }).where(eq(importBatches.id, b.id));
       const totals = storedTotals(b)!;
       await recordAudit(tx, {
         actorStaffId: actor.staffId, action: 'import.committed', entityType: ENTITY, entityId: b.id, ip: actor.ip,

@@ -251,10 +251,12 @@ export function parsePanCell(cell: Cell | undefined): { status: 'ok'; value: str
   return isValidPan(cell.text) ? { status: 'ok', value: normalisePan(cell.text) } : { status: 'bad' };
 }
 
-/** Looks like an Aadhaar or PAN, wherever it appears (used to encrypt such cells even in unmapped columns). */
-export function looksSensitive(text: string): boolean {
+/** 'aadhaar' / 'pan' when the value looks like one, wherever it appears (such cells are sealed even in unmapped columns). */
+export function looksSensitive(text: string): 'aadhaar' | 'pan' | null {
   const t = text.trim();
-  return /^\d{4}[\s-]?\d{4}[\s-]?\d{4}$/.test(t) || /^[A-Za-z]{5}\d{4}[A-Za-z]$/.test(t);
+  if (/^\d{4}[\s-]?\d{4}[\s-]?\d{4}$/.test(t)) return 'aadhaar';
+  if (/^[A-Za-z]{5}\d{4}[A-Za-z]$/.test(t)) return 'pan';
+  return null;
 }
 
 export type CidResult = { status: 'ok'; cid: string; reformatted: boolean } | { status: 'empty' } | { status: 'bad' };

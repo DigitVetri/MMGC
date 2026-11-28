@@ -46,7 +46,8 @@ export interface CheckContext {
   existingAadhaarHashes: Map<string, string>;
   hashAadhaar: (value: string) => string;
   /** Seals one sensitive cell for import_rows (bound to the batch, row and field). */
-  encryptCell: (value: string, rowIndex: number, field: string) => string;
+  /** rowIndex is batch-global (unique across every sheet of the batch), never the sheet row number. */
+  encryptCell: (value: string, rowIndex: number, field: ImportTargetField) => string;
 }
 
 export interface IssueSuggestion {
@@ -301,8 +302,9 @@ class Engine {
       if (!filled(c)) return;
       const text = c.text.trim();
       const field = st.mapping[h] ?? null;
-      const sensitive = (field !== null && SENSITIVE_IMPORT_FIELDS.includes(field)) || looksSensitive(text);
-      raw[h] = sensitive ? this.ctx.encryptCell(text, rowIndex, `raw:${h}`) : text;
+      // Sealed when the column is mapped to Aadhaar/PAN, or when the value looks like one wherever it appears.
+      const sealAs: ImportTargetField | null = field !== null && SENSITIVE_IMPORT_FIELDS.includes(field) ? field : looksSensitive(text);
+      raw[h] = sealAs ? this.ctx.encryptCell(text, rowIndex, sealAs) : text;
     });
     return raw;
   }

@@ -19,7 +19,7 @@ import { readWorkbook } from './reader';
 import { fakeS3 } from './testing/fake-s3';
 import { buildXlsx, fakeAadhaar } from './testing/sheets';
 import { cleanCustomers, expectedPaise, masterRows, type FakeCustomer } from './testing/synthetic';
-import type { ColumnMapping } from './types';
+import { importCellAad, type ColumnMapping } from './types';
 
 let t: TestDb;
 let db: Db;
@@ -314,6 +314,30 @@ describe('issues gate the commit; decisions are honoured', () => {
     const report = await runImportChecks(db, s3, it_.actor, batchId);
     expect((await queryImportIssues(db, it_.actor, batchId, { code: 'CUSTOMER_ALREADY_EXISTS' })).total).toBe(1);
     expect(report.batch.status).toBe('CHECKED');
+  });
+});
+
+describe('sealed cells', () => {
+  it('the AAD row index is batch-global: the same row number on two sheets never shares a binding', async () => {
+    const a = cleanCustomers(1, { firstCid: 1101 });
+    const b = cleanCustomers(1, { firstCid: 1201 });
+    const bytes = await buildXlsx([{ name: 'MASTER', rows: masterRows(a) }, { name: 'GOLD OPEN', rows: masterRows(b) }]);
+    const { batchId } = await upload(bytes);
+    const s = await suggestImportMapping(db, s3, null, it_.actor, batchId);
+    const columns: ColumnMapping = {};
+    for (const x of s) (columns[x.sheet] ??= {})[x.header] = x.field;
+    await confirmImportMapping(db, it_.actor, { batchId, columns, expectedVersion: await version(batchId), options: OPTIONS });
+    await runImportChecks(db, s3, it_.actor, batchId);
+    const rows = await db.select().from(importRows).where(eq(importRows.batchId, batchId));
+    const first = (sheet: string) => rows.find((r) => r.sheet === sheet && r.kind === 'DATA' && r.rowNumber === 2)!;
+    const m = first('MASTER').normalised as { rowIndex: number; aadhaarEnc: string };
+    const g = first('GOLD OPEN').normalised as { rowIndex: number; aadhaarEnc: string };
+    expect(m.rowIndex).not.toBe(g.rowIndex);
+    expect(decryptSecret(m.aadhaarEnc, importCellAad(batchId, m.rowIndex, 'aadhaar'))).toBe(a[0]!.aadhaar);
+    expect(() => decryptSecret(m.aadhaarEnc, importCellAad(batchId, g.rowIndex, 'aadhaar'))).toThrow();
+    expect(() => decryptSecret(m.aadhaarEnc, importCellAad(batchId, m.rowIndex, 'pan'))).toThrow();
+    const raw = first('GOLD OPEN').raw as Record<string, string>;
+    expect(decryptSecret(raw.Aadhaar!, importCellAad(batchId, g.rowIndex, 'aadhaar'))).toBe(b[0]!.aadhaar);
   });
 });
 
