@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
-import { authChallenges, idempotencyKeys, sessions } from '@mmgc/db';
+import { authAttempts, authChallenges, idempotencyKeys, sessions } from '@mmgc/db';
 import { makeStaff } from '@mmgc/platform/testing';
 import { cleanupAuth } from './cleanup';
 
@@ -26,6 +26,10 @@ it('removes sessions expired or revoked over 7 days ago and expired challenges o
     { staffId: s.id, key: 'old-key-0123456789', action: 'x.y', createdAt: new Date(now.getTime() - 8 * day) },
     { staffId: s.id, key: 'new-key-0123456789', action: 'x.y', createdAt: new Date(now.getTime() - day) },
   ]);
-  expect(await cleanupAuth(t.db, now)).toEqual({ sessions: 2, challenges: 1, idempotencyKeys: 1 });
+  await t.db.insert(authAttempts).values([
+    { kind: 'PIN', ip: '192.0.2.1', ok: false, at: new Date(now.getTime() - 31 * day) },
+    { kind: 'PIN', ip: '192.0.2.1', ok: false, at: new Date(now.getTime() - 2 * day) },
+  ]);
+  expect(await cleanupAuth(t.db, now)).toEqual({ sessions: 2, challenges: 1, idempotencyKeys: 1, authAttempts: 1 });
   expect((await t.db.select({ id: sessions.id }).from(sessions)).map((r) => r.id).sort()).toEqual(['live', 'recent-expired']);
 });

@@ -1,7 +1,8 @@
 import Link from 'next/link';
 import { getFormatter, getTranslations } from 'next-intl/server';
-import { listAudit, verifyAuditChain } from '@mmgc/platform';
+import { latestJobRun, listAudit } from '@mmgc/platform';
 import { Alert, Input, PageHeader, buttonClass } from '@mmgc/ui';
+import { AUDIT_VERIFY_JOB, auditCheckStatus } from '@/lib/audit-check';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
 
@@ -14,14 +15,18 @@ export default async function AuditPage({ searchParams }: { searchParams: SP }) 
   const raw = await searchParams;
   const sp = { type: first(raw.type), action: first(raw.action), before: first(raw.before) };
   const t = await getTranslations('audit');
+  const ts = await getTranslations('security');
   const tc = await getTranslations('common');
   const format = await getFormatter();
   const db = getDb();
   const before = /^\d{1,19}$/.test(sp.before) && BigInt(sp.before) <= 9223372036854775807n ? BigInt(sp.before) : undefined;
-  const [rows, broken] = await Promise.all([
+  const [rows, lastCheck] = await Promise.all([
     listAudit(db, { entityType: sp.type || undefined, actionPrefix: sp.action || undefined, beforeSeq: before, limit: 100 }),
-    verifyAuditChain(db),
+    latestJobRun(db, AUDIT_VERIFY_JOB),
   ]);
+  // D10: the chain is verified by the nightly worker job; the page shows its last result.
+  const check = auditCheckStatus(lastCheck, new Date());
+  const when = (d: Date) => format.dateTime(d, { dateStyle: 'medium', timeStyle: 'short' });
   const last = rows.at(-1);
   const olderHref = last
     ? `/admin/audit?${new URLSearchParams({ ...(sp.type ? { type: sp.type } : {}), ...(sp.action ? { action: sp.action } : {}), before: last.seq.toString() })}`
@@ -30,7 +35,10 @@ export default async function AuditPage({ searchParams }: { searchParams: SP }) 
   return (
     <div className="space-y-4">
       <PageHeader title={t('title')} subtitle={t('subtitle')} />
-      {broken === null ? <Alert tone="ok">{t('chainOk')}</Alert> : <Alert tone="danger">{t('chainBroken', { seq: broken.toString() })}</Alert>}
+      {check.kind === 'ok' && <Alert tone="ok">{ts('auditLastRun', { when: when(check.at) })}</Alert>}
+      {check.kind === 'broken' && <Alert tone="danger">{ts('auditLastRunBroken', { when: when(check.at), seq: check.seq })}</Alert>}
+      {check.kind === 'stale' && <Alert tone="warn">{ts('auditStale', { when: when(check.at) })}</Alert>}
+      {check.kind === 'never' && <Alert tone="info">{ts('auditNeverRun')}</Alert>}
       <form className="flex flex-wrap items-end gap-3">
         <label className="text-sm">{t('entityType')}<Input name="type" defaultValue={sp.type} className="mt-1 w-40" /></label>
         <label className="text-sm">{t('action')}<Input name="action" defaultValue={sp.action} className="mt-1 w-48" /></label>

@@ -1,5 +1,6 @@
 import PgBoss from 'pg-boss';
 import { createDb } from '@mmgc/db';
+import { runAuditVerify } from './jobs/audit-verify';
 import { cleanupAuth } from './jobs/cleanup';
 import { beat } from './jobs/heartbeat';
 import { runBackup } from './jobs/backup';
@@ -17,6 +18,8 @@ const TZ = { tz: 'Asia/Kolkata' };
 const jobs: { name: string; cron: string; queue: Omit<PgBoss.Queue, 'name'>; run: () => Promise<unknown> }[] = [
   { name: 'heartbeat', cron: '* * * * *', queue: { retryLimit: 0, expireInSeconds: 120 }, run: () => beat(db) },
   { name: 'auth-cleanup', cron: '30 2 * * *', queue: { retryLimit: 1, retryDelay: 60, expireInSeconds: 900 }, run: () => cleanupAuth(db) },
+  // D10: the audit page shows this result instead of walking the chain on every view.
+  { name: 'audit-verify', cron: '30 3 * * *', queue: { retryLimit: 1, retryDelay: 300, expireInSeconds: 3600 }, run: () => runAuditVerify(db) },
   {
     name: 'nightly-backup',
     cron: '0 1 * * *',
