@@ -15,6 +15,8 @@ export interface QrSummary {
   status: 'VERIFIED' | 'UNVERIFIED';
   name: string;
   dob: string | null;
+  /** Year of birth when the QR carries only a year (dob null); compared with the typed date of birth. */
+  yearOfBirth?: number | null;
   gender: Gender | null;
   careOf: string;
   address: string;

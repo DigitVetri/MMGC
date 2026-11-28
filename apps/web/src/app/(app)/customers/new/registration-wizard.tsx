@@ -77,10 +77,11 @@ export function RegistrationWizard({
   // A possible duplicate appeared after step 4: show the new list and ask again (the earlier tick no longer counts).
   useEffect(() => {
     if (saveState.status !== 'ok' || !saveState.data?.duplicates) return;
-    setCandidates(saveState.data.duplicates);
     setData((d) => ({ ...d, override: { ...d.override, confirmed: false } }));
-    setNewDuplicates(true);
     setStepIndex(WIZARD_STEPS.indexOf('duplicates'));
+    lookupDuplicates();
+    setNewDuplicates(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- react to a new save result only
   }, [saveState]);
 
   // Restore a draft once (after hydration, so server and client render the same first). A different staff member on

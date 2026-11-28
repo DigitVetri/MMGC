@@ -8,10 +8,10 @@ import { gatedAction, json, runAction, str } from '@/server/action';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
 import { mobileMatch, readQr, type QrReadFailure } from './qr';
-import { buildRegisterInput } from './register-input';
+import { buildRegisterInput, toDuplicateNotice, type DuplicateNotice } from './register-input';
 import type { QrSummary } from './wizard-model';
 
-export type RegisterResult = { customerId: string; cid: string; duplicates?: undefined } | { duplicates: DuplicateCandidate[]; customerId?: undefined; cid?: undefined };
+export type RegisterResult = { customerId: string; cid: string; duplicates?: undefined } | { duplicates: DuplicateNotice[]; customerId?: undefined; cid?: undefined };
 
 export type QrStepResult = { ok: true; summary: QrSummary } | { ok: false; reason: QrReadFailure };
 
@@ -60,7 +60,8 @@ export async function registerCustomerAction(_p: ActionState, fd: FormData): Pro
       revalidatePath('/customers');
       return { data: r };
     } catch (e) {
-      if (e instanceof DuplicateCustomerError) return { data: { duplicates: e.candidates } };
+      // Stored by idempotency: ids, CIDs, initials and reasons only (the wizard re-runs the check to show details).
+      if (e instanceof DuplicateCustomerError) return { data: { duplicates: toDuplicateNotice(e.candidates) } };
       throw e;
     }
   });

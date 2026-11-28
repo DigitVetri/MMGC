@@ -6,6 +6,7 @@
  *                                 against the QR's mobile hash; and if the name, address, pincode or care-of on the
  *                                 form differ from the QR, the QR is saved as UNVERIFIED (the record is then flagged).
  */
+import { maskNameToInitials, type DuplicateCandidate, type DuplicateReason } from '@mmgc/customers';
 import { normalizeMobile, type MobileMatchResult } from '@mmgc/domain';
 import { ValidationError } from '@mmgc/platform';
 import { qrDetailMismatches, type QrSummary } from './wizard-model';
@@ -42,12 +43,32 @@ export function buildRegisterInput(payload: unknown, qr: ServerQr | null, now = 
     const changed = qrDetailMismatches(s, {
       fullName: str(input.fullName) ?? '', address: str(input.address) ?? '', pincode: str(input.pincode), careOf: str(input.careOf),
     });
-    input.aadhaarQr = { status: s.status === 'VERIFIED' && changed.length === 0 ? 'VERIFIED' : 'UNVERIFIED', scannedAt: now };
+    // A QR with only a year of birth: the typed date must be in that year, otherwise (or if unknown) not verified.
+    let dobMatches = true;
+    if (s.dob) input.dob = s.dob;
+    else {
+      const typed = str(input.dob);
+      const typedYear = typed && /^\d{4}-\d{2}-\d{2}$/.test(typed) ? Number(typed.slice(0, 4)) : null;
+      dobMatches = s.yearOfBirth != null && typedYear === s.yearOfBirth;
+    }
+    const verified = s.status === 'VERIFIED' && changed.length === 0 && dobMatches;
+    input.aadhaarQr = { status: verified ? 'VERIFIED' : 'UNVERIFIED', scannedAt: now };
     input.aadhaarLast4 = s.aadhaarLast4;
     input.aadhaarName = s.name;
-    if (s.dob) input.dob = s.dob;
     if (s.gender) input.gender = s.gender;
     // A typed full Aadhaar number stays (vault); registerCustomer rejects it if its last 4 differ from the QR's.
   }
   return input;
+}
+
+/** What the save stores (idempotency result) when new duplicates appear: no full names — the wizard re-runs the check to show them. */
+export interface DuplicateNotice {
+  customerId: string;
+  cid: string;
+  initials: string;
+  reasons: DuplicateReason[];
+}
+
+export function toDuplicateNotice(candidates: readonly DuplicateCandidate[]): DuplicateNotice[] {
+  return candidates.map((c) => ({ customerId: c.customerId, cid: c.cid, initials: maskNameToInitials(c.fullName), reasons: c.reasons }));
 }

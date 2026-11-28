@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildRegisterInput, type ServerQr } from './register-input';
+import { buildRegisterInput, toDuplicateNotice, type ServerQr } from './register-input';
 import type { QrSummary } from './wizard-model';
 
 const SUMMARY: QrSummary = {
@@ -46,5 +46,23 @@ describe('buildRegisterInput (server side of the save)', () => {
   it('rejects a payload that is not an object', () => {
     expect(() => buildRegisterInput([], null)).toThrow();
     expect(() => buildRegisterInput('x', null)).toThrow();
+  });
+
+  it('a QR with only a year of birth stays VERIFIED only when the typed DOB has that year', () => {
+    const yearOnly = (y: number | null) => qr({ dob: null, yearOfBirth: y });
+    const same = buildRegisterInput(payload({ dob: '1980-05-17' }), yearOnly(1980));
+    expect(same.aadhaarQr).toMatchObject({ status: 'VERIFIED' });
+    expect(same.dob).toBe('1980-05-17');
+    expect(buildRegisterInput(payload({ dob: '1981-05-17' }), yearOnly(1980)).aadhaarQr).toMatchObject({ status: 'UNVERIFIED' });
+    expect(buildRegisterInput(payload({ dob: null }), yearOnly(1980)).aadhaarQr).toMatchObject({ status: 'UNVERIFIED' });
+    expect(buildRegisterInput(payload({ dob: '1980-05-17' }), yearOnly(null)).aadhaarQr).toMatchObject({ status: 'UNVERIFIED' });
+  });
+});
+
+describe('toDuplicateNotice (stored as the idempotent action result)', () => {
+  it('keeps only ids, CIDs, initials and reasons — never full names', () => {
+    const n = toDuplicateNotice([{ customerId: 'c1', cid: 'CID0001', fullName: 'Selvi Murugan', sameBranch: true, reasons: ['SAME_PHONE'], nameScore: 0.9 }]);
+    expect(n).toEqual([{ customerId: 'c1', cid: 'CID0001', initials: 'S. M.', reasons: ['SAME_PHONE'] }]);
+    expect(JSON.stringify(n)).not.toContain('Selvi');
   });
 });

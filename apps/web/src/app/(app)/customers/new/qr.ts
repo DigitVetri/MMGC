@@ -8,6 +8,14 @@ export type QrRead = { ok: true; decoded: AadhaarQrDecoded; summary: QrSummary }
 
 const GENDER: Record<string, Gender> = { M: 'MALE', F: 'FEMALE', T: 'OTHER' };
 
+/** From the full date, else from a year-only field if T1's decoder provides one (`yearOfBirth`); null when unknown. */
+function yearOfBirth(data: { dob: string | null }): number | null {
+  const d = data as { dob: string | null; yearOfBirth?: unknown };
+  if (d.dob && /^\d{4}-/.test(d.dob)) return Number(d.dob.slice(0, 4));
+  const y = d.yearOfBirth;
+  return typeof y === 'number' && Number.isInteger(y) ? y : typeof y === 'string' && /^\d{4}$/.test(y) ? Number(y) : null;
+}
+
 /**
  * Decodes + verifies the Secure QR text on the server (T1's readAadhaarQr). The QR text stays in the browser's memory
  * between steps and is sent again with the save, so the verified status is always re-derived here, never trusted
@@ -28,7 +36,7 @@ export function readQr(qrText: string): QrRead {
     decoded: r.decoded,
     summary: {
       status: r.signature === 'VALID' ? 'VERIFIED' : 'UNVERIFIED',
-      name: d.name, dob: d.dob, gender: d.gender ? GENDER[d.gender] ?? null : null, careOf: d.careOf, address: d.address,
+      name: d.name, dob: d.dob, yearOfBirth: yearOfBirth(d), gender: d.gender ? GENDER[d.gender] ?? null : null, careOf: d.careOf, address: d.address,
       pincode: d.pincode, aadhaarLast4: d.aadhaarLast4, hasMobileHash: d.hasMobileHash,
     },
   };
