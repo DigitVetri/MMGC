@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import {
-  ForbiddenError, TwoPersonViolation, ValidationError, assertCan, assertDifferentPeople, can,
+  ForbiddenError, MFA_REQUIRED_ROLES, PRIVILEGED_ROLES, TwoPersonViolation, ValidationError, assertCan, assertDifferentPeople, can,
   canAssignRoles, parseInput, requiresMfa,
 } from './index';
 
@@ -20,7 +20,7 @@ describe('permissions', () => {
     expect(can(['COLLECTION', 'OH'], 'audit.view')).toBe(true);
   });
   it('assertCan throws ForbiddenError', () => {
-    expect(() => assertCan({ staffId: 'a', roles: ['COLLECTION'], branchId: 'b' }, 'audit.view')).toThrow(ForbiddenError);
+    expect(() => assertCan({ staffId: 'a', roles: ['COLLECTION'], branchId: 'b', ip: null }, 'audit.view')).toThrow(ForbiddenError);
   });
   it('requires 2FA for MD, OH, Accounts and Compliance only', () => {
     expect(requiresMfa(['MD'])).toBe(true);
@@ -28,11 +28,20 @@ describe('permissions', () => {
     expect(requiresMfa(['COMPLIANCE', 'COLLECTION'])).toBe(true);
     expect(requiresMfa(['COLLECTION', 'FIELD_RUNNER'])).toBe(false);
   });
-  it('only an MD can give the MD, OH or IT Admin role', () => {
+  it('only an MD can give the MD, OH, Accounts, Compliance or IT Admin role', () => {
     expect(canAssignRoles(['IT_ADMIN'], ['COLLECTION'])).toBe(true);
     expect(canAssignRoles(['IT_ADMIN'], ['MD'])).toBe(false);
     expect(canAssignRoles(['HR_ADMIN'], ['IT_ADMIN'])).toBe(false);
-    expect(canAssignRoles(['MD'], ['MD', 'OH', 'IT_ADMIN'])).toBe(true);
+    for (const r of ['ACCOUNTS', 'COMPLIANCE', 'OH'] as const) {
+      expect(canAssignRoles(['IT_ADMIN'], [r])).toBe(false);
+      expect(canAssignRoles(['HR_ADMIN'], ['COLLECTION', r])).toBe(false);
+    }
+    expect(canAssignRoles(['MD'], ['MD', 'OH', 'IT_ADMIN', 'ACCOUNTS', 'COMPLIANCE'])).toBe(true);
+  });
+  it('every role that needs 2-step is privileged (MD-only to grant or reset)', () => {
+    for (const r of MFA_REQUIRED_ROLES) expect(PRIVILEGED_ROLES.has(r)).toBe(true);
+    expect(PRIVILEGED_ROLES.has('IT_ADMIN')).toBe(true);
+    expect(PRIVILEGED_ROLES.has('COLLECTION')).toBe(false);
   });
 });
 
@@ -44,6 +53,10 @@ describe('two-person rule', () => {
   it('passes for different people or a system-created first step', () => {
     expect(() => assertDifferentPeople('s1', 's2', 'x')).not.toThrow();
     expect(() => assertDifferentPeople(null, 's2', 'x')).not.toThrow();
+    expect(() => assertDifferentPeople(undefined, 's2', 'x')).not.toThrow();
+  });
+  it('treats only null/undefined as the system: an empty id is still a person', () => {
+    expect(() => assertDifferentPeople('', '', 'x')).toThrow(TwoPersonViolation);
   });
 });
 

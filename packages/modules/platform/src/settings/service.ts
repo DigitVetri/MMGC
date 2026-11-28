@@ -1,6 +1,6 @@
 import { desc, eq, isUniqueViolation, settings, staff, type Db, type DbOrTx } from '@mmgc/db';
 import { recordAudit } from '../audit';
-import { ConflictError, NotFoundError } from '../errors';
+import { ConflictError, NotFoundError, StaleEditError } from '../errors';
 import { assertCan, type Actor } from '../permissions';
 import { SETTINGS, SETTING_KEYS, isSettingKey, parseSettingValue, settingSchema, type SettingKey, type SettingValue } from './registry';
 
@@ -58,6 +58,8 @@ export async function updateSetting<K extends SettingKey>(
   key: K,
   value: unknown,
   reason?: string,
+  /** The version the editor was showing (0 = default). If given and no longer current, the save is refused. */
+  expectedVersion?: number,
 ): Promise<{ version: number }> {
   assertCan(actor, 'settings.manage');
   assertKnown(key);
@@ -71,6 +73,7 @@ export async function updateSetting<K extends SettingKey>(
         .where(eq(settings.key, key))
         .orderBy(desc(settings.version))
         .limit(1);
+      if (expectedVersion !== undefined && (cur?.version ?? 0) !== expectedVersion) throw new StaleEditError();
       const version = (cur?.version ?? 0) + 1;
       await tx.insert(settings).values({ key, version, value: parsed, createdBy: actor.staffId });
       await recordAudit(tx, {
@@ -81,6 +84,7 @@ export async function updateSetting<K extends SettingKey>(
         before: cur?.value ?? d.default,
         after: parsed,
         reason: reason?.trim() || null,
+        ip: actor.ip,
       });
       return { version };
     });

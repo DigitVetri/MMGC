@@ -43,7 +43,7 @@ export async function createBranch(db: Db, actor: Actor, input: unknown): Promis
   return insertUnique(
     () => db.transaction(async (tx) => {
       const [row] = await tx.insert(branches).values(data).returning({ id: branches.id });
-      await recordAudit(tx, { actorStaffId: actor.staffId, action: 'branch.created', entityType: 'branch', entityId: row!.id, after: data });
+      await recordAudit(tx, { actorStaffId: actor.staffId, ip: actor.ip, action: 'branch.created', entityType: 'branch', entityId: row!.id, after: data });
       return { id: row!.id };
     }),
     `Branch code ${data.code} is already used.`,
@@ -57,7 +57,7 @@ export async function updateBranch(db: Db, actor: Actor, id: string, input: unkn
     const [before] = await tx.select().from(branches).where(eq(branches.id, id));
     if (!before) throw new NotFoundError('This branch was not found.');
     await tx.update(branches).set(data).where(eq(branches.id, id));
-    await recordAudit(tx, { actorStaffId: actor.staffId, action: 'branch.updated', entityType: 'branch', entityId: id, before, after: data });
+    await recordAudit(tx, { actorStaffId: actor.staffId, ip: actor.ip, action: 'branch.updated', entityType: 'branch', entityId: id, before, after: data });
   });
 }
 
@@ -67,7 +67,7 @@ export async function createConcern(db: Db, actor: Actor, input: unknown): Promi
   return insertUnique(
     () => db.transaction(async (tx) => {
       const [row] = await tx.insert(concerns).values(data).returning({ id: concerns.id });
-      await recordAudit(tx, { actorStaffId: actor.staffId, action: 'concern.created', entityType: 'concern', entityId: row!.id, after: data });
+      await recordAudit(tx, { actorStaffId: actor.staffId, ip: actor.ip, action: 'concern.created', entityType: 'concern', entityId: row!.id, after: data });
       return { id: row!.id };
     }),
     `Concern code ${data.code} is already used.`,
@@ -81,6 +81,6 @@ export async function updateConcern(db: Db, actor: Actor, id: string, input: unk
     const [before] = await tx.select().from(concerns).where(eq(concerns.id, id));
     if (!before) throw new NotFoundError('This concern was not found.');
     await tx.update(concerns).set(data).where(eq(concerns.id, id));
-    await recordAudit(tx, { actorStaffId: actor.staffId, action: 'concern.updated', entityType: 'concern', entityId: id, before, after: data });
+    await recordAudit(tx, { actorStaffId: actor.staffId, ip: actor.ip, action: 'concern.updated', entityType: 'concern', entityId: id, before, after: data });
   });
 }

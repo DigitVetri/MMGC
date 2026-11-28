@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { alias, and, desc, eq, gte, isNull, lte, ne, or, goldRates, staff, type Db, type DbOrTx } from '@mmgc/db';
-import { addDays, divHalfUp, isIsoDate, todayIST } from '@mmgc/domain';
+import { addDays, divHalfUp, isIsoDate, positivePaiseString, todayIST } from '@mmgc/domain';
 import {
   ConflictError, NotFoundError, ValidationError, assertCan, assertDifferentPeople, can, getSetting, parseInput,
   recordAudit, type Actor,
@@ -21,6 +21,13 @@ export interface GoldRateRow {
   note: string | null;
 }
 
+/** A rate waiting for approval, with the approved rate it would replace (for the approver to compare). */
+export interface PendingGoldRate extends GoldRateRow {
+  previousRatePaise: bigint | null;
+  /** Change from previousRatePaise in basis points, rounded half up; null when there is no current rate. */
+  changeBps: number | null;
+}
+
 export interface CurrentGoldRate {
   id: string;
   purity: number;
@@ -32,12 +39,7 @@ export interface CurrentGoldRate {
 const proposeSchema = z.object({
   rateDate: z.string().refine(isIsoDate, 'Pick a date'),
   purity: z.coerce.number().int(),
-  ratePaisePerGram: z
-    .string()
-    .regex(/^\d+$/, 'Enter the rate per gram')
-    .refine((v) => v.length <= 15, 'The rate is too large')
-    .transform((v) => BigInt(v))
-    .refine((v) => v > 0n, 'The rate must be more than 0'),
+  ratePaisePerGram: positivePaiseString.transform((v) => BigInt(v)),
   note: z.string().trim().max(300).optional(),
 });
 const decideSchema = z.object({ decision: z.enum(['APPROVE', 'REJECT']), note: z.string().trim().max(300).optional() });
@@ -78,12 +80,23 @@ export async function listGoldRates(db: DbOrTx, f: { from: string; to: string })
     .orderBy(desc(goldRates.rateDate), goldRates.purity, desc(goldRates.proposedAt));
 }
 
-export async function pendingGoldRatesFor(db: DbOrTx, actor: Actor): Promise<GoldRateRow[]> {
+/** Change from `previous` to `next` in basis points, rounded half up; null when there is no previous rate. */
+export function rateChangeBps(next: bigint, previous: bigint | null): number | null {
+  return previous ? Number(divHalfUp((next - previous) * 10_000n, previous)) : null;
+}
+
+export async function pendingGoldRatesFor(db: DbOrTx, actor: Actor): Promise<PendingGoldRate[]> {
   if (!can(actor.roles, 'goldRate.approve')) return [];
-  return selectRows(db)
+  const rows = await selectRows(db)
     // System-proposed rates (proposedBy NULL) are approvable by any MD.
     .where(and(eq(goldRates.status, 'PROPOSED'), or(isNull(goldRates.proposedBy), ne(goldRates.proposedBy, actor.staffId))))
     .orderBy(goldRates.proposedAt);
+  const byDate = new Map<string, CurrentGoldRate[]>();
+  for (const d of new Set(rows.map((r) => r.rateDate))) byDate.set(d, await currentGoldRates(db, d));
+  return rows.map((r) => {
+    const previousRatePaise = byDate.get(r.rateDate)?.find((c) => c.purity === r.purity)?.ratePaisePerGram ?? null;
+    return { ...r, previousRatePaise, changeBps: rateChangeBps(r.ratePaisePerGram, previousRatePaise) };
+  });
 }
 
 export async function proposeGoldRate(
@@ -108,12 +121,9 @@ export async function proposeGoldRate(
       .insert(goldRates)
       .values({ rateDate: data.rateDate, purity: data.purity, ratePaisePerGram: data.ratePaisePerGram, proposedBy: actor.staffId, proposedAt: now, note: data.note ?? null })
       .returning({ id: goldRates.id });
-    await recordAudit(tx, { actorStaffId: actor.staffId, action: 'goldRate.proposed', entityType: 'goldRate', entityId: row!.id, after: data });
+    await recordAudit(tx, { actorStaffId: actor.staffId, action: 'goldRate.proposed', entityType: 'goldRate', entityId: row!.id, after: data, ip: actor.ip });
     const previousRatePaise = prev?.ratePaisePerGram ?? null;
-    const changeBps = previousRatePaise
-      ? Number(divHalfUp((data.ratePaisePerGram - previousRatePaise) * 10_000n, previousRatePaise))
-      : null;
-    return { id: row!.id, previousRatePaise, changeBps };
+    return { id: row!.id, previousRatePaise, changeBps: rateChangeBps(data.ratePaisePerGram, previousRatePaise) };
   });
 }
 
@@ -130,7 +140,7 @@ export async function decideGoldRate(db: Db, actor: Actor, id: string, input: un
     await recordAudit(tx, {
       actorStaffId: actor.staffId, action: status === 'APPROVED' ? 'goldRate.approved' : 'goldRate.rejected',
       entityType: 'goldRate', entityId: id, before: { status: row.status },
-      after: { status, rateDate: row.rateDate, purity: row.purity, ratePaisePerGram: row.ratePaisePerGram.toString() }, reason: data.note ?? null,
+      after: { status, rateDate: row.rateDate, purity: row.purity, ratePaisePerGram: row.ratePaisePerGram.toString() }, reason: data.note ?? null, ip: actor.ip,
     });
   });
 }

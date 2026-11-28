@@ -193,3 +193,17 @@ describe('pin helpers', () => {
     for (let i = 0; i < 200; i++) expect(validateNewPin(generateStarterPin())).toBeNull();
   });
 });
+
+describe('failure audit rows', () => {
+  it('wrong PINs and the lock are audited with no actor and the staff id as the entity', async () => {
+    const s = await makeStaff(t.db, { roles: ['COLLECTION'] });
+    const now = new Date('2026-11-27T05:00:00Z');
+    for (let i = 0; i < AUTH.maxFailures; i++) await loginWithPin(t.db, { mobile: s.mobile, pin: '000001', ip: '192.0.2.40' }, now);
+    const rows = await t.db.select().from(auditLog).where(eq(auditLog.entityId, s.id));
+    const failed = rows.filter((r) => r.action === 'auth.login_failed');
+    const locked = rows.filter((r) => r.action === 'auth.locked');
+    expect(failed).toHaveLength(AUTH.maxFailures - 1);
+    expect(locked).toHaveLength(1);
+    for (const r of [...failed, ...locked]) expect(r).toMatchObject({ actorStaffId: null, entityType: 'staff', entityId: s.id, ip: '192.0.2.40' });
+  });
+});

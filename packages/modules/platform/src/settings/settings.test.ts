@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
-import { isRaisedException, settings, sql } from '@mmgc/db';
+import { auditLog, eq, isRaisedException, settings, sql } from '@mmgc/db';
 import { makeStaff } from '../testing/fixtures';
 import {
   ConflictError, ForbiddenError, NotFoundError, ValidationError, getSetting, listAudit, listSettings, settingHistory, updateSetting,
@@ -125,5 +125,28 @@ describe('settings', () => {
       expect(warn).toHaveBeenCalled();
       expect(JSON.stringify(warn.mock.calls)).not.toContain('nonsense');
     } finally { warn.mockRestore(); }
+  });
+
+  it('refuses a save based on a stale version (optimistic concurrency)', async () => {
+    const v = (await listSettings(t.db)).find((x) => x.key === 'sla.hours')!.version;
+    const value = { approvalOh: 12, approvalMd: 24, takeoverOpen: 48, packetInTransit: 4 };
+    await expect(updateSetting(t.db, md.actor, 'sla.hours', value, 'first', v)).resolves.toEqual({ version: v + 1 });
+    const stale = await updateSetting(t.db, md.actor, 'sla.hours', { ...value, approvalOh: 6 }, 'second', v).catch((e: unknown) => e);
+    expect(stale).toBeInstanceOf(ConflictError);
+    expect((stale as Error).message).toBe('Someone else changed this since you opened it. Reload to see the latest, then try again.');
+    expect((await getSetting(t.db, 'sla.hours')).approvalOh).toBe(12);
+    // A never-saved key is at version 0.
+    await expect(updateSetting(t.db, md.actor, 'approval.limits', { ohMaxPaise: '100' }, undefined, 1)).rejects.toThrow(ConflictError);
+    await expect(updateSetting(t.db, md.actor, 'approval.limits', { ohMaxPaise: '100' }, undefined, 0)).resolves.toEqual({ version: 1 });
+  });
+
+  it('records the actor IP on the audit row', async () => {
+    await updateSetting(t.db, { ...md.actor, ip: '192.0.2.30' }, 'company', { name: 'MMGC', legalName: 'L', address: '', phone: '', gstin: '' });
+    const [row] = await t.db.select({ ip: auditLog.ip }).from(auditLog).where(eq(auditLog.entityId, 'company')).orderBy(sql`seq DESC`).limit(1);
+    expect(row!.ip).toBe('192.0.2.30');
+  });
+
+  it('paise settings refuse amounts over 15 digits', async () => {
+    await expect(updateSetting(t.db, md.actor, 'approval.limits', { ohMaxPaise: '1' + '0'.repeat(15) })).rejects.toThrow(ValidationError);
   });
 });

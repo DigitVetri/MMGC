@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
+import { auditLog, eq } from '@mmgc/db';
 import { makeStaff } from './testing/fixtures';
 import {
   ConflictError, ForbiddenError, createBranch, createConcern, listBranches, listConcerns, updateBranch, updateConcern,
@@ -28,5 +29,19 @@ describe('branches and concerns', () => {
   it('requires admin.org.manage', async () => {
     const c = await makeStaff(t.db, { roles: ['COLLECTION'] });
     await expect(createConcern(t.db, c.actor, { code: 'ZZ', name: 'x' })).rejects.toThrow(ForbiddenError);
+  });
+});
+
+describe('audit IP', () => {
+  it('branch and concern audit rows carry the actor IP', async () => {
+    const admin = await makeStaff(t.db, { roles: ['MD'] });
+    const actor = { ...admin.actor, ip: '192.0.2.20' };
+    const b = await createBranch(t.db, actor, { code: 'IPB', name: 'IP branch' });
+    await updateBranch(t.db, actor, b.id, { name: 'IP branch 2', address: '', active: true });
+    const c = await createConcern(t.db, actor, { code: 'IPC', name: 'IP concern' });
+    await updateConcern(t.db, actor, c.id, { name: 'IP concern 2', active: true });
+    const rows = await t.db.select({ ip: auditLog.ip, action: auditLog.action }).from(auditLog).where(eq(auditLog.actorStaffId, admin.id));
+    expect(rows.map((r) => r.action).sort()).toEqual(['branch.created', 'branch.updated', 'concern.created', 'concern.updated']);
+    expect(rows.every((r) => r.ip === '192.0.2.20')).toBe(true);
   });
 });

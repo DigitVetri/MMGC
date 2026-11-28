@@ -145,3 +145,15 @@ describe('fix round 1: passkey hardening', () => {
     expect((await listPasskeys(t.db, s.id)).map((p) => p.deviceName)).toEqual(['Mera phone']);
   });
 });
+
+describe('audit IP', () => {
+  it('adding and removing a device records the IP', async () => {
+    const s = await makeStaff(t.db, { roles: ['COLLECTION'] });
+    await startPasskeyRegistration(t.db, cfg, s.id);
+    vi.mocked(verifyRegistrationResponse).mockResolvedValueOnce(fakeRegistration('cred-ip'));
+    await finishPasskeyRegistration(t.db, cfg, { staffId: s.id, response: { id: 'cred-ip' } as never, deviceName: 'IP phone', ip: '192.0.2.50' });
+    await removePasskey(t.db, s.id, 'cred-ip', undefined, '192.0.2.51');
+    const rows = await t.db.select({ action: auditLog.action, ip: auditLog.ip }).from(auditLog).where(eq(auditLog.entityId, s.id));
+    expect(Object.fromEntries(rows.map((r) => [r.action, r.ip]))).toEqual({ 'auth.passkey_added': '192.0.2.50', 'auth.passkey_removed': '192.0.2.51' });
+  });
+});

@@ -1,9 +1,6 @@
 import { z } from 'zod';
 import { parseInput } from '../errors';
-import { LOAN_TYPES, ltvBandsSchema } from '@mmgc/domain';
-
-const paise = z.string().regex(/^(0|[1-9]\d*)$/, 'Enter a whole amount in paise, without leading zeros');
-const positivePaise = paise.refine((v) => v !== '0', { message: 'Enter an amount greater than zero' });
+import { LOAN_TYPES, ltvBandsSchema, positivePaiseString as positivePaise } from '@mmgc/domain';
 
 export const TEMPLATE_PLACEHOLDERS = ['name', 'staff', 'company', 'type', 'loan', 'due', 'months'] as const;
 

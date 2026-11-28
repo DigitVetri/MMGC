@@ -101,10 +101,11 @@ export async function registerFailure(
   if (u?.is_locked && u.locked_until) {
     const lockedUntil = new Date(u.locked_until);
     if (!u.was_locked) {
-      await recordAudit(db, { actorStaffId: staffId, action: 'auth.locked', entityType: 'staff', entityId: staffId, ip });
+      // Nobody proved who they are, so there is no actor; the targeted account is the entity.
+      await recordAudit(db, { actorStaffId: null, action: 'auth.locked', entityType: 'staff', entityId: staffId, ip });
     }
     return { ok: false, reason: 'LOCKED', lockedUntil };
   }
-  await recordAudit(db, { actorStaffId: staffId, action: 'auth.login_failed', entityType: 'staff', entityId: staffId, ip });
+  await recordAudit(db, { actorStaffId: null, action: 'auth.login_failed', entityType: 'staff', entityId: staffId, ip });
   return { ok: false, reason: 'INVALID' };
 }

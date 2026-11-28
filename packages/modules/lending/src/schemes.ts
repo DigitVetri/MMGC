@@ -4,7 +4,7 @@ import {
 } from '@mmgc/db';
 import { LOAN_TYPES, schemeConfigFor, type LoanType, type SchemeConfig } from '@mmgc/domain';
 import {
-  ConflictError, NotFoundError, ValidationError, assertCan, getSetting, parseInput, recordAudit, type Actor,
+  ConflictError, NotFoundError, StaleEditError, ValidationError, assertCan, getSetting, parseInput, recordAudit, type Actor,
 } from '@mmgc/platform';
 
 export interface SchemeSummary {
@@ -29,10 +29,10 @@ const baseSchema = z.object({
 async function validateConfig(db: DbOrTx, loanType: LoanType, config: unknown): Promise<SchemeConfig> {
   const parsed = parseInput(schemeConfigFor(loanType), config);
   const purities = new Set((await getSetting(db, 'gold.purities')).map((p) => String(p.ppt)));
-  const unknown = Object.keys(parsed.ratePerGramPaise).filter((k) => !purities.has(k));
+  const unknown = Object.keys(parsed.loanPerGramPaise).filter((k) => !purities.has(k));
   if (unknown.length) {
     throw new ValidationError(`Purity ${unknown.join(', ')} is not in the purity list. Add it in Settings first.`, {
-      ratePerGramPaise: 'Use only purities from Settings',
+      loanPerGramPaise: 'Use only purities from Settings',
     });
   }
   return parsed;
@@ -84,7 +84,7 @@ export async function createScheme(
       if (!concern) throw new ValidationError('Pick a concern', { concernId: 'Pick a concern' });
       const [s] = await tx.insert(schemes).values(base).returning({ id: schemes.id });
       await tx.insert(schemeVersions).values({ schemeId: s!.id, version: 1, config, createdBy: actor.staffId });
-      await recordAudit(tx, { actorStaffId: actor.staffId, action: 'scheme.created', entityType: 'scheme', entityId: s!.id, after: { ...base, config } });
+      await recordAudit(tx, { actorStaffId: actor.staffId, action: 'scheme.created', entityType: 'scheme', entityId: s!.id, after: { ...base, config }, ip: actor.ip });
       return { schemeId: s!.id, version: 1 as const };
     });
   } catch (e) {
@@ -93,7 +93,17 @@ export async function createScheme(
   }
 }
 
-export async function addSchemeVersion(db: Db, actor: Actor, schemeId: string, config: unknown): Promise<{ version: number }> {
+/**
+ * Appends a new version. Pass `expectedVersion` (the version the editor was showing) to refuse the save
+ * with a ConflictError if someone else added a version in the meantime.
+ */
+export async function addSchemeVersion(
+  db: Db,
+  actor: Actor,
+  schemeId: string,
+  config: unknown,
+  expectedVersion?: number,
+): Promise<{ version: number }> {
   assertCan(actor, 'schemes.manage');
   const [s] = await db.select().from(schemes).where(eq(schemes.id, schemeId));
   if (!s) throw new NotFoundError('This scheme was not found.');
@@ -101,9 +111,12 @@ export async function addSchemeVersion(db: Db, actor: Actor, schemeId: string, c
   try {
     return await db.transaction(async (tx) => {
       const [cur] = await tx.select().from(schemeVersions).where(eq(schemeVersions.schemeId, schemeId)).orderBy(desc(schemeVersions.version)).limit(1);
+      if (expectedVersion !== undefined && (cur?.version ?? 0) !== expectedVersion) throw new StaleEditError();
       const version = (cur?.version ?? 0) + 1;
       await tx.insert(schemeVersions).values({ schemeId, version, config: parsed, createdBy: actor.staffId });
-      await recordAudit(tx, { actorStaffId: actor.staffId, action: 'scheme.version_added', entityType: 'scheme', entityId: schemeId, before: cur?.config, after: parsed });
+      await recordAudit(tx, {
+        actorStaffId: actor.staffId, action: 'scheme.version_added', entityType: 'scheme', entityId: schemeId, before: cur?.config, after: parsed, ip: actor.ip,
+      });
       return { version };
     });
   } catch (e) {
@@ -117,6 +130,6 @@ export async function setSchemeActive(db: Db, actor: Actor, schemeId: string, ac
   await db.transaction(async (tx) => {
     const updated = await tx.update(schemes).set({ active }).where(eq(schemes.id, schemeId)).returning({ id: schemes.id });
     if (updated.length === 0) throw new NotFoundError('This scheme was not found.');
-    await recordAudit(tx, { actorStaffId: actor.staffId, action: active ? 'scheme.activated' : 'scheme.deactivated', entityType: 'scheme', entityId: schemeId });
+    await recordAudit(tx, { actorStaffId: actor.staffId, action: active ? 'scheme.activated' : 'scheme.deactivated', entityType: 'scheme', entityId: schemeId, ip: actor.ip });
   });
 }

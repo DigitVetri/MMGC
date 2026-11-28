@@ -242,3 +242,62 @@ describe('fix round 1: passkeys and admin resets', () => {
     expect((await listStaff(t.db)).find((r) => r.id === x.id)?.passkeyCount).toBe(3);
   });
 });
+
+describe('final review: privileged roles and audit IP', () => {
+  const details = (over: Record<string, unknown> = {}) => ({ name: 'Someone', branchId, department: 'ACCOUNTS', isDepartmentHead: false, ...over });
+
+  it('IT/HR cannot create an Accounts or Compliance user; an MD can', async () => {
+    const hr = await makeStaff(t.db, { roles: ['HR_ADMIN'] });
+    let n = 20;
+    for (const actor of [it_.actor, hr.actor]) {
+      for (const role of ['ACCOUNTS', 'COMPLIANCE', 'OH']) {
+        const err = await createStaff(t.db, actor, input({ mobile: `98431000${n++}`, roles: [role] })).catch((e: unknown) => e);
+        expect(err).toBeInstanceOf(ForbiddenError);
+        expect((err as Error).message).toBe('Only an MD can give or change the MD, OH, Accounts, Compliance or IT Admin roles.');
+      }
+    }
+    await expect(createStaff(t.db, md.actor, input({ mobile: '9843100040', roles: ['ACCOUNTS'] }))).resolves.toBeDefined();
+  });
+
+  it('IT/HR cannot edit, re-role, reset or deactivate an Accounts user', async () => {
+    const hr = await makeStaff(t.db, { roles: ['HR_ADMIN'] });
+    const acc = await makeStaff(t.db, { roles: ['ACCOUNTS'], totpSecret: 'JBSWY3DPEHPK3PXP' });
+    await t.db.insert(passkeys).values({ id: `pk-acc-${acc.id}`, staffId: acc.id, publicKey: 'AQID', counter: 0, transports: ['internal'], deviceName: 'Phone' });
+    for (const actor of [it_.actor, hr.actor]) {
+      await expect(updateStaff(t.db, actor, acc.id, details())).rejects.toThrow(ForbiddenError);
+      await expect(setStaffRoles(t.db, actor, acc.id, ['COLLECTION'])).rejects.toThrow(ForbiddenError);
+      await expect(resetStaffPin(t.db, actor, acc.id)).rejects.toThrow(ForbiddenError);
+      await expect(resetStaffTotp(t.db, actor, acc.id)).rejects.toThrow(ForbiddenError);
+      await expect(resetStaffPasskeys(t.db, actor, acc.id)).rejects.toThrow(ForbiddenError);
+      await expect(setStaffActive(t.db, actor, acc.id, false)).rejects.toThrow(ForbiddenError);
+    }
+    const [row] = await t.db.select().from(staff).where(eq(staff.id, acc.id));
+    expect(row).toMatchObject({ active: true, pinIsStarter: false });
+    expect(row!.totpEnabledAt).not.toBeNull();
+    expect(await t.db.select().from(passkeys).where(eq(passkeys.staffId, acc.id))).toHaveLength(1);
+    // An MD still can.
+    await expect(resetStaffPin(t.db, md.actor, acc.id)).resolves.toBeDefined();
+  });
+
+  it('IT cannot give a collector the Compliance role', async () => {
+    const c = await makeStaff(t.db, { roles: ['COLLECTION'] });
+    await expect(setStaffRoles(t.db, it_.actor, c.id, ['COLLECTION', 'COMPLIANCE'])).rejects.toThrow(ForbiddenError);
+  });
+
+  it('every staff admin audit row carries the actor IP', async () => {
+    const actor = { ...md.actor, ip: '192.0.2.10' };
+    const { staffId } = await createStaff(t.db, actor, input({ mobile: '9843100050' }));
+    await updateStaff(t.db, actor, staffId, details({ department: 'COLLECTION' }));
+    await setStaffRoles(t.db, actor, staffId, ['COLLECTION', 'FIELD_RUNNER']);
+    await resetStaffPin(t.db, actor, staffId);
+    await resetStaffTotp(t.db, actor, staffId);
+    await resetStaffPasskeys(t.db, actor, staffId);
+    await setStaffActive(t.db, actor, staffId, false);
+    await setStaffActive(t.db, actor, staffId, true);
+    const rows = await t.db.select({ action: auditLog.action, ip: auditLog.ip }).from(auditLog).where(eq(auditLog.entityId, staffId));
+    expect(rows.map((r) => r.action).sort()).toEqual([
+      'staff.activated', 'staff.created', 'staff.deactivated', 'staff.passkeys_reset', 'staff.pin_reset', 'staff.roles_changed', 'staff.totp_reset', 'staff.updated',
+    ]);
+    expect(rows.filter((r) => r.ip !== '192.0.2.10')).toEqual([]);
+  });
+});

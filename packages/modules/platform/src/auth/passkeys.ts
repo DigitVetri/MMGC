@@ -4,6 +4,7 @@ import {
   type PublicKeyCredentialRequestOptionsJSON, type RegistrationResponseJSON,
 } from '@simplewebauthn/server';
 import { and, authChallenges, desc, eq, gt, passkeys, staff, type Db } from '@mmgc/db';
+import { isUuid } from '@mmgc/domain';
 import { recordAudit } from '../audit';
 import { NotFoundError, ValidationError } from '../errors';
 import { requiresMfa } from '../permissions';
@@ -29,7 +30,7 @@ export async function listPasskeys(db: Db, staffId: string) {
 }
 
 /** Removes one of the person's own devices and signs out their other sessions (keeping `keepSessionId`). */
-export async function removePasskey(db: Db, staffId: string, passkeyId: string, keepSessionId?: string): Promise<void> {
+export async function removePasskey(db: Db, staffId: string, passkeyId: string, keepSessionId?: string, ip?: string | null): Promise<void> {
   await db.transaction(async (tx) => {
     const removed = await tx
       .delete(passkeys)
@@ -37,7 +38,7 @@ export async function removePasskey(db: Db, staffId: string, passkeyId: string, 
       .returning({ id: passkeys.id });
     if (!removed.length) return;
     await revokeAllSessions(tx, staffId, keepSessionId);
-    await recordAudit(tx, { actorStaffId: staffId, action: 'auth.passkey_removed', entityType: 'staff', entityId: staffId });
+    await recordAudit(tx, { actorStaffId: staffId, action: 'auth.passkey_removed', entityType: 'staff', entityId: staffId, ip });
   });
 }
 
@@ -65,7 +66,7 @@ export async function startPasskeyRegistration(db: Db, cfg: WebAuthnConfig, staf
 export async function finishPasskeyRegistration(
   db: Db,
   cfg: WebAuthnConfig,
-  input: { staffId: string; response: RegistrationResponseJSON; deviceName: string; defaultDeviceName?: string },
+  input: { staffId: string; response: RegistrationResponseJSON; deviceName: string; defaultDeviceName?: string; ip?: string | null },
 ): Promise<void> {
   const [ch] = await db
     .delete(authChallenges)
@@ -96,7 +97,7 @@ export async function finishPasskeyRegistration(
     transports: credential.transports ?? [],
     deviceName: input.deviceName.trim().slice(0, 60) || (input.defaultDeviceName ?? 'Device').slice(0, 60),
   });
-  await recordAudit(db, { actorStaffId: input.staffId, action: 'auth.passkey_added', entityType: 'staff', entityId: input.staffId });
+  await recordAudit(db, { actorStaffId: input.staffId, action: 'auth.passkey_added', entityType: 'staff', entityId: input.staffId, ip: input.ip });
 }
 
 export async function startPasskeyLogin(db: Db, cfg: WebAuthnConfig): Promise<{ challengeId: string; options: PublicKeyCredentialRequestOptionsJSON }> {
@@ -115,7 +116,7 @@ export async function finishPasskeyLogin(
   now = new Date(),
 ): Promise<LoginResult> {
   const invalid = { ok: false as const, reason: 'INVALID' as const };
-  if (!/^[0-9a-f-]{36}$/i.test(input.challengeId)) return invalid;
+  if (!isUuid(input.challengeId)) return invalid;
   // Single use: delete the challenge whatever happens next.
   const [ch] = await db
     .delete(authChallenges)

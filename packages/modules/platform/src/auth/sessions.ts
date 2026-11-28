@@ -88,8 +88,9 @@ export async function getSessionContext(db: Db, token: string, now = new Date())
   };
 }
 
-export function actorFromSession(ctx: SessionContext): Actor {
-  return { staffId: ctx.staff.id, roles: ctx.roles, branchId: ctx.staff.branchId };
+/** The actor for audited changes made in this session. Pass the request's client IP so audit rows record it. */
+export function actorFromSession(ctx: SessionContext, ip: string | null = null): Actor {
+  return { staffId: ctx.staff.id, roles: ctx.roles, branchId: ctx.staff.branchId, ip, sessionId: ctx.sessionId };
 }
 
 /** Marks a live session of exactly this staff member as 2-step verified. False if it is not theirs or not live. */

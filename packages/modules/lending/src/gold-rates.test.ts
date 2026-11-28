@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { goldRates, eq, sql } from '@mmgc/db';
+import { and, auditLog, goldRates, eq, isCheckViolation, isRaisedException, sql } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { ConflictError, ForbiddenError, TwoPersonViolation, ValidationError } from '@mmgc/platform';
 import { makeStaff } from '@mmgc/platform/testing';
@@ -109,7 +109,7 @@ describe('gold rates', () => {
   it('rejects an oversized rate with a plain-English validation error', async () => {
     const err = await proposeGoldRate(t.db, oh.actor, { rateDate: '2026-11-27', purity: 916, ratePaisePerGram: '1' + '0'.repeat(15) }, now).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ValidationError);
-    expect((err as ValidationError).fieldErrors.ratePaisePerGram).toBe('The rate is too large');
+    expect((err as ValidationError).fieldErrors.ratePaisePerGram).toBe('The amount is too large');
   });
 
   it("keeps the proposer's note and records the approver's note only in the audit", async () => {
@@ -138,10 +138,72 @@ describe('gold rates', () => {
         await expect(t.db.execute(sql`UPDATE gold_rates SET ${set} WHERE id = ${p.id}`)).rejects.toThrow();
       }
     });
+    it('a decided rate must name who decided it, and a proposed one must not', async () => {
+      const p = await proposeGoldRate(t.db, oh.actor, { rateDate: '2026-11-27', purity: 750, ratePaisePerGram: '540004' }, now);
+      await expect(t.db.execute(sql`UPDATE gold_rates SET decided_by = ${md1.id} WHERE id = ${p.id}`)).rejects.toSatisfy(isCheckViolation);
+      await expect(t.db.execute(sql`
+        INSERT INTO gold_rates (rate_date, purity, rate_paise_per_gram, status, proposed_by, decided_at)
+        VALUES ('2026-11-27', 750, 1, 'APPROVED', ${oh.id}, now())`)).rejects.toSatisfy(isCheckViolation);
+    });
+    it('only a still-proposed rate can be deleted', async () => {
+      const p = await proposeGoldRate(t.db, oh.actor, { rateDate: '2026-11-27', purity: 750, ratePaisePerGram: '540005' }, now);
+      const approved = await approvedRate(750, '2026-11-25', 123001n);
+      const q = await proposeGoldRate(t.db, oh.actor, { rateDate: '2026-11-27', purity: 750, ratePaisePerGram: '540006' }, now);
+      await decideGoldRate(t.db, md1.actor, q.id, { decision: 'REJECT' }, now);
+      await expect(t.db.execute(sql`DELETE FROM gold_rates WHERE id = ${approved}`)).rejects.toSatisfy(isRaisedException);
+      await expect(t.db.execute(sql`DELETE FROM gold_rates WHERE id = ${q.id}`)).rejects.toSatisfy(isRaisedException);
+      await t.db.execute(sql`DELETE FROM gold_rates WHERE id = ${p.id}`);
+      expect(await t.db.select().from(goldRates).where(eq(goldRates.id, p.id))).toHaveLength(0);
+      expect(await t.db.select().from(goldRates).where(eq(goldRates.id, approved))).toHaveLength(1);
+    });
+    it('the guard function pins its search_path', async () => {
+      const r = await t.db.execute(sql`SELECT array_to_string(proconfig, ',') AS cfg FROM pg_proc WHERE proname = 'gold_rates_guard'`);
+      expect((r.rows[0] as { cfg: string | null }).cfg).toBe('search_path=public, pg_temp');
+    });
+    it('forbids TRUNCATE', async () => {
+      const before = (await t.db.select().from(goldRates)).length;
+      await expect(t.db.execute(sql`TRUNCATE gold_rates`)).rejects.toSatisfy(isRaisedException);
+      expect((await t.db.select().from(goldRates)).length).toBe(before);
+    });
     it('forbids changing a decided rate', async () => {
       const id = await approvedRate(750, '2026-11-26', 123000n);
       await expect(t.db.execute(sql`UPDATE gold_rates SET status = 'REJECTED' WHERE id = ${id}`)).rejects.toThrow();
       await expect(t.db.update(goldRates).set({ decidedAt: new Date() }).where(eq(goldRates.id, id))).rejects.toThrow();
     });
+  });
+
+  it('records the actor IP on propose and decide audit rows', async () => {
+    const p = await proposeGoldRate(t.db, { ...oh.actor, ip: '198.51.100.4' }, { rateDate: '2026-11-27', purity: 999, ratePaisePerGram: '790001' }, now);
+    await decideGoldRate(t.db, { ...md1.actor, ip: '198.51.100.5' }, p.id, { decision: 'REJECT' }, now);
+    const rows = await t.db.select({ action: auditLog.action, ip: auditLog.ip }).from(auditLog)
+      .where(and(eq(auditLog.entityType, 'goldRate'), eq(auditLog.entityId, p.id)));
+    expect(Object.fromEntries(rows.map((r) => [r.action, r.ip]))).toEqual({ 'goldRate.proposed': '198.51.100.4', 'goldRate.rejected': '198.51.100.5' });
+  });
+
+  it('the rate must be a canonical whole number of paise', async () => {
+    for (const bad of ['0724000', '-1', '72.5']) {
+      await expect(proposeGoldRate(t.db, oh.actor, { rateDate: '2026-11-27', purity: 916, ratePaisePerGram: bad }, now)).rejects.toThrow(ValidationError);
+    }
+  });
+});
+
+describe('pending list shows the change against the current rate', () => {
+  it('each pending rate carries the current approved rate for its date and the change in bps', async () => {
+    const t2 = await createTestDb();
+    try {
+      const a = await makeStaff(t2.db, { roles: ['OH'] });
+      const m1 = await makeStaff(t2.db, { roles: ['MD'] });
+      const first = await proposeGoldRate(t2.db, a.actor, { rateDate: '2026-11-26', purity: 916, ratePaisePerGram: '700000' }, now);
+      let pending = await pendingGoldRatesFor(t2.db, m1.actor);
+      expect(pending.find((r) => r.id === first.id)).toMatchObject({ previousRatePaise: null, changeBps: null });
+      await decideGoldRate(t2.db, m1.actor, first.id, { decision: 'APPROVE' }, now);
+      const up = await proposeGoldRate(t2.db, a.actor, { rateDate: '2026-11-27', purity: 916, ratePaisePerGram: '735000' }, now);
+      const down = await proposeGoldRate(t2.db, a.actor, { rateDate: '2026-11-27', purity: 916, ratePaisePerGram: '696500' }, now);
+      pending = await pendingGoldRatesFor(t2.db, m1.actor);
+      expect(pending.find((r) => r.id === up.id)).toMatchObject({ previousRatePaise: 700000n, changeBps: 500 });
+      expect(pending.find((r) => r.id === down.id)).toMatchObject({ previousRatePaise: 700000n, changeBps: -50 });
+    } finally {
+      await t2.drop();
+    }
   });
 });

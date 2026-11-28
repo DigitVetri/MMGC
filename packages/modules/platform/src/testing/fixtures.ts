@@ -50,5 +50,5 @@ export async function makeStaff(
     })
     .returning();
   await db.insert(staffRoles).values(opts.roles.map((role) => ({ staffId: s!.id, role })));
-  return { id: s!.id, mobile, pin, actor: { staffId: s!.id, roles: opts.roles, branchId: branch.id } };
+  return { id: s!.id, mobile, pin, actor: { staffId: s!.id, roles: opts.roles, branchId: branch.id, ip: null } };
 }

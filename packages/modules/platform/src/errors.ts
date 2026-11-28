@@ -31,6 +31,13 @@ export class ConflictError extends DomainError {
   }
 }
 
+/** Optimistic-concurrency failure: the record changed after the editor opened it. */
+export class StaleEditError extends ConflictError {
+  constructor() {
+    super('Someone else changed this since you opened it. Reload to see the latest, then try again.');
+  }
+}
+
 export class TwoPersonViolation extends DomainError {
   constructor(what: string) {
     super('TWO_PERSON', `The same person cannot ${what}. Ask a colleague to do the second step.`);

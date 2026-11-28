@@ -7,7 +7,7 @@ import { recordAudit } from './audit';
 import { generateStarterPin, hashPin } from './auth/pin';
 import { revokeAllSessions, rolesOf } from './auth/sessions';
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError, parseInput } from './errors';
-import { PRIVILEGED_ROLES, assertCan, canAssignRoles, type Actor } from './permissions';
+import { PRIVILEGED_ROLES, PRIVILEGED_ROLES_MESSAGE, assertCan, canAssignRoles, type Actor } from './permissions';
 
 export interface StaffRow {
   id: string;
@@ -103,11 +103,11 @@ export async function getStaff(db: DbOrTx, id: string): Promise<StaffRow> {
   return row;
 }
 
-/** IT/HR may manage ordinary staff; anyone holding a privileged role can only be changed by an MD. */
+/** IT/HR may manage ordinary staff; anyone holding a privileged role (see PRIVILEGED_ROLES) can only be changed by an MD. */
 async function assertMayManage(db: DbOrTx, actor: Actor, targetId: string): Promise<Role[]> {
   assertCan(actor, 'admin.staff.manage');
   const roles = await rolesOf(db, targetId);
-  if (!canAssignRoles(actor.roles, roles)) throw new ForbiddenError('Only an MD can change an MD, OH or IT Admin.');
+  if (!canAssignRoles(actor.roles, roles)) throw new ForbiddenError(PRIVILEGED_ROLES_MESSAGE);
   return roles;
 }
 
@@ -150,7 +150,7 @@ async function assertAnotherActiveMd(db: DbOrTx, excludingId: string): Promise<v
 export async function createStaff(db: Db, actor: Actor, input: unknown): Promise<{ staffId: string; starterPin: string }> {
   assertCan(actor, 'admin.staff.manage');
   const data = parseInput(createSchema, input);
-  if (!canAssignRoles(actor.roles, data.roles)) throw new ForbiddenError('Only an MD can give the MD, OH or IT Admin role.');
+  if (!canAssignRoles(actor.roles, data.roles)) throw new ForbiddenError(PRIVILEGED_ROLES_MESSAGE);
   const starterPin = generateStarterPin();
   const pinHash = await hashPin(starterPin);
   try {
@@ -166,7 +166,7 @@ export async function createStaff(db: Db, actor: Actor, input: unknown): Promise
         })
         .returning({ id: staff.id });
       await tx.insert(staffRoles).values(data.roles.map((role) => ({ staffId: row!.id, role })));
-      await recordAudit(tx, { actorStaffId: actor.staffId, action: 'staff.created', entityType: 'staff', entityId: row!.id, after: data });
+      await recordAudit(tx, { actorStaffId: actor.staffId, ip: actor.ip, action: 'staff.created', entityType: 'staff', entityId: row!.id, after: data });
       return { staffId: row!.id, starterPin };
     });
   } catch (e) {
@@ -189,7 +189,7 @@ export async function updateStaff(db: Db, actor: Actor, staffId: string, input: 
     await assertActiveBranch(tx, data.branchId);
     await tx.update(staff).set({ ...data, updatedAt: new Date() }).where(eq(staff.id, staffId));
     await recordAudit(tx, {
-      actorStaffId: actor.staffId, action: 'staff.updated', entityType: 'staff', entityId: staffId,
+      actorStaffId: actor.staffId, ip: actor.ip, action: 'staff.updated', entityType: 'staff', entityId: staffId,
       before: { name: before.name, branchId: before.branchId, department: before.department, isDepartmentHead: before.isDepartmentHead },
       after: data,
     });
@@ -204,12 +204,12 @@ export async function setStaffRoles(db: Db, actor: Actor, staffId: string, roles
     await lockMdChanges(tx);
     await assertStaffExists(tx, staffId);
     const current = await assertMayManage(tx, actor, staffId);
-    if (!canAssignRoles(actor.roles, next)) throw new ForbiddenError('Only an MD can give the MD, OH or IT Admin role.');
+    if (!canAssignRoles(actor.roles, next)) throw new ForbiddenError(PRIVILEGED_ROLES_MESSAGE);
     if (current.includes('MD') && !next.includes('MD')) await assertAnotherActiveMd(tx, staffId);
     await tx.delete(staffRoles).where(eq(staffRoles.staffId, staffId));
     await tx.insert(staffRoles).values(next.map((role) => ({ staffId, role })));
     await revokeAllSessions(tx, staffId);
-    await recordAudit(tx, { actorStaffId: actor.staffId, action: 'staff.roles_changed', entityType: 'staff', entityId: staffId, before: current, after: next });
+    await recordAudit(tx, { actorStaffId: actor.staffId, ip: actor.ip, action: 'staff.roles_changed', entityType: 'staff', entityId: staffId, before: current, after: next });
   });
 }
 
@@ -228,7 +228,7 @@ export async function setStaffActive(db: Db, actor: Actor, staffId: string, acti
       removed = await deletePasskeys(tx, staffId);
     }
     await recordAudit(tx, {
-      actorStaffId: actor.staffId, action: active ? 'staff.activated' : 'staff.deactivated', entityType: 'staff', entityId: staffId,
+      actorStaffId: actor.staffId, ip: actor.ip, action: active ? 'staff.activated' : 'staff.deactivated', entityType: 'staff', entityId: staffId,
       ...(active ? {} : { after: { passkeysRemoved: removed } }),
     });
   });
@@ -245,7 +245,7 @@ export async function resetStaffPin(db: Db, actor: Actor, staffId: string): Prom
     await tx.update(staff).set({ pinHash, pinIsStarter: true, failedPinAttempts: 0, failedTotpAttempts: 0, lockedUntil: null, updatedAt: new Date() }).where(eq(staff.id, staffId));
     await revokeAllSessions(tx, staffId);
     const removed = await deletePasskeys(tx, staffId);
-    await recordAudit(tx, { actorStaffId: actor.staffId, action: 'staff.pin_reset', entityType: 'staff', entityId: staffId, after: { passkeysRemoved: removed } });
+    await recordAudit(tx, { actorStaffId: actor.staffId, ip: actor.ip, action: 'staff.pin_reset', entityType: 'staff', entityId: staffId, after: { passkeysRemoved: removed } });
   });
   return { starterPin };
 }
@@ -259,7 +259,7 @@ export async function resetStaffTotp(db: Db, actor: Actor, staffId: string): Pro
     await tx.update(staff).set({ totpSecretEnc: null, totpEnabledAt: null, totpLastStep: null, failedPinAttempts: 0, failedTotpAttempts: 0, lockedUntil: null, updatedAt: new Date() }).where(eq(staff.id, staffId));
     await revokeAllSessions(tx, staffId);
     const removed = await deletePasskeys(tx, staffId);
-    await recordAudit(tx, { actorStaffId: actor.staffId, action: 'staff.totp_reset', entityType: 'staff', entityId: staffId, after: { passkeysRemoved: removed } });
+    await recordAudit(tx, { actorStaffId: actor.staffId, ip: actor.ip, action: 'staff.totp_reset', entityType: 'staff', entityId: staffId, after: { passkeysRemoved: removed } });
   });
 }
 
@@ -272,7 +272,7 @@ export async function resetStaffPasskeys(db: Db, actor: Actor, staffId: string):
     await assertMayManage(tx, actor, staffId);
     const removed = await deletePasskeys(tx, staffId);
     await revokeAllSessions(tx, staffId);
-    await recordAudit(tx, { actorStaffId: actor.staffId, action: 'staff.passkeys_reset', entityType: 'staff', entityId: staffId, after: { passkeysRemoved: removed } });
+    await recordAudit(tx, { actorStaffId: actor.staffId, ip: actor.ip, action: 'staff.passkeys_reset', entityType: 'staff', entityId: staffId, after: { passkeysRemoved: removed } });
   });
 }
 
