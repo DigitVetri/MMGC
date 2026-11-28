@@ -27,8 +27,15 @@
     "noRiskFlags": "No risk flags",
     "summary": "Customer details"
   },
-  "languages": { "ta": "Tamil", "en": "English" },
-  "qrStatus": { "NOT_SCANNED": "Aadhaar QR not scanned", "VERIFIED": "Aadhaar QR verified", "UNVERIFIED": "Aadhaar QR not verified" },
+  "languages": {
+    "ta": "Tamil",
+    "en": "English"
+  },
+  "qrStatus": {
+    "NOT_SCANNED": "Aadhaar QR not scanned",
+    "VERIFIED": "Aadhaar QR verified",
+    "UNVERIFIED": "Aadhaar QR not verified"
+  },
   "riskFlags": {
     "AADHAAR_UNVERIFIED": "Aadhaar not verified",
     "DUPLICATE_OVERRIDDEN": "Possible duplicate (overridden)",
@@ -71,7 +78,11 @@
     "missingDocumentsCount": "{count, plural, =0 {None missing} one {# missing} other {# missing}}",
     "riskFlags": "Risk flags"
   },
-  "loanStatus": { "OPEN": "Open", "REVIEW": "Review", "CLOSED": "Closed" },
+  "loanStatus": {
+    "OPEN": "Open",
+    "REVIEW": "Review",
+    "CLOSED": "Closed"
+  },
   "loans": {
     "splitTitle": "Loans by type",
     "splitCaption": "Loans by type: count, principal, pending principal and pending interest",
@@ -164,7 +175,15 @@
       "COMPLAINT_OPENED": "Complaint opened",
       "COMPLAINT_UPDATED": "Complaint updated",
       "AUDIT_PACK_DOWNLOADED": "Audit pack downloaded",
-      "IMPORTED": "Imported from sheet"
+      "IMPORTED": "Imported from sheet",
+      "DOCUMENT_SUPERSEDED": "Document replaced by a newer version",
+      "PHONE_REMOVED": "Phone removed",
+      "DOCUMENTS_REQUESTED": "Missing documents requested",
+      "RISK_FLAGS_CHANGED": "Risk flags changed",
+      "COMPLAINT_RAISED": "Complaint raised",
+      "COMPLAINT_RESOLVED": "Complaint resolved",
+      "CHECKLIST_UPDATED": "Checklist updated",
+      "DEDUPE_OVERRIDDEN": "Duplicate warning overridden"
     }
   },
   "nominees": {

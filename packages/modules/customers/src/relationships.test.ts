@@ -188,7 +188,7 @@ describe('complaints', () => {
     await expect(openComplaint(t.db, ops.actor, { customerId: custId, category: 'SERVICE', description: 'x', dueDate: '20-11-2026' })).rejects.toThrow(ValidationError);
     await expect(openComplaint(t.db, appraiser.actor, { customerId: custId, category: 'SERVICE', description: 'x', dueDate: '2026-11-20' })).rejects.toThrow(ForbiddenError);
     await expect(openComplaint(t.db, ops.actor, { customerId: b2CustId, category: 'SERVICE', description: 'x', dueDate: '2026-11-20' })).rejects.toThrow(NotFoundError);
-    const [ev] = await t.db.select().from(customerEvents).where(and(eq(customerEvents.customerId, custId), eq(customerEvents.kind, 'COMPLAINT_OPENED')));
+    const [ev] = await t.db.select().from(customerEvents).where(and(eq(customerEvents.customerId, custId), eq(customerEvents.kind, 'COMPLAINT_RAISED')));
     expect(ev!.entityId).toBe(cId);
   });
   it('lists branch-scoped with filters, overdue flag, paging and sorting', async () => {
@@ -239,8 +239,12 @@ describe('complaints', () => {
     await updateComplaint(t.db, ops.actor, cId, { status: 'CLOSED' }, 3);
     await expect(updateComplaint(t.db, ops.actor, cId, { status: 'IN_PROGRESS' }, 4)).rejects.toThrow(/closed/i);
     await expect(updateComplaint(t.db, opsB2.actor, cId, { status: 'OPEN' }, 4)).rejects.toThrow(NotFoundError);
-    const evs = await t.db.select().from(customerEvents).where(and(eq(customerEvents.customerId, custId), eq(customerEvents.kind, 'COMPLAINT_UPDATED')));
-    expect(evs).toHaveLength(3);
+    const evs = await t.db.select({ kind: customerEvents.kind, summary: customerEvents.summary }).from(customerEvents)
+      .where(and(eq(customerEvents.customerId, custId), eq(customerEvents.entityId, cId)));
+    expect(evs.map((e) => [e.kind, (e.summary as { status?: string }).status ?? null])).toEqual(expect.arrayContaining([
+      ['COMPLAINT_RAISED', null], ['COMPLAINT_UPDATED', 'IN_PROGRESS'], ['COMPLAINT_RESOLVED', 'RESOLVED'], ['COMPLAINT_RESOLVED', 'CLOSED'],
+    ]));
+    expect(evs).toHaveLength(4);
     expect((await lastAudit('complaint.updated'))!.after).toMatchObject({ status: 'CLOSED' });
   });
   it('the overdue job without an owner raises only the OH item', async () => {

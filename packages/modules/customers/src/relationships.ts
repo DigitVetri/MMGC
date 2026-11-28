@@ -425,7 +425,7 @@ export async function openComplaint(db: Db, actor: Actor, input: OpenComplaintIn
       .returning({ id: complaints.id });
     const id = row!.id;
     await recordCustomerEvent(tx, {
-      customerId: ref.id, kind: 'COMPLAINT_OPENED', actorStaffId: actor.staffId, entityType: 'complaint', entityId: id,
+      customerId: ref.id, kind: 'COMPLAINT_RAISED', actorStaffId: actor.staffId, entityType: 'complaint', entityId: id,
       summary: { category: v.category, dueDate: v.dueDate },
     });
     await recordAudit(tx, {
@@ -473,7 +473,7 @@ export async function updateComplaint(db: Db, actor: Actor, id: string, input: U
     if (done || dueDate !== cur.dueDate) await completeActionItemsByDedupeKey(tx, old.oh, actor.staffId);
     if (old.owner && (done || dueDate !== cur.dueDate || ownerStaffId !== cur.ownerStaffId)) await completeActionItemsByDedupeKey(tx, old.owner, actor.staffId);
     await recordCustomerEvent(tx, {
-      customerId: ref.id, kind: 'COMPLAINT_UPDATED', actorStaffId: actor.staffId, entityType: 'complaint', entityId: id,
+      customerId: ref.id, kind: done && status !== cur.status ? 'COMPLAINT_RESOLVED' : 'COMPLAINT_UPDATED', actorStaffId: actor.staffId, entityType: 'complaint', entityId: id,
       summary: { from: cur.status, status, dueDate, ownerChanged: ownerStaffId !== cur.ownerStaffId },
     });
     await recordAudit(tx, {
