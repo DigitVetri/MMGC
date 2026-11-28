@@ -315,13 +315,6 @@ export async function listReferralPartners(db: DbOrTx, actor: Actor, opts: { inc
   return rows;
 }
 
-export async function getReferralPartner(db: DbOrTx, actor: Actor, id: string): Promise<ReferralPartnerRow> {
-  assertCan(actor, 'referrals.manage');
-  const row = isUuid(id) ? (await listReferralPartners(db, actor, { includeInactive: true })).find((p) => p.id === id) : undefined;
-  if (!row) throw new NotFoundError('This referral partner was not found.');
-  return row;
-}
-
 export async function createReferralPartner(db: Db, actor: Actor, input: ReferralPartnerInput): Promise<{ id: string }> {
   assertCan(actor, 'referrals.manage');
   const v = parseInput(partnerSchema, input);

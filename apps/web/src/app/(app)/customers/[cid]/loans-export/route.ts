@@ -1,4 +1,5 @@
 // Owner: T4. F4 Excel download of a customer's grouped loans (loans.view, branch-scoped, audited).
+import { randomBytes } from 'node:crypto';
 import { getTranslations } from 'next-intl/server';
 import { exportCustomerLoans, type LoansExportLabels } from '@mmgc/customers';
 import { LOAN_STATUSES, LOAN_TYPES, type LoanStatus, type LoanType } from '@mmgc/domain';
@@ -40,6 +41,9 @@ export async function GET(_req: Request, { params }: { params: Promise<{ cid: st
     });
   } catch (e) {
     if (e instanceof NotFoundError) return new Response('Not found', { status: 404, headers: { 'Cache-Control': 'no-store' } });
-    throw e;
+    // D2: never log the message or cause (query parameters carry personal data) — only the error name and a reference.
+    const ref = randomBytes(4).toString('hex').toUpperCase();
+    console.error('[loans-export] unexpected error', { name: e instanceof Error ? e.name : typeof e, ref });
+    return new Response(tc('unexpectedErrorRef', { ref }), { status: 500, headers: { 'Cache-Control': 'no-store' } });
   }
 }
