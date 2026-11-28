@@ -10,7 +10,6 @@
   "currentVersion": "Current {language} version: {version}",
   "noVersion": "There is no {language} version yet. Customers who prefer {language} get the English agreement until one is saved.",
   "fixedLayouts": "The appraisal slip and the payout receipt have a fixed layout. They print the company name, address and phone from Settings and the MMGC logo.",
-  "editorTitle": "New version",
   "startingFrom": "Starting from version {version} ({language}).",
   "body": "Wording",
   "bodyHint": "A line starting with ## is a heading. Leave a blank line between paragraphs. Put {jewelTable} or {schemeTerms} on a line of its own to print a table or a list. {schemeTerms} is required: it states every interest rule of the loan's scheme.",
@@ -61,6 +60,5 @@
   "final": "Final",
   "system": "System",
   "useVersion": "Load version {version} into the editor",
-  "useVersionShort": "Load into editor",
   "noVersions": "No versions yet."
 }

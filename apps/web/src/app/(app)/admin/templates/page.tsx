@@ -62,7 +62,8 @@ export default async function TemplatesPage({ searchParams }: { searchParams: SP
             <p className="text-sm text-muted">{t('startingFrom', { version: start.version, language: languageName(start.language) })}</p>
           )}
           <TemplateEditor
-            key={`${lang}:${start?.id ?? 'none'}`}
+            // Not keyed on the current version: after a save the editor keeps its text and the "Saved" message.
+            key={`${lang}:${from?.id ?? ''}`}
             language={lang}
             initialBody={start?.body ?? ''}
             initialDraft={start?.isDraft ?? true}
@@ -99,10 +100,9 @@ export default async function TemplatesPage({ searchParams }: { searchParams: SP
                     <td className="px-3 py-2">
                       <Link
                         href={`/admin/templates?lang=${v.language}&from=${v.id}`}
-                        aria-label={t('useVersion', { version: v.version })}
                         className="inline-flex min-h-11 items-center text-accent underline underline-offset-2 sm:min-h-0"
                       >
-                        {t('useVersionShort')}
+                        {t('useVersion', { version: v.version })}
                       </Link>
                     </td>
                   </tr>
