@@ -16,9 +16,13 @@ describe('pdf contract', () => {
   it('generated PDFs live under the vault prefix', () => {
     expect(generatedDocumentS3Key('c1', 'd1')).toBe('vault/customers/c1/generated/d1.pdf');
   });
-  it('track E renderers throw "not implemented: 3a-E"', async () => {
-    await expect(renderAgreement({} as never, {} as never, opts)).rejects.toThrow(/not implemented: 3a-E/);
-    await expect(renderAppraisalSlip({} as never, opts)).rejects.toThrow(/not implemented: 3a-E/);
-    await expect(renderReceipt({} as never, opts)).rejects.toThrow(/not implemented: 3a-E/);
+  it('track E renderers return PDF bytes', async () => {
+    const { sampleAgreementData, sampleReceiptData, sampleSlipData } = await import('./sample');
+    const pdf = (b: Uint8Array) => Buffer.from(b.slice(0, 5)).toString('latin1');
+    const body = '## Agreement\n\n{{customerName}} {{loanNo}}\n\n{{schemeTerms}}';
+    const template = { id: 'x', kind: 'LOAN_AGREEMENT', language: 'en', version: 1, body, isDraft: true, note: null, createdByName: null, createdAt: new Date(0) } as const;
+    expect(pdf(await renderAgreement(sampleAgreementData(), template, opts))).toBe('%PDF-');
+    expect(pdf(await renderAppraisalSlip(sampleSlipData(), opts))).toBe('%PDF-');
+    expect(pdf(await renderReceipt(sampleReceiptData(), opts))).toBe('%PDF-');
   });
 });

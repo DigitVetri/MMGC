@@ -1,0 +1,171 @@
+// Owner: 3a track E. Every money rule of a scheme version (scheme config v2) in plain words, for {{schemeTerms}}.
+// Each enum choice has its own sentence (exhaustive switches), so a new option fails typecheck until it is worded.
+import {
+  addDays, formatBps, isIsoDate, type AllocationBucket, type SchemeConfigV2,
+} from '@mmgc/domain';
+import { pdfDate } from './format';
+
+const never = (x: never): never => {
+  throw new Error(`Unexplained scheme option: ${String(x)}`);
+};
+
+const period = (t: SchemeConfigV2): string => (t.interestBasis === 'MONTHLY_RATE' ? 'month' : 'year');
+
+/** '3% per month' / '18.75% per year'. */
+export const interestRateText = (t: SchemeConfigV2): string => `${formatBps(t.rateBps)} per ${period(t)}`;
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** '12 months' / '90 days'. */
+export const tenureText = (t: SchemeConfigV2): string =>
+  t.tenure.unit === 'MONTHS' ? plural(t.tenure.count, 'month', 'months') : plural(t.tenure.count, 'day', 'days');
+
+function addCalendarMonths(iso: string, months: number): string {
+  const [y, m, d] = iso.split('-').map(Number) as [number, number, number];
+  const total = y * 12 + (m - 1) + months;
+  const ny = Math.floor(total / 12);
+  const nm = (total % 12) + 1;
+  const last = new Date(Date.UTC(ny, nm, 0)).getUTCDate();
+  return `${String(ny).padStart(4, '0')}-${String(nm).padStart(2, '0')}-${String(Math.min(d, last)).padStart(2, '0')}`;
+}
+
+/**
+ * The loan date plus the tenure: days are added as days; months follow terms.monthCounting — the same day of the
+ * month (that month's last day when it has no such day) or 30 days per month.
+ */
+export function tenureEndDate(loanDate: string, t: SchemeConfigV2): string {
+  if (!isIsoDate(loanDate)) throw new RangeError(`Not a date: ${loanDate}`);
+  if (t.tenure.unit === 'DAYS') return addDays(loanDate, t.tenure.count);
+  switch (t.monthCounting) {
+    case 'CALENDAR_FROM_LOAN_DATE': return addCalendarMonths(loanDate, t.tenure.count);
+    case 'BLOCKS_OF_30_DAYS': return addDays(loanDate, 30 * t.tenure.count);
+    case null: throw new RangeError('A tenure in months needs the scheme to say what one month is');
+    default: return never(t.monthCounting);
+  }
+}
+
+function dailyLine(t: SchemeConfigV2): string {
+  if (t.interestBasis === 'ANNUAL_RATE') {
+    switch (t.annualToDaily) {
+      case 'DIV_365': return 'Daily interest: the yearly rate divided by 365 for each day.';
+      case 'DIV_DAYS_IN_YEAR': return 'Daily interest: the yearly rate divided by the number of days in that year (365, or 366 in a leap year) for each day.';
+      case null: throw new RangeError('A yearly rate needs its daily conversion');
+      default: return never(t.annualToDaily);
+    }
+  }
+  switch (t.monthlyToDaily) {
+    case 'DIV_30': return 'Daily interest: the monthly rate divided by 30 for each day.';
+    case 'ANNUAL_365': return 'Daily interest: the monthly rate multiplied by 12 and divided by 365 for each day.';
+    case 'CALENDAR_MONTH_THEN_DAILY':
+      return `Daily interest: whole months are charged at the monthly rate; the remaining days are charged at the monthly rate divided by ${
+        t.monthCounting === 'BLOCKS_OF_30_DAYS' ? '30' : 'the number of days in that month'} for each day.`;
+    case null: throw new RangeError('A monthly rate needs its daily conversion');
+    default: return never(t.monthlyToDaily);
+  }
+}
+
+function monthLine(t: SchemeConfigV2): string | null {
+  switch (t.monthCounting) {
+    case null: return null;
+    case 'CALENDAR_FROM_LOAN_DATE':
+      return "A month of the loan runs from the loan date to the same date in the next month (or that month's last day when it has no such date).";
+    case 'BLOCKS_OF_30_DAYS': return 'A month of the loan is every 30 days from the loan date.';
+    default: return never(t.monthCounting);
+  }
+}
+
+function dueLine(t: SchemeConfigV2): string {
+  const c = t.interestDueCycle;
+  switch (c.kind) {
+    case 'DAYS': return c.days === 1 ? 'Interest falls due every day.' : `Interest falls due every ${c.days} days from the loan date.`;
+    case 'MONTHLY_ON_LOAN_DAY': return "Interest falls due every month on the loan date (or that month's last day when it has no such date).";
+    case 'CALENDAR_MONTH_END': return 'Interest falls due on the last day of every calendar month.';
+    default: return never(c);
+  }
+}
+
+function penalLines(t: SchemeConfigV2): string[] {
+  if (t.penalRateBps === 0) return ['No penal interest is charged.'];
+  const afterTenure = t.penalStart === 'AFTER_TENURE_END';
+  const grace = t.graceDays === 0
+    ? `Grace: none; penal can start the day after ${afterTenure ? 'the tenure ends' : 'a due date'}.`
+    : `Grace: ${plural(t.graceDays, 'day', 'days')} after ${afterTenure ? 'the tenure ends' : 'each due date'}.`;
+  let basis: string;
+  switch (t.penalBasis) {
+    case 'PRINCIPAL': basis = 'the principal'; break;
+    case 'OVERDUE_INTEREST': basis = 'the overdue interest'; break;
+    case null: throw new RangeError('A penal rate needs its basis');
+    default: return never(t.penalBasis);
+  }
+  let start: string;
+  switch (t.penalStart) {
+    case 'AFTER_INTEREST_DUE': start = 'interest is not paid by its due date'; break;
+    case 'AFTER_TENURE_END': start = 'the loan is not closed by the end of its tenure'; break;
+    case null: throw new RangeError('A penal rate needs its start rule');
+    default: return never(t.penalStart);
+  }
+  let from: string;
+  switch (t.penalFrom) {
+    case 'DUE_DATE': from = afterTenure ? 'from the tenure end date itself (the grace days are charged too)' : 'from the due date itself (the grace days are charged too)'; break;
+    case 'GRACE_END': from = 'from the day after the grace days end'; break;
+    case null: throw new RangeError('A penal rate needs the day it is charged from');
+    default: return never(t.penalFrom);
+  }
+  const graceClause = t.graceDays === 0 ? '' : ` and the ${t.graceDays} grace ${t.graceDays === 1 ? 'day has' : 'days have'} passed`;
+  return [grace, `Penal interest: ${formatBps(t.penalRateBps)} per ${period(t)} on ${basis}. It starts when ${start}${graceClause}, and is then charged ${from}.`];
+}
+
+function roundingLine(t: SchemeConfigV2): string {
+  let mode: string;
+  let unit: string;
+  switch (t.roundingMode) {
+    case 'PAISA': mode = 'to the nearest paisa'; unit = 'paisa'; break;
+    case 'RUPEE': mode = 'to the nearest rupee'; unit = 'rupee'; break;
+    case 'RUPEE_UP': mode = 'up to the next whole rupee'; unit = 'rupee'; break;
+    default: return never(t.roundingMode);
+  }
+  let tie = '';
+  switch (t.roundingTieBreak) {
+    case null: break;
+    case 'HALF_UP': tie = ' (an exact half is rounded up)'; break;
+    case 'HALF_EVEN': tie = ` (an exact half is rounded to the even ${unit})`; break;
+    default: return never(t.roundingTieBreak);
+  }
+  let scope: string;
+  switch (t.roundingApplies) {
+    case 'PER_DAY': scope = "for each day's charge, before the days are added up"; break;
+    case 'PER_BREAKDOWN_LINE': scope = 'once for each line of the interest breakdown (one rate over one period)'; break;
+    case 'PER_STATEMENT': scope = 'only the total of each statement or payment (not each line)'; break;
+    default: return never(t.roundingApplies);
+  }
+  return `Rounding: amounts are rounded ${mode}${tie}, ${scope}.`;
+}
+
+const BUCKET: Record<AllocationBucket, string> = { INTEREST: 'interest', PENAL: 'penal interest', PRINCIPAL: 'principal' };
+
+/**
+ * Every rule the loan is charged by, one sentence each, in a fixed order: rate, daily conversion, month counting,
+ * part months, minimum days, due cycle, grace + penal, rounding, allocation, tenure (+ end date), maximum LTV.
+ */
+export function schemeTermsLines(t: SchemeConfigV2, ctx: { tenureEndDate?: string | null } = {}): string[] {
+  const lines: string[] = [
+    `Interest: ${interestRateText(t)}, simple interest on the outstanding principal, charged for each day the loan is open.`,
+    dailyLine(t),
+  ];
+  const month = monthLine(t);
+  if (month) lines.push(month);
+  if (t.interestBasis === 'MONTHLY_RATE') {
+    lines.push(t.partMonthAsFull
+      ? `Part months: a part month of ${plural(t.partMonthAsFull.thresholdDays, 'day', 'days')} or more is charged as a full month; a shorter part month is charged only for its days.`
+      : 'Part months: a part month is charged only for its days.');
+  }
+  lines.push(t.minimumDays === 0
+    ? 'Minimum interest: there is no minimum interest period.'
+    : `Minimum interest: if the loan is closed early, interest is charged for at least ${plural(t.minimumDays, 'day', 'days')}.`);
+  lines.push(dueLine(t), ...penalLines(t), roundingLine(t));
+  const [a, b, c] = t.allocationOrder.map((x) => BUCKET[x]);
+  lines.push(`Payments are applied first to ${a}, then to ${b}, then to ${c}.`);
+  lines.push(`Tenure: ${tenureText(t)}${ctx.tenureEndDate ? `, ending on ${pdfDate(ctx.tenureEndDate)}` : ''}.`);
+  if (t.maxLtvBps !== null) lines.push(`Maximum loan-to-value: ${formatBps(t.maxLtvBps)} of the gold's value.`);
+  return lines;
+}

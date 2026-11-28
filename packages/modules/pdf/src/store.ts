@@ -1,7 +1,9 @@
-import { createHash } from 'node:crypto';
-import type { DbOrTx } from '@mmgc/db';
-import { notImplemented3a } from '@mmgc/domain';
-import type { Actor } from '@mmgc/platform';
+import { createHash, randomUUID } from 'node:crypto';
+import { customerEvents, documents, eq, generatedDocuments, loans, type DbOrTx } from '@mmgc/db';
+import { DOCUMENT_TYPE_CATEGORY, TEMPLATE_KINDS, type TemplateKind } from '@mmgc/domain';
+import {
+  ValidationError, ensureBucket, filesBucket, putObject, recordAudit, s3FromEnv, toAuditJson, type Actor,
+} from '@mmgc/platform';
 import type { StoreGeneratedPdfInput } from './types';
 
 /** Implemented (contracts): S3 key of a generated PDF, under the vault prefix like other customer documents. */
@@ -25,11 +27,73 @@ export function canonicalJson(value: unknown): string {
 /** Implemented (contracts): generated_documents.data_sha256 of a render input. */
 export const renderDataSha256 = (data: unknown): string => createHash('sha256').update(canonicalJson(data)).digest('hex');
 
+type S3 = ReturnType<typeof s3FromEnv>;
+const g = globalThis as unknown as { __mmgcPdfS3?: Promise<S3> };
+
+/** One S3 client per process; the files bucket is created on first use (local SeaweedFS; pre-provisioned on AWS). */
+function filesS3(): Promise<S3> {
+  g.__mmgcPdfS3 ??= (async () => {
+    const s3 = s3FromEnv();
+    await ensureBucket(s3, filesBucket());
+    return s3;
+  })().catch((e: unknown) => {
+    g.__mmgcPdfS3 = undefined;
+    throw e;
+  });
+  return g.__mmgcPdfS3;
+}
+
+const FILE_LABEL: Record<TemplateKind, string> = {
+  LOAN_AGREEMENT: 'loan-agreement', APPRAISAL_SLIP: 'appraisal-slip', PAYOUT_RECEIPT: 'payout-receipt',
+};
+
 /**
  * Owner: track E. Stores the PDF (putObject to filesBucket() at generatedDocumentS3Key), inserts the documents row
  * (type = kind, category per DOCUMENT_TYPE_CATEGORY, loan_id, mime application/pdf, sha256) and the
  * generated_documents link, customer event LOAN_DOCUMENT_GENERATED. Inside the caller's transaction for the rows.
+ *
+ * The object is written first (a key under a fresh document id), so a rolled-back caller leaves at most an
+ * unreferenced object, never a row without its file. documents.uploaded_by is NOT NULL: a system call (actor null)
+ * records the staff member who booked the loan (loans.created_by).
  */
-export async function storeGeneratedPdf(_db: DbOrTx, _actor: Actor | null, _input: StoreGeneratedPdfInput): Promise<{ documentId: string }> {
-  return notImplemented3a('E', 'storeGeneratedPdf');
+export async function storeGeneratedPdf(db: DbOrTx, actor: Actor | null, input: StoreGeneratedPdfInput): Promise<{ documentId: string }> {
+  if (!(TEMPLATE_KINDS as readonly string[]).includes(input.kind)) throw new ValidationError('Unknown document kind.');
+  if (!/^[0-9a-f]{64}$/.test(input.dataSha256)) throw new ValidationError('The document data hash is not valid.');
+  if (input.bytes.length === 0 || Buffer.from(input.bytes.slice(0, 5)).toString('latin1') !== '%PDF-') {
+    throw new ValidationError('The generated document is not a PDF.');
+  }
+  if (input.kind === 'LOAN_AGREEMENT' && !input.templateVersionId) throw new ValidationError('A loan agreement records its template version.');
+  if (input.kind === 'APPRAISAL_SLIP' && !input.appraisalId) throw new ValidationError('An appraisal slip records its appraisal.');
+  if (input.kind === 'PAYOUT_RECEIPT' && !input.payoutId) throw new ValidationError('A payout receipt records its payout.');
+  const [loan] = await db.select({ customerId: loans.customerId, subHead: loans.subHead, createdBy: loans.createdBy }).from(loans).where(eq(loans.id, input.loanId));
+  if (!loan || loan.customerId !== input.customerId) throw new ValidationError('This loan was not found for this customer.');
+  const uploadedBy = actor?.staffId ?? loan.createdBy;
+  if (!uploadedBy) throw new ValidationError('This loan has no staff member on record to file its documents under.');
+
+  const documentId = randomUUID();
+  const s3Key = generatedDocumentS3Key(input.customerId, documentId);
+  const sha256 = createHash('sha256').update(input.bytes).digest('hex');
+  await putObject(await filesS3(), filesBucket(), s3Key, input.bytes, 'application/pdf');
+
+  await db.transaction(async (tx) => {
+    await tx.insert(documents).values({
+      id: documentId, customerId: input.customerId, loanId: input.loanId, type: input.kind, category: DOCUMENT_TYPE_CATEGORY[input.kind],
+      s3Key, sha256, mime: 'application/pdf', sizeBytes: input.bytes.length,
+      originalName: `${FILE_LABEL[input.kind]}-${loan.subHead.replace(/[^A-Za-z0-9_-]+/g, '-')}.pdf`, uploadedBy,
+    });
+    await tx.insert(generatedDocuments).values({
+      documentId, kind: input.kind, templateVersionId: input.templateVersionId ?? null, isDraft: input.isDraft,
+      appraisalId: input.appraisalId ?? null, payoutId: input.payoutId ?? null, dataSha256: input.dataSha256, generatedBy: actor?.staffId ?? null,
+    });
+    const summary = { kind: input.kind, loanSubHead: loan.subHead, draft: input.isDraft };
+    await tx.insert(customerEvents).values({
+      customerId: input.customerId, kind: 'LOAN_DOCUMENT_GENERATED', actorStaffId: actor?.staffId ?? null, entityType: 'document', entityId: documentId,
+      summary: toAuditJson(summary) as Record<string, unknown>,
+    });
+    await recordAudit(tx, {
+      actorStaffId: actor?.staffId ?? null, action: 'document.generated', entityType: 'document', entityId: documentId, ip: actor?.ip ?? null,
+      after: { ...summary, loanId: input.loanId, sha256, sizeBytes: input.bytes.length, templateVersionId: input.templateVersionId ?? null },
+    });
+  });
+  return { documentId };
 }
