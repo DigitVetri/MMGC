@@ -1,10 +1,13 @@
 'use client';
+// Owner: 3a track A. Scheme editor (config v2): every money-changing choice is required and starts unchosen;
+// each option has plain-English help; a live sample shows the interest these rules charge.
 import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import {
-  EMI_METHODS, INTEREST_METHODS, LOAN_TYPES, MONTH_COUNTING, PART_MONTH, PENAL_BASIS, ROUNDING_MODES,
-  formatBps, formatINR, parsePercentToBps, parseRupees, type LoanType, type SchemeConfig,
+  ALLOCATION_BUCKETS, ANNUAL_TO_DAILY, DAY_COUNT_RULES, EMI_METHODS, FIRST_STUB_CYCLES, INTEREST_BASES, PART_MONTH_APPLIES_ON, PART_MONTH_CHARGES, INTEREST_DUE_CYCLE_KINDS, LOAN_TYPES, MONTHLY_TO_DAILY, MONTH_COUNTING_RULES,
+  PENAL_BASES, PENAL_FROM, PENAL_START_RULES, ROUNDING_MODES, ROUNDING_SCOPES, ROUNDING_TIE_BREAKS, TENURE_UNITS,
+  type LoanType, type SchemeConfigV2Field, type StoredSchemeConfig,
 } from '@mmgc/domain';
 import { Alert, Field, Input, Select } from '@mmgc/ui';
 import { SubmitButton } from '@/components/submit-button';
@@ -12,74 +15,44 @@ import { useFormAction } from '@/components/use-form-action';
 import { IDLE, type ActionState } from '@/lib/action-state';
 import { ConfirmButton } from '@/components/confirm-button';
 import { addSchemeVersionAction, createSchemeAction, setSchemeActiveAction } from './actions';
+import { ChoiceGroup } from './choice-group';
+import { EMPTY_STATE, buildConfig, editorFieldOf, stateFromStored, visibleFields, type EditorErrors, type EditorState } from './scheme-editor-model';
+import { SchemePreview } from './scheme-preview';
 
 export interface SchemeFormProps {
   mode: 'create' | 'version';
   schemeId?: string;
   nextVersion?: number;
   loanType?: LoanType;
-  config?: SchemeConfig;
+  /** The latest version, parsed on read (v1 rows upgraded, with `assumed` listing the rules to choose); null if unreadable. */
+  config?: StoredSchemeConfig | null;
+  /** Why the latest version could not be read (the form then starts empty). */
+  configError?: string | null;
   concerns: { id: string; code: string }[];
   purities: { ppt: number; label: string }[];
+  /** Today (IST) — the sample's default loan date. */
+  today: string;
   /** Changes when a new version is saved so the fields re-initialise, while the "Saved." message stays. */
   formKey?: string | number;
 }
 
-const pct = (bps: number | null | undefined) => (bps == null ? '' : formatBps(bps).replace('%', ''));
-
-export function SchemeForm({ mode, schemeId, nextVersion, loanType: fixedType, config, concerns, purities, formKey }: SchemeFormProps) {
+export function SchemeForm({ mode, schemeId, nextVersion, loanType: fixedType, config, configError, concerns, purities, today, formKey }: SchemeFormProps) {
   const t = useTranslations('schemes');
   const tl = useTranslations('loanTypes');
   const router = useRouter();
   const [loanType, setLoanType] = useState<LoanType>(fixedType ?? 'GOLD');
-  const [method, setMethod] = useState(config?.interestMethod ?? 'MONTHLY');
+  const [st, setSt] = useState<EditorState>(() => (config ? stateFromStored(config) : EMPTY_STATE));
+  const set = <K extends keyof EditorState>(k: K, v: EditorState[K]) => setSt((s) => ({ ...s, [k]: v }));
   const gold = loanType === 'GOLD';
+  const vis = visibleFields(st);
+  const built = useMemo(() => buildConfig(st, loanType, purities), [st, loanType, purities]);
 
-  // Problems found in the browser, keyed by the same names the server uses so both show next to the field.
-  const [localErrors, setLocalErrors] = useState<Record<string, string>>({});
-  const s = (fd: FormData, k: string) => String(fd.get(k) ?? '').trim();
-  // Builds the config JSON from the typed fields; bad entries are shown next to their field.
+  // Problems found in the browser, shown after the first save attempt; keyed by editor field.
+  const [localErrors, setLocalErrors] = useState<EditorErrors | null>(null);
   const prepare = (fd: FormData) => {
-    const errs: Record<string, string> = {};
-    const attempt = <T,>(key: string, field: string, fn: () => T, fallback: T): T => {
-      try {
-        return fn();
-      } catch (e) {
-        errs[key] = t('fieldProblem', { field, problem: e instanceof Error ? e.message : String(e) });
-        return fallback;
-      }
-    };
-    const whole = (key: string, field: string, name: string, empty: string) => attempt(key, field, () => {
-      const v = s(fd, name) || empty;
-      if (!/^\d+$/.test(v) || !Number.isSafeInteger(Number(v))) throw new Error(t('wholeNumber', { field }));
-      return Number(v);
-    }, 0);
-    const percent = (key: string, field: string, name: string, empty?: string) => attempt(key, field, () => parsePercentToBps(s(fd, name) || empty || ''), 0);
-    const loanPerGramPaise: Record<string, string> = {};
-    if (gold) {
-      for (const p of purities) {
-        const v = s(fd, `lpg-${p.ppt}`);
-        if (v) loanPerGramPaise[String(p.ppt)] = attempt(`loanPerGramPaise.${p.ppt}`, p.label, () => parseRupees(v).toString(), '0');
-      }
-    }
-    const cfg: SchemeConfig = {
-      interestMethod: method,
-      rateBps: percent('rateBps', t('rate'), 'rate'),
-      monthCounting: s(fd, 'monthCounting') as SchemeConfig['monthCounting'],
-      partMonth: s(fd, 'partMonth') as SchemeConfig['partMonth'],
-      minimumDays: whole('minimumDays', t('minimumDays'), 'minimumDays', '0'),
-      graceDays: whole('graceDays', t('graceDays'), 'graceDays', '0'),
-      penalRateBps: percent('penalRateBps', t('penalRate'), 'penalRate', '0'),
-      penalBasis: s(fd, 'penalBasis') as SchemeConfig['penalBasis'],
-      rounding: s(fd, 'rounding') as SchemeConfig['rounding'],
-      tenureMonths: whole('tenureMonths', t('tenureMonths'), 'tenureMonths', '12'),
-      maxLtvBps: gold ? percent('maxLtvBps', t('maxLtvPct'), 'maxLtv') : null,
-      loanPerGramPaise,
-      emiMethod: gold ? null : (s(fd, 'emiMethod') as SchemeConfig['emiMethod']),
-    };
-    setLocalErrors(errs);
-    if (Object.keys(errs).length) throw new Error(t('fixFields'));
-    fd.set('config', JSON.stringify(cfg));
+    setLocalErrors(built.errors);
+    if (!built.config) throw new Error(t('fixFields'));
+    fd.set('config', JSON.stringify(built.config));
     fd.set('loanType', loanType);
     if (schemeId) fd.set('schemeId', schemeId);
     // The version this editor shows; the server refuses the save if someone else added one meanwhile.
@@ -89,26 +62,65 @@ export function SchemeForm({ mode, schemeId, nextVersion, loanType: fixedType, c
   const version = useFormAction(addSchemeVersionAction, IDLE as ActionState, { prepare });
   const { state, pending, clientError, onSubmit } = mode === 'create' ? create : version;
   const created = create.state;
-
   useEffect(() => {
     if (created.status === 'ok' && created.data) router.replace(`/admin/schemes?open=${created.data.schemeId}`, { scroll: false });
   }, [created, router]);
 
-  // Problems found in the browser replace older server messages while the user is still fixing them.
-  const fe: Record<string, string> = clientError ? localErrors : state.status === 'error' ? state.fieldErrors ?? {} : {};
-  // Every field that renders its own error; anything else is added to the alert so no message is lost.
+  // Live re-check once the user has tried to save, so fixed fields clear as they go.
+  const shownLocal = localErrors ? built.errors : null;
+  const fe: Record<string, string> = {};
+  if (clientError && shownLocal) {
+    for (const [k, e] of Object.entries(shownLocal)) fe[k] = 'code' in e ? t(`required.${e.code}`) : e.message;
+  } else if (state.status === 'error' && state.fieldErrors) {
+    for (const [k, m] of Object.entries(state.fieldErrors)) fe[editorFieldOf(k)] ??= m;
+  }
   const shown = new Set([
-    'interestMethod', 'rateBps', 'monthCounting', 'partMonth', 'minimumDays', 'graceDays', 'penalRateBps', 'penalBasis', 'rounding', 'tenureMonths',
+    'interestBasis', 'rate', 'dayCount', 'monthlyToDaily', 'annualToDaily', 'partMonth', 'partMonthDays', 'partMonthAppliesOn', 'partMonthCharge',
+    'monthCounting', 'minimumDays', 'graceDays', 'penalRate', 'penalBasis', 'penalStart', 'penalFrom', 'dueKind', 'dueDays', 'firstStubCycle',
+    'roundingMode', 'roundingTieBreak', 'roundingApplies',
+    'allocation', 'tenureUnit', 'tenureCount', 'minAmount', 'maxAmount',
     ...(mode === 'create' ? ['code', 'name', 'concernId'] : []),
-    ...(gold ? ['maxLtvBps', 'loanPerGramPaise', ...purities.map((p) => `loanPerGramPaise.${p.ppt}`)] : ['emiMethod']),
+    ...(gold ? ['maxLtv', 'loanPerGramPaise', ...purities.map((p) => `loanPerGramPaise.${p.ppt}`)] : ['emiMethod']),
   ]);
   const extra = Object.entries(fe).filter(([k]) => !shown.has(k)).map(([, m]) => m);
   const alertText = [clientError ?? (state.status === 'error' ? state.message : ''), ...extra]
     .filter((m, i, a) => m && a.indexOf(m) === i).join(' ');
-  const opt = <T extends string>(values: readonly T[]) => values.map((v) => <option key={v} value={v}>{t(v as string)}</option>);
+
+  const tx = t as unknown as (key: string) => string;
+  const opts = <T extends string>(group: string, values: readonly T[]) =>
+    values.map((value) => ({ value, label: tx(`options.${group}.${value}.label`), help: tx(`options.${group}.${value}.help`) }));
+  const choice = <K extends keyof EditorState>(k: K, group: string, values: readonly string[], legend: string, hint?: string) => (
+    <ChoiceGroup
+      name={String(k)} legend={legend} hint={hint} options={opts(group, values)} value={st[k] as string}
+      onChange={(v) => set(k, v as EditorState[K])} error={fe[String(k)]}
+    />
+  );
+  const text = (k: 'rate' | 'minimumDays' | 'graceDays' | 'penalRate' | 'partMonthDays' | 'dueDays' | 'tenureCount' | 'maxLtv' | 'minAmount' | 'maxAmount',
+    label: string, hint?: string, numeric = false) => (
+    <Field label={label} htmlFor={`sc-${k}`} hint={hint} error={fe[k]}>
+      <Input id={`sc-${k}`} inputMode={numeric ? 'numeric' : 'decimal'} value={st[k]} onChange={(e) => set(k, e.target.value)} />
+    </Field>
+  );
+  const assumed = config?.assumed ?? [];
+  const section = 'space-y-4 border-t border-line pt-4';
 
   return (
-    <form key={formKey} method="post" onSubmit={onSubmit} className="space-y-4">
+    <form key={formKey} method="post" onSubmit={onSubmit} className="space-y-4" noValidate>
+      {configError && (
+        <Alert tone="danger">
+          <p className="font-medium">{t('unreadableTitle')}</p>
+          <p className="mt-1">{t('unreadableBody', { error: configError })}</p>
+        </Alert>
+      )}
+      {assumed.length > 0 && (
+        <Alert tone="warn">
+          <p className="font-medium">{t('upgradeTitle')}</p>
+          <p className="mt-1">{t('upgradeBody')}</p>
+          <ul className="mt-1 list-disc pl-5">
+            {assumed.map((f: SchemeConfigV2Field) => <li key={f}>{t(`fields.${f}`)}</li>)}
+          </ul>
+        </Alert>
+      )}
       {mode === 'create' && (
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label={t('code')} htmlFor="sc-code" error={fe.code}><Input id="sc-code" name="code" required /></Field>
@@ -123,46 +135,98 @@ export function SchemeForm({ mode, schemeId, nextVersion, loanType: fixedType, c
           </Field>
         </div>
       )}
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Field label={t('method')} htmlFor="sc-method" error={fe.interestMethod}>
-          <Select id="sc-method" value={method} onChange={(e) => setMethod(e.target.value as typeof method)}>
-            {INTEREST_METHODS.map((m) => <option key={m} value={m}>{t(`method${m}`)}</option>)}
-          </Select>
-        </Field>
-        <Field label={t('rate')} htmlFor="sc-rate" hint={t(`rateHint${method}`)} error={fe.rateBps}>
-          <Input id="sc-rate" name="rate" inputMode="decimal" defaultValue={pct(config?.rateBps)} required />
-        </Field>
-        <Field label={t('monthCounting')} htmlFor="sc-mc" error={fe.monthCounting}><Select id="sc-mc" name="monthCounting" defaultValue={config?.monthCounting ?? 'CALENDAR'}>{opt(MONTH_COUNTING)}</Select></Field>
-        <Field label={t('partMonth')} htmlFor="sc-pm" error={fe.partMonth}><Select id="sc-pm" name="partMonth" defaultValue={config?.partMonth ?? 'ROUND_UP'}>{opt(PART_MONTH)}</Select></Field>
-        <Field label={t('minimumDays')} htmlFor="sc-min" error={fe.minimumDays}><Input id="sc-min" name="minimumDays" inputMode="numeric" defaultValue={config?.minimumDays ?? 0} /></Field>
-        <Field label={t('graceDays')} htmlFor="sc-grace" error={fe.graceDays}><Input id="sc-grace" name="graceDays" inputMode="numeric" defaultValue={config?.graceDays ?? 0} /></Field>
-        <Field label={t('penalRate')} htmlFor="sc-penal" error={fe.penalRateBps}><Input id="sc-penal" name="penalRate" inputMode="decimal" defaultValue={pct(config?.penalRateBps ?? 0)} /></Field>
-        <Field label={t('penalBasis')} htmlFor="sc-pb" error={fe.penalBasis}><Select id="sc-pb" name="penalBasis" defaultValue={config?.penalBasis ?? 'OVERDUE_INTEREST'}>{opt(PENAL_BASIS)}</Select></Field>
-        <Field label={t('rounding')} htmlFor="sc-round" error={fe.rounding}><Select id="sc-round" name="rounding" defaultValue={config?.rounding ?? 'RUPEE'}>{opt(ROUNDING_MODES)}</Select></Field>
-        <Field label={t('tenureMonths')} htmlFor="sc-tenure" error={fe.tenureMonths}><Input id="sc-tenure" name="tenureMonths" inputMode="numeric" defaultValue={config?.tenureMonths ?? 12} /></Field>
-        {gold ? (
-          <Field label={t('maxLtvPct')} htmlFor="sc-ltv" error={fe.maxLtvBps}><Input id="sc-ltv" name="maxLtv" inputMode="decimal" defaultValue={pct(config?.maxLtvBps)} /></Field>
-        ) : (
-          <Field label={t('emiMethod')} htmlFor="sc-emi" error={fe.emiMethod}><Select id="sc-emi" name="emiMethod" defaultValue={config?.emiMethod ?? 'FLAT'}>{opt(EMI_METHODS)}</Select></Field>
+
+      <div className={section}>
+        <h4 className="text-sm font-semibold">{t('rulesInterest')}</h4>
+        {choice('interestBasis', 'interestBasis', INTEREST_BASES, t('fields.interestBasis'))}
+        {text('rate', t('fields.rate'), t('rateHint'))}
+        {choice('dayCount', 'dayCount', DAY_COUNT_RULES, t('fields.dayCount'))}
+        {vis.monthlyToDaily && choice('monthlyToDaily', 'monthlyToDaily', MONTHLY_TO_DAILY, t('fields.monthlyToDaily'))}
+        {vis.annualToDaily && choice('annualToDaily', 'annualToDaily', ANNUAL_TO_DAILY, t('fields.annualToDaily'))}
+        {vis.partMonth && choice('partMonth', 'partMonth', ['OFF', 'ON'] as const, t('fields.partMonthAsFull'))}
+        {vis.partMonthDays && text('partMonthDays', t('fields.partMonthDays'), t('hints.partMonthDays'), true)}
+        {vis.partMonthAppliesOn && choice('partMonthAppliesOn', 'partMonthAppliesOn', PART_MONTH_APPLIES_ON, t('fields.partMonthAppliesOn'))}
+        {vis.partMonthCharge && choice('partMonthCharge', 'partMonthCharge', PART_MONTH_CHARGES, t('fields.partMonthCharge'))}
+        {text('minimumDays', t('fields.minimumDays'), t('hints.minimumDays'), true)}
+      </div>
+
+      <div className={section}>
+        <h4 className="text-sm font-semibold">{t('rulesDue')}</h4>
+        {choice('dueKind', 'dueKind', INTEREST_DUE_CYCLE_KINDS, t('fields.interestDueCycle'))}
+        {vis.dueDays && text('dueDays', t('fields.dueDays'), undefined, true)}
+        {vis.firstStubCycle && choice('firstStubCycle', 'firstStubCycle', FIRST_STUB_CYCLES, t('fields.firstStubCycle'))}
+        {choice('tenureUnit', 'tenureUnit', TENURE_UNITS, t('fields.tenureUnit'))}
+        {text('tenureCount', t('fields.tenureCount'), undefined, true)}
+        {vis.monthCounting && choice('monthCounting', 'monthCounting', MONTH_COUNTING_RULES, t('fields.monthCounting'), t('hints.monthCounting'))}
+      </div>
+
+      <div className={section}>
+        <h4 className="text-sm font-semibold">{t('rulesPenal')}</h4>
+        {text('graceDays', t('fields.graceDays'), t('hints.graceDays'), true)}
+        {text('penalRate', t('fields.penalRateBps'), t('hints.penalRate'))}
+        {vis.penal && choice('penalBasis', 'penalBasis', PENAL_BASES, t('fields.penalBasis'))}
+        {vis.penal && choice('penalStart', 'penalStart', PENAL_START_RULES, t('fields.penalStart'))}
+        {vis.penal && choice('penalFrom', 'penalFrom', PENAL_FROM, t('fields.penalFrom'))}
+      </div>
+
+      <div className={section}>
+        <h4 className="text-sm font-semibold">{t('rulesRounding')}</h4>
+        {choice('roundingMode', 'roundingMode', ROUNDING_MODES, t('fields.roundingMode'))}
+        {vis.roundingTieBreak && choice('roundingTieBreak', 'roundingTieBreak', ROUNDING_TIE_BREAKS, t('fields.roundingTieBreak'))}
+        {choice('roundingApplies', 'roundingApplies', ROUNDING_SCOPES, t('fields.roundingApplies'))}
+        {vis.perDayRupeeWarning && <Alert tone="warn">{t('perDayRupeeWarning')}</Alert>}
+        <fieldset className="space-y-2" aria-describedby={fe.allocation ? 'sc-allocation-error' : undefined}>
+          <legend className="text-sm font-medium">{t('fields.allocationOrder')}</legend>
+          <div className="grid gap-3 sm:grid-cols-3">
+            {([0, 1, 2] as const).map((i) => (
+              <Field key={i} label={t(`fields.allocation${i + 1}`)} htmlFor={`sc-alloc-${i}`}>
+                <Select
+                  id={`sc-alloc-${i}`} value={st.allocation[i]} aria-invalid={!!fe.allocation}
+                  onChange={(e) => {
+                    const next = [...st.allocation] as EditorState['allocation'];
+                    next[i] = e.target.value as EditorState['allocation'][number];
+                    set('allocation', next);
+                  }}
+                >
+                  <option value="">{t('choose')}</option>
+                  {ALLOCATION_BUCKETS.map((b) => <option key={b} value={b}>{t(`buckets.${b}`)}</option>)}
+                </Select>
+              </Field>
+            ))}
+          </div>
+          {fe.allocation && <p id="sc-allocation-error" role="alert" className="text-xs text-danger">{fe.allocation}</p>}
+        </fieldset>
+      </div>
+
+      <div className={section}>
+        <h4 className="text-sm font-semibold">{t('rulesLending')}</h4>
+        <div className="grid gap-4 sm:grid-cols-2">
+          {text('minAmount', t('fields.minAmount'), t('hints.amountLimit'))}
+          {text('maxAmount', t('fields.maxAmount'), t('hints.amountLimit'))}
+          {gold && text('maxLtv', t('fields.maxLtv'))}
+        </div>
+        {!gold && choice('emiMethod', 'emiMethod', EMI_METHODS, t('fields.emiMethod'))}
+        {gold && (
+          <fieldset className="space-y-2">
+            <legend className="text-sm font-medium">{t('loanPerGram')}</legend>
+            <p className="text-xs text-muted">{t('loanPerGramHint')}</p>
+            <div className="grid gap-4 sm:grid-cols-3">
+              {purities.map((p) => (
+                <Field key={p.ppt} label={p.label} htmlFor={`lpg-${p.ppt}`} error={fe[`loanPerGramPaise.${p.ppt}`]}>
+                  <Input
+                    id={`lpg-${p.ppt}`} inputMode="decimal" value={st.lpg[String(p.ppt)] ?? ''}
+                    onChange={(e) => set('lpg', { ...st.lpg, [String(p.ppt)]: e.target.value })}
+                  />
+                </Field>
+              ))}
+            </div>
+            {fe.loanPerGramPaise && <p role="alert" className="text-xs text-danger">{fe.loanPerGramPaise}</p>}
+          </fieldset>
         )}
       </div>
-      {gold && (
-        <fieldset className="space-y-2">
-          <legend className="text-sm font-medium">{t('loanPerGram')}</legend>
-          <p className="text-xs text-muted">{t('loanPerGramHint')}</p>
-          <div className="grid gap-4 sm:grid-cols-3">
-            {purities.map((p) => {
-              const v = config?.loanPerGramPaise[String(p.ppt)];
-              return (
-                <Field key={p.ppt} label={p.label} htmlFor={`lpg-${p.ppt}`} error={fe[`loanPerGramPaise.${p.ppt}`]}>
-                  <Input id={`lpg-${p.ppt}`} name={`lpg-${p.ppt}`} inputMode="decimal" defaultValue={v ? formatINR(BigInt(v), { symbol: false }) : ''} />
-                </Field>
-              );
-            })}
-          </div>
-          {fe.loanPerGramPaise && <p role="alert" className="text-xs text-danger">{fe.loanPerGramPaise}</p>}
-        </fieldset>
-      )}
+
+      <SchemePreview config={built.config} today={today} />
+
       {alertText && <Alert tone="danger">{alertText}</Alert>}
       {state.status === 'ok' && state.message && <Alert tone="ok">{state.message}</Alert>}
       <SubmitButton pending={pending}>
