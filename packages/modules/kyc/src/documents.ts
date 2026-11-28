@@ -5,7 +5,7 @@ import { Zip, ZipDeflate, ZipPassThrough, strToU8 } from 'fflate';
 import { GetObjectCommand } from '@aws-sdk/client-s3';
 import { AiError, DOCUMENT_SCHEMAS, type AiProvider, type DocumentSchemaName, type ExtractedField } from '@mmgc/ai';
 import {
-  alias, and, asc, auditLog, customers, desc, documents, eq, gt, inArray, isNull, isUniqueViolation, kycSecrets, lte, isNotNull, sql, staff,
+  alias, and, asc, auditLog, customers, desc, documents, eq, gt, isNull, isUniqueViolation, kycSecrets, lte, isNotNull, sql, staff,
   type Db, type DbOrTx,
 } from '@mmgc/db';
 import {
