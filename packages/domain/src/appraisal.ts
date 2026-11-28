@@ -1,7 +1,7 @@
 // Owner: 3a track B (Appraisal). Pure valuation maths; replace the bodies, keep the signatures.
-import type { IneligibleReason } from './gold';
+import type { BestFitRule, IneligibleReason } from './gold';
 import { notImplemented3a } from './not-implemented';
-import type { SchemeConfigV2 } from './scheme-v2';
+import type { InterestBasis, SchemeConfigV2 } from './scheme-v2';
 
 /** One jewel's contribution (net weight at the purity used for valuation). */
 export interface JewelMeasure {
@@ -63,10 +63,15 @@ export interface SchemeEligibility {
   name: string;
   eligible: boolean;
   reasons: IneligibleReason[];
-  /** min(Σ netMg × loanPerGram[purity], metal value × maxLtv, maxAmount); 0 when not eligible. */
+  /**
+   * min(Σ netMg × loanPerGram[purity], metal value × maxLtv, maxAmount); 0 when not eligible. This formula is as
+   * implemented and documented, not confirmed by MMGC (open question in docs/decisions-2026-11-28-later-stages.md).
+   */
   eligiblePaise: bigint;
   ltvBps: number | null;
   maxLtvBps: number | null;
+  rateBps: number;
+  interestBasis: InterestBasis;
 }
 
 /** Eligible amount + LTV under every candidate scheme (PDF §7.1: "the eligible amount under every active scheme"). */
@@ -81,11 +86,15 @@ export function eligibilityForSchemes(
 export interface BestFit {
   schemeId: string;
   schemeVersion: number;
-  /** i18n `appraisal.bestFit.<code>` + params, e.g. { code: 'HIGHEST_ELIGIBLE', params: { amount: '₹1,20,000' } }. */
-  reason: { code: string; params: Record<string, string | number> };
+  /** i18n `appraisal.bestFit.<code>` + params, e.g. { code: 'HIGHEST_ELIGIBLE_AMOUNT', params: { amount: '₹1,20,000' } }. */
+  reason: { code: BestFitRule; params: Record<string, string | number> };
 }
 
-/** The recommended scheme among the eligible ones, with its reason; null when none is eligible. */
-export function bestFit(_eligibility: readonly SchemeEligibility[]): BestFit | null {
+/**
+ * The recommended scheme among the eligible ones by `rule` (setting appraisal.bestFitRule — the caller does not call
+ * this while the setting is unset, and stores bestFit null), with its reason; null when none is eligible (or, for
+ * HIGHEST_AMOUNT_WITHIN_SAFE_BAND, none stays below `safeBelowBps` = ltv.bands.safeBelowBps). Ties: the lower scheme code.
+ */
+export function bestFit(_eligibility: readonly SchemeEligibility[], _rule: BestFitRule, _ctx: { safeBelowBps: number }): BestFit | null {
   return notImplemented3a('B', 'bestFit');
 }

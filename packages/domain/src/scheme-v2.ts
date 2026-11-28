@@ -20,7 +20,8 @@ export type InterestBasis = (typeof INTEREST_BASES)[number];
 /**
  * How a monthly rate becomes a daily one (required for MONTHLY_RATE, no default):
  * DIV_30 = monthly ÷ 30 per day; ANNUAL_365 = monthly × 12 ÷ 365 per day;
- * CALENDAR_MONTH_THEN_DAILY = whole calendar months at the monthly rate + the remaining days at monthly ÷ days in that month.
+ * CALENDAR_MONTH_THEN_DAILY = whole months (counted per `monthCounting`) at the monthly rate + the remaining days at
+ * monthly ÷ the days in that month (the calendar month's days for CALENDAR_FROM_LOAN_DATE, 30 for BLOCKS_OF_30_DAYS).
  */
 export const MONTHLY_TO_DAILY = ['DIV_30', 'ANNUAL_365', 'CALENDAR_MONTH_THEN_DAILY'] as const;
 export type MonthlyToDaily = (typeof MONTHLY_TO_DAILY)[number];
@@ -37,9 +38,36 @@ export type PenalBasis = (typeof PENAL_BASES)[number];
 export const PENAL_START_RULES = ['AFTER_INTEREST_DUE', 'AFTER_TENURE_END'] as const;
 export type PenalStartRule = (typeof PENAL_START_RULES)[number];
 
-/** Rounding is applied to each charge, or once to each statement / payment total. */
-export const ROUNDING_SCOPES = ['PER_CHARGE', 'PER_STATEMENT'] as const;
+/**
+ * Once the grace days pass unpaid, which day penal is charged from (required with a penal rate, no default):
+ * DUE_DATE = back to the due date itself (the grace days are charged too); GRACE_END = only from the day after the
+ * grace days end.
+ */
+export const PENAL_FROM = ['DUE_DATE', 'GRACE_END'] as const;
+export type PenalFrom = (typeof PENAL_FROM)[number];
+
+/**
+ * What "one month" of a loan is, wherever whole months are counted (see monthCountingApplies; required there, no
+ * default): CALENDAR_FROM_LOAN_DATE = from the loan date to the same day of the next month (when that month has no such
+ * day, its last day: 31 Jan → 28/29 Feb); BLOCKS_OF_30_DAYS = every 30 days from the loan date.
+ */
+export const MONTH_COUNTING_RULES = ['CALENDAR_FROM_LOAN_DATE', 'BLOCKS_OF_30_DAYS'] as const;
+export type MonthCountingRule = (typeof MONTH_COUNTING_RULES)[number];
+
+/**
+ * Rounding granularity (required, no default): PER_DAY = each day's charge is rounded, then added up; PER_BREAKDOWN_LINE
+ * = each breakdown line (one rate over one period) is rounded once; PER_STATEMENT = nothing is rounded until the
+ * statement / payment total, which is rounded once (the breakdown then shows a ROUNDING line — see interest.ts).
+ */
+export const ROUNDING_SCOPES = ['PER_DAY', 'PER_BREAKDOWN_LINE', 'PER_STATEMENT'] as const;
 export type RoundingScope = (typeof ROUNDING_SCOPES)[number];
+
+/**
+ * What happens to an exact half when rounding to the nearest paisa (PAISA) or rupee (RUPEE). Required for those modes,
+ * no default; null for RUPEE_UP (always up, no tie). HALF_UP = away from zero; HALF_EVEN = to the even paisa / rupee.
+ */
+export const ROUNDING_TIE_BREAKS = ['HALF_UP', 'HALF_EVEN'] as const;
+export type RoundingTieBreak = (typeof ROUNDING_TIE_BREAKS)[number];
 
 /** Buckets a payment is allocated to, in the scheme's order (3b uses it). */
 export const ALLOCATION_BUCKETS = ['INTEREST', 'PENAL', 'PRINCIPAL'] as const;
@@ -48,13 +76,21 @@ export type AllocationBucket = (typeof ALLOCATION_BUCKETS)[number];
 export const TENURE_UNITS = ['DAYS', 'MONTHS'] as const;
 export type TenureUnit = (typeof TENURE_UNITS)[number];
 
+/**
+ * When interest falls due: every N days from the loan date; MONTHLY_ON_LOAN_DAY = on the loan's day each month (same
+ * month-end rule as CALENDAR_FROM_LOAN_DATE); CALENDAR_MONTH_END = on the last day of every calendar month.
+ */
+export const INTEREST_DUE_CYCLE_KINDS = ['DAYS', 'MONTHLY_ON_LOAN_DAY', 'CALENDAR_MONTH_END'] as const;
+export type InterestDueCycleKind = (typeof INTEREST_DUE_CYCLE_KINDS)[number];
+
 const bps = z.number().int().min(0).max(100_000);
 const days = z.number().int().min(0).max(366);
 
 export const interestDueCycleSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('DAYS'), days: z.number().int().min(1).max(366) }).strict(),
-  z.object({ kind: z.literal('CALENDAR_MONTH') }).strict(),
-]);
+  z.object({ kind: z.literal('MONTHLY_ON_LOAN_DAY') }).strict(),
+  z.object({ kind: z.literal('CALENDAR_MONTH_END') }).strict(),
+], 'Choose when interest falls due');
 export type InterestDueCycle = z.infer<typeof interestDueCycleSchema>;
 
 const baseV2 = z
@@ -74,11 +110,17 @@ const baseV2 = z
     penalRateBps: bps,
     penalBasis: z.enum(PENAL_BASES, 'Choose what penal is charged on').nullable(),
     penalStart: z.enum(PENAL_START_RULES, 'Choose when penal starts').nullable(),
+    /** Required when penalRateBps > 0; null otherwise. */
+    penalFrom: z.enum(PENAL_FROM, 'Choose which day penal is charged from').nullable(),
     /** Optional, off by default: a part month counts as a full month when it is at least thresholdDays long. */
     partMonthAsFull: z.object({ thresholdDays: z.number().int().min(1).max(31) }).strict().nullable().default(null),
+    /** Required exactly when monthCountingApplies(config); null otherwise. */
+    monthCounting: z.enum(MONTH_COUNTING_RULES, 'Choose what one month of a loan is').nullable(),
     interestDueCycle: interestDueCycleSchema,
     roundingMode: z.enum(ROUNDING_MODES, 'Choose how amounts are rounded'),
-    roundingAppliesTo: z.enum(ROUNDING_SCOPES, 'Choose where rounding applies'),
+    /** Required for PAISA and RUPEE (nearest); null for RUPEE_UP. */
+    roundingTieBreak: z.enum(ROUNDING_TIE_BREAKS, 'Choose what happens to an exact half when rounding').nullable(),
+    roundingApplies: z.enum(ROUNDING_SCOPES, 'Choose where rounding applies'),
     allocationOrder: z
       .array(z.enum(ALLOCATION_BUCKETS))
       .length(3, 'Put interest, penal and principal in order')
@@ -94,6 +136,21 @@ const baseV2 = z
   })
   .strict();
 
+/**
+ * Where whole months are counted, so `monthCounting` is required (and only there):
+ * 1. monthlyToDaily = CALENDAR_MONTH_THEN_DAILY (whole months at the monthly rate);
+ * 2. partMonthAsFull is on (what a part month is depends on where a month ends);
+ * 3. tenure.unit = MONTHS (the tenure end date — penal AFTER_TENURE_END and overdue status use it);
+ * 4. interestDueCycle = MONTHLY_ON_LOAN_DAY (must then be CALENDAR_FROM_LOAN_DATE; 30-day blocks are the DAYS 30 cycle).
+ * DIV_30 / ANNUAL_365 / annual conversions, a DAYS tenure, DAYS and CALENDAR_MONTH_END due cycles never count months.
+ */
+export function monthCountingApplies(
+  c: Pick<z.output<typeof baseV2>, 'monthlyToDaily' | 'partMonthAsFull' | 'tenure' | 'interestDueCycle'>,
+): boolean {
+  return c.monthlyToDaily === 'CALENDAR_MONTH_THEN_DAILY' || c.partMonthAsFull !== null || c.tenure.unit === 'MONTHS'
+    || c.interestDueCycle.kind === 'MONTHLY_ON_LOAN_DAY';
+}
+
 function v2Rules(c: z.output<typeof baseV2>, ctx: z.RefinementCtx): void {
   const issue = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message });
   if (c.interestBasis === 'MONTHLY_RATE') {
@@ -107,9 +164,24 @@ function v2Rules(c: z.output<typeof baseV2>, ctx: z.RefinementCtx): void {
   if (c.penalRateBps > 0) {
     if (c.penalBasis === null) issue('penalBasis', 'Choose what penal is charged on');
     if (c.penalStart === null) issue('penalStart', 'Choose when penal starts');
+    if (c.penalFrom === null) issue('penalFrom', 'Choose which day penal is charged from');
   } else {
     if (c.penalBasis !== null) issue('penalBasis', 'There is no penal rate, so leave this empty');
     if (c.penalStart !== null) issue('penalStart', 'There is no penal rate, so leave this empty');
+    if (c.penalFrom !== null) issue('penalFrom', 'There is no penal rate, so leave this empty');
+  }
+  if (monthCountingApplies(c)) {
+    if (c.monthCounting === null) issue('monthCounting', 'Choose what one month of a loan is');
+    else if (c.interestDueCycle.kind === 'MONTHLY_ON_LOAN_DAY' && c.monthCounting !== 'CALENDAR_FROM_LOAN_DATE') {
+      issue('interestDueCycle', 'Interest due on the loan day each month counts calendar months; for every 30 days choose a cycle of 30 days');
+    }
+  } else if (c.monthCounting !== null) {
+    issue('monthCounting', 'This scheme never counts whole months, so leave this empty');
+  }
+  if (c.roundingMode === 'RUPEE_UP') {
+    if (c.roundingTieBreak !== null) issue('roundingTieBreak', 'Rounding up has no halves to break, so leave this empty');
+  } else if (c.roundingTieBreak === null) {
+    issue('roundingTieBreak', 'Choose what happens to an exact half when rounding');
   }
   if (c.minAmountPaise !== null && c.maxAmountPaise !== null && BigInt(c.minAmountPaise) > BigInt(c.maxAmountPaise)) {
     issue('maxAmountPaise', 'The maximum amount must be at least the minimum');
@@ -165,8 +237,15 @@ export function upgradeSchemeConfigV1(v1: SchemeConfig): UpgradedSchemeConfig {
     assumed.push('annualToDaily');
   }
   const hasPenal = v1.penalRateBps > 0;
-  if (hasPenal) assumed.push('penalStart');
-  assumed.push('interestDueCycle', 'roundingAppliesTo', 'allocationOrder');
+  if (hasPenal) assumed.push('penalStart', 'penalFrom');
+  // v1 always has a tenure in months, so v2 always needs month counting. v1's DAYS_30 / CALENDAR said how interest
+  // months are counted, not the tenure end or the month-end rule, so the reading is listed either way.
+  const thirtyDay = v1.monthCounting === 'DAYS_30';
+  assumed.push('monthCounting', 'interestDueCycle');
+  const nearest = v1.rounding !== 'RUPEE_UP';
+  // v1 rounded half-up (divRound); MMGC never chose that, so it is listed.
+  if (nearest) assumed.push('roundingTieBreak');
+  assumed.push('roundingApplies', 'allocationOrder');
   const config: SchemeConfigV2 = {
     schemaVersion: 2,
     interestBasis: monthly ? 'MONTHLY_RATE' : 'ANNUAL_RATE',
@@ -178,11 +257,14 @@ export function upgradeSchemeConfigV1(v1: SchemeConfig): UpgradedSchemeConfig {
     penalRateBps: v1.penalRateBps,
     penalBasis: hasPenal ? (v1.penalBasis === 'OUTSTANDING_PRINCIPAL' ? 'PRINCIPAL' : 'OVERDUE_INTEREST') : null,
     penalStart: hasPenal ? 'AFTER_INTEREST_DUE' : null,
+    penalFrom: hasPenal ? 'GRACE_END' : null,
     // v1 ROUND_UP = any part month is charged as a full month.
     partMonthAsFull: monthly && v1.partMonth === 'ROUND_UP' ? { thresholdDays: 1 } : null,
-    interestDueCycle: { kind: 'CALENDAR_MONTH' },
+    monthCounting: thirtyDay ? 'BLOCKS_OF_30_DAYS' : 'CALENDAR_FROM_LOAN_DATE',
+    interestDueCycle: thirtyDay ? { kind: 'DAYS', days: 30 } : { kind: 'MONTHLY_ON_LOAN_DAY' },
     roundingMode: v1.rounding,
-    roundingAppliesTo: 'PER_CHARGE',
+    roundingTieBreak: nearest ? 'HALF_UP' : null,
+    roundingApplies: 'PER_BREAKDOWN_LINE',
     allocationOrder: ['INTEREST', 'PENAL', 'PRINCIPAL'],
     loanPerGramPaise: { ...v1.loanPerGramPaise },
     maxLtvBps: v1.maxLtvBps,
@@ -228,3 +310,20 @@ export function parseStoredSchemeConfig(raw: unknown): StoredSchemeConfig {
 
 /** A loan may be booked under this version only when no v2 rule had to be assumed during the upgrade. */
 export const isBookableSchemeConfig = (s: Pick<StoredSchemeConfig, 'assumed'>): boolean => s.assumed.length === 0;
+
+/** A scheme version whose rules were partly assumed (v1 upgraded on read and not yet re-saved by an MD). */
+export class SchemeNotBookableError extends SchemeConfigError {
+  constructor(public readonly assumed: readonly SchemeConfigV2Field[]) {
+    super('This scheme version was set up before the full interest rules existed. Ask an MD to open the scheme and save it again before loans use it.');
+    this.name = 'SchemeNotBookableError';
+  }
+}
+
+/**
+ * The config of a bookable version, or SchemeNotBookableError. Everything that charges money under a scheme version
+ * (accrue, the assign-scheme screen, booking) goes through this — never a raw `config` of an upgraded v1 row.
+ */
+export function assertBookableSchemeConfig(s: Pick<StoredSchemeConfig, 'assumed' | 'config'>): SchemeConfigV2 {
+  if (!isBookableSchemeConfig(s)) throw new SchemeNotBookableError(s.assumed);
+  return s.config;
+}

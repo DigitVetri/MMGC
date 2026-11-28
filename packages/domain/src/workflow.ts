@@ -42,6 +42,14 @@ export type StepLimitSetting = (typeof STEP_LIMIT_SETTINGS)[number];
 
 /** Pseudo step code for "the person who raised the request" in differentFrom. */
 export const RAISER = 'RAISER';
+/**
+ * Pseudo step code for "the appraiser of the request's appraisal" (appraisals.appraiser_staff_id) in differentFrom.
+ * Every CHECK and APPROVE step must list it (the person who appraised never checks or approves that loan); the DB
+ * repeats it (approvals_not_appraiser, raiser and appraiser filled from the request by trigger). Resolves to nobody for
+ * requests without an appraisal.
+ */
+export const APPRAISER_OF_RECORD = 'APPRAISER_OF_RECORD';
+const RESERVED_STEP_CODES: readonly string[] = [RAISER, APPRAISER_OF_RECORD];
 
 const stepCode = z.string().regex(/^[A-Z][A-Z0-9_]{1,39}$/, 'Step code like OH_APPROVAL');
 
@@ -58,8 +66,11 @@ export const chainStepSchema = z
       .object({ field: z.literal('amountPaise'), op: z.enum(['LTE', 'GT']), setting: z.enum(STEP_LIMIT_SETTINGS) })
       .strict()
       .nullable(),
-    /** The decider must differ from the people who decided these earlier steps (and from the raiser if RAISER is listed). */
-    differentFrom: z.array(z.union([z.literal(RAISER), stepCode])),
+    /**
+     * The decider must differ from the people who decided these earlier steps (same round), the raiser (RAISER) and the
+     * appraiser of record (APPRAISER_OF_RECORD). Enforced by the service and by the DB trigger approvals_different_from.
+     */
+    differentFrom: z.array(z.union([z.literal(RAISER), z.literal(APPRAISER_OF_RECORD), stepCode])),
   })
   .strict();
 export type ChainStep = z.infer<typeof chainStepSchema>;
@@ -75,13 +86,17 @@ export const chainDefinitionSchema = z
     const seen = new Set<string>();
     d.steps.forEach((s, i) => {
       if (seen.has(s.code)) ctx.addIssue({ code: 'custom', path: ['steps', i, 'code'], message: 'Each step needs a different code' });
+      if (RESERVED_STEP_CODES.includes(s.code)) ctx.addIssue({ code: 'custom', path: ['steps', i, 'code'], message: `“${s.code}” is a reserved name; choose another step code` });
       for (const ref of s.differentFrom) {
-        if (ref !== RAISER && !seen.has(ref)) {
+        if (!RESERVED_STEP_CODES.includes(ref) && !seen.has(ref)) {
           ctx.addIssue({ code: 'custom', path: ['steps', i, 'differentFrom'], message: `“${ref}” must be an earlier step` });
         }
       }
       if (!s.differentFrom.includes(RAISER)) {
         ctx.addIssue({ code: 'custom', path: ['steps', i, 'differentFrom'], message: 'The person who raised the request can never decide a step' });
+      }
+      if ((s.kind === 'CHECK' || s.kind === 'APPROVE') && !s.differentFrom.includes(APPRAISER_OF_RECORD)) {
+        ctx.addIssue({ code: 'custom', path: ['steps', i, 'differentFrom'], message: 'The person who appraised the gold can never check or approve the request' });
       }
       seen.add(s.code);
     });
@@ -102,21 +117,26 @@ export const chainDefinitionSchema = z
 export type ChainDefinition = z.infer<typeof chainDefinitionSchema>;
 
 /**
- * Default GOLD_LOAN chain (spec §1), seeded as approval_chain_versions (GOLD_LOAN, 1) by the 3a migration:
- * Operations raises → Appraiser checks → OH approves up to approval.limits.ohMaxPaise, MD above → Accounts prepares
- * the payout → a second person checks → paid. Replace with MMGC's real chain when their screenshots arrive.
+ * Default GOLD_LOAN chain (spec §1), seeded as approval_chain_versions (GOLD_LOAN, 2) by migration 0017 (version 1,
+ * seeded by 0016 without APPRAISER_OF_RECORD, stays in the append-only history; no request ever used it):
+ * Operations raises → an Appraiser other than the one who appraised checks → OH approves up to
+ * approval.limits.ohMaxPaise, MD above (neither may be the appraiser of record) → Accounts prepares the payout → a second
+ * person checks → paid. Replace with MMGC's real chain when their screenshots arrive.
  */
 export const DEFAULT_GOLD_LOAN_CHAIN: ChainDefinition = {
   schemaVersion: 1,
   steps: [
-    { code: 'APPRAISER_CHECK', kind: 'CHECK', permission: 'requests.check', assigneeRole: 'APPRAISER', slaKey: 'appraisalCheck', when: null, differentFrom: [RAISER] },
+    {
+      code: 'APPRAISER_CHECK', kind: 'CHECK', permission: 'requests.check', assigneeRole: 'APPRAISER', slaKey: 'appraisalCheck', when: null,
+      differentFrom: [RAISER, APPRAISER_OF_RECORD],
+    },
     {
       code: 'OH_APPROVAL', kind: 'APPROVE', permission: 'requests.approve.oh', assigneeRole: 'OH', slaKey: 'approvalOh',
-      when: { field: 'amountPaise', op: 'LTE', setting: 'approval.limits.ohMaxPaise' }, differentFrom: [RAISER, 'APPRAISER_CHECK'],
+      when: { field: 'amountPaise', op: 'LTE', setting: 'approval.limits.ohMaxPaise' }, differentFrom: [RAISER, APPRAISER_OF_RECORD, 'APPRAISER_CHECK'],
     },
     {
       code: 'MD_APPROVAL', kind: 'APPROVE', permission: 'requests.approve.md', assigneeRole: 'MD', slaKey: 'approvalMd',
-      when: { field: 'amountPaise', op: 'GT', setting: 'approval.limits.ohMaxPaise' }, differentFrom: [RAISER, 'APPRAISER_CHECK'],
+      when: { field: 'amountPaise', op: 'GT', setting: 'approval.limits.ohMaxPaise' }, differentFrom: [RAISER, APPRAISER_OF_RECORD, 'APPRAISER_CHECK'],
     },
     { code: 'PAYOUT_PREPARE', kind: 'PAYOUT_PREPARE', permission: 'payout.prepare', assigneeRole: 'ACCOUNTS', slaKey: 'payoutPrepare', when: null, differentFrom: [RAISER] },
     {
@@ -125,6 +145,9 @@ export const DEFAULT_GOLD_LOAN_CHAIN: ChainDefinition = {
     },
   ],
 };
+
+/** The approval_chain_versions version that holds DEFAULT_GOLD_LOAN_CHAIN (tested against the seeded row). */
+export const DEFAULT_GOLD_LOAN_CHAIN_VERSION = 2;
 
 /** Escalation ladder levels written to requests.escalation_level (spec §2.3: person → department head → OH). */
 export const ESCALATION_LEVELS = ['NONE', 'PERSON', 'DEPARTMENT_HEAD', 'OH'] as const;

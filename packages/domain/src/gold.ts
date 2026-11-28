@@ -80,6 +80,16 @@ export const INELIGIBLE_REASONS = [
 ] as const;
 export type IneligibleReason = (typeof INELIGIBLE_REASONS)[number];
 
+/**
+ * How the recommended ("best fit") scheme is chosen — setting `appraisal.bestFitRule`, required, no default (the PDF
+ * does not say): until an MD sets it, completeAppraisal stores `bestFit: null` and the journey shows no recommendation.
+ * HIGHEST_ELIGIBLE_AMOUNT = the largest eligible amount; LOWEST_RATE = the lowest interest rate (yearly-equivalent);
+ * HIGHEST_AMOUNT_WITHIN_SAFE_BAND = the largest amount whose LTV stays below ltv.bands.safeBelowBps.
+ * The reason code shown is the rule (i18n `appraisal.bestFit.<rule>`).
+ */
+export const BEST_FIT_RULES = ['HIGHEST_ELIGIBLE_AMOUNT', 'LOWEST_RATE', 'HIGHEST_AMOUNT_WITHIN_SAFE_BAND'] as const;
+export type BestFitRule = (typeof BEST_FIT_RULES)[number];
+
 /** appraisals.eligibility (jsonb): per active scheme version, frozen at completion, plus the best-fit recommendation. */
 export const appraisalEligibilitySchema = z.object({
   schemes: z.array(
@@ -95,15 +105,20 @@ export const appraisalEligibilitySchema = z.object({
       /** LTV at the eligible amount, bps (null when the metal value is 0). */
       ltvBps: z.number().int().min(0).nullable(),
       maxLtvBps: z.number().int().min(0).nullable(),
+      /** The scheme's rate and its period (for LOWEST_RATE and the screen). */
+      rateBps: z.number().int().min(0),
+      interestBasis: z.enum(['MONTHLY_RATE', 'ANNUAL_RATE']),
     }),
   ),
+  /** The rule bestFit was chosen by (null with bestFit null when appraisal.bestFitRule was not set yet). */
+  bestFitRule: z.enum(BEST_FIT_RULES).nullable(),
   bestFit: z
     .object({
       schemeId: uuid,
       schemeVersion: z.number().int().min(1),
-      /** i18n `appraisal.bestFit.<code>` with params. */
-      reason: z.object({ code: z.string().regex(/^[A-Z][A-Z0-9_]{1,39}$/), params: z.record(z.string(), z.union([z.string(), z.number()])) }),
+      /** i18n `appraisal.bestFit.<code>` with params; code = the bestFitRule. */
+      reason: z.object({ code: z.enum(BEST_FIT_RULES), params: z.record(z.string(), z.union([z.string(), z.number()])) }),
     })
     .nullable(),
-});
+}).refine((e) => e.bestFit === null || e.bestFitRule !== null, { message: 'A best fit names the rule it was chosen by', path: ['bestFitRule'] });
 export type AppraisalEligibilitySnapshot = z.infer<typeof appraisalEligibilitySchema>;

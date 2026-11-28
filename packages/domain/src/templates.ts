@@ -9,12 +9,15 @@ export type TemplateLanguage = (typeof TEMPLATE_LANGUAGES)[number];
 
 /**
  * Placeholders a template body may use, written {{name}}. The renderer (track E) fills them from AgreementData /
- * AppraisalSlipData / ReceiptData; `jewelTable` expands to the jewel table.
+ * AppraisalSlipData / ReceiptData; `jewelTable` expands to the jewel table; `schemeTerms` expands to every money rule of
+ * the pinned scheme version (AgreementData.loan.terms — rate and period, daily conversion, month counting, minimum days,
+ * grace, penal rate / basis / start / from, part months, due cycle, rounding mode / tie-break / granularity, allocation
+ * order, tenure, max LTV) in plain words, so the agreement states every rule the loan is charged by.
  */
 export const TEMPLATE_PLACEHOLDERS_3A = [
   'companyName', 'companyLegalName', 'companyAddress', 'branchName',
   'customerName', 'customerCid', 'customerAddress',
-  'loanNo', 'loanDate', 'principal', 'principalInWords', 'schemeName', 'interestRate', 'tenure',
+  'loanNo', 'loanDate', 'principal', 'principalInWords', 'schemeName', 'interestRate', 'tenure', 'tenureEndDate', 'schemeTerms',
   'totalNetWeight', 'metalValue', 'goldRateDate', 'jewelTable',
   'payoutMode', 'payoutReference',
 ] as const;
