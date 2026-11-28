@@ -1,8 +1,11 @@
 import type { Instrumentation } from 'next';
 
-/** Server start: from here on console.error never prints an error's message or stack (D2). */
+/**
+ * Server start: from here on console.error never prints an error's message or stack (D2). Not in `next dev`, where
+ * developers need stack traces and the data is test data.
+ */
 export async function register(): Promise<void> {
-  if (process.env.NEXT_RUNTIME !== 'nodejs') return;
+  if (process.env.NEXT_RUNTIME !== 'nodejs' || process.env.NODE_ENV === 'development') return;
   const { installRedactedConsole } = await import('./server/redacted-errors');
   installRedactedConsole();
 }

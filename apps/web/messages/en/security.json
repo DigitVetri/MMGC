@@ -3,6 +3,7 @@
   "passkeyPin": "Your PIN",
   "passkeyPinHint": "Type your PIN to add this device.",
   "passkeyPinNeeded": "Type your PIN (6 digits) before adding a device.",
+  "pinChangeRemovesPasskeys": "Changing your PIN also removes your fingerprint / Face ID devices. Add them again on your account page afterwards.",
   "auditLastRun": "Nightly audit check on {when}: no tampering found.",
   "auditLastRunBroken": "Nightly audit check on {when}: the record was altered at entry #{seq}. Tell the MDs immediately.",
   "auditNeverRun": "The nightly audit check has not run yet. It runs every night at 3:30 am.",
