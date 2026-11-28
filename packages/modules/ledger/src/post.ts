@@ -295,6 +295,7 @@ export interface LedgerTransactionDetail {
   branchId: string;
   concernId: string | null;
   loanId: string | null;
+  loanSubHead: string | null;
   sourceType: string | null;
   sourceId: string | null;
   reversesId: string | null;
@@ -329,13 +330,14 @@ export async function getTransaction(db: DbOrTx, actor: Actor, transactionId: st
     .select({
       id: ledgerTransactions.id, txnNo: ledgerTransactions.txnNo, kind: ledgerTransactions.kind, businessDate: ledgerTransactions.businessDate,
       narration: ledgerTransactions.narration, branchId: ledgerTransactions.branchId, concernId: ledgerTransactions.concernId,
-      loanId: ledgerTransactions.loanId, sourceType: ledgerTransactions.sourceType, sourceId: ledgerTransactions.sourceId,
+      loanId: ledgerTransactions.loanId, loanSubHead: loans.subHead, sourceType: ledgerTransactions.sourceType, sourceId: ledgerTransactions.sourceId,
       reversesId: ledgerTransactions.reversesId, reversesTxnNo: original.txnNo, reversalId: reversal.id, reversalTxnNo: reversal.txnNo,
       reason: ledgerTransactions.reason, postedBy: ledgerTransactions.postedBy, postedByName: staff.name, postedAt: ledgerTransactions.postedAt,
     })
     .from(ledgerTransactions)
     .leftJoin(original, eq(original.id, ledgerTransactions.reversesId))
     .leftJoin(reversal, eq(reversal.reversesId, ledgerTransactions.id))
+    .leftJoin(loans, eq(loans.id, ledgerTransactions.loanId))
     .leftJoin(staff, eq(staff.id, ledgerTransactions.postedBy))
     .where(eq(ledgerTransactions.id, transactionId));
   if (!t) throw new NotFoundError('This posting was not found.');
@@ -369,7 +371,10 @@ export interface LedgerTransactionRow {
   narration: string;
   amountPaise: bigint;
   loanId: string | null;
+  /** The loan's sub-head (for the narration shown in the user's language). */
+  loanSubHead: string | null;
   reversesId: string | null;
+  reversesTxnNo: number | null;
   reversed: boolean;
   postedAt: Date;
 }
@@ -395,11 +400,13 @@ export async function listTransactions(
       .select({
         id: ledgerTransactions.id, txnNo: ledgerTransactions.txnNo, kind: ledgerTransactions.kind, businessDate: ledgerTransactions.businessDate,
         narration: ledgerTransactions.narration, loanId: ledgerTransactions.loanId, reversesId: ledgerTransactions.reversesId,
-        postedAt: ledgerTransactions.postedAt,
+        postedAt: ledgerTransactions.postedAt, loanSubHead: loans.subHead, reversesTxnNo: original.txnNo,
         amountPaise: sql<string>`(SELECT SUM(e.amount_paise) FROM ledger_entries e WHERE e.transaction_id = "ledger_transactions"."id" AND e.side = 'DR')::text`,
         reversed: sql<boolean>`EXISTS (SELECT 1 FROM ledger_transactions r WHERE r.reverses_id = "ledger_transactions"."id")`,
       })
       .from(ledgerTransactions)
+      .leftJoin(loans, eq(loans.id, ledgerTransactions.loanId))
+      .leftJoin(original, eq(original.id, ledgerTransactions.reversesId))
       .where(where)
       .orderBy(desc(ledgerTransactions.txnNo))
       .limit(pageSize)

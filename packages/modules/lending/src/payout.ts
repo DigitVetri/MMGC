@@ -22,6 +22,9 @@ import type { BookedLoan, FundingCheck, PayoutRow } from './types-3a';
 
 type S3 = Parameters<typeof putObject>[0];
 
+/** Prepare-form value meaning "this branch's cash account" before it exists (ensurePayoutCashAccount creates it). */
+export const BRANCH_CASH = 'BRANCH_CASH';
+
 /** Stage 7 replaces this hook with the real funding check. */
 export const noFundingCheck: FundingCheck = async () => ({ ok: true });
 
