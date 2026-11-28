@@ -16,8 +16,9 @@ export const IDS = {
   completed: '00000000-0000-4000-8000-00000000b102',
   waitingA11y: '00000000-0000-4000-8000-00000000b103',
   waitingFunctional: '00000000-0000-4000-8000-00000000b104',
+  waitingWithdraw: '00000000-0000-4000-8000-00000000b105',
 };
-export const CIDS = { start: 'CID8101', waiting: 'CID8102', a11y: 'CID8103', a11yWaiting: 'CID8104' };
+export const CIDS = { start: 'CID8101', waiting: 'CID8102', a11y: 'CID8103', a11yWaiting: 'CID8104', withdraw: 'CID8105' };
 
 const SCHEME_V2 = {
   schemaVersion: 2, interestBasis: 'MONTHLY_RATE', rateBps: 150, monthlyToDaily: 'DIV_30', annualToDaily: null, minimumDays: 15,
@@ -55,7 +56,7 @@ export async function seedAppraisalBasics(): Promise<void> {
       await c.query(`INSERT INTO schemes (id, code, name, concern_id, loan_type) VALUES ($1, 'E2E-GOLD', 'E2E gold scheme', $2, 'GOLD') ON CONFLICT DO NOTHING`, [IDS.scheme, concern]);
       await c.query(`INSERT INTO scheme_versions (scheme_id, version, config, created_by) VALUES ($1, 1, $2, $3) ON CONFLICT DO NOTHING`, [IDS.scheme, JSON.stringify(SCHEME_V2), md1]);
       const ho = (await c.query<{ id: string }>(`SELECT id FROM branches WHERE code = 'HO'`)).rows[0]!.id;
-      for (const [cid, name] of [[CIDS.start, 'Muthu Kumar'], [CIDS.waiting, 'Saroja Devi'], [CIDS.a11y, 'Ilango Raj'], [CIDS.a11yWaiting, 'Revathi S']] as const) {
+      for (const [cid, name] of [[CIDS.start, 'Muthu Kumar'], [CIDS.waiting, 'Saroja Devi'], [CIDS.a11y, 'Ilango Raj'], [CIDS.a11yWaiting, 'Revathi S'], [CIDS.withdraw, 'Kannan P']] as const) {
         await c.query(`INSERT INTO customers (cid, branch_id, full_name, name_normalised) VALUES ($1, $2, $3, lower($3)) ON CONFLICT (cid) DO NOTHING`, [cid, ho, name]);
       }
     } finally {

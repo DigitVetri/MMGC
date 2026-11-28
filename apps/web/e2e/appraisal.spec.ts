@@ -10,7 +10,10 @@ test.describe.configure({ mode: 'serial' });
 test.beforeAll(async () => {
   await seedAppraisalBasics();
   await seedWaitingAppraisal(IDS.waitingFunctional, CIDS.waiting);
+  await seedWaitingAppraisal(IDS.waitingWithdraw, CIDS.withdraw);
 });
+
+let photoUrl = '';
 
 test('the appraiser takes a waiting customer, weighs a jewel with a photo and completes at today’s approved rate', async ({ page }) => {
   await loginAs(page, E2E.appraiser);
@@ -41,7 +44,8 @@ test('the appraiser takes a waiting customer, weighs a jewel with a photo and co
   await expect(page.getByText('Photo added.')).toBeVisible();
   await expect(page.getByRole('img', { name: 'Photo 1 of jewel 1' })).toBeVisible();
   // The photo is served only to signed-in staff who may see the appraisal.
-  const photo = await page.request.get(`/appraisals/${IDS.waitingFunctional}/photos/${await page.locator('li[data-row-id]').first().getAttribute('data-row-id')}/1`);
+  photoUrl = `/appraisals/${IDS.waitingFunctional}/photos/${await page.locator('li[data-row-id]').first().getAttribute('data-row-id')}/1`;
+  const photo = await page.request.get(photoUrl);
   expect(photo.status()).toBe(200);
   expect(photo.headers()['content-type']).toBe('image/png');
 
@@ -66,7 +70,7 @@ test('the MD chooses the best-fit rule (nothing preselected), then a re-complete
   for (const r of await card.getByRole('radio').all()) await expect(r).not.toBeChecked();
   await card.getByRole('button', { name: 'Save' }).click();
   await expect(page.getByText('Choose how the recommended scheme is picked.')).toBeVisible();
-  await card.getByLabel('The highest eligible amount').check();
+  await card.getByLabel('The highest eligible amount', { exact: true }).check();
   await card.getByRole('button', { name: 'Save' }).click();
   await expect(card.getByText('Saved.')).toBeVisible();
   await expect(page.getByText('Now: The highest eligible amount')).toBeVisible();
@@ -107,4 +111,24 @@ test('the OH starts an appraisal by CID and cancels it; a cancelled appraisal ca
   await page.goto(url);
   await expect(page.getByText('Cancelled', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Add jewel' })).toHaveCount(0);
+});
+
+test('jewel photos are branch-scoped: staff of another branch get 404', async ({ page }) => {
+  expect(photoUrl).not.toBe('');
+  await loginAs(page, E2E.operationsB2);
+  expect((await page.request.get(photoUrl)).status()).toBe(404);
+  await logout(page);
+  await loginAs(page, E2E.operations);
+  expect((await page.request.get(photoUrl)).status()).toBe(200);
+});
+
+test('Operations withdraws its own waiting request', async ({ page }) => {
+  await loginAs(page, E2E.operations);
+  await page.goto(`/appraisals/${IDS.waitingWithdraw}`);
+  await expect(page.getByText(`${CIDS.withdraw} · Kannan P`)).toBeVisible();
+  await page.getByLabel('Reason', { exact: true }).fill('Customer will come next week');
+  await page.getByRole('button', { name: 'Withdraw request' }).click();
+  await page.getByRole('button', { name: 'Yes, withdraw it' }).click();
+  await expect(page.getByText('Cancelled', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Withdraw request' })).toHaveCount(0);
 });

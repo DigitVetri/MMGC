@@ -2,13 +2,13 @@
 import Link from 'next/link';
 import { getFormatter, getTranslations } from 'next-intl/server';
 import { formatBps, formatGrams } from '@mmgc/domain';
-import { getAppraisal, type AppraisalDetail } from '@mmgc/lending';
+import { getAppraisal, jewelsValuedAboveTest, type AppraisalDetail } from '@mmgc/lending';
 import { NotFoundError, can, getSetting } from '@mmgc/platform';
 import { Alert, Badge, Card, CardBody, CardHeader, EmptyState, Money, PageHeader, buttonClass } from '@mmgc/ui';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
 import { TakeButton } from '../queue-forms';
-import { CancelForm, CompleteForm, JewelActions, JewelForm, PhotoUploader, ReopenForm } from './workbench';
+import { CancelForm, CompleteForm, JewelActions, JewelForm, PhotoUploader, ReopenForm, WithdrawForm } from './workbench';
 
 const STATUS_TONE = { DRAFT: 'navy', WAITING: 'warn', COMPLETED: 'ok', USED: 'gold', CANCELLED: 'neutral' } as const;
 
@@ -39,6 +39,8 @@ export default async function AppraisalPage({ params }: { params: Promise<{ id: 
   const editable = canAppraise && mine && a.status === 'DRAFT';
   const canCancel = canAppraise && (a.status === 'DRAFT' || a.status === 'COMPLETED') && (mine || waiting || user.roles.includes('OH'));
   const statusKey = waiting ? 'WAITING' : a.status;
+  const canWithdraw = waiting && a.requestedBy === user.actor.staffId && can(user.roles, 'requests.raise');
+  const above = new Set(jewelsValuedAboveTest(a.jewels).map((j) => j.id));
   const day = (d: string) => format.dateTime(new Date(`${d}T00:00:00+05:30`), { dateStyle: 'medium' });
 
   return (
@@ -81,6 +83,7 @@ export default async function AppraisalPage({ params }: { params: Promise<{ id: 
                   <li>{t('jewels.summaryLine', { gross: formatGrams(j.grossMg), stone: formatGrams(j.stoneMg), net: formatGrams(j.netMg) })}</li>
                   <li>{t('jewels.purityLine', { purity: purityLabel(j.purityPpt), tested: j.testedPurityPpt, method: t(`jewels.testMethods.${j.testMethod}`) })}</li>
                   {j.declaredPurityPpt !== null && <li>{t('jewels.declaredLine', { purity: purityLabel(j.declaredPurityPpt) })}</li>}
+                  {above.has(j.id) && <li><Badge tone="warn">{t('jewels.aboveTested')}</Badge></li>}
                   {j.purityOverrideReason && <li className="text-warn-ink">{t('jewels.overrideLine', { reason: j.purityOverrideReason })}</li>}
                   {j.huid && <li>{t('jewels.huidLine', { huid: j.huid })}</li>}
                 </ul>
@@ -220,6 +223,16 @@ export default async function AppraisalPage({ params }: { params: Promise<{ id: 
           <CardBody className="space-y-3">
             <p className="text-sm text-muted">{t('complete.reopenHint')}</p>
             <ReopenForm appraisalId={a.id} version={a.version} />
+          </CardBody>
+        </Card>
+      )}
+
+      {canWithdraw && (
+        <Card>
+          <CardHeader title={t('withdraw.title')} />
+          <CardBody className="space-y-3">
+            <p className="text-sm text-muted">{t('withdraw.hint')}</p>
+            <WithdrawForm appraisalId={a.id} />
           </CardBody>
         </Card>
       )}

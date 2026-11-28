@@ -36,7 +36,7 @@ describe('appraisal settings forms (required, no default)', () => {
 
   it('best-fit rule: a saved rule is shown and checked', () => {
     wrap(<BestFitRuleForm value="HIGHEST_AMOUNT_WITHIN_SAFE_BAND" meta={{ version: 2, updatedBy: 'Meena', updatedAt: '2026-11-27T04:00:00.000Z' }} safe="90%" />);
-    const r = screen.getByLabelText('The highest amount whose LTV stays below the safe band (90%)') as HTMLInputElement;
+    const r = screen.getByLabelText('The highest eligible amount among schemes whose LTV at their maximum amount stays below the safe band (90%)') as HTMLInputElement;
     expect(r.checked).toBe(true);
   });
 

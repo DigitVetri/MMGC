@@ -5,8 +5,8 @@ import { redirect } from 'next/navigation';
 import { getTranslations } from 'next-intl/server';
 import { WeightParseError, parseGramsStrict } from '@mmgc/domain';
 import {
-  addJewel, addJewelPhoto, cancelAppraisal, completeAppraisal, findDuplicateJewels, getAppraisal, removeJewel, reopenAppraisal,
-  startAppraisal, takeAppraisal, updateJewel,
+  GOLD_PHOTO_MAX_BYTES, addJewel, addJewelPhoto, cancelAppraisal, completeAppraisal, findDuplicateJewels, getAppraisal, removeJewel,
+  reopenAppraisal, startAppraisal, takeAppraisal, updateJewel, withdrawAppraisalRequest,
 } from '@mmgc/lending';
 import { ValidationError } from '@mmgc/platform';
 import type { ActionState } from '@/lib/action-state';
@@ -101,18 +101,23 @@ export async function removeJewelAction(_p: ActionState, fd: FormData): Promise<
   });
 }
 
-/** Returns the CIDs of other customers whose jewel has the same photo (duplicate hook), so the screen can say so. */
-export async function addPhotoAction(_p: ActionState<{ duplicates: string[] }>, fd: FormData): Promise<ActionState<{ duplicates: string[] }>> {
+/**
+ * Returns only HOW MANY other customers have a jewel with the same photo (duplicate hook): the appraiser is told to
+ * expect a check; who they are goes to Compliance (action item appraisal.duplicatePhoto).
+ */
+export async function addPhotoAction(_p: ActionState<{ duplicates: number }>, fd: FormData): Promise<ActionState<{ duplicates: number }>> {
   return gatedAction({ permission: P, idempotency: { form: fd, action: 'appraisal.addPhoto' } }, async (u) => {
     const id = str(fd, 'appraisalId');
     const file = fd.get('photo');
     if (!(file instanceof File)) throw new ValidationError('Choose a photo.', { photo: 'Choose a photo' });
+    // Refuse an oversized upload before reading it into memory.
+    if (file.size > GOLD_PHOTO_MAX_BYTES) throw new ValidationError('The photo is larger than 10 MB.', { photo: 'The photo is larger than 10 MB' });
     const db = getDb();
     const r = await addJewelPhoto(db, u.actor, str(fd, 'jewelId'), { bytes: new Uint8Array(await file.arrayBuffer()), mime: file.type });
     const a = await getAppraisal(db, u.actor, id);
     const hits = await findDuplicateJewels(db, u.actor, r.sha256, a.customerId);
     refresh(id);
-    return { message: (await getTranslations('appraisal'))('jewels.photoAdded'), data: { duplicates: [...new Set(hits.map((h) => h.customerCid))] } };
+    return { message: (await getTranslations('appraisal'))('jewels.photoAdded'), data: { duplicates: new Set(hits.map((h) => h.customerId)).size } };
   });
 }
 
@@ -140,5 +145,14 @@ export async function cancelAppraisalAction(_p: ActionState, fd: FormData): Prom
     await cancelAppraisal(getDb(), u.actor, id, str(fd, 'reason'));
     refresh(id);
     return { message: (await getTranslations('appraisal'))('cancel.done') };
+  });
+}
+
+export async function withdrawRequestAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: 'requests.raise', idempotency: { form: fd, action: 'appraisal.withdraw' } }, async (u) => {
+    const id = str(fd, 'appraisalId');
+    await withdrawAppraisalRequest(getDb(), u.actor, id, str(fd, 'reason'));
+    refresh(id);
+    return { message: (await getTranslations('appraisal'))('withdraw.done') };
   });
 }

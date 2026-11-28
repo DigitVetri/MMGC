@@ -1,15 +1,16 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   actionItems, and, appraisalGoldRates, appraisals, auditLog, customerEvents, customers, eq, goldRates, isNull, jewels, requests, schemeVersions,
   settings, type Db,
 } from '@mmgc/db';
 import { DEFAULT_GOLD_LOAN_CHAIN_VERSION } from '@mmgc/domain';
 import { TEST_SCHEME_CONFIG_V2, createTestDb, insertTestScheme, type TestDb } from '@mmgc/db/testing';
-import { ConflictError, ForbiddenError, NotFoundError, StaleEditError, ValidationError, listMyActionItems } from '@mmgc/platform';
+import { ConflictError, ForbiddenError, NotFoundError, StaleEditError, ValidationError, filesBucket, getObjectBytes, listMyActionItems, s3FromEnv } from '@mmgc/platform';
 import { makeStaff, seedBranch, seedConcern, type TestStaff } from '@mmgc/platform/testing';
 import {
   addJewel, addJewelPhoto, cancelAppraisal, completeAppraisal, findDuplicateJewels, freeAppraisal, getAppraisal, listAppraisalQueue,
-  removeJewel, reopenAppraisal, requestAppraisal, schemeCandidates, startAppraisal, takeAppraisal, updateJewel, type JewelInput,
+  approvedGoldRatesOn, jewelsValuedAboveTest, removeJewel, reopenAppraisal, requestAppraisal, schemeCandidates, startAppraisal, takeAppraisal,
+  updateJewel, withdrawAppraisalRequest, type JewelInput,
 } from './index';
 
 const TODAY = '2026-11-28';
@@ -40,6 +41,17 @@ const setSetting = async (key: string, value: unknown) => {
   const rows = await db.select().from(settings).where(eq(settings.key, key));
   await db.insert(settings).values({ key, version: rows.length + 1, value, createdBy: md.id });
 };
+/** A minimal valid PNG (IHDR with the size) plus optional extra chunks. */
+const be32 = (n: number) => [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
+const chunk = (type: string, data: number[]) => [...be32(data.length), ...[...type].map((c) => c.charCodeAt(0)), ...data, 0, 0, 0, 0];
+const pngOf = (w: number, h: number, extra: number[] = []) => new Uint8Array([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...chunk('IHDR', [...be32(w), ...be32(h), 8, 6, 0, 0, 0]), ...extra, ...chunk('IDAT', [1]), ...chunk('IEND', []),
+]);
+const jpgOf = (w: number, h: number) => new Uint8Array([
+  0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, (h >> 8) & 255, h & 255, (w >> 8) & 255, w & 255, 1, 1, 0x11, 0, 0xff, 0xda, 0, 8, 1, 1, 0, 0, 0x3f, 0, 0x12, 0xff, 0xd9,
+]);
+/** Gives a jewel a photo key without storage (completion needs one photo per jewel). */
+const fakePhoto = (jewelId: string) => db.update(jewels).set({ photoKeys: ['vault/test/photo.png'] }).where(eq(jewels.id, jewelId));
 const version = async (id: string) => (await db.select({ v: appraisals.version }).from(appraisals).where(eq(appraisals.id, id)))[0]!.v;
 
 beforeAll(async () => {
@@ -62,7 +74,6 @@ beforeAll(async () => {
   await approvedRate(750, '2026-11-26', 540_000n);
 });
 afterAll(async () => { await t.drop(); });
-afterEach(() => { vi.unstubAllEnvs(); });
 
 describe('start, request, take and the queue', () => {
   it('an appraiser starts an appraisal by CID or id; Operations cannot', async () => {
@@ -132,6 +143,7 @@ describe('jewels', () => {
     await bad({ grossMg: 0 }, 'grossMg');
     await bad({ grossMg: 1.5 }, 'grossMg');
     await bad({ purityPpt: 750 }, 'purityOverrideReason');
+    await bad({ purityPpt: 750, purityOverrideReason: ' ab ' }, 'purityOverrideReason');
     await bad({ purityPpt: 800, testedPurityPpt: 800 }, 'purityPpt');
     await bad({ category: 'CROWN' }, 'category');
     await bad({ huid: 'AB12' }, 'huid');
@@ -143,11 +155,22 @@ describe('jewels', () => {
     const { jewelId } = await addJewel(db, appraiser.actor, id, jewel({ purityPpt: 750, testedPurityPpt: 800, purityOverrideReason: 'Solder joints' }));
     const [row] = await db.select().from(jewels).where(eq(jewels.id, jewelId));
     expect(row!.purityOverrideReason).toBe('Solder joints');
+    const [audit] = await db.select().from(auditLog).where(and(eq(auditLog.action, 'appraisal.jewelAdded'), eq(auditLog.entityId, jewelId)));
+    expect(audit!.after).toMatchObject({ purityPpt: 750, testedPurityPpt: 800, purityOverrideReason: 'Solder joints' });
     await updateJewel(db, appraiser.actor, jewelId, jewel({ purityOverrideReason: 'not needed' }), row!.version);
     const [after] = await db.select().from(jewels).where(eq(jewels.id, jewelId));
     expect(after).toMatchObject({ purityPpt: 916, purityOverrideReason: null, version: row!.version + 1 });
     await expect(updateJewel(db, appraiser.actor, jewelId, jewel(), row!.version)).rejects.toThrow(StaleEditError);
     await removeJewel(db, appraiser.actor, jewelId);
+  });
+
+  it('lists jewels valued at a purity ABOVE the tested reading (for the check step)', async () => {
+    const above = await addJewel(db, appraiser.actor, id, jewel({ purityPpt: 916, testedPurityPpt: 900, purityOverrideReason: 'Hallmarked 916' }));
+    const below = await addJewel(db, appraiser.actor, id, jewel({ purityPpt: 750, testedPurityPpt: 800, purityOverrideReason: 'Solder joints' }));
+    const d = await getAppraisal(db, appraiser.actor, id);
+    expect(jewelsValuedAboveTest(d.jewels).map((j) => j.id)).toEqual([above.jewelId]);
+    await removeJewel(db, appraiser.actor, below.jewelId);
+    await removeJewel(db, appraiser.actor, above.jewelId);
   });
 
   it('only the appraiser of record changes the jewels', async () => {
@@ -177,15 +200,16 @@ describe('jewels', () => {
     await expect(addJewelPhoto(db, appraiser.actor, j!.id, { bytes: new Uint8Array(), mime: 'image/png' })).rejects.toThrow('empty');
     await expect(addJewelPhoto(db, appraiser.actor, j!.id, { bytes: new Uint8Array(10 * 1024 * 1024 + 1), mime: 'image/png' })).rejects.toThrow('10 MB');
     await expect(addJewelPhoto(db, ops.actor, j!.id, { bytes: png, mime: 'image/png' })).rejects.toThrow(ForbiddenError);
+    // A header that cannot be read, or a decompression bomb, is refused from the header alone.
+    await expect(addJewelPhoto(db, appraiser.actor, j!.id, { bytes: png, mime: 'image/png' })).rejects.toThrow('could not be read');
+    await expect(addJewelPhoto(db, appraiser.actor, j!.id, { bytes: pngOf(12_001, 10), mime: 'image/png' })).rejects.toThrow('too large');
+    await expect(addJewelPhoto(db, appraiser.actor, j!.id, { bytes: pngOf(8_000, 5_001), mime: 'image/png' })).rejects.toThrow('too large');
   });
 
   it.skipIf(!process.env.S3_ENDPOINT)('stores photos in the vault; the first sets the duplicate hash', async () => {
-    // Same bucket as platform storage.test.ts: CI's single SeaweedFS volume server cannot grow volumes for a second
-    // bucket (collection), which made whichever test wrote second fail with InternalError.
-    vi.stubEnv('S3_BUCKET_FILES', 'mmgc-storage-test');
     const [j] = await db.select().from(jewels).where(eq(jewels.appraisalId, id)).orderBy(jewels.lineNo);
-    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
-    const jpg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 9, 9]);
+    const png = pngOf(640, 480, chunk('tEXt', [...'GPS 11.01N 76.95E'].map((c) => c.charCodeAt(0))));
+    const jpg = jpgOf(640, 480);
     const p1 = await addJewelPhoto(db, appraiser.actor, j!.id, { bytes: png, mime: 'image/png' });
     const p2 = await addJewelPhoto(db, appraiser.actor, j!.id, { bytes: jpg, mime: 'image/jpeg' });
     expect(p1.key).toBe(`vault/appraisals/${id}/jewels/${j!.id}/1.png`);
@@ -194,6 +218,10 @@ describe('jewels', () => {
     const [after] = await db.select().from(jewels).where(eq(jewels.id, j!.id));
     expect(after!.photoKeys).toEqual([p1.key, p2.key]);
     expect(after!.photoSha256).toBe(p1.sha256);
+    // Stored without camera metadata.
+    const stored = await getObjectBytes(s3FromEnv(), filesBucket(), p1.key);
+    expect(Buffer.from(stored).includes(Buffer.from('GPS'))).toBe(false);
+    expect(Buffer.from(stored).includes(Buffer.from('IHDR'))).toBe(true);
 
     // The same photo on another customer's jewel is a duplicate hit, and Compliance is told.
     const other = (await startAppraisal(db, appraiser.actor, { customerId: customer2Id })).appraisalId;
@@ -204,6 +232,14 @@ describe('jewels', () => {
     const [flag] = await db.select().from(actionItems).where(eq(actionItems.dedupeKey, `appraisal.duplicatePhoto:${oj.jewelId}`));
     expect(flag).toMatchObject({ kind: 'appraisal.duplicatePhoto', assigneeRole: 'COMPLIANCE', params: { cid: 'CID0002', otherCid: 'CID0001', count: 1 } });
     await cancelAppraisal(db, appraiser.actor, other, 'test done');
+  });
+
+  it.skipIf(!process.env.S3_ENDPOINT)('removing a jewel deletes its photos from storage', async () => {
+    const extra = await addJewel(db, appraiser.actor, id, jewel({ description: 'Spare ring', category: 'RING' }));
+    const p = await addJewelPhoto(db, appraiser.actor, extra.jewelId, { bytes: pngOf(10, 10), mime: 'image/png' });
+    expect((await getObjectBytes(s3FromEnv(), filesBucket(), p.key)).length).toBeGreaterThan(0);
+    await removeJewel(db, appraiser.actor, extra.jewelId);
+    await expect(getObjectBytes(s3FromEnv(), filesBucket(), p.key)).rejects.toThrow();
   });
 });
 
@@ -250,16 +286,45 @@ describe('complete, reopen, cancel, free', () => {
     await takeAppraisal(db, appraiser.actor, id, await version(id));
   });
 
-  it('refuses with no jewels, and when today’s rate for a purity is not approved (naming the latest approved date)', async () => {
+  it('refuses with no jewels, a jewel without a photo, and when today’s rate for a purity is not approved', async () => {
     await expect(completeAppraisal(db, appraiser.actor, id, await version(id), TODAY)).rejects.toThrow('at least one jewel');
     const { jewelId } = await addJewel(db, appraiser.actor, id, jewel({ purityPpt: 750, testedPurityPpt: 750 }));
-    await expect(completeAppraisal(db, appraiser.actor, id, await version(id), TODAY))
-      .rejects.toThrow('Today’s gold rate for Ordinary is not approved yet. The latest approved rate is from 26 Nov 2026.');
+    const j999 = await addJewel(db, appraiser.actor, id, jewel({ purityPpt: 999, testedPurityPpt: 999 }));
+    await expect(completeAppraisal(db, appraiser.actor, id, await version(id), TODAY)).rejects.toThrow('Add a photo of jewel 1');
+    await fakePhoto(jewelId);
+    await expect(completeAppraisal(db, appraiser.actor, id, await version(id), TODAY)).rejects.toThrow('Add a photo of jewel 2');
+    await fakePhoto(j999.jewelId);
+    // A PROPOSED or REJECTED rate for today does not count.
+    await db.insert(goldRates).values([
+      { rateDate: TODAY, purity: 750, ratePaisePerGram: 560_000n, status: 'PROPOSED', proposedBy: oh.id },
+      { rateDate: TODAY, purity: 750, ratePaisePerGram: 570_000n, status: 'REJECTED', proposedBy: oh.id, decidedBy: md.id, decidedAt: new Date() },
+    ]);
+    await expect(completeAppraisal(db, appraiser.actor, id, await version(id), TODAY)).rejects.toThrow(
+      'Today’s gold rate is not approved yet for 999 · 24K (no rate approved yet) and Ordinary (latest approved 26 Nov 2026). Ask an MD to approve today’s rate, then complete the appraisal.',
+    );
+    await removeJewel(db, appraiser.actor, j999.jewelId);
     await removeJewel(db, appraiser.actor, jewelId);
   });
 
+  it('approvedGoldRatesOn picks the latest decided APPROVED rate of the date (then latest proposed, then id)', async () => {
+    const d = '2026-11-20';
+    const early = new Date('2026-11-20T03:00:00Z');
+    const late = new Date('2026-11-20T05:00:00Z');
+    await db.insert(goldRates).values([
+      { rateDate: d, purity: 999, ratePaisePerGram: 800_000n, status: 'APPROVED', proposedBy: oh.id, decidedBy: md.id, decidedAt: early, proposedAt: early },
+      { rateDate: d, purity: 999, ratePaisePerGram: 810_000n, status: 'APPROVED', proposedBy: oh.id, decidedBy: md.id, decidedAt: late, proposedAt: early },
+      { rateDate: d, purity: 999, ratePaisePerGram: 820_000n, status: 'PROPOSED', proposedBy: oh.id, proposedAt: late },
+      { rateDate: d, purity: 916, ratePaisePerGram: 700_000n, status: 'APPROVED', proposedBy: oh.id, decidedBy: md.id, decidedAt: late, proposedAt: early },
+      { rateDate: d, purity: 916, ratePaisePerGram: 701_000n, status: 'APPROVED', proposedBy: oh.id, decidedBy: md.id, decidedAt: late, proposedAt: late },
+    ]);
+    const r = await approvedGoldRatesOn(db, d);
+    expect(r.map((x) => [x.purity, x.ratePaisePerGram])).toEqual([[916, 701_000n], [999, 810_000n]]);
+    expect((await approvedGoldRatesOn(db, d, [999])).map((x) => x.ratePaisePerGram)).toEqual([810_000n]);
+    expect(await approvedGoldRatesOn(db, d, [])).toEqual([]);
+  });
+
   it('values the gold at today’s approved rate, snapshots eligibility per scheme, and hands back to Operations', async () => {
-    await addJewel(db, appraiser.actor, id, jewel()); // 12.345 g of 916
+    await fakePhoto((await addJewel(db, appraiser.actor, id, jewel())).jewelId); // 12.345 g of 916
     await expect(completeAppraisal(db, appraiser.actor, id, 1, TODAY)).rejects.toThrow(StaleEditError);
     await expect(completeAppraisal(db, appraiser2.actor, id, await version(id), TODAY)).rejects.toThrow(ForbiddenError);
     const d = await completeAppraisal(db, appraiser.actor, id, await version(id), TODAY);
@@ -302,6 +367,28 @@ describe('complete, reopen, cancel, free', () => {
     expect(again.eligibility!.bestFit).toMatchObject({ reason: { code: 'HIGHEST_ELIGIBLE_AMOUNT' } });
   });
 
+  it('LOWEST_RATE and HIGHEST_AMOUNT_WITHIN_SAFE_BAND recommend end to end through completion', async () => {
+    const recomplete = async () => {
+      await reopenAppraisal(db, appraiser.actor, id, await version(id));
+      return completeAppraisal(db, appraiser.actor, id, await version(id), TODAY);
+    };
+    await setSetting('appraisal.bestFitRule', 'LOWEST_RATE');
+    let d = await recomplete();
+    const bookable = d.eligibility!.schemes.filter((s) => s.eligible);
+    const lowest = [...bookable].sort((a, b) => a.rateBps - b.rateBps)[0]!;
+    expect(lowest.rateBps).toBe(200);
+    expect(d.eligibility!.bestFit).toEqual({ schemeId: lowest.schemeId, schemeVersion: lowest.schemeVersion, reason: { code: 'LOWEST_RATE', params: { rate: '2%', per: 'month' } } });
+
+    await setSetting('appraisal.bestFitRule', 'HIGHEST_AMOUNT_WITHIN_SAFE_BAND');
+    d = await recomplete(); // LTV 69.06% < 90% safe band
+    expect(d.eligibility!.bestFit).toMatchObject({ reason: { code: 'HIGHEST_AMOUNT_WITHIN_SAFE_BAND', params: { amount: '₹61,725', ltv: '69.06%' } } });
+    await setSetting('ltv.bands', { safeBelowBps: 6000, watchBelowBps: 10000, highBelowBps: 12000 });
+    d = await recomplete(); // nothing stays below 60%: the rule is recorded, no scheme is recommended
+    expect(d.eligibility!.bestFitRule).toBe('HIGHEST_AMOUNT_WITHIN_SAFE_BAND');
+    expect(d.eligibility!.bestFit).toBeNull();
+    await setSetting('ltv.bands', { safeBelowBps: 9000, watchBelowBps: 10000, highBelowBps: 12000 });
+  });
+
   it('frees a USED appraisal only while no request on it is in progress', async () => {
     await expect(freeAppraisal(db, ops.actor, { appraisalId: id, expectedVersion: await version(id), to: 'COMPLETED' })).rejects.toThrow('in use by a request');
     await db.update(appraisals).set({ status: 'USED', version: (await version(id)) + 1 }).where(eq(appraisals.id, id));
@@ -329,6 +416,29 @@ describe('complete, reopen, cancel, free', () => {
     expect(row).toMatchObject({ status: 'CANCELLED', cancelReason: 'Customer left' });
     await expect(cancelAppraisal(db, appraiser.actor, id, 'again')).rejects.toThrow('already cancelled');
     await expect(reopenAppraisal(db, appraiser.actor, id, row!.version)).rejects.toThrow(ConflictError);
+  });
+
+  it('Operations withdraws its own waiting request (not someone else’s, and not once it is taken)', async () => {
+    const ops2 = await makeStaff(db, { roles: ['OPERATIONS'] });
+    const w = (await requestAppraisal(db, ops.actor, { customerId: 'CID0002' })).appraisalId;
+    await expect(withdrawAppraisalRequest(db, ops2.actor, w, 'not mine')).rejects.toThrow(ForbiddenError);
+    await expect(withdrawAppraisalRequest(db, appraiser.actor, w, 'no')).rejects.toThrow(ForbiddenError);
+    await expect(withdrawAppraisalRequest(db, ops.actor, w, ' ')).rejects.toThrow(ValidationError);
+    await withdrawAppraisalRequest(db, ops.actor, w, 'Customer left');
+    const [row] = await db.select().from(appraisals).where(eq(appraisals.id, w));
+    expect(row).toMatchObject({ status: 'CANCELLED', cancelReason: 'Customer left' });
+    expect(await db.select().from(actionItems).where(and(eq(actionItems.dedupeKey, `appraisal.waiting:${w}`), isNull(actionItems.doneAt)))).toEqual([]);
+
+    const taken = (await requestAppraisal(db, ops.actor, { customerId: 'CID0002' })).appraisalId;
+    await takeAppraisal(db, appraiser.actor, taken, await version(taken));
+    await expect(withdrawAppraisalRequest(db, ops.actor, taken, 'too late')).rejects.toThrow('already taken');
+  });
+
+  it('started from the gold-loan journey, an appraisal records who asked for it (for the hand-back)', async () => {
+    const a = await startAppraisal(db, oh.actor, { customerId: 'CID0001', fromJourney: true });
+    expect((await getAppraisal(db, oh.actor, a.appraisalId)).requestedBy).toBe(oh.id);
+    const b = await startAppraisal(db, appraiser.actor, { customerId: 'CID0001', fromJourney: true });
+    expect((await getAppraisal(db, oh.actor, b.appraisalId)).requestedBy).toBeNull(); // an appraiser cannot raise requests
   });
 
   it('the OH can cancel a waiting appraisal and the waiting item closes', async () => {

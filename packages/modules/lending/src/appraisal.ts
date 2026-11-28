@@ -2,8 +2,8 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import {
-  alias, and, appraisalGoldRates, appraisals, asc, customerEvents, customers, desc, eq, goldRates, inArray, isNull, jewels, loans, lte,
-  ne, not, requests, schemeVersions, schemes, sql, staff, type Db, type DbOrTx, type Tx,
+  alias, and, appraisalGoldRates, appraisals, asc, customerEvents, customers, desc, eq, goldRates, inArray, isCheckViolation, isNull,
+  jewels, loans, lte, ne, not, requests, schemeVersions, schemes, sql, staff, type Db, type DbOrTx, type Tx,
 } from '@mmgc/db';
 import {
   GoldRateMissingError, HUID_PATTERN, JEWEL_CATEGORY_PATTERN, MAX_WEIGHT_MG, PURITY_TEST_METHODS, SchemeConfigError,
@@ -13,10 +13,12 @@ import {
 } from '@mmgc/domain';
 import {
   ConflictError, ForbiddenError, NotFoundError, StaleEditError, ValidationError, assertCan, branchScope, can,
-  completeActionItemsByDedupeKey, createActionItem, ensureBucket, filesBucket, getSetting, parseInput, putObject, recordAudit, s3FromEnv,
+  completeActionItemsByDedupeKey, createActionItem, deleteObjects, ensureBucket, filesBucket, getSetting, parseInput, putObject, recordAudit,
+  s3FromEnv,
   type Actor, type Permission,
 } from '@mmgc/platform';
 import { GOLD_PHOTO_MAX_BYTES, GOLD_PHOTO_MIME_TYPES, jewelPhotoS3Key } from './files-3a';
+import { PHOTO_MAX_PIXELS, PHOTO_MAX_SIDE, checkPhotoSize, stripPhotoMetadata } from './photo-image';
 import type { AppraisalDetail, AppraisalQueueRow, DuplicateJewelHit, JewelRow } from './types-3a';
 
 // ---------- helpers ----------
@@ -91,8 +93,8 @@ const jewelSchema = z
   })
   .superRefine((j, ctx) => {
     if (j.stoneMg >= j.grossMg) ctx.addIssue({ code: 'custom', path: ['stoneMg'], message: 'The stone weight must be less than the gross weight' });
-    if (j.purityPpt !== j.testedPurityPpt && !j.purityOverrideReason) {
-      ctx.addIssue({ code: 'custom', path: ['purityOverrideReason'], message: 'Give a reason for valuing at a purity different from the test' });
+    if (j.purityPpt !== j.testedPurityPpt && (j.purityOverrideReason ?? '').length < 3) {
+      ctx.addIssue({ code: 'custom', path: ['purityOverrideReason'], message: 'Give a reason (at least 3 characters) for valuing at a purity different from the test' });
     }
     if (j.huid !== null && !HUID_PATTERN.test(j.huid)) ctx.addIssue({ code: 'custom', path: ['huid'], message: 'HUID is 6 letters or digits' });
   });
@@ -115,16 +117,61 @@ const jewelValues = (j: ParsedJewel & { netMg: number }) => ({
   purityOverrideReason: j.purityOverrideReason, huid: j.huid,
 });
 
+/**
+ * Jewels valued at a purity ABOVE their tested reading (an override in the customer's favour). The APPRAISER_CHECK step
+ * and the workbench highlight these so the checker looks at them first.
+ */
+export function jewelsValuedAboveTest<J extends Pick<JewelRow, 'purityPpt' | 'testedPurityPpt'>>(list: readonly J[]): J[] {
+  return list.filter((j) => j.purityPpt > j.testedPurityPpt);
+}
+
+/**
+ * Cancels a DRAFT that may still have no appraiser. The controller's integration DDL lets a CANCELLED appraisal keep a
+ * null appraiser; until then CHECK appraisals_appraiser refuses it, and the person cancelling is recorded instead.
+ * TODO(integration): drop the fallback once appraisals_appraiser allows null on CANCELLED.
+ */
+async function setCancelled(tx: DbOrTx, a: AppraisalRow, actor: Actor, reason: string): Promise<void> {
+  const set = { status: 'CANCELLED' as const, cancelReason: reason, version: a.version + 1 };
+  if (a.appraiserStaffId !== null) {
+    await tx.update(appraisals).set(set).where(eq(appraisals.id, a.id));
+    return;
+  }
+  try {
+    await tx.transaction(async (sp) => { await sp.update(appraisals).set(set).where(eq(appraisals.id, a.id)); });
+  } catch (e) {
+    if (!isCheckViolation(e) || !String(constraintOf(e)).startsWith('appraisals_appraiser')) throw e;
+    await tx.update(appraisals).set({ ...set, appraiserStaffId: actor.staffId }).where(eq(appraisals.id, a.id));
+  }
+}
+
+/** The violated constraint's name from a (wrapped) pg error. */
+function constraintOf(e: unknown): string | undefined {
+  let cur: unknown = e;
+  for (let d = 0; d < 5 && typeof cur === 'object' && cur !== null; d++) {
+    const c = (cur as { constraint?: unknown }).constraint;
+    if (typeof c === 'string') return c;
+    cur = (cur as { cause?: unknown }).cause;
+  }
+  return undefined;
+}
+
 // ---------- start / request / take / queue ----------
 
-/** appraisal.create; { customerId } (branch = the customer's, branch-scoped). Status DRAFT, appraiser = the actor. */
+/**
+ * appraisal.create; { customerId, fromJourney? } (branch = the customer's, branch-scoped). Status DRAFT, appraiser = the
+ * actor. `fromJourney: true` (the gold-loan journey at /loans/new, track F) also records requested_by = the actor when
+ * they may raise requests (e.g. an OH who appraises and raises), so the `appraisal.completed` hand-back reaches them.
+ */
 export async function startAppraisal(db: Db, actor: Actor, input: unknown): Promise<{ appraisalId: string }> {
   assertCan(actor, 'appraisal.create');
-  const { customerId } = parseInput(z.object({ customerId: z.string('Enter the customer’s CID') }), input);
+  const { customerId, fromJourney } = parseInput(
+    z.object({ customerId: z.string('Enter the customer’s CID'), fromJourney: z.boolean().optional() }), input,
+  );
+  const requestedBy = fromJourney && can(actor, 'requests.raise') ? actor.staffId : null;
   return db.transaction(async (tx) => {
     const c = await findCustomer(tx, actor, customerId, 'appraisal.create');
     const [row] = await tx.insert(appraisals)
-      .values({ customerId: c.id, branchId: c.branchId, appraiserStaffId: actor.staffId })
+      .values({ customerId: c.id, branchId: c.branchId, appraiserStaffId: actor.staffId, requestedBy })
       .returning({ id: appraisals.id });
     await recordAudit(tx, {
       actorStaffId: actor.staffId, action: 'appraisal.started', entityType: 'appraisal', entityId: row!.id, after: { customerId: c.id }, ip: actor.ip,
@@ -177,6 +224,26 @@ export async function takeAppraisal(db: Db, actor: Actor, appraisalId: string, e
     await tx.update(appraisals).set({ appraiserStaffId: actor.staffId, version: a.version + 1 }).where(eq(appraisals.id, a.id));
     await completeActionItemsByDedupeKey(tx, waitingKey(a.id), actor.staffId);
     await recordAudit(tx, { actorStaffId: actor.staffId, action: 'appraisal.taken', entityType: 'appraisal', entityId: a.id, ip: actor.ip });
+  });
+}
+
+/**
+ * requests.raise: Operations withdraws its OWN request while it is still waiting (no appraiser has taken it), with a
+ * reason. The waiting item closes. Once taken, the appraiser (or the OH) cancels it instead.
+ */
+export async function withdrawAppraisalRequest(db: Db, actor: Actor, appraisalId: string, reason: string): Promise<void> {
+  assertCan(actor, 'requests.raise');
+  const why = parseInput(z.object({ reason: reasonSchema }), { reason }).reason;
+  await db.transaction(async (tx) => {
+    const a = await lockAppraisal(tx, actor, appraisalId, 'requests.raise');
+    if (a.requestedBy !== actor.staffId) throw new ForbiddenError('Only the person who asked for this appraisal can withdraw it.');
+    if (a.status !== 'DRAFT') throw new ConflictError('This appraisal is no longer waiting.');
+    if (a.appraiserStaffId !== null) throw new ConflictError('An appraiser has already taken this appraisal. Ask them or the OH to cancel it.');
+    await setCancelled(tx, a, actor, why);
+    await completeActionItemsByDedupeKey(tx, waitingKey(a.id), actor.staffId);
+    await recordAudit(tx, {
+      actorStaffId: actor.staffId, action: 'appraisal.withdrawn', entityType: 'appraisal', entityId: a.id, before: { status: a.status }, reason: why, ip: actor.ip,
+    });
   });
 }
 
@@ -260,7 +327,7 @@ export async function updateJewel(db: Db, actor: Actor, jewelId: string, input: 
 /** Removes a jewel from a DRAFT appraisal; the later jewels move up one line so the slip has no gaps. */
 export async function removeJewel(db: Db, actor: Actor, jewelId: string): Promise<void> {
   assertCan(actor, 'appraisal.create');
-  await db.transaction(async (tx) => {
+  const keys = await db.transaction(async (tx) => {
     const { a, j } = await lockJewel(tx, actor, jewelId);
     await tx.delete(jewels).where(eq(jewels.id, j.id));
     const later = await tx.select({ id: jewels.id, lineNo: jewels.lineNo }).from(jewels)
@@ -271,9 +338,19 @@ export async function removeJewel(db: Db, actor: Actor, jewelId: string): Promis
     await bumpAppraisal(tx, a.id);
     await recordAudit(tx, {
       actorStaffId: actor.staffId, action: 'appraisal.jewelRemoved', entityType: 'jewel', entityId: j.id,
-      before: { appraisalId: a.id, lineNo: j.lineNo, description: j.description, netMg: j.netMg }, ip: actor.ip,
+      before: { appraisalId: a.id, lineNo: j.lineNo, description: j.description, netMg: j.netMg, photoKeys: j.photoKeys }, ip: actor.ip,
     });
+    return j.photoKeys;
   });
+  // The photos of a removed jewel are personal data with no use left: delete them after the commit. A failure only
+  // leaves orphans under vault/appraisals/<id>/ (the audit row above lists the keys for a later clean-up).
+  if (keys.length) {
+    try {
+      await deleteObjects(s3FromEnv(), filesBucket(), keys);
+    } catch (e) {
+      console.warn('[appraisal] could not delete the photos of a removed jewel', { count: keys.length, error: e instanceof Error ? e.name : typeof e });
+    }
+  }
 }
 
 /** First bytes of each accepted photo type (the declared type must match the file). */
@@ -303,7 +380,15 @@ export async function addJewelPhoto(
   if (file.bytes.byteLength === 0) throw new ValidationError('The photo is empty. Take it again.', { photo: 'The photo is empty' });
   if (file.bytes.byteLength > GOLD_PHOTO_MAX_BYTES) throw new ValidationError('The photo is larger than 10 MB.', { photo: 'The photo is larger than 10 MB' });
   if (sniffMime(file.bytes) !== file.mime) throw new ValidationError('This file is not a JPEG, PNG or WebP photo.', { photo: 'This file is not a photo' });
-  const sha256 = createHash('sha256').update(file.bytes).digest('hex');
+  const size = checkPhotoSize(file.bytes, file.mime);
+  if (size === 'unreadable') throw new ValidationError('This photo could not be read. Take it again.', { photo: 'This photo could not be read' });
+  if (size === 'too-large') {
+    const msg = `This photo is too large (more than ${PHOTO_MAX_PIXELS / 1_000_000} megapixels or ${PHOTO_MAX_SIDE.toLocaleString('en-IN')} pixels a side). Take it again at a lower resolution.`;
+    throw new ValidationError(msg, { photo: 'This photo is too large' });
+  }
+  // Never store the camera's metadata (GPS location, device, time); a JPEG keeps only its orientation.
+  const bytes = stripPhotoMetadata(file.bytes, file.mime);
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
   return db.transaction(async (tx) => {
     const { a, j } = await lockJewel(tx, actor, jewelId);
     if (j.photoKeys.length >= MAX_JEWEL_PHOTOS) throw new ValidationError(`A jewel can have up to ${MAX_JEWEL_PHOTOS} photos.`, { photo: 'Too many photos' });
@@ -312,7 +397,7 @@ export async function addJewelPhoto(
     const bucket = filesBucket();
     if (!bucketsReady.has(bucket)) bucketsReady.set(bucket, ensureBucket(s3, bucket).catch((e: unknown) => { bucketsReady.delete(bucket); throw e; }));
     await bucketsReady.get(bucket);
-    await putObject(s3, bucket, key, file.bytes, file.mime);
+    await putObject(s3, bucket, key, bytes, file.mime);
     const first = j.photoSha256 === null;
     await tx.update(jewels)
       .set({ photoKeys: [...j.photoKeys, key], photoSha256: first ? sha256 : j.photoSha256, version: j.version + 1 })
@@ -330,7 +415,7 @@ export async function addJewelPhoto(
     }
     await recordAudit(tx, {
       actorStaffId: actor.staffId, action: 'appraisal.jewelPhotoAdded', entityType: 'jewel', entityId: j.id,
-      after: { key, sha256, mime: file.mime, bytes: file.bytes.byteLength }, ip: actor.ip,
+      after: { key, sha256, mime: file.mime, bytes: bytes.byteLength }, ip: actor.ip,
     });
     return { key, sha256 };
   });
@@ -338,24 +423,35 @@ export async function addJewelPhoto(
 
 // ---------- complete / reopen / cancel / free ----------
 
-/** Today's APPROVED rate per purity (the latest decided when several were approved for the day). */
-async function approvedRatesOn(db: DbOrTx, date: string, purities: number[]): Promise<ApprovedGoldRate[]> {
+/**
+ * The APPROVED gold rate of exactly `date` per purity (all purities, or only `purities`), ordered by purity. When several
+ * were approved for one day, the latest decided wins, then the latest proposed, then the id — the same order as
+ * currentGoldRates. PROPOSED / REJECTED rates never count. Shared with booking (track D) for the rate-pin checks.
+ */
+export async function approvedGoldRatesOn(db: DbOrTx, date: string, purities?: readonly number[]): Promise<ApprovedGoldRate[]> {
+  if (purities && purities.length === 0) return [];
   return db
     .selectDistinctOn([goldRates.purity], { id: goldRates.id, purity: goldRates.purity, rateDate: goldRates.rateDate, ratePaisePerGram: goldRates.ratePaisePerGram })
     .from(goldRates)
-    .where(and(eq(goldRates.status, 'APPROVED'), eq(goldRates.rateDate, date), inArray(goldRates.purity, purities)))
-    .orderBy(goldRates.purity, desc(goldRates.decidedAt), desc(goldRates.id));
+    .where(and(eq(goldRates.status, 'APPROVED'), eq(goldRates.rateDate, date), purities ? inArray(goldRates.purity, [...purities]) : undefined))
+    .orderBy(goldRates.purity, desc(goldRates.decidedAt), desc(goldRates.proposedAt), desc(goldRates.id));
 }
 
+/** "Today’s gold rate is not approved yet for 999 · 24K (no rate approved yet) and Ordinary (latest approved 26 Nov 2026). …" */
 async function rateMissingError(db: DbOrTx, today: string, missing: readonly number[]): Promise<ValidationError> {
   const purities = await getSetting(db, 'gold.purities');
   const label = (p: number) => purities.find((x) => x.ppt === p)?.label ?? String(p);
-  const [latest] = await db.select({ rateDate: goldRates.rateDate }).from(goldRates)
+  const latest = await db
+    .selectDistinctOn([goldRates.purity], { purity: goldRates.purity, rateDate: goldRates.rateDate })
+    .from(goldRates)
     .where(and(eq(goldRates.status, 'APPROVED'), inArray(goldRates.purity, [...missing]), lte(goldRates.rateDate, today)))
-    .orderBy(desc(goldRates.rateDate)).limit(1);
-  const which = missing.map(label).join(', ');
-  const since = latest ? ` The latest approved rate is from ${dayLabel(latest.rateDate)}.` : ' No rate has been approved for it yet.';
-  return new ValidationError(`Today’s gold rate for ${which} is not approved yet.${since} Ask an MD to approve today’s rate, then complete the appraisal.`);
+    .orderBy(goldRates.purity, desc(goldRates.rateDate));
+  const parts = missing.map((p) => {
+    const d = latest.find((l) => l.purity === p)?.rateDate;
+    return `${label(p)} (${d ? `latest approved ${dayLabel(d)}` : 'no rate approved yet'})`;
+  });
+  const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0];
+  return new ValidationError(`Today’s gold rate is not approved yet for ${list}. Ask an MD to approve today’s rate, then complete the appraisal.`);
 }
 
 const toValuationSnapshot = (v: ReturnType<typeof valueGold>): AppraisalValuationSnapshot => appraisalValuationSchema.parse({
@@ -381,10 +477,14 @@ export async function completeAppraisal(db: Db, actor: Actor, appraisalId: strin
     const a = await lockAppraisal(tx, actor, appraisalId, 'appraisal.create');
     assertMyDraft(a, actor);
     if (a.version !== expectedVersion) throw new StaleEditError();
-    const js = await tx.select({ netMg: jewels.netMg, purityPpt: jewels.purityPpt }).from(jewels).where(eq(jewels.appraisalId, a.id));
+    const js = await tx.select({ lineNo: jewels.lineNo, netMg: jewels.netMg, purityPpt: jewels.purityPpt, photos: jewels.photoKeys })
+      .from(jewels).where(eq(jewels.appraisalId, a.id)).orderBy(asc(jewels.lineNo));
     if (js.length === 0) throw new ValidationError('Add at least one jewel before completing the appraisal.');
+    // PDF §7.1: every jewel is photographed.
+    const noPhoto = js.find((j) => j.photos.length === 0);
+    if (noPhoto) throw new ValidationError(`Add a photo of jewel ${noPhoto.lineNo} before completing the appraisal.`);
     const needed = [...new Set(js.map((j) => j.purityPpt))];
-    const rates = await approvedRatesOn(tx, day, needed);
+    const rates = await approvedGoldRatesOn(tx, day, needed);
     let valuation: ReturnType<typeof valueGold>;
     try {
       valuation = valueGold(js, rates);
@@ -453,7 +553,7 @@ const reasonSchema = z.string('Give a reason').trim().min(3, 'Give a reason').ma
 
 /**
  * DRAFT or COMPLETED → CANCELLED with a reason (appraisal.create): the appraiser of record, the OH, or any appraiser for
- * one still waiting in the queue (who then becomes its appraiser of record — the DB allows no appraiser only on a DRAFT).
+ * one still waiting in the queue (see setCancelled for the appraiser of record of a waiting one).
  * A USED appraisal is freed with freeAppraisal instead.
  */
 export async function cancelAppraisal(db: Db, actor: Actor, appraisalId: string, reason: string): Promise<void> {
@@ -465,10 +565,7 @@ export async function cancelAppraisal(db: Db, actor: Actor, appraisalId: string,
     if (a.status === 'USED') throw new ConflictError('A gold-loan request uses this appraisal. Return or reject the request first.');
     const mine = a.appraiserStaffId === null || a.appraiserStaffId === actor.staffId || actor.roles.includes('OH');
     if (!mine) throw new ForbiddenError('Only the appraiser doing this appraisal, or the OH, can cancel it.');
-    // DB CHECK appraisals_appraiser: only a DRAFT may have no appraiser, so whoever cancels a waiting one is recorded as its appraiser.
-    await tx.update(appraisals)
-      .set({ status: 'CANCELLED', cancelReason: why, appraiserStaffId: a.appraiserStaffId ?? actor.staffId, version: a.version + 1 })
-      .where(eq(appraisals.id, a.id));
+    await setCancelled(tx, a, actor, why);
     await completeActionItemsByDedupeKey(tx, waitingKey(a.id), actor.staffId);
     await completeActionItemsByDedupeKey(tx, completedKey(a.id), actor.staffId);
     await recordAudit(tx, {

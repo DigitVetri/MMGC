@@ -12,7 +12,7 @@ import { IDLE, type ActionState } from '@/lib/action-state';
 import { IDEMPOTENCY_FIELD, newIdempotencyKey } from '@/lib/idempotency';
 import {
   addJewelAction, addPhotoAction, cancelAppraisalAction, completeAppraisalAction, removeJewelAction, reopenAppraisalAction,
-  updateJewelAction,
+  updateJewelAction, withdrawRequestAction,
 } from '../actions';
 
 type Purity = { ppt: number; label: string };
@@ -146,7 +146,7 @@ async function shrink(file: File): Promise<Blob> {
 export function PhotoUploader({ appraisalId, jewelId, lineNo }: { appraisalId: string; jewelId: string; lineNo: number }) {
   const t = useTranslations('appraisal.jewels');
   const [pending, startTransition] = useTransition();
-  const [state, setState] = useState<ActionState<{ duplicates: string[] }>>(IDLE);
+  const [state, setState] = useState<ActionState<{ duplicates: number }>>(IDLE);
   const id = `photo-${jewelId}`;
   const onChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -169,7 +169,7 @@ export function PhotoUploader({ appraisalId, jewelId, lineNo }: { appraisalId: s
       startTransition(() => { setState(r); });
     });
   };
-  const dups = state.status === 'ok' ? state.data?.duplicates ?? [] : [];
+  const dups = state.status === 'ok' ? state.data?.duplicates ?? 0 : 0;
   return (
     <div className="space-y-2">
       <label
@@ -186,7 +186,7 @@ export function PhotoUploader({ appraisalId, jewelId, lineNo }: { appraisalId: s
       <div aria-live="polite">
         {state.status === 'error' && <Alert tone="danger">{state.message}</Alert>}
         {state.status === 'ok' && <Alert tone="ok">{state.message}</Alert>}
-        {dups.length > 0 && <Alert tone="warn">{t('duplicate', { cids: dups.join(', ') })}</Alert>}
+        {dups > 0 && <Alert tone="warn">{t('duplicate', { count: dups })}</Alert>}
       </div>
     </div>
   );
@@ -233,6 +233,25 @@ export function CancelForm({ appraisalId }: { appraisalId: string }) {
       <input type="hidden" name="appraisalId" value={appraisalId} />
       <Field label={t('reason')} htmlFor="ap-cancel-reason" error={fe.reason}>
         <Input id="ap-cancel-reason" name="reason" maxLength={300} className={BIG} />
+      </Field>
+      <ConfirmButton label={t('submit')} confirmLabel={t('confirm')} cancelLabel={tc('cancel')} pending={pending} />
+      {state.status === 'error' && <Alert tone="danger">{state.message}</Alert>}
+      {state.status === 'ok' && <Alert tone="ok">{state.message}</Alert>}
+    </form>
+  );
+}
+
+/** Operations withdraws its own request while nobody has taken it. */
+export function WithdrawForm({ appraisalId }: { appraisalId: string }) {
+  const t = useTranslations('appraisal.withdraw');
+  const tc = useTranslations('common');
+  const { state, pending, onSubmit } = useFormAction(withdrawRequestAction, IDLE as ActionState);
+  const fe = state.status === 'error' ? state.fieldErrors ?? {} : {};
+  return (
+    <form method="post" onSubmit={onSubmit} className="space-y-3">
+      <input type="hidden" name="appraisalId" value={appraisalId} />
+      <Field label={t('reason')} htmlFor="ap-withdraw-reason" error={fe.reason}>
+        <Input id="ap-withdraw-reason" name="reason" maxLength={300} className={BIG} />
       </Field>
       <ConfirmButton label={t('submit')} confirmLabel={t('confirm')} cancelLabel={tc('cancel')} pending={pending} />
       {state.status === 'error' && <Alert tone="danger">{state.message}</Alert>}

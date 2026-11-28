@@ -168,6 +168,8 @@ export interface BestFit {
  * The recommended scheme among the eligible ones by `rule` (setting appraisal.bestFitRule — the caller does not call
  * this while the setting is unset, and stores bestFit null), with its reason; null when none is eligible (or, for
  * HIGHEST_AMOUNT_WITHIN_SAFE_BAND, none stays below `safeBelowBps` = ltv.bands.safeBelowBps). Ties: the lower scheme code.
+ * HIGHEST_AMOUNT_WITHIN_SAFE_BAND is exactly: the highest eligible amount among the schemes whose LTV at that (maximum)
+ * eligible amount is below the safe band. It never lowers an amount to fit the band (that would be a money rule).
  */
 export function bestFit(eligibility: readonly SchemeEligibility[], rule: BestFitRule, ctx: { safeBelowBps: number }): BestFit | null {
   const byCode = (a: SchemeEligibility, b: SchemeEligibility) => (a.code < b.code ? -1 : a.code > b.code ? 1 : 0);

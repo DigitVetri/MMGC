@@ -76,9 +76,14 @@
     "pickPurity": "Pick a purity",
     "testMethod": "Test method",
     "pickMethod": "Pick a method",
-    "testMethods": { "TOUCHSTONE": "Touchstone", "XRF": "XRF machine", "ACID": "Acid test", "OTHER": "Other" },
+    "testMethods": {
+      "TOUCHSTONE": "Touchstone",
+      "XRF": "XRF machine",
+      "ACID": "Acid test",
+      "OTHER": "Other"
+    },
     "overrideReason": "Reason for a different purity",
-    "overrideHint": "Needed only when the purity you value at differs from the tested reading.",
+    "overrideHint": "Needed (at least 3 characters) only when the purity you value at differs from the tested reading.",
     "huid": "HUID (optional)",
     "huidHint": "6 letters or digits on the hallmark",
     "summaryLine": "{gross} gross · {stone} stone · {net} net",
@@ -94,7 +99,8 @@
     "photoAlt": "Photo {photo} of jewel {n}",
     "photoTooBig": "This photo could not be made small enough. Take it again from a little further away.",
     "photoRead": "This photo could not be read. Try another one.",
-    "duplicate": "This photo matches a jewel of another customer ({cids}). Compliance has been told."
+    "duplicate": "This photo matches a jewel of {count, plural, one {another customer} other {# other customers}}. Compliance has been told and will check.",
+    "aboveTested": "Valued above the tested purity — check this jewel"
   },
   "complete": {
     "title": "Finish",
@@ -134,7 +140,10 @@
     "rate": "Interest",
     "eligible": "Eligible",
     "notEligible": "Not eligible",
-    "ratePer": { "MONTHLY_RATE": "{rate} a month", "ANNUAL_RATE": "{rate} a year" },
+    "ratePer": {
+      "MONTHLY_RATE": "{rate} a month",
+      "ANNUAL_RATE": "{rate} a year"
+    },
     "none": "No active gold scheme is set up yet.",
     "formulaNote": "Eligible amount = the smallest of net weight × loan per gram, metal value × the scheme’s maximum LTV, and the scheme’s maximum amount (to be confirmed by MMGC)."
   },
@@ -157,7 +166,7 @@
   "bestFit": {
     "HIGHEST_ELIGIBLE_AMOUNT": "the highest eligible amount ({amount})",
     "LOWEST_RATE": "the lowest interest rate ({rate} a {per, select, month {month} other {year}})",
-    "HIGHEST_AMOUNT_WITHIN_SAFE_BAND": "the highest amount that keeps LTV in the safe band ({amount} at {ltv} LTV)"
+    "HIGHEST_AMOUNT_WITHIN_SAFE_BAND": "the highest eligible amount among schemes whose LTV at that amount stays in the safe band ({amount} at {ltv} LTV)"
   },
   "settings": {
     "title": "Appraisal settings",
@@ -169,7 +178,7 @@
     "rules": {
       "HIGHEST_ELIGIBLE_AMOUNT": "The highest eligible amount",
       "LOWEST_RATE": "The lowest interest rate (yearly equivalent: a monthly rate × 12)",
-      "HIGHEST_AMOUNT_WITHIN_SAFE_BAND": "The highest amount whose LTV stays below the safe band ({safe})"
+      "HIGHEST_AMOUNT_WITHIN_SAFE_BAND": "The highest eligible amount among schemes whose LTV at their maximum amount stays below the safe band ({safe})"
     },
     "bestFitNotSet": "Not chosen yet — appraisals show no recommendation.",
     "bestFitCurrent": "Now: {rule}",
@@ -182,5 +191,13 @@
     "maxAgeCurrent": "Now: {days, plural, =0 {the booking day’s rate only} one {# day} other {# days}}",
     "enterDays": "Enter whole days from 0 to 30.",
     "saved": "Saved."
+  },
+  "withdraw": {
+    "title": "Withdraw this request",
+    "hint": "Nobody has taken it yet. Withdraw it if the customer no longer needs an appraisal.",
+    "reason": "Reason",
+    "submit": "Withdraw request",
+    "confirm": "Yes, withdraw it",
+    "done": "Request withdrawn."
   }
 }
