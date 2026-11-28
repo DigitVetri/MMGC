@@ -14,3 +14,5 @@ docs
 !**/.env.example
 # Synthetic test signer (private key is public): never in an image
 packages/modules/kyc/src/testing/fixtures
+# UIDAI certificate: mounted at run time, never baked into an image
+docker/uidai

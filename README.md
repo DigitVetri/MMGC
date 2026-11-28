@@ -49,7 +49,7 @@ This compose file is for local / VPS-dev use. It binds web to `127.0.0.1:3200` a
 
 - **Owner** (`DATABASE_OWNER_URL`, `mmgc` locally): owns every table. Used only by migrations and `pnpm db:app-user`.
 - **`mmgc_app`** (created by the migrations): a NOLOGIN role with read/write on all tables, sequences and functions, but not owner. A member cannot `ALTER`/`DROP`/`TRUNCATE` tables, `DISABLE TRIGGER`, or set `session_replication_role`, so the append-only guards (audit log, settings, scheme versions, customer and loan events, AI calls) hold even if the app is compromised. Tested in `apps/worker/src/ops/app-db-user.test.ts`.
-- **App user** (`APP_DB_USER`, default `mmgc_web`): the LOGIN user in `DATABASE_URL` for web and worker. `pnpm db:app-user` creates it (or rotates its password when re-run), grants it `mmgc_app` and `CONNECT`, lets it read the migrations journal (for `pg_dump`), and installs / hands over the `pgboss` job-queue schema to it. It refuses a superuser or a table owner. Passwords are read from the environment, never the command line. Docker compose runs this step as the `app-db-user` service before web and worker start.
+- **App user** (`APP_DB_USER`, default `mmgc_web`): the LOGIN user in `DATABASE_URL` for web and worker. `pnpm db:app-user` creates it (or rotates its password when re-run), grants it `mmgc_app` and `CONNECT`, revokes `UPDATE`/`DELETE`/`TRUNCATE` on the append-only tables from it (so their triggers are a second line, not the only one; re-run it after every migration — compose does), lets it read the migrations journal (for `pg_dump`), and installs / hands over the `pgboss` job-queue schema to it. It refuses a superuser or a table owner. Passwords are read from the environment, never the command line. Docker compose runs this step as the `app-db-user` service before web and worker start.
 - After the migrations, check the role exists: `psql "$DATABASE_OWNER_URL" -c "SELECT rolname FROM pg_roles WHERE rolname = 'mmgc_app'"`. Migration 0013 skips creating it (with a NOTICE) when the migrating user lacks CREATEROLE; then create it once as a superuser by re-running that block of `packages/db/drizzle/0013_stage2_customers_kyc_import.sql`.
 
 ## Security headers and sign-in protection
@@ -68,6 +68,21 @@ This compose file is for local / VPS-dev use. It binds web to `127.0.0.1:3200` a
   - `pnpm --filter @mmgc/worker backup:now`: take a backup now.
   - `pnpm --filter @mmgc/worker restore-drill`: restore the newest backup into a scratch database, check it, then drop it. Run this monthly.
   - In Docker the worker holds no admin URL; pass it for the drill only: `docker compose run --rm -e DATABASE_ADMIN_URL=postgres://<admin>@postgres:5432/postgres worker node_modules/.bin/tsx src/restore-drill.ts`.
+
+## Aadhaar Secure QR, uploads and the reverse proxy
+
+- **UIDAI certificate:** ops installs UIDAI's published Secure QR certificate on the server (never in git or an image) and points `AADHAAR_QR_CERT_PEM_PATH` at it (host runs) or `AADHAAR_QR_CERT_PEM_PATH_DOCKER` (compose mounts `docker/uidai/` read-only at `/etc/mmgc/uidai`; see `docker/uidai/README.md`). Comma-separate several files during a rotation; a replaced file is picked up without a restart. Without a certificate, QRs are read but saved as "not verified". The committed E2E test signer is refused in production.
+- **Upload sizes:** documents up to 10 MB, Aadhaar QR images/PDFs up to 9.5 MB, Excel imports up to 20 MB. These three route handlers (`/api/documents/upload`, `/api/aadhaar/decode`, `/admin/import/upload`) are left out of the Next proxy (its 10 MB body buffer would cut them short) and count bytes themselves while reading.
+- **Reverse proxy (nginx example):** allow the largest body and the long import steps:
+
+  ```nginx
+  client_max_body_size 21m;          # 20 MB import + multipart overhead
+  proxy_read_timeout 300s;           # import check / commit of a large sheet can take minutes
+  proxy_send_timeout 300s;
+  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;   # with TRUSTED_PROXY_HOPS=1
+  ```
+
+  Import checks, dry runs and commits run in worker threads inside the web process (`IMPORT_MAX_WORKERS`, default 2; `IMPORT_JOB_TIMEOUT_MINUTES`, default 15); the page polls for the result, so a single request does not stay open for the whole step, but the upload itself must get through.
 
 ## Production notes
 

@@ -63,6 +63,11 @@ services:
       SESSION_COOKIE_SECURE: "${SESSION_COOKIE_SECURE:-false}"
       # 0 when browsers hit this container directly; 1 behind one reverse proxy (the client IP is read from X-Forwarded-For).
       TRUSTED_PROXY_HOPS: "${TRUSTED_PROXY_HOPS:-0}"
+      # A path inside the container (the host path in .env's AADHAAR_QR_CERT_PEM_PATH would be wrong here).
+      AADHAAR_QR_CERT_PEM_PATH: "${AADHAAR_QR_CERT_PEM_PATH_DOCKER:-}"
+    volumes:
+      # UIDAI Secure QR certificate, installed by ops on the server (docker/uidai/README.md). Read-only.
+      - ./docker/uidai:/etc/mmgc/uidai:ro
     ports: ["127.0.0.1:3200:3000"]
     restart: unless-stopped
   worker:

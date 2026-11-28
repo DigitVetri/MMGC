@@ -28,3 +28,7 @@ apps/web/AGENTS.md
 
 # parallel agent worktrees
 .worktrees/
+
+# UIDAI certificate is installed by ops on the server, never committed
+docker/uidai/*
+!docker/uidai/README.md
