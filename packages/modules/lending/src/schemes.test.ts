@@ -32,6 +32,7 @@ describe('schemes', () => {
     const list = await listSchemes(t.db);
     expect(list[0]).toMatchObject({ code: 'GRC-3', concernCode: 'GRC', version: 1, active: true });
     expect(list[0]!.config).toEqual({ config: gold, upgradedFrom: null, assumed: [] });
+    expect(list[0]!.configError).toBeNull();
   });
 
   it('adds versions without changing old ones', async () => {
@@ -39,8 +40,8 @@ describe('schemes', () => {
     const v2 = await addSchemeVersion(t.db, md.actor, s!.id, { ...gold, rateBps: 275 });
     expect(v2.version).toBe(2);
     const full = await getScheme(t.db, s!.id);
-    expect(full.config.config.rateBps).toBe(275);
-    expect(full.versions.map((v) => [v.version, v.config.config.rateBps])).toEqual([[2, 275], [1, 300]]);
+    expect(full.config!.config.rateBps).toBe(275);
+    expect(full.versions.map((v) => [v.version, v.config?.config.rateBps])).toEqual([[2, 275], [1, 300]]);
     expect((await getSchemeVersionConfig(t.db, s!.id, 1)).config.rateBps).toBe(300);
     await expect(getSchemeVersionConfig(t.db, s!.id, 9)).rejects.toThrow(NotFoundError);
     await expect(t.db.execute(sql`UPDATE scheme_versions SET version = 9`)).rejects.toSatisfy(isRaisedException);
@@ -71,13 +72,26 @@ describe('schemes', () => {
     const [s] = await t.db.insert(schemes).values({ code: 'OLD-1', name: 'Stage 1 scheme', concernId, loanType: 'GOLD' }).returning();
     await t.db.insert(schemeVersions).values({ schemeId: s!.id, version: 1, config: v1, createdBy: md.actor.staffId });
     const old = (await listSchemes(t.db)).find((x) => x.id === s!.id)!;
-    expect(old.config.upgradedFrom).toBe(1);
-    expect(old.config.assumed).toEqual(['monthlyToDaily', 'penalStart', 'penalFrom', 'monthCounting', 'interestDueCycle', 'roundingTieBreak', 'roundingApplies', 'allocationOrder']);
-    expect(isBookableSchemeConfig(old.config)).toBe(false);
+    expect(old.config!.upgradedFrom).toBe(1);
+    expect(old.config!.assumed).toEqual([
+      'dayCount', 'monthlyToDaily', 'penalStart', 'penalFrom', 'partMonthAppliesOn', 'monthCounting', 'interestDueCycle', 'roundingTieBreak', 'roundingApplies', 'allocationOrder',
+    ]);
+    expect(isBookableSchemeConfig(old.config!)).toBe(false);
     await addSchemeVersion(t.db, md.actor, s!.id, gold, 1);
     const saved = await getScheme(t.db, s!.id);
     expect(saved.config).toEqual({ config: gold, upgradedFrom: null, assumed: [] });
-    expect(saved.versions.map((v) => [v.version, v.config.upgradedFrom])).toEqual([[2, null], [1, 1]]);
+    expect(saved.versions.map((v) => [v.version, v.config?.upgradedFrom])).toEqual([[2, null], [1, 1]]);
+  });
+
+  it('an unreadable stored version is reported on its own row; the rest of the list still loads', async () => {
+    const [s] = await t.db.insert(schemes).values({ code: 'BAD-1', name: 'Unreadable', concernId, loanType: 'GOLD' }).returning();
+    await t.db.insert(schemeVersions).values({ schemeId: s!.id, version: 1, config: { schemaVersion: 3 }, createdBy: md.actor.staffId });
+    const list = await listSchemes(t.db);
+    const bad = list.find((x) => x.id === s!.id)!;
+    expect(bad.config).toBeNull();
+    expect(bad.configError).toBe('Scheme settings version 3 is not supported.');
+    expect(list.filter((x) => x.config !== null).length).toBeGreaterThan(0);
+    expect((await getScheme(t.db, s!.id)).versions[0]).toMatchObject({ config: null, configError: 'Scheme settings version 3 is not supported.' });
   });
 
   it('can be deactivated', async () => {

@@ -3,7 +3,9 @@ import { z } from 'zod';
 import {
   and, concerns, desc, eq, isUniqueViolation, schemeVersions, schemes, staff, type Db, type DbOrTx,
 } from '@mmgc/db';
-import { LOAN_TYPES, parseStoredSchemeConfig, schemeConfigV2For, type LoanType, type SchemeConfigV2, type StoredSchemeConfig } from '@mmgc/domain';
+import {
+  LOAN_TYPES, SchemeConfigError, parseStoredSchemeConfig, schemeConfigV2For, type LoanType, type SchemeConfigV2, type StoredSchemeConfig,
+} from '@mmgc/domain';
 import {
   ConflictError, NotFoundError, StaleEditError, ValidationError, assertCan, getSetting, parseInput, recordAudit, type Actor,
 } from '@mmgc/platform';
@@ -20,8 +22,20 @@ export interface SchemeSummary {
   /**
    * The latest version's rules, parsed on read: v2 as stored, a Stage 1 (v1) row upgraded with the rules it had to
    * assume listed in `assumed` (not bookable until an MD saves the scheme again — isBookableSchemeConfig).
+   * null when the stored row cannot be read at all (configError says why); the rest of the list still loads.
    */
-  config: StoredSchemeConfig;
+  config: StoredSchemeConfig | null;
+  configError: string | null;
+}
+
+/** Parse on read, per row: an unreadable version is reported, never fails the whole list. */
+function readConfig(raw: unknown): { config: StoredSchemeConfig | null; configError: string | null } {
+  try {
+    return { config: parseStoredSchemeConfig(raw), configError: null };
+  } catch (e) {
+    if (e instanceof SchemeConfigError) return { config: null, configError: e.message };
+    throw e;
+  }
 }
 
 const baseSchema = z.object({
@@ -59,7 +73,7 @@ export async function listSchemes(db: DbOrTx): Promise<SchemeSummary[]> {
     const v = byId.get(s.id);
     return {
       id: s.id, code: s.code, name: s.name, concernId: s.concernId, concernCode, loanType: s.loanType,
-      active: s.active, version: v?.version ?? 0, config: parseStoredSchemeConfig(v?.config),
+      active: s.active, version: v?.version ?? 0, ...readConfig(v?.config),
     };
   });
 }
@@ -73,7 +87,7 @@ export async function getScheme(db: DbOrTx, id: string) {
     .leftJoin(staff, eq(staff.id, schemeVersions.createdBy))
     .where(eq(schemeVersions.schemeId, id))
     .orderBy(desc(schemeVersions.version));
-  return { ...summary, versions: versions.map((v) => ({ ...v, config: parseStoredSchemeConfig(v.config) })) };
+  return { ...summary, versions: versions.map((v) => ({ ...v, ...readConfig(v.config) })) };
 }
 
 /**
