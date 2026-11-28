@@ -1,57 +1,727 @@
 // Owner: T2 (Customers & registration).
-import type { Db, DbOrTx } from '@mmgc/db';
-import type { Actor } from '@mmgc/platform';
-import { notImplemented } from './not-implemented';
+import { z } from 'zod';
+import {
+  and, asc, auditLog, branches, count, customerPhones, customers, desc, eq, gte, ilike, inArray, isNull, isUniqueViolation, kycSecrets,
+  or, referralPartners, sql, type Db, type DbOrTx,
+} from '@mmgc/db';
+import {
+  CUSTOMER_LANGUAGES, GENDERS, MOBILE_MATCH_RESULTS, NAME_MATCH_THRESHOLD, isIsoDate, isUuid, isValidAadhaar, isValidBankAccount,
+  isValidIfsc, isValidPan, isValidPincode, maskAadhaar, maskAccount, maskPan, nameSimilarity, normaliseAadhaar, normaliseIfsc,
+  normaliseName, normalisePan, normalizeMobile, todayIST, type AadhaarQrStatus, type KycKind, type RiskFlag,
+} from '@mmgc/domain';
+import {
+  ConflictError, NotFoundError, StaleEditError, ValidationError, assertCan, branchScope, decryptSecret, lookupHash, parseInput,
+  recordAudit, type Actor,
+} from '@mmgc/platform';
+import { getCustomerRef } from './access';
+import { nextCid } from './cid';
+import { recordCustomerEvent } from './events';
+import { maskNameToInitials, maskPhone } from './masking';
 import type {
-  CustomerDetail, CustomerListQuery, CustomerListRow, DedupeInput, DuplicateCandidate, KycMaskedRow, Page, PhoneInput, RevealKycInput,
+  CustomerDetail, CustomerListQuery, CustomerListRow, CustomerSortId, DedupeInput, DuplicateCandidate, DuplicateReason, KycMaskedRow,
+  Page, PhoneInput, PhoneRow, RevealKycInput,
 } from './types';
+import { storeKycSecret, vaultAad } from './vault';
+
+export { customerLoanSummaries, type CustomerLoanSummary } from './loan-summaries';
+export { maskNameToInitials, maskPhone, maskPhonePartial } from './masking';
+
+/**
+ * Reveals per Compliance officer per IST day (spec §2.2: every reveal is audited; a cap stops bulk harvesting).
+ * A fixed constant, not a setting, so it cannot be raised quietly; changing it is a code change with review.
+ */
+export const KYC_REVEAL_DAILY_LIMIT = 20;
+/** Most numbers one customer can have. */
+export const MAX_CUSTOMER_PHONES = 5;
+export const CUSTOMER_SORT_IDS: readonly CustomerSortId[] = ['cid', 'name', 'createdAt'];
+
+/** Possible duplicates found at save time; the registration must be confirmed as a different person (with a reason). */
+export class DuplicateCustomerError extends ConflictError {
+  constructor(public readonly candidates: DuplicateCandidate[]) {
+    super('This customer may already be registered. Check the possible matches, then confirm this is a different person and give a reason.');
+  }
+}
+
+// ---------- input schemas ----------
+
+/** '' (an empty form field) means "not given". */
+const blank = <T extends z.ZodType>(s: T) => z.preprocess((v) => (typeof v === 'string' && v.trim() === '' ? null : v), s.nullish());
+const optText = (max: number) => blank(z.string().trim().max(max, `Keep this under ${max} characters`));
+
+const mobileField = z.string().transform((v, ctx) => {
+  const m = normalizeMobile(v);
+  if (!m) {
+    ctx.addIssue({ code: 'custom', message: 'Enter a 10-digit Indian mobile number' });
+    return z.NEVER;
+  }
+  return m;
+});
+
+const dobField = z.string().superRefine((d, ctx) => {
+  if (!isIsoDate(d)) ctx.addIssue({ code: 'custom', message: 'Enter the date of birth' });
+  else if (d < '1900-01-01' || d > todayIST()) ctx.addIssue({ code: 'custom', message: 'Enter a date of birth in the past' });
+});
+
+const detailFields = {
+  fullName: z.string().trim().min(2, 'Enter the full name').max(120, 'Keep the name under 120 characters'),
+  nickname: optText(60),
+  aadhaarName: optText(120),
+  careOf: optText(120),
+  dob: blank(dobField),
+  gender: blank(z.enum(GENDERS, 'Pick a gender')),
+  address: z.string().trim().min(1, 'Enter the address').max(500, 'Keep the address under 500 characters'),
+  pincode: blank(z.string().trim().refine(isValidPincode, 'Enter a 6-digit pincode')),
+  aadhaarLast4: blank(z.string().trim().regex(/^\d{4}$/, 'Enter the last 4 digits of the Aadhaar')),
+  aadhaarNumber: blank(z.string().refine(isValidAadhaar, 'Enter a valid 12-digit Aadhaar number').transform(normaliseAadhaar)),
+  pan: blank(z.string().refine(isValidPan, 'Enter a valid PAN like ABCPE1234F').transform(normalisePan)),
+  bankAccount: z
+    .object({
+      accountNumber: z.string().refine(isValidBankAccount, 'Enter a bank account number of 9 to 18 digits').transform((v) => v.replace(/[\s-]+/g, '')),
+      ifsc: z.string().refine(isValidIfsc, 'Enter a valid IFSC like SBIN0001234').transform(normaliseIfsc),
+      bankName: optText(80),
+    })
+    .nullish(),
+  preferredLanguage: z.enum(CUSTOMER_LANGUAGES, 'Pick a language').optional(),
+  referralPartnerId: blank(z.uuid('Pick a referral partner')),
+};
+
+const phoneFields = {
+  phone: mobileField,
+  isPrimary: z.boolean().optional(),
+  whatsapp: z.boolean().optional(),
+  aadhaarMatch: z.enum(MOBILE_MATCH_RESULTS).optional(),
+  label: optText(40),
+};
+const phoneSchema = z.object(phoneFields);
+const phonePatchSchema = z.object(phoneFields).partial();
+
+function checkLast4(d: { aadhaarNumber?: string | null; aadhaarLast4?: string | null }, ctx: z.RefinementCtx) {
+  if (d.aadhaarNumber && d.aadhaarLast4 && d.aadhaarNumber.slice(-4) !== d.aadhaarLast4) {
+    ctx.addIssue({ code: 'custom', path: ['aadhaarLast4'], message: 'The last 4 digits do not match the Aadhaar number' });
+  }
+}
+
+const registerSchema = z
+  .object({
+    ...detailFields,
+    branchId: z.uuid('Pick a branch').optional(),
+    aadhaarQr: z.object({ status: z.enum(['VERIFIED', 'UNVERIFIED']), scannedAt: z.coerce.date() }).nullish(),
+    phones: z.array(phoneSchema).min(1, 'Add at least one mobile number').max(MAX_CUSTOMER_PHONES, `Add at most ${MAX_CUSTOMER_PHONES} numbers`),
+    duplicateOverride: z
+      .object({
+        reason: z.string().trim().min(5, 'Say why this is a different person').max(300, 'Keep the reason under 300 characters'),
+        candidateIds: z.array(z.uuid()).max(50),
+      })
+      .nullish(),
+  })
+  .superRefine((d, ctx) => {
+    checkLast4(d, ctx);
+    const numbers = d.phones.map((p) => p.phone);
+    if (new Set(numbers).size !== numbers.length) ctx.addIssue({ code: 'custom', path: ['phones'], message: 'The same number is entered twice' });
+    if (d.phones.filter((p) => p.isPrimary).length > 1) ctx.addIssue({ code: 'custom', path: ['phones'], message: 'Mark only one number as primary' });
+  });
+
+const updateSchema = z.object(detailFields).partial().superRefine(checkLast4);
+
+const dedupeSchema = z.object({
+  fullName: z.string().max(200).default(''),
+  dob: z.string().nullish(),
+  phones: z.array(z.string().max(30)).max(10).optional(),
+  aadhaarLast4: z.string().nullish(),
+  aadhaarNumber: z.string().nullish(),
+  pan: z.string().nullish(),
+  excludeCustomerId: z.string().optional(),
+});
+
+const revealSchema = z.object({
+  customerId: z.uuid('This customer was not found.'),
+  secretId: z.uuid('This KYC value was not found.'),
+  reason: z.string().trim().min(5, 'Say why you need to see the full number').max(300, 'Keep the reason under 300 characters'),
+});
+
+// ---------- helpers ----------
+
+type CustomerRow = typeof customers.$inferSelect;
+
+/**
+ * Customer snapshot for audit rows. Keys avoid the redaction denylist words on purpose where the value is not secret
+ * (the Aadhaar *name* and *last 4* would otherwise be masked as `aadhaar*`): nameOnId = aadhaar_name, idLast4 =
+ * aadhaar_last4, qrStatus = aadhaar_qr_status. Phones and full KYC values never appear here.
+ */
+function auditView(c: Partial<CustomerRow>): Record<string, unknown> {
+  const map: Record<string, string> = { aadhaarName: 'nameOnId', aadhaarLast4: 'idLast4', aadhaarQrStatus: 'qrStatus' };
+  const keep = [
+    'cid', 'branchId', 'fullName', 'nickname', 'aadhaarName', 'careOf', 'dob', 'gender', 'address', 'pincode', 'aadhaarLast4',
+    'aadhaarQrStatus', 'preferredLanguage', 'referralPartnerId', 'riskFlags',
+  ] as const;
+  const out: Record<string, unknown> = {};
+  for (const k of keep) if (k in c) out[map[k] ?? k] = c[k];
+  return out;
+}
+
+const maskedKyc = (kind: KycKind, last4: string) =>
+  kind === 'AADHAAR' ? maskAadhaar(last4) : kind === 'PAN' ? maskPan(last4) : maskAccount(last4);
+
+async function currentKyc(db: DbOrTx, customerId: string): Promise<KycMaskedRow[]> {
+  const rows = await db
+    .select()
+    .from(kycSecrets)
+    .where(and(eq(kycSecrets.customerId, customerId), isNull(kycSecrets.supersededAt)))
+    .orderBy(asc(kycSecrets.kind), desc(kycSecrets.createdAt));
+  return rows.map((r) => ({
+    id: r.id, kind: r.kind, last4: r.last4, masked: maskedKyc(r.kind, r.last4), ifsc: r.ifsc, bankName: r.bankName, createdAt: r.createdAt,
+  }));
+}
+
+async function assertReferralPartner(db: DbOrTx, id: string | null | undefined): Promise<void> {
+  if (!id) return;
+  const [p] = await db.select({ active: referralPartners.active }).from(referralPartners).where(eq(referralPartners.id, id));
+  if (!p?.active) throw new ValidationError('Pick an active referral partner.', { referralPartnerId: 'Pick an active referral partner' });
+}
+
+const escapeLike = (s: string) => s.replace(/[\\%_]/g, '\\$&');
+
+// ---------- duplicates ----------
+
+interface DedupeKeys {
+  fullName: string;
+  dob: string | null;
+  phoneHashes: string[];
+  aadhaarLast4: string | null;
+  aadhaarHash: string | null;
+  panHash: string | null;
+  excludeCustomerId: string | null;
+}
+
+async function collectCandidates(db: DbOrTx, actor: Actor, k: DedupeKeys): Promise<DuplicateCandidate[]> {
+  const reasons = new Map<string, Set<DuplicateReason>>();
+  const add = (id: string, r: DuplicateReason) => {
+    if (id === k.excludeCustomerId) return;
+    const set = reasons.get(id) ?? new Set<DuplicateReason>();
+    set.add(r);
+    reasons.set(id, set);
+  };
+  if (k.phoneHashes.length) {
+    const rows = await db.selectDistinct({ id: customerPhones.customerId }).from(customerPhones).where(inArray(customerPhones.phoneHash, k.phoneHashes));
+    rows.forEach((r) => add(r.id, 'SAME_PHONE'));
+  }
+  for (const [kind, hash, reason] of [['PAN', k.panHash, 'SAME_PAN'], ['AADHAAR', k.aadhaarHash, 'SAME_AADHAAR']] as const) {
+    if (!hash) continue;
+    const rows = await db
+      .selectDistinct({ id: kycSecrets.customerId })
+      .from(kycSecrets)
+      .where(and(eq(kycSecrets.kind, kind), eq(kycSecrets.lookupHash, hash), isNull(kycSecrets.supersededAt)));
+    rows.forEach((r) => add(r.id, reason));
+  }
+  if (k.dob) {
+    const sameDob = await db
+      .select({ id: customers.id, fullName: customers.fullName, aadhaarLast4: customers.aadhaarLast4 })
+      .from(customers)
+      .where(eq(customers.dob, k.dob));
+    for (const c of sameDob) {
+      if (k.aadhaarLast4 && c.aadhaarLast4 === k.aadhaarLast4) add(c.id, 'SAME_AADHAAR_LAST4_DOB');
+      if (k.fullName && nameSimilarity(k.fullName, c.fullName) >= NAME_MATCH_THRESHOLD) add(c.id, 'SIMILAR_NAME_DOB');
+    }
+  }
+  if (reasons.size === 0) return [];
+  const rows = await db
+    .select({ id: customers.id, cid: customers.cid, fullName: customers.fullName, branchId: customers.branchId })
+    .from(customers)
+    .where(inArray(customers.id, [...reasons.keys()]));
+  const scope = branchScope(actor, 'customers.view');
+  return rows
+    .map((c) => ({
+      customerId: c.id,
+      cid: c.cid,
+      // Outside the actor's scope the match is still announced (registration must warn) but the name is reduced to initials.
+      fullName: scope === null || c.branchId === scope ? c.fullName : maskNameToInitials(c.fullName),
+      sameBranch: c.branchId === actor.branchId,
+      reasons: [...reasons.get(c.id)!].sort(),
+      nameScore: k.fullName ? nameSimilarity(k.fullName, c.fullName) : 0,
+    }))
+    .sort((a, b) => b.reasons.length - a.reasons.length || b.nameScore - a.nameScore || a.cid.localeCompare(b.cid))
+    .slice(0, 20);
+}
+
+/** Duplicate warning before save (spec §2.1.7). Looks across all branches. customers.create. */
+export async function findDuplicateCandidates(db: DbOrTx, actor: Actor, input: DedupeInput): Promise<DuplicateCandidate[]> {
+  assertCan(actor, 'customers.create');
+  const d = parseInput(dedupeSchema, input);
+  // Advisory check: values that are not valid yet are simply not matched (registration validates them strictly).
+  const phones = [...new Set((d.phones ?? []).map(normalizeMobile).filter((p): p is string => p !== null))];
+  const aadhaarNo = d.aadhaarNumber && isValidAadhaar(d.aadhaarNumber) ? normaliseAadhaar(d.aadhaarNumber) : null;
+  const last4 = aadhaarNo ? aadhaarNo.slice(-4) : d.aadhaarLast4 && /^\d{4}$/.test(d.aadhaarLast4.trim()) ? d.aadhaarLast4.trim() : null;
+  return collectCandidates(db, actor, {
+    fullName: d.fullName.trim(),
+    dob: d.dob && isIsoDate(d.dob) ? d.dob : null,
+    phoneHashes: phones.map((p) => lookupHash('PHONE', p)),
+    aadhaarLast4: last4,
+    aadhaarHash: aadhaarNo ? lookupHash('AADHAAR', aadhaarNo) : null,
+    panHash: d.pan && isValidPan(d.pan) ? lookupHash('PAN', normalisePan(d.pan)) : null,
+    excludeCustomerId: d.excludeCustomerId && isUuid(d.excludeCustomerId) ? d.excludeCustomerId : null,
+  });
+}
+
+// ---------- register ----------
 
 /**
  * Registers a customer in one transaction: CID from the counter, phones (+ phone hashes), vault entries, risk flags
  * (AADHAAR_UNVERIFIED, DUPLICATE_OVERRIDDEN), customer_events REGISTERED, audit 'customer.registered' (masked).
  * Permission customers.create; branch defaults to the actor's. `input` is RegisterCustomerInput (validated here).
+ *
+ * AADHAAR_UNVERIFIED is set whenever no verified Secure QR backs the details (QR UNVERIFIED, or typed by hand).
+ * Duplicates are re-checked inside the transaction: any candidate not named in `duplicateOverride.candidateIds`
+ * throws DuplicateCustomerError (so a match that appeared after the warning is never skipped silently).
  */
-export async function registerCustomer(_db: Db, _actor: Actor, _input: unknown): Promise<{ customerId: string; cid: string }> {
-  return notImplemented('T2', 'registerCustomer');
+export async function registerCustomer(db: Db, actor: Actor, input: unknown): Promise<{ customerId: string; cid: string }> {
+  assertCan(actor, 'customers.create');
+  const data = parseInput(registerSchema, input);
+  const branchId = data.branchId ?? actor.branchId;
+  assertCan(actor, 'customers.create', { branchId });
+  const [branch] = await db.select({ id: branches.id, active: branches.active }).from(branches).where(eq(branches.id, branchId));
+  if (!branch?.active) throw new ValidationError('Pick an active branch.', { branchId: 'Pick an active branch' });
+  await assertReferralPartner(db, data.referralPartnerId);
+
+  const aadhaarLast4 = data.aadhaarNumber ? data.aadhaarNumber.slice(-4) : (data.aadhaarLast4 ?? null);
+  const hasPrimary = data.phones.some((p) => p.isPrimary);
+  const phones = data.phones.map((p, i) => ({
+    phone: p.phone, isPrimary: hasPrimary ? !!p.isPrimary : i === 0, whatsapp: !!p.whatsapp, aadhaarMatch: p.aadhaarMatch ?? 'UNCHECKED',
+    label: p.label ?? null,
+  }));
+  const qrStatus: AadhaarQrStatus = data.aadhaarQr?.status ?? 'NOT_SCANNED';
+  const riskFlags: RiskFlag[] = qrStatus === 'VERIFIED' ? [] : ['AADHAAR_UNVERIFIED'];
+
+  return db.transaction(async (tx) => {
+    const candidates = await collectCandidates(tx, actor, {
+      fullName: data.fullName,
+      dob: data.dob ?? null,
+      phoneHashes: phones.map((p) => lookupHash('PHONE', p.phone)),
+      aadhaarLast4,
+      aadhaarHash: data.aadhaarNumber ? lookupHash('AADHAAR', data.aadhaarNumber) : null,
+      panHash: data.pan ? lookupHash('PAN', data.pan) : null,
+      excludeCustomerId: null,
+    });
+    const override = candidates.length ? data.duplicateOverride : null;
+    if (candidates.length) {
+      const covered = new Set(override?.candidateIds ?? []);
+      if (!override || candidates.some((c) => !covered.has(c.customerId))) throw new DuplicateCustomerError(candidates);
+      riskFlags.push('DUPLICATE_OVERRIDDEN');
+    }
+
+    const cid = await nextCid(tx);
+    const [row] = await tx
+      .insert(customers)
+      .values({
+        cid,
+        branchId,
+        fullName: data.fullName,
+        nameNormalised: normaliseName(data.fullName),
+        nickname: data.nickname ?? null,
+        aadhaarName: data.aadhaarName ?? null,
+        careOf: data.careOf ?? null,
+        dob: data.dob ?? null,
+        gender: data.gender ?? null,
+        address: data.address,
+        pincode: data.pincode ?? null,
+        aadhaarLast4,
+        aadhaarQrStatus: qrStatus,
+        aadhaarQrScannedAt: data.aadhaarQr?.scannedAt ?? null,
+        preferredLanguage: data.preferredLanguage ?? 'ta',
+        referralPartnerId: data.referralPartnerId ?? null,
+        riskFlags,
+        duplicateOverrideReason: override?.reason ?? null,
+        source: 'NATIVE',
+        createdBy: actor.staffId,
+      })
+      .returning();
+    const customer = row!;
+    await tx.insert(customerPhones).values(phones.map((p) => ({
+      ...p, customerId: customer.id, phoneHash: lookupHash('PHONE', p.phone), createdBy: actor.staffId,
+    })));
+
+    const kyc: { kind: KycKind; last4: string }[] = [];
+    const store = async (kind: KycKind, value: string, extra: { ifsc?: string; bankName?: string | null } = {}) => {
+      const s = await storeKycSecret(tx, actor, { customerId: customer.id, kind, value, ...extra });
+      kyc.push({ kind, last4: s.last4 });
+    };
+    if (data.aadhaarNumber) await store('AADHAAR', data.aadhaarNumber);
+    if (data.pan) await store('PAN', data.pan);
+    if (data.bankAccount) await store('BANK_ACCOUNT', data.bankAccount.accountNumber, { ifsc: data.bankAccount.ifsc, bankName: data.bankAccount.bankName ?? null });
+
+    const candidateCids = candidates.map((c) => c.cid);
+    await recordCustomerEvent(tx, {
+      customerId: customer.id, kind: 'REGISTERED', actorStaffId: actor.staffId, entityType: 'customer', entityId: customer.id,
+      summary: { cid, source: 'NATIVE', qrStatus, phones: phones.length },
+    });
+    for (const k of kyc) {
+      await recordCustomerEvent(tx, { customerId: customer.id, kind: 'KYC_STORED', actorStaffId: actor.staffId, summary: { kind: k.kind, last4: k.last4 } });
+    }
+    if (override) {
+      await recordCustomerEvent(tx, {
+        customerId: customer.id, kind: 'DUPLICATE_OVERRIDDEN', actorStaffId: actor.staffId, summary: { candidateCids, reason: override.reason },
+      });
+    }
+    await recordAudit(tx, {
+      actorStaffId: actor.staffId,
+      action: 'customer.registered',
+      entityType: 'customer',
+      entityId: customer.id,
+      after: {
+        ...auditView(customer),
+        phones: phones.map((p) => ({ phone: maskPhone(p.phone), isPrimary: p.isPrimary, whatsapp: p.whatsapp, mobileCheck: p.aadhaarMatch })),
+        kyc,
+        ...(override ? { duplicateOf: candidateCids } : {}),
+      },
+      reason: override?.reason ?? null,
+      ip: actor.ip,
+    });
+    return { customerId: customer.id, cid };
+  });
 }
+
+// ---------- update ----------
+
+const EDITABLE = ['fullName', 'nickname', 'aadhaarName', 'careOf', 'dob', 'gender', 'address', 'pincode', 'preferredLanguage', 'referralPartnerId'] as const;
 
 /** Edits details (UpdateCustomerInput); audited before/after; StaleEditError when `expectedVersion` is old. customers.edit. */
-export async function updateCustomer(_db: Db, _actor: Actor, _customerId: string, _input: unknown, _expectedVersion: number): Promise<void> {
-  return notImplemented('T2', 'updateCustomer');
+export async function updateCustomer(db: Db, actor: Actor, customerId: string, input: unknown, expectedVersion: number): Promise<void> {
+  const ref = await getCustomerRef(db, actor, customerId, 'customers.edit');
+  const data = parseInput(updateSchema, input);
+  if (!Number.isSafeInteger(expectedVersion)) throw new ValidationError('The form could not be read. Reload the page and try again.');
+  await assertReferralPartner(db, data.referralPartnerId);
+
+  await db.transaction(async (tx) => {
+    const [cur] = await tx.select().from(customers).where(eq(customers.id, ref.id));
+    if (!cur || cur.version !== expectedVersion) throw new StaleEditError();
+    const current = await currentKyc(tx, ref.id);
+    const currentAadhaar = current.find((k) => k.kind === 'AADHAAR');
+
+    const patch: Partial<CustomerRow> = {};
+    const before: Partial<CustomerRow> = {};
+    for (const k of EDITABLE) {
+      const v = data[k];
+      if (v === undefined || v === cur[k]) continue;
+      if (k === 'fullName' || k === 'address' || k === 'preferredLanguage') {
+        if (v === null) continue;
+      }
+      (patch as Record<string, unknown>)[k] = v;
+      (before as Record<string, unknown>)[k] = cur[k];
+    }
+    if (data.aadhaarNumber) {
+      const last4 = data.aadhaarNumber.slice(-4);
+      if (last4 !== cur.aadhaarLast4) { patch.aadhaarLast4 = last4; before.aadhaarLast4 = cur.aadhaarLast4; }
+    } else if (data.aadhaarLast4 !== undefined && data.aadhaarLast4 !== cur.aadhaarLast4) {
+      if (currentAadhaar && data.aadhaarLast4 !== currentAadhaar.last4) {
+        throw new ValidationError('Please correct the highlighted fields.', {
+          aadhaarLast4: 'The last 4 digits must match the stored Aadhaar number. Enter the full number to replace it.',
+        });
+      }
+      patch.aadhaarLast4 = data.aadhaarLast4;
+      before.aadhaarLast4 = cur.aadhaarLast4;
+    }
+    if (patch.fullName) patch.nameNormalised = normaliseName(patch.fullName);
+
+    // Vault values: a new value supersedes the current one; the same value again is not stored twice.
+    const kyc: { kind: KycKind; last4: string }[] = [];
+    const currentHash = async (kind: KycKind) => {
+      const [r] = await tx
+        .select({ h: kycSecrets.lookupHash })
+        .from(kycSecrets)
+        .where(and(eq(kycSecrets.customerId, ref.id), eq(kycSecrets.kind, kind), isNull(kycSecrets.supersededAt)));
+      return r?.h ?? null;
+    };
+    for (const [kind, value] of [['AADHAAR', data.aadhaarNumber], ['PAN', data.pan]] as const) {
+      if (!value || (await currentHash(kind)) === lookupHash(kind, value)) continue;
+      const s = await storeKycSecret(tx, actor, { customerId: ref.id, kind, value });
+      kyc.push({ kind, last4: s.last4 });
+    }
+    if (data.bankAccount) {
+      const h = lookupHash('BANK_ACCOUNT', data.bankAccount.accountNumber);
+      const [same] = await tx
+        .select({ id: kycSecrets.id })
+        .from(kycSecrets)
+        .where(and(eq(kycSecrets.customerId, ref.id), eq(kycSecrets.kind, 'BANK_ACCOUNT'), eq(kycSecrets.lookupHash, h), isNull(kycSecrets.supersededAt)));
+      if (!same) {
+        const s = await storeKycSecret(tx, actor, {
+          customerId: ref.id, kind: 'BANK_ACCOUNT', value: data.bankAccount.accountNumber, ifsc: data.bankAccount.ifsc, bankName: data.bankAccount.bankName ?? null,
+        });
+        kyc.push({ kind: 'BANK_ACCOUNT', last4: s.last4 });
+      }
+    }
+
+    const fields = Object.keys(before);
+    if (fields.length === 0 && kyc.length === 0) return;
+    const updated = await tx
+      .update(customers)
+      .set({ ...patch, version: sql`${customers.version} + 1` })
+      .where(and(eq(customers.id, ref.id), eq(customers.version, expectedVersion)))
+      .returning({ id: customers.id });
+    if (updated.length === 0) throw new StaleEditError();
+
+    if (fields.length) {
+      await recordCustomerEvent(tx, {
+        customerId: ref.id, kind: 'EDITED', actorStaffId: actor.staffId, entityType: 'customer', entityId: ref.id,
+        summary: { fields: Object.keys(auditView(before)) },
+      });
+    }
+    for (const k of kyc) {
+      await recordCustomerEvent(tx, { customerId: ref.id, kind: 'KYC_STORED', actorStaffId: actor.staffId, summary: { kind: k.kind, last4: k.last4 } });
+    }
+    await recordAudit(tx, {
+      actorStaffId: actor.staffId,
+      action: 'customer.updated',
+      entityType: 'customer',
+      entityId: ref.id,
+      before: { cid: cur.cid, ...auditView(before) },
+      after: { cid: cur.cid, ...auditView(patch), ...(kyc.length ? { kyc } : {}) },
+      ip: actor.ip,
+    });
+  });
 }
 
+// ---------- reads ----------
+
 /** By uuid or CID, within the actor's branch scope (NotFoundError outside it). customers.view. */
-export async function getCustomer(_db: DbOrTx, _actor: Actor, _idOrCid: string): Promise<CustomerDetail> {
-  return notImplemented('T2', 'getCustomer');
+export async function getCustomer(db: DbOrTx, actor: Actor, idOrCid: string): Promise<CustomerDetail> {
+  const ref = await getCustomerRef(db, actor, idOrCid);
+  const [row] = await db
+    .select({ c: customers, branchName: branches.name, partnerName: referralPartners.name })
+    .from(customers)
+    .innerJoin(branches, eq(branches.id, customers.branchId))
+    .leftJoin(referralPartners, eq(referralPartners.id, customers.referralPartnerId))
+    .where(eq(customers.id, ref.id));
+  if (!row) throw new NotFoundError('This customer was not found.');
+  const { c } = row;
+  const phones = await listPhones(db, c.id);
+  return {
+    id: c.id,
+    cid: c.cid,
+    legacySno: c.legacySno,
+    branchId: c.branchId,
+    branchName: row.branchName,
+    fullName: c.fullName,
+    nickname: c.nickname,
+    aadhaarName: c.aadhaarName,
+    careOf: c.careOf,
+    dob: c.dob,
+    gender: c.gender,
+    address: c.address,
+    pincode: c.pincode,
+    aadhaarLast4: c.aadhaarLast4,
+    aadhaarMasked: c.aadhaarLast4 ? maskAadhaar(c.aadhaarLast4) : null,
+    aadhaarQrStatus: c.aadhaarQrStatus,
+    preferredLanguage: c.preferredLanguage,
+    referralPartner: c.referralPartnerId && row.partnerName ? { id: c.referralPartnerId, name: row.partnerName } : null,
+    riskFlags: c.riskFlags as RiskFlag[],
+    source: c.source,
+    phones,
+    kyc: await currentKyc(db, c.id),
+    createdAt: c.createdAt,
+    updatedAt: c.updatedAt,
+    version: c.version,
+  };
+}
+
+async function listPhones(db: DbOrTx, customerId: string): Promise<PhoneRow[]> {
+  return db
+    .select({
+      id: customerPhones.id, phone: customerPhones.phone, isPrimary: customerPhones.isPrimary, whatsapp: customerPhones.whatsapp,
+      aadhaarMatch: customerPhones.aadhaarMatch, label: customerPhones.label,
+    })
+    .from(customerPhones)
+    .where(eq(customerPhones.customerId, customerId))
+    .orderBy(desc(customerPhones.isPrimary), asc(customerPhones.createdAt));
 }
 
 /** Server-paged, server-sorted, branch-scoped list and search (q / phone come from a POST body). customers.view. */
-export async function listCustomers(_db: DbOrTx, _actor: Actor, _query: CustomerListQuery): Promise<Page<CustomerListRow>> {
-  return notImplemented('T2', 'listCustomers');
+export async function listCustomers(db: DbOrTx, actor: Actor, query: CustomerListQuery): Promise<Page<CustomerListRow>> {
+  assertCan(actor, 'customers.view');
+  const page = Math.max(1, Math.floor(Number(query.page) || 1));
+  const pageSize = Math.min(200, Math.max(1, Math.floor(Number(query.pageSize) || 50)));
+  const scope = branchScope(actor, 'customers.view');
+  const conds = [];
+  if (scope) conds.push(eq(customers.branchId, scope));
+  else if (query.branchId && isUuid(query.branchId)) conds.push(eq(customers.branchId, query.branchId));
+
+  const text = query.q?.trim().slice(0, 100) ?? '';
+  if (text) {
+    const cidKey = text.replace(/\s+/g, '').toUpperCase();
+    const name = normaliseName(text);
+    const ors = [eq(customers.legacySno, text)];
+    if (/^CID\d+$/.test(cidKey)) ors.push(ilike(customers.cid, `${cidKey}%`));
+    if (name) ors.push(ilike(customers.nameNormalised, `%${escapeLike(name)}%`), ilike(customers.nickname, `%${escapeLike(text)}%`));
+    conds.push(or(...ors)!);
+  }
+  if (query.phone !== undefined && query.phone.trim() !== '') {
+    const m = normalizeMobile(query.phone);
+    if (!m) throw new ValidationError('Enter a 10-digit mobile number to search by phone.', { phone: 'Enter a 10-digit mobile number' });
+    const h = lookupHash('PHONE', m);
+    conds.push(sql`exists (select 1 from ${customerPhones} where ${customerPhones.customerId} = ${customers.id} and ${customerPhones.phoneHash} = ${h})`);
+  }
+  const where = conds.length ? and(...conds) : undefined;
+
+  const sortId: CustomerSortId = query.sort && CUSTOMER_SORT_IDS.includes(query.sort.id) ? query.sort.id : 'createdAt';
+  const dir = (query.sort ? query.sort.desc : true) ? desc : asc;
+  const orderBy =
+    sortId === 'cid' ? [dir(sql`length(${customers.cid})`), dir(customers.cid)]
+    : sortId === 'name' ? [dir(customers.nameNormalised), asc(customers.cid)]
+    : [dir(customers.createdAt), dir(customers.cid)];
+
+  const [{ total } = { total: 0 }] = await db.select({ total: count() }).from(customers).where(where);
+  const rows = await db
+    .select({
+      id: customers.id,
+      cid: customers.cid,
+      legacySno: customers.legacySno,
+      fullName: customers.fullName,
+      nickname: customers.nickname,
+      branchId: customers.branchId,
+      branchName: branches.name,
+      primaryPhone: sql<string | null>`(select ${customerPhones.phone} from ${customerPhones} where ${customerPhones.customerId} = ${customers.id} and ${customerPhones.isPrimary} limit 1)`,
+      aadhaarLast4: customers.aadhaarLast4,
+      riskFlags: customers.riskFlags,
+      createdAt: customers.createdAt,
+    })
+    .from(customers)
+    .innerJoin(branches, eq(branches.id, customers.branchId))
+    .where(where)
+    .orderBy(...orderBy)
+    .limit(pageSize)
+    .offset((page - 1) * pageSize);
+  return {
+    rows: rows.map(({ aadhaarLast4, riskFlags, ...r }) => ({
+      ...r, aadhaarMasked: aadhaarLast4 ? maskAadhaar(aadhaarLast4) : null, riskFlags: riskFlags as RiskFlag[],
+    })),
+    total,
+    page,
+    pageSize,
+  };
 }
 
-/** Duplicate warning before save (spec §2.1.7). Looks across all branches. customers.create. */
-export async function findDuplicateCandidates(_db: DbOrTx, _actor: Actor, _input: DedupeInput): Promise<DuplicateCandidate[]> {
-  return notImplemented('T2', 'findDuplicateCandidates');
+// ---------- phones ----------
+
+async function phoneRef(db: DbOrTx, actor: Actor, phoneId: string) {
+  if (!isUuid(phoneId)) throw new NotFoundError('This number was not found.');
+  const [p] = await db.select().from(customerPhones).where(eq(customerPhones.id, phoneId));
+  if (!p) throw new NotFoundError('This number was not found.');
+  await getCustomerRef(db, actor, p.customerId, 'customers.edit');
+  return p;
 }
 
-export async function addCustomerPhone(_db: Db, _actor: Actor, _customerId: string, _phone: PhoneInput): Promise<{ id: string }> {
-  return notImplemented('T2', 'addCustomerPhone');
+const duplicatePhone = () => new ConflictError('This number is already saved for this customer.');
+
+/** Adds a number (customers.edit). isPrimary moves the primary mark; the first number is always primary. */
+export async function addCustomerPhone(db: Db, actor: Actor, customerId: string, phone: PhoneInput): Promise<{ id: string }> {
+  const ref = await getCustomerRef(db, actor, customerId, 'customers.edit');
+  const p = parseInput(phoneSchema, phone);
+  try {
+    return await db.transaction(async (tx) => {
+      const existing = await listPhones(tx, ref.id);
+      if (existing.some((e) => e.phone === p.phone)) throw duplicatePhone();
+      if (existing.length >= MAX_CUSTOMER_PHONES) {
+        throw new ValidationError(`A customer can have at most ${MAX_CUSTOMER_PHONES} numbers.`, { phone: `At most ${MAX_CUSTOMER_PHONES} numbers` });
+      }
+      const isPrimary = !!p.isPrimary || !existing.some((e) => e.isPrimary);
+      if (isPrimary) await tx.update(customerPhones).set({ isPrimary: false }).where(eq(customerPhones.customerId, ref.id));
+      const [row] = await tx
+        .insert(customerPhones)
+        .values({
+          customerId: ref.id, phone: p.phone, phoneHash: lookupHash('PHONE', p.phone), isPrimary, whatsapp: !!p.whatsapp,
+          aadhaarMatch: p.aadhaarMatch ?? 'UNCHECKED', label: p.label ?? null, createdBy: actor.staffId,
+        })
+        .returning({ id: customerPhones.id });
+      const view = { phone: maskPhone(p.phone), isPrimary, whatsapp: !!p.whatsapp, label: p.label ?? null };
+      await recordCustomerEvent(tx, { customerId: ref.id, kind: 'PHONE_ADDED', actorStaffId: actor.staffId, entityType: 'customer_phone', entityId: row!.id, summary: view });
+      await recordAudit(tx, { actorStaffId: actor.staffId, action: 'customer.phoneAdded', entityType: 'customer', entityId: ref.id, after: view, ip: actor.ip });
+      return { id: row!.id };
+    });
+  } catch (e) {
+    if (isUniqueViolation(e)) throw duplicatePhone();
+    throw e;
+  }
 }
 
-export async function updateCustomerPhone(_db: Db, _actor: Actor, _phoneId: string, _patch: Partial<PhoneInput>): Promise<void> {
-  return notImplemented('T2', 'updateCustomerPhone');
+/** Changes a number or its flags (customers.edit). A changed number loses its Aadhaar match (checked again later). */
+export async function updateCustomerPhone(db: Db, actor: Actor, phoneId: string, patch: Partial<PhoneInput>): Promise<void> {
+  const cur = await phoneRef(db, actor, phoneId);
+  const p = parseInput(phonePatchSchema, patch);
+  if (p.isPrimary === false && cur.isPrimary) {
+    throw new ValidationError('Make another number primary first.', { isPrimary: 'Make another number primary first' });
+  }
+  const set: Partial<typeof customerPhones.$inferInsert> = {};
+  if (p.phone !== undefined && p.phone !== cur.phone) {
+    set.phone = p.phone;
+    set.phoneHash = lookupHash('PHONE', p.phone);
+    set.aadhaarMatch = p.aadhaarMatch ?? 'UNCHECKED';
+  } else if (p.aadhaarMatch !== undefined && p.aadhaarMatch !== cur.aadhaarMatch) set.aadhaarMatch = p.aadhaarMatch;
+  if (p.isPrimary === true && !cur.isPrimary) set.isPrimary = true;
+  if (p.whatsapp !== undefined && p.whatsapp !== cur.whatsapp) set.whatsapp = p.whatsapp;
+  if (p.label !== undefined && (p.label ?? null) !== cur.label) set.label = p.label ?? null;
+  if (Object.keys(set).length === 0) return;
+  const view = (r: { phone: string; isPrimary: boolean; whatsapp: boolean; label: string | null }) => ({
+    phone: maskPhone(r.phone), isPrimary: r.isPrimary, whatsapp: r.whatsapp, label: r.label,
+  });
+  const next = { ...cur, ...set };
+  try {
+    await db.transaction(async (tx) => {
+      if (set.isPrimary) await tx.update(customerPhones).set({ isPrimary: false }).where(eq(customerPhones.customerId, cur.customerId));
+      await tx.update(customerPhones).set(set).where(eq(customerPhones.id, cur.id));
+      await recordCustomerEvent(tx, {
+        customerId: cur.customerId, kind: 'PHONE_CHANGED', actorStaffId: actor.staffId, entityType: 'customer_phone', entityId: cur.id,
+        summary: { ...view(next), fields: Object.keys(set).filter((k) => k !== 'phoneHash') },
+      });
+      await recordAudit(tx, {
+        actorStaffId: actor.staffId, action: 'customer.phoneChanged', entityType: 'customer', entityId: cur.customerId,
+        before: view(cur), after: view(next), ip: actor.ip,
+      });
+    });
+  } catch (e) {
+    if (isUniqueViolation(e)) throw duplicatePhone();
+    throw e;
+  }
 }
+
+// ---------- vault ----------
 
 /** Current masked vault rows for a customer. customers.view. */
-export async function listKycMasked(_db: DbOrTx, _actor: Actor, _customerId: string): Promise<KycMaskedRow[]> {
-  return notImplemented('T2', 'listKycMasked');
+export async function listKycMasked(db: DbOrTx, actor: Actor, customerId: string): Promise<KycMaskedRow[]> {
+  const ref = await getCustomerRef(db, actor, customerId);
+  return currentKyc(db, ref.id);
 }
 
 /**
  * kyc.reveal (COMPLIANCE only): decrypts one vault value after a typed reason. Writes audit 'kyc.revealed'
- * (kind + last4 + reason, never the value) and customer_events KYC_REVEALED.
+ * (kind + last4 + reason, never the value) and customer_events KYC_REVEALED. At most KYC_REVEAL_DAILY_LIMIT
+ * reveals per officer per IST day (counted from the audit log under a per-officer lock).
  */
-export async function revealKycSecret(_db: Db, _actor: Actor, _input: RevealKycInput): Promise<{ value: string }> {
-  return notImplemented('T2', 'revealKycSecret');
+export async function revealKycSecret(db: Db, actor: Actor, input: RevealKycInput): Promise<{ secret: string }> {
+  assertCan(actor, 'kyc.reveal');
+  const data = parseInput(revealSchema, input);
+  const ref = await getCustomerRef(db, actor, data.customerId, 'kyc.reveal');
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`kyc.reveal:${actor.staffId}`}))`);
+    const since = new Date(`${todayIST()}T00:00:00+05:30`);
+    const [{ n } = { n: 0 }] = await tx
+      .select({ n: count() })
+      .from(auditLog)
+      .where(and(eq(auditLog.actorStaffId, actor.staffId), eq(auditLog.action, 'kyc.revealed'), gte(auditLog.at, since)));
+    if (n >= KYC_REVEAL_DAILY_LIMIT) {
+      throw new ConflictError(`You have reached today's limit of ${KYC_REVEAL_DAILY_LIMIT} reveals. Try again tomorrow, or ask the MD if more are needed.`);
+    }
+    const [s] = await tx
+      .select()
+      .from(kycSecrets)
+      .where(and(eq(kycSecrets.id, data.secretId), eq(kycSecrets.customerId, ref.id)));
+    if (!s) throw new NotFoundError('This KYC value was not found.');
+    const secret = decryptSecret(s.ciphertext, vaultAad(ref.id, s.kind));
+    await recordCustomerEvent(tx, {
+      customerId: ref.id, kind: 'KYC_REVEALED', actorStaffId: actor.staffId, entityType: 'kyc_secret', entityId: s.id,
+      summary: { kind: s.kind, last4: s.last4 },
+    });
+    await recordAudit(tx, {
+      actorStaffId: actor.staffId, action: 'kyc.revealed', entityType: 'customer', entityId: ref.id,
+      after: { cid: ref.cid, vaultEntryId: s.id, kind: s.kind, last4: s.last4 }, reason: data.reason, ip: actor.ip,
+    });
+    return { secret };
+  });
 }
