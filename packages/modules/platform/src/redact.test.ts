@@ -39,6 +39,10 @@ describe('toAuditJson', () => {
     expect(toAuditJson({ a: '234123412345', b: '9876543210', c: 'GRC 5970', d: '123456789012345' }))
       .toEqual({ a: '234123412345', b: '9876543210', c: 'GRC 5970', d: '123456789012345' });
   });
+  it('never scrubs a Verhoeff-valid 12-digit run that sits inside a hex hash or id', () => {
+    const hash = `ab234123412346cd${'e'.repeat(48)}`;
+    expect(toAuditJson({ hash, id: 'x234123412346', tail: '234123412346y' })).toEqual({ hash, id: 'x234123412346', tail: '234123412346y' });
+  });
   it('scrubs a PAN-shaped value from any value', () => {
     expect(toAuditJson({ value: 'ABCPE1234F', note: 'pan abcpe1234f given' })).toEqual({ value: MASKED, note: `pan ${MASKED} given` });
   });
