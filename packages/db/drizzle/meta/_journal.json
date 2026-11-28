@@ -99,6 +99,20 @@
       "when": 1795840494900,
       "tag": "0013_stage2_customers_kyc_import",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1795843852551,
+      "tag": "0014_stage3a_lending_core",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1795843871525,
+      "tag": "0015_stage3a_guards",
+      "breakpoints": true
     }
   ]
 }

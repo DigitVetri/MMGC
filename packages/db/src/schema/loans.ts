@@ -1,11 +1,13 @@
 import { sql } from 'drizzle-orm';
 import {
-  bigint, check, date, foreignKey, index, integer, jsonb, pgEnum, pgTable, text, timestamp, unique, uniqueIndex, uuid,
+  bigint, check, date, foreignKey, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid,
 } from 'drizzle-orm/pg-core';
 import { LOAN_EVENT_KINDS, LOAN_SOURCES, LOAN_STATUSES } from '@mmgc/domain';
 import { customers } from './customers';
+import { appraisals, goldLots } from './gold';
 import { importBatches } from './imports';
-import { loanTypeEnum, schemeVersions, schemes } from './lending';
+import { goldRates, loanTypeEnum, schemeVersions, schemes } from './lending';
+import { documentTemplateVersions } from './templates';
 import { concerns, staff } from './org';
 
 export const loanStatusEnum = pgEnum('loan_status', LOAN_STATUSES);
@@ -43,11 +45,20 @@ export const loans = pgTable(
     /** Imported loans keep the sheet's terms here ("legacy terms"), e.g. { interestText: '2%', emi: '…' }. */
     legacyTerms: jsonb('legacy_terms'),
     importBatchId: uuid('import_batch_id').references(() => importBatches.id),
+    // Stage 3a (native gold loans; null for imported loans). The originating request is requests.loan_id.
+    /** The appraisal the loan was booked on. */
+    appraisalId: uuid('appraisal_id').references(() => appraisals.id),
+    /** The gold lot holding this loan's jewels. A renewal points the new loan at the same lot. */
+    goldLotId: uuid('gold_lot_id').references(() => goldLots.id),
+    /** The agreement template version the loan was booked with. */
+    agreementTemplateId: uuid('agreement_template_id').references(() => documentTemplateVersions.id),
     createdBy: uuid('created_by').references(() => staff.id),
     createdAt: ts('created_at').notNull().defaultNow(),
     updatedAt: ts('updated_at').notNull().defaultNow().$onUpdate(() => new Date()),
   },
   (t) => [
+    // One open loan per gold lot.
+    uniqueIndex('loans_one_open_per_lot').on(t.goldLotId).where(sql`${t.goldLotId} IS NOT NULL AND ${t.status} <> 'CLOSED'`),
     unique('loans_concern_sub_head').on(t.concernId, t.subHead),
     foreignKey({ columns: [t.schemeId, t.schemeVersion], foreignColumns: [schemeVersions.schemeId, schemeVersions.version], name: 'loans_scheme_version_fk' }),
     check('loans_principal', sql`${t.principalPaise} >= 0`),
@@ -84,4 +95,18 @@ export const loanEvents = pgTable(
     check('loan_events_seq', sql`${t.seq} >= 1`),
     check('loan_events_opening_non_negative', sql`${t.kind} <> 'OPENING_BALANCE' OR (${t.principalPaise} >= 0 AND ${t.interestPaise} >= 0)`),
   ],
+);
+
+/**
+ * The approved gold_rates rows a loan was booked with, one per purity (D8: loans pin the gold-rate id they used).
+ * Append-only (DB guard).
+ */
+export const loanGoldRates = pgTable(
+  'loan_gold_rates',
+  {
+    loanId: uuid('loan_id').notNull().references(() => loans.id),
+    purity: integer('purity').notNull(),
+    goldRateId: uuid('gold_rate_id').notNull().references(() => goldRates.id),
+  },
+  (t) => [primaryKey({ columns: [t.loanId, t.purity] })],
 );
