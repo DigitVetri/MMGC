@@ -6,4 +6,5 @@ export * from './vault';
 export * from './customers';
 export * from './relationships';
 export * from './loans-read';
+export * from './customer360';
 export { notImplemented } from './not-implemented';

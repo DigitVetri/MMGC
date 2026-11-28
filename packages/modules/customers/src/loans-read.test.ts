@@ -1,0 +1,114 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createTestDb, type TestDb } from '@mmgc/db/testing';
+import { complaints, customerChecklistItems, documents } from '@mmgc/db';
+import { NotFoundError } from '@mmgc/platform';
+import { makeStaff, type TestStaff } from '@mmgc/platform/testing';
+import { getCustomer360Header } from './customer360';
+import { getCustomerOverview, listCustomerLoans, loanTypeSplit, sumLoanTypeSplit } from './loans-read';
+import { insertCustomer, insertLoan, makeStaffIn, seedBranchRow, seedConcernRow } from './test-fixtures';
+import type { CustomerLoanRow } from './types';
+
+let t: TestDb;
+let ops: TestStaff;
+let opsB2: TestStaff;
+let md: TestStaff;
+let follow: TestStaff;
+let custId: string;
+let emptyCustId: string;
+
+beforeAll(async () => {
+  t = await createTestDb();
+  ops = await makeStaff(t.db, { roles: ['OPERATIONS'] });
+  md = await makeStaff(t.db, { roles: ['MD'] });
+  follow = await makeStaff(t.db, { roles: ['COLLECTION'], name: 'Dheepak' });
+  const b2 = await seedBranchRow(t.db, 'B2');
+  opsB2 = await makeStaffIn(t.db, ['OPERATIONS'], b2.id);
+  const grc = await seedConcernRow(t.db, 'GRC');
+  const max = await seedConcernRow(t.db, 'MAX');
+  const c = await insertCustomer(t.db, { branchId: ops.actor.branchId, name: 'Kumar', cid: 'CID0187', legacySno: '12', aadhaarLast4: '2346', phones: ['9876543210', '9123456780'], riskFlags: ['AADHAAR_UNVERIFIED'] });
+  custId = c.id;
+  emptyCustId = (await insertCustomer(t.db, { branchId: ops.actor.branchId, name: 'Nobody' })).id;
+  await insertLoan(t.db, { customerId: custId, concernId: grc.id, type: 'GOLD', subHead: 'GRC 5970', principal: 10_000_000n, pendingPrincipal: 8_000_000n, pendingInterest: 120_050n, legacySno: '12', followByStaffId: follow.id, roiBps: 200, loanDate: '2025-04-01' });
+  await insertLoan(t.db, { customerId: custId, concernId: grc.id, type: 'GOLD', subHead: 'GRC 5971', principal: 5_000_000n, pendingPrincipal: 5_000_000n, pendingInterest: 99n });
+  await insertLoan(t.db, { customerId: custId, concernId: max.id, type: 'BIKE', subHead: 'MAX578', principal: 6_000_000n, pendingPrincipal: 2_500_000n, pendingInterest: 0n, vehicleNo: 'TN38AB1234', supportStaffId: follow.id });
+  await insertLoan(t.db, { customerId: custId, concernId: max.id, type: 'UNSECURED', subHead: 'MAX590', principal: 100_000n, status: 'CLOSED' });
+  await t.db.insert(complaints).values([
+    { customerId: custId, category: 'SERVICE', description: 'Slow', dueDate: '2026-12-01', createdBy: ops.id },
+    { customerId: custId, category: 'GOLD', description: 'Done', dueDate: '2026-12-01', status: 'CLOSED', resolution: 'ok', resolvedBy: ops.id, resolvedAt: new Date(), createdBy: ops.id },
+  ]);
+});
+afterAll(async () => { await t.drop(); });
+
+describe('listCustomerLoans', () => {
+  it('returns every loan with its balance derived from loan events, concern and staff names', async () => {
+    const rows = await listCustomerLoans(t.db, ops.actor, custId);
+    expect(rows.map((r) => r.subHead)).toEqual(['GRC 5970', 'GRC 5971', 'MAX590', 'MAX578']);
+    const first = rows[0]!;
+    expect(first).toMatchObject({
+      concernCode: 'GRC', type: 'GOLD', legacySno: '12', status: 'OPEN', source: 'NATIVE', principalPaise: 10_000_000n,
+      roiBpsPerMonth: 200, loanDate: '2025-04-01', followByName: 'Dheepak', supportName: null,
+    });
+    expect(first.balance).toMatchObject({ principalPaise: 8_000_000n, interestPaise: 120_050n, totalPaise: 8_120_050n, asOf: '2026-11-01', monthsDue: 2, lastPaidPaise: 150_000n });
+    const closed = rows.find((r) => r.subHead === 'MAX590')!;
+    expect(closed.balance.totalPaise).toBe(0n);
+    expect(closed.balance.asOf).toBeNull();
+    expect(rows.find((r) => r.subHead === 'MAX578')!.vehicleNo).toBe('TN38AB1234');
+  });
+  it('is branch-scoped (another branch sees not found) and needs loans.view', async () => {
+    await expect(listCustomerLoans(t.db, opsB2.actor, custId)).rejects.toThrow(NotFoundError);
+    expect((await listCustomerLoans(t.db, md.actor, custId)).length).toBe(4);
+    const it = await makeStaff(t.db, { roles: ['IT_ADMIN'] });
+    await expect(listCustomerLoans(t.db, it.actor, custId)).rejects.toThrow(/permission/);
+  });
+});
+
+describe('loanTypeSplit (F3)', () => {
+  it('lists Gold / Unsecured / Bike / Car in order with zero rows, counts and totals', async () => {
+    const split = loanTypeSplit(await listCustomerLoans(t.db, ops.actor, custId));
+    expect(split).toEqual([
+      { type: 'GOLD', count: 2, principalPaise: 15_000_000n, outstandingPaise: 13_000_000n, interestDuePaise: 120_149n },
+      { type: 'UNSECURED', count: 1, principalPaise: 100_000n, outstandingPaise: 0n, interestDuePaise: 0n },
+      { type: 'BIKE', count: 1, principalPaise: 6_000_000n, outstandingPaise: 2_500_000n, interestDuePaise: 0n },
+      { type: 'CAR', count: 0, principalPaise: 0n, outstandingPaise: 0n, interestDuePaise: 0n },
+    ]);
+    expect(sumLoanTypeSplit(split)).toEqual({ count: 4, principalPaise: 21_100_000n, outstandingPaise: 15_500_000n, interestDuePaise: 120_149n });
+  });
+  it('is all zeros for no loans', () => {
+    const split = loanTypeSplit([] as CustomerLoanRow[]);
+    expect(split.map((s) => s.type)).toEqual(['GOLD', 'UNSECURED', 'BIKE', 'CAR']);
+    expect(split.every((s) => s.count === 0 && s.principalPaise === 0n)).toBe(true);
+  });
+});
+
+describe('getCustomerOverview', () => {
+  it('sums opening balances, counts open loans and complaints, worst LTV is a Stage 2 placeholder', async () => {
+    const o = await getCustomerOverview(t.db, ops.actor, custId);
+    expect(o).toMatchObject({
+      outstandingPaise: 15_500_000n, interestDuePaise: 120_149n, worstLtvBps: null, riskFlags: ['AADHAAR_UNVERIFIED'], openLoans: 3, openComplaints: 1,
+    });
+  });
+  it('lists required registration checklist items not with us (a current document also counts)', async () => {
+    expect((await getCustomerOverview(t.db, ops.actor, emptyCustId)).missingDocuments).toEqual(['Aadhaar', 'Photo']);
+    await t.db.insert(customerChecklistItems).values({ customerId: emptyCustId, requestType: 'REGISTRATION', itemCode: 'AADHAAR', status: 'WITH_US', markedBy: ops.id, markedAt: new Date() });
+    await t.db.insert(documents).values({
+      customerId: emptyCustId, type: 'PHOTO', category: 'IDENTITY', s3Key: `vault/customers/${emptyCustId}/p.jpg`, sha256: 'a'.repeat(64),
+      mime: 'image/jpeg', sizeBytes: 10, uploadedBy: ops.id,
+    });
+    expect((await getCustomerOverview(t.db, ops.actor, emptyCustId)).missingDocuments).toEqual([]);
+  });
+  it('is branch-scoped', async () => {
+    await expect(getCustomerOverview(t.db, opsB2.actor, custId)).rejects.toThrow(NotFoundError);
+  });
+});
+
+describe('getCustomer360Header', () => {
+  it('finds by CID with masked Aadhaar, phones, flags and the loans\' follow-by / support staff', async () => {
+    const h = await getCustomer360Header(t.db, ops.actor, 'cid0187');
+    expect(h).toMatchObject({
+      id: custId, cid: 'CID0187', legacySno: '12', fullName: 'Kumar', aadhaarMasked: 'XXXX XXXX 2346', riskFlags: ['AADHAAR_UNVERIFIED'],
+      followBy: ['Dheepak'], support: ['Dheepak'], referralPartner: null, preferredLanguage: 'ta',
+    });
+    expect(h.phones.map((p) => [p.phone, p.isPrimary])).toEqual([['9876543210', true], ['9123456780', false]]);
+    await expect(getCustomer360Header(t.db, opsB2.actor, 'CID0187')).rejects.toThrow(NotFoundError);
+  });
+});
