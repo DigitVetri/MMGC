@@ -53,8 +53,13 @@ export interface AadhaarQrData {
   /** First 4 characters of referenceId (stored as customers.aadhaar_last4). */
   aadhaarLast4: string;
   name: string;
-  /** YYYY-MM-DD, or null if the QR has an unreadable date. */
+  /** YYYY-MM-DD, or null if the QR has an unreadable date (or only a year). */
   dob: string | null;
+  /**
+   * Year of birth: from the full date, or from a year-only DOB field ("1980" — UIDAI prints only the year for some
+   * residents). Null when neither is readable or the year is implausible (before 1900 or in the future).
+   */
+  yearOfBirth: number | null;
   /** 'M' | 'F' | 'T' as printed. */
   gender: 'M' | 'F' | 'T' | null;
   careOf: string;
@@ -166,6 +171,11 @@ function parseDob(raw: string): string | null {
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === iso ? iso : null;
 }
 
+function parseYearOfBirth(raw: string, dob: string | null): number | null {
+  const y = dob ? Number(dob.slice(0, 4)) : /^\d{4}$/.test(raw.trim()) ? Number(raw.trim()) : null;
+  return y !== null && y >= 1900 && y <= new Date().getUTCFullYear() ? y : null;
+}
+
 function parseGender(raw: string): AadhaarQrData['gender'] {
   const g = raw.trim().toUpperCase();
   return g === 'M' || g === 'F' || g === 'T' ? g : null;
@@ -231,6 +241,7 @@ export function decodeSecureQr(qrText: string): AadhaarQrDecoded {
       aadhaarLast4: f.referenceId.slice(0, 4),
       name: f.name,
       dob: parseDob(f.dob),
+      yearOfBirth: parseYearOfBirth(f.dob, parseDob(f.dob)),
       gender: parseGender(f.gender),
       careOf: f.careOf,
       house: f.house,

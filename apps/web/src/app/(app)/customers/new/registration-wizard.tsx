@@ -246,7 +246,7 @@ export function RegistrationWizard({
                 <dl className="grid gap-3 text-sm sm:grid-cols-2">
                   <Summary label={t('fields.fullName')} value={data.qr.name} />
                   <Summary label={t('fields.aadhaar')} value={maskAadhaar(data.qr.aadhaarLast4)} />
-                  <Summary label={t('fields.dob')} value={formatDateIN(data.qr.dob)} />
+                  <Summary label={t('fields.dob')} value={data.qr.dob ? formatDateIN(data.qr.dob) : data.qr.yearOfBirth ? String(data.qr.yearOfBirth) : ''} />
                   <Summary label={t('fields.address')} value={data.qr.address} />
                 </dl>
                 <Button variant="secondary" onClick={clearQr}>{t('aadhaar.scanAgain')}</Button>

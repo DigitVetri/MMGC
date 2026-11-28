@@ -14,7 +14,7 @@ export function AadhaarScanSummary({ result }: { result: Ok }) {
   const rows: [string, string][] = [
     [t('summary.name'), d.name || none],
     [t('summary.aadhaar'), maskAadhaar(d.aadhaarLast4)],
-    [t('summary.dob'), d.dob ?? none],
+    [t('summary.dob'), d.dob ?? (d.yearOfBirth !== null ? String(d.yearOfBirth) : none)],
     [t('summary.gender'), d.gender ? t(`gender.${d.gender}`) : none],
     [t('summary.careOf'), d.careOf || none],
     [t('summary.address'), d.address || none],

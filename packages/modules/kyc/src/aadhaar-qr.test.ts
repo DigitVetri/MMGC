@@ -31,6 +31,7 @@ describe('decodeSecureQr — V2 layout', () => {
       aadhaarLast4: '1234',
       name: 'Test Synthetic Person',
       dob: '1985-08-15',
+      yearOfBirth: 1985,
       gender: 'F',
       careOf: 'D/O: Test Synthetic Parent',
       house: '12A',
@@ -92,6 +93,16 @@ describe('decodeSecureQr — V2 layout', () => {
     expect(slash.data.dob).toBe('1990-02-01');
     for (const dob of ['31-02-1990', '1990', '']) {
       expect(decodeSecureQr((await buildSecureQr({ fields: { dob } })).qrText).data.dob).toBeNull();
+    }
+  });
+
+  it('year of birth: from a full date, or from a year-only DOB (UIDAI prints only the year for some residents)', async () => {
+    const full = decodeSecureQr((await buildSecureQr({ fields: { dob: '17-05-1980' } })).qrText).data;
+    expect(full).toMatchObject({ dob: '1980-05-17', yearOfBirth: 1980 });
+    const yearOnly = decodeSecureQr((await buildSecureQr({ fields: { dob: '1980' } })).qrText).data;
+    expect(yearOnly).toMatchObject({ dob: null, yearOfBirth: 1980 });
+    for (const dob of ['', '31-02-1990', '0000', '19800', 'abcd', '2999']) {
+      expect(decodeSecureQr((await buildSecureQr({ fields: { dob } })).qrText).data.yearOfBirth, dob).toBeNull();
     }
   });
 

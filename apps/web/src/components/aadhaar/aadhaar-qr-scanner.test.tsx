@@ -7,7 +7,7 @@ import { AadhaarQrScanner } from './aadhaar-qr-scanner';
 import type { AadhaarScanResult } from './scan-types';
 
 const DATA = {
-  version: 'V2', referenceId: '123420261128103000123', aadhaarLast4: '1234', name: 'Test Synthetic Person', dob: '1985-08-15',
+  version: 'V2', referenceId: '123420261128103000123', aadhaarLast4: '1234', name: 'Test Synthetic Person', dob: '1985-08-15', yearOfBirth: 1985,
   gender: 'F' as const, careOf: '', house: '', street: '', landmark: '', location: '', vtc: '', postOffice: '', subDistrict: '',
   district: '', state: 'Tamil Nadu', pincode: '641001', address: 'Tamil Nadu - 641001', hasMobileHash: true, hasEmailHash: false,
 };
