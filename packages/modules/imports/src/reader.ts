@@ -71,7 +71,7 @@ function readCsv(bytes: Uint8Array, visit: (sheet: string) => SheetVisitor | nul
   const info: WorkbookInfo = { sheets: [{ name: CSV_SHEET_NAME, hidden: false }], date1904: false };
   const visitor = visit(CSV_SHEET_NAME);
   if (!visitor) return info;
-  const text = decodeText(bytes).replace(/^﻿/, '');
+  const text = decodeText(bytes).replace(/^\uFEFF/, '');
   let records: string[][];
   try {
     records = parseCsv(text, {
@@ -124,7 +124,7 @@ function streamEntries(bytes: Uint8Array, wanted: (name: string) => boolean, onT
   unzip.register(UnzipPassThrough);
   try {
     unzip.push(bytes, true);
-  } catch (e) {
+  } catch {
     if (failed.error) throw failed.error.e;
     throw new UnreadableFileError('This Excel file could not be opened. Save it again as .xlsx (Excel Workbook) and upload that.');
   }
