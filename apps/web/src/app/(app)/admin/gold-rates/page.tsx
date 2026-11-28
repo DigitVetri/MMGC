@@ -5,7 +5,7 @@ import { can, getSetting } from '@mmgc/platform';
 import { Badge, Card, CardBody, CardHeader, EmptyState, Money, PageHeader } from '@mmgc/ui';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
-import { DecideButtons, ProposeRateForm } from './rate-forms';
+import { DecideButtons, ProposeRateForm, RateChange } from './rate-forms';
 
 export default async function GoldRatesPage() {
   const user = await requireUser({ permission: 'goldRate.propose' });
@@ -58,17 +58,19 @@ export default async function GoldRatesPage() {
           <ul className="divide-y divide-line">
             {waiting.map((r) => {
               const mine = r.proposedBy === user.staff.id;
-              const approvable = canApprove && pendingForMe.some((p) => p.id === r.id);
+              const forMe = canApprove ? pendingForMe.find((p) => p.id === r.id) : undefined;
               return (
                 <li key={r.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-                  <div>
+                  <div className="space-y-1">
                     <p className="font-medium">{label(r.purity)} · <Money paise={r.ratePaisePerGram} /></p>
                     <p className="text-sm text-muted">
                       {day(r.rateDate)} · {t('proposedBy')} {r.proposedByName ?? '—'} · {format.relativeTime(r.proposedAt)}
                     </p>
                     {mine && <p className="text-sm text-warn-ink">{t('yourProposal')}</p>}
+                    {/* The approver compares against the rate it would replace before deciding. */}
+                    {forMe && <RateChange changeBps={forMe.changeBps} forApprover />}
                   </div>
-                  {approvable && <DecideButtons id={r.id} purity={label(r.purity)} rate={formatINR(r.ratePaisePerGram)} />}
+                  {forMe && <DecideButtons id={r.id} purity={label(r.purity)} rate={formatINR(r.ratePaisePerGram)} />}
                 </li>
               );
             })}

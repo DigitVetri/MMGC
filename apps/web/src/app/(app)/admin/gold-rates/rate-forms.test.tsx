@@ -7,7 +7,7 @@ import messages from '../../../../../messages/en.json';
 const decide = vi.hoisted(() => vi.fn(async () => ({ status: 'ok' as const })));
 vi.mock('./actions', () => ({ decideRateAction: decide, proposeRateAction: vi.fn() }));
 
-import { DecideButtons } from './rate-forms';
+import { DecideButtons, RateChange } from './rate-forms';
 
 afterEach(() => { cleanup(); decide.mockClear(); });
 
@@ -44,5 +44,25 @@ describe('DecideButtons', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Reject this rate' })); });
     expect(decisions()).toEqual(['REJECT']);
     expect(String((decide.mock.calls[0] as unknown as [unknown, FormData])[1].get('note'))).toBe('Typo');
+  });
+});
+
+describe('RateChange (shown beside Approve)', () => {
+  const show = (changeBps: number | null) => render(
+    <NextIntlClientProvider locale="en" messages={messages}><RateChange changeBps={changeBps} /></NextIntlClientProvider>,
+  );
+  it('shows a small fall with its sign and no warning', () => {
+    show(-50);
+    expect(screen.getByText(/Change from current rate: -0\.5%/)).toBeTruthy();
+    expect(screen.queryByText(/big change/)).toBeNull();
+  });
+  it('warns on a big change', () => {
+    show(500);
+    expect(screen.getByText(/Change from current rate: \+5%/)).toBeTruthy();
+    expect(screen.getByText(/This is a big change/)).toBeTruthy();
+  });
+  it('says there is no current rate to compare with', () => {
+    show(null);
+    expect(screen.getByText('No current rate to compare with.')).toBeTruthy();
   });
 });

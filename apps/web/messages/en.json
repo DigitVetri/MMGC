@@ -4,7 +4,15 @@
     "active": "Active", "inactive": "Inactive", "edit": "Edit", "add": "Add", "remove": "Remove",
     "saved": "Saved.", "optional": "optional", "confirm": "Confirm", "unexpectedError": "Something went wrong. Please try again. If it keeps happening, tell IT.",
     "panelPrev": "Previous", "panelNext": "Next", "panelExpand": "Open full page", "panelPosition": "{index} of {total}",
-    "number": "#", "system": "System"
+    "number": "#", "system": "System",
+    "invalidInput": "Some of the details sent are not in the right format. Reload the page and try again."
+  },
+  "errors": {
+    "title": "Something went wrong",
+    "body": "This page could not be shown. Try again. If it keeps happening, tell IT and give them the reference below.",
+    "reference": "Reference: {digest}", "tryAgain": "Try again", "goHome": "Go to My actions",
+    "notFoundTitle": "Page not found",
+    "notFoundBody": "This page does not exist, or your role cannot open it. Check the address, or go back to My actions."
   },
   "nav": {
     "sectionWork": "Work", "sectionManage": "Manage", "myActions": "My actions", "search": "Search",
@@ -37,7 +45,8 @@
     "mfaTitle": "2-step verification", "mfaHint": "Hi {name}. Open your authenticator app and enter the 6-digit code for MMGC-360.",
     "code": "6-digit code", "verify": "Verify", "badCode": "That code is not right. Use the newest code in the app and check your phone's time.",
     "otherAccount": "Sign in as someone else", "orUsePasskey": "or",
-    "passkeySignIn": "Sign in with fingerprint / Face ID", "passkeyFailed": "Fingerprint / Face ID sign-in did not work. Use your PIN."
+    "passkeySignIn": "Sign in with fingerprint / Face ID", "passkeyFailed": "Fingerprint / Face ID sign-in did not work. Use your PIN.",
+    "accountGone": "This account is no longer active, so you have been signed out. Ask IT or your manager if you need access."
   },
   "account": {
     "pinTitle": "Set your own PIN", "pinStarterHint": "You are using a starter PIN. Choose your own 6-digit PIN to continue.",
@@ -78,7 +87,7 @@
     "name": "Name", "mobile": "Mobile", "roles": "Roles", "department": "Department", "branch": "Branch", "status": "Status",
     "empty": "No staff match these filters.", "statusInactive": "Inactive", "statusLocked": "Locked",
     "statusStarterPin": "Starter PIN", "status2fa": "2-step on", "isHead": "Head of department",
-    "privilegedHint": "Only an MD can give the MD, OH or IT Admin role.", "create": "Create staff member",
+    "privilegedHint": "Only an MD can give or change the MD, OH, Accounts, Compliance or IT Admin roles.", "create": "Create staff member",
     "starterPinNotice": "Give this starter PIN to {name} in person: {pin}", "starterPinOnce": "It is shown only once. They must choose their own PIN when they first sign in.",
     "openStaff": "Open their record", "details": "Details", "saveDetails": "Save details", "rolesTitle": "Roles",
     "saveRoles": "Save roles", "security": "Sign-in and security", "resetPin": "Reset PIN",
@@ -125,8 +134,8 @@
     "minimumDays": "Minimum days charged", "graceDays": "Grace days after due date", "penalRate": "Penal interest (%)",
     "penalBasis": "Penal interest is charged on", "OVERDUE_INTEREST": "Overdue interest", "OUTSTANDING_PRINCIPAL": "Outstanding principal",
     "rounding": "Rounding", "PAISA": "To the paisa", "RUPEE": "To the nearest rupee", "RUPEE_UP": "Up to the next rupee",
-    "tenureMonths": "Tenure (months)", "maxLtvPct": "Maximum loan-to-value (%)", "ratePerGram": "Rate per gram (₹)",
-    "ratePerGramHint": "Leave blank for purities this scheme does not lend on.", "emiMethod": "EMI method", "FLAT": "Flat", "REDUCING": "Reducing balance",
+    "tenureMonths": "Tenure (months)", "maxLtvPct": "Maximum loan-to-value (%)", "loanPerGram": "Loan per gram (₹)",
+    "loanPerGramHint": "The most this scheme lends per gram of gold. Leave blank for purities this scheme does not lend on.", "emiMethod": "EMI method", "FLAT": "Flat", "REDUCING": "Reducing balance",
     "create": "Create scheme", "newVersion": "Save as version {next}",
     "fixFields": "Please correct the highlighted fields.",
     "wholeNumber": "{field} must be a whole number, like 15.",
@@ -139,6 +148,7 @@
     "today": "Current approved rates", "propose": "Propose a rate", "rateDate": "Rate date", "purity": "Purity",
     "rate": "Rate per gram (₹)", "note": "Note", "submit": "Propose rate", "proposed": "Proposed. A different MD must approve it.",
     "change": "Change from current rate: {pct}", "bigChange": "This is a big change. Please check the figure before an MD approves it.",
+    "bigChangeApprover": "This is a big change. Check the figure carefully before you approve it.", "noCurrentRate": "No current rate to compare with.",
     "pending": "Waiting for approval", "noPending": "Nothing waiting.", "approve": "Approve", "reject": "Reject",
     "rejectNote": "Reason (optional)",
     "approveConfirm": "Yes, approve {purity} at {rate}",

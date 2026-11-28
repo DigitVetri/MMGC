@@ -11,8 +11,6 @@ import {
   createStaffAction, resetPasskeysAction, resetPinAction, resetTotpAction, setActiveAction, setRolesAction, updateStaffAction,
 } from './actions';
 
-const PRIVILEGED: Role[] = ['MD', 'OH', 'IT_ADMIN'];
-
 export interface BranchOption { id: string; name: string }
 export interface StaffDetailData {
   id: string;
@@ -59,14 +57,15 @@ function DetailFields({ branches, defaults, fieldErrors }: { branches: BranchOpt
   );
 }
 
-function RoleChecks({ selected, canGrantPrivileged, error }: { selected: Role[]; canGrantPrivileged: boolean; error?: string }) {
+/** `privileged`: roles only an MD may grant (from the server's PRIVILEGED_ROLES, so the screen and the rule never differ). */
+function RoleChecks({ selected, canGrantPrivileged, privileged, error }: { selected: Role[]; canGrantPrivileged: boolean; privileged: readonly Role[]; error?: string }) {
   const t = useTranslations();
   return (
     <fieldset className="space-y-2">
       <legend className="text-sm font-medium">{t('staff.roles')}</legend>
       <div className="grid gap-2 sm:grid-cols-2">
         {ROLES.map((r) => {
-          const locked = PRIVILEGED.includes(r) && !canGrantPrivileged;
+          const locked = privileged.includes(r) && !canGrantPrivileged;
           return (
             <label key={r} className="flex min-h-11 items-center gap-2 text-sm">
               <input type="checkbox" name="roles" value={r} defaultChecked={selected.includes(r)} disabled={locked} className="size-4" />
@@ -81,7 +80,7 @@ function RoleChecks({ selected, canGrantPrivileged, error }: { selected: Role[];
   );
 }
 
-export function CreateStaffForm({ branches, canGrantPrivileged }: { branches: BranchOption[]; canGrantPrivileged: boolean }) {
+export function CreateStaffForm({ branches, canGrantPrivileged, privilegedRoles }: { branches: BranchOption[]; canGrantPrivileged: boolean; privilegedRoles: readonly Role[] }) {
   const t = useTranslations();
   const { state, pending, onSubmit } = useFormAction(createStaffAction, IDLE as ActionState<{ staffId: string; starterPin: string; name: string }>);
   const fe = state.status === 'error' ? state.fieldErrors ?? {} : {};
@@ -102,7 +101,7 @@ export function CreateStaffForm({ branches, canGrantPrivileged }: { branches: Br
       <Field label={t('staff.mobile')} htmlFor="mobile" error={fe.mobile}>
         <Input id="mobile" name="mobile" inputMode="tel" required aria-invalid={!!fe.mobile} />
       </Field>
-      <RoleChecks selected={[]} canGrantPrivileged={canGrantPrivileged} error={fe.roles} />
+      <RoleChecks selected={[]} canGrantPrivileged={canGrantPrivileged} privileged={privilegedRoles} error={fe.roles} />
       {state.status === 'error' && !Object.keys(fe).length && <Alert tone="danger">{state.message}</Alert>}
       <SubmitButton pending={pending}>{t('staff.create')}</SubmitButton>
     </form>
@@ -110,8 +109,8 @@ export function CreateStaffForm({ branches, canGrantPrivileged }: { branches: Br
 }
 
 export function StaffDetail({
-  staff, branches, canGrantPrivileged, isSelf,
-}: { staff: StaffDetailData; branches: BranchOption[]; canGrantPrivileged: boolean; isSelf: boolean }) {
+  staff, branches, canGrantPrivileged, privilegedRoles, isSelf,
+}: { staff: StaffDetailData; branches: BranchOption[]; canGrantPrivileged: boolean; privilegedRoles: readonly Role[]; isSelf: boolean }) {
   const t = useTranslations();
   const { state: upd, pending: updPending, onSubmit: updSubmit } = useFormAction(updateStaffAction, IDLE as ActionState);
   const { state: roles, pending: rolesPending, onSubmit: rolesSubmit } = useFormAction(setRolesAction, IDLE as ActionState);
@@ -144,7 +143,7 @@ export function StaffDetail({
           <h3 className="font-serif text-lg">{t('staff.rolesTitle')}</h3>
           <form method="post" onSubmit={rolesSubmit} className="space-y-4">
             {hidden}
-            <RoleChecks selected={staff.roles} canGrantPrivileged={canGrantPrivileged} />
+            <RoleChecks selected={staff.roles} canGrantPrivileged={canGrantPrivileged} privileged={privilegedRoles} />
             <Result state={roles} />
             <SubmitButton variant="secondary" pending={rolesPending}>{t('staff.saveRoles')}</SubmitButton>
           </form>

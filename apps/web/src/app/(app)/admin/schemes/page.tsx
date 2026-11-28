@@ -3,14 +3,13 @@ import Link from 'next/link';
 import { getFormatter, getTranslations } from 'next-intl/server';
 import { NotFoundError, getSetting, listConcerns } from '@mmgc/platform';
 import { getScheme, listSchemes } from '@mmgc/lending';
-import { formatBps, type SchemeConfig } from '@mmgc/domain';
+import { formatBps, isUuid, type SchemeConfig } from '@mmgc/domain';
 import { Alert, PageHeader, buttonClass } from '@mmgc/ui';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
 import { SchemeActiveForm, SchemeForm } from './scheme-form';
 import { SchemeList } from './scheme-list';
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 type SP = Promise<{ open?: string; sort?: string }>;
 
 export default async function SchemesPage({ searchParams }: { searchParams: SP }) {
@@ -23,7 +22,7 @@ export default async function SchemesPage({ searchParams }: { searchParams: SP }
   let selected: Awaited<ReturnType<typeof getScheme>> | null = null;
   let missing = false;
   if (sp.open && sp.open !== 'new') {
-    if (!UUID.test(sp.open)) missing = true;
+    if (!isUuid(sp.open)) missing = true;
     else try {
       selected = await getScheme(db, sp.open);
     } catch (e) {

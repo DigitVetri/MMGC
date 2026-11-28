@@ -55,11 +55,11 @@ export function SchemeForm({ mode, schemeId, nextVersion, loanType: fixedType, c
       return Number(v);
     }, 0);
     const percent = (key: string, field: string, name: string, empty?: string) => attempt(key, field, () => parsePercentToBps(s(fd, name) || empty || ''), 0);
-    const ratePerGramPaise: Record<string, string> = {};
+    const loanPerGramPaise: Record<string, string> = {};
     if (gold) {
       for (const p of purities) {
-        const v = s(fd, `rpg-${p.ppt}`);
-        if (v) ratePerGramPaise[String(p.ppt)] = attempt(`ratePerGramPaise.${p.ppt}`, p.label, () => parseRupees(v).toString(), '0');
+        const v = s(fd, `lpg-${p.ppt}`);
+        if (v) loanPerGramPaise[String(p.ppt)] = attempt(`loanPerGramPaise.${p.ppt}`, p.label, () => parseRupees(v).toString(), '0');
       }
     }
     const cfg: SchemeConfig = {
@@ -74,7 +74,7 @@ export function SchemeForm({ mode, schemeId, nextVersion, loanType: fixedType, c
       rounding: s(fd, 'rounding') as SchemeConfig['rounding'],
       tenureMonths: whole('tenureMonths', t('tenureMonths'), 'tenureMonths', '12'),
       maxLtvBps: gold ? percent('maxLtvBps', t('maxLtvPct'), 'maxLtv') : null,
-      ratePerGramPaise,
+      loanPerGramPaise,
       emiMethod: gold ? null : (s(fd, 'emiMethod') as SchemeConfig['emiMethod']),
     };
     setLocalErrors(errs);
@@ -82,6 +82,8 @@ export function SchemeForm({ mode, schemeId, nextVersion, loanType: fixedType, c
     fd.set('config', JSON.stringify(cfg));
     fd.set('loanType', loanType);
     if (schemeId) fd.set('schemeId', schemeId);
+    // The version this editor shows; the server refuses the save if someone else added one meanwhile.
+    if (mode === 'version' && nextVersion) fd.set('expectedVersion', String(nextVersion - 1));
   };
   const create = useFormAction(createSchemeAction, IDLE as ActionState<{ schemeId: string }>, { prepare });
   const version = useFormAction(addSchemeVersionAction, IDLE as ActionState, { prepare });
@@ -98,7 +100,7 @@ export function SchemeForm({ mode, schemeId, nextVersion, loanType: fixedType, c
   const shown = new Set([
     'interestMethod', 'rateBps', 'monthCounting', 'partMonth', 'minimumDays', 'graceDays', 'penalRateBps', 'penalBasis', 'rounding', 'tenureMonths',
     ...(mode === 'create' ? ['code', 'name', 'concernId'] : []),
-    ...(gold ? ['maxLtvBps', 'ratePerGramPaise', ...purities.map((p) => `ratePerGramPaise.${p.ppt}`)] : ['emiMethod']),
+    ...(gold ? ['maxLtvBps', 'loanPerGramPaise', ...purities.map((p) => `loanPerGramPaise.${p.ppt}`)] : ['emiMethod']),
   ]);
   const extra = Object.entries(fe).filter(([k]) => !shown.has(k)).map(([, m]) => m);
   const alertText = [clientError ?? (state.status === 'error' ? state.message : ''), ...extra]
@@ -146,19 +148,19 @@ export function SchemeForm({ mode, schemeId, nextVersion, loanType: fixedType, c
       </div>
       {gold && (
         <fieldset className="space-y-2">
-          <legend className="text-sm font-medium">{t('ratePerGram')}</legend>
-          <p className="text-xs text-muted">{t('ratePerGramHint')}</p>
+          <legend className="text-sm font-medium">{t('loanPerGram')}</legend>
+          <p className="text-xs text-muted">{t('loanPerGramHint')}</p>
           <div className="grid gap-4 sm:grid-cols-3">
             {purities.map((p) => {
-              const v = config?.ratePerGramPaise[String(p.ppt)];
+              const v = config?.loanPerGramPaise[String(p.ppt)];
               return (
-                <Field key={p.ppt} label={p.label} htmlFor={`rpg-${p.ppt}`} error={fe[`ratePerGramPaise.${p.ppt}`]}>
-                  <Input id={`rpg-${p.ppt}`} name={`rpg-${p.ppt}`} inputMode="decimal" defaultValue={v ? formatINR(BigInt(v), { symbol: false }) : ''} />
+                <Field key={p.ppt} label={p.label} htmlFor={`lpg-${p.ppt}`} error={fe[`loanPerGramPaise.${p.ppt}`]}>
+                  <Input id={`lpg-${p.ppt}`} name={`lpg-${p.ppt}`} inputMode="decimal" defaultValue={v ? formatINR(BigInt(v), { symbol: false }) : ''} />
                 </Field>
               );
             })}
           </div>
-          {fe.ratePerGramPaise && <p role="alert" className="text-xs text-danger">{fe.ratePerGramPaise}</p>}
+          {fe.loanPerGramPaise && <p role="alert" className="text-xs text-danger">{fe.loanPerGramPaise}</p>}
         </fieldset>
       )}
       {alertText && <Alert tone="danger">{alertText}</Alert>}

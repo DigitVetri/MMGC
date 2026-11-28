@@ -3,10 +3,13 @@ import { cache } from 'react';
 import { cookies } from 'next/headers';
 import { notFound, redirect } from 'next/navigation';
 import {
-  AUTH, actorFromSession, can, getSessionContext, type Actor, type Permission, type SessionContext,
+  AUTH, ForbiddenError, actorFromSession, can, getSessionContext, type Actor, type Permission, type SessionContext,
 } from '@mmgc/platform';
 import { getDb } from './db';
 import { isSecureCookie } from './env';
+import { getRequestInfo } from './request';
+
+export type CurrentUser = SessionContext & { actor: Actor };
 
 export const SESSION_COOKIE = 'mmgc_session';
 
@@ -23,11 +26,12 @@ export const getCurrentUser = cache(async (): Promise<SessionContext | null> => 
  *      to change anything — including the PIN itself);
  *   2. replace a starter PIN;
  *   3. set up 2-step, if the role needs it and it is not set up yet.
- * A missing permission shows 404.
+ * A missing permission shows 404 on pages; in server actions (forAction) it throws ForbiddenError so the form shows it.
+ * The actor carries the request's client IP so every audit row records it.
  */
 export async function requireUser(
-  opts: { permission?: Permission; allowPending?: boolean } = {},
-): Promise<SessionContext & { actor: Actor }> {
+  opts: { permission?: Permission; allowPending?: boolean; forAction?: boolean } = {},
+): Promise<CurrentUser> {
   const user = await getCurrentUser();
   if (!user) redirect('/login');
   if (!opts.allowPending) {
@@ -35,8 +39,12 @@ export async function requireUser(
     if (user.staff.pinIsStarter) redirect('/account/pin');
     if (user.mfaRequired && !user.staff.totpEnabled) redirect('/account/2fa');
   }
-  if (opts.permission && !can(user.roles, opts.permission)) notFound();
-  return { ...user, actor: actorFromSession(user) };
+  if (opts.permission && !can(user.roles, opts.permission)) {
+    if (opts.forAction) throw new ForbiddenError();
+    notFound();
+  }
+  const { ip } = await getRequestInfo();
+  return { ...user, actor: actorFromSession(user, ip) };
 }
 
 export async function setSessionCookie(token: string): Promise<void> {

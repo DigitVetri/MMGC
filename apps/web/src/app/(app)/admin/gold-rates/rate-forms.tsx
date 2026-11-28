@@ -9,6 +9,22 @@ import { useFormAction } from '@/components/use-form-action';
 import { IDLE, type ActionState } from '@/lib/action-state';
 import { decideRateAction, proposeRateAction } from './actions';
 
+/** A change of 3% or more either way gets a warning to double-check the figure. */
+const BIG_CHANGE_BPS = 300;
+
+/** The change from the current approved rate, with a warning when it is big. Used after proposing and beside Approve. */
+export function RateChange({ changeBps, forApprover = false }: { changeBps: number | null; forApprover?: boolean }) {
+  const t = useTranslations('goldRates');
+  if (changeBps === null) return <p className="text-sm text-muted">{t('noCurrentRate')}</p>;
+  const big = Math.abs(changeBps) >= BIG_CHANGE_BPS;
+  return (
+    <Alert tone={big ? 'warn' : 'info'}>
+      <span className="tabular-nums">{t('change', { pct: `${changeBps > 0 ? '+' : ''}${formatBps(changeBps)}` })}</span>
+      {big && <> {t(forApprover ? 'bigChangeApprover' : 'bigChange')}</>}
+    </Alert>
+  );
+}
+
 export function ProposeRateForm({ today, purities }: { today: string; purities: { ppt: number; label: string }[] }) {
   const t = useTranslations('goldRates');
   const { state, pending, onSubmit } = useFormAction(proposeRateAction, IDLE as ActionState<{ changeBps: number | null }>);
@@ -35,12 +51,7 @@ export function ProposeRateForm({ today, purities }: { today: string; purities: 
       {state.status === 'ok' && (
         <div className="space-y-2">
           <Alert tone="ok">{state.message}</Alert>
-          {change !== null && (
-            <Alert tone={Math.abs(change) >= 300 ? 'warn' : 'info'}>
-              {t('change', { pct: `${change > 0 ? '+' : ''}${formatBps(change)}` })}
-              {Math.abs(change) >= 300 && <> {t('bigChange')}</>}
-            </Alert>
-          )}
+          {change !== null && <RateChange changeBps={change} />}
         </div>
       )}
       <SubmitButton pending={pending}>{t('submit')}</SubmitButton>

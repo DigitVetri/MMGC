@@ -3,15 +3,13 @@ import { revalidatePath } from 'next/cache';
 import { getTranslations } from 'next-intl/server';
 import { addSchemeVersion, createScheme, setSchemeActive } from '@mmgc/lending';
 import type { ActionState } from '@/lib/action-state';
-import { json, runAction, str } from '@/server/action';
+import { gatedAction, int, json, str } from '@/server/action';
 import { getDb } from '@/server/db';
-import { requireUser } from '@/server/session';
 
-const gate = () => requireUser({ permission: 'schemes.manage' });
+const GATE = { permission: 'schemes.manage' } as const;
 
 export async function createSchemeAction(_p: ActionState, fd: FormData): Promise<ActionState<{ schemeId: string }>> {
-  const u = await gate();
-  return runAction(async () => {
+  return gatedAction(GATE, async (u) => {
     const r = await createScheme(getDb(), u.actor, {
       code: str(fd, 'code'), name: str(fd, 'name'), concernId: str(fd, 'concernId'), loanType: str(fd, 'loanType'), config: json(fd, 'config'),
     });
@@ -21,18 +19,16 @@ export async function createSchemeAction(_p: ActionState, fd: FormData): Promise
 }
 
 export async function addSchemeVersionAction(_p: ActionState, fd: FormData): Promise<ActionState> {
-  const u = await gate();
-  const t = await getTranslations('common');
-  return runAction(async () => {
-    await addSchemeVersion(getDb(), u.actor, str(fd, 'schemeId'), json(fd, 'config'));
+  return gatedAction(GATE, async (u) => {
+    // expectedVersion: the version the editor was showing, so a save on top of someone else's change is refused.
+    await addSchemeVersion(getDb(), u.actor, str(fd, 'schemeId'), json(fd, 'config'), int(fd, 'expectedVersion'));
     revalidatePath('/admin/schemes');
-    return { message: t('saved') };
+    return { message: (await getTranslations('common'))('saved') };
   });
 }
 
 export async function setSchemeActiveAction(_p: ActionState, fd: FormData): Promise<ActionState> {
-  const u = await gate();
-  return runAction(async () => {
+  return gatedAction(GATE, async (u) => {
     await setSchemeActive(getDb(), u.actor, str(fd, 'schemeId'), str(fd, 'active') === 'true');
     revalidatePath('/admin/schemes');
   });

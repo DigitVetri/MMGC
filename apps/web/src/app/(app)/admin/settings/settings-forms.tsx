@@ -58,6 +58,8 @@ function Shell({ settingKey, meta, build, children }: { settingKey: string; meta
     : null;
   return (
     <form key={meta.version} method="post" onSubmit={onSubmit} className="space-y-4">
+      {/* The version shown here; the server refuses the save if someone else saved a newer one meanwhile. */}
+      <input type="hidden" name="expectedVersion" value={meta.version} />
       {children}
       <Field label={t('reason')} htmlFor={`${settingKey}-reason`}>
         <Input id={`${settingKey}-reason`} name="reason" placeholder={t('reasonHint')} />
@@ -201,7 +203,7 @@ export function TemplatesForm({ value, meta, placeholders }: { value: { reminder
     setSaved({ version: meta.version, text: value.reminder });
     setText(value.reminder);
   }
-  const preview = text.replace(/\{(\w+)\}/g, (m, k: string) => (k in sample ? sample[k]! : m));
+  const preview = text.replace(/\{(\w+)\}/g, (m, k: string) => (Object.hasOwn(sample, k) ? sample[k]! : m));
   return (
     <Shell settingKey="whatsapp.templates" meta={meta} build={() => ({ reminder: text })}>
       <Field label={t('reminder')} htmlFor="tpl-reminder" hint={t('placeholders', { list: placeholders.map((p) => `{${p}}`).join(' ') })}>
