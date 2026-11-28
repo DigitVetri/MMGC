@@ -284,7 +284,8 @@ function sniffMime(b: Uint8Array): string | null {
   return null;
 }
 
-let bucketReady: Promise<void> | null = null;
+/** ensureBucket once per bucket per process (a failure is retried on the next upload). */
+const bucketsReady = new Map<string, Promise<void>>();
 
 /**
  * Stores a jewel photo (jpeg/png/webp ≤ 10 MB) at jewelPhotoS3Key and appends it to photo_keys; the first photo sets
@@ -309,8 +310,8 @@ export async function addJewelPhoto(
     const key = jewelPhotoS3Key(a.id, j.id, j.photoKeys.length + 1, file.mime);
     const s3 = s3FromEnv();
     const bucket = filesBucket();
-    bucketReady ??= ensureBucket(s3, bucket).catch((e: unknown) => { bucketReady = null; throw e; });
-    await bucketReady;
+    if (!bucketsReady.has(bucket)) bucketsReady.set(bucket, ensureBucket(s3, bucket).catch((e: unknown) => { bucketsReady.delete(bucket); throw e; }));
+    await bucketsReady.get(bucket);
     await putObject(s3, bucket, key, file.bytes, file.mime);
     const first = j.photoSha256 === null;
     await tx.update(jewels)

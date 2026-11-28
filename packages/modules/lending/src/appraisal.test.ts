@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   actionItems, and, appraisalGoldRates, appraisals, auditLog, customerEvents, customers, eq, goldRates, isNull, jewels, requests, schemeVersions,
   settings, type Db,
@@ -62,6 +62,7 @@ beforeAll(async () => {
   await approvedRate(750, '2026-11-26', 540_000n);
 });
 afterAll(async () => { await t.drop(); });
+afterEach(() => { vi.unstubAllEnvs(); });
 
 describe('start, request, take and the queue', () => {
   it('an appraiser starts an appraisal by CID or id; Operations cannot', async () => {
@@ -179,6 +180,9 @@ describe('jewels', () => {
   });
 
   it.skipIf(!process.env.S3_ENDPOINT)('stores photos in the vault; the first sets the duplicate hash', async () => {
+    // Same bucket as platform storage.test.ts: CI's single SeaweedFS volume server cannot grow volumes for a second
+    // bucket (collection), which made whichever test wrote second fail with InternalError.
+    vi.stubEnv('S3_BUCKET_FILES', 'mmgc-storage-test');
     const [j] = await db.select().from(jewels).where(eq(jewels.appraisalId, id)).orderBy(jewels.lineNo);
     const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
     const jpg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 9, 9]);
