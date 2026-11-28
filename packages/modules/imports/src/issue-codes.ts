@@ -4,6 +4,7 @@
  * when asking the AI to explain a group of issues.
  */
 import type { ImportIssueSeverity } from '@mmgc/domain';
+import { scrubText } from '@mmgc/platform';
 
 export type IssueScope = 'ROW' | 'CUSTOMER' | 'SHEET' | 'BATCH' | 'STAFF';
 
@@ -87,8 +88,11 @@ export const ISSUE_CODES = {
 
 export type IssueCode = keyof typeof ISSUE_CODES;
 
-/** A sheet value placed in a message: trimmed, at most 40 characters, long digit runs masked (never a phone/Aadhaar). */
+/**
+ * A sheet value placed in a message: trimmed, at most 40 characters, any Aadhaar/PAN scrubbed and long digit runs
+ * masked (never a phone, Aadhaar or PAN).
+ */
 export function quoteValue(v: string): string {
-  const t = v.replace(/\s+/g, ' ').trim().replace(/\d{6,}/g, (m) => 'X'.repeat(m.length));
+  const t = scrubText(v.replace(/\s+/g, ' ').trim()).replace(/[A-Za-z]{5}\d{4}[A-Za-z]/g, '***').replace(/\d{6,}/g, (m) => 'X'.repeat(m.length));
   return `"${t.length > 40 ? `${t.slice(0, 39)}…` : t}"`;
 }
