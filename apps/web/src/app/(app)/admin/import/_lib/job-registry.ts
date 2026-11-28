@@ -30,11 +30,21 @@ export interface JobRegistry {
   settled(batchId: string): Promise<void>;
 }
 
-export function createJobRegistry(now: () => number = Date.now): JobRegistry {
+/** How long a finished job's outcome stays visible on the page. */
+export const KEEP_FINISHED_MS = 30 * 60 * 1000;
+
+export function createJobRegistry(now: () => number = Date.now, opts: { keepFinishedMs?: number } = {}): JobRegistry {
+  const keep = opts.keepFinishedMs ?? KEEP_FINISHED_MS;
   const jobs = new Map<string, ImportJob>();
   const running = new Map<string, Promise<void>>();
+  /** Drops finished jobs older than the keep time (the registry never grows without bound). */
+  const evict = () => {
+    const t = now();
+    for (const [id, j] of jobs) if (j.state !== 'running' && j.finishedAt !== null && t - j.finishedAt > keep) jobs.delete(id);
+  };
   return {
     start(kind, batchId, run, describe) {
+      evict();
       if (jobs.get(batchId)?.state === 'running') throw new JobAlreadyRunningError();
       const job: ImportJob = { kind, batchId, startedAt: now(), finishedAt: null, state: 'running', message: null };
       jobs.set(batchId, job);
@@ -52,11 +62,30 @@ export function createJobRegistry(now: () => number = Date.now): JobRegistry {
       return { ...job };
     },
     get(batchId) {
+      evict();
       const j = jobs.get(batchId);
       return j ? { ...j } : null;
     },
     async settled(batchId) {
       await running.get(batchId);
     },
+  };
+}
+
+/** Process-wide limit on import worker threads (uploads included). tryAcquire returns a release function, or null when full. */
+export function createSlots(max: number): { tryAcquire(): (() => void) | null; inUse(): number } {
+  let used = 0;
+  return {
+    tryAcquire() {
+      if (used >= max) return null;
+      used++;
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        used--;
+      };
+    },
+    inUse: () => used,
   };
 }

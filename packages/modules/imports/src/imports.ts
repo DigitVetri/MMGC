@@ -68,8 +68,6 @@ interface StoredCommitted {
   mismatches: { cid: string; sheetPaise: string; dbPaise: string }[];
   customersCreated: number; loansCreated: number; aliasesCreated: number; checkedAt: string;
   aliasConflicts?: { alias: string; existingStaffName: string; chosenStaffName: string }[];
-  /** The post-commit check itself could not run (the import is committed; an MD is alerted). */
-  checkFailed?: boolean;
 }
 
 const toTotalsJson = (t: ImportTotals): TotalsJson => ({
@@ -1009,14 +1007,17 @@ function compareWithSheet(b: BatchRow, db: Map<string, bigint>): CommitResult['m
 
 /**
  * import.commit (MD), ACCEPTED only, one transaction: customers (+phones, vault, ensureCidCounterAbove), loans,
- * OPENING_BALANCE loan_events, staff_aliases, customer_events IMPORTED, audit 'import.committed' with batch totals;
- * then the post-commit check. A committed batch cannot be committed again.
+ * OPENING_BALANCE loan_events, staff_aliases, customer_events IMPORTED, the post-commit check (per-customer totals
+ * recomputed from the database vs the sheet, written to committed_totals), audit 'import.committed' with batch totals.
+ * Only the My-actions alert for differences is raised after the transaction. A committed batch cannot be committed again.
+ * Locks: the batch row and the CID counter row are held until the transaction ends, so new registrations wait while
+ * a commit runs.
  */
 export async function commitImport(db: Db, actor: Actor, batchId: string): Promise<CommitResult> {
   assertCan(actor, 'import.commit');
-  let applied: Applied;
+  let outcome: { applied: Applied; mismatches: CommitResult['mismatches'] };
   try {
-    applied = await db.transaction(async (tx) => {
+    outcome = await db.transaction(async (tx) => {
       const b = await loadBatch(tx, batchId, { lock: true });
       if (b.status === 'COMMITTED') throw new ConflictError('This import is already committed. A file can be committed only once.');
       if (b.status !== 'ACCEPTED') throw new ValidationError('An MD must accept the import report before it is committed.');
@@ -1025,17 +1026,29 @@ export async function commitImport(db: Db, actor: Actor, batchId: string): Promi
         if (isUniqueViolation(e)) throw new ConflictError('Something in this import was saved by someone else meanwhile. Run the checks again.');
         throw e;
       });
-      await tx.update(importBatches).set({ status: 'COMMITTED', committedAt: new Date(), committedBy: actor.staffId, version: b.version + 1, failure: null }).where(eq(importBatches.id, b.id));
+      // Post-commit check, inside the same transaction: what the database now holds per customer vs the sheet.
+      const dbt = await dbTotals(tx, b.id);
+      const mismatches = compareWithSheet(b, dbt);
+      const committed: StoredCommitted = {
+        customersCreated: a.result.customersCreated, loansCreated: a.result.loansCreated, aliasesCreated: a.result.aliasesCreated,
+        aliasConflicts: a.aliasConflicts, perCustomerPaise: Object.fromEntries([...dbt].map(([k, v]) => [k, v.toString()])),
+        mismatches: mismatches.map((m) => ({ cid: m.cid, sheetPaise: m.sheetPaise.toString(), dbPaise: m.dbPaise.toString() })),
+        checkedAt: new Date().toISOString(),
+      };
+      await tx.update(importBatches).set({
+        status: 'COMMITTED', committedAt: new Date(), committedBy: actor.staffId, committedTotals: committed, version: b.version + 1, failure: null,
+      }).where(eq(importBatches.id, b.id));
       const totals = storedTotals(b)!;
       await recordAudit(tx, {
         actorStaffId: actor.staffId, action: 'import.committed', entityType: ENTITY, entityId: b.id, ip: actor.ip,
         after: {
           fileName: b.fileName, customersCreated: a.result.customersCreated, loansCreated: a.result.loansCreated, aliasesCreated: a.result.aliasesCreated,
           sheetTotals: totals.totals.byType, committedByType: Object.fromEntries(Object.entries(a.byType).map(([k, v]) => [k, { loans: v.loans, pendingPaise: v.pendingPaise.toString() }])),
-          cidCounter: CID_COUNTER,
+          cidCounter: CID_COUNTER, postCommitDifferences: mismatches.length, aliasConflicts: a.aliasConflicts.length,
+          firstDifferences: mismatches.slice(0, 20).map((m) => ({ cid: m.cid, sheetPaise: m.sheetPaise, dbPaise: m.dbPaise })),
         },
       });
-      return a;
+      return { applied: a, mismatches };
     });
   } catch (e) {
     if (!(e instanceof ConflictError && /already committed/.test(e.message)) && !(e instanceof ValidationError)) {
@@ -1045,43 +1058,25 @@ export async function commitImport(db: Db, actor: Actor, batchId: string): Promi
     }
     throw e;
   }
-  // Post-commit check: per-customer totals recomputed from the database vs the sheet. The import is committed by now;
-  // whatever this check finds (or if it cannot run) is written down and raised to the MDs in My actions.
-  const base = { customersCreated: applied.result.customersCreated, loansCreated: applied.result.loansCreated, aliasesCreated: applied.result.aliasesCreated, aliasConflicts: applied.aliasConflicts };
-  let mismatches: CommitResult['mismatches'] = [];
-  let committed: StoredCommitted;
-  try {
-    const b = await loadBatch(db, batchId);
-    const dbt = await dbTotals(db, batchId);
-    mismatches = compareWithSheet(b, dbt);
-    committed = {
-      ...base, perCustomerPaise: Object.fromEntries([...dbt].map(([k, v]) => [k, v.toString()])),
-      mismatches: mismatches.map((m) => ({ cid: m.cid, sheetPaise: m.sheetPaise.toString(), dbPaise: m.dbPaise.toString() })), checkedAt: new Date().toISOString(),
-    };
-  } catch (e) {
-    console.error('[import] post-commit check failed', { name: (e as Error)?.name, code: pgCode(e) ?? null });
-    committed = { ...base, perCustomerPaise: {}, mismatches: [], checkedAt: new Date().toISOString(), checkFailed: true };
-  }
-  await db.update(importBatches).set({ committedTotals: committed }).where(eq(importBatches.id, batchId));
-  if (committed.checkFailed || mismatches.length > 0 || applied.aliasConflicts.length > 0) {
-    await createActionItem(db, {
-      kind: committed.checkFailed ? 'import.postCommitCheckFailed' : 'import.postCommitDifferences', assigneeRole: 'MD', entityType: ENTITY, entityId: batchId,
-      href: `/admin/import/${batchId}`, params: { customers: mismatches.length, aliases: applied.aliasConflicts.length }, dedupeKey: `import.postCommit:${batchId}`,
-    });
-    await recordAudit(db, {
-      actorStaffId: actor.staffId, action: committed.checkFailed ? 'import.postCommitCheckFailed' : 'import.postCommitDifferences', entityType: ENTITY, entityId: batchId, ip: actor.ip,
-      after: {
-        customers: mismatches.length, aliasConflicts: applied.aliasConflicts.length,
-        first: mismatches.slice(0, 20).map((m) => ({ cid: m.cid, sheetPaise: m.sheetPaise, dbPaise: m.dbPaise })),
-      },
-    });
+  const { applied, mismatches } = outcome;
+  if (mismatches.length > 0 || applied.aliasConflicts.length > 0) {
+    try {
+      await createActionItem(db, {
+        kind: 'import.postCommitDifferences', assigneeRole: 'MD', entityType: ENTITY, entityId: batchId, href: `/admin/import/${batchId}`,
+        params: { customers: mismatches.length, aliases: applied.aliasConflicts.length }, dedupeKey: `import.postCommit:${batchId}`,
+      });
+    } catch (e) {
+      // The commit and its check are saved; a missing alert must not turn a successful commit into an error.
+      console.error('[import] could not raise the post-commit alert', { name: (e as Error)?.name, code: pgCode(e) ?? null });
+    }
   }
   return { ...applied.result, mismatches };
 }
 
 /**
  * Dry run (import.run): does the whole commit in a transaction and rolls it back — counts and the per-customer check
- * without saving anything. Works on CHECKED or ACCEPTED batches with no blocking issue left.
+ * without saving anything. Works on CHECKED or ACCEPTED batches with no blocking issue left. Like a commit, it holds
+ * the CID counter row (and the batch row) until it rolls back, so new registrations wait while it runs.
  */
 export async function dryRunImport(db: Db, actor: Actor, batchId: string): Promise<CommitResult> {
   assertCan(actor, 'import.run');

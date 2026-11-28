@@ -194,7 +194,8 @@
       "MAP_ALIAS": "Linked to {name}"
     },
     "openState": "Needs a decision",
-    "noteState": "No decision needed"
+    "noteState": "No decision needed",
+    "acceptImplicit": "Yes, this row is a subtotal"
   },
   "severity": {
     "BLOCKER": "Blocking",
@@ -209,8 +210,7 @@
     "sheet": "Sheet",
     "db": "Database",
     "aliasConflicts": "These sheet spellings were already linked to another staff member, so they were not changed:",
-    "aliasConflict": "“{alias}” stays linked to {existing} (the loans use {chosen}, as decided).",
-    "checkFailed": "The post-commit check could not run. The import is committed; an MD has been alerted. Tell IT."
+    "aliasConflict": "“{alias}” stays linked to {existing} (the loans use {chosen}, as decided)."
   },
   "codes": {
     "SHEET_UNREADABLE": "Sheet not readable",
@@ -326,7 +326,6 @@
     "failed": "The step could not finish and nothing was saved. Try again; if it keeps happening, tell IT and quote the reference"
   },
   "actionItems": {
-    "postCommitDifferences": "An import was committed with differences from the sheet ({customers} customer totals, {aliases} staff-alias conflicts). Review the commit result.",
-    "postCommitCheckFailed": "An import was committed but the post-commit check could not run. Open the import and tell IT."
+    "postCommitDifferences": "An import was committed with differences from the sheet ({customers} customer totals, {aliases} staff-alias conflicts). Review the commit result."
   }
 }

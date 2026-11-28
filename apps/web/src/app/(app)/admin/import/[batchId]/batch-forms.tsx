@@ -108,7 +108,7 @@ export function IssueDecision({ issue, batchId, staff }: { issue: IssueForDecisi
           {choices.map((c) => (
             <label key={c} className="flex min-h-11 items-center gap-2 text-sm sm:min-h-8">
               <input type="radio" name="decision" value={c} checked={choice === c} onChange={() => setChoice(c)} />
-              {c === 'ACCEPT' ? t('issues.accept') : c === 'EXCLUDE' ? t('issues.exclude') : t('issues.alias')}
+              {c === 'ACCEPT' ? t(issue.code === 'IMPLICIT_SUBTOTAL' ? 'issues.acceptImplicit' : 'issues.accept') : c === 'EXCLUDE' ? t('issues.exclude') : t('issues.alias')}
             </label>
           ))}
         </fieldset>

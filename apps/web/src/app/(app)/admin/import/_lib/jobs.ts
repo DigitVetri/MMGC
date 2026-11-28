@@ -1,7 +1,7 @@
 import 'server-only';
 import { Worker } from 'node:worker_threads';
 import { DomainError, ValidationError } from '@mmgc/platform';
-import { createJobRegistry, type JobRegistry } from './job-registry';
+import { createJobRegistry, createSlots, type JobRegistry } from './job-registry';
 import type { WorkerJob, WorkerReply } from './import-worker';
 
 /** A worker-side failure that was not a DomainError: logged by name/code only, shown as a generic message. */
@@ -12,15 +12,35 @@ export class ImportWorkerError extends Error {
   }
 }
 
-/** Heap cap for one job (a 20 MB workbook with 200k rows fits well inside it). */
-const WORKER_LIMITS = { maxOldGenerationSizeMb: 1536, maxYoungGenerationSizeMb: 64 };
+/** Heap cap per worker (the reader's own limits keep a 20 MB workbook well inside it). */
+const WORKER_LIMITS = { maxOldGenerationSizeMb: 768, maxYoungGenerationSizeMb: 48 };
+/** At most this many import workers at once, uploads included (IMPORT_MAX_WORKERS, default 2). */
+const MAX_WORKERS = Math.min(4, Math.max(1, Number.parseInt(process.env.IMPORT_MAX_WORKERS ?? '2', 10) || 2));
+/** A worker running longer than this is terminated (IMPORT_JOB_TIMEOUT_MINUTES, default 15); its transaction rolls back. */
+const TIMEOUT_MS = Math.max(1, Number.parseInt(process.env.IMPORT_JOB_TIMEOUT_MINUTES ?? '15', 10) || 15) * 60_000;
 
-/** Runs one import step in a worker thread and resolves with its result (DomainErrors are rebuilt for the caller). */
+const gs = globalThis as unknown as { __mmgcImportSlots?: ReturnType<typeof createSlots> };
+const slots = () => (gs.__mmgcImportSlots ??= createSlots(MAX_WORKERS));
+
+/**
+ * Runs one import step in a worker thread and resolves with its result (DomainErrors are rebuilt for the caller).
+ * Refuses with "busy" when all worker slots are taken; terminates the worker after the wall-clock timeout.
+ */
 export function runInWorker<T>(job: WorkerJob): Promise<T> {
+  const release = slots().tryAcquire();
+  if (!release) return Promise.reject(new DomainError('BUSY', 'The importer is busy with other files right now. Try again in a minute.'));
   return new Promise<T>((resolve, reject) => {
     const w = new Worker(new URL('./import-worker.ts', import.meta.url), { workerData: job, resourceLimits: WORKER_LIMITS });
     let replied = false;
+    const timer = setTimeout(() => {
+      if (replied) return;
+      replied = true;
+      void w.terminate();
+      reject(new DomainError('TIMEOUT', 'This step took too long and was stopped; nothing was saved. Split the file into smaller ones and try again.'));
+    }, TIMEOUT_MS);
+    w.once('exit', () => { clearTimeout(timer); release(); });
     w.once('message', (m: WorkerReply) => {
+      if (replied) return;
       replied = true;
       if (m.ok) return resolve(m.data as T);
       const e = m.error;
@@ -29,10 +49,14 @@ export function runInWorker<T>(job: WorkerJob): Promise<T> {
       } else reject(new ImportWorkerError(e.name, e.code));
     });
     w.once('error', (err) => {
-      if (!replied) reject(new ImportWorkerError(err.name, (err as { code?: string }).code ?? null));
+      if (replied) return;
+      replied = true;
+      reject(new ImportWorkerError(err.name, (err as { code?: string }).code ?? null));
     });
     w.once('exit', (code) => {
-      if (!replied) reject(new ImportWorkerError('WorkerExit', String(code)));
+      if (replied) return;
+      replied = true;
+      reject(new ImportWorkerError('WorkerExit', String(code)));
     });
   });
 }
