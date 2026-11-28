@@ -17,7 +17,7 @@ export default async function AppraisalQueuePage() {
   const mine = rows.filter((r) => r.kind === 'MINE');
 
   const table = (list: AppraisalQueueRow[], kind: 'WAITING' | 'MINE') => (
-    <div className="overflow-x-auto">
+    <div tabIndex={0} role="region" aria-label={kind === 'WAITING' ? t('queue.waitingTitle') : t('queue.mineTitle')} className="overflow-x-auto focus-visible:outline-2 focus-visible:outline-accent">
       <table className="w-full text-sm" data-cards>
         <thead className="bg-sunken text-left text-xs uppercase text-muted">
           <tr>

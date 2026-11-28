@@ -132,7 +132,7 @@ export default async function AppraisalPage({ params }: { params: Promise<{ id: 
           <CardHeader title={t('summary.title')} />
           <CardBody className="space-y-4">
             <p className="text-sm text-muted">{t('summary.rateOf', { date: day(a.valuation.rateDate) })}</p>
-            <div className="overflow-x-auto">
+            <div tabIndex={0} role="region" aria-label={t('summary.title')} className="overflow-x-auto focus-visible:outline-2 focus-visible:outline-accent">
               <table className="w-full text-sm" data-cards>
                 <thead className="bg-sunken text-left text-xs uppercase text-muted">
                   <tr>
@@ -170,7 +170,7 @@ export default async function AppraisalPage({ params }: { params: Promise<{ id: 
             {a.eligibility.schemes.length === 0 ? (
               <EmptyState title={t('eligibility.none')} />
             ) : (
-              <div className="overflow-x-auto">
+              <div tabIndex={0} role="region" aria-label={t('eligibility.title')} className="overflow-x-auto focus-visible:outline-2 focus-visible:outline-accent">
                 <table className="w-full text-sm" data-cards>
                   <thead className="bg-sunken text-left text-xs uppercase text-muted">
                     <tr>
