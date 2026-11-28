@@ -27,6 +27,15 @@ async function openEverything(page: Page) {
 }
 
 for (const theme of ['light', 'dark'] as const) {
+  test(`accessibility: document checklist settings (${theme})`, async ({ page, context, baseURL }) => {
+    await context.addCookies([{ name: 'theme', value: theme, url: baseURL! }]);
+    await page.goto('/admin/document-checklists');
+    await expect(page.getByRole('heading', { level: 1, name: 'Document checklists' })).toBeVisible();
+    expect(await seriousViolations(page)).toEqual([]);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(overflow).toBeLessThanOrEqual(1);
+  });
+
   test(`accessibility: documents view, everything open (${theme})`, async ({ page, context, baseURL }) => {
     await context.addCookies([{ name: 'theme', value: theme, url: baseURL! }]);
     await openEverything(page);

@@ -120,6 +120,8 @@ test('a branch user cannot open another branch customer documents or their files
   await loginAs(page, E2E.operationsB2);
   const res = await page.goto(`/customers/${CID}/documents`);
   expect(res!.status()).toBe(404);
+  await page.goto('/');
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
   await logout(page);
 });
 
@@ -138,5 +140,27 @@ test('uploads refuse files that are not photos or PDFs', async ({ page }) => {
   // A cross-site upload is refused.
   const res = await page.request.post('/api/documents/upload', { headers: { origin: 'https://evil.example' }, multipart: { type: 'PAN' } });
   expect(res.status()).toBe(403);
+  await logout(page);
+});
+
+test('the MD adds an item to the registration checklist and it shows on the documents view', async ({ page }) => {
+  await loginAs(page, E2E.md1);
+  await page.goto('/admin/document-checklists');
+  await expect(page.getByRole('heading', { level: 1, name: 'Document checklists' })).toBeVisible();
+  await page.getByRole('button', { name: 'Add item' }).first().click();
+  const codes = page.getByLabel('Item code');
+  await codes.last().fill('VOTER');
+  await page.getByLabel('Item name').last().fill('Voter ID card');
+  await page.getByLabel('Document that satisfies it').last().selectOption({ label: 'Voter ID' });
+  await page.getByLabel('Reason for this change').fill('Branch audit asks for it');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByText('Saved as a new version.')).toBeVisible();
+  await expect(codes.last()).toHaveValue('VOTER');
+  // A bad code is refused with the setting's own rule.
+  await codes.last().fill('voter id!');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect(page.locator('main').getByRole('alert')).toContainText('Item code like PAN');
+  await page.goto(`/customers/${CID}/documents`);
+  await expect(page.getByText('Voter ID card', { exact: true })).toBeVisible();
   await logout(page);
 });

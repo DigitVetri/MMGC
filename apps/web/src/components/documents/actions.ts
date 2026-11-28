@@ -5,9 +5,9 @@ import { getTranslations } from 'next-intl/server';
 import { getAiProvider, type ExtractedField } from '@mmgc/ai';
 import { CHECKLIST_STATUSES, type ChecklistStatus } from '@mmgc/domain';
 import { confirmDocumentFields, markChecklistItem, readDocumentWithAi, verifyDocument } from '@mmgc/kyc';
-import { ValidationError } from '@mmgc/platform';
+import { ValidationError, updateSetting } from '@mmgc/platform';
 import type { ActionState } from '@/lib/action-state';
-import { gatedAction, json, str } from '@/server/action';
+import { gatedAction, int, json, str } from '@/server/action';
 import { getDb } from '@/server/db';
 import { getFilesS3 } from '@/server/documents';
 
@@ -64,6 +64,17 @@ export async function markChecklistAction(_p: ActionState, fd: FormData): Promis
       itemCode: str(fd, 'itemCode'),
       status: ((CHECKLIST_STATUSES as readonly string[]).includes(status) ? status : 'INVALID') as ChecklistStatus,
     });
+    refresh();
+    return { message: t('saved') };
+  });
+}
+
+/** Saves the 'documents.checklists' setting (versioned + audited by updateSetting). settings.manage. */
+export async function saveChecklistsAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: 'settings.manage', idempotency: { form: fd, action: 'settings.update' } }, async (user) => {
+    const t = await getTranslations('settings');
+    await updateSetting(getDb(), user.actor, 'documents.checklists', json(fd, 'value'), str(fd, 'reason'), int(fd, 'expectedVersion'));
+    revalidatePath('/admin/document-checklists');
     refresh();
     return { message: t('saved') };
   });
