@@ -14,6 +14,9 @@ export interface CellMerge {
   vertical: boolean;
   firstRow: number;
   lastRow: number;
+  /** 0-based columns of the range. */
+  firstCol: number;
+  lastCol: number;
 }
 
 export interface Cell {

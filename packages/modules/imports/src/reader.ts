@@ -314,7 +314,7 @@ class MergeFiller {
       if (range.r1 === row) a.origin = cells[range.c1];
       const origin = a.origin;
       if (!origin) continue;
-      const merge = { vertical: range.r2 > range.r1, firstRow: range.r1, lastRow: range.r2 };
+      const merge = { vertical: range.r2 > range.r1, firstRow: range.r1, lastRow: range.r2, firstCol: range.c1, lastCol: range.c2 };
       for (let c = range.c1; c <= range.c2; c++) {
         const isOrigin = row === range.r1 && c === range.c1;
         cells[c] = isOrigin ? { ...origin, merge: { ...merge, origin: true } } : { text: origin.text, kind: origin.kind, merge: { ...merge, origin: false } };
