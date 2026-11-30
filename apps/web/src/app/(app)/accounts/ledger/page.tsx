@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { getFormatter, getTranslations } from 'next-intl/server';
 import { isUuid } from '@mmgc/domain';
 import {
-  canDecideReversal, countPendingOpeningBalances, getTransaction, listAccountBalances, listReversalRequests, listTransactions, trialBalance,
+  canDecideReversal, getTransaction, listAccountBalances, listReversalRequests, listTransactions, openingBalancesStatus, trialBalance,
   type LedgerTransactionDetail,
 } from '@mmgc/ledger';
 import { NotFoundError, can } from '@mmgc/platform';
@@ -29,12 +29,12 @@ export default async function LedgerPage({ searchParams }: { searchParams: SP })
   const db = getDb();
   const accountId = sp.account && isUuid(sp.account) ? sp.account : undefined;
   const page = Math.max(1, Number.parseInt(sp.page ?? '1', 10) || 1);
-  const [tb, accounts, txns, requests, pendingOpening] = await Promise.all([
+  const [tb, accounts, txns, requests, opening] = await Promise.all([
     trialBalance(db, user.actor),
     listAccountBalances(db, user.actor),
     listTransactions(db, user.actor, { page, pageSize: PAGE_SIZE, accountId }),
     listReversalRequests(db, user.actor),
-    countPendingOpeningBalances(db, user.actor),
+    openingBalancesStatus(db, user.actor),
   ]);
   let detail: LedgerTransactionDetail | null = null;
   let missing = false;
@@ -50,6 +50,22 @@ export default async function LedgerPage({ searchParams }: { searchParams: SP })
   const account = accountId ? accounts.find((a) => a.id === accountId) : undefined;
   const pages = Math.max(1, Math.ceil(txns.total / PAGE_SIZE));
   const isMd = canDecideReversal(user.actor);
+  // I-3: the "Post opening balances" run is the worker's; its progress is saved after every loan (reload to refresh).
+  const run = opening.run;
+  const runOpen = run?.status === 'QUEUED' || run?.status === 'RUNNING';
+  const runWho = run?.requestedByName ?? t('openingUnknownStarter');
+  const when = (d: Date) => format.dateTime(d, { dateStyle: 'medium', timeStyle: 'short' });
+  const runLine = !run ? null : runOpen ? (
+    <Alert tone="info">
+      {t('openingRunActive', { name: runWho, at: when(run.startedAt), posted: run.posted, failed: run.failed, remaining: opening.pending })}
+    </Alert>
+  ) : run.status === 'STOPPED' ? (
+    <Alert tone="warn">{t('openingRunStopped', { name: runWho, posted: run.posted })}</Alert>
+  ) : (
+    <p className="text-sm text-muted">
+      {t('openingRunDone', { name: runWho, at: when(run.finishedAt ?? run.startedAt), posted: run.posted, skipped: run.skipped, failed: run.failed })}
+    </p>
+  );
   const qs = (over: Record<string, string | undefined>) => {
     const p = new URLSearchParams();
     const merged = { account: accountId, page: String(page), ...over };
@@ -233,9 +249,12 @@ export default async function LedgerPage({ searchParams }: { searchParams: SP })
       <Card>
         <CardHeader title={t('openingTitle')} />
         <CardBody className="space-y-3">
-          <p className="text-sm text-ink">{t('openingPending', { count: pendingOpening })}</p>
+          <p className="text-sm text-ink">{t('openingPending', { count: opening.pending })}</p>
+          {/* I-2: a reversed opening balance is not "pending": it needs a corrected figure, never the same one again. */}
+          {opening.reversed > 0 && <Alert tone="warn">{t('openingReversed', { count: opening.reversed })}</Alert>}
+          {runLine}
           <p className="text-sm text-muted">{t('openingHelp')}</p>
-          {can(user.actor, 'ledger.openingBalances.post') && pendingOpening > 0 && <OpeningBalancesForm />}
+          {can(user.actor, 'ledger.openingBalances.post') && opening.pending > 0 && !runOpen && <OpeningBalancesForm />}
         </CardBody>
       </Card>
 

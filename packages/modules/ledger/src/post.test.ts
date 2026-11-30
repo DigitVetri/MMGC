@@ -8,7 +8,7 @@ import { accrue, parseStoredSchemeConfig, type LedgerTransactionDraft } from '@m
 import { ConflictError, ForbiddenError, NotFoundError, TwoPersonViolation, ValidationError } from '@mmgc/platform';
 import { makeStaff, seedBranch, seedConcern, type TestStaff } from '@mmgc/platform/testing';
 import {
-  accountBalance, addBankAccount, countPendingOpeningBalances, decideReversal, ensureAccount, ensureBranchCashAccount, getTransaction,
+  accountBalance, addBankAccount, countPendingOpeningBalances, countReversedOpeningBalances, decideReversal, ensureAccount, ensureBranchCashAccount, getTransaction,
   listAccountBalances, listAccounts, listEntries, listReversalRequests, listTransactions, post, postLoanOpeningBalance, postPendingOpeningBalances,
   requestReversal, reverse, trialBalance,
 } from './index';
@@ -389,12 +389,19 @@ describe('imported loans: opening balances', () => {
     const totals = await t.db.select().from(auditLog).where(eq(auditLog.action, 'ledger.opening_balances_posted')).orderBy(auditLog.seq);
     expect(totals.map((a) => a.after)).toEqual([{ posted: 1, skipped: 0, failed: 1 }, { posted: 0, skipped: 0, failed: 1 }]);
   });
-  it('a reversed opening balance can be posted again (and only then)', async () => {
+  it('I-2: a reversed opening balance is consumed — neither a run nor a direct call posts it again; it is counted as reversed', async () => {
     const [orig] = await t.db.select().from(ledgerTransactions).where(eq(ledgerTransactions.loanId, loanId));
     const pending = await countPendingOpeningBalances(t.db, md.actor);
+    const reversed = await countReversedOpeningBalances(t.db, md.actor);
     await reverse(t.db, md.actor, { transactionId: orig!.id, reason: 'Import corrected', businessDate: '2026-11-28' });
-    expect(await countPendingOpeningBalances(t.db, md.actor)).toBe(pending + 1);
-    expect(await postLoanOpeningBalance(t.db, null, loanId)).not.toBeNull();
+    // Not "pending" again: it needs a corrected figure (a new event), not the same figures posted a second time.
+    expect(await countPendingOpeningBalances(t.db, md.actor)).toBe(pending);
+    expect(await countReversedOpeningBalances(t.db, md.actor)).toBe(reversed + 1);
     expect(await postLoanOpeningBalance(t.db, null, loanId)).toBeNull();
+    // The bulk run does not pick it up either (the BAD concern's loan still fails, as before).
+    expect(await postPendingOpeningBalances(t.db, md.actor)).toEqual({ posted: 0, skipped: 0, failed: 1 });
+    const obs = await t.db.select().from(ledgerTransactions).where(and(eq(ledgerTransactions.kind, 'OPENING_BALANCE'), eq(ledgerTransactions.loanId, loanId)));
+    expect(obs).toHaveLength(1);
+    await expect(countReversedOpeningBalances(t.db, ops.actor)).rejects.toBeInstanceOf(ForbiddenError);
   });
 });
