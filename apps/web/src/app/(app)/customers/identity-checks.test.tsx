@@ -41,9 +41,14 @@ describe('Verify with Aadhaar QR (I7)', () => {
 });
 
 describe('Mark as checked (I7, Compliance)', () => {
+  it('an imported customer already checked shows that instead of the button', () => {
+    wrap(<ClearImportedUnchecked customerId="c9" flagged={false} />);
+    expect(screen.queryByRole('button', { name: 'Mark as checked' })).toBeNull();
+    expect(screen.getByText('Checked by Compliance after import.')).toBeTruthy();
+  });
   it('needs what was checked and sends it', async () => {
     clearImportedUncheckedAction.mockResolvedValueOnce({ status: 'ok', message: 'Marked as checked.' });
-    wrap(<ClearImportedUnchecked customerId="c9" />);
+    wrap(<ClearImportedUnchecked customerId="c9" flagged />);
     fireEvent.click(screen.getByRole('button', { name: 'Mark as checked' }));
     const reason = screen.getByLabelText('What did you check?') as HTMLTextAreaElement;
     expect(reason.required).toBe(true);

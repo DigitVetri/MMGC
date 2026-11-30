@@ -138,7 +138,8 @@
     "reasonHint": "Recorded with your name. Removes the “Imported, not checked” flag.",
     "confirm": "Mark as checked",
     "cancel": "Cancel",
-    "cleared": "Marked as checked."
+    "cleared": "Marked as checked.",
+    "alreadyChecked": "Checked by Compliance after import."
   },
   "actionItems": {
     "aadhaarQrMismatch": "The Aadhaar QR scanned for {cid} does not match the record. Check the customer."

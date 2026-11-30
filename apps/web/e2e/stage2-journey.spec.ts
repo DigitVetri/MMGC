@@ -75,9 +75,15 @@ test('Operations registers a customer from a signed Aadhaar QR, with PAN and pas
   const panel = page.getByRole('dialog', { name: 'Journey Synthetic Person' });
   await expect(panel.getByText('Aadhaar QR verified').first()).toBeVisible();
   await expect(panel.getByText('Aadhaar-linked')).toBeVisible();
+  // I9: the photo UIDAI signed in the QR is the customer's photo.
+  await expect(panel.getByRole('img', { name: 'Photo of Journey Synthetic Person' })).toBeVisible();
   await panel.getByRole('link', { name: 'Documents', exact: true }).click();
   await expect(panel.locator('li[data-doc-type="PAN"]')).toBeVisible();
   await expect(panel.locator('li[data-doc-type="PASSBOOK"]')).toBeVisible();
+  await expect(panel.locator('li[data-doc-type="PHOTO"]')).toContainText('From Aadhaar QR');
+  // C1: the PAN and passbook images show full numbers: front desk gets the Compliance-only tile, no link.
+  await expect(panel.locator('li[data-doc-type="PAN"]').getByText('Restricted — Compliance only')).toBeVisible();
+  await expect(panel.locator('li[data-doc-type="PAN"]').getByRole('link', { name: /View/ })).toHaveCount(0);
 });
 
 test('a second registration with the same mobile is warned as a possible duplicate and needs a reason', async ({ page }) => {
@@ -211,3 +217,24 @@ async function check360(page: Page, c: SheetCustomer) {
   await page.getByRole('link', { name: 'Timeline', exact: true }).click();
   await expect(page.getByText(/3 loans from sheet “MASTER”, row \d+/)).toBeVisible();
 }
+
+test('the imported customer: front desk can verify the Aadhaar QR; Compliance marks the record as checked (I7)', async ({ page }) => {
+  const cid = `CID${sheet().firstCid + 2}`;
+  await loginAs(page, E2E.operations);
+  await page.goto(`/customers/${cid}`);
+  await expect(page.getByRole('button', { name: 'Verify with Aadhaar QR' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Mark as checked' })).toHaveCount(0);
+  await logout(page);
+
+  await loginAs(page, E2E.compliance);
+  await page.goto(`/customers/${cid}`);
+  await expect(page.getByText('Imported, not yet checked').first()).toBeVisible();
+  await page.getByRole('button', { name: 'Mark as checked' }).click();
+  await page.getByLabel('What did you check?').fill('Old ledger and the ID copies on file');
+  await page.getByRole('button', { name: 'Mark as checked' }).click();
+  await expect(page.getByText('Marked as checked.')).toBeVisible();
+  await page.reload();
+  await expect(page.getByText('Imported, not yet checked')).toHaveCount(0);
+  await expect(page.getByText('Checked by Compliance after import.')).toBeVisible();
+  await expect(page.getByText('Aadhaar not verified').first()).toBeVisible();
+});

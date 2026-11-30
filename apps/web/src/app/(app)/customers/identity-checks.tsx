@@ -50,11 +50,12 @@ export function VerifyAadhaarQr({ customerId }: { customerId: string }) {
 }
 
 /** Compliance: "Mark as checked" for an imported customer, with what was checked. */
-export function ClearImportedUnchecked({ customerId }: { customerId: string }) {
+export function ClearImportedUnchecked({ customerId, flagged }: { customerId: string; flagged: boolean }) {
   const t = useTranslations('customers.review');
   const [open, setOpen] = useState(false);
   const { state, pending, onSubmit } = useFormAction(clearImportedUncheckedAction, IDLE as ActionState);
   if (state.status === 'ok') return <Alert tone="ok">{state.message}</Alert>;
+  if (!flagged) return <p className="text-sm text-muted">{t('alreadyChecked')}</p>;
   if (!open) return <Button variant="secondary" onClick={() => setOpen(true)}>{t('open')}</Button>;
   const fe = state.status === 'error' ? state.fieldErrors ?? {} : {};
   return (

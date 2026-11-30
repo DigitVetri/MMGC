@@ -233,11 +233,12 @@ async function OverviewTab({ h, user, level }: { h: Customer360Header; user: Cur
         ))}
       </dl>
 
-      {((canEdit && h.aadhaarQrStatus !== 'VERIFIED') || (canReview && h.riskFlags.includes('IMPORTED_UNCHECKED'))) && (
+      {((canEdit && h.aadhaarQrStatus !== 'VERIFIED') || (canReview && h.source === 'IMPORT')) && (
         <section className="space-y-3">
           <H className="font-serif text-lg text-ink">{t('identityChecks.title')}</H>
           {canEdit && h.aadhaarQrStatus !== 'VERIFIED' && <VerifyAadhaarQr customerId={h.id} />}
-          {canReview && h.riskFlags.includes('IMPORTED_UNCHECKED') && <ClearImportedUnchecked customerId={h.id} />}
+          {/* Rendered for every imported customer, so the confirmation stays on screen after the flag is cleared. */}
+          {canReview && h.source === 'IMPORT' && <ClearImportedUnchecked customerId={h.id} flagged={h.riskFlags.includes('IMPORTED_UNCHECKED')} />}
         </section>
       )}
 
