@@ -466,7 +466,8 @@ const verifySchema = z.discriminatedUnion('decision', [
   z.object({ decision: z.literal('VERIFIED'), reason: z.string().optional() }),
   z.object({
     decision: z.literal('REJECTED'),
-    reason: z.string({ message: 'Say why the document is rejected.' }).trim().min(3, 'Say why the document is rejected.').max(500),
+    reason: z.string({ message: 'Say why the document is rejected.' }).trim().min(3, 'Say why the document is rejected.').max(500)
+      .transform((r) => scrubPhones(scrubText(r))),
   }),
 ], { message: 'Choose verify or reject.' });
 

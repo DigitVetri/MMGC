@@ -725,11 +725,12 @@ export async function getIssueFacets(db: DbOrTx, actor: Actor, batchId: string) 
 
 // ------------------------------------------------------------------ resolutions
 
-const reason = z.string().trim().min(3, 'Write a short reason (at least 3 characters).').max(500, 'Keep the reason under 500 characters.');
+/** Minor 2: an Aadhaar or PAN typed into a decision's reason is never stored. */
+const reason = z.string().trim().min(3, 'Write a short reason (at least 3 characters).').max(500, 'Keep the reason under 500 characters.').transform(scrubText);
 const resolutionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('ACCEPT'), reason }),
   z.object({ action: z.literal('EXCLUDE'), reason }),
-  z.object({ action: z.literal('MAP_ALIAS'), staffId: z.string().refine(isUuid, 'Choose a staff member'), reason: z.string().trim().max(500).optional() }),
+  z.object({ action: z.literal('MAP_ALIAS'), staffId: z.string().refine(isUuid, 'Choose a staff member'), reason: z.string().trim().max(500).transform(scrubText).optional() }),
   z.object({ action: z.literal('REOPEN') }),
 ]);
 

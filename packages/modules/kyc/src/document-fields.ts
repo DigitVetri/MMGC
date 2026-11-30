@@ -4,7 +4,7 @@ import {
   normaliseIfsc, normalisePan, todayIST, NAME_MATCH_THRESHOLD, type DocumentType,
 } from '@mmgc/domain';
 import { DOCUMENT_SCHEMAS } from '@mmgc/ai';
-import { ValidationError } from '@mmgc/platform';
+import { ValidationError, scrubText } from '@mmgc/platform';
 
 /** True when the first bytes are what the declared file type should start with (never trust the browser's type alone). */
 export function fileLooksLike(bytes: Uint8Array, mime: string): boolean {
@@ -28,8 +28,9 @@ export function sniffDocumentMime(bytes: Uint8Array): 'image/jpeg' | 'image/png'
 export function safeFileName(name: string | null | undefined): string | null {
   if (!name) return null;
   const base = name.split(/[\\/]/).pop() ?? '';
+  // Minor 2: an e-Aadhaar is often saved under its number; never keep an Aadhaar or PAN in the stored name.
   // eslint-disable-next-line no-control-regex
-  const clean = base.replace(/[\u0000-\u001f\u007f"]/g, '').trim().slice(0, 120);
+  const clean = scrubText(base.replace(/[\u0000-\u001f\u007f"]/g, '')).trim().slice(0, 120);
   return clean || null;
 }
 

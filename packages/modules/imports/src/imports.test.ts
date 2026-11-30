@@ -358,12 +358,15 @@ describe('identity numbers registered meanwhile (I2: never a silent second recor
     const issue = (await queryImportIssues(db, it_.actor, batchId, { code: 'AADHAAR_ALREADY_REGISTERED' })).rows[0]!;
     expect(issue.severity).toBe('BLOCKER');
     await expect(acceptImport(db, md.actor, batchId, await version(batchId))).rejects.toThrow(/blocking issue/);
-    await resolveImportIssue(db, it_.actor, issue.id, { action: 'ACCEPT', reason: 'Father and son; the sheet has the son' });
+    // Minor 2: an ID number typed into the reason is not stored.
+    await resolveImportIssue(db, it_.actor, issue.id, { action: 'ACCEPT', reason: 'Father and son; the sheet has the son ABCPE1234F' });
+    const [decided] = await db.select().from(importIssues).where(eq(importIssues.id, issue.id));
+    expect(decided!.resolution).toEqual({ action: 'ACCEPT', reason: 'Father and son; the sheet has the son ***' });
     await acceptImport(db, md.actor, batchId, await version(batchId));
     await commitImport(db, md.actor, batchId);
     const [imported] = await db.select().from(customers).where(eq(customers.cid, 'CID0611'));
     expect(imported!.riskFlags).toEqual(['IMPORTED_UNCHECKED', 'AADHAAR_UNVERIFIED', 'DUPLICATE_OVERRIDDEN']);
-    expect(imported!.duplicateOverrideReason).toBe('Father and son; the sheet has the son');
+    expect(imported!.duplicateOverrideReason).toBe('Father and son; the sheet has the son ***');
   });
 });
 

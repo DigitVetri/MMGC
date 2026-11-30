@@ -62,3 +62,17 @@ it('decision 30 Nov: the uploader may verify their own document only when the MD
   const [other] = await t.db.select().from(auditLog).where(and(eq(auditLog.action, 'document.verified'), eq(auditLog.entityId, d2.documentId)));
   expect(other!.after).toMatchObject({ selfVerified: false });
 });
+
+it('minor 2: a rejection reason or a file name never keeps an Aadhaar or PAN number', async () => {
+  const { documents } = await import('@mmgc/db');
+  const { verifyDocument } = await import('./documents');
+  const officer = await makeStaff(t.db, { roles: ['COMPLIANCE'] });
+  const [c] = await t.db.insert(customers).values({ cid: 'CID9403', branchId: ops.actor.branchId, fullName: 'Kumar', nameNormalised: 'kumar' }).returning();
+  const d = await uploadCustomerDocument(t.db, s3, ops.actor, {
+    customerId: c!.id, type: 'VOTER_ID', file: { bytes: SAMPLE.jpeg(String(Math.random())), mime: 'image/jpeg', name: 'e-aadhaar 234123412346 ABCPE1234F.jpg' },
+  });
+  await verifyDocument(t.db, officer.actor, d.documentId, { decision: 'REJECTED', reason: 'Shows Aadhaar 2341 2341 2346 instead' });
+  const [row] = await t.db.select().from(documents).where(eq(documents.id, d.documentId));
+  expect(row!.originalName).toBe('e-aadhaar *** ***.jpg');
+  expect(row!.rejectionReason).toBe('Shows Aadhaar *** instead');
+});

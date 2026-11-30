@@ -180,3 +180,28 @@ describe('flaggedCustomerLoanPolicy (I7): Stage 2 defines it, Stage 3a enforces 
     } finally { await fresh.drop(); }
   });
 });
+
+describe('free text never keeps an Aadhaar or PAN number (minor 2)', () => {
+  it('notes, complaint descriptions and resolutions, and override reasons are scrubbed when saved', async () => {
+    const { addCustomerNote, openComplaint, updateComplaint } = await import('./relationships');
+    const { customerNotes, complaints } = await import('@mmgc/db');
+    const r = await registerCustomer(t.db, ops.actor, base());
+    const AADHAAR = '2341 2341 2346';
+    const PAN = 'ABCPE1234F';
+    const note = await addCustomerNote(t.db, ops.actor, { customerId: r.customerId, body: `Aadhaar ${AADHAAR}, PAN ${PAN} seen` });
+    const [n] = await t.db.select().from(customerNotes).where(eq(customerNotes.id, note.noteId));
+    expect(n!.body).toBe('Aadhaar ***, PAN *** seen');
+    const c = await openComplaint(t.db, ops.actor, { customerId: r.customerId, category: 'DOCUMENTS', description: `Wrong PAN ${PAN} on file`, dueDate: '2030-01-01' });
+    await updateComplaint(t.db, ops.actor, c.id, { status: 'RESOLVED', resolution: `Corrected to ${AADHAAR}` }, 1);
+    const [row] = await t.db.select().from(complaints).where(eq(complaints.id, c.id));
+    expect(row!.description).toBe('Wrong PAN *** on file');
+    expect(row!.resolution).toBe('Corrected to ***');
+    const phone = mobile();
+    const first = await registerCustomer(t.db, ops.actor, base({ phones: [{ phone, isPrimary: true, whatsapp: false }] }));
+    const second = await registerCustomer(t.db, ops.actor, base({
+      phones: [{ phone, isPrimary: true, whatsapp: false }], duplicateOverride: { reason: `Brother; his PAN is ${PAN}`, candidateIds: [first.customerId] },
+    }));
+    const [s] = await t.db.select().from(customers).where(eq(customers.id, second.customerId));
+    expect(s!.duplicateOverrideReason).toBe('Brother; his PAN is ***');
+  });
+});

@@ -10,7 +10,7 @@ import {
 } from '@mmgc/domain';
 import {
   ConflictError, ForbiddenError, NotFoundError, StaleEditError, ValidationError, assertCan, branchScope, can, completeActionItemsByDedupeKey,
-  createActionItem, parseInput, recordAudit, type Actor, type Permission,
+  createActionItem, parseInput, recordAudit, scrubText, type Actor, type Permission,
 } from '@mmgc/platform';
 import { getCustomerRef } from './access';
 import { recordCustomerEvent } from './events';
@@ -135,7 +135,8 @@ export async function listCustomerEvents(
 
 const noteSchema = z.object({
   customerId: uuid('This customer was not found.'),
-  body: z.string().trim().min(1, 'Write the note').max(4000, 'Keep the note under 4,000 characters'),
+  // Minor 2: an Aadhaar or PAN typed into free text is never stored (scrubText); the vault is the only place for them.
+  body: z.string().trim().min(1, 'Write the note').max(4000, 'Keep the note under 4,000 characters').transform(scrubText),
   mentionStaffIds: z.array(uuid()).max(20, 'Mention at most 20 colleagues').optional(),
   pinned: z.boolean().optional(),
 });
@@ -422,7 +423,7 @@ export const COMPLAINT_TRANSITIONS: Record<ComplaintStatus, readonly ComplaintSt
 const openComplaintSchema = z.object({
   customerId: uuid('This customer was not found.'),
   category: z.enum(COMPLAINT_CATEGORIES, 'Pick a category'),
-  description: z.string().trim().min(1, 'Describe the complaint').max(2000, 'Keep the description under 2,000 characters'),
+  description: z.string().trim().min(1, 'Describe the complaint').max(2000, 'Keep the description under 2,000 characters').transform(scrubText),
   ownerStaffId: uuid().nullish().transform((v) => v ?? null),
   dueDate: isoDate('Enter the deadline as a date'),
 });
@@ -430,7 +431,7 @@ const updateComplaintSchema = z.object({
   status: z.enum(COMPLAINT_STATUSES, 'Pick a status').optional(),
   ownerStaffId: uuid().nullish(),
   dueDate: isoDate('Enter the deadline as a date').optional(),
-  resolution: z.string().trim().max(2000, 'Keep the resolution under 2,000 characters').nullish(),
+  resolution: z.string().trim().max(2000, 'Keep the resolution under 2,000 characters').transform(scrubText).nullish(),
 });
 
 const STATUS_WORDS: Record<ComplaintStatus, string> = { OPEN: 'open', IN_PROGRESS: 'in progress', RESOLVED: 'resolved', CLOSED: 'closed' };
