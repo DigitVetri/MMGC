@@ -9,7 +9,8 @@ import {
   type DbOrTx,
 } from '@mmgc/db';
 import {
-  DOCUMENT_CATEGORIES, DOCUMENT_SOURCES, DOCUMENT_TYPES, DOCUMENT_TYPE_CATEGORY, addDays, isIsoDate, isRestrictedDocumentType, isUuid, todayIST,
+  DOCUMENT_CATEGORIES, DOCUMENT_SOURCES, DOCUMENT_TYPES, DOCUMENT_TYPE_CATEGORY, addDays, isIsoDate, isRestrictedDocumentType, isUuid, isValidBankAccount,
+  isValidPan, maskAccount, maskPan, normalisePan, todayIST,
   type DocumentCategory, type DocumentSource, type DocumentType, type VerificationStatus,
 } from '@mmgc/domain';
 import {
@@ -350,6 +351,32 @@ const mayStoreIdNumbers = (actor: Actor, branchId: string) =>
  * A printed Aadhaar goes to AI only when the QR path failed (spec §1): never for a QR-verified customer, and only
  * with `opts.qrUnreadable` (the person says the QR code could not be read). Images are downscaled first.
  */
+/**
+ * What the AI reader may show for one field. m2: the Aadhaar last 4 is cut to exactly 4 digits (never more, whatever
+ * the model returned), and free-text values have Aadhaar / PAN numbers scrubbed. N2: a PAN or account number that this
+ * customer already has in the vault comes back masked (showing it again in full would be a reveal); a new one is shown
+ * in full to the person who will confirm it.
+ */
+async function aiFieldValue(db: DbOrTx, customerId: string, field: string, raw: string): Promise<string | null> {
+  const onFile = async (kind: 'PAN' | 'BANK_ACCOUNT', value: string) => (await db
+    .select({ id: kycSecrets.id }).from(kycSecrets)
+    .where(and(eq(kycSecrets.customerId, customerId), eq(kycSecrets.kind, kind), eq(kycSecrets.lookupHash, lookupHash(kind, value)), isNull(kycSecrets.supersededAt)))
+  ).length > 0;
+  if (field === 'aadhaarLast4') {
+    const digits = raw.replace(/\D/g, '');
+    return digits.length >= 4 ? digits.slice(-4) : null;
+  }
+  if (field === 'pan') {
+    const pan = raw.replace(/[^A-Za-z0-9]/g, '');
+    return isValidPan(pan) && await onFile('PAN', normalisePan(pan)) ? maskPan(pan) : raw;
+  }
+  if (field === 'accountNumber') {
+    const account = raw.replace(/[\s-]+/g, '');
+    return isValidBankAccount(account) && await onFile('BANK_ACCOUNT', account) ? maskAccount(account) : raw;
+  }
+  return scrubText(raw);
+}
+
 export async function readDocumentWithAi(
   db: DbOrTx, s3: S3Client, ai: AiProvider, actor: Actor, documentId: string, opts: { qrUnreadable?: boolean } = {},
 ): Promise<{ fields: Record<string, ExtractedField> }> {
@@ -358,6 +385,11 @@ export async function readDocumentWithAi(
   const schemaName = AI_SCHEMA_FOR_TYPE[doc.type];
   if (!schemaName) throw new ValidationError('This kind of document cannot be read automatically. Enter the details by hand.');
   if (doc.supersededAt) throw new ConflictError('A newer version of this document was uploaded. Open the latest version.');
+  // N2: re-reading a confirmed document would show its stored numbers again in full, without a reason: that is a
+  // reveal, and reveals are Compliance's (reason, audited, counted).
+  if (doc.fieldsConfirmedAt !== null) {
+    throw new ValidationError('The details of this document are already confirmed. If the full number is needed, Compliance can reveal it.');
+  }
   if (doc.type === 'AADHAAR') {
     const [c] = await db.select({ qr: customers.aadhaarQrStatus }).from(customers).where(eq(customers.id, ref.id));
     if (c?.qr === 'VERIFIED') {
@@ -392,7 +424,8 @@ export async function readDocumentWithAi(
   const fields: Record<string, ExtractedField> = {};
   for (const f of DOCUMENT_SCHEMAS[schemaName].fields) {
     const got = result.fields[f];
-    const value = typeof got?.value === 'string' && got.value.trim() ? got.value.trim().slice(0, 300) : null;
+    const raw = typeof got?.value === 'string' && got.value.trim() ? got.value.trim().slice(0, 300) : null;
+    const value = raw === null ? null : await aiFieldValue(db, ref.id, f, raw);
     const c = typeof got?.confidence === 'number' && Number.isFinite(got.confidence) ? Math.min(1, Math.max(0, got.confidence)) : 0;
     fields[f] = { value, confidence: value === null ? 0 : c };
   }

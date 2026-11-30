@@ -117,6 +117,13 @@ describe('AI document reader in the documents list', () => {
     expect(screen.getByText(/read from its QR code/)).toBeTruthy();
   });
 
+  it('N2: a document whose details are confirmed is not offered to AI again (that would show the stored number in full)', () => {
+    show(true, { doc: { ...pan, fieldsConfirmed: true, extracted: { pan: 'XXXXXX234F' } } });
+    open();
+    expect(screen.queryByRole('button', { name: 'Read with AI' })).toBeNull();
+    expect(screen.getByText(/already confirmed.*Compliance can reveal/)).toBeTruthy();
+  });
+
   it('without AI, offers manual entry only', () => {
     show(false);
     open();

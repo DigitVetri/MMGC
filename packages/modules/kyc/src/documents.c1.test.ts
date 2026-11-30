@@ -9,7 +9,7 @@ import { RESTRICTED_DOCUMENT_TYPES } from '@mmgc/domain';
 import { ConflictError, ForbiddenError, ValidationError, updateSetting } from '@mmgc/platform';
 import { makeStaff, type TestStaff } from '@mmgc/platform/testing';
 import { revealKycSecret, storeKycSecret } from '@mmgc/customers';
-import { buildAuditPack, getDocumentFile, readDocumentWithAi, revealDocument, uploadCustomerDocument } from './documents';
+import { buildAuditPack, confirmDocumentFields, getDocumentFile, readDocumentWithAi, revealDocument, uploadCustomerDocument } from './documents';
 import { memoryS3, SAMPLE } from './testing/memory-s3';
 
 let t: TestDb;
@@ -152,5 +152,50 @@ describe('AI reader (C1): same permission as storing the numbers, rate-limited, 
     } finally {
       await updateSetting(t.db, md.actor, 'customers.limits', { revealsPerDay: 20, dedupeChecksPerHour: 60, phonesPerCustomer: 5, aiReadsPerHour: 30 });
     }
+  });
+});
+
+describe('AI reader is not a way to unmask stored numbers (N2) and returns only what it should (m2)', () => {
+  it('a document whose details are already confirmed is refused before the AI is called', async () => {
+    const c = await newCustomer();
+    const d = await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type: 'PAN', file: jpeg() });
+    await confirmDocumentFields(t.db, ops.actor, d.documentId, { name: 'Kumar Selvam', pan: 'BCDPE4321G' });
+    const ai = new FakeAiProvider({ db: t.db, documents: { PAN_CARD: { pan: { value: 'BCDPE4321G', confidence: 0.9 } } } });
+    const calls = (await t.db.select().from(aiCalls)).length;
+    await expect(readDocumentWithAi(t.db, s3, ai, ops.actor, d.documentId)).rejects.toThrow(/already confirmed.*Compliance can reveal/);
+    expect((await t.db.select().from(aiCalls)).length).toBe(calls);
+  });
+
+  it('a PAN or account number the customer already has on file comes back masked; a new one is shown in full', async () => {
+    const c = await newCustomer();
+    await storeKycSecret(t.db, ops.actor, { customerId: c.id, kind: 'PAN', value: 'CDEPE5432H' });
+    await storeKycSecret(t.db, ops.actor, { customerId: c.id, kind: 'BANK_ACCOUNT', value: '123456789012' });
+    const pan = await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type: 'PAN', file: jpeg() });
+    const onFile = new FakeAiProvider({ db: t.db, documents: { PAN_CARD: { pan: { value: 'cdepe 5432h', confidence: 0.9 } } } });
+    const r = await readDocumentWithAi(t.db, s3, onFile, ops.actor, pan.documentId);
+    expect(r.fields.pan).toEqual({ value: 'XXXXXX432H', confidence: 0.9 });
+    const fresh = new FakeAiProvider({ db: t.db, documents: { PAN_CARD: { pan: { value: 'DEFPE6543J', confidence: 0.9 } } } });
+    expect((await readDocumentWithAi(t.db, s3, fresh, ops.actor, pan.documentId)).fields.pan?.value).toBe('DEFPE6543J');
+    const book = await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type: 'PASSBOOK', file: jpeg() });
+    const acct = new FakeAiProvider({ db: t.db, documents: { PASSBOOK: { accountNumber: { value: '1234 5678 9012', confidence: 0.8 } } } });
+    const a = await readDocumentWithAi(t.db, s3, acct, ops.actor, book.documentId);
+    expect(a.fields.accountNumber?.value).not.toContain('123456789012');
+    expect(a.fields.accountNumber?.value).toMatch(/9012$/);
+  });
+
+  it('m2: the Aadhaar last 4 is cut to exactly 4 digits and other values have ID numbers scrubbed', async () => {
+    const c = await newCustomer();
+    const d = await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type: 'AADHAAR', file: jpeg() });
+    const ai = new FakeAiProvider({ db: t.db, documents: { AADHAAR_CARD: {
+      aadhaarLast4: { value: '2341 2341 2346', confidence: 0.9 },
+      address: { value: '12 Test Street, Aadhaar 2341 2341 2346, PAN ABCPE1234F', confidence: 0.9 },
+      name: { value: 'Kumar Selvam', confidence: 0.9 },
+    } } });
+    const r = await readDocumentWithAi(t.db, s3, ai, ops.actor, d.documentId, { qrUnreadable: true });
+    expect(r.fields.aadhaarLast4?.value).toBe('2346');
+    expect(r.fields.address?.value).not.toMatch(/2341 2341 2346|ABCPE1234F/);
+    expect(r.fields.name?.value).toBe('Kumar Selvam');
+    const junk = new FakeAiProvider({ db: t.db, documents: { AADHAAR_CARD: { aadhaarLast4: { value: '23', confidence: 0.9 } } } });
+    expect((await readDocumentWithAi(t.db, s3, junk, ops.actor, d.documentId, { qrUnreadable: true })).fields.aadhaarLast4).toEqual({ value: null, confidence: 0 });
   });
 });

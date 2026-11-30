@@ -126,7 +126,8 @@
     "checked": "I checked this against the document",
     "checkLowFirst": "Tick \"I checked this\" for every highlighted field before confirming.",
     "idNumbersOnlyDesk": "Front desk or Compliance confirms ID numbers.",
-    "aiNeedsDesk": "Front desk or Compliance reads documents with AI (it shows full ID numbers)."
+    "aiNeedsDesk": "Front desk or Compliance reads documents with AI (it shows full ID numbers).",
+    "aiConfirmed": "The details are already confirmed, so the document is not read with AI again. If the full number is needed, Compliance can reveal it."
   },
   "verify": {
     "title": "Verification",

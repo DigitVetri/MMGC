@@ -147,7 +147,8 @@ function FieldsForm({ doc, canEdit, canIdNumbers, aiOn, aadhaarQrVerified }: {
   const duplicates = confirm.state.status === 'ok' ? confirm.state.data?.duplicates : undefined;
   const isAadhaar = doc.type === 'AADHAAR';
   // C1: the AI result can show full ID numbers, so only staff who may store them (front desk, Compliance) run it.
-  const canAi = aiOn && doc.aiReadable && canEdit && canIdNumbers && !(isAadhaar && aadhaarQrVerified);
+  // N2: never for a document whose details are confirmed: a re-read would show the stored numbers in full (a reveal).
+  const canAi = aiOn && doc.aiReadable && canEdit && canIdNumbers && !(isAadhaar && aadhaarQrVerified) && !doc.fieldsConfirmed;
   return (
     <section aria-labelledby={`fields-${doc.id}`} className="space-y-3">
       <DocHeading offset={2} id={`fields-${doc.id}`} className="font-medium text-ink">{t('read.title')}</DocHeading>
@@ -174,6 +175,7 @@ function FieldsForm({ doc, canEdit, canIdNumbers, aiOn, aadhaarQrVerified }: {
       ) : (
         <p className="text-sm text-muted">
           {aiOn && isAadhaar && aadhaarQrVerified ? t('read.qrVerified')
+            : aiOn && doc.fieldsConfirmed && doc.aiReadable ? t('read.aiConfirmed')
             : aiOn && !doc.aiReadable ? t('read.aiCannot')
               : aiOn && !canIdNumbers ? t('read.aiNeedsDesk') : t('read.aiOff')}
         </p>
