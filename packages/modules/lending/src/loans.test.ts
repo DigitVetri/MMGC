@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TEST_SCHEME_CONFIG_V2, createTestDb, insertTestScheme, type TestDb } from '@mmgc/db/testing';
 import {
-  and, auditLog, documentTemplateVersions, documents, eq, generatedDocuments, loans, staff, type Db,
+  and, auditLog, documentTemplateVersions, documents, eq, generatedDocuments, goldLots, loans, staff, type Db,
 } from '@mmgc/db';
 import { listCustomerLoans } from '@mmgc/customers';
 import { accrue, parseStoredSchemeConfig, todayIST, type LoanBalanceResult } from '@mmgc/domain';
@@ -198,42 +198,47 @@ describe('imported loans and unreadable schemes', () => {
   });
 });
 
-describe('getLoanFile', () => {
-  it('integration: every file view is audited; a restricted image (e.g. a payment proof) is never served here', async () => {
-    const custId = (await db.select({ c: loans.customerId }).from(loans).where(eq(loans.id, ids.native)))[0]!.c;
-    await getLoanFile(db, ops.actor, ids.native, { kind: 'document', documentId: ids.doc });
+describe('getLoanFile (photos)', () => {
+  it('I-2: jewel and lot photos are served without a per-view audit row (they are not ID images)', async () => {
+    const before = await db.select({ seq: auditLog.seq }).from(auditLog);
     await getLoanFile(db, ops.actor, ids.native, { kind: 'jewelPhoto', jewelId: ids.jewels[0]!, index: 1 });
-    const views = await db.select().from(auditLog).where(and(eq(auditLog.action, 'loan.file_viewed'), eq(auditLog.entityId, ids.native)));
-    expect(views.map((v) => (v.after as { kind: string }).kind)).toEqual(['document', 'jewelPhoto']);
-    expect(views.every((v) => v.actorStaffId === ops.id)).toBe(true);
-    const [proof] = await db.insert(documents).values({
-      customerId: custId, loanId: ids.native, type: 'PAYMENT_PROOF', category: 'PAYMENT', s3Key: 'vault/customers/p/payout-proofs/r/x.png', sha256: 'f'.repeat(64),
-      mime: 'image/png', sizeBytes: 5, uploadedBy: md.id,
-    }).returning();
-    await expect(getLoanFile(db, ops.actor, ids.native, { kind: 'document', documentId: proof!.id })).rejects.toThrow(NotFoundError);
+    await getLoanFile(db, ops.actor, ids.native, { kind: 'lotPhoto', index: 1 });
+    expect(await db.select({ seq: auditLog.seq }).from(auditLog)).toHaveLength(before.length);
   });
-  it('names files from the document’s mime type and the photo key’s last segment', async () => {
-    const [d] = await db.insert(documents).values({
-      customerId: (await db.select({ c: loans.customerId }).from(loans).where(eq(loans.id, ids.native)))[0]!.c, loanId: ids.native,
-      type: 'PAYOUT_RECEIPT', category: 'PAYMENT', s3Key: 'vault/customers/x.y/generated/no-extension', sha256: 'd'.repeat(64), mime: 'application/pdf',
-      sizeBytes: 5, uploadedBy: md.id,
-    }).returning();
-    expect((await getLoanFile(db, ops.actor, ids.native, { kind: 'document', documentId: d!.id })).fileName).toBe('GRC_5970-payout_receipt.pdf');
-  });
-  it('serves a document linked to the loan, and refuses one of another loan', async () => {
-    expect(await getLoanFile(db, ops.actor, ids.native, { kind: 'document', documentId: ids.doc })).toEqual({
-      s3Key: expect.stringMatching(/^vault\/customers\/.+\/generated\/1\.pdf$/), mime: 'application/pdf', fileName: 'GRC_5970-loan_agreement.pdf',
-    });
-    await expect(getLoanFile(db, ops.actor, ids.native, { kind: 'document', documentId: ids.otherDoc })).rejects.toThrow(NotFoundError);
+  it('I-2: the loan PDFs are not served here (one way: the documents route, getDocumentFile)', async () => {
+    await expect(getLoanFile(db, ops.actor, ids.native, { kind: 'document', documentId: ids.doc } as never)).rejects.toThrow(NotFoundError);
   });
   it('serves the photos of jewels in the loan’s gold lot and the lot reference photos (1-based)', async () => {
     expect(await getLoanFile(db, ops.actor, ids.native, { kind: 'jewelPhoto', jewelId: ids.jewels[0]!, index: 2 })).toMatchObject({ mime: 'image/png', fileName: 'GRC_5970-jewel-1-2.png' });
     await expect(getLoanFile(db, ops.actor, ids.native, { kind: 'jewelPhoto', jewelId: ids.jewels[0]!, index: 3 })).rejects.toThrow(NotFoundError);
     await expect(getLoanFile(db, ops.actor, ids.native, { kind: 'jewelPhoto', jewelId: ids.jewels[1]!, index: 1 })).rejects.toThrow(NotFoundError);
+    await expect(getLoanFile(db, ops.actor, ids.native, { kind: 'jewelPhoto', jewelId: 'not-a-uuid', index: 1 })).rejects.toThrow(NotFoundError);
+    await expect(getLoanFile(db, ops.actor, ids.native, { kind: 'lotPhoto', index: 0 })).rejects.toThrow(NotFoundError);
     expect(await getLoanFile(db, ops.actor, ids.native, { kind: 'lotPhoto', index: 1 })).toMatchObject({ mime: 'image/webp', s3Key: 'vault/gold-lots/l/reference/1.webp' });
     await expect(getLoanFile(db, ops.actor, ids.imported, { kind: 'lotPhoto', index: 1 })).rejects.toThrow(NotFoundError);
+    // A jewel of another loan's lot is never served through this loan.
+    await expect(getLoanFile(db, ops.actor, ids.imported, { kind: 'jewelPhoto', jewelId: ids.jewels[0]!, index: 1 })).rejects.toThrow(NotFoundError);
   });
-  it('is branch-scoped through the loan', async () => {
-    await expect(getLoanFile(db, opsB2.actor, ids.native, { kind: 'document', documentId: ids.doc })).rejects.toThrow(NotFoundError);
+  it('is branch-scoped through the loan and needs loans.view', async () => {
+    await expect(getLoanFile(db, opsB2.actor, ids.native, { kind: 'lotPhoto', index: 1 })).rejects.toThrow(NotFoundError);
+    await expect(getLoanFile(db, md.actor, '00000000-0000-4000-8000-000000000000', { kind: 'lotPhoto', index: 1 })).rejects.toThrow(NotFoundError);
+    const it = await makeStaff(db, { roles: ['IT_ADMIN'] });
+    await expect(getLoanFile(db, it.actor, ids.native, { kind: 'lotPhoto', index: 1 })).rejects.toThrow(ForbiddenError);
+  });
+  it('I-2: a loan whose scheme config cannot be read still serves its photos (the scope check reads no scheme)', async () => {
+    const grc = await seedConcern(db, 'GRC');
+    const broken = await insertTestScheme(db, grc.id, { schemaVersion: 7 });
+    const ho = await seedBranch(db, 'HO');
+    const c = await seedCustomer(db, ho.id, 'Broken Scheme Photos');
+    const { loanId } = await seedImportedLoan(db, { customerId: c.id, concernId: grc.id, staffId: md.id, subHead: 'GRC 1300' });
+    const [lot] = await db.insert(goldLots).values({
+      lotNo: 'LOT777001', ownerKind: 'LOAN', customerId: c.id, branchId: ho.id, referenceGrossMg: 1_000, referenceNetMg: 900,
+      referencePhotoKeys: ['vault/gold-lots/b/reference/1.jpg'],
+    }).returning();
+    await db.update(loans).set({ ...broken, goldLotId: lot!.id }).where(eq(loans.id, loanId));
+    await expect(getLoanDetail(db, md.actor, loanId)).rejects.toThrow();
+    expect(await getLoanFile(db, ops.actor, loanId, { kind: 'lotPhoto', index: 1 })).toEqual({
+      s3Key: 'vault/gold-lots/b/reference/1.jpg', mime: 'image/jpeg', fileName: 'GRC_1300-LOT777001-1.jpg',
+    });
   });
 });

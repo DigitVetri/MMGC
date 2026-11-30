@@ -6,7 +6,10 @@ import {
   actionItems, aiCalls, and, auditLog, branches, customerChecklistItems, customerEvents, customers, documents, eq, isNull, kycSecrets,
 } from '@mmgc/db';
 import { FakeAiProvider } from '@mmgc/ai';
-import { ConflictError, ForbiddenError, NotFoundError, TwoPersonViolation, ValidationError, decryptSecret, filesBucket } from '@mmgc/platform';
+import { DOCUMENT_TYPE_CATEGORY } from '@mmgc/domain';
+import {
+  ConflictError, ForbiddenError, NotFoundError, TwoPersonViolation, ValidationError, decryptSecret, filesBucket, putObject, rolesWith,
+} from '@mmgc/platform';
 import { makeStaff, type TestStaff } from '@mmgc/platform/testing';
 import { vaultAad } from '@mmgc/customers';
 import {
@@ -178,6 +181,31 @@ describe('getDocumentFile', () => {
     const otherBranch = { ...b2Ops.actor, branchId: b2Id };
     await expect(getDocumentFile(t.db, s3, otherBranch, r.documentId)).rejects.toThrow(NotFoundError);
     await expect(getDocumentFile(t.db, s3, ops.actor, '00000000-0000-4000-8000-000000000000')).rejects.toThrow(NotFoundError);
+  });
+
+  it('Stage 3a (I-2): the loan PDFs open here for anyone with loans.view, audited once per staff member and document per 10 minutes', async () => {
+    // The loan page links its PDFs to this route (customers.view): every loans.view role must hold customers.view.
+    expect(rolesWith('loans.view').filter((r) => !rolesWith('customers.view').includes(r))).toEqual([]);
+    const c = await newCustomer();
+    const viewsOf = async (id: string) =>
+      t.db.select().from(auditLog).where(and(eq(auditLog.action, 'document.viewed'), eq(auditLog.entityId, id)));
+    for (const type of ['LOAN_AGREEMENT', 'APPRAISAL_SLIP', 'PAYOUT_RECEIPT'] as const) {
+      const s3Key = `vault/customers/${c.id}/generated/${type}.pdf`;
+      await putObject(s3, filesBucket(), s3Key, SAMPLE.pdf(), 'application/pdf');
+      const [d] = await t.db.insert(documents).values({
+        customerId: c.id, type, category: DOCUMENT_TYPE_CATEGORY[type], s3Key, sha256: 'e'.repeat(64), mime: 'application/pdf', sizeBytes: 16, uploadedBy: md.id,
+      }).returning();
+      expect((await getDocumentFile(t.db, s3, ops.actor, d!.id)).mime).toBe('application/pdf');
+      await getDocumentFile(t.db, s3, ops.actor, d!.id);
+      await getDocumentFile(t.db, s3, collector.actor, d!.id);
+      const views = await viewsOf(d!.id);
+      expect(views.map((v) => v.actorStaffId).sort()).toEqual([ops.id, collector.id].sort());
+      expect(views[0]!.after).toMatchObject({ customerId: c.id, type });
+    }
+    // A customer upload filed under a category that is not audited (a face photo filed as GOLD) is still not audited.
+    const photo = await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type: 'PHOTO', category: 'GOLD', file: jpeg() });
+    await getDocumentFile(t.db, s3, ops.actor, photo.documentId);
+    expect(await viewsOf(photo.documentId)).toEqual([]);
   });
 });
 

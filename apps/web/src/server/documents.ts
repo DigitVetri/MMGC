@@ -3,46 +3,37 @@ import 'server-only';
 import { createHmac, hkdfSync, randomBytes, timingSafeEqual } from 'node:crypto';
 import { isInvalidTextRepresentation } from '@mmgc/db';
 import {
-  ConflictError, DomainError, ForbiddenError, NotFoundError, ValidationError, actorFromSession, can, ensureBucket, filesBucket, s3FromEnv,
-  type Actor, type Permission,
+  ConflictError, DomainError, ForbiddenError, NotFoundError, ValidationError, actorFromSession, can, filesS3, type Actor, type Permission,
 } from '@mmgc/platform';
 import { getTranslations } from 'next-intl/server';
 import { env } from './env';
 import { getRequestInfo } from './request';
 import { getCurrentUser, type CurrentUser } from './session';
 
-type S3Client = ReturnType<typeof s3FromEnv>;
-const g = globalThis as unknown as { __mmgcFilesS3?: Promise<S3Client> };
-
-/** One S3 client per server process; the files bucket is created on first use (local SeaweedFS; pre-provisioned on AWS). */
-export function getFilesS3(): Promise<S3Client> {
-  g.__mmgcFilesS3 ??= (async () => {
-    const s3 = s3FromEnv();
-    await ensureBucket(s3, filesBucket());
-    return s3;
-  })().catch((e: unknown) => {
-    g.__mmgcFilesS3 = undefined;
-    throw e;
-  });
-  return g.__mmgcFilesS3;
-}
+/**
+ * The one S3 client for the files bucket (platform filesS3: one per process, the bucket created on first use). Every
+ * route and action that reads or writes customer files (documents, payment proofs, gold photos) uses this.
+ */
+export const getFilesS3 = () => filesS3();
 
 /** Messages for route handlers (no request locale there): the app's one locale, explicitly. */
-export const routeTranslations = (namespace: 'common' | 'documents' | 'import') => getTranslations({ locale: 'en', namespace });
+export const routeTranslations = (namespace: 'common' | 'documents' | 'import' | 'goldLoan' | 'payout') => getTranslations({ locale: 'en', namespace });
 
 export type RouteAuth = { ok: true; user: CurrentUser } | { ok: false; status: 401 | 403; message: string };
 
 /**
  * Route-handler version of requireUser: no redirects (JSON / file responses). A signed-in user with a pending
- * sign-in step (2-step, starter PIN, 2-step setup) is refused like a signed-out one.
+ * sign-in step (2-step, starter PIN, 2-step setup) is refused like a signed-out one. With a list, any one of the
+ * permissions is enough (e.g. the payment proof: payout.prepare or payout.check); branch scope is the service's.
  */
-export async function authenticateRoute(permission: Permission): Promise<RouteAuth> {
+export async function authenticateRoute(permission: Permission | readonly Permission[]): Promise<RouteAuth> {
   const user = await getCurrentUser();
   const t = await routeTranslations('documents');
   if (!user) return { ok: false, status: 401, message: t('errors.sessionEnded') };
   const pending = (user.staff.totpEnabled && !user.mfaVerified) || user.staff.pinIsStarter || (user.mfaRequired && !user.staff.totpEnabled);
   if (pending) return { ok: false, status: 401, message: t('errors.sessionEnded') };
-  if (!can(user.roles, permission)) return { ok: false, status: 403, message: new ForbiddenError().message };
+  const any = typeof permission === 'string' ? [permission] : permission;
+  if (!any.some((p) => can(user.roles, p))) return { ok: false, status: 403, message: new ForbiddenError().message };
   const { ip } = await getRequestInfo();
   const actor: Actor = actorFromSession(user, ip);
   return { ok: true, user: { ...user, actor } };
@@ -73,6 +64,12 @@ export function verifyDocumentLink(token: string | null, documentId: string, sta
   const got = Buffer.from(m[2]!);
   if (want.length !== got.length || !timingSafeEqual(want, got)) return 'BAD';
   return exp * 1000 < now ? 'EXPIRED' : 'OK';
+}
+
+/** RFC 6266 Content-Disposition: an ASCII fallback plus the UTF-8 name. */
+export function contentDisposition(kind: 'inline' | 'attachment', name: string): string {
+  const ascii = name.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_');
+  return `${kind}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`;
 }
 
 /** download: always an attachment; inline: show a PDF in the browser (images are inline by default). */
