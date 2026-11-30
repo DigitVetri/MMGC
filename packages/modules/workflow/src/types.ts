@@ -152,7 +152,7 @@ export interface RequestDetail extends RequestSummary {
   history: RequestHistoryRow[];
   approvals: ApprovalRow[];
   /** What the actor may do now (for buttons). */
-  can: { decide: boolean; resubmit: boolean; reassign: boolean; cancel: boolean };
+  can: { decide: boolean; resubmit: boolean; reassign: boolean; cancel: boolean; close: boolean };
 }
 
 export type RequestSortId = 'raisedAt' | 'slaDueAt' | 'ref';

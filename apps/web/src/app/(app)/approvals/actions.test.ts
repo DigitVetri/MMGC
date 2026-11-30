@@ -6,17 +6,17 @@ vi.mock('server-only', () => ({}));
 vi.stubEnv('APP_LOOKUP_KEY', 'bG9va3VwLWtleS1mb3ItdGVzdHMtb25seS0wMDAwMDA=');
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('next-intl/server', () => ({ getTranslations: async () => (k: string) => `t:${k}` }));
-const user = { staff: { id: 's1' }, actor: { staffId: 's1', roles: ['OPERATIONS'], branchId: 'b1', ip: null } };
+const user = { staff: { id: 's1' }, actor: { staffId: 's1', roles: ['OPERATIONS', 'OH'], branchId: 'b1', ip: null } };
 vi.mock('@/server/session', () => ({ requireUser: async () => user }));
 vi.mock('@/server/db', () => ({ getDb: () => ({ fake: 'pool' }), inActionTransaction: <T,>(f: () => Promise<T>) => f() }));
 const withIdempotency = vi.hoisted(() => vi.fn());
 vi.mock('@mmgc/platform', async (orig) => ({ ...(await orig<typeof import('@mmgc/platform')>()), withIdempotency }));
-const wf = vi.hoisted(() => ({ cancelRequest: vi.fn(), getRequest: vi.fn() }));
+const wf = vi.hoisted(() => ({ cancelRequest: vi.fn(), closeRequest: vi.fn(), getRequest: vi.fn() }));
 vi.mock('@mmgc/workflow', async (orig) => ({ ...(await orig<typeof import('@mmgc/workflow')>()), ...wf }));
-const lending = vi.hoisted(() => ({ cancelGoldLoanRequest: vi.fn() }));
+const lending = vi.hoisted(() => ({ cancelGoldLoanRequest: vi.fn(), closeGoldLoanRequest: vi.fn() }));
 vi.mock('@mmgc/lending', async (orig) => ({ ...(await orig<typeof import('@mmgc/lending')>()), ...lending }));
 
-const { cancelAction } = await import('./actions');
+const { cancelAction, closeAction } = await import('./actions');
 const { IDEMPOTENCY_FIELD } = await import('@/lib/idempotency');
 
 const REQUEST_ID = '0b6f3c1e-1f0a-4d6e-9a54-0c8f4f2b9a22';
@@ -30,7 +30,7 @@ function form() {
 }
 
 beforeEach(() => {
-  for (const f of [withIdempotency, wf.cancelRequest, wf.getRequest, lending.cancelGoldLoanRequest]) f.mockReset();
+  for (const f of [withIdempotency, wf.cancelRequest, wf.closeRequest, wf.getRequest, lending.cancelGoldLoanRequest, lending.closeGoldLoanRequest]) f.mockReset();
   withIdempotency.mockImplementation(async (_db: unknown, _a: unknown, _k: string, _n: string, run: (tx: unknown) => Promise<unknown>) => run({ fake: 'tx' }));
 });
 
@@ -47,5 +47,15 @@ describe('cancelAction (Approvals panel)', () => {
     await cancelAction({ status: 'idle' }, form());
     expect(wf.cancelRequest).toHaveBeenCalledWith({ fake: 'tx' }, user.actor, { requestId: REQUEST_ID, expectedVersion: 3, reason: 'Customer walked away' });
     expect(lending.cancelGoldLoanRequest).not.toHaveBeenCalled();
+  });
+});
+
+describe('closeAction (Approvals panel, product owner 30 Nov Q1)', () => {
+  it('a gold-loan request is closed through closeGoldLoanRequest, which frees its appraisal', async () => {
+    wf.getRequest.mockResolvedValue({ id: REQUEST_ID, type: 'GOLD_LOAN' });
+    const r = await closeAction({ status: 'idle' }, form());
+    expect(r).toMatchObject({ status: 'ok', message: 't:done' });
+    expect(lending.closeGoldLoanRequest).toHaveBeenCalledWith({ fake: 'tx' }, user.actor, { requestId: REQUEST_ID, expectedVersion: 3, reason: 'Customer walked away' });
+    expect(wf.closeRequest).not.toHaveBeenCalled();
   });
 });

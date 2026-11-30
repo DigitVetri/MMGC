@@ -28,7 +28,7 @@ const refusal = async (p: { id: string; version: number }) =>
   ((await checkPayout(t.db, w.acc2.actor, { payoutId: p.id, expectedVersion: p.version }).catch((e: unknown) => e)) as Error).message;
 
 describe('booking refusals name a real way out', () => {
-  it('a gold rate too old for booking: the days in words, then cancel the payout and the raiser cancels the request', async () => {
+  it('a gold rate too old for booking: the days in words, then cancel the payout and an OH / MD closes the request', async () => {
     const old = addDays(todayIST(), -5);
     const [rate] = await t.db.insert(goldRates).values({
       rateDate: old, purity: 916, ratePaisePerGram: 690_000n, status: 'APPROVED', proposedBy: w.acc1.id, decidedBy: w.md.id, decidedAt: new Date(),
@@ -36,7 +36,7 @@ describe('booking refusals name a real way out', () => {
     const msg = await refusal(await prepared({ rateDate: old, rateId: rate!.id }));
     expect(msg).toContain(`the gold rate of ${dayLabel(old)}, more than 3 day(s) before ${dayLabel(todayIST())}`);
     expect(msg).not.toMatch(/\d{4}-\d{2}-\d{2}/);
-    expect(msg).toMatch(/Cancel this payout/);
+    expect(msg).toMatch(/Cancel this payout; then an OH or MD who did not raise the request can close it on the Approvals screen/);
     expect(msg).not.toMatch(/send the request back/i);
   });
   it('a rate revised since the appraisal: the day in words and the same way out', async () => {

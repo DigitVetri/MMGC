@@ -4,7 +4,7 @@ import { actionItems, and, appraisals, auditLog, concerns, customers, eq, isNull
 import { ForbiddenError, ValidationError, createActionItem, updateSetting } from '@mmgc/platform';
 import { makeStaff, seedBranch, seedConcern } from '@mmgc/platform/testing';
 import { decideStep, getRequest } from '@mmgc/workflow';
-import { goldLoanRequestDataSchema } from '@mmgc/domain';
+import { addDays, goldLoanRequestDataSchema, todayIST } from '@mmgc/domain';
 import { cancelGoldLoanRequest, goldLoanApprovalSummary, resubmitGoldLoanRequest, submitGoldLoanRequest } from './index';
 import { offer, seedCompletedAppraisal, seedCustomer } from './journey-test-seed';
 
@@ -125,6 +125,34 @@ describe('the journey on the real workflow (G-3)', () => {
     expect([(await getRequest(db, ops.actor, r.requestId)).status, await statusOf(a)]).toEqual(['CANCELLED', 'COMPLETED']);
     // One way to free per case: a cancel frees through B's freeAppraisal (audited), a resubmit swap through C (audited).
     expect(await db.select().from(auditLog).where(and(eq(auditLog.action, 'appraisal.freed'), eq(auditLog.entityId, a)))).toHaveLength(1);
+  });
+});
+
+describe('product owner 30 Nov (Q2): a rejected request frees its appraisal for reuse', () => {
+  const reject = async (requestId: string) =>
+    decideStep(db, checker.actor, { requestId, expectedVersion: await versionOf(requestId), decision: 'REJECT', reason: 'Amount too high' });
+  it('reject frees it at once (audited); a new request reuses it while the gold rate is young enough', async () => {
+    const c = await seedCustomer(db, hoId, 'Reject Reuse');
+    const a = await appraised(c.id);
+    const r = await submitGoldLoanRequest(db, ops.actor, { appraisalId: a, ...choice() });
+    await reject(r.requestId);
+    expect([(await getRequest(db, ops.actor, r.requestId)).status, await statusOf(a)]).toEqual(['REJECTED', 'COMPLETED']);
+    expect(await db.select().from(auditLog).where(and(eq(auditLog.action, 'appraisal.freed_by_request'), eq(auditLog.entityId, a)))).toHaveLength(1);
+    const again = await submitGoldLoanRequest(db, ops.actor, { appraisalId: a, ...choice(), amountPaise: '8000000' });
+    expect(again.requestId).not.toBe(r.requestId);
+    expect(await statusOf(a)).toBe('USED');
+  });
+  it('the reuse is refused once the gold rate is older than appraisal.maxRateAgeDays (the submit check)', async () => {
+    const c = await seedCustomer(db, hoId, 'Reject Too Old');
+    const a = await appraised(c.id);
+    const r = await submitGoldLoanRequest(db, ops.actor, { appraisalId: a, ...choice() });
+    await reject(r.requestId);
+    // Time passes: the appraisal's rate is now 5 days old (maxRateAgeDays is 1 here).
+    await db.update(appraisals).set({ rateDate: addDays(todayIST(), -5) }).where(eq(appraisals.id, a));
+    const e = await submitGoldLoanRequest(db, ops.actor, { appraisalId: a, ...choice() }).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(ValidationError);
+    expect((e as Error).message).toMatch(/more than 1 day\(s\) ago\. Appraise the gold again/);
+    expect(await statusOf(a)).toBe('COMPLETED');
   });
 });
 

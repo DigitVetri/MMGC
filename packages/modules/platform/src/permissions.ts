@@ -34,6 +34,7 @@ export const PERMISSIONS = [
   'requests.check',
   'requests.approve.oh',
   'requests.approve.md',
+  'requests.close',
   'payout.prepare',
   'payout.check',
   'loans.book',
@@ -93,6 +94,11 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   /** OH approval step (up to approval.limits.ohMaxPaise); an MD may also take it. Also reassigns requests. */
   'requests.approve.oh': ['MD', 'OH'],
   'requests.approve.md': ['MD'],
+  /**
+   * Product owner, 30 Nov (Q1): close a request that has an approved step but is not paid out (the customer walked
+   * away, the gold rate expired, a BLOCK flag appeared, the concern was switched off) — never one's own request.
+   */
+  'requests.close': ['MD', 'OH'],
   'payout.prepare': ['ACCOUNTS'],
   /** Second person on a payout; checking books the loan. */
   'payout.check': ['OH', 'ACCOUNTS'],

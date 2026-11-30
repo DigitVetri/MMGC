@@ -18,11 +18,11 @@ import type { BookedLoan, BookGoldLoanInput } from './types-3a';
 
 /**
  * What staff can do when a request can no longer be booked (final review I2): no one can send a request back at a
- * payout step, but a cancelled payout starts a new round in which the raiser may cancel the request (freeing its
- * appraisal) and raise a new one.
+ * payout step; once the payout is cancelled, an OH or MD who did not raise the request closes it (product owner, 30 Nov),
+ * which frees its appraisal.
  */
 const CANNOT_BOOK_WAY_OUT =
-  'Cancel this payout; the person who raised the request can then cancel it on the Approvals screen and raise a new one (on a fresh appraisal if the gold rate is the problem).';
+  'Cancel this payout; then an OH or MD who did not raise the request can close it on the Approvals screen (its appraisal is freed).';
 
 /**
  * Books a gold loan inside checkPayout's transaction (loans.book). In order: nextLoanSubHead (D8) → gold lot

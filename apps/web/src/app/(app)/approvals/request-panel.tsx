@@ -5,7 +5,7 @@ import type { Actor } from '@mmgc/platform';
 import type { RequestDetail } from '@mmgc/workflow';
 import { Alert, Badge, Money, buttonClass, type BadgeTone } from '@mmgc/ui';
 import { humanStep } from '../admin/workflow/chain-preview';
-import { CancelForm, DecideForm, ReassignForm, ResubmitForm, type ReassignOption } from './request-forms';
+import { CancelForm, CloseForm, DecideForm, ReassignForm, ResubmitForm, type ReassignOption } from './request-forms';
 import { RequestTypeSummary } from './request-summaries';
 
 const STATE_TONE: Record<RequestDetail['plannedSteps'][number]['state'], BadgeTone> = { DONE: 'ok', CURRENT: 'gold', WAITING: 'neutral', SKIPPED: 'neutral' };
@@ -120,6 +120,7 @@ export async function RequestPanel({ r, people, roles, actor }: { r: RequestDeta
       ), `hist-${r.id}`)}
 
       {r.can.cancel && section(t('cancel.title'), <CancelForm {...target} />, `can-${r.id}`)}
+      {r.can.close && section(t('close.title'), <CloseForm {...target} />, `close-${r.id}`)}
     </div>
   );
 }

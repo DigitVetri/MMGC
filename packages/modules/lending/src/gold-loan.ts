@@ -14,7 +14,7 @@ import {
   parseInput, recordAudit, type Actor,
 } from '@mmgc/platform';
 import { assertFlaggedLoanPolicy } from './flagged';
-import { cancelRequest, raiseRequest, resubmitRequest } from '@mmgc/workflow';
+import { cancelRequest, closeRequest, raiseRequest, resubmitRequest } from '@mmgc/workflow';
 import { appraisalCompletedItemKey, approvedGoldRatesOn, dayLabel, freeAppraisal } from './appraisal';
 
 /** The settings `documents.checklists` entry the journey uses. */
@@ -397,6 +397,29 @@ export async function cancelGoldLoanRequest(db: DbOrTx, actor: Actor, input: unk
   // Integration: C's cancel and B's freeAppraisal in ONE transaction — never a cancelled request on a USED appraisal.
   await db.transaction(async (tx) => {
     await cancelRequest(tx, actor, { requestId: r.id, expectedVersion: v.expectedVersion, reason: v.reason });
+    if (!r.appraisalId) return;
+    const [a] = await tx.select({ status: appraisals.status, version: appraisals.version }).from(appraisals).where(eq(appraisals.id, r.appraisalId)).for('update');
+    if (a?.status === 'USED') await freeAppraisal(tx, actor, { appraisalId: r.appraisalId, expectedVersion: a.version, to: 'COMPLETED' });
+  });
+}
+
+/**
+ * requests.close (product owner, 30 Nov, Q1): an OH or MD who did not raise it closes a gold-loan request that has an
+ * approved step but is not paid out (workflow closeRequest: reason, history, customer event, items, audit; refused while
+ * a payout is prepared), and its appraisal goes back to COMPLETED in the SAME transaction (B's freeAppraisal, audited) —
+ * one way per case, as the raiser's cancel.
+ */
+export async function closeGoldLoanRequest(db: DbOrTx, actor: Actor, input: unknown): Promise<void> {
+  assertCan(actor, 'requests.close');
+  const v = parseInput(cancelInput, input);
+  const scope = branchScope(actor, 'requests.close');
+  const [r] = await db
+    .select({ id: requests.id, type: requests.type, appraisalId: requests.appraisalId })
+    .from(requests)
+    .where(and(eq(requests.id, v.requestId), scope ? eq(requests.branchId, scope) : undefined));
+  if (!r || r.type !== 'GOLD_LOAN') throw new NotFoundError('This request was not found.');
+  await db.transaction(async (tx) => {
+    await closeRequest(tx, actor, { requestId: r.id, expectedVersion: v.expectedVersion, reason: v.reason });
     if (!r.appraisalId) return;
     const [a] = await tx.select({ status: appraisals.status, version: appraisals.version }).from(appraisals).where(eq(appraisals.id, r.appraisalId)).for('update');
     if (a?.status === 'USED') await freeAppraisal(tx, actor, { appraisalId: r.appraisalId, expectedVersion: a.version, to: 'COMPLETED' });

@@ -180,6 +180,14 @@
     "confirm": "Yes, cancel it",
     "done": "Request cancelled."
   },
+  "close": {
+    "title": "Close this request",
+    "body": "The customer no longer wants the loan, or it can no longer be paid out (gold rate too old, a blocking flag, the concern switched off). Closing it frees its appraisal for a new request.",
+    "reason": "Reason",
+    "submit": "Close request",
+    "confirm": "Yes, close it",
+    "done": "Request closed. Its appraisal is free to use again."
+  },
   "resubmit": {
     "title": "Send it again",
     "body": "Fix what the approver asked for, then send the request again. It starts again at the first step.",

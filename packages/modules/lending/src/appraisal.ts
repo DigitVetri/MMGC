@@ -616,7 +616,7 @@ async function usedByMessage(tx: DbOrTx, appraisalId: string): Promise<string> {
   const [r] = await tx.select({ ref: requests.ref }).from(requests)
     .where(and(eq(requests.appraisalId, appraisalId), inArray(requests.status, ['PENDING', 'RETURNED']))).limit(1);
   if (r) {
-    return `Request ${r.ref} uses this appraisal. The person who raised it can cancel the request (Approvals screen or the gold-loan screen); the appraisal is then free to use again or to cancel.`;
+    return `Request ${r.ref} uses this appraisal. The person who raised it can cancel the request (Approvals screen or the gold-loan screen), or, once a step is approved, an OH or MD can close it on the Approvals screen; the appraisal is then free to use again or to cancel.`;
   }
   return 'A gold-loan request used this appraisal. Ask an OH to check the request on the Approvals screen.';
 }
@@ -633,13 +633,15 @@ const freeSchema = z
   });
 
 /**
- * USED → COMPLETED (reuse) or CANCELLED (FreeAppraisalInput; appraisal.create or requests.raise). Allowed only while no
+ * USED → COMPLETED (reuse) or CANCELLED (FreeAppraisalInput; appraisal.create, requests.raise or requests.close). Allowed only while no
  * loan references it and every request on it is RETURNED / REJECTED / CANCELLED (DB guard appraisals_guard repeats
  * it). A RETURNED request can then be resubmitted with this appraisal (after it is USED again) or a new one
  * (ResubmitInput.appraisalId). Inside the caller's transaction when given a Tx.
  */
 export async function freeAppraisal(db: DbOrTx, actor: Actor, input: unknown): Promise<void> {
-  const p: Permission | null = can(actor, 'appraisal.create') ? 'appraisal.create' : can(actor, 'requests.raise') ? 'requests.raise' : null;
+  // requests.close (product owner, 30 Nov, Q1): an OH / MD closing a request before its payout frees its appraisal too.
+  const p: Permission | null = can(actor, 'appraisal.create') ? 'appraisal.create' : can(actor, 'requests.raise') ? 'requests.raise'
+    : can(actor, 'requests.close') ? 'requests.close' : null;
   if (!p) throw new ForbiddenError();
   const v = parseInput(freeSchema, input);
   await db.transaction(async (tx) => {
