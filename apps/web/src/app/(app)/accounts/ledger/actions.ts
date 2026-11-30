@@ -2,7 +2,7 @@
 // Owner: 3a track D.
 import { revalidatePath } from 'next/cache';
 import { getTranslations } from 'next-intl/server';
-import { addBankAccount, decideReversal, postPendingOpeningBalances, requestReversal } from '@mmgc/ledger';
+import { addBankAccount, decideReversal, requestOpeningBalancesRun, requestReversal } from '@mmgc/ledger';
 import type { ActionState } from '@/lib/action-state';
 import { gatedAction, str } from '@/server/action';
 
@@ -36,10 +36,15 @@ export async function addBankAccountAction(_p: ActionState, fd: FormData): Promi
   });
 }
 
+/**
+ * I-3: queues a "Post opening balances" run (requestOpeningBalancesRun: one row + the audit of who started it — short,
+ * so it is fine in the keyed transaction). The worker job posts each loan in its own transaction; the page shows progress.
+ * A double-click replays the key; a click while a run is open returns that run.
+ */
 export async function postOpeningBalancesAction(_p: ActionState, fd: FormData): Promise<ActionState> {
   return gatedAction({ permission: 'ledger.openingBalances.post', idempotency: { form: fd, action: 'ledger.openingBalances' } }, async (u, db) => {
-    const r = await postPendingOpeningBalances(db, u.actor);
+    const r = await requestOpeningBalancesRun(db, u.actor);
     revalidatePath(PATH);
-    return { message: (await getTranslations('ledger'))('openingDone', r) };
+    return { message: (await getTranslations('ledger'))(r.alreadyQueued ? 'openingAlreadyQueued' : 'openingQueued') };
   });
 }
