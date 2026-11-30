@@ -116,7 +116,10 @@ export async function reverse(
 ): Promise<PostedTransaction> {
   const v = parseInput(reverseSchema, input);
   return db.transaction(async (tx) => {
-    const [orig] = await tx.select().from(ledgerTransactions).where(eq(ledgerTransactions.id, v.transactionId)).for('share');
+    // Serialise reversals of one posting with a transaction-level advisory lock: a row lock (FOR SHARE) needs UPDATE
+    // privilege, which the app user does not have on the append-only ledger (I4). The UNIQUE reverses_id is the backstop.
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`ledger.reverse:${v.transactionId}`}, 0))`);
+    const [orig] = await tx.select().from(ledgerTransactions).where(eq(ledgerTransactions.id, v.transactionId));
     if (!orig) throw new NotFoundError('This posting was not found.');
     if (orig.kind === 'REVERSAL') throw new ValidationError('A reversal cannot be reversed. Post the correct entry instead.');
     if (v.businessDate < orig.businessDate) throw new ValidationError(`A reversal cannot be dated before the posting it reverses (${orig.businessDate}).`);

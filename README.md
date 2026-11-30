@@ -75,7 +75,7 @@ This compose file is for local / VPS-dev use. It binds web to `127.0.0.1:3200` a
 - **UIDAI certificate:** ops installs UIDAI's published Secure QR certificate on the server (never in git or an image) and points `AADHAAR_QR_CERT_PEM_PATH` at it (host runs) or `AADHAAR_QR_CERT_PEM_PATH_DOCKER` (compose mounts `docker/uidai/` read-only at `/etc/mmgc/uidai`; see `docker/uidai/README.md`). Comma-separate several files during a rotation; a replaced file is picked up without a restart. The committed E2E test signer is refused in production.
 - **No certificate = no start:** without a readable certificate every scanned QR would be saved as "not verified" and every new customer flagged, so a production server **refuses to start**. Only to run without QR verification for a while, set `ALLOW_NO_AADHAAR_CERT=true`: the server then starts with a SECURITY WARNING on every start and the MDs get a My-actions item, which closes by itself once a certificate is installed.
 - **Customers flagged before a certificate was installed** (and imported customers) can be verified later: Customer 360 → Identity checks → *Verify with Aadhaar QR* (front desk or Compliance). The QR's name, date of birth and last 4 digits must match the record; the photo from a verified QR becomes the customer's photo. Compliance clears *Imported, not checked* there after review.
-- **Upload sizes:** documents up to 10 MB, Aadhaar QR images/PDFs up to 9.5 MB, Excel imports up to 20 MB. These three route handlers (`/api/documents/upload`, `/api/aadhaar/decode`, `/admin/import/upload`) are left out of the Next proxy (its 10 MB body buffer would cut them short) and count bytes themselves while reading.
+- **Upload sizes:** documents up to 10 MB, Aadhaar QR images/PDFs up to 9.5 MB, Excel imports up to 20 MB, and (Stage 3a) a payout's bank / UPI payment proof and the lot photos taken at the payout check up to 10 MB each (about 10.3 MB with the form). These route handlers (`/api/documents/upload`, `/api/aadhaar/decode`, `/admin/import/upload`, `/accounts/payouts/proof` and `/accounts/payouts/proof/lot`) are left out of the Next proxy (its 10 MB body buffer would cut them short) and count bytes themselves while reading. The proof view under the same path sends its own sandboxing CSP.
 - **Reverse proxy (nginx example):** allow the largest body and the long import steps:
 
   ```nginx
@@ -86,6 +86,13 @@ This compose file is for local / VPS-dev use. It binds web to `127.0.0.1:3200` a
   ```
 
   Import checks, dry runs and commits run in worker threads inside the web process (`IMPORT_MAX_WORKERS`, default 2; `IMPORT_JOB_TIMEOUT_MINUTES`, default 15); the page polls for the result, so a single request does not stay open for the whole step, but the upload itself must get through.
+
+## Stage 3a: lending core
+
+- **Worker jobs** (`apps/worker`): besides the Stage 1–2 jobs, `workflow.escalate` (every minute: reminders and escalations of overdue approval steps) and `loan.documents` (every minute: generates the agreement, appraisal slip and receipt of booked loans from their outbox rows; retries with backoff and tells Accounts in My actions after 3 failed attempts). The web also generates them right after the payout check; the job only catches up.
+- **Settings an MD must choose before lending starts** (no defaults — the feature waits): the OH approval limit (`approval.limits`, Settings), the best-fit rule and the oldest gold rate a loan may use (Appraisals → Settings), each role's department for escalations (Approval chains → Overdue steps), the policy for flagged customers (Settings), a loan number series for each concern (Settings), and the GOLD_LOAN document checklist (Settings → Document checklists). Schemes are saved with every interest rule chosen (scheme settings v2).
+- **PDFs** are rendered in-process (pdfkit with the embedded Noto Sans Tamil font and logo; sharp for jewel thumbnails) — nothing to install in the images.
+- **Database:** migrations 0015–0018. 0018 adds the opening anchor of imported loans, the loan-documents outbox (`loan_document_jobs`) and unique business references on payouts (`request_round`), booked loans (one per appraisal) and disbursal postings.
 
 ## Production notes
 

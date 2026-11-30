@@ -542,9 +542,14 @@ export interface JourneySchemeTerms {
 export async function journeySchemeTerms(db: DbOrTx, offers: readonly { schemeId: string; schemeVersion: number }[]): Promise<JourneySchemeTerms[]> {
   if (offers.length === 0) return [];
   const rows = await db
-    .select({ schemeId: schemeVersions.schemeId, version: schemeVersions.version, config: schemeVersions.config, active: schemes.active })
+    .select({
+      schemeId: schemeVersions.schemeId, version: schemeVersions.version, config: schemeVersions.config,
+      // G-1: a scheme under an inactive concern counts as switched off (no lending under it).
+      active: sql<boolean>`${schemes.active} AND ${concerns.active}`,
+    })
     .from(schemeVersions)
     .innerJoin(schemes, eq(schemes.id, schemeVersions.schemeId))
+    .innerJoin(concerns, eq(concerns.id, schemes.concernId))
     .where(inArray(schemeVersions.schemeId, [...new Set(offers.map((o) => o.schemeId))]));
   return offers.flatMap((o) => {
     const r = rows.find((x) => x.schemeId === o.schemeId && x.version === o.schemeVersion);

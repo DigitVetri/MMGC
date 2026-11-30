@@ -1,11 +1,12 @@
 // Owner: 3a track F. Direct database seeding for the gold-loan journey and loan-page specs (the full journey through
 // the other tracks' screens is the integration spec's). Every run uses fresh codes, CIDs and loan numbers.
-// Isolation from the other specs on the shared E2E database: everything sits under a concern of its own (E2EF, switched
-// off so it is offered nowhere), and the specs switch their schemes off after use (retireGoldLoanSeed) so appraisals in
-// other specs never see them as candidates.
+// Isolation from the other specs on the shared E2E database: everything sits under a concern of its own (E2EF). It is
+// switched on while a spec runs (G-1: no lending under an inactive concern) and switched off again, with the run's
+// schemes, after use (retireGoldLoanSeed), so appraisals in other specs never see them as candidates. The appraisals
+// are pinned to the approved 916 rate of today (G-2), so a submit on them passes the gold-rate checks.
 import { createHash, randomInt, randomUUID } from 'node:crypto';
 import {
-  appraisals, approvalChainVersions, branches, concerns, createDb, customers, documentTemplateVersions, documents, eq, generatedDocuments, goldLots, inArray, jewels,
+  and, appraisalGoldRates, appraisals, approvalChainVersions, branches, concerns, createDb, desc, goldRates, customers, documentTemplateVersions, documents, eq, generatedDocuments, goldLots, inArray, jewels,
   loanEvents, loans, max, requests, schemeVersions, schemes, staff,
 } from '@mmgc/db';
 import { TEST_SCHEME_CONFIG_V2 } from '@mmgc/db/testing';
@@ -40,8 +41,10 @@ export async function seedGoldLoan(): Promise<GoldLoanSeed> {
   const { db, pool } = createDb(E2E_DATABASE_URL, { max: 2 });
   try {
     const [ho] = await db.select().from(branches).where(eq(branches.code, 'HO'));
-    await db.insert(concerns).values({ ...CONCERN, active: false }).onConflictDoNothing();
+    await db.insert(concerns).values({ ...CONCERN, active: true }).onConflictDoNothing();
+    await db.update(concerns).set({ active: true }).where(eq(concerns.code, CONCERN.code));
     const [concern] = await db.select().from(concerns).where(eq(concerns.code, CONCERN.code));
+    const [md] = await db.select().from(staff).where(eq(staff.mobile, E2E.md1.mobile));
     const [appraiser] = await db.select().from(staff).where(eq(staff.mobile, E2E.appraiser.mobile));
     const [ops] = await db.select().from(staff).where(eq(staff.mobile, E2E.operations.mobile));
     const scheme = async (code: string, name: string) => {
@@ -68,6 +71,13 @@ export async function seedGoldLoan(): Promise<GoldLoanSeed> {
       bestFit: { schemeId: schemeA, schemeVersion: 1, reason: { code: 'HIGHEST_ELIGIBLE_AMOUNT', params: {} } },
     };
     const rateDate = todayIST();
+    // G-2: today's approved 916 rate (the latest decision), or a new approved one.
+    const [current] = await db.select({ id: goldRates.id }).from(goldRates)
+      .where(and(eq(goldRates.rateDate, rateDate), eq(goldRates.purity, 916), eq(goldRates.status, 'APPROVED')))
+      .orderBy(desc(goldRates.decidedAt), desc(goldRates.proposedAt), desc(goldRates.id)).limit(1);
+    const goldRateId = current?.id ?? (await db.insert(goldRates).values({
+      rateDate, purity: 916, ratePaisePerGram: 720_000n, status: 'APPROVED', proposedBy: md!.id, decidedBy: md!.id, decidedAt: new Date(),
+    }).returning())[0]!.id;
     const appraisal = async (status: 'COMPLETED' | 'USED', customerId: string = c!.id, elig: object = eligibility) => {
       const [a] = await db.insert(appraisals).values({ customerId, branchId: ho!.id, appraiserStaffId: appraiser!.id, requestedBy: ops!.id }).returning();
       const js = await db.insert(jewels).values([
@@ -76,8 +86,9 @@ export async function seedGoldLoan(): Promise<GoldLoanSeed> {
       ]).returning();
       await db.update(appraisals).set({
         status: 'COMPLETED', completedAt: new Date(), rateDate, totalNetMg: 20_000, metalValuePaise: 14_400_000n, eligibility: elig,
-        valuation: { rateDate, byPurity: [{ purityPpt: 916, netMg: 20_000, goldRateId: randomUUID(), ratePaisePerGram: '720000', valuePaise: '14400000' }], totalNetMg: 20_000, metalValuePaise: '14400000' },
+        valuation: { rateDate, byPurity: [{ purityPpt: 916, netMg: 20_000, goldRateId, ratePaisePerGram: '720000', valuePaise: '14400000' }], totalNetMg: 20_000, metalValuePaise: '14400000' },
       }).where(eq(appraisals.id, a!.id));
+      await db.insert(appraisalGoldRates).values({ appraisalId: a!.id, purity: 916, goldRateId });
       if (status === 'USED') await db.update(appraisals).set({ status: 'USED' }).where(eq(appraisals.id, a!.id));
       return { id: a!.id, jewels: js };
     };
@@ -153,6 +164,7 @@ export async function retireGoldLoanSeed(seed: GoldLoanSeed | undefined): Promis
   const { db, pool } = createDb(E2E_DATABASE_URL, { max: 1 });
   try {
     await db.update(schemes).set({ active: false }).where(inArray(schemes.id, [seed.schemeA, seed.schemeB]));
+    await db.update(concerns).set({ active: false }).where(eq(concerns.code, CONCERN.code));
   } finally {
     await pool.end();
   }

@@ -51,8 +51,10 @@ test('a request sent back with a reason is sent again by its raiser', async ({ p
   await expect(page.getByRole('link', { name: new RegExp(`${r.ref}: .*sent back at Appraiser check`) })).toBeVisible();
   panel = await openRequest(page, r.ref, 'open');
   await expect(panel.getByText('Photo of the chain is missing')).toBeVisible();
-  await panel.getByRole('button', { name: 'Send again unchanged' }).click();
-  await expect(panel.getByText('Appraiser check · Waiting for Appraiser')).toBeVisible();
+  // Integration (decision 30 Nov): a gold loan is sent again from the journey, which re-runs every submit check — the
+  // full resend is in stage3a-journey.spec.ts.
+  await expect(panel.getByRole('button', { name: 'Send again unchanged' })).toHaveCount(0);
+  await expect(panel.getByRole('link', { name: 'Open the loan to send it again' })).toHaveAttribute('href', `/loans/new?request=${r.requestId}`);
 });
 
 test('the MD sees who approves what, saves a chain version and the role departments', async ({ page }) => {

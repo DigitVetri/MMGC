@@ -1,10 +1,10 @@
 import { expect, test } from '@playwright/test';
-import { CIDS, IDS, TINY_PNG, seedAppraisalBasics, seedWaitingAppraisal } from './appraisal-data';
+import { CIDS, IDS, TINY_PNG, bestFitRuleNow, maxRateAgeNow, seedAppraisalBasics, seedWaitingAppraisal } from './appraisal-data';
 import { E2E } from './fixtures';
 import { loginAs, logout } from './helpers';
 
-// Owner: 3a track B. Appraisal journeys. NOTE for the full suite: the second test saves appraisal.bestFitRule
-// (HIGHEST_ELIGIBLE_AMOUNT) in the shared E2E database; appraisal.maxRateAgeDays is not saved here.
+// Owner: 3a track B. Appraisal journeys. The second test saves appraisal.bestFitRule (HIGHEST_ELIGIBLE_AMOUNT) in the
+// shared E2E database; the first reads the current rule rather than assuming it is unset (order independence).
 test.describe.configure({ mode: 'serial' });
 
 test.beforeAll(async () => {
@@ -58,7 +58,9 @@ test('the appraiser takes a waiting customer, weighs a jewel with a photo and co
   const row = page.getByRole('row').filter({ hasText: 'E2E-GOLD' });
   // min(10 g × ₹5,000, 75% of ₹80,000) = ₹50,000.
   await expect(row.getByText('₹50,000')).toBeVisible();
-  await expect(page.getByText('The MD has not chosen a best-fit rule yet, so no scheme is recommended.', { exact: false })).toBeVisible();
+  if ((await bestFitRuleNow()) === null) {
+    await expect(page.getByText('The MD has not chosen a best-fit rule yet, so no scheme is recommended.', { exact: false })).toBeVisible();
+  }
   await logout(page);
 });
 
@@ -67,14 +69,16 @@ test('the MD chooses the best-fit rule (nothing preselected), then a re-complete
   await page.goto('/appraisals/settings');
   await expect(page.getByRole('heading', { level: 1, name: 'Appraisal settings' })).toBeVisible();
   const card = page.locator('form').filter({ has: page.getByRole('radio') });
-  for (const r of await card.getByRole('radio').all()) await expect(r).not.toBeChecked();
-  await card.getByRole('button', { name: 'Save' }).click();
-  await expect(page.getByText('Choose how the recommended scheme is picked.')).toBeVisible();
+  if ((await bestFitRuleNow()) === null) {
+    for (const r of await card.getByRole('radio').all()) await expect(r).not.toBeChecked();
+    await card.getByRole('button', { name: 'Save' }).click();
+    await expect(page.getByText('Choose how the recommended scheme is picked.')).toBeVisible();
+  }
   await card.getByLabel('The highest eligible amount', { exact: true }).check();
   await card.getByRole('button', { name: 'Save' }).click();
   await expect(card.getByText('Saved.')).toBeVisible();
   await expect(page.getByText('Now: The highest eligible amount')).toBeVisible();
-  await expect(page.getByText('Not set yet — loans cannot be booked until an MD sets it.')).toBeVisible();
+  if ((await maxRateAgeNow()) === null) await expect(page.getByText('Not set yet — loans cannot be booked until an MD sets it.')).toBeVisible();
   await logout(page);
 
   await loginAs(page, E2E.appraiser);

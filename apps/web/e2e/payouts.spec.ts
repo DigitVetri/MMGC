@@ -1,23 +1,11 @@
 // Owner: 3a track D. Two-person payout and the ledger, in the browser.
 import { expect, test, type Page } from '@playwright/test';
-import { completePayoutStep } from '@mmgc/workflow';
 import { E2E } from './fixtures';
 import { loginAs, logout } from './helpers';
 import { e2eDb, seedPosting, seedPreparedByAccounts1, seedRequestAtPrepare, seedWorld } from './payouts-seed';
 
 const { db, pool } = e2eDb();
 test.afterAll(async () => { await pool.end(); });
-
-/** Track C's completePayoutStep lands at integration; until then prepare / check cannot complete their workflow step. */
-async function workflowReady(): Promise<boolean> {
-  try {
-    await db.transaction((tx) => completePayoutStep(tx, { staffId: '00000000-0000-4000-8000-000000000000', roles: ['ACCOUNTS'], branchId: '00000000-0000-4000-8000-000000000000', ip: null },
-      { requestId: '00000000-0000-4000-8000-000000000000', expectedVersion: 1, kind: 'PAYOUT_PREPARE' }));
-  } catch (e) {
-    return !(e instanceof Error && /not implemented: 3a-C/.test(e.message));
-  }
-  return true;
-}
 
 const openRow = async (page: Page, ref: string) => {
   await page.getByRole('row').filter({ hasText: ref }).first().click();
@@ -38,7 +26,6 @@ test('the person who prepared a payout sees why they cannot check it', async ({ 
 });
 
 test('Accounts prepares, a different Accounts person checks and the loan is booked with a balanced posting', async ({ page }) => {
-  test.skip(!(await workflowReady()), 'needs track C completePayoutStep (enable at integration)');
   const w = await seedWorld(db);
   const r = await seedRequestAtPrepare(db, w);
   await loginAs(page, E2E.accounts1);

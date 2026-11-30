@@ -174,7 +174,7 @@
     "body": "Fix what the approver asked for, then send the request again. It starts again at the first step.",
     "submit": "Send again unchanged",
     "done": "Sent again for approval.",
-    "openJourney": "Change the loan details"
+    "openJourney": "Open the loan to send it again"
   },
   "admin": {
     "currentVersion": "Version {version} (current)",

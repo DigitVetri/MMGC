@@ -4,20 +4,15 @@ import {
   and, appraisalGoldRates, appraisals, approvals, createDb, customers, desc, eq, goldRates, jewels, ledgerTransactions, payouts, requests,
   schemeVersions, schemes, settings, sql, staff, type Db,
 } from '@mmgc/db';
+import { TEST_SCHEME_CONFIG_V2 } from '@mmgc/db/testing';
 import { DEFAULT_GOLD_LOAN_CHAIN_VERSION, addDays, todayIST } from '@mmgc/domain';
 import { ensureAccount, ensureBranchCashAccount, post } from '@mmgc/ledger';
 import { nextRequestRef } from '@mmgc/workflow';
 import { E2E_DATABASE_URL } from './env';
 import { E2E } from './fixtures';
 
-const SCHEME_CONFIG = {
-  schemaVersion: 2, interestBasis: 'MONTHLY_RATE', rateBps: 300, monthlyToDaily: 'DIV_30', annualToDaily: null, minimumDays: 15,
-  graceDays: 7, penalRateBps: 200, penalBasis: 'OVERDUE_INTEREST', penalStart: 'AFTER_INTEREST_DUE', penalFrom: 'GRACE_END',
-  partMonthAsFull: null, monthCounting: 'CALENDAR_FROM_LOAN_DATE', interestDueCycle: { kind: 'MONTHLY_ON_LOAN_DAY' }, roundingMode: 'PAISA',
-  roundingTieBreak: 'HALF_UP', roundingApplies: 'PER_BREAKDOWN_LINE', allocationOrder: ['INTEREST', 'PENAL', 'PRINCIPAL'],
-  loanPerGramPaise: { '916': '500000' }, maxLtvBps: 7500, tenure: { unit: 'MONTHS', count: 12 }, minAmountPaise: null, maxAmountPaise: null,
-  emiMethod: null,
-};
+// Track A's full v2 rule set (integration: the contract-time config lacked dayCount and friends, so it was not bookable).
+const SCHEME_CONFIG = TEST_SCHEME_CONFIG_V2;
 
 export function e2eDb() {
   return createDb(E2E_DATABASE_URL, { max: 2 });

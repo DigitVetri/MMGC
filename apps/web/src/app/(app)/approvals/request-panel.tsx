@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { goldLoanRequestHref } from '@/lib/loan-links';
 import { getFormatter, getTranslations } from 'next-intl/server';
 import type { RequestDetail } from '@mmgc/workflow';
 import { Alert, Badge, Money, buttonClass, type BadgeTone } from '@mmgc/ui';
@@ -79,9 +80,12 @@ export async function RequestPanel({ r, people, roles }: { r: RequestDetail; peo
       {r.can.resubmit && section(t('resubmit.title'), (
         <div className="space-y-3">
           <p className="text-sm text-muted">{t('resubmit.body')}</p>
-          <ResubmitForm {...target} />
-          {r.type === 'GOLD_LOAN' && (
-            <Link href={`/loans/new?request=${r.id}`} className={buttonClass('secondary')}>{t('resubmit.openJourney')}</Link>
+          {/* A gold loan is sent again from the journey (decision 30 Nov): its screen re-runs the submit checks with their
+              warnings (gold rate, scheme version, flagged customer) and lets staff choose another appraisal. */}
+          {r.type === 'GOLD_LOAN' ? (
+            <Link href={goldLoanRequestHref(r.id)} className={buttonClass('primary')}>{t('resubmit.openJourney')}</Link>
+          ) : (
+            <ResubmitForm {...target} />
           )}
         </div>
       ), `res-${r.id}`)}

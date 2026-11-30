@@ -21,9 +21,11 @@ export const IDS = {
 export const CIDS = { start: 'CID8101', waiting: 'CID8102', a11y: 'CID8103', a11yWaiting: 'CID8104', withdraw: 'CID8105' };
 
 const SCHEME_V2 = {
-  schemaVersion: 2, interestBasis: 'MONTHLY_RATE', rateBps: 150, monthlyToDaily: 'DIV_30', annualToDaily: null, minimumDays: 15,
-  graceDays: 7, penalRateBps: 0, penalBasis: null, penalStart: null, penalFrom: null, partMonthAsFull: null,
-  monthCounting: 'CALENDAR_FROM_LOAN_DATE', interestDueCycle: { kind: 'MONTHLY_ON_LOAN_DAY' }, roundingMode: 'PAISA',
+  // Track A's rules added after B's branch point (dayCount, part-month and first-stub rules): test values only.
+  schemaVersion: 2, interestBasis: 'MONTHLY_RATE', rateBps: 150, dayCount: 'LOAN_DAY_CHARGED_ASOF_NOT', monthlyToDaily: 'DIV_30',
+  annualToDaily: null, minimumDays: 15, graceDays: 7, penalRateBps: 0, penalBasis: null, penalStart: null, penalFrom: null,
+  partMonthAsFull: null, partMonthCharge: null, partMonthAppliesOn: null,
+  monthCounting: 'CALENDAR_FROM_LOAN_DATE', interestDueCycle: { kind: 'MONTHLY_ON_LOAN_DAY' }, firstStubCycle: null, roundingMode: 'PAISA',
   roundingTieBreak: 'HALF_UP', roundingApplies: 'PER_BREAKDOWN_LINE', allocationOrder: ['INTEREST', 'PENAL', 'PRINCIPAL'],
   loanPerGramPaise: { '999': '500000', '916': '500000' }, maxLtvBps: 7500, tenure: { unit: 'MONTHS', count: 12 }, minAmountPaise: null,
   maxAmountPaise: null, emiMethod: null,
@@ -122,5 +124,23 @@ export async function seedA11yAppraisals(): Promise<void> {
     } finally {
       await c.query('SELECT pg_advisory_unlock(8102)');
     }
+  });
+}
+
+/**
+ * Integration (order independence on the shared E2E database): settings are append-only, so a spec cannot unset the
+ * best-fit rule another spec saved — it reads what is there and expects accordingly.
+ */
+export async function bestFitRuleNow(): Promise<string | null> {
+  return withDb(async (c) => {
+    const r = await c.query<{ value: unknown }>(`SELECT value FROM settings WHERE key = 'appraisal.bestFitRule' ORDER BY version DESC LIMIT 1`);
+    return typeof r.rows[0]?.value === 'string' ? r.rows[0].value : null;
+  });
+}
+
+export async function maxRateAgeNow(): Promise<number | null> {
+  return withDb(async (c) => {
+    const r = await c.query<{ value: unknown }>(`SELECT value FROM settings WHERE key = 'appraisal.maxRateAgeDays' ORDER BY version DESC LIMIT 1`);
+    return typeof r.rows[0]?.value === 'number' ? r.rows[0].value : null;
   });
 }

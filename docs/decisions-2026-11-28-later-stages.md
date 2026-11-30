@@ -37,3 +37,54 @@ Each is a required setting or scheme field with **no default**: the feature wait
 | 8 | How old may the gold rate be when a loan is booked (0 = that day's rate only)? | Setting `appraisal.maxRateAgeDays` (booking refused until set) |
 | 9 | Which department does each role belong to, for escalating an overdue step to the department head? | Setting `org.roleDepartments` (escalation skips the department head until set) |
 | 10 | Eligible amount = the **smallest** of (net weight × loan per gram for its purity), (metal value × maximum LTV) and the scheme's maximum amount — is this MMGC's rule? | Built as stated; please confirm |
+
+## Open questions for MMGC (Stage 3a)
+
+Collected from the six Stage 3a tracks and the integration. Where a question changes money, the app has a required
+setting or scheme field with **no default** (the feature waits for an MD), or it is built as stated below and marked
+"please confirm".
+
+**Interest (scheme rules, track A)**
+- Calendar months then daily: are leftover days divided by the length of the loan month they fall in (built), or by the calendar month's own days?
+- A loan dated the 29th–31st: is the monthly date in a shorter month its last day (31 Jan → 28 Feb; 29 Feb 2028 → 28 Feb 2029)? Built so.
+- "Count a part month as full" under ÷ 30 or × 12 ÷ 365: an unfinished month costs one month, a finished 28-day month 28/30 — accepted, or extend to month end / use calendar months?
+- First stub cycle "fold into the next month" applies only when the loan is not dated the 1st — confirm.
+- "Both days charged" also charges penal for the as-of day; a due item is overdue when (as-of − due date) > grace days — confirm.
+- Penal on principal runs from the first overdue due date; penal on overdue interest per unpaid instalment; after the tenure, overdue interest = interest charged before the tenure end — confirm.
+- Minimum days on closing = interest for the minimum period (same rounding) − interest charged — confirm.
+- A part month counted as full applies to any as-of amount (statement, payment), not only to closure — confirm (or choose "closing only" in the scheme).
+- PER_STATEMENT rounding on a tiny loan rounded below its interest takes the rest off penal (never negative) — confirm.
+- The scheme editor makes the MD choose the part-month option explicitly (no preselection) — keep?
+
+**Imported loans (track A, F, integration)**
+- No minimum-days charge on an imported loan (its real start is unknown) — confirm.
+- Interest already pending at import draws no penal (its due dates are unknown) — confirm.
+- Each imported loan needs its scheme and opening anchor (import date or original loan date) assigned by an MD before interest after the import date is worked out; until then it shows the sheet's balance "as of the import" — confirm this is acceptable for the first months.
+
+**Appraisal and eligibility (track B)**
+- Eligible amount is rounded down to the paisa; the metal value is rounded half up — confirm.
+- Valuing a jewel above its tested purity is allowed with a reason and highlighted at the check step — or should it be OH-only, or refused?
+- What exactly does "highest amount within the safe band" mean for the recommendation (built: the highest eligible amount among schemes whose LTV at their maximum amount stays below the safe band)?
+- LTV bands are still the Stage 1 demo values (safe below 90%); the PDF lists 85 / 90 / 95% — confirm the bands (Stage 6 switches to the PDF's).
+
+**Approvals and escalation (track C, integration)**
+- The OH approval limit (`approval.limits`) has no default any more (the ₹2,00,000 of Stage 1 was an assumption): what is MMGC's limit?
+- Escalation only notifies (it does not move the step to someone else); level 3 goes to the OH even for steps the MD owns — confirm.
+- The approval chain, step deadlines (SLA hours) and escalation hours are placeholders until MMGC confirms them.
+
+**Payouts, booking and ledger (track D, integration)**
+- Cash limit: do several cash payouts to one person on one day add up against the limit (per person per day), or is it per payout (built)? — ask MMGC's CA.
+- A scheme switched off after the request was approved still books — should booking refuse it? Should booking also refuse a scheme version superseded after approval (submit and resubmit already refuse it)?
+- A loan's disbursal posting cannot be reversed from the ledger screen (a loan correction is Stage 3b servicing) — accepted.
+- Loan documents that keep failing are retried automatically; Accounts get a My-actions item after 3 failed attempts (an operational number — change if MMGC prefers).
+
+**Loan documents and wording (track E)**
+- The receipt's acknowledgement sentence and the signature captions on the agreement, slip and receipt were written by the developers; every page prints "DRAFT wording" until MMGC confirms or replaces them.
+- Loans booked while the agreement template is a DRAFT get a DRAFT agreement: once the lawyer's final wording is saved, should earlier loans be reissued a final agreement, or keep the one they were booked with?
+- Must the lawyer's agreement contain more required placeholders than `{{schemeTerms}}` (e.g. customer name, loan number, principal, jewel table)?
+- System-generated sentences (scheme terms, slip and receipt labels, amount in words) are English; Tamil comes only from MD-written Tamil templates. Does MMGC want Tamil translations of the generated sentences (supplied by MMGC)?
+
+**Gold-loan journey (track F, integration)**
+- A scheme-choice reason is required only when a recommendation exists and another scheme is chosen (product owner, 30 Nov) — recorded.
+- When no GOLD_LOAN document checklist is set up, a request can still be submitted (none required). Should a gold loan be refused until MMGC sets up its checklist (Settings → Document checklists)?
+- Flagged customers (Aadhaar not verified, imported and not yet checked): the MD chooses Block or Warn in Settings; until then such loans are refused.
