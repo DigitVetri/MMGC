@@ -6,7 +6,7 @@ import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { actionItems, and, auditLog, customerEvents, customerPhones, customers, documents, eq, isNull } from '@mmgc/db';
 import { ForbiddenError, ValidationError, lookupHash } from '@mmgc/platform';
 import { makeStaff, type TestStaff } from '@mmgc/platform/testing';
-import { storeKycSecret } from '@mmgc/customers';
+import { addCustomerPhone, storeKycSecret, updateCustomer, updateCustomerPhone } from '@mmgc/customers';
 import { closeAadhaarQrReview, openAadhaarQrReviews, prepareVerifiedQrPhoto, storeQrPhoto, verifyCustomerAadhaarQr } from './aadhaar-verify';
 import { memoryS3 } from './testing/memory-s3';
 import { TEST_QR_SIGNER_CERT_PATH, buildSecureQr } from './testing/secure-qr';
@@ -29,7 +29,12 @@ const row = async (id: string) => (await t.db.select().from(customers).where(eq(
 const openItems = (kind: string, id: string) => t.db.select().from(actionItems)
   .where(and(eq(actionItems.kind, kind), eq(actionItems.entityId, id), isNull(actionItems.doneAt)));
 const mismatchItems = (id: string) => openItems('customers.aadhaarQrMismatch', id);
-const addPhone = (customerId: string, phone: string) => t.db.insert(customerPhones).values({ customerId, phone, phoneHash: lookupHash('PHONE', phone) });
+/** A phone that came with the record (registered / imported in the same transaction: same created_at as the customer). */
+const addPhone = async (customerId: string, phone: string) => {
+  const [c] = await t.db.select({ createdAt: customers.createdAt }).from(customers).where(eq(customers.id, customerId));
+  const [p] = await t.db.insert(customerPhones).values({ customerId, phone, phoneHash: lookupHash('PHONE', phone), createdAt: c!.createdAt }).returning();
+  return p!;
+};
 const photos = (id: string) => t.db.select().from(documents).where(and(eq(documents.customerId, id), eq(documents.type, 'PHOTO')));
 /** Identity the record must keep when a QR is not accepted. */
 const identity = async (id: string) => {
@@ -278,5 +283,62 @@ describe('the QR photo (I9 + N3: converted before the transaction, stored after 
     const [doc] = await photos(c.id);
     expect(doc).toMatchObject({ source: 'QR', mime: 'image/jpeg' });
     expect(doc!.s3Key.startsWith(`vault/customers/${c.id}/`)).toBe(true);
+  });
+});
+
+describe('I-1: the second factor must have come with the record, not been typed just before the scan', () => {
+  const legacy = (p: ReturnType<typeof uniquePerson>) =>
+    imported({ dob: null, aadhaarLast4: null, fullName: p.fields.name, nameNormalised: p.fields.name.toLowerCase() });
+
+  it('a phone added just before the scan does not count: pending Compliance, nothing filled, the open item stays open', async () => {
+    const p = uniquePerson();
+    const c = await legacy(p);
+    await addPhone(c.id, '9000000011');
+    const qr = (await buildSecureQr({ fields: p.fields, mobile: '9123400001' })).qrText;
+    expect(await verifyCustomerAadhaarQr(t.db, ops.actor, c.id, qr)).toEqual({ status: 'NEEDS_REVIEW', reason: 'NAME_ONLY' });
+    // "I changed my number": the desk adds the QR's number, then scans again.
+    await addCustomerPhone(t.db, ops.actor, c.id, { phone: '9123400001', isPrimary: false, whatsapp: false });
+    const before = await identity(c.id);
+    expect(await verifyCustomerAadhaarQr(t.db, ops.actor, c.id, qr)).toEqual({ status: 'NEEDS_REVIEW', reason: 'NAME_ONLY' });
+    expect(await identity(c.id)).toEqual(before);
+    expect((await row(c.id)).aadhaarQrStatus).toBe('UNVERIFIED');
+    expect(await openAadhaarQrReviews(t.db, c.id)).toEqual(['customers.aadhaarQrNameOnly']);
+  });
+
+  it('an original phone whose number was changed later does not count', async () => {
+    const p = uniquePerson();
+    const c = await legacy(p);
+    const phone = await addPhone(c.id, '9000000012');
+    await updateCustomerPhone(t.db, ops.actor, phone.id, { phone: '9123400002' });
+    expect(await verifyCustomerAadhaarQr(t.db, ops.actor, c.id, (await buildSecureQr({ fields: p.fields, mobile: '9123400002' })).qrText))
+      .toEqual({ status: 'NEEDS_REVIEW', reason: 'NAME_ONLY' });
+  });
+
+  it('a date of birth typed in by an edit while unverified does not count: pending, nothing filled', async () => {
+    const p = uniquePerson();
+    const c = await legacy(p);
+    await updateCustomer(t.db, ops.actor, c.id, { dob: p.dob }, c.version);
+    const before = await identity(c.id);
+    expect(await verifyCustomerAadhaarQr(t.db, ops.actor, c.id, (await buildSecureQr({ fields: p.fields })).qrText))
+      .toEqual({ status: 'NEEDS_REVIEW', reason: 'NAME_ONLY' });
+    expect(await identity(c.id)).toEqual(before);
+  });
+
+  it('the last 4 typed in by an edit does not count either; an original phone still verifies', async () => {
+    const p = uniquePerson();
+    const c = await legacy(p);
+    await updateCustomer(t.db, ops.actor, c.id, { aadhaarLast4: p.last4 }, c.version);
+    const qr = (await buildSecureQr({ fields: p.fields, mobile: '9876543210' })).qrText;
+    expect((await verifyCustomerAadhaarQr(t.db, ops.actor, c.id, qr)).status).toBe('NEEDS_REVIEW');
+    const q = uniquePerson();
+    const d = await legacy(q);
+    await addPhone(d.id, '9876543210');
+    expect((await verifyCustomerAadhaarQr(t.db, ops.actor, d.id, (await buildSecureQr({ fields: q.fields, mobile: '9876543210' })).qrText)).status).toBe('VERIFIED');
+  });
+
+  it('a DOB and last 4 that came with the record still verify without a phone', async () => {
+    const p = uniquePerson();
+    const c = await imported({ dob: p.dob, aadhaarLast4: p.last4, fullName: p.fields.name, nameNormalised: p.fields.name.toLowerCase() });
+    expect((await verifyCustomerAadhaarQr(t.db, ops.actor, c.id, (await buildSecureQr({ fields: p.fields })).qrText)).status).toBe('VERIFIED');
   });
 });

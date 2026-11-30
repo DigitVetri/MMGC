@@ -2,7 +2,7 @@
 // and keep the photo UIDAI signed as the customer's photo (registration does the same through prepareQrPhoto + storeQrPhoto).
 import type { S3Client } from '@aws-sdk/client-s3';
 import { z } from 'zod';
-import { actionItems, and, customerPhones, customers, eq, inArray, isNull, kycSecrets, sql, type DbOrTx } from '@mmgc/db';
+import { actionItems, and, customerEvents, customerPhones, customers, eq, inArray, isNull, kycSecrets, sql, type DbOrTx } from '@mmgc/db';
 import { NAME_MATCH_THRESHOLD, nameSimilarity } from '@mmgc/domain';
 import {
   ValidationError, completeActionItemsByDedupeKey, createActionItem, parseInput, recordAudit, scrubText, type Actor,
@@ -101,6 +101,39 @@ export async function storeQrPhoto(db: DbOrTx, s3: S3Client, actor: Actor, custo
 }
 
 /**
+ * I-1 (final re-check): which identity values on the record were typed in by an edit since the record was last verified
+ * from a QR (or since it was created). Such a value can be what the person at the desk just read off the card they
+ * present, so it is no second factor for a name match. Edits list 'dob' and 'idLast4' on their EDITED event; the QR
+ * verification's own EDITED event (qrStatus VERIFIED) marks the last verification.
+ */
+async function typedIdentityFields(db: DbOrTx, customerId: string): Promise<{ dob: boolean; last4: boolean }> {
+  const edits = await db.select({ at: customerEvents.at, summary: customerEvents.summary }).from(customerEvents)
+    .where(and(eq(customerEvents.customerId, customerId), eq(customerEvents.kind, 'EDITED')));
+  const summaryOf = (e: { summary: unknown }) => (e.summary ?? {}) as { fields?: unknown; qrStatus?: unknown };
+  const lastVerified = Math.max(-Infinity, ...edits.filter((e) => summaryOf(e).qrStatus === 'VERIFIED').map((e) => e.at.getTime()));
+  const typed = new Set(edits
+    .filter((e) => summaryOf(e).qrStatus !== 'VERIFIED' && e.at.getTime() > lastVerified)
+    .flatMap((e) => (Array.isArray(summaryOf(e).fields) ? summaryOf(e).fields as unknown[] : [])));
+  return { dob: typed.has('dob'), last4: typed.has('idLast4') || typed.has('aadhaarLast4') };
+}
+
+/**
+ * I-1: the customer's phone numbers that came with the record — saved in the same transaction as the customer
+ * (registration or import: the same created_at) and whose number was never changed since. A number added or changed
+ * later could be the one on the card just presented.
+ */
+async function originalPhones(db: DbOrTx, customer: { id: string; createdAt: Date }): Promise<string[]> {
+  const phones = await db.select({ id: customerPhones.id, phone: customerPhones.phone, createdAt: customerPhones.createdAt })
+    .from(customerPhones).where(eq(customerPhones.customerId, customer.id));
+  const changes = await db.select({ entityId: customerEvents.entityId, summary: customerEvents.summary }).from(customerEvents)
+    .where(and(eq(customerEvents.customerId, customer.id), eq(customerEvents.kind, 'PHONE_CHANGED')));
+  const renumbered = new Set(changes
+    .filter((e) => { const f = (e.summary as { fields?: unknown } | null)?.fields; return Array.isArray(f) && f.includes('phone'); })
+    .map((e) => e.entityId));
+  return phones.filter((p) => p.createdAt.getTime() === customer.createdAt.getTime() && !renumbered.has(p.id)).map((p) => p.phone);
+}
+
+/**
  * The record against a decoded QR, with the registration rules: the name (full name or name on ID) must be similar
  * enough (NAME_MATCH_THRESHOLD, as the documents' name check); the date of birth must equal the QR's (a QR with only a
  * year needs a date in that year on file); the last 4 digits must equal the vault's Aadhaar, else the record's.
@@ -135,7 +168,8 @@ function compare(
  * - Details differ: stays unverified (status UNVERIFIED, scanned at), audit customer.aadhaarQrMismatch with the field
  *   names, and a Compliance item (closed by a later match).
  * - Not UIDAI-signed: nothing changes; a wrong signature also raises the Compliance item (possible forged QR).
- * - N1, a name match alone never verifies: when neither a DOB nor a last 4 is on file, one of the customer's saved numbers
+ * - N1 + I-1, a name match alone never verifies: unless a DOB or last 4 that came with the record (not typed in by an edit
+ *   since the last QR verification) matched, one of the record's original numbers (saved with it, never renumbered)
  *   must match the QR's mobile hash (UIDAI's rule, matchAadhaarMobile); otherwise NEEDS_REVIEW / NAME_ONLY.
  * - N1, a DOB / last 4 the QR would fill in goes through the registration duplicate check first (same DOB + last 4, or a
  *   similar name + DOB); a hit is NEEDS_REVIEW / POSSIBLE_DUPLICATE (the front desk is not told who).
@@ -199,10 +233,17 @@ export async function verifyCustomerAadhaarQr(
       });
       return { status: 'MISMATCH', mismatches } as const;
     }
-    // N1: only the name was compared → a second factor: a saved number matching the QR's mobile hash, or Compliance.
-    if (fill.dob !== undefined && fill.aadhaarLast4 !== undefined && !confirming) {
-      const phones = await tx.select({ phone: customerPhones.phone }).from(customerPhones).where(eq(customerPhones.customerId, ref.id));
-      if (!phones.some((p) => matchAadhaarMobile(p.phone, read.decoded) === 'MATCH')) return needsReview('NAME_ONLY');
+    // N1 + I-1: a name match needs a second factor that came with the record: a DOB or last 4 on file that no edit typed in
+    // since the last QR verification, or else one of the record's original numbers matching the QR's mobile hash.
+    // Otherwise Compliance confirms (an open item then stays open: nothing here closes it).
+    if (!confirming) {
+      const typed = await typedIdentityFields(tx, ref.id);
+      const dobFactor = c.dob !== null && !typed.dob;
+      const last4Factor = (vault?.last4 ?? c.aadhaarLast4) !== null && !typed.last4;
+      if (!dobFactor && !last4Factor) {
+        const phones = await originalPhones(tx, c);
+        if (!phones.some((phone) => matchAadhaarMobile(phone, read.decoded) === 'MATCH')) return needsReview('NAME_ONLY');
+      }
     }
     // N1: what the QR fills in goes through the registration duplicate check first.
     let overridden: string[] = [];

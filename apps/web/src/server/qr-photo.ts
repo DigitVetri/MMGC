@@ -10,7 +10,7 @@ import { getFilesS3 } from './documents';
  * (m1): an S3 outage is a failed task — logged by name + reference, and the person gets "upload the photo" — never a
  * failed registration or verification.
  */
-export function qrPhotoTask(actor: Actor, customerId: string, photo: QrPhoto): AfterCommitTask {
+export function qrPhotoTask(actor: Actor, customerId: string, photo: QrPhoto): Omit<AfterCommitTask, 'failedResult'> {
   return {
     name: 'customers.qrPhoto',
     run: async (db) => storeQrPhoto(db, await getFilesS3(), actor, customerId, photo),

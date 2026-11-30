@@ -101,8 +101,8 @@ describe('restricted document images (C1)', () => {
       const c = await newCustomer();
       const pending = await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type: 'PAN', file: jpeg() });
       const other = await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type: 'PASSBOOK', file: jpeg() });
-      // Several verify-openings, none counted: the one counted reveal of the day is still available afterwards.
-      for (const doc of [pending, other, pending]) await revealDocument(t.db, officer.actor, doc.documentId, { purpose: 'VERIFY' });
+      // The first verify-opening of each pending document is not counted: the one counted reveal of the day is still free.
+      for (const doc of [pending, other]) await revealDocument(t.db, officer.actor, doc.documentId, { purpose: 'VERIFY' });
       await expect(getDocumentFile(t.db, s3, officer.actor, pending.documentId)).resolves.toMatchObject({ mime: 'image/jpeg' });
       const [audit] = await t.db.select().from(auditLog).where(and(eq(auditLog.action, 'document.revealed'), eq(auditLog.entityId, pending.documentId), eq(auditLog.actorStaffId, officer.id)));
       expect(audit!.reason).toBe(VERIFY_REVEAL_REASON);
@@ -114,6 +114,24 @@ describe('restricted document images (C1)', () => {
       await verifyDocument(t.db, officer.actor, pending.documentId, { decision: 'VERIFIED' });
       await expect(revealDocument(t.db, officer.actor, pending.documentId, { purpose: 'VERIFY' })).rejects.toThrow(/not waiting for verification/);
       await expect(revealDocument(t.db, officer.actor, pending.documentId, { reason: REASON })).rejects.toThrow(/limit of 1 reveals/);
+    } finally {
+      await updateSetting(t.db, md.actor, 'customers.limits', { revealsPerDay: 20, dedupeChecksPerHour: 60, phonesPerCustomer: 5, aiReadsPerHour: 30 });
+    }
+  });
+
+  it('m-a: only the first verify-opening of a document per officer per day is free; opening it again counts', async () => {
+    const officer = await makeStaff(t.db, { roles: ['COMPLIANCE'] });
+    await updateSetting(t.db, md.actor, 'customers.limits', { revealsPerDay: 1, dedupeChecksPerHour: 60, phonesPerCustomer: 5, aiReadsPerHour: 30 });
+    try {
+      const c = await newCustomer();
+      const d = await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type: 'AADHAAR', file: jpeg() });
+      await revealDocument(t.db, officer.actor, d.documentId, { purpose: 'VERIFY' }); // free
+      await revealDocument(t.db, officer.actor, d.documentId, { purpose: 'VERIFY' }); // counted: uses the 1 of the day
+      await expect(revealDocument(t.db, officer.actor, d.documentId, { purpose: 'VERIFY' })).rejects.toThrow(/limit of 1 reveals/);
+      // Another officer's first opening of the same document is still free.
+      const second = await makeStaff(t.db, { roles: ['COMPLIANCE'] });
+      await revealDocument(t.db, second.actor, d.documentId, { purpose: 'VERIFY' });
+      await revealDocument(t.db, second.actor, d.documentId, { reason: REASON });
     } finally {
       await updateSetting(t.db, md.actor, 'customers.limits', { revealsPerDay: 20, dedupeChecksPerHour: 60, phonesPerCustomer: 5, aiReadsPerHour: 30 });
     }
@@ -217,6 +235,24 @@ describe('AI reader is not a way to unmask stored numbers (N2) and returns only 
     const a = await readDocumentWithAi(t.db, s3, acct, ops.actor, book.documentId);
     expect(a.fields.accountNumber?.value).not.toContain('123456789012');
     expect(a.fields.accountNumber?.value).toMatch(/9012$/);
+  });
+
+  it('m-b: numbers wrapped in other text are found before the on-file check; what cannot be parsed is masked', async () => {
+    const c = await newCustomer();
+    await storeKycSecret(t.db, ops.actor, { customerId: c.id, kind: 'PAN', value: 'EFGPE7654K' });
+    await storeKycSecret(t.db, ops.actor, { customerId: c.id, kind: 'BANK_ACCOUNT', value: '123456789012' });
+    const panDoc = await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type: 'PAN', file: jpeg() });
+    const read = async (docId: string, schema: 'PAN_CARD' | 'PASSBOOK', field: string, value: string) =>
+      (await readDocumentWithAi(t.db, s3, new FakeAiProvider({ db: t.db, documents: { [schema]: { [field]: { value, confidence: 0.9 } } } }), ops.actor, docId)).fields[field]?.value;
+    expect(await read(panDoc.documentId, 'PAN_CARD', 'pan', 'PAN: EFGPE7654K')).toBe('XXXXXX654K');
+    // A new PAN in extra text: the PAN itself, for the person to confirm.
+    expect(await read(panDoc.documentId, 'PAN_CARD', 'pan', 'PAN No. FGHPE8765L')).toBe('FGHPE8765L');
+    // Nothing parsable: long digit runs masked.
+    expect(await read(panDoc.documentId, 'PAN_CARD', 'pan', 'unclear 2341 2341 2346')).not.toMatch(/2341 2341 2346/);
+    const book = await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type: 'PASSBOOK', file: jpeg() });
+    expect(await read(book.documentId, 'PASSBOOK', 'accountNumber', 'A/c No. 1234 5678 9012')).toBe('XXXX9012');
+    expect(await read(book.documentId, 'PASSBOOK', 'accountNumber', 'A/c No. 5555-6666-7777')).toBe('555566667777');
+    expect(await read(book.documentId, 'PASSBOOK', 'accountNumber', 'see page 2')).toBe('see page 2');
   });
 
   it('m2: the Aadhaar last 4 is cut to exactly 4 digits and other values have ID numbers scrubbed', async () => {

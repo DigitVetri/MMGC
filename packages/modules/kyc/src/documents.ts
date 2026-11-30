@@ -23,7 +23,7 @@ import {
 import { z } from 'zod';
 import { markChecklistForUpload } from './checklist';
 import { prepareImageForAi } from './ai-image';
-import { findMismatches, maskExtractedForStorage, prepareConfirmedFields, safeFileName, sniffDocumentMime } from './document-fields';
+import { findMismatches, maskExtractedForStorage, maskNumbersInText, prepareConfirmedFields, safeFileName, sniffDocumentMime } from './document-fields';
 import { setCustomerRiskFlag, syncAllDocumentExpiredFlags, syncDocumentExpiredFlag } from './risk-flags';
 
 /** Files accepted for documents (≤ 10 MB each). */
@@ -300,8 +300,9 @@ export const VERIFY_REVEAL_REASON = 'Opened to verify the document';
  * (reason scrubbed, never a number, with its purpose). Returns when the reveal ends.
  * - purpose VIEW (default): a typed reason, counted in the same daily limit as number reveals (assertRevealBudget).
  * - purpose VERIFY (D1, decision 30 Nov): from the verify flow, only for a document still PENDING verification and only
- *   for someone who may verify it (documents.verify, two-person rule as verifyDocument). Not counted toward the daily
- *   limit; the reason is recorded automatically (VERIFY_REVEAL_REASON). A document no longer pending always counts.
+ *   for someone who may verify it (documents.verify, two-person rule as verifyDocument). The officer's first such opening
+ *   of this document today is not counted toward the daily limit (m-a: a repeat counts); the reason is recorded
+ *   automatically (VERIFY_REVEAL_REASON). A document no longer pending always counts.
  */
 export async function revealDocument(
   db: DbOrTx, actor: Actor, documentId: string, input: { reason?: string; purpose?: 'VIEW' | 'VERIFY' },
@@ -321,7 +322,12 @@ export async function revealDocument(
     }
   }
   await db.transaction(async (tx) => {
-    if (!verify) await assertRevealBudget(tx, actor);
+    // m-a: only the first verify-opening of this document by this officer today is free; a repeat counts.
+    const [again] = verify ? await tx.select({ seq: auditLog.seq }).from(auditLog).where(and(
+      eq(auditLog.actorStaffId, actor.staffId), eq(auditLog.action, 'document.revealed'), eq(auditLog.entityType, 'document'),
+      eq(auditLog.entityId, doc.id), sql`${auditLog.after}->>'purpose' = 'VERIFY'`, gte(auditLog.at, new Date(`${todayIST()}T00:00:00+05:30`)),
+    )).limit(1) : [];
+    if (!verify || again) await assertRevealBudget(tx, actor);
     await recordAudit(tx, {
       actorStaffId: actor.staffId, action: 'document.revealed', entityType: 'document', entityId: doc.id,
       after: { customerId: ref.id, cid: ref.cid, type: doc.type, version: doc.version, purpose: verify ? 'VERIFY' : 'VIEW' }, reason, ip: actor.ip,
@@ -371,9 +377,10 @@ const mayStoreIdNumbers = (actor: Actor, branchId: string) =>
  */
 /**
  * What the AI reader may show for one field. m2: the Aadhaar last 4 is cut to exactly 4 digits (never more, whatever
- * the model returned), and free-text values have Aadhaar / PAN numbers scrubbed. N2: a PAN or account number that this
- * customer already has in the vault comes back masked (showing it again in full would be a reveal); a new one is shown
- * in full to the person who will confirm it.
+ * the model returned), and free-text values have Aadhaar / PAN numbers scrubbed. N2 + m-b: the PAN / account number is
+ * parsed out of the text the model returned; one this customer already has in the vault comes back masked (showing it
+ * again in full would be a reveal), a new one is shown in full to the person who will confirm it, and a value with no
+ * parsable number has its long numbers masked.
  */
 async function aiFieldValue(db: DbOrTx, customerId: string, field: string, raw: string): Promise<string | null> {
   const onFile = async (kind: 'PAN' | 'BANK_ACCOUNT', value: string) => (await db
@@ -384,13 +391,19 @@ async function aiFieldValue(db: DbOrTx, customerId: string, field: string, raw: 
     const digits = raw.replace(/\D/g, '');
     return digits.length >= 4 ? digits.slice(-4) : null;
   }
+  // m-b: the number is parsed out of whatever text came with it ("PAN: …", "A/c No. …") before the on-file check;
+  // a value with no parsable number is returned with any long number in it masked.
   if (field === 'pan') {
-    const pan = raw.replace(/[^A-Za-z0-9]/g, '');
-    return isValidPan(pan) && await onFile('PAN', normalisePan(pan)) ? maskPan(pan) : raw;
+    const whole = raw.replace(/[^A-Za-z0-9]/g, '');
+    const pan = isValidPan(whole) ? whole : raw.match(/(?<![A-Za-z0-9])[A-Za-z]{5}\d{4}[A-Za-z](?![A-Za-z0-9])/)?.[0] ?? null;
+    if (!pan || !isValidPan(pan)) return maskNumbersInText(raw);
+    return await onFile('PAN', normalisePan(pan)) ? maskPan(pan) : normalisePan(pan);
   }
   if (field === 'accountNumber') {
-    const account = raw.replace(/[\s-]+/g, '');
-    return isValidBankAccount(account) && await onFile('BANK_ACCOUNT', account) ? maskAccount(account) : raw;
+    const runs = (raw.match(/\d(?:[\s-]?\d)*/g) ?? []).map((r) => r.replace(/[\s-]+/g, '')).filter((r) => isValidBankAccount(r));
+    const account = runs.sort((a, b) => b.length - a.length)[0];
+    if (!account) return maskNumbersInText(raw);
+    return await onFile('BANK_ACCOUNT', account) ? maskAccount(account) : account;
   }
   return scrubText(raw);
 }
