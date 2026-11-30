@@ -1026,3 +1026,43 @@ export async function revealKycSecret(db: DbOrTx, actor: Actor, input: RevealKyc
     return { secret };
   });
 }
+
+// ---------- review (I7, decision 30 Nov) ----------
+
+const clearFlagSchema = z.object({
+  reason: z.string({ message: 'Say what you checked' }).trim().min(5, 'Say what you checked').max(300, 'Keep the reason under 300 characters')
+    .transform((r) => scrubPhones(scrubText(r))),
+});
+
+/**
+ * customers.review (Compliance): clears IMPORTED_UNCHECKED once an imported customer's record has been checked, with a
+ * reason. Row locked; timeline RISK_FLAGS_CHANGED { removed, reason }; audit customer.riskFlagCleared. Other flags stay
+ * (AADHAAR_UNVERIFIED clears only through a verified Aadhaar QR).
+ */
+export async function clearImportedUnchecked(db: DbOrTx, actor: Actor, customerId: string, input: { reason: string }): Promise<void> {
+  const ref = await getCustomerRef(db, actor, customerId, 'customers.review');
+  const { reason } = parseInput(clearFlagSchema, input);
+  await db.transaction(async (tx) => {
+    const [cur] = await tx.select({ riskFlags: customers.riskFlags }).from(customers).where(eq(customers.id, ref.id)).for('update');
+    if (!cur?.riskFlags.includes('IMPORTED_UNCHECKED')) throw new ValidationError('This customer is not marked "imported, not checked".');
+    const next = cur.riskFlags.filter((f) => f !== 'IMPORTED_UNCHECKED');
+    await tx.update(customers).set({ riskFlags: next }).where(eq(customers.id, ref.id));
+    await recordCustomerEvent(tx, {
+      customerId: ref.id, kind: 'RISK_FLAGS_CHANGED', actorStaffId: actor.staffId, entityType: 'customer', entityId: ref.id,
+      summary: { removed: ['IMPORTED_UNCHECKED'], reason },
+    });
+    await recordAudit(tx, {
+      actorStaffId: actor.staffId, action: 'customer.riskFlagCleared', entityType: 'customer', entityId: ref.id,
+      before: { riskFlags: cur.riskFlags }, after: { cid: ref.cid, removed: ['IMPORTED_UNCHECKED'], riskFlags: next }, reason, ip: actor.ip,
+    });
+  });
+}
+
+/**
+ * The MD's choice for lending to a customer who carries a risk flag (setting customers.flaggedLoanPolicy). Stage 2 only
+ * defines and reads it; Stage 3a enforces it when a loan is raised: 'UNSET' must refuse the loan with "the MD must
+ * choose a policy for flagged customers" (money-changing choice: no silent default).
+ */
+export async function flaggedCustomerLoanPolicy(db: DbOrTx): Promise<'BLOCK' | 'WARN' | 'UNSET'> {
+  return (await getSetting(db, 'customers.flaggedLoanPolicy')) ?? 'UNSET';
+}

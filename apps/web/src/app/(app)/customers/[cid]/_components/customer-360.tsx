@@ -10,10 +10,11 @@ import {
   type Customer360Header, type LoanGroupSubtotal,
 } from '@mmgc/customers';
 import { addDays, formatINR, todayIST } from '@mmgc/domain';
-import { missingRegistrationDocuments } from '@mmgc/kyc';
+import { listCustomerDocuments, missingRegistrationDocuments } from '@mmgc/kyc';
 import { NotFoundError, can, type Actor } from '@mmgc/platform';
 import { Alert, Badge, Card, EmptyState, Money, PageHeader, buttonClass, cn } from '@mmgc/ui';
 import { getDb } from '@/server/db';
+import { documentFileUrl } from '@/server/documents';
 import { requireUser, type CurrentUser } from '@/server/session';
 import { OpenComplaintForm } from '../../../complaints/complaint-forms';
 import { STATUS_TONE } from '../../../complaints/status-tone';
@@ -26,6 +27,7 @@ import { ReferralLinkForm } from './referral-link-form';
 import { legacyTermEntries } from './legacy-terms';
 import { timelineDetail, type TimelineDetail } from './timeline-detail';
 import { CustomerDetailsSection } from '../../customer-panel';
+import { ClearImportedUnchecked, VerifyAadhaarQr } from '../../identity-checks';
 
 export const CUSTOMER_360_TABS = ['overview', 'loans', 'documents', 'notes', 'timeline', 'requests', 'gold', 'money'] as const;
 export type Customer360Tab = (typeof CUSTOMER_360_TABS)[number];
@@ -81,7 +83,7 @@ export async function Customer360({ idOrCid, tab: rawTab, before: rawBefore, mod
       {mode === 'page' && (
         <PageHeader title={h.fullName} subtitle={[h.cid, h.legacySno ? `${t('header.sno')} ${h.legacySno}` : null, h.branchName].filter(Boolean).join(' · ')} />
       )}
-      <HeaderStrip h={h} />
+      <HeaderStrip h={h} photoUrl={await customerPhotoUrl(db, user, h.id)} />
       <nav aria-label={t('tabs.label')} className="-mx-1 overflow-x-auto">
         <ul className="flex min-w-max gap-1 border-b border-line px-1">
           {CUSTOMER_360_TABS.map((id) => (
@@ -124,7 +126,16 @@ export async function Customer360({ idOrCid, tab: rawTab, before: rawBefore, mod
   );
 }
 
-async function HeaderStrip({ h }: { h: Customer360Header }) {
+/**
+ * I9: the customer's current photo (the one from a verified Aadhaar QR, or one uploaded later), as a short-lived private
+ * link. A face photo shows no ID number, so every customer reader sees it (C1 restricts only ID-number images).
+ */
+async function customerPhotoUrl(db: ReturnType<typeof getDb>, user: CurrentUser, customerId: string): Promise<string | null> {
+  const photo = (await listCustomerDocuments(db, user.actor, customerId)).find((d) => d.type === 'PHOTO' && d.mime.startsWith('image/'));
+  return photo ? documentFileUrl(photo.id, user.actor.staffId, { inline: true }) : null;
+}
+
+async function HeaderStrip({ h, photoUrl }: { h: Customer360Header; photoUrl: string | null }) {
   const t = await getTranslations('customer360');
   const dash = t('header.none');
   const item = (label: string, value: React.ReactNode) => (
@@ -134,8 +145,12 @@ async function HeaderStrip({ h }: { h: Customer360Header }) {
     </div>
   );
   return (
-    <Card>
-      <dl aria-label={t('header.summary')} className="grid gap-4 p-4 sm:grid-cols-2 lg:grid-cols-4">
+    <Card className="flex flex-col gap-4 p-4 sm:flex-row sm:items-start">
+      {photoUrl && (
+        // A plain <img>: the link is private and short-lived; next/image would proxy and cache it.
+        <img src={photoUrl} alt={t('header.photoAlt', { name: h.fullName })} className="size-24 shrink-0 rounded-lg border border-line object-cover" />
+      )}
+      <dl aria-label={t('header.summary')} className="grid flex-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {item(t('header.cid'), <span className="tabular-nums">{h.cid}{h.legacySno ? ` · ${t('header.sno')} ${h.legacySno}` : ''}</span>)}
         {item(t('header.aadhaar'), (
           <span className="flex flex-wrap items-center gap-2">
@@ -180,6 +195,7 @@ async function OverviewTab({ h, user, level }: { h: Customer360Header; user: Cur
   const db = getDb();
   const actor = user.actor;
   const canEdit = can(actor, 'customers.edit', { branchId: h.branchId });
+  const canReview = can(actor, 'customers.review', { branchId: h.branchId });
   const canComplaints = can(actor, 'complaints.manage', { branchId: h.branchId });
   const seesLoans = can(actor, 'loans.view', { branchId: h.branchId });
   const [o, detail, nominees, partners, complaints, owners] = await Promise.all([
@@ -216,6 +232,14 @@ async function OverviewTab({ h, user, level }: { h: Customer360Header; user: Cur
           <span className="flex flex-wrap gap-1 text-sm font-normal">{o.riskFlags.map((f) => <Badge key={f} tone="danger">{t(`riskFlags.${f}`)}</Badge>)}</span>
         ))}
       </dl>
+
+      {((canEdit && h.aadhaarQrStatus !== 'VERIFIED') || (canReview && h.riskFlags.includes('IMPORTED_UNCHECKED'))) && (
+        <section className="space-y-3">
+          <H className="font-serif text-lg text-ink">{t('identityChecks.title')}</H>
+          {canEdit && h.aadhaarQrStatus !== 'VERIFIED' && <VerifyAadhaarQr customerId={h.id} />}
+          {canReview && h.riskFlags.includes('IMPORTED_UNCHECKED') && <ClearImportedUnchecked customerId={h.id} />}
+        </section>
+      )}
 
       <CustomerDetailsSection
         customer={detail} headingLevel={level === 2 ? 3 : 4}

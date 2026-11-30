@@ -109,5 +109,38 @@
     "addPhone": "Add a number",
     "addPhoneSubmit": "Add number",
     "maxPhones": "A customer can have at most {max} numbers."
+  },
+  "verifyQr": {
+    "title": "Aadhaar check",
+    "open": "Verify with Aadhaar QR",
+    "hint": "Scan the QR code on the customer's Aadhaar (or upload a photo of it). The name, date of birth and last 4 digits must match this record.",
+    "read": "QR code read. Verify it against this customer's record.",
+    "verify": "Verify",
+    "scanAgain": "Scan again",
+    "close": "Close",
+    "verified": "Aadhaar verified from its QR code.",
+    "verifiedWithPhoto": "Aadhaar verified from its QR code. The photo from the QR is now the customer's photo.",
+    "mismatch": "Not verified: the QR does not match this record ({fields}). Compliance has been asked to check.",
+    "fields": {
+      "NAME": "name",
+      "DOB": "date of birth",
+      "LAST4": "last 4 digits"
+    },
+    "notVerified": {
+      "BAD_SIGNATURE": "Not verified: this QR code is not signed by UIDAI. Compliance has been asked to check.",
+      "NO_CERTIFICATE": "QR codes cannot be verified until IT installs the UIDAI certificate. Ask IT."
+    },
+    "unreadable": "This is not an Aadhaar Secure QR code. Scan the large QR code on the Aadhaar card or e-Aadhaar."
+  },
+  "review": {
+    "open": "Mark as checked",
+    "reason": "What did you check?",
+    "reasonHint": "Recorded with your name. Removes the “Imported, not checked” flag.",
+    "confirm": "Mark as checked",
+    "cancel": "Cancel",
+    "cleared": "Marked as checked."
+  },
+  "actionItems": {
+    "aadhaarQrMismatch": "The Aadhaar QR scanned for {cid} does not match the record. Check the customer."
   }
 }

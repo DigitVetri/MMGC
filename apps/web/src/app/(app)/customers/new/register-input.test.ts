@@ -66,3 +66,15 @@ describe('toDuplicateNotice (stored as the idempotent action result)', () => {
     expect(JSON.stringify(n)).not.toContain('Selvi');
   });
 });
+
+describe('verifiedQrForPhoto (I9)', () => {
+  it('keeps the QR photo only for a registration saved as VERIFIED, from the server read', async () => {
+    const { verifiedQrForPhoto } = await import('./register-input');
+    const decoded = { photoJp2: new Uint8Array([1]) };
+    expect(verifiedQrForPhoto({ aadhaarQr: { status: 'VERIFIED' } }, { ok: true, decoded })).toBe(decoded);
+    expect(verifiedQrForPhoto({ aadhaarQr: { status: 'UNVERIFIED' } }, { ok: true, decoded })).toBeNull();
+    expect(verifiedQrForPhoto({}, { ok: true, decoded })).toBeNull();
+    expect(verifiedQrForPhoto({ aadhaarQr: { status: 'VERIFIED' } }, { ok: false })).toBeNull();
+    expect(verifiedQrForPhoto({ aadhaarQr: { status: 'VERIFIED' } }, null)).toBeNull();
+  });
+});

@@ -13,6 +13,7 @@
     "repeatedLocks": "{name}'s account keeps getting locked by wrong PIN or code attempts. Check with them; reset their PIN if someone else may be guessing.",
     "backupFailed": "The nightly backup failed. Ask IT to check the worker log and run a backup by hand.",
     "auditChainBroken": "The nightly audit check found the record altered at entry #{seq}. Tell the MDs immediately.",
-    "unknownIpThrottled": "Sign-in is being paused for requests with no known client address after many failed attempts. Check TRUSTED_PROXY_HOPS and the access logs."
+    "unknownIpThrottled": "Sign-in is being paused for requests with no known client address after many failed attempts. Check TRUSTED_PROXY_HOPS and the access logs.",
+    "noAadhaarCertificate": "No UIDAI certificate is installed, so Aadhaar QR codes cannot be verified. Ask IT to install it (AADHAAR_QR_CERT_PEM_PATH)."
   }
 }

@@ -3,12 +3,14 @@ import { revalidatePath } from 'next/cache';
 import { DuplicateCustomerError, findDuplicateCandidates, registerCustomer, type DedupeInput, type DuplicateCandidate } from '@mmgc/customers';
 import { normalizeMobile, type MobileMatchResult } from '@mmgc/domain';
 import { ValidationError } from '@mmgc/platform';
+import { storeVerifiedQrPhoto } from '@mmgc/kyc';
+import { getFilesS3 } from '@/server/documents';
 import type { ActionState } from '@/lib/action-state';
 import { gatedAction, json, runAction, str } from '@/server/action';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
 import { mobileMatch, readQr, type QrReadFailure } from './qr';
-import { buildRegisterInput, toDuplicateNotice, type DuplicateNotice } from './register-input';
+import { buildRegisterInput, toDuplicateNotice, verifiedQrForPhoto, type DuplicateNotice } from './register-input';
 import type { QrSummary } from './wizard-model';
 
 export type RegisterResult = { customerId: string; cid: string; duplicates?: undefined } | { duplicates: DuplicateNotice[]; customerId?: undefined; cid?: undefined };
@@ -57,6 +59,14 @@ export async function registerCustomerAction(_p: ActionState, fd: FormData): Pro
     const input = buildRegisterInput(json(fd, 'payload'), serverQr);
     try {
       const r = await registerCustomer(db, user.actor, input);
+      // I9: the photo UIDAI signed becomes the customer's photo (only for a VERIFIED QR). It is optional: a failure here
+      // never undoes the registration (the upload runs in its own savepoint).
+      const qr = verifiedQrForPhoto(input, read);
+      if (qr) {
+        await storeVerifiedQrPhoto(db, await getFilesS3(), user.actor, r.customerId, qr).catch((e: unknown) => {
+          console.error('[registration] the QR photo was not stored', { name: e instanceof Error ? e.name : typeof e });
+        });
+      }
       revalidatePath('/customers');
       return { data: r };
     } catch (e) {

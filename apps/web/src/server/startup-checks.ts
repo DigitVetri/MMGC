@@ -22,11 +22,17 @@ const hopsOf = (env: Env) => {
  * - APP_ORIGIN is https and no proxy hop is trusted (TRUSTED_PROXY_HOPS < 1): every request would then have no client
  *   IP, the whole company would share the unknown-IP sign-in bucket, and ~30 bad sign-ins could pause everyone's
  *   sign-in. ALLOW_UNKNOWN_CLIENT_IP=true overrides it (browsers really do hit the app directly) with a loud warning;
- * - the database user is a superuser or (a member of) the owner of the app tables (D10), or it cannot be checked.
+ * - the database user is a superuser or (a member of) the owner of the app tables (D10), or it cannot be checked;
+ * - I8: no UIDAI certificate can be read (every Aadhaar QR would be "not verified" and flagged for good).
+ *   ALLOW_NO_AADHAAR_CERT=true overrides it with a loud warning on every start and an MD My-actions item.
  */
 export async function runStartupChecks(o: {
   env: Env;
   dbRoleProblem: () => Promise<string | null>;
+  /** I8: how many UIDAI certificates are readable (AADHAAR_QR_CERT_PEM_PATH). Not checked when omitted. */
+  aadhaarCertificates?: () => number;
+  /** I8: raise (true) or close (false) the MD's My-actions item about a missing UIDAI certificate. */
+  noCertificateAlert?: (missing: boolean) => Promise<void>;
   /** Defaults to process.exit (kept out of instrumentation.ts, which is also compiled for the Edge runtime). */
   exit?: (code: number) => void;
   log: { error: (...a: unknown[]) => void; warn: (...a: unknown[]) => void };
@@ -53,5 +59,26 @@ export async function runStartupChecks(o: {
     refuse(`could not check the database user (${e instanceof Error ? e.name : typeof e}); is the database up?`);
     return;
   }
-  if (problem) refuse(problem);
+  if (problem) {
+    refuse(problem);
+    return;
+  }
+  if (o.aadhaarCertificates) {
+    const missing = o.aadhaarCertificates() === 0;
+    if (missing && o.env.ALLOW_NO_AADHAAR_CERT !== 'true') {
+      refuse('no UIDAI certificate could be read, so every Aadhaar QR would be saved as "not verified" and every new customer '
+        + 'flagged. Install the UIDAI Secure QR certificate and set AADHAAR_QR_CERT_PEM_PATH (see README), or set '
+        + 'ALLOW_NO_AADHAAR_CERT=true to run without QR verification for now.');
+      return;
+    }
+    if (missing) {
+      o.log.warn('[startup] SECURITY WARNING: no UIDAI certificate is installed (ALLOW_NO_AADHAAR_CERT=true). Aadhaar QR codes '
+        + 'cannot be verified: every scan is saved as "not verified" and flagged. Install the certificate (AADHAAR_QR_CERT_PEM_PATH).');
+    }
+    try {
+      await o.noCertificateAlert?.(missing);
+    } catch (e) {
+      o.log.warn('[startup] could not update the missing-certificate alert', { name: e instanceof Error ? e.name : typeof e });
+    }
+  }
 }

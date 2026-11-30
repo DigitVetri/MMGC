@@ -143,3 +143,40 @@ describe('a risk flag set while details are being edited is never lost (minor 1)
     expect([...c!.riskFlags].sort()).toEqual(['AADHAAR_UNVERIFIED', 'NAME_MISMATCH']);
   });
 });
+
+describe('Compliance clears IMPORTED_UNCHECKED after review (I7, decision 30 Nov)', () => {
+  it('needs customers.review (Compliance) and a reason; audited and on the timeline; only on a flagged customer', async () => {
+    const { clearImportedUnchecked } = await import('./customers');
+    const { customerEvents } = await import('@mmgc/db');
+    const { ForbiddenError } = await import('@mmgc/platform');
+    const compliance = await makeStaff(t.db, { roles: ['COMPLIANCE'] });
+    const [c] = await t.db.insert(customers).values({
+      cid: 'CID9601', branchId: ops.actor.branchId, fullName: 'Old Book', nameNormalised: 'old book', riskFlags: ['IMPORTED_UNCHECKED', 'AADHAAR_UNVERIFIED'],
+    }).returning();
+    await expect(clearImportedUnchecked(t.db, ops.actor, c!.id, { reason: 'Checked the old ledger' })).rejects.toThrow(ForbiddenError);
+    await expect(clearImportedUnchecked(t.db, md.actor, c!.id, { reason: 'Checked the old ledger' })).rejects.toThrow(ForbiddenError);
+    await expect(clearImportedUnchecked(t.db, compliance.actor, c!.id, { reason: 'ok' })).rejects.toThrow(ValidationError);
+    await clearImportedUnchecked(t.db, compliance.actor, c!.id, { reason: 'Checked the old ledger and ID copies' });
+    const [after] = await t.db.select().from(customers).where(eq(customers.id, c!.id));
+    expect(after!.riskFlags).toEqual(['AADHAAR_UNVERIFIED']);
+    const [audit] = await t.db.select().from(auditLog).where(and(eq(auditLog.action, 'customer.riskFlagCleared'), eq(auditLog.entityId, c!.id)));
+    expect(audit).toMatchObject({ actorStaffId: compliance.id, reason: 'Checked the old ledger and ID copies' });
+    expect(audit!.after).toMatchObject({ cid: 'CID9601', removed: ['IMPORTED_UNCHECKED'] });
+    const events = await t.db.select().from(customerEvents).where(eq(customerEvents.customerId, c!.id));
+    expect(events.map((e) => e.summary)).toContainEqual({ removed: ['IMPORTED_UNCHECKED'], reason: 'Checked the old ledger and ID copies' });
+    await expect(clearImportedUnchecked(t.db, compliance.actor, c!.id, { reason: 'Checked the old ledger' })).rejects.toThrow(/not marked/);
+  });
+});
+
+describe('flaggedCustomerLoanPolicy (I7): Stage 2 defines it, Stage 3a enforces it', () => {
+  it('is UNSET until the MD chooses, then BLOCK or WARN', async () => {
+    const { flaggedCustomerLoanPolicy } = await import('./customers');
+    const fresh = await createTestDb();
+    try {
+      expect(await flaggedCustomerLoanPolicy(fresh.db)).toBe('UNSET');
+      const boss = await makeStaff(fresh.db, { roles: ['MD'] });
+      await updateSetting(fresh.db, boss.actor, 'customers.flaggedLoanPolicy', 'BLOCK');
+      expect(await flaggedCustomerLoanPolicy(fresh.db)).toBe('BLOCK');
+    } finally { await fresh.drop(); }
+  });
+});

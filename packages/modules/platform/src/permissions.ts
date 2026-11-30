@@ -18,6 +18,7 @@ export const PERMISSIONS = [
   'customers.create',
   'customers.edit',
   'kyc.reveal',
+  'customers.review',
   'documents.upload',
   'documents.verify',
   'documents.auditPack',
@@ -48,6 +49,8 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   'customers.edit': ['MD', 'OH', 'OPERATIONS', 'COMPLIANCE'],
   /** Show a full Aadhaar / PAN / account number from the vault (reason required, audited). */
   'kyc.reveal': ['COMPLIANCE'],
+  /** Compliance review of a customer record: clear IMPORTED_UNCHECKED after checking an imported customer (reason required). */
+  'customers.review': ['COMPLIANCE'],
   /** Upload documents and mark the checklist. */
   'documents.upload': ['MD', 'OH', 'OPERATIONS', 'APPRAISER', 'COMPLIANCE'],
   'documents.verify': ['COMPLIANCE'],

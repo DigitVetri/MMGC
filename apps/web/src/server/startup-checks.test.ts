@@ -73,3 +73,48 @@ describe('runStartupChecks (I3)', () => {
     expect(exit).not.toHaveBeenCalled();
   });
 });
+
+describe('runStartupChecks: UIDAI certificate (I8)', () => {
+  const env = { NODE_ENV: 'production', TRUSTED_PROXY_HOPS: '1' };
+  const run = (o: { env?: Record<string, string | undefined>; certificates: number; alert?: (on: boolean) => Promise<void> }) => {
+    const exit = vi.fn();
+    const error = vi.fn();
+    const warn = vi.fn();
+    const alert = vi.fn(o.alert ?? (async () => {}));
+    const done = runStartupChecks({
+      env: o.env ?? env, dbRoleProblem: async () => null, exit, log: { error, warn },
+      aadhaarCertificates: () => o.certificates, noCertificateAlert: alert,
+    });
+    return done.then(() => ({ exit, error, warn, alert }));
+  };
+
+  it('production refuses to start without a readable UIDAI certificate', async () => {
+    const { exit, error, alert } = await run({ certificates: 0 });
+    expect(exit).toHaveBeenCalledWith(1);
+    expect(error.mock.calls.flat().join(' ')).toMatch(/UIDAI certificate.*AADHAAR_QR_CERT_PEM_PATH.*ALLOW_NO_AADHAAR_CERT=true/s);
+    expect(alert).not.toHaveBeenCalled();
+  });
+
+  it('ALLOW_NO_AADHAAR_CERT=true starts with a loud warning on every start and an MD action item', async () => {
+    const { exit, warn, alert } = await run({ env: { ...env, ALLOW_NO_AADHAAR_CERT: 'true' }, certificates: 0 });
+    expect(exit).not.toHaveBeenCalled();
+    expect(warn.mock.calls.flat().join(' ')).toMatch(/SECURITY WARNING.*UIDAI certificate/s);
+    expect(alert).toHaveBeenCalledWith(true);
+  });
+
+  it('with a certificate it starts quietly and closes the action item; a failing alert never stops the start', async () => {
+    const ok = await run({ certificates: 1 });
+    expect(ok.exit).not.toHaveBeenCalled();
+    expect(ok.alert).toHaveBeenCalledWith(false);
+    expect(ok.warn).not.toHaveBeenCalled();
+    const failing = await run({ env: { ...env, ALLOW_NO_AADHAAR_CERT: 'true' }, certificates: 0, alert: async () => { throw new Error('db down 10.0.0.9'); } });
+    expect(failing.exit).not.toHaveBeenCalled();
+    expect(JSON.stringify(failing.warn.mock.calls)).not.toContain('10.0.0.9');
+  });
+
+  it('not checked outside production', async () => {
+    const { exit, alert } = await run({ env: { NODE_ENV: 'development' }, certificates: 0 });
+    expect(exit).not.toHaveBeenCalled();
+    expect(alert).not.toHaveBeenCalled();
+  });
+});

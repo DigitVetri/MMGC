@@ -17,6 +17,7 @@ const EXPECTED: Record<Permission, readonly Role[]> = {
   'customers.create': ['MD', 'OH', 'OPERATIONS'],
   'customers.edit': ['MD', 'OH', 'OPERATIONS', 'COMPLIANCE'],
   'kyc.reveal': ['COMPLIANCE'],
+  'customers.review': ['COMPLIANCE'],
   'documents.upload': ['MD', 'OH', 'OPERATIONS', 'APPRAISER', 'COMPLIANCE'],
   'documents.verify': ['COMPLIANCE'],
   'documents.auditPack': ['MD', 'COMPLIANCE'],

@@ -26,7 +26,8 @@
     "imported": "Imported",
     "riskFlags": "Risk flags",
     "noRiskFlags": "No risk flags",
-    "summary": "Customer details"
+    "summary": "Customer details",
+    "photoAlt": "Photo of {name}"
   },
   "languages": {
     "ta": "Tamil",
@@ -265,5 +266,8 @@
     "open": "Open a complaint",
     "viewAll": "Open in the complaints register",
     "due": "Due {date}"
+  },
+  "identityChecks": {
+    "title": "Identity checks"
   }
 }

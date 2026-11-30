@@ -72,3 +72,13 @@ export interface DuplicateNotice {
 export function toDuplicateNotice(candidates: readonly DuplicateCandidate[]): DuplicateNotice[] {
   return candidates.map((c) => ({ customerId: c.customerId, cid: c.cid, initials: maskNameToInitials(c.fullName), reasons: c.reasons }));
 }
+
+/**
+ * I9: the Aadhaar QR photo is kept as the customer's photo only when the registration is saved as VERIFIED (UIDAI
+ * signature valid and the saved details match the QR). Returns the server's own decoded QR, never anything the browser
+ * sent, or null.
+ */
+export function verifiedQrForPhoto<D>(input: Record<string, unknown>, read: { ok: true; decoded: D } | { ok: false } | null): D | null {
+  const status = (input.aadhaarQr as { status?: unknown } | undefined)?.status;
+  return status === 'VERIFIED' && read?.ok ? read.decoded : null;
+}

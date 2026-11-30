@@ -1,6 +1,8 @@
 'use server';
 import { z } from 'zod';
-import { revealKycSecret, setMarketingConsent } from '@mmgc/customers';
+import { clearImportedUnchecked, revealKycSecret, setMarketingConsent } from '@mmgc/customers';
+import { verifyCustomerAadhaarQr, type VerifyAadhaarQrResult } from '@mmgc/kyc';
+import { getFilesS3 } from '@/server/documents';
 import { revalidatePath } from 'next/cache';
 import { getTranslations } from 'next-intl/server';
 import type { ActionState } from '@/lib/action-state';
@@ -49,5 +51,26 @@ export async function setMarketingConsentAction(_p: ActionState, fd: FormData): 
     revalidatePath('/customers', 'layout'); // the list's panel and the full 360 page
     const t = await getTranslations('customers');
     return { message: optIn ? t('marketing.savedYes') : t('marketing.savedNo') };
+  });
+}
+
+/**
+ * I7: "Verify with Aadhaar QR" for an existing customer (customers.edit). The QR text from the scanner is read again on
+ * the server (UIDAI signature, then name + DOB + last 4 against the record). The result holds no personal data.
+ */
+export async function verifyAadhaarQrAction(_p: ActionState<VerifyAadhaarQrResult>, fd: FormData): Promise<ActionState<VerifyAadhaarQrResult>> {
+  return gatedAction<VerifyAadhaarQrResult>({ permission: 'customers.edit', idempotency: { form: fd, action: 'customers.verifyAadhaarQr' } }, async (user, db) => {
+    const r = await verifyCustomerAadhaarQr(db, await getFilesS3(), user.actor, str(fd, 'customerId'), str(fd, 'qrText'));
+    revalidatePath('/customers', 'layout');
+    return { data: r };
+  });
+}
+
+/** I7: Compliance clears "imported, not checked" after reviewing the customer (customers.review, reason required). */
+export async function clearImportedUncheckedAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: 'customers.review', idempotency: { form: fd, action: 'customers.clearImportedUnchecked' } }, async (user, db) => {
+    await clearImportedUnchecked(db, user.actor, str(fd, 'customerId'), { reason: str(fd, 'reason') });
+    revalidatePath('/customers', 'layout');
+    return { message: (await getTranslations('customers'))('review.cleared') };
   });
 }
