@@ -28,7 +28,8 @@ export { maskNameToInitials, maskPhone, maskPhonePartial, scrubPhones } from './
 
 /**
  * Audit actions that count toward a Compliance officer's daily reveal limit (setting customers.limits.revealsPerDay,
- * spec §2.2: every reveal is audited; a cap stops bulk harvesting): a vault number shown, or an ID-document image opened.
+ * spec §2.2: every reveal is audited; a cap stops bulk harvesting): a vault number shown, or an ID-document image opened
+ * — except an image opened from the verify flow while the document was pending (D1: purpose VERIFY, not counted).
  */
 export const REVEAL_AUDIT_ACTIONS = ['kyc.revealed', 'document.revealed'] as const;
 
@@ -43,7 +44,10 @@ export async function assertRevealBudget(tx: DbOrTx, actor: Actor): Promise<void
   const [{ n } = { n: 0 }] = await tx
     .select({ n: count() })
     .from(auditLog)
-    .where(and(eq(auditLog.actorStaffId, actor.staffId), inArray(auditLog.action, [...REVEAL_AUDIT_ACTIONS]), gte(auditLog.at, since)));
+    .where(and(
+      eq(auditLog.actorStaffId, actor.staffId), inArray(auditLog.action, [...REVEAL_AUDIT_ACTIONS]), gte(auditLog.at, since),
+      sql`not (${auditLog.action} = 'document.revealed' and coalesce(${auditLog.after}->>'purpose', '') = 'VERIFY')`,
+    ));
   if (n >= revealsPerDay) {
     throw new ConflictError(`You have reached today's limit of ${revealsPerDay} reveals. The limit resets tomorrow.`);
   }

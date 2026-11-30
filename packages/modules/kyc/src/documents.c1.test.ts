@@ -6,10 +6,12 @@ import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { aiCalls, and, auditLog, customers, eq, inArray, kycSecrets } from '@mmgc/db';
 import { FakeAiProvider } from '@mmgc/ai';
 import { RESTRICTED_DOCUMENT_TYPES } from '@mmgc/domain';
-import { ConflictError, ForbiddenError, ValidationError, updateSetting } from '@mmgc/platform';
+import { ConflictError, ForbiddenError, TwoPersonViolation, ValidationError, updateSetting } from '@mmgc/platform';
 import { makeStaff, type TestStaff } from '@mmgc/platform/testing';
 import { revealKycSecret, storeKycSecret } from '@mmgc/customers';
-import { buildAuditPack, confirmDocumentFields, getDocumentFile, readDocumentWithAi, revealDocument, uploadCustomerDocument } from './documents';
+import {
+  VERIFY_REVEAL_REASON, buildAuditPack, confirmDocumentFields, getDocumentFile, readDocumentWithAi, revealDocument, uploadCustomerDocument, verifyDocument,
+} from './documents';
 import { memoryS3, SAMPLE } from './testing/memory-s3';
 
 let t: TestDb;
@@ -90,6 +92,40 @@ describe('restricted document images (C1)', () => {
     } finally {
       await updateSetting(t.db, md.actor, 'customers.limits', { revealsPerDay: 20, dedupeChecksPerHour: 60, phonesPerCustomer: 5, aiReadsPerHour: 30 });
     }
+  });
+
+  it('D1: opening a pending document to verify it does not count toward the daily limit; it is audited with purpose VERIFY', async () => {
+    const officer = await makeStaff(t.db, { roles: ['COMPLIANCE'] });
+    await updateSetting(t.db, md.actor, 'customers.limits', { revealsPerDay: 1, dedupeChecksPerHour: 60, phonesPerCustomer: 5, aiReadsPerHour: 30 });
+    try {
+      const c = await newCustomer();
+      const pending = await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type: 'PAN', file: jpeg() });
+      const other = await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type: 'PASSBOOK', file: jpeg() });
+      // Several verify-openings, none counted: the one counted reveal of the day is still available afterwards.
+      for (const doc of [pending, other, pending]) await revealDocument(t.db, officer.actor, doc.documentId, { purpose: 'VERIFY' });
+      await expect(getDocumentFile(t.db, s3, officer.actor, pending.documentId)).resolves.toMatchObject({ mime: 'image/jpeg' });
+      const [audit] = await t.db.select().from(auditLog).where(and(eq(auditLog.action, 'document.revealed'), eq(auditLog.entityId, pending.documentId), eq(auditLog.actorStaffId, officer.id)));
+      expect(audit!.reason).toBe(VERIFY_REVEAL_REASON);
+      expect(audit!.after).toMatchObject({ purpose: 'VERIFY', type: 'PAN' });
+      await revealDocument(t.db, officer.actor, other.documentId, { reason: REASON });
+      // Every other opening counts: the limit of 1 is now used.
+      await expect(revealDocument(t.db, officer.actor, other.documentId, { reason: REASON })).rejects.toThrow(/limit of 1 reveals/);
+      // A document that is no longer pending is never opened "to verify": its view counts.
+      await verifyDocument(t.db, officer.actor, pending.documentId, { decision: 'VERIFIED' });
+      await expect(revealDocument(t.db, officer.actor, pending.documentId, { purpose: 'VERIFY' })).rejects.toThrow(/not waiting for verification/);
+      await expect(revealDocument(t.db, officer.actor, pending.documentId, { reason: REASON })).rejects.toThrow(/limit of 1 reveals/);
+    } finally {
+      await updateSetting(t.db, md.actor, 'customers.limits', { revealsPerDay: 20, dedupeChecksPerHour: 60, phonesPerCustomer: 5, aiReadsPerHour: 30 });
+    }
+  });
+
+  it('D1: only someone who may verify that document opens it to verify (two-person rule, verify permission)', async () => {
+    const c = await newCustomer();
+    const own = await uploadCustomerDocument(t.db, s3, compliance.actor, { customerId: c.id, type: 'PAN', file: jpeg() });
+    await expect(revealDocument(t.db, compliance.actor, own.documentId, { purpose: 'VERIFY' })).rejects.toThrow(TwoPersonViolation);
+    await expect(revealDocument(t.db, ops.actor, own.documentId, { purpose: 'VERIFY' })).rejects.toThrow(ForbiddenError);
+    const n0 = (await t.db.select().from(auditLog).where(and(eq(auditLog.action, 'document.revealed'), eq(auditLog.entityId, own.documentId)))).length;
+    expect(n0).toBe(0);
   });
 
   it('the audit pack leaves restricted images out for the MD; Compliance must give a reason, which counts as a reveal', async () => {

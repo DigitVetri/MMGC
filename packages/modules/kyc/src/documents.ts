@@ -291,22 +291,40 @@ async function assertDocumentRevealed(db: DbOrTx, actor: Actor, doc: { id: strin
   if (!open) throw new ForbiddenError(NOT_REVEALED_MESSAGE);
 }
 
+/** D1 (decision 30 Nov): the reason recorded when a verifier opens a pending document from the verify flow. */
+export const VERIFY_REVEAL_REASON = 'Opened to verify the document';
+
 /**
  * C1 (PDF §8.1 "everyone except Compliance sees a masked copy"; §17 "every reveal is recorded"): kyc.reveal opens an image
- * that shows a full Aadhaar, PAN or account number (RESTRICTED_DOCUMENT_TYPES) for DOCUMENT_REVEAL_MINUTES, after a typed
- * reason. Audited 'document.revealed' (reason scrubbed, never a number) and counted in the same daily limit as number
- * reveals (assertRevealBudget). Returns when the reveal ends.
+ * that shows a full ID number (RESTRICTED_DOCUMENT_TYPES) for DOCUMENT_REVEAL_MINUTES. Audited 'document.revealed'
+ * (reason scrubbed, never a number, with its purpose). Returns when the reveal ends.
+ * - purpose VIEW (default): a typed reason, counted in the same daily limit as number reveals (assertRevealBudget).
+ * - purpose VERIFY (D1, decision 30 Nov): from the verify flow, only for a document still PENDING verification and only
+ *   for someone who may verify it (documents.verify, two-person rule as verifyDocument). Not counted toward the daily
+ *   limit; the reason is recorded automatically (VERIFY_REVEAL_REASON). A document no longer pending always counts.
  */
-export async function revealDocument(db: DbOrTx, actor: Actor, documentId: string, input: { reason: string }): Promise<{ until: Date }> {
+export async function revealDocument(
+  db: DbOrTx, actor: Actor, documentId: string, input: { reason?: string; purpose?: 'VIEW' | 'VERIFY' },
+): Promise<{ until: Date }> {
   assertCan(actor, 'kyc.reveal');
-  const { reason } = parseInput(revealReasonSchema, input);
+  const verify = input.purpose === 'VERIFY';
+  const reason = verify ? VERIFY_REVEAL_REASON : parseInput(revealReasonSchema, { reason: input.reason }).reason;
   const { doc, ref } = await loadDocument(db, actor, documentId, 'kyc.reveal');
   if (!isRestrictedDocumentType(doc.type)) throw new ValidationError('This document can be opened without a reason.');
+  if (verify) {
+    if (!can(actor, 'documents.verify', { branchId: ref.branchId })) throw new ForbiddenError();
+    if (doc.verificationStatus !== 'PENDING' || doc.supersededAt) {
+      throw new ValidationError('This document is not waiting for verification. Open it with a reason; that counts toward your daily limit.');
+    }
+    if (doc.uploadedBy === actor.staffId && (await getSetting(db, 'documents.uploaderMayVerify')) !== true) {
+      throw new TwoPersonViolation('upload and verify the same document');
+    }
+  }
   await db.transaction(async (tx) => {
-    await assertRevealBudget(tx, actor);
+    if (!verify) await assertRevealBudget(tx, actor);
     await recordAudit(tx, {
       actorStaffId: actor.staffId, action: 'document.revealed', entityType: 'document', entityId: doc.id,
-      after: { customerId: ref.id, cid: ref.cid, type: doc.type, version: doc.version }, reason, ip: actor.ip,
+      after: { customerId: ref.id, cid: ref.cid, type: doc.type, version: doc.version, purpose: verify ? 'VERIFY' : 'VIEW' }, reason, ip: actor.ip,
     });
   });
   return { until: new Date(Date.now() + DOCUMENT_REVEAL_MINUTES * 60_000) };

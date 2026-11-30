@@ -138,7 +138,9 @@
     "rejectConfirm": "Yes, reject",
     "cancel": "Cancel",
     "verified": "Marked as verified.",
-    "rejected": "Marked as rejected. The uploader is asked for a new copy."
+    "rejected": "Marked as rejected. The uploader is asked for a new copy.",
+    "openToVerify": "Open to verify",
+    "openToVerifyHint": "Opens the document for 10 minutes to check it. Recorded with your name; it does not count toward your daily limit while the document waits for verification."
   },
   "mismatch": {
     "title": "Details do not match",

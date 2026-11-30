@@ -275,6 +275,28 @@ function RevealDocumentForm({ doc, typeLabel, onRevealed }: { doc: DocView; type
   );
 }
 
+/**
+ * D1 (decision 30 Nov): a verifier opens a PENDING restricted image from the verify flow without typing a reason; the
+ * server records a fixed reason with purpose VERIFY and does not count it toward the daily reveal limit.
+ */
+function OpenToVerify({ doc, onRevealed }: { doc: DocView; onRevealed: (until: number) => void }) {
+  const t = useTranslations('documents.verify');
+  const { state, pending, onSubmit } = useFormAction(revealDocumentAction, IDLE as ActionState<RevealDocumentResult>);
+  const done = state.status === 'ok' && state.data?.documentId === doc.id ? state.data.until : null;
+  useEffect(() => { if (done !== null) onRevealed(done); }, [done, onRevealed]);
+  return (
+    <form method="post" onSubmit={onSubmit} className="space-y-2">
+      <input type="hidden" name="documentId" value={doc.id} />
+      <input type="hidden" name="purpose" value="VERIFY" />
+      <Button type="submit" size="sm" variant="secondary" disabled={pending} aria-busy={pending} aria-describedby={`${doc.id}-open-verify-hint`}>
+        {t('openToVerify')}
+      </Button>
+      <p id={`${doc.id}-open-verify-hint`} className="text-xs text-muted">{t('openToVerifyHint')}</p>
+      {state.status === 'error' && <Alert tone="danger">{state.message}</Alert>}
+    </form>
+  );
+}
+
 /** What stands in for the view/download links of an image this person cannot open (C1). */
 function RestrictedTile() {
   const t = useTranslations('documents.list');
@@ -381,7 +403,14 @@ function DocumentItem({ doc, perms, aiOn, aadhaarQrVerified, currentStaffId, tod
           <div className="space-y-6">
             <FieldsForm doc={doc} canEdit={perms.upload} canIdNumbers={perms.idNumbers} aiOn={aiOn} aadhaarQrVerified={aadhaarQrVerified} />
             {/* Two-person rule: the uploader gets no verify form for their own upload unless the MD allows it (the server checks too). */}
-            {perms.verify && (doc.uploadedById !== currentStaffId || perms.selfVerify) && <VerifyForm doc={doc} />}
+            {perms.verify && (doc.uploadedById !== currentStaffId || perms.selfVerify) && (
+              <>
+                {doc.restricted && perms.revealIds && doc.verificationStatus === 'PENDING' && !reveal.open && (
+                  <OpenToVerify doc={doc} onRevealed={reveal.onRevealed} />
+                )}
+                <VerifyForm doc={doc} />
+              </>
+            )}
           </div>
         </div>
       )}

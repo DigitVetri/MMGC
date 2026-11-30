@@ -94,6 +94,26 @@ describe('AI document reader in the documents list', () => {
     expect(screen.getByRole('button', { name: 'Mark verified' })).toBeTruthy();
   });
 
+  it('D1: a verifier opens a pending ID image from the verify form without typing a reason (not counted toward the limit)', async () => {
+    const imagePan = { ...pan, mime: 'image/jpeg' };
+    revealDocumentAction.mockResolvedValue({ status: 'ok', data: { documentId: 'd1', until: Date.now() + 600_000 } });
+    show(false, { doc: imagePan, perms: { verify: true, revealIds: true }, staff: 'u2' });
+    open();
+    const button = screen.getByRole('button', { name: 'Open to verify' });
+    expect(screen.getByText(/does not count toward your daily limit/)).toBeTruthy();
+    await act(async () => { fireEvent.click(button); });
+    const fd = (revealDocumentAction.mock.calls[0] as unknown as [unknown, FormData])[1];
+    expect([fd.get('documentId'), fd.get('purpose'), fd.get('reason')]).toEqual(['d1', 'VERIFY', null]);
+    expect(screen.getByRole('link', { name: /View PAN card/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Open to verify' })).toBeNull();
+  });
+
+  it('D1: no "Open to verify" once the document is no longer pending', () => {
+    show(false, { doc: { ...pan, verificationStatus: 'VERIFIED' }, perms: { verify: true, revealIds: true }, staff: 'u2' });
+    open();
+    expect(screen.queryByRole('button', { name: 'Open to verify' })).toBeNull();
+  });
+
   it('the uploader gets the verify form for their own upload only when the MD allows it (decision 30 Nov)', () => {
     show(false, { perms: { verify: true, selfVerify: true }, staff: 'u1' });
     open();

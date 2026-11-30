@@ -63,7 +63,10 @@ export interface RevealDocumentResult {
 export async function revealDocumentAction(_p: ActionState<RevealDocumentResult>, fd: FormData): Promise<ActionState<RevealDocumentResult>> {
   return gatedAction<RevealDocumentResult>({ permission: 'kyc.reveal', idempotency: false }, async (user, db) => {
     const documentId = str(fd, 'documentId');
-    const { until } = await revealDocument(db, user.actor, documentId, { reason: str(fd, 'reason') });
+    // D1: purpose VERIFY (the verify flow, a pending document) needs no typed reason and is not counted; the server checks.
+    const { until } = str(fd, 'purpose') === 'VERIFY'
+      ? await revealDocument(db, user.actor, documentId, { purpose: 'VERIFY' })
+      : await revealDocument(db, user.actor, documentId, { reason: str(fd, 'reason') });
     return { data: { documentId, until: until.getTime() } };
   });
 }
