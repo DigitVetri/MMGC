@@ -352,11 +352,15 @@ export async function guardDuplicateDisclosure<T>(db: DbOrTx, actor: Actor, via:
  */
 export async function duplicateGateForCustomer(
   tx: DbOrTx, actor: Actor, customerId: string,
-  keys: { phoneHashes?: string[]; panHash?: string | null; bankAccountHash?: string | null; aadhaarHash?: string | null },
+  keys: {
+    phoneHashes?: string[]; panHash?: string | null; bankAccountHash?: string | null; aadhaarHash?: string | null;
+    /** The registration identity check (N1: a DOB / last 4 filled from an Aadhaar QR): same DOB + last 4, or similar name + DOB. */
+    identity?: { fullName: string; dob: string | null; aadhaarLast4: string | null };
+  },
   override: { reason: string; candidateIds: string[] } | null | undefined,
 ): Promise<DuplicateCandidate[]> {
   const overridden = await requireDuplicateOverride(tx, actor, {
-    ...NO_KEYS, phoneHashes: keys.phoneHashes ?? [], panHash: keys.panHash ?? null, bankAccountHash: keys.bankAccountHash ?? null,
+    ...NO_KEYS, ...keys.identity, phoneHashes: keys.phoneHashes ?? [], panHash: keys.panHash ?? null, bankAccountHash: keys.bankAccountHash ?? null,
     aadhaarHash: keys.aadhaarHash ?? null, excludeCustomerId: customerId,
   }, override ? { reason: scrubPhones(scrubText(override.reason.trim())), candidateIds: override.candidateIds } : override);
   if (overridden.length === 0) return [];

@@ -130,7 +130,14 @@
       "BAD_SIGNATURE": "Not verified: this QR code is not signed by UIDAI. Compliance has been asked to check.",
       "NO_CERTIFICATE": "QR codes cannot be verified until IT installs the UIDAI certificate. Ask IT."
     },
-    "unreadable": "This is not an Aadhaar Secure QR code. Scan the large QR code on the Aadhaar card or e-Aadhaar."
+    "unreadable": "This is not an Aadhaar Secure QR code. Scan the large QR code on the Aadhaar card or e-Aadhaar.",
+    "needsReview": {
+      "NAME_ONLY": "Not verified yet: this QR matches this customer by name only (no date of birth or last 4 digits on file, and no saved mobile number matches the QR). Compliance has been asked to confirm the person's identity.",
+      "POSSIBLE_DUPLICATE": "Not verified yet: the date of birth and Aadhaar digits on this QR match another customer. Compliance has been asked to check."
+    },
+    "confirmReason": "What did you check?",
+    "confirmHint": "Compliance only. Recorded with your name. Verifies the Aadhaar from this QR; for a possible duplicate the customer is marked “Duplicate overridden” with your reason.",
+    "confirm": "Confirm identity"
   },
   "review": {
     "open": "Mark as checked",
@@ -142,6 +149,22 @@
     "alreadyChecked": "Checked by Compliance after import."
   },
   "actionItems": {
-    "aadhaarQrMismatch": "The Aadhaar QR scanned for {cid} does not match the record. Check the customer."
+    "aadhaarQrMismatch": "The Aadhaar QR scanned for {cid} does not match the record. Check the customer.",
+    "aadhaarQrNameOnly": "The Aadhaar QR scanned for {cid} matches by name only. Confirm the person's identity.",
+    "aadhaarQrPossibleDuplicate": "The Aadhaar QR scanned for {cid} matches other customers ({candidates}). Check before confirming."
+  },
+  "qrReview": {
+    "title": "Open Aadhaar QR checks",
+    "kinds": {
+      "aadhaarQrMismatch": "The scanned QR does not match the record.",
+      "aadhaarQrNameOnly": "The scanned QR matches by name only.",
+      "aadhaarQrPossibleDuplicate": "The scanned QR matches another customer."
+    },
+    "open": "Close the QR check",
+    "reason": "What did you check?",
+    "reasonHint": "Recorded with your name. The customer stays unverified until a QR is verified.",
+    "confirm": "Close the QR check",
+    "cancel": "Cancel",
+    "closed": "The QR check is closed."
   }
 }

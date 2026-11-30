@@ -10,7 +10,7 @@ import {
   type Customer360Header, type LoanGroupSubtotal,
 } from '@mmgc/customers';
 import { addDays, formatINR, todayIST } from '@mmgc/domain';
-import { listCustomerDocuments, missingRegistrationDocuments } from '@mmgc/kyc';
+import { listCustomerDocuments, missingRegistrationDocuments, openAadhaarQrReviews } from '@mmgc/kyc';
 import { NotFoundError, can, type Actor } from '@mmgc/platform';
 import { Alert, Badge, Card, EmptyState, Money, PageHeader, buttonClass, cn } from '@mmgc/ui';
 import { getDb } from '@/server/db';
@@ -27,7 +27,7 @@ import { ReferralLinkForm } from './referral-link-form';
 import { legacyTermEntries } from './legacy-terms';
 import { timelineDetail, type TimelineDetail } from './timeline-detail';
 import { CustomerDetailsSection } from '../../customer-panel';
-import { ClearImportedUnchecked, VerifyAadhaarQr } from '../../identity-checks';
+import { ClearImportedUnchecked, CloseAadhaarQrReview, VerifyAadhaarQr } from '../../identity-checks';
 
 export const CUSTOMER_360_TABS = ['overview', 'loans', 'documents', 'notes', 'timeline', 'requests', 'gold', 'money'] as const;
 export type Customer360Tab = (typeof CUSTOMER_360_TABS)[number];
@@ -198,7 +198,7 @@ async function OverviewTab({ h, user, level }: { h: Customer360Header; user: Cur
   const canReview = can(actor, 'customers.review', { branchId: h.branchId });
   const canComplaints = can(actor, 'complaints.manage', { branchId: h.branchId });
   const seesLoans = can(actor, 'loans.view', { branchId: h.branchId });
-  const [o, detail, nominees, partners, complaints, owners] = await Promise.all([
+  const [o, detail, nominees, partners, complaints, owners, qrReviews] = await Promise.all([
     // Missing documents by the documents tab's own rule (T3), so the tile and the tab never disagree.
     getCustomerOverview(db, actor, h.id, { missingDocuments: (id) => missingRegistrationDocuments(db, actor, id) }),
     getCustomer(db, actor, h.id),
@@ -206,6 +206,7 @@ async function OverviewTab({ h, user, level }: { h: Customer360Header; user: Cur
     canEdit ? listReferralPartners(db, actor) : Promise.resolve([]),
     canComplaints ? listComplaints(db, actor, { customerId: h.id, pageSize: 20, sort: { id: 'createdAt', desc: true } }) : Promise.resolve(null),
     canComplaints ? listStaffForCustomer(db, actor, h.id, 'complaints.manage') : Promise.resolve([]),
+    canReview ? openAadhaarQrReviews(db, h.id) : Promise.resolve([]),
   ]);
   const H = level === 2 ? 'h3' : 'h4';
   const fmtDate = (d: string) => format.dateTime(new Date(`${d}T00:00:00+05:30`), { dateStyle: 'medium' });
@@ -233,10 +234,11 @@ async function OverviewTab({ h, user, level }: { h: Customer360Header; user: Cur
         ))}
       </dl>
 
-      {((canEdit && h.aadhaarQrStatus !== 'VERIFIED') || (canReview && h.source === 'IMPORT')) && (
+      {((canEdit && h.aadhaarQrStatus !== 'VERIFIED') || (canReview && (h.source === 'IMPORT' || qrReviews.length > 0))) && (
         <section className="space-y-3">
           <H className="font-serif text-lg text-ink">{t('identityChecks.title')}</H>
-          {canEdit && h.aadhaarQrStatus !== 'VERIFIED' && <VerifyAadhaarQr customerId={h.id} />}
+          {canEdit && h.aadhaarQrStatus !== 'VERIFIED' && <VerifyAadhaarQr customerId={h.id} canConfirm={canReview} />}
+          {canReview && <CloseAadhaarQrReview customerId={h.id} open={qrReviews} />}
           {/* Rendered for every imported customer, so the confirmation stays on screen after the flag is cleared. */}
           {canReview && h.source === 'IMPORT' && <ClearImportedUnchecked customerId={h.id} flagged={h.riskFlags.includes('IMPORTED_UNCHECKED')} />}
         </section>

@@ -3,17 +3,18 @@
 import { generateKeyPairSync } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
-import { actionItems, and, auditLog, customerEvents, customers, documents, eq, isNull } from '@mmgc/db';
-import { ForbiddenError, ValidationError } from '@mmgc/platform';
+import { actionItems, and, auditLog, customerEvents, customerPhones, customers, documents, eq, isNull } from '@mmgc/db';
+import { ForbiddenError, ValidationError, lookupHash } from '@mmgc/platform';
 import { makeStaff, type TestStaff } from '@mmgc/platform/testing';
 import { storeKycSecret } from '@mmgc/customers';
-import { verifyCustomerAadhaarQr } from './aadhaar-verify';
+import { closeAadhaarQrReview, openAadhaarQrReviews, verifyCustomerAadhaarQr } from './aadhaar-verify';
 import { memoryS3 } from './testing/memory-s3';
 import { TEST_QR_SIGNER_CERT_PATH, buildSecureQr } from './testing/secure-qr';
 
 let t: TestDb;
 let ops: TestStaff;
 let collector: TestStaff;
+let compliance: TestStaff;
 const mem = memoryS3();
 let n = 0;
 async function imported(over: Partial<typeof customers.$inferInsert> = {}) {
@@ -25,14 +26,31 @@ async function imported(over: Partial<typeof customers.$inferInsert> = {}) {
   return c!;
 }
 const row = async (id: string) => (await t.db.select().from(customers).where(eq(customers.id, id)))[0]!;
-const mismatchItems = (id: string) => t.db.select().from(actionItems)
-  .where(and(eq(actionItems.kind, 'customers.aadhaarQrMismatch'), eq(actionItems.entityId, id), isNull(actionItems.doneAt)));
+const openItems = (kind: string, id: string) => t.db.select().from(actionItems)
+  .where(and(eq(actionItems.kind, kind), eq(actionItems.entityId, id), isNull(actionItems.doneAt)));
+const mismatchItems = (id: string) => openItems('customers.aadhaarQrMismatch', id);
+const addPhone = (customerId: string, phone: string) => t.db.insert(customerPhones).values({ customerId, phone, phoneHash: lookupHash('PHONE', phone) });
+const photos = (id: string) => t.db.select().from(documents).where(and(eq(documents.customerId, id), eq(documents.type, 'PHOTO')));
+/** Identity the record must keep when a QR is not accepted. */
+const identity = async (id: string) => {
+  const r = await row(id);
+  return { dob: r.dob, aadhaarLast4: r.aadhaarLast4, aadhaarName: r.aadhaarName, riskFlags: r.riskFlags, version: r.version };
+};
+/** A QR for a person nobody else in this test database shares (own last 4, DOB and name), so no duplicate is found. */
+let u = 0;
+function uniquePerson() {
+  u += 1;
+  const last4 = String(4000 + u);
+  const day = String(u).padStart(2, '0'); // a different date of birth per person (u stays under 29 in this file)
+  return { fields: { referenceId: `${last4}20261128103000123`, dob: `${day}-03-1971`, name: `Unique Testperson Number ${u}` }, dob: `1971-03-${day}`, last4 };
+}
 
 beforeAll(async () => {
   process.env.S3_BUCKET_FILES ??= 'test-files';
   t = await createTestDb();
   ops = await makeStaff(t.db, { roles: ['OPERATIONS'] });
   collector = await makeStaff(t.db, { roles: ['COLLECTION'] });
+  compliance = await makeStaff(t.db, { roles: ['COMPLIANCE'] });
 });
 beforeEach(() => { vi.stubEnv('AADHAAR_QR_CERT_PEM_PATH', TEST_QR_SIGNER_CERT_PATH); });
 afterAll(async () => { vi.unstubAllEnvs(); await t.drop(); });
@@ -79,9 +97,10 @@ describe('verify an existing customer with the Aadhaar QR (I7)', () => {
     expect(await verifyCustomerAadhaarQr(t.db, mem.s3, ops.actor, c.id, (await buildSecureQr()).qrText)).toEqual({ status: 'MISMATCH', mismatches: ['LAST4'] });
     const other = await imported({ aadhaarLast4: '9999' });
     expect((await verifyCustomerAadhaarQr(t.db, mem.s3, ops.actor, other.id, (await buildSecureQr()).qrText)).status).toBe('MISMATCH');
-    const blank = await imported({ aadhaarLast4: null });
-    expect((await verifyCustomerAadhaarQr(t.db, mem.s3, ops.actor, blank.id, (await buildSecureQr()).qrText)).status).toBe('VERIFIED');
-    expect((await row(blank.id)).aadhaarLast4).toBe('1234');
+    const p = uniquePerson();
+    const blank = await imported({ aadhaarLast4: null, dob: p.dob, fullName: p.fields.name, nameNormalised: p.fields.name.toLowerCase() });
+    expect((await verifyCustomerAadhaarQr(t.db, mem.s3, ops.actor, blank.id, (await buildSecureQr({ fields: p.fields })).qrText)).status).toBe('VERIFIED');
+    expect((await row(blank.id)).aadhaarLast4).toBe(p.last4);
   });
 
   it('date of birth: the registration rule (a year-only QR needs a date in that year on file); a full date fills an empty one', async () => {
@@ -92,9 +111,10 @@ describe('verify an existing customer with the Aadhaar QR (I7)', () => {
       .toEqual({ status: 'MISMATCH', mismatches: ['DOB'] });
     const none = await imported({ dob: null });
     expect((await verifyCustomerAadhaarQr(t.db, mem.s3, ops.actor, none.id, (await buildSecureQr({ fields: { dob: '1985' } })).qrText)).status).toBe('MISMATCH');
-    const fill = await imported({ dob: null });
-    expect((await verifyCustomerAadhaarQr(t.db, mem.s3, ops.actor, fill.id, (await buildSecureQr()).qrText)).status).toBe('VERIFIED');
-    expect((await row(fill.id)).dob).toBe('1985-08-15');
+    const p = uniquePerson();
+    const fill = await imported({ dob: null, aadhaarLast4: p.last4, fullName: p.fields.name, nameNormalised: p.fields.name.toLowerCase() });
+    expect((await verifyCustomerAadhaarQr(t.db, mem.s3, ops.actor, fill.id, (await buildSecureQr({ fields: p.fields })).qrText)).status).toBe('VERIFIED');
+    expect((await row(fill.id)).dob).toBe(p.dob);
     const wrong = await imported({ dob: '1985-08-16' });
     expect((await verifyCustomerAadhaarQr(t.db, mem.s3, ops.actor, wrong.id, (await buildSecureQr()).qrText)).status).toBe('MISMATCH');
   });
@@ -116,5 +136,132 @@ describe('verify an existing customer with the Aadhaar QR (I7)', () => {
   it('needs customers.edit for the customer\'s branch', async () => {
     const c = await imported();
     await expect(verifyCustomerAadhaarQr(t.db, mem.s3, collector.actor, c.id, (await buildSecureQr()).qrText)).rejects.toThrow(ForbiddenError);
+  });
+});
+
+describe('N1: a name match alone never verifies, and a QR never takes on someone else\'s identity', () => {
+  /** No DOB and no last 4 on file: the name is the only thing the QR can be compared with. */
+  const legacy = (p: ReturnType<typeof uniquePerson>) =>
+    imported({ dob: null, aadhaarLast4: null, fullName: p.fields.name, nameNormalised: p.fields.name.toLowerCase() });
+
+  it('name only, no saved number matches the QR mobile: pending Compliance, nothing filled, not verified', async () => {
+    const p = uniquePerson();
+    const c = await legacy(p);
+    await addPhone(c.id, '9000000001');
+    const before = await identity(c.id);
+    const r = await verifyCustomerAadhaarQr(t.db, mem.s3, ops.actor, c.id, (await buildSecureQr({ fields: p.fields, mobile: '9876543210' })).qrText);
+    expect(r).toEqual({ status: 'NEEDS_REVIEW', reason: 'NAME_ONLY' });
+    expect(await identity(c.id)).toEqual(before);
+    expect((await row(c.id)).aadhaarQrStatus).toBe('UNVERIFIED');
+    expect(await photos(c.id)).toEqual([]);
+    expect(await openItems('customers.aadhaarQrNameOnly', c.id))
+      .toEqual([expect.objectContaining({ assigneeRole: 'COMPLIANCE', branchId: c.branchId, href: `/customers/${c.cid}`, params: { cid: c.cid } })]);
+    const [audit] = await t.db.select().from(auditLog).where(and(eq(auditLog.action, 'customer.aadhaarQrNeedsReview'), eq(auditLog.entityId, c.id)));
+    expect(audit!.after).toEqual({ cid: c.cid, reason: 'NAME_ONLY' });
+    expect(await openAadhaarQrReviews(t.db, c.id)).toEqual(['customers.aadhaarQrNameOnly']);
+  });
+
+  it('name only and a QR without a mobile hash, or a customer without numbers: pending too', async () => {
+    const p = uniquePerson();
+    const c = await legacy(p);
+    await addPhone(c.id, '9876543210');
+    expect(await verifyCustomerAadhaarQr(t.db, mem.s3, ops.actor, c.id, (await buildSecureQr({ fields: p.fields, mobile: null })).qrText))
+      .toEqual({ status: 'NEEDS_REVIEW', reason: 'NAME_ONLY' });
+    const q = uniquePerson();
+    const d = await legacy(q);
+    expect(await verifyCustomerAadhaarQr(t.db, mem.s3, ops.actor, d.id, (await buildSecureQr({ fields: q.fields })).qrText))
+      .toEqual({ status: 'NEEDS_REVIEW', reason: 'NAME_ONLY' });
+    expect((await row(d.id)).dob).toBeNull();
+  });
+
+  it('name plus a saved number that matches the QR mobile hash (UIDAI rule): verified and filled', async () => {
+    const p = uniquePerson();
+    const c = await legacy(p);
+    await addPhone(c.id, '9000000002');
+    await addPhone(c.id, '9876543210');
+    const r = await verifyCustomerAadhaarQr(t.db, mem.s3, ops.actor, c.id, (await buildSecureQr({ fields: p.fields, mobile: '9876543210' })).qrText);
+    expect(r.status).toBe('VERIFIED');
+    expect(await row(c.id)).toMatchObject({ aadhaarQrStatus: 'VERIFIED', dob: p.dob, aadhaarLast4: p.last4, aadhaarName: p.fields.name });
+    expect(await openAadhaarQrReviews(t.db, c.id)).toEqual([]);
+  });
+
+  it('a fill that hits a registered customer (last 4 + DOB) is refused: pending Compliance with the CIDs, nothing filled', async () => {
+    const p = uniquePerson();
+    const other = await imported({ dob: p.dob, aadhaarLast4: p.last4, fullName: 'Someone Else Entirely', nameNormalised: 'someone else entirely' });
+    // DOB on file and equal; last 4 empty → would be filled → the duplicate check runs first.
+    const c = await imported({ dob: p.dob, aadhaarLast4: null, fullName: p.fields.name, nameNormalised: p.fields.name.toLowerCase() });
+    const before = await identity(c.id);
+    const r = await verifyCustomerAadhaarQr(t.db, mem.s3, ops.actor, c.id, (await buildSecureQr({ fields: p.fields })).qrText);
+    expect(r).toEqual({ status: 'NEEDS_REVIEW', reason: 'POSSIBLE_DUPLICATE' });
+    expect(await identity(c.id)).toEqual(before);
+    expect(await photos(c.id)).toEqual([]);
+    expect(await openItems('customers.aadhaarQrPossibleDuplicate', c.id))
+      .toEqual([expect.objectContaining({ assigneeRole: 'COMPLIANCE', params: { cid: c.cid, candidates: other.cid } })]);
+    const [audit] = await t.db.select().from(auditLog).where(and(eq(auditLog.action, 'customer.aadhaarQrNeedsReview'), eq(auditLog.entityId, c.id)));
+    expect(audit!.after).toEqual({ cid: c.cid, reason: 'POSSIBLE_DUPLICATE', candidateCids: [other.cid] });
+  });
+
+  it('a different person\'s QR with a similar name never changes the stored identity', async () => {
+    const c = await imported();
+    await addPhone(c.id, '9876543210');
+    const before = await identity(c.id);
+    const stranger = await buildSecureQr({ fields: { name: 'Test Synthetic Persons', dob: '01-01-1990', referenceId: '987620261128103000123' }, mobile: '9876543210' });
+    expect(await verifyCustomerAadhaarQr(t.db, mem.s3, ops.actor, c.id, stranger.qrText)).toEqual({ status: 'MISMATCH', mismatches: ['DOB', 'LAST4'] });
+    expect(await identity(c.id)).toEqual(before);
+    expect(await photos(c.id)).toEqual([]);
+  });
+
+  it('Compliance confirms a name-only QR with a reason: verified, filled, items closed, the reason audited', async () => {
+    const p = uniquePerson();
+    const c = await legacy(p);
+    const qr = (await buildSecureQr({ fields: p.fields })).qrText;
+    expect((await verifyCustomerAadhaarQr(t.db, mem.s3, ops.actor, c.id, qr)).status).toBe('NEEDS_REVIEW');
+    // Only Compliance (customers.review) confirms, and only with a reason.
+    await expect(verifyCustomerAadhaarQr(t.db, mem.s3, ops.actor, c.id, qr, { confirmReason: 'Checked the voter ID and the old loan papers.' }))
+      .rejects.toThrow(ForbiddenError);
+    await expect(verifyCustomerAadhaarQr(t.db, mem.s3, compliance.actor, c.id, qr, { confirmReason: 'ok' })).rejects.toThrow(ValidationError);
+    const r = await verifyCustomerAadhaarQr(t.db, mem.s3, compliance.actor, c.id, qr, { confirmReason: 'Checked the voter ID and the old loan papers.' });
+    expect(r.status).toBe('VERIFIED');
+    expect(await row(c.id)).toMatchObject({ aadhaarQrStatus: 'VERIFIED', dob: p.dob, aadhaarLast4: p.last4 });
+    expect(await openAadhaarQrReviews(t.db, c.id)).toEqual([]);
+    const [audit] = await t.db.select().from(auditLog).where(and(eq(auditLog.action, 'customer.aadhaarQrVerified'), eq(auditLog.entityId, c.id)));
+    expect(audit!.actorStaffId).toBe(compliance.actor.staffId);
+    expect(audit!.reason).toBe('Checked the voter ID and the old loan papers.');
+    expect(audit!.after).toMatchObject({ confirmedByCompliance: true });
+  });
+
+  it('Compliance confirms a possible duplicate: verified, flagged DUPLICATE_OVERRIDDEN with the reason and the CIDs on the timeline', async () => {
+    const p = uniquePerson();
+    const other = await imported({ dob: p.dob, aadhaarLast4: p.last4, fullName: 'Another Person Again', nameNormalised: 'another person again' });
+    const c = await imported({ dob: p.dob, aadhaarLast4: null, fullName: p.fields.name, nameNormalised: p.fields.name.toLowerCase() });
+    const qr = (await buildSecureQr({ fields: p.fields })).qrText;
+    expect((await verifyCustomerAadhaarQr(t.db, mem.s3, ops.actor, c.id, qr)).status).toBe('NEEDS_REVIEW');
+    const r = await verifyCustomerAadhaarQr(t.db, mem.s3, compliance.actor, c.id, qr, { confirmReason: 'Different people: checked both files.' });
+    expect(r.status).toBe('VERIFIED');
+    const after = await row(c.id);
+    expect(after.riskFlags).toContain('DUPLICATE_OVERRIDDEN');
+    expect(after.duplicateOverrideReason).toBe('Different people: checked both files.');
+    expect(after.aadhaarLast4).toBe(p.last4);
+    const events = (await t.db.select().from(customerEvents).where(eq(customerEvents.customerId, c.id))).map((e) => [e.kind, e.summary]);
+    expect(events).toContainEqual(['DEDUPE_OVERRIDDEN', { candidateCids: [other.cid], reason: 'Different people: checked both files.' }]);
+    expect(await openAadhaarQrReviews(t.db, c.id)).toEqual([]);
+  });
+});
+
+describe('m11: Compliance closes a QR check after review, with a reason', () => {
+  it('closes every open QR item for the customer, audited with the reason; the customer stays unverified', async () => {
+    const c = await imported({ fullName: 'Ravi Shankar', nameNormalised: 'ravi shankar' });
+    await verifyCustomerAadhaarQr(t.db, mem.s3, ops.actor, c.id, (await buildSecureQr()).qrText);
+    expect(await openAadhaarQrReviews(t.db, c.id)).toEqual(['customers.aadhaarQrMismatch']);
+    await expect(closeAadhaarQrReview(t.db, ops.actor, c.id, { reason: 'Spoke to the branch, wrong card.' })).rejects.toThrow(ForbiddenError);
+    await expect(closeAadhaarQrReview(t.db, compliance.actor, c.id, { reason: 'no' })).rejects.toThrow(ValidationError);
+    expect(await closeAadhaarQrReview(t.db, compliance.actor, c.id, { reason: 'Spoke to the branch: the wrong card was scanned. 9876543210' })).toBe(1);
+    expect(await openAadhaarQrReviews(t.db, c.id)).toEqual([]);
+    expect(await row(c.id)).toMatchObject({ aadhaarQrStatus: 'UNVERIFIED', riskFlags: expect.arrayContaining(['AADHAAR_UNVERIFIED']) });
+    const [audit] = await t.db.select().from(auditLog).where(and(eq(auditLog.action, 'customer.aadhaarQrReviewClosed'), eq(auditLog.entityId, c.id)));
+    expect(audit!.after).toEqual({ cid: c.cid, kinds: ['customers.aadhaarQrMismatch'] });
+    expect(audit!.reason).not.toContain('9876543210');
+    // Nothing open any more: a plain refusal.
+    await expect(closeAadhaarQrReview(t.db, compliance.actor, c.id, { reason: 'Second close attempt.' })).rejects.toThrow(ValidationError);
   });
 });

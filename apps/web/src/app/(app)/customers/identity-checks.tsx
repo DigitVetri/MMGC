@@ -8,19 +8,25 @@ import { AadhaarQrScanner } from '@/components/aadhaar/aadhaar-qr-scanner';
 import { SubmitButton } from '@/components/submit-button';
 import { useFormAction } from '@/components/use-form-action';
 import { IDLE, type ActionState } from '@/lib/action-state';
-import type { VerifyAadhaarQrResult } from '@mmgc/kyc';
-import { clearImportedUncheckedAction, verifyAadhaarQrAction } from './actions';
+import type { AadhaarQrReviewKind, VerifyAadhaarQrResult } from '@mmgc/kyc';
+import { clearImportedUncheckedAction, closeAadhaarQrReviewAction, confirmAadhaarQrAction, verifyAadhaarQrAction } from './actions';
 
-/** Scan (camera or photo) → the server verifies the signed QR against this customer's record. */
-export function VerifyAadhaarQr({ customerId }: { customerId: string }) {
+/**
+ * Scan (camera or photo) → the server verifies the signed QR against this customer's record. N1: a QR that matches by
+ * name only, or whose details match another customer, waits for Compliance; `canConfirm` (customers.review) then shows
+ * Compliance the reasoned "Confirm identity" for the same QR.
+ */
+export function VerifyAadhaarQr({ customerId, canConfirm = false }: { customerId: string; canConfirm?: boolean }) {
   const t = useTranslations('customers.verifyQr');
   const [open, setOpen] = useState(false);
   const [qrText, setQrText] = useState<string | null>(null);
   const { state, pending, onSubmit } = useFormAction(verifyAadhaarQrAction, IDLE as ActionState<VerifyAadhaarQrResult>);
-  const r = state.status === 'ok' ? state.data : undefined;
+  const confirm = useFormAction(confirmAadhaarQrAction, IDLE as ActionState<VerifyAadhaarQrResult>);
+  const r = confirm.state.status === 'ok' ? confirm.state.data : state.status === 'ok' ? state.data : undefined;
   if (r?.status === 'VERIFIED') {
     return <Alert tone="ok">{r.photoStored ? t('verifiedWithPhoto') : t('verified')}</Alert>;
   }
+  const confirmErrors = confirm.state.status === 'error' ? confirm.state.fieldErrors ?? {} : {};
   if (!open) return <Button variant="secondary" onClick={() => setOpen(true)}>{t('open')}</Button>;
   return (
     <div className="space-y-3 rounded-lg border border-line p-3">
@@ -40,6 +46,18 @@ export function VerifyAadhaarQr({ customerId }: { customerId: string }) {
       )}
       {r?.status === 'MISMATCH' && (
         <Alert tone="warn">{t('mismatch', { fields: r.mismatches.map((m) => t(`fields.${m}`)).join(', ') })}</Alert>
+      )}
+      {r?.status === 'NEEDS_REVIEW' && <Alert tone="warn">{t(`needsReview.${r.reason}`)}</Alert>}
+      {r?.status === 'NEEDS_REVIEW' && canConfirm && qrText !== null && (
+        <form method="post" onSubmit={confirm.onSubmit} className="space-y-3">
+          <input type="hidden" name="customerId" value={customerId} />
+          <input type="hidden" name="qrText" value={qrText} />
+          <Field label={t('confirmReason')} htmlFor={`qr-confirm-${customerId}`} hint={t('confirmHint')} error={confirmErrors.reason}>
+            <Textarea id={`qr-confirm-${customerId}`} name="reason" required minLength={5} maxLength={300} />
+          </Field>
+          {confirm.state.status === 'error' && !confirmErrors.reason && <Alert tone="danger">{confirm.state.message}</Alert>}
+          <SubmitButton pending={confirm.pending}>{t('confirm')}</SubmitButton>
+        </form>
       )}
       {r?.status === 'NOT_VERIFIED' && <Alert tone="warn">{t(`notVerified.${r.reason}`)}</Alert>}
       {r?.status === 'UNREADABLE' && <Alert tone="warn">{t('unreadable')}</Alert>}
@@ -70,5 +88,36 @@ export function ClearImportedUnchecked({ customerId, flagged }: { customerId: st
         <Button variant="ghost" onClick={() => setOpen(false)}>{t('cancel')}</Button>
       </div>
     </form>
+  );
+}
+
+/** m11, Compliance: the open QR checks for this customer, closed after review with what was checked. */
+export function CloseAadhaarQrReview({ customerId, open: openKinds }: { customerId: string; open: readonly AadhaarQrReviewKind[] }) {
+  const t = useTranslations('customers.qrReview');
+  const [open, setOpen] = useState(false);
+  const { state, pending, onSubmit } = useFormAction(closeAadhaarQrReviewAction, IDLE as ActionState);
+  if (state.status === 'ok') return <Alert tone="ok">{state.message}</Alert>;
+  if (openKinds.length === 0) return null;
+  const fe = state.status === 'error' ? state.fieldErrors ?? {} : {};
+  return (
+    <div className="space-y-3 rounded-lg border border-line p-3">
+      <p className="text-sm font-medium text-ink">{t('title')}</p>
+      <ul className="list-disc pl-5 text-sm text-ink">{openKinds.map((k) => <li key={k}>{t(`kinds.${k.slice(k.indexOf('.') + 1)}`)}</li>)}</ul>
+      {!open ? (
+        <Button variant="secondary" onClick={() => setOpen(true)}>{t('open')}</Button>
+      ) : (
+        <form method="post" onSubmit={onSubmit} className="space-y-3">
+          <input type="hidden" name="customerId" value={customerId} />
+          <Field label={t('reason')} htmlFor={`qr-review-reason-${customerId}`} hint={t('reasonHint')} error={fe.reason}>
+            <Textarea id={`qr-review-reason-${customerId}`} name="reason" required minLength={5} maxLength={300} />
+          </Field>
+          {state.status === 'error' && !fe.reason && <Alert tone="danger">{state.message}</Alert>}
+          <div className="flex flex-wrap gap-2">
+            <SubmitButton pending={pending}>{t('confirm')}</SubmitButton>
+            <Button variant="ghost" onClick={() => setOpen(false)}>{t('cancel')}</Button>
+          </div>
+        </form>
+      )}
+    </div>
   );
 }

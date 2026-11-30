@@ -1,7 +1,7 @@
 'use server';
 import { z } from 'zod';
 import { clearImportedUnchecked, revealKycSecret, setMarketingConsent } from '@mmgc/customers';
-import { verifyCustomerAadhaarQr, type VerifyAadhaarQrResult } from '@mmgc/kyc';
+import { closeAadhaarQrReview, verifyCustomerAadhaarQr, type VerifyAadhaarQrResult } from '@mmgc/kyc';
 import { getFilesS3 } from '@/server/documents';
 import { revalidatePath } from 'next/cache';
 import { getTranslations } from 'next-intl/server';
@@ -63,6 +63,27 @@ export async function verifyAadhaarQrAction(_p: ActionState<VerifyAadhaarQrResul
     const r = await verifyCustomerAadhaarQr(db, await getFilesS3(), user.actor, str(fd, 'customerId'), str(fd, 'qrText'));
     revalidatePath('/customers', 'layout');
     return { data: r };
+  });
+}
+
+/**
+ * N1: Compliance confirms a QR that waits for them (matches by name only, or another customer's details) by verifying the
+ * same QR again with what they checked (customers.review). The reason is audited; the result holds no personal data.
+ */
+export async function confirmAadhaarQrAction(_p: ActionState<VerifyAadhaarQrResult>, fd: FormData): Promise<ActionState<VerifyAadhaarQrResult>> {
+  return gatedAction<VerifyAadhaarQrResult>({ permission: 'customers.review', idempotency: { form: fd, action: 'customers.confirmAadhaarQr' } }, async (user, db) => {
+    const r = await verifyCustomerAadhaarQr(db, await getFilesS3(), user.actor, str(fd, 'customerId'), str(fd, 'qrText'), { confirmReason: str(fd, 'reason') });
+    revalidatePath('/customers', 'layout');
+    return { data: r };
+  });
+}
+
+/** m11: Compliance closes the open QR checks for a customer after review (customers.review, reason audited). */
+export async function closeAadhaarQrReviewAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: 'customers.review', idempotency: { form: fd, action: 'customers.closeAadhaarQrReview' } }, async (user, db) => {
+    await closeAadhaarQrReview(db, user.actor, str(fd, 'customerId'), { reason: str(fd, 'reason') });
+    revalidatePath('/customers', 'layout');
+    return { message: (await getTranslations('customers'))('qrReview.closed') };
   });
 }
 

@@ -50,6 +50,8 @@ export const ACTION_ITEM_KINDS = {
   'documents.mismatch': { manualDone: false },
   'import.postCommitDifferences': { manualDone: false },
   'customers.aadhaarQrMismatch': { manualDone: false },
+  'customers.aadhaarQrNameOnly': { manualDone: false },
+  'customers.aadhaarQrPossibleDuplicate': { manualDone: false },
   'security.auditChainBroken': { manualDone: false },
   'security.backupFailed': { manualDone: false },
   'security.repeatedLocks': { manualDone: false },

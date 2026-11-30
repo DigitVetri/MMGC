@@ -1,24 +1,64 @@
 // Stage 2 final review I7 + I9 (decision 30 Nov): verify an existing customer's Aadhaar with a UIDAI-signed Secure QR,
 // and keep the photo UIDAI signed as the customer's photo (registration does the same through storeVerifiedQrPhoto).
 import type { S3Client } from '@aws-sdk/client-s3';
-import { and, customers, eq, isNull, kycSecrets, sql, type DbOrTx } from '@mmgc/db';
+import { z } from 'zod';
+import { actionItems, and, customerPhones, customers, eq, inArray, isNull, kycSecrets, sql, type DbOrTx } from '@mmgc/db';
 import { NAME_MATCH_THRESHOLD, nameSimilarity } from '@mmgc/domain';
-import { ValidationError, completeActionItemsByDedupeKey, createActionItem, recordAudit, type Actor } from '@mmgc/platform';
-import { getCustomerRef, recordCustomerEvent } from '@mmgc/customers';
-import { convertAadhaarPhoto, readAadhaarQr, uidaiCertificates, type AadhaarQrDecoded } from './aadhaar-qr';
+import {
+  ValidationError, completeActionItemsByDedupeKey, createActionItem, parseInput, recordAudit, scrubText, type Actor,
+} from '@mmgc/platform';
+import { DuplicateCustomerError, duplicateGateForCustomer, getCustomerRef, recordCustomerEvent, scrubPhones } from '@mmgc/customers';
+import { convertAadhaarPhoto, matchAadhaarMobile, readAadhaarQr, uidaiCertificates, type AadhaarQrDecoded } from './aadhaar-qr';
 import { uploadCustomerDocument } from './documents';
 
 /** What does not match between the QR and the record. */
 export type AadhaarQrMismatch = 'NAME' | 'DOB' | 'LAST4';
 
+/**
+ * Why a signed, matching QR still needs Compliance (N1): NAME_ONLY — nothing but the name could be compared (no DOB and
+ * no last 4 on file) and none of the customer's saved numbers matches the QR's mobile hash; POSSIBLE_DUPLICATE — the DOB /
+ * last 4 the QR would fill in match another customer (the registration duplicate check).
+ */
+export type AadhaarQrReviewReason = 'NAME_ONLY' | 'POSSIBLE_DUPLICATE';
+
 export type VerifyAadhaarQrResult =
   | { status: 'VERIFIED'; photoStored: boolean }
+  /** Nothing changed on the record except "scanned, unverified"; Compliance has an item to confirm (with a reason) or close. */
+  | { status: 'NEEDS_REVIEW'; reason: AadhaarQrReviewReason }
   | { status: 'MISMATCH'; mismatches: AadhaarQrMismatch[] }
   /** The QR was read but its signature is not UIDAI's (BAD_SIGNATURE) or no UIDAI certificate is installed. */
   | { status: 'NOT_VERIFIED'; reason: 'BAD_SIGNATURE' | 'NO_CERTIFICATE' }
   | { status: 'UNREADABLE'; reason: 'NOT_SECURE_QR' | 'OLD_XML_QR' | 'CORRUPT' };
 
-const mismatchKey = (customerId: string) => `customers.aadhaarQrMismatch:${customerId}`;
+/** The Compliance items a QR check can raise for a customer (one open item per kind per customer). */
+export const AADHAAR_QR_REVIEW_KINDS = ['customers.aadhaarQrMismatch', 'customers.aadhaarQrNameOnly', 'customers.aadhaarQrPossibleDuplicate'] as const;
+export type AadhaarQrReviewKind = (typeof AADHAAR_QR_REVIEW_KINDS)[number];
+const reviewKey = (kind: AadhaarQrReviewKind, customerId: string) => `${kind}:${customerId}`;
+const mismatchKey = (customerId: string) => reviewKey('customers.aadhaarQrMismatch', customerId);
+const REVIEW_KIND: Record<AadhaarQrReviewReason, AadhaarQrReviewKind> = {
+  NAME_ONLY: 'customers.aadhaarQrNameOnly', POSSIBLE_DUPLICATE: 'customers.aadhaarQrPossibleDuplicate',
+};
+
+const reviewReasonSchema = z.object({
+  reason: z.string({ message: 'Say what you checked' }).trim().min(5, 'Say what you checked').max(300, 'Keep the reason under 300 characters')
+    .transform((r) => scrubPhones(scrubText(r))),
+});
+
+async function closeQrItems(tx: DbOrTx, customerId: string, doneBy: string): Promise<AadhaarQrReviewKind[]> {
+  const closed: AadhaarQrReviewKind[] = [];
+  for (const kind of AADHAAR_QR_REVIEW_KINDS) {
+    if (await completeActionItemsByDedupeKey(tx, reviewKey(kind, customerId), doneBy)) closed.push(kind);
+  }
+  return closed;
+}
+
+/** The open QR-check items for a customer (for the 360's Compliance controls). */
+export async function openAadhaarQrReviews(db: DbOrTx, customerId: string): Promise<AadhaarQrReviewKind[]> {
+  const rows = await db.select({ kind: actionItems.kind }).from(actionItems).where(and(
+    inArray(actionItems.dedupeKey, AADHAAR_QR_REVIEW_KINDS.map((k) => reviewKey(k, customerId))), isNull(actionItems.doneAt),
+  ));
+  return AADHAAR_QR_REVIEW_KINDS.filter((k) => rows.some((r) => r.kind === k));
+}
 
 /**
  * I9: stores the photo from a VERIFIED Secure QR as the customer's PHOTO document (source QR, vault/ prefix like every
@@ -77,12 +117,22 @@ function compare(
  * - Details differ: stays unverified (status UNVERIFIED, scanned at), audit customer.aadhaarQrMismatch with the field
  *   names, and a Compliance item (closed by a later match).
  * - Not UIDAI-signed: nothing changes; a wrong signature also raises the Compliance item (possible forged QR).
+ * - N1, a name match alone never verifies: when neither a DOB nor a last 4 is on file, one of the customer's saved numbers
+ *   must match the QR's mobile hash (UIDAI's rule, matchAadhaarMobile); otherwise NEEDS_REVIEW / NAME_ONLY.
+ * - N1, a DOB / last 4 the QR would fill in goes through the registration duplicate check first (same DOB + last 4, or a
+ *   similar name + DOB); a hit is NEEDS_REVIEW / POSSIBLE_DUPLICATE (the front desk is not told who).
+ * - NEEDS_REVIEW changes nothing but "scanned, unverified" (nothing filled, no photo) and raises a Compliance item.
+ *   Compliance confirms by verifying the same QR with `confirmReason` (customers.review, reason audited): name-only is
+ *   then accepted, and a possible duplicate is overridden (DUPLICATE_OVERRIDDEN with the reason, as at registration).
+ *   A mismatch is never confirmable. Compliance can instead close the item after review (closeAadhaarQrReview).
  * IMPORTED_UNCHECKED is not touched: Compliance clears it after review (clearImportedUnchecked).
  */
 export async function verifyCustomerAadhaarQr(
-  db: DbOrTx, s3: S3Client, actor: Actor, customerId: string, qrText: string,
+  db: DbOrTx, s3: S3Client, actor: Actor, customerId: string, qrText: string, opts: { confirmReason?: string } = {},
 ): Promise<VerifyAadhaarQrResult> {
-  const ref = await getCustomerRef(db, actor, customerId, 'customers.edit');
+  const confirming = opts.confirmReason !== undefined;
+  const ref = await getCustomerRef(db, actor, customerId, confirming ? 'customers.review' : 'customers.edit');
+  const confirmReason = confirming ? parseInput(reviewReasonSchema, { reason: opts.confirmReason }).reason : null;
   const certificates = uidaiCertificates();
   const read = readAadhaarQr(String(qrText ?? '').trim().slice(0, 20_000), { certificatesPem: certificates });
   if (!read.ok) return { status: 'UNREADABLE', reason: read.reason };
@@ -109,6 +159,19 @@ export async function verifyCustomerAadhaarQr(
     const [vault] = await tx.select({ last4: kycSecrets.last4 }).from(kycSecrets)
       .where(and(eq(kycSecrets.customerId, ref.id), eq(kycSecrets.kind, 'AADHAAR'), isNull(kycSecrets.supersededAt)));
     const { mismatches, fill } = compare(c, vault?.last4 ?? null, data);
+    const needsReview = async (reason: AadhaarQrReviewReason, candidateCids?: string[]) => {
+      await tx.update(customers).set({ aadhaarQrStatus: 'UNVERIFIED', aadhaarQrScannedAt: sql`now()` }).where(eq(customers.id, ref.id));
+      await createActionItem(tx, {
+        kind: REVIEW_KIND[reason], assigneeRole: 'COMPLIANCE', branchId: ref.branchId, entityType: 'customer', entityId: ref.id,
+        href: `/customers/${ref.cid}`, params: candidateCids ? { cid: ref.cid, candidates: candidateCids.join(', ') } : { cid: ref.cid },
+        dedupeKey: reviewKey(REVIEW_KIND[reason], ref.id),
+      });
+      await recordAudit(tx, {
+        actorStaffId: actor.staffId, action: 'customer.aadhaarQrNeedsReview', entityType: 'customer', entityId: ref.id,
+        after: candidateCids ? { cid: ref.cid, reason, candidateCids } : { cid: ref.cid, reason }, ip: actor.ip,
+      });
+      return { status: 'NEEDS_REVIEW', reason } as const;
+    };
     if (mismatches.length) {
       await tx.update(customers).set({ aadhaarQrStatus: 'UNVERIFIED', aadhaarQrScannedAt: sql`now()` }).where(eq(customers.id, ref.id));
       await raiseItem(tx);
@@ -118,7 +181,31 @@ export async function verifyCustomerAadhaarQr(
       });
       return { status: 'MISMATCH', mismatches } as const;
     }
-    const flags = c.riskFlags.filter((f) => f !== 'AADHAAR_UNVERIFIED');
+    // N1: only the name was compared → a second factor: a saved number matching the QR's mobile hash, or Compliance.
+    if (fill.dob !== undefined && fill.aadhaarLast4 !== undefined && !confirming) {
+      const phones = await tx.select({ phone: customerPhones.phone }).from(customerPhones).where(eq(customerPhones.customerId, ref.id));
+      if (!phones.some((p) => matchAadhaarMobile(p.phone, read.decoded) === 'MATCH')) return needsReview('NAME_ONLY');
+    }
+    // N1: what the QR fills in goes through the registration duplicate check first.
+    let overridden: string[] = [];
+    if (fill.dob !== undefined || fill.aadhaarLast4 !== undefined) {
+      const identity = { fullName: c.fullName, dob: fill.dob ?? c.dob, aadhaarLast4: fill.aadhaarLast4 ?? vault?.last4 ?? c.aadhaarLast4 };
+      let candidates: string[] = [];
+      try {
+        await duplicateGateForCustomer(tx, actor, ref.id, { identity }, null);
+      } catch (e) {
+        if (!(e instanceof DuplicateCustomerError)) throw e;
+        candidates = e.candidates.map((d) => d.customerId);
+        if (!confirming) return needsReview('POSSIBLE_DUPLICATE', e.candidates.map((d) => d.cid));
+      }
+      if (candidates.length) {
+        // Compliance confirmed with a reason: the override path registration uses (flag, reason, timeline).
+        overridden = (await duplicateGateForCustomer(tx, actor, ref.id, { identity }, { reason: confirmReason!, candidateIds: candidates }))
+          .map((d) => d.cid);
+      }
+    }
+    const [{ riskFlags: currentFlags } = c] = await tx.select({ riskFlags: customers.riskFlags }).from(customers).where(eq(customers.id, ref.id));
+    const flags = currentFlags.filter((f) => f !== 'AADHAAR_UNVERIFIED');
     await tx.update(customers).set({
       aadhaarQrStatus: 'VERIFIED', aadhaarQrScannedAt: sql`now()`, aadhaarName: data.name, riskFlags: flags,
       ...fill, version: sql`${customers.version} + 1`,
@@ -128,20 +215,42 @@ export async function verifyCustomerAadhaarQr(
       customerId: ref.id, kind: 'EDITED', actorStaffId: actor.staffId, entityType: 'customer', entityId: ref.id,
       summary: { fields: ['aadhaarQrStatus', 'aadhaarName', ...filled], qrStatus: 'VERIFIED' },
     });
-    if (flags.length !== c.riskFlags.length) {
+    if (flags.length !== currentFlags.length) {
       await recordCustomerEvent(tx, {
         customerId: ref.id, kind: 'RISK_FLAGS_CHANGED', actorStaffId: actor.staffId, entityType: 'customer', entityId: ref.id,
         summary: { removed: ['AADHAAR_UNVERIFIED'], reason: 'Aadhaar QR verified' },
       });
     }
-    await completeActionItemsByDedupeKey(tx, mismatchKey(ref.id), actor.staffId);
+    await closeQrItems(tx, ref.id, actor.staffId);
     const photoStored = await storeVerifiedQrPhoto(tx, s3, actor, ref.id, read.decoded);
     await recordAudit(tx, {
       actorStaffId: actor.staffId, action: 'customer.aadhaarQrVerified', entityType: 'customer', entityId: ref.id,
       before: { qrStatus: c.aadhaarQrStatus, riskFlags: c.riskFlags },
-      after: { cid: ref.cid, qrStatus: 'VERIFIED', idLast4: fill.aadhaarLast4 ?? vault?.last4 ?? c.aadhaarLast4, filled, photoStored },
-      ip: actor.ip,
+      after: {
+        cid: ref.cid, qrStatus: 'VERIFIED', idLast4: fill.aadhaarLast4 ?? vault?.last4 ?? c.aadhaarLast4, filled, photoStored,
+        ...(confirming ? { confirmedByCompliance: true, duplicateCids: overridden } : {}),
+      },
+      reason: confirmReason ?? undefined, ip: actor.ip,
     });
     return { status: 'VERIFIED', photoStored } as const;
+  });
+}
+
+/**
+ * m11: Compliance (customers.review) closes the open QR-check items for a customer after reviewing them, with a reason
+ * (audited customer.aadhaarQrReviewClosed). The customer stays as it is (still unverified): only a verified QR clears
+ * AADHAAR_UNVERIFIED. Returns how many items were closed; ValidationError when none is open.
+ */
+export async function closeAadhaarQrReview(db: DbOrTx, actor: Actor, customerId: string, input: { reason: string }): Promise<number> {
+  const ref = await getCustomerRef(db, actor, customerId, 'customers.review');
+  const { reason } = parseInput(reviewReasonSchema, input);
+  return db.transaction(async (tx) => {
+    const kinds = await closeQrItems(tx, ref.id, actor.staffId);
+    if (kinds.length === 0) throw new ValidationError('There is no open Aadhaar QR check for this customer.');
+    await recordAudit(tx, {
+      actorStaffId: actor.staffId, action: 'customer.aadhaarQrReviewClosed', entityType: 'customer', entityId: ref.id,
+      after: { cid: ref.cid, kinds }, reason, ip: actor.ip,
+    });
+    return kinds.length;
   });
 }
