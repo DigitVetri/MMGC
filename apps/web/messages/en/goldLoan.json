@@ -76,7 +76,8 @@
       "DRAFT": "The appraiser has not finished this appraisal yet.",
       "USED": "This appraisal is already used by a request. Open the request from My actions, or ask for a new appraisal.",
       "CANCELLED": "This appraisal was cancelled. Ask for a new appraisal."
-    }
+    },
+    "appraiseMyself": "Appraise the gold myself"
   },
   "choice": {
     "stepsLabel": "Steps of this loan",
@@ -119,7 +120,7 @@
     "useEligible": "Use the full eligible amount",
     "ltvPreview": "LTV at this amount: {ltv} of the gold’s value {value}",
     "ltvUnknown": "The gold is valued at {value}.",
-    "noChecklist": "No gold-loan document checklist is set up yet (an MD can add one in Settings). You can still submit.",
+    "noChecklist": "No gold-loan document checklist is set up yet: an MD adds one in Settings → Document checklists, with request type GOLD_LOAN. You can still submit.",
     "required": "Required",
     "onFile": "On file",
     "noteFor": "Note for {item}",

@@ -142,7 +142,8 @@
     "uploaded": "{count, plural, one {# document photo} other {# document photos}} uploaded.",
     "uploadLater": "The document photos were not uploaded. Upload them from the customer's Documents tab.",
     "open": "Open customer",
-    "another": "Register another"
+    "another": "Register another",
+    "continue": "Continue with this customer"
   },
   "errors": {
     "chooseAadhaarPath": "Read the Aadhaar QR, or choose “Enter details manually”.",

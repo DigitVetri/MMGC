@@ -14,7 +14,7 @@ import { goldLoanAppraisalHref, goldLoanRequestHref, goldLoanResubmitOnHref, loa
 import { getDb } from '@/server/db';
 import type { CurrentUser } from '@/server/session';
 import { ChoiceSteps, type ChoiceAppraisal } from './choice-steps';
-import { CancelRequestForm, CheckAgainButton, CustomerLookupForm, RequestAppraisalForm } from './journey-forms';
+import { AppraiseMyselfForm, CancelRequestForm, CheckAgainButton, CustomerLookupForm, RequestAppraisalForm } from './journey-forms';
 import { carryChoice, initialChoice, resubmitSections, resubmitTarget, schemeKey, type ChecklistItem, type ChoiceState, type SchemeOffer } from './journey-model';
 import { JourneyStepper } from './journey-stepper';
 
@@ -176,6 +176,7 @@ export async function AppraisalView({ user, customerId }: { user: CurrentUser; c
           <div className="flex flex-wrap items-start gap-2">
             {open.length > 0 && <CheckAgainButton />}
             {open.length === 0 && <RequestAppraisalForm customerId={customer.id} again={done.length > 0} />}
+            {open.length === 0 && can(user.actor, 'appraisal.create', { branchId: customer.branchId }) && <AppraiseMyselfForm customerId={customer.id} />}
           </div>
         </CardBody>
       </Card>

@@ -4,7 +4,9 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { getTranslations } from 'next-intl/server';
 import { parseRupees } from '@mmgc/domain';
-import { cancelGoldLoanRequest, findJourneyCustomer, requestAppraisal, resubmitGoldLoanRequest, submitGoldLoanRequest } from '@mmgc/lending';
+import {
+  cancelGoldLoanRequest, findJourneyCustomer, requestAppraisal, resubmitGoldLoanRequest, startAppraisal, submitGoldLoanRequest,
+} from '@mmgc/lending';
 import { ValidationError } from '@mmgc/platform';
 import type { ActionState } from '@/lib/action-state';
 import { newLoanHref } from '@/lib/loan-links';
@@ -24,6 +26,19 @@ export async function requestAppraisalAction(_p: ActionState, fd: FormData): Pro
     await requestAppraisal(db, u.actor, { customerId: str(fd, 'customerId') });
     revalidatePath('/loans/new');
     return { message: (await getTranslations('goldLoan'))('appraisal.requested') };
+  });
+}
+
+/**
+ * B (integration): someone who may both raise and appraise (an OH) appraises the gold themselves from the journey —
+ * startAppraisal({ fromJourney: true }) records them as the requester, so the "appraisal completed" hand-back reaches
+ * them; then the appraisal workbench opens.
+ */
+export async function appraiseMyselfAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: 'appraisal.create', idempotency: { form: fd, action: 'goldLoan.appraiseMyself' } }, async (u, db) => {
+    const { appraisalId } = await startAppraisal(db, u.actor, { customerId: str(fd, 'customerId'), fromJourney: true });
+    revalidatePath('/loans/new');
+    redirect(`/appraisals/${appraisalId}`);
   });
 }
 

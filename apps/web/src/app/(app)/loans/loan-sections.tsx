@@ -8,6 +8,7 @@ import { getSetting } from '@mmgc/platform';
 import { getDb } from '@/server/db';
 import { Alert, Badge, Card, CardBody, CardHeader, Money, buttonClass } from '@mmgc/ui';
 import { goldLoanRequestHref, loanHref } from '@/lib/loan-links';
+import { toAccrualWire } from '@/lib/accrual-wire';
 import { ExplainDrawer } from './[id]/explain-drawer';
 import { GenerateDocumentsForm } from './[id]/generate-documents';
 import { schemeRuleRows, type GoldLoanT } from './scheme-rule-rows';
@@ -61,15 +62,7 @@ export async function AmountDue({ page }: { page: LoanPageData }) {
   return (
     <Card>
       <CardHeader title={t('loan.dueTitle')} actions={accrual ? (
-        <ExplainDrawer
-          asOf={accrual.asOf}
-          principalPaise={accrual.principalPaise.toString()}
-          totalPaise={accrual.totalPaise.toString()}
-          lines={accrual.breakdown.map((l) => ({
-            kind: l.kind, from: l.from, to: l.to, days: l.days, basePaise: l.basePaise.toString(), rateBps: l.rateBps, basis: l.basis,
-            months: l.months, amountPaise: l.amountPaise.toString(), formula: l.formula,
-          }))}
-        />
+        <ExplainDrawer accrual={toAccrualWire(accrual)} />
       ) : undefined} />
       <CardBody className="space-y-3">
         {accrual ? (

@@ -4,7 +4,7 @@ import { useId, useMemo, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { accrue, addDays, formatINR, isIsoDate, parseRupees, type Accrual, type SchemeConfigV2 } from '@mmgc/domain';
 import { Field, Input } from '@mmgc/ui';
-import { AccrualBreakdown } from './accrual-breakdown';
+import { AccrualBreakdown } from '@/components/accrual-breakdown';
 
 function sample(config: SchemeConfigV2, amount: string, days: string, date: string, closing: boolean): Accrual | null {
   try {

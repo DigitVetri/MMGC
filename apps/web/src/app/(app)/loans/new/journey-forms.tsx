@@ -8,7 +8,7 @@ import { ConfirmButton } from '@/components/confirm-button';
 import { SubmitButton } from '@/components/submit-button';
 import { useFormAction } from '@/components/use-form-action';
 import { IDLE, type ActionState } from '@/lib/action-state';
-import { cancelGoldLoanAction, findCustomerAction, requestAppraisalAction } from './actions';
+import { appraiseMyselfAction, cancelGoldLoanAction, findCustomerAction, requestAppraisalAction } from './actions';
 
 /** The CID goes in the POST body; the server answers with a redirect that carries only the customer's id. */
 export function CustomerLookupForm() {
@@ -35,6 +35,19 @@ export function RequestAppraisalForm({ customerId, again }: { customerId: string
       {state.status === 'error' && <Alert tone="danger">{state.message}</Alert>}
       {state.status === 'ok' && state.message && <Alert tone="ok">{state.message}</Alert>}
       <SubmitButton pending={pending} variant={again ? 'secondary' : 'primary'}>{t(again ? 'appraisal.requestAnother' : 'appraisal.request')}</SubmitButton>
+    </form>
+  );
+}
+
+/** For someone who may appraise too (an OH): start the appraisal now and open the workbench. */
+export function AppraiseMyselfForm({ customerId }: { customerId: string }) {
+  const t = useTranslations('goldLoan');
+  const { state, pending, onSubmit } = useFormAction(appraiseMyselfAction, IDLE as ActionState);
+  return (
+    <form method="post" onSubmit={onSubmit} className="space-y-2">
+      <input type="hidden" name="customerId" value={customerId} />
+      {state.status === 'error' && <Alert tone="danger">{state.message}</Alert>}
+      <SubmitButton pending={pending} variant="secondary">{t('appraisal.appraiseMyself')}</SubmitButton>
     </form>
   );
 }

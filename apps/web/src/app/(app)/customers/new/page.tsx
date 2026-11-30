@@ -6,7 +6,8 @@ import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
 import { RegistrationWizard } from './registration-wizard';
 
-export default async function NewCustomerPage() {
+export default async function NewCustomerPage({ searchParams }: { searchParams: Promise<{ next?: string }> }) {
+  const { next } = await searchParams;
   const user = await requireUser({ permission: 'customers.create' });
   const t = await getTranslations('registration');
   // Only all-branch roles choose the branch; everyone else registers into their own.
@@ -20,6 +21,7 @@ export default async function NewCustomerPage() {
       <RegistrationWizard
         staffId={user.actor.staffId} branches={branches} defaultBranchId={user.actor.branchId}
         maxPhones={limits.phonesPerCustomer} defaultLanguage={defaultLanguage}
+        next={typeof next === 'string' ? next : null}
       />
     </div>
   );

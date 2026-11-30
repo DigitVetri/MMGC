@@ -22,3 +22,15 @@ export function safeNext(n: string): string {
   if (u.pathname.startsWith('/login')) return '/';
   return u.pathname + u.search + u.hash;
 }
+
+/**
+ * Where to continue after registering a customer from another screen (e.g. the gold-loan journey's
+ * "/customers/new?next=/loans/new?service=gold"): the safe `next` with customer=<new id> set, or null (no continue).
+ */
+export function nextWithCustomer(next: string | undefined | null, customerId: string): string | null {
+  const n = safeNext(next ?? '');
+  if (n === '/') return null;
+  const u = new URL(n, BASE);
+  u.searchParams.set('customer', customerId);
+  return u.pathname + u.search + u.hash;
+}

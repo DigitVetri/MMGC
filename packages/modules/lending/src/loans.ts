@@ -1,16 +1,17 @@
 // Owner: 3a track F (loan page). Replace the bodies, keep the signatures.
 import {
   and, asc, concerns, count, customers, desc, documentTemplateVersions, documents, eq, generatedDocuments, goldLots, ilike, inArray,
-  isNull, jewels, loanEvents, loanGoldRates, loans, or, requests, schemeVersions, schemes, sql, staff, branches, type DbOrTx,
+  isNull, jewels, loanEvents, loanGoldRates, loans, or, requests, schemes, sql, staff, branches, type DbOrTx,
 } from '@mmgc/db';
 import { deriveLoanBalances } from '@mmgc/customers';
 import {
-  LoanEventError, SchemeConfigError, isUuid, normaliseName, parseStoredSchemeConfig, todayIST,
+  LoanEventError, SchemeConfigError, isRestrictedDocumentType, isUuid, normaliseName, todayIST,
   type Accrual, type DocumentType, type LoanEventKind, type LoanStatus, type PurityTestMethod, type SchemeConfigV2Field,
   type StoredSchemeConfig, type TemplateKind,
 } from '@mmgc/domain';
-import { NotFoundError, assertCan, branchScope, type Actor } from '@mmgc/platform';
+import { NotFoundError, assertCan, branchScope, recordAudit, type Actor } from '@mmgc/platform';
 import { normaliseCidInput } from './gold-loan';
+import { getSchemeVersionConfig } from './schemes';
 import type { LoanDetail, LoanListRow } from './types-3a';
 
 export type LoanSortId = 'loanDate' | 'subHead';
@@ -119,10 +120,7 @@ async function loadLoan(db: DbOrTx, actor: Actor, loanId: string, opts: { tolera
 
   const [schemeRow, lot, rates, template, docs] = await Promise.all([
     row.schemeId && row.schemeVersion !== null
-      ? db.select({ id: schemes.id, code: schemes.code, name: schemes.name, config: schemeVersions.config })
-        .from(schemeVersions).innerJoin(schemes, eq(schemes.id, schemeVersions.schemeId))
-        .where(and(eq(schemeVersions.schemeId, row.schemeId), eq(schemeVersions.version, row.schemeVersion)))
-        .then((r) => r[0] ?? null)
+      ? db.select({ id: schemes.id, code: schemes.code, name: schemes.name }).from(schemes).where(eq(schemes.id, row.schemeId)).then((r) => r[0] ?? null)
       : null,
     row.goldLotId
       ? db.select({
@@ -144,7 +142,8 @@ async function loadLoan(db: DbOrTx, actor: Actor, loanId: string, opts: { tolera
   let schemeUnreadable = false;
   if (schemeRow) {
     try {
-      stored = parseStoredSchemeConfig(schemeRow.config);
+      // Track A's reader (integration): the one way a pinned scheme version's rules are read.
+      stored = await getSchemeVersionConfig(db, row.schemeId!, row.schemeVersion!);
     } catch (e) {
       if (!(opts.tolerant && e instanceof SchemeConfigError)) throw e;
       schemeUnreadable = true;
@@ -352,12 +351,23 @@ const notFound = () => new NotFoundError('This file was not found.');
  */
 export async function getLoanFile(db: DbOrTx, actor: Actor, loanId: string, ref: LoanFileRef): Promise<{ s3Key: string; mime: string; fileName: string }> {
   const loaded = await loadLoan(db, actor, loanId);
+  const file = await loanFileOf(db, loaded, ref);
+  // Integration (F + T3): every loan file download is audited, like the customer documents route.
+  await recordAudit(db, {
+    actorStaffId: actor.staffId, action: 'loan.file_viewed', entityType: 'loan', entityId: loaded.detail.id, ip: actor.ip,
+    after: { kind: ref.kind, ...(ref.kind === 'document' ? { documentId: ref.documentId } : { index: ref.index }), ...(ref.kind === 'jewelPhoto' ? { jewelId: ref.jewelId } : {}) },
+  });
+  return file;
+}
+
+async function loanFileOf(db: DbOrTx, loaded: LoadedLoan, ref: LoanFileRef): Promise<{ s3Key: string; mime: string; fileName: string }> {
   const base = loaded.detail.subHead.replace(/[^A-Za-z0-9-]+/g, '_');
   if (ref.kind === 'document') {
     if (!isUuid(ref.documentId)) throw notFound();
     const [d] = await db.select({ s3Key: documents.s3Key, mime: documents.mime, type: documents.type }).from(documents)
       .where(and(eq(documents.id, ref.documentId), eq(documents.loanId, loaded.detail.id)));
-    if (!d) throw notFound();
+    // A restricted image (an ID or a payment proof showing an account number) opens only through Compliance's reveal.
+    if (!d || isRestrictedDocumentType(d.type as DocumentType)) throw notFound();
     return { s3Key: d.s3Key, mime: d.mime, fileName: withExt(`${base}-${(d.type as DocumentType).toLowerCase()}`, MIME_EXT[d.mime] ?? keyExt(d.s3Key)) };
   }
   const lot = loaded.detail.goldLot;

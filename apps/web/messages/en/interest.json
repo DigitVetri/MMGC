@@ -18,7 +18,7 @@
   "principal": "Principal",
   "interest": "Interest",
   "penal": "Penal",
-  "rounding": "Rounding",
+  "rounding": "Rounding (included in interest)",
   "total": "Total due",
   "noLines": "Nothing is due yet.",
   "period": "{from} up to {last} · {days, plural, =0 {no days} one {# day} other {# days}}",
@@ -26,7 +26,7 @@
     "INTEREST": "Interest",
     "PENAL": "Penal",
     "MINIMUM_DAYS": "Minimum days (closing)",
-    "ROUNDING": "Rounding"
+    "ROUNDING": "Rounding (included in interest)"
   },
   "liveTotal": "Sample total due: {total}"
 }

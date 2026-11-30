@@ -1,5 +1,5 @@
 'use client';
-// Owner: 3a track A. "Explain every number": an accrue() result as totals plus one card per breakdown line with its formula.
+// Owner: 3a track A (shared since the integration: the scheme preview and the loan page's "Explain this amount"). "Explain every number": an accrue() result as totals plus one card per breakdown line with its formula.
 // Reusable by the loan page (track F): pass the Accrual from accrue(). Lines are [from, to) internally; the period is shown
 // as "from … up to <last charged day>".
 import { useFormatter, useTranslations } from 'next-intl';

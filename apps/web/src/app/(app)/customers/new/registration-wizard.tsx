@@ -7,6 +7,7 @@ import {
   CUSTOMER_LANGUAGES, GENDERS, NAME_MATCH_THRESHOLD, maskAadhaar, maskAccount, maskPan, type MobileMatchResult,
 } from '@mmgc/domain';
 import { Alert, Badge, Button, Field, Input, Select, Textarea, buttonClass } from '@mmgc/ui';
+import { nextWithCustomer } from '@/lib/safe-next';
 import { SubmitButton } from '@/components/submit-button';
 import { useFormAction } from '@/components/use-form-action';
 import { IDLE, type ActionState } from '@/lib/action-state';
@@ -34,9 +35,11 @@ export interface BranchOption { id: string; name: string }
  * cleared on save.
  */
 export function RegistrationWizard({
-  staffId, branches, defaultBranchId, maxPhones = 5, defaultLanguage = 'ta',
+  staffId, branches, defaultBranchId, maxPhones = 5, defaultLanguage = 'ta', next: continueNext = null,
 }: {
   staffId: string; branches: BranchOption[] | null; defaultBranchId: string;
+  /** 3a: where the person came from (e.g. the gold-loan journey) — the done screen continues there with the new customer. */
+  next?: string | null;
   /** MD settings: numbers per customer (customers.limits.phonesPerCustomer) and the default language. */
   maxPhones?: number; defaultLanguage?: WizardData['preferredLanguage'];
 }) {
@@ -202,7 +205,10 @@ export function RegistrationWizard({
           </Alert>
         )}
         <div className="flex flex-wrap gap-2">
-          <Link className={buttonClass()} href={`/customers?open=${saved.cid}`}>{t('done.open')}</Link>
+          {nextWithCustomer(continueNext, saved.customerId) && (
+            <Link className={buttonClass()} href={nextWithCustomer(continueNext, saved.customerId)!}>{t('done.continue')}</Link>
+          )}
+          <Link className={buttonClass(nextWithCustomer(continueNext, saved.customerId) ? 'secondary' : 'primary')} href={`/customers?open=${saved.cid}`}>{t('done.open')}</Link>
           <a className={buttonClass('secondary')} href="/customers/new">{t('done.another')}</a>
         </div>
       </section>

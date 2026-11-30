@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TEST_SCHEME_CONFIG_V2, createTestDb, insertTestScheme, type TestDb } from '@mmgc/db/testing';
 import {
-  documentTemplateVersions, documents, eq, generatedDocuments, loans, staff, type Db,
+  and, auditLog, documentTemplateVersions, documents, eq, generatedDocuments, loans, staff, type Db,
 } from '@mmgc/db';
 import { listCustomerLoans } from '@mmgc/customers';
 import { accrue, parseStoredSchemeConfig, todayIST, type LoanBalanceResult } from '@mmgc/domain';
@@ -199,6 +199,19 @@ describe('imported loans and unreadable schemes', () => {
 });
 
 describe('getLoanFile', () => {
+  it('integration: every file view is audited; a restricted image (e.g. a payment proof) is never served here', async () => {
+    const custId = (await db.select({ c: loans.customerId }).from(loans).where(eq(loans.id, ids.native)))[0]!.c;
+    await getLoanFile(db, ops.actor, ids.native, { kind: 'document', documentId: ids.doc });
+    await getLoanFile(db, ops.actor, ids.native, { kind: 'jewelPhoto', jewelId: ids.jewels[0]!, index: 1 });
+    const views = await db.select().from(auditLog).where(and(eq(auditLog.action, 'loan.file_viewed'), eq(auditLog.entityId, ids.native)));
+    expect(views.map((v) => (v.after as { kind: string }).kind)).toEqual(['document', 'jewelPhoto']);
+    expect(views.every((v) => v.actorStaffId === ops.id)).toBe(true);
+    const [proof] = await db.insert(documents).values({
+      customerId: custId, loanId: ids.native, type: 'PAYMENT_PROOF', category: 'PAYMENT', s3Key: 'vault/customers/p/payout-proofs/r/x.png', sha256: 'f'.repeat(64),
+      mime: 'image/png', sizeBytes: 5, uploadedBy: md.id,
+    }).returning();
+    await expect(getLoanFile(db, ops.actor, ids.native, { kind: 'document', documentId: proof!.id })).rejects.toThrow(NotFoundError);
+  });
   it('names files from the document’s mime type and the photo key’s last segment', async () => {
     const [d] = await db.insert(documents).values({
       customerId: (await db.select({ c: loans.customerId }).from(loans).where(eq(loans.id, ids.native)))[0]!.c, loanId: ids.native,
