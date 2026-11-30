@@ -1,4 +1,4 @@
-import { and, eq, gt, isNull, lte, or, sql, staff, type Db, type DbOrTx } from '@mmgc/db';
+import { and, eq, gt, isNull, lte, or, sql, staff, type DbOrTx } from '@mmgc/db';
 import { normalizeMobile } from '@mmgc/domain';
 import { completeActionItemsByDedupeKey, createActionItem } from '../action-items';
 import { recordAudit } from '../audit';
@@ -35,7 +35,7 @@ const dummyHash: Promise<string> = hashPin('000000');
  * Resets counters only while the account is not locked at `now`; otherwise reports the current lock.
  */
 export async function claimLoginSuccess(
-  db: Db,
+  db: DbOrTx,
   staffId: string,
   now: Date,
 ): Promise<{ ok: true } | { ok: false; lockedUntil: Date }> {
@@ -70,7 +70,7 @@ export async function clearLockEscalation(db: DbOrTx, staffId: string, doneBy: s
   for (const role of LOCK_ALERT_ROLES) await completeActionItemsByDedupeKey(db, lockAlertKey(staffId, role), doneBy);
 }
 
-export async function loginWithPin(db: Db, input: LoginInput, now = new Date()): Promise<LoginResult> {
+export async function loginWithPin(db: DbOrTx, input: LoginInput, now = new Date()): Promise<LoginResult> {
   const ip = input.ip ?? null;
   const mobile = normalizeMobile(input.mobile);
   const [row] = mobile ? await db.select().from(staff).where(eq(staff.mobile, mobile)).limit(1) : [];
@@ -138,7 +138,7 @@ export function lockMinutesFor(lockCount: number): number {
  * The second and later locks raise a My-actions alert for IT Admin and MD.
  */
 export async function registerFailure(
-  db: Db,
+  db: DbOrTx,
   staffId: string,
   now: Date,
   ip: string | null,

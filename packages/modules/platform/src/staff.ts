@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import {
-  and, branches, eq, ilike, inArray, passkeys, isForeignKeyViolation, isUniqueViolation, ne, or, sql, staff, staffRoles, type Db, type DbOrTx,
+  and, branches, eq, ilike, inArray, passkeys, isForeignKeyViolation, isUniqueViolation, ne, or, sql, staff, staffRoles, type DbOrTx,
 } from '@mmgc/db';
 import { DEPARTMENTS, ROLES, normalizeMobile, type Department, type Role } from '@mmgc/domain';
 import { recordAudit } from './audit';
@@ -148,7 +148,7 @@ async function assertAnotherActiveMd(db: DbOrTx, excludingId: string): Promise<v
   if (rows.length === 0) throw new ConflictError('MMGC must always have at least one active MD.');
 }
 
-export async function createStaff(db: Db, actor: Actor, input: unknown): Promise<{ staffId: string; starterPin: string }> {
+export async function createStaff(db: DbOrTx, actor: Actor, input: unknown): Promise<{ staffId: string; starterPin: string }> {
   assertCan(actor, 'admin.staff.manage');
   const data = parseInput(createSchema, input);
   if (!canAssignRoles(actor.roles, data.roles)) throw new ForbiddenError(PRIVILEGED_ROLES_MESSAGE);
@@ -177,7 +177,7 @@ export async function createStaff(db: Db, actor: Actor, input: unknown): Promise
   }
 }
 
-export async function updateStaff(db: Db, actor: Actor, staffId: string, input: unknown): Promise<void> {
+export async function updateStaff(db: DbOrTx, actor: Actor, staffId: string, input: unknown): Promise<void> {
   assertCan(actor, 'admin.staff.manage');
   const data = parseInput(detailsSchema, input);
   if (actor.staffId === staffId) throw new ForbiddenError('You cannot change your own staff record. Ask another admin.');
@@ -197,7 +197,7 @@ export async function updateStaff(db: Db, actor: Actor, staffId: string, input: 
   });
 }
 
-export async function setStaffRoles(db: Db, actor: Actor, staffId: string, roles: unknown): Promise<void> {
+export async function setStaffRoles(db: DbOrTx, actor: Actor, staffId: string, roles: unknown): Promise<void> {
   const next = parseInput(rolesSchema, roles);
   assertCan(actor, 'admin.staff.manage');
   if (actor.staffId === staffId) throw new ForbiddenError('You cannot change your own roles. Ask another admin.');
@@ -214,7 +214,7 @@ export async function setStaffRoles(db: Db, actor: Actor, staffId: string, roles
   });
 }
 
-export async function setStaffActive(db: Db, actor: Actor, staffId: string, active: boolean): Promise<void> {
+export async function setStaffActive(db: DbOrTx, actor: Actor, staffId: string, active: boolean): Promise<void> {
   assertCan(actor, 'admin.staff.manage');
   if (actor.staffId === staffId) throw new ForbiddenError('You cannot deactivate your own account.');
   await db.transaction(async (tx) => {
@@ -235,7 +235,7 @@ export async function setStaffActive(db: Db, actor: Actor, staffId: string, acti
   });
 }
 
-export async function resetStaffPin(db: Db, actor: Actor, staffId: string): Promise<{ starterPin: string }> {
+export async function resetStaffPin(db: DbOrTx, actor: Actor, staffId: string): Promise<{ starterPin: string }> {
   assertCan(actor, 'admin.staff.manage');
   if (actor.staffId === staffId) throw new ForbiddenError('Use "Change PIN" on your own account.');
   const starterPin = generateStarterPin();
@@ -252,7 +252,7 @@ export async function resetStaffPin(db: Db, actor: Actor, staffId: string): Prom
   return { starterPin };
 }
 
-export async function resetStaffTotp(db: Db, actor: Actor, staffId: string): Promise<void> {
+export async function resetStaffTotp(db: DbOrTx, actor: Actor, staffId: string): Promise<void> {
   if (actor.staffId === staffId) throw new ForbiddenError('Ask another admin to reset your 2-step verification.');
   assertCan(actor, 'admin.staff.manage');
   await db.transaction(async (tx) => {
@@ -267,7 +267,7 @@ export async function resetStaffTotp(db: Db, actor: Actor, staffId: string): Pro
 }
 
 /** Removes every fingerprint / Face ID device (e.g. a lost phone) and signs the person out everywhere. */
-export async function resetStaffPasskeys(db: Db, actor: Actor, staffId: string): Promise<void> {
+export async function resetStaffPasskeys(db: DbOrTx, actor: Actor, staffId: string): Promise<void> {
   if (actor.staffId === staffId) throw new ForbiddenError('Ask another admin to remove your fingerprint / Face ID devices.');
   assertCan(actor, 'admin.staff.manage');
   await db.transaction(async (tx) => {

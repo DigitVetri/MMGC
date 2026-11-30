@@ -1,6 +1,6 @@
 // Owner: T3 (Documents & checklist). Templates: setting 'documents.checklists'.
 import {
-  and, asc, customerChecklistItems, customerPhones, customers, desc, documents, eq, isNull, ne, sql, staff, type Db, type DbOrTx,
+  and, asc, customerChecklistItems, customerPhones, customers, desc, documents, eq, isNull, ne, sql, staff, type DbOrTx,
 } from '@mmgc/db';
 import {
   CHECKLIST_STATUSES, normalizeMobile, type AadhaarQrStatus, type ChecklistStatus, type CustomerLanguage, type DocumentType,
@@ -125,7 +125,7 @@ const markSchema = z.object({
 
 /** documents.upload; CHECKLIST_MARKED event. */
 export async function markChecklistItem(
-  db: Db, actor: Actor, input: { customerId: string; requestType: string; itemCode: string; status: ChecklistStatus; note?: string | null },
+  db: DbOrTx, actor: Actor, input: { customerId: string; requestType: string; itemCode: string; status: ChecklistStatus; note?: string | null },
 ): Promise<void> {
   assertCan(actor, 'documents.upload');
   const p = parseInput(markSchema, input);
@@ -237,7 +237,7 @@ const requestSchema = z.object({
  * 'documents.requested'). Item labels only — never the phone number or the message text.
  */
 export async function recordDocumentsRequested(
-  db: Db, actor: Actor, input: { customerId: string; requestType: string; items: string[]; channel: 'WHATSAPP' },
+  db: DbOrTx, actor: Actor, input: { customerId: string; requestType: string; items: string[]; channel: 'WHATSAPP' },
 ): Promise<void> {
   assertCan(actor, 'documents.upload');
   const p = parseInput(requestSchema, input);

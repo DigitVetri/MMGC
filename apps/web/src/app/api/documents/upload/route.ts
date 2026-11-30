@@ -53,8 +53,9 @@ export async function POST(req: Request) {
     const payloadHash = idempotencyPayloadHash(
       [...fd.entries()].map(([name, v]) => [name, typeof v === 'string' ? v : `file:${v.name}:${v.size}:${v.type}`] as const),
     );
-    const result = await withIdempotency(db, actor, key, 'documents.upload', () =>
-      uploadCustomerDocument(db, s3, actor, {
+    // I6: the document row and the idempotency key commit in one transaction.
+    const result = await withIdempotency(db, actor, key, 'documents.upload', (tx) =>
+      uploadCustomerDocument(tx, s3, actor, {
         customerId: field('customerId'),
         type: type as DocumentType,
         file: { bytes, mime: file.type, name: file.name },

@@ -6,7 +6,7 @@ import { CID_COUNTER, ensureCidCounterAbove, vaultAad } from '@mmgc/customers';
 import {
   alias, and, asc, branches, concerns, count, customerEvents, customerPhones, customers, desc, eq, importBatches, importIssues,
   importMappingTemplates, importRows, inArray, isNotNull, isNull, isUniqueViolation, kycSecrets, loanEvents, loans, sql, staff,
-  staffAliases, type Db, type DbOrTx, type Tx,
+  staffAliases, type DbOrTx, type Tx,
 } from '@mmgc/db';
 import {
   IMPORT_ISSUE_SEVERITIES, LOAN_TYPES, isIsoDate, isUuid, normaliseName, openingBalancePayloadSchema, parseCid, todayIST,
@@ -211,7 +211,7 @@ const cleanFileName = (name: string) => {
  * existing batch instead (`existing: true`). Audit 'import.uploaded'.
  */
 export async function createImportBatch(
-  db: Db, s3: S3Client, actor: Actor, file: { bytes: Uint8Array; name: string; mime: string },
+  db: DbOrTx, s3: S3Client, actor: Actor, file: { bytes: Uint8Array; name: string; mime: string },
 ): Promise<{ batchId: string; existing: boolean }> {
   assertCan(actor, 'import.run');
   if (file.bytes.length === 0) throw new ValidationError('The file is empty.', { file: 'The file is empty' });
@@ -270,7 +270,7 @@ const TARGET_FIELD_NAMES = IMPORT_TARGET_FIELDS.map((f) => f.field) as [ImportTa
 const fieldLabel = (f: ImportTargetField) => IMPORT_TARGET_FIELDS.find((x) => x.field === f)?.description ?? f;
 
 /** Rules first, then a saved template, then AI (headers + maskSamples only) when `ai` is non-null. Nothing saved. */
-export async function suggestImportMapping(db: Db, s3: S3Client, ai: AiProvider | null, actor: Actor, batchId: string): Promise<MappingSuggestion[]> {
+export async function suggestImportMapping(db: DbOrTx, s3: S3Client, ai: AiProvider | null, actor: Actor, batchId: string): Promise<MappingSuggestion[]> {
   assertCan(actor, 'import.run');
   const b = await loadBatch(db, batchId);
   const stored = storedSheets(b);
@@ -356,7 +356,7 @@ const confirmSchema = z.object({
 
 /** A person confirms the mapping -> MAPPED. Optionally saves it as a named template. */
 export async function saveImportMapping(
-  db: Db, actor: Actor, batchId: string, mapping: ColumnMapping, expectedVersion: number, opts?: { templateName?: string },
+  db: DbOrTx, actor: Actor, batchId: string, mapping: ColumnMapping, expectedVersion: number, opts?: { templateName?: string },
 ): Promise<void> {
   const b = await loadBatch(db, batchId);
   const previous = storedMapping(b)?.options;
@@ -368,7 +368,7 @@ export async function saveImportMapping(
  * sheet does not carry — balances as-of date, default branch, and (only if chosen) a default concern / loan type.
  * Every column of an imported sheet must be given a field or "do not import"; a field can be used once per sheet.
  */
-export async function confirmImportMapping(db: Db, actor: Actor, input: unknown): Promise<void> {
+export async function confirmImportMapping(db: DbOrTx, actor: Actor, input: unknown): Promise<void> {
   assertCan(actor, 'import.run');
   const v = parseInput(confirmSchema, input);
   const options: MappingOptions = v.options;
@@ -466,7 +466,7 @@ async function checkContext(db: DbOrTx, batchId: string) {
 }
 
 /** Parses every row, runs every local rule check, writes import_rows + import_issues + totals -> CHECKED. */
-export async function runImportChecks(db: Db, s3: S3Client, actor: Actor, batchId: string): Promise<ImportReport> {
+export async function runImportChecks(db: DbOrTx, s3: S3Client, actor: Actor, batchId: string): Promise<ImportReport> {
   assertCan(actor, 'import.run');
   const b = await loadBatch(db, batchId);
   if (!EDITABLE.includes(b.status) || b.status === 'DRAFT') {
@@ -545,7 +545,7 @@ function issueExamples(code: IssueCode, rows: { sheet: string | null; rowNumber:
 }
 
 /** AI plain-English summaries per issue group (when `ai` is non-null); suggestions only. */
-export async function explainImportIssues(db: Db, ai: AiProvider, actor: Actor, batchId: string): Promise<ImportReport['explanations']> {
+export async function explainImportIssues(db: DbOrTx, ai: AiProvider, actor: Actor, batchId: string): Promise<ImportReport['explanations']> {
   assertCan(actor, 'import.run');
   const b = await loadBatch(db, batchId);
   if (!['CHECKED', 'ACCEPTED', 'COMMITTED'].includes(b.status)) throw new ValidationError('Run the checks first.');
@@ -740,7 +740,7 @@ const notAllowedMessage = (action: IssueResolution['action']) => ({
 })[action];
 
 /** A person resolves an issue (e.g. map an unknown staff name to an alias, or ignore a row). */
-export async function resolveImportIssue(db: Db, actor: Actor, issueId: string, resolution: unknown): Promise<void> {
+export async function resolveImportIssue(db: DbOrTx, actor: Actor, issueId: string, resolution: unknown): Promise<void> {
   assertCan(actor, 'import.run');
   const r = parseInput(resolutionSchema, resolution);
   if (!isUuid(issueId)) throw new NotFoundError('This issue was not found.');
@@ -778,7 +778,7 @@ const groupSchema = z.object({
 });
 
 /** One decision for every open issue of a code (e.g. accept all "pending interest empty" notes). Returns how many changed. */
-export async function resolveImportIssueGroup(db: Db, actor: Actor, input: unknown): Promise<number> {
+export async function resolveImportIssueGroup(db: DbOrTx, actor: Actor, input: unknown): Promise<number> {
   assertCan(actor, 'import.run');
   const v = parseInput(groupSchema, input);
   const info: IssueCodeInfo | undefined = ISSUE_CODES[v.code as IssueCode];
@@ -817,7 +817,7 @@ async function openBlockers(db: DbOrTx, batchId: string): Promise<number> {
 }
 
 /** import.commit (MD): no unresolved BLOCKERs -> ACCEPTED. */
-export async function acceptImport(db: Db, actor: Actor, batchId: string, expectedVersion: number): Promise<void> {
+export async function acceptImport(db: DbOrTx, actor: Actor, batchId: string, expectedVersion: number): Promise<void> {
   assertCan(actor, 'import.commit');
   await db.transaction(async (tx) => {
     const b = await loadBatch(tx, batchId, { lock: true });
@@ -1015,7 +1015,7 @@ function compareWithSheet(b: BatchRow, db: Map<string, bigint>): CommitResult['m
  * Locks: the batch row and the CID counter row are held until the transaction ends, so new registrations wait while
  * a commit runs.
  */
-export async function commitImport(db: Db, actor: Actor, batchId: string): Promise<CommitResult> {
+export async function commitImport(db: DbOrTx, actor: Actor, batchId: string): Promise<CommitResult> {
   assertCan(actor, 'import.commit');
   let outcome: { applied: Applied; mismatches: CommitResult['mismatches'] };
   try {
@@ -1080,7 +1080,7 @@ export async function commitImport(db: Db, actor: Actor, batchId: string): Promi
  * without saving anything. Works on CHECKED or ACCEPTED batches with no blocking issue left. Like a commit, it holds
  * the CID counter row (and the batch row) until it rolls back, so new registrations wait while it runs.
  */
-export async function dryRunImport(db: Db, actor: Actor, batchId: string): Promise<CommitResult> {
+export async function dryRunImport(db: DbOrTx, actor: Actor, batchId: string): Promise<CommitResult> {
   assertCan(actor, 'import.run');
   try {
     await db.transaction(async (tx) => {

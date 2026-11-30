@@ -9,7 +9,6 @@ import {
 import { ConflictError, ValidationError, type Actor } from '@mmgc/platform';
 import type { ActionState } from '@/lib/action-state';
 import { gatedAction, int, json, str } from '@/server/action';
-import { getDb } from '@/server/db';
 import { importJobs, jobFailureMessage, runInWorker } from './_lib/jobs';
 import { JobAlreadyRunningError, type ImportJobKind } from './_lib/job-registry';
 import { importS3 } from './_lib/s3';
@@ -36,9 +35,9 @@ const refresh = (batchId: string) => {
 };
 
 export async function confirmMappingAction(_p: ActionState, fd: FormData): Promise<ActionState> {
-  return gatedAction({ permission: 'import.run', idempotency: { form: fd, action: 'import.map' } }, async (u) => {
+  return gatedAction({ permission: 'import.run', idempotency: { form: fd, action: 'import.map' } }, async (u, db) => {
     const payload = json(fd, 'payload') as { batchId?: string };
-    await confirmImportMapping(getDb(), u.actor, payload);
+    await confirmImportMapping(db, u.actor, payload);
     refresh(String(payload.batchId ?? ''));
     return { message: (await getTranslations('import'))('mapping.saved') };
   });
@@ -49,8 +48,7 @@ export async function confirmMappingAction(_p: ActionState, fd: FormData): Promi
  * suggestions only fill the form for a person to confirm (each call is logged in ai_calls without the payload).
  */
 export async function suggestWithAiAction(_p: ActionState<MappingSuggestion[]>, fd: FormData): Promise<ActionState<MappingSuggestion[]>> {
-  return gatedAction({ permission: 'import.run', idempotency: false }, async (u) => {
-    const db = getDb();
+  return gatedAction({ permission: 'import.run', idempotency: false }, async (u, db) => {
     const ai = getAiProvider(db);
     if (!ai) throw new ValidationError((await getTranslations('import'))('mapping.aiOff'));
     const suggestions = await suggestImportMapping(db, importS3(), ai, u.actor, str(fd, 'batchId'));
@@ -67,8 +65,7 @@ export async function runChecksAction(_p: ActionState, fd: FormData): Promise<Ac
 }
 
 export async function explainAction(_p: ActionState, fd: FormData): Promise<ActionState> {
-  return gatedAction({ permission: 'import.run', idempotency: { form: fd, action: 'import.explain' } }, async (u) => {
-    const db = getDb();
+  return gatedAction({ permission: 'import.run', idempotency: { form: fd, action: 'import.explain' } }, async (u, db) => {
     const t = await getTranslations('import');
     const ai = getAiProvider(db);
     if (!ai) throw new ValidationError(t('mapping.aiOff'));
@@ -80,21 +77,21 @@ export async function explainAction(_p: ActionState, fd: FormData): Promise<Acti
 }
 
 export async function resolveIssueAction(_p: ActionState, fd: FormData): Promise<ActionState> {
-  return gatedAction({ permission: 'import.run', idempotency: { form: fd, action: 'import.resolve' } }, async (u) => {
+  return gatedAction({ permission: 'import.run', idempotency: { form: fd, action: 'import.resolve' } }, async (u, db) => {
     const action = str(fd, 'decision');
     const resolution = action === 'MAP_ALIAS'
       ? { action, staffId: str(fd, 'staffId'), reason: str(fd, 'reason') || undefined }
       : action === 'REOPEN' ? { action } : { action, reason: str(fd, 'reason') };
-    await resolveImportIssue(getDb(), u.actor, str(fd, 'issueId'), resolution);
+    await resolveImportIssue(db, u.actor, str(fd, 'issueId'), resolution);
     refresh(str(fd, 'batchId'));
     return { message: (await getTranslations('import'))('issues.decided') };
   });
 }
 
 export async function resolveGroupAction(_p: ActionState, fd: FormData): Promise<ActionState> {
-  return gatedAction({ permission: 'import.run', idempotency: { form: fd, action: 'import.resolveGroup' } }, async (u) => {
+  return gatedAction({ permission: 'import.run', idempotency: { form: fd, action: 'import.resolveGroup' } }, async (u, db) => {
     const batchId = str(fd, 'batchId');
-    const n = await resolveImportIssueGroup(getDb(), u.actor, { batchId, code: str(fd, 'code'), action: 'ACCEPT', reason: str(fd, 'reason') });
+    const n = await resolveImportIssueGroup(db, u.actor, { batchId, code: str(fd, 'code'), action: 'ACCEPT', reason: str(fd, 'reason') });
     refresh(batchId);
     return { message: (await getTranslations('import'))('issues.groupDone', { count: n }) };
   });
@@ -111,11 +108,11 @@ export async function dryRunAction(_p: ActionState, fd: FormData): Promise<Actio
 }
 
 export async function acceptAction(_p: ActionState, fd: FormData): Promise<ActionState> {
-  return gatedAction({ permission: 'import.commit', idempotency: { form: fd, action: 'import.accept' } }, async (u) => {
+  return gatedAction({ permission: 'import.commit', idempotency: { form: fd, action: 'import.accept' } }, async (u, db) => {
     const batchId = str(fd, 'batchId');
     const version = int(fd, 'version');
     if (version === undefined) throw new ValidationError('The form could not be read. Reload the page and try again.');
-    await acceptImport(getDb(), u.actor, batchId, version);
+    await acceptImport(db, u.actor, batchId, version);
     refresh(batchId);
     return { message: (await getTranslations('import'))('actions.accepted') };
   });

@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import {
   actionItems, and, asc, complaints, count, customerEvents, customerNotes, customers, desc, eq, inArray, isNull, lt, noteMentions, nominees,
-  referralPartners, sql, staff, staffRoles, type Db, type DbOrTx,
+  referralPartners, sql, staff, staffRoles, type DbOrTx,
 } from '@mmgc/db';
 import {
   COMPLAINT_CATEGORIES, COMPLAINT_STATUSES, REFERRAL_PARTNER_TYPES, isIsoDate, isUuid, normalizeMobile, todayIST,
@@ -141,7 +141,7 @@ const noteSchema = z.object({
 });
 
 /** Adds a note (customers.view), raises 'customer360.mention' action items, NOTE_ADDED event. */
-export async function addCustomerNote(db: Db, actor: Actor, input: AddNoteInput): Promise<{ noteId: string }> {
+export async function addCustomerNote(db: DbOrTx, actor: Actor, input: AddNoteInput): Promise<{ noteId: string }> {
   const v = parseInput(noteSchema, input);
   const ref = await getCustomerRef(db, actor, v.customerId, 'customers.view');
   const mentionIds = [...new Set(v.mentionStaffIds ?? [])];
@@ -205,7 +205,7 @@ export async function markCustomerMentionsSeen(db: DbOrTx, actor: Actor, custome
   return closed;
 }
 
-export async function setNotePinned(db: Db, actor: Actor, noteId: string, pinned: boolean): Promise<void> {
+export async function setNotePinned(db: DbOrTx, actor: Actor, noteId: string, pinned: boolean): Promise<void> {
   if (!isUuid(noteId)) throw new NotFoundError('This note was not found.');
   const [note] = await db.select({ customerId: customerNotes.customerId }).from(customerNotes).where(eq(customerNotes.id, noteId));
   if (!note) throw new NotFoundError('This note was not found.');
@@ -273,7 +273,7 @@ const nomineeAudit = (n: { name: string; relation: string; shareBps: number; pho
 });
 
 /** Replaces the customer's nominee list (customers.edit), NOMINEE_CHANGED event, audited. */
-export async function saveNominees(db: Db, actor: Actor, customerId: string, nomineeList: NomineeInput[]): Promise<void> {
+export async function saveNominees(db: DbOrTx, actor: Actor, customerId: string, nomineeList: NomineeInput[]): Promise<void> {
   const ref = await getCustomerRef(db, actor, customerId, 'customers.edit');
   const list = parseInput(nomineesSchema, nomineeList);
   const total = list.reduce((s, n) => s + n.shareBps, 0);
@@ -341,7 +341,7 @@ export async function listReferralPartners(db: DbOrTx, actor: Actor, opts: { inc
   return rows;
 }
 
-export async function createReferralPartner(db: Db, actor: Actor, input: ReferralPartnerInput): Promise<{ id: string }> {
+export async function createReferralPartner(db: DbOrTx, actor: Actor, input: ReferralPartnerInput): Promise<{ id: string }> {
   assertCan(actor, 'referrals.manage');
   const v = parseInput(partnerSchema, input);
   return db.transaction(async (tx) => {
@@ -356,7 +356,7 @@ export async function createReferralPartner(db: Db, actor: Actor, input: Referra
   });
 }
 
-export async function updateReferralPartner(db: Db, actor: Actor, id: string, input: ReferralPartnerInput): Promise<void> {
+export async function updateReferralPartner(db: DbOrTx, actor: Actor, id: string, input: ReferralPartnerInput): Promise<void> {
   assertCan(actor, 'referrals.manage');
   const v = parseInput(partnerSchema, input);
   if (!isUuid(id)) throw new NotFoundError('This referral partner was not found.');
@@ -375,7 +375,7 @@ export async function updateReferralPartner(db: Db, actor: Actor, id: string, in
 }
 
 /** customers.edit; REFERRAL_LINKED event. null unlinks. */
-export async function linkCustomerReferral(db: Db, actor: Actor, customerId: string, partnerId: string | null): Promise<void> {
+export async function linkCustomerReferral(db: DbOrTx, actor: Actor, customerId: string, partnerId: string | null): Promise<void> {
   const ref = await getCustomerRef(db, actor, customerId, 'customers.edit');
   let partnerName: string | null = null;
   const [linked] = await db.select({ partnerId: customers.referralPartnerId }).from(customers).where(eq(customers.id, ref.id));
@@ -447,7 +447,7 @@ async function assertOwnerCanManage(db: DbOrTx, ownerStaffId: string, branchId: 
   }
 }
 
-export async function openComplaint(db: Db, actor: Actor, input: OpenComplaintInput): Promise<{ id: string }> {
+export async function openComplaint(db: DbOrTx, actor: Actor, input: OpenComplaintInput): Promise<{ id: string }> {
   const v = parseInput(openComplaintSchema, input);
   const ref = await getCustomerRef(db, actor, v.customerId, 'complaints.manage');
   if (v.ownerStaffId) await assertOwnerCanManage(db, v.ownerStaffId, ref.branchId);
@@ -469,7 +469,7 @@ export async function openComplaint(db: Db, actor: Actor, input: OpenComplaintIn
   });
 }
 
-export async function updateComplaint(db: Db, actor: Actor, id: string, input: UpdateComplaintInput, expectedVersion: number): Promise<void> {
+export async function updateComplaint(db: DbOrTx, actor: Actor, id: string, input: UpdateComplaintInput, expectedVersion: number): Promise<void> {
   const v = parseInput(updateComplaintSchema, input);
   if (!isUuid(id)) throw new NotFoundError('This complaint was not found.');
   const [cur] = await db.select().from(complaints).where(eq(complaints.id, id));

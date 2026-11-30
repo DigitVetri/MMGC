@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import {
   and, asc, auditLog, branches, count, customerPhones, customers, desc, eq, gte, ilike, inArray, isNull, isUniqueViolation, kycSecrets,
-  ne, or, referralPartners, sql, type Db, type DbOrTx,
+  ne, or, referralPartners, sql, type DbOrTx,
 } from '@mmgc/db';
 import {
   CUSTOMER_LANGUAGES, GENDERS, MOBILE_MATCH_RESULTS, NAME_MATCH_THRESHOLD, isIsoDate, isUuid, isValidAadhaar, isValidBankAccount,
@@ -349,7 +349,7 @@ export async function findDuplicateCandidates(db: DbOrTx, actor: Actor, input: D
  * Duplicates are re-checked inside the transaction: any candidate not named in `duplicateOverride.candidateIds`
  * throws DuplicateCustomerError (so a match that appeared after the warning is never skipped silently).
  */
-export async function registerCustomer(db: Db, actor: Actor, input: unknown): Promise<{ customerId: string; cid: string }> {
+export async function registerCustomer(db: DbOrTx, actor: Actor, input: unknown): Promise<{ customerId: string; cid: string }> {
   assertCan(actor, 'customers.create');
   const data = parseInput(registerSchema, input);
   const branchId = data.branchId ?? actor.branchId;
@@ -466,7 +466,7 @@ export async function registerCustomer(db: Db, actor: Actor, input: unknown): Pr
 const EDITABLE = ['fullName', 'nickname', 'aadhaarName', 'careOf', 'dob', 'gender', 'address', 'pincode', 'preferredLanguage', 'referralPartnerId'] as const;
 
 /** Edits details (UpdateCustomerInput); audited before/after; StaleEditError when `expectedVersion` is old. customers.edit. */
-export async function updateCustomer(db: Db, actor: Actor, customerId: string, input: unknown, expectedVersion: number): Promise<void> {
+export async function updateCustomer(db: DbOrTx, actor: Actor, customerId: string, input: unknown, expectedVersion: number): Promise<void> {
   const ref = await getCustomerRef(db, actor, customerId, 'customers.edit');
   const data = parseInput(updateSchema, input);
   if (!Number.isSafeInteger(expectedVersion)) throw new ValidationError('The form could not be read. Reload the page and try again.');
@@ -795,7 +795,7 @@ async function phoneDuplicateGate(tx: DbOrTx, actor: Actor, customerId: string, 
  * `expectedVersion` (optional) is the customer version the editor showed.
  */
 export async function addCustomerPhone(
-  db: Db, actor: Actor, customerId: string, phone: PhoneInput & { duplicateOverride?: OverrideInput }, expectedVersion?: number,
+  db: DbOrTx, actor: Actor, customerId: string, phone: PhoneInput & { duplicateOverride?: OverrideInput }, expectedVersion?: number,
 ): Promise<{ id: string }> {
   const ref = await getCustomerRef(db, actor, customerId, 'customers.edit');
   const p = parseInput(phoneAddSchema, phone);
@@ -835,7 +835,7 @@ export async function addCustomerPhone(
  * goes through the same duplicate gate as addCustomerPhone. `expectedVersion` (optional): the customer version shown.
  */
 export async function updateCustomerPhone(
-  db: Db, actor: Actor, phoneId: string, patch: Partial<PhoneInput> & { duplicateOverride?: OverrideInput }, expectedVersion?: number,
+  db: DbOrTx, actor: Actor, phoneId: string, patch: Partial<PhoneInput> & { duplicateOverride?: OverrideInput }, expectedVersion?: number,
 ): Promise<void> {
   const cur = await phoneRef(db, actor, phoneId);
   const p = parseInput(phonePatchSchema, patch);
@@ -893,7 +893,7 @@ const consentSchema = z.object({ optIn: z.boolean(), source: z.enum(MARKETING_CO
  * Records the customer's answer to "May MMGC send offers on WhatsApp?" (customers.edit, branch-scoped): opt in or
  * withdraw. Timeline EDITED { fields: ['marketingOptIn'], … } and audit 'customer.marketingConsent' with the wording version.
  */
-export async function setMarketingConsent(db: Db, actor: Actor, customerId: string, input: unknown): Promise<void> {
+export async function setMarketingConsent(db: DbOrTx, actor: Actor, customerId: string, input: unknown): Promise<void> {
   const ref = await getCustomerRef(db, actor, customerId, 'customers.edit');
   const d = parseInput(consentSchema, input);
   await db.transaction(async (tx) => {
@@ -933,7 +933,7 @@ export async function listKycMasked(db: DbOrTx, actor: Actor, customerId: string
  * must NOT use idempotency storage (`gatedAction({ permission: 'kyc.reveal', idempotency: false }, …)`): a reveal is
  * read-only apart from its audit row, and its result must never be persisted.
  */
-export async function revealKycSecret(db: Db, actor: Actor, input: RevealKycInput): Promise<{ secret: string }> {
+export async function revealKycSecret(db: DbOrTx, actor: Actor, input: RevealKycInput): Promise<{ secret: string }> {
   assertCan(actor, 'kyc.reveal');
   const data = parseInput(revealSchema, input);
   const ref = await getCustomerRef(db, actor, data.customerId, 'kyc.reveal');

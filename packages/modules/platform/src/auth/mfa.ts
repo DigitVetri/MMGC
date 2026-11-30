@@ -1,4 +1,4 @@
-import { and, eq, isNull, lt, lte, or, passkeys, sessions, staff, type Db } from '@mmgc/db';
+import { and, eq, isNull, lt, lte, or, passkeys, sessions, staff, type DbOrTx } from '@mmgc/db';
 import { recordAudit } from '../audit';
 import { decryptSecret, encryptSecret } from '../crypto';
 import { ConflictError, NotFoundError, ValidationError } from '../errors';
@@ -8,14 +8,14 @@ import { revokeAllSessions, rotateSessionAfterMfa, sessionBelongsToStaff } from 
 import { claimAuthAttempt, recordAuthAttempt, settleAuthAttempt } from './throttle';
 import { matchTotpStep, newTotpSecret, totpUri } from './totp';
 
-async function loadStaff(db: Db, staffId: string) {
+async function loadStaff(db: DbOrTx, staffId: string) {
   const [row] = await db.select().from(staff).where(eq(staff.id, staffId)).limit(1);
   if (!row || !row.active) throw new NotFoundError();
   return row;
 }
 
 export async function beginTotpEnrollment(
-  db: Db,
+  db: DbOrTx,
   staffId: string,
   opts: { ip?: string | null } = {},
 ): Promise<{ secret: string; uri: string }> {
@@ -33,7 +33,7 @@ export async function beginTotpEnrollment(
 }
 
 export async function confirmTotpEnrollment(
-  db: Db,
+  db: DbOrTx,
   input: { staffId: string; sessionId: string; code: string; ip?: string | null; now?: Date },
 ): Promise<{ token: string }> {
   const row = await loadStaff(db, input.staffId);
@@ -77,7 +77,7 @@ export type MfaResult =
   | { status: 'THROTTLED'; retryAt: Date };
 
 export async function verifySessionMfa(
-  db: Db,
+  db: DbOrTx,
   input: { staffId: string; sessionId: string; code: string; ip?: string | null; now?: Date },
 ): Promise<MfaResult> {
   const now = input.now ?? new Date();
@@ -124,7 +124,7 @@ export async function verifySessionMfa(
 }
 
 export async function changePin(
-  db: Db,
+  db: DbOrTx,
   input: { staffId: string; sessionId: string; oldPin: string; newPin: string; ip?: string | null; now?: Date },
 ): Promise<void> {
   const now = input.now ?? new Date();

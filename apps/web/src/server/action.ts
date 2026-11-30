@@ -2,11 +2,11 @@ import 'server-only';
 import { randomBytes } from 'node:crypto';
 import { permanentRedirect, redirect, unstable_rethrow } from 'next/navigation';
 import { getTranslations } from 'next-intl/server';
-import { isInvalidTextRepresentation } from '@mmgc/db';
+import { isInvalidTextRepresentation, type DbOrTx } from '@mmgc/db';
 import { DomainError, ValidationError, idempotencyPayloadHash, withIdempotency, type Permission } from '@mmgc/platform';
 import type { ActionState } from '@/lib/action-state';
 import { IDEMPOTENCY_FIELD } from '@/lib/idempotency';
-import { getDb } from './db';
+import { getDb, inActionTransaction } from './db';
 import { redirectTarget, type RedirectTarget } from './redirect-target';
 import { requireUser, type CurrentUser } from './session';
 
@@ -64,6 +64,8 @@ export interface ActionGate {
    * the key is bound to the submitted values (same key + different values is refused).
    * `false` = deliberately no idempotency storage. REQUIRED for reveal actions (kyc.reveal): their result is a secret and
    * must never be persisted, not even masked. gatedAction refuses idempotency for the kyc.reveal permission.
+   * I6: with a key, the body runs inside the transaction the key is stored in, and receives it as `db`: every write must
+   * go through that `db` (getDb() throws there), so the change and its key commit together or not at all.
    */
   idempotency?: { form: FormData; action: string } | false;
 }
@@ -90,14 +92,17 @@ function formFields(fd: FormData): [string, string][] {
   return out;
 }
 
-export async function gatedAction<T = unknown>(
-  gate: ActionGate,
-  fn: (user: CurrentUser) => Promise<ActionResult<T>>,
-): Promise<ActionState<T>> {
+/**
+ * The body of a server action. `db` is the database to use: for an idempotent action it is the transaction the
+ * idempotency key commits in (I6); otherwise the pool.
+ */
+export type ActionBody<T> = (user: CurrentUser, db: DbOrTx) => Promise<ActionResult<T>>;
+
+export async function gatedAction<T = unknown>(gate: ActionGate, fn: ActionBody<T>): Promise<ActionState<T>> {
   const { idempotency, ...auth } = gate;
   return runAction<T>(async () => {
     const user = await requireUser({ ...auth, forAction: true });
-    if (!idempotency) return fn(user);
+    if (!idempotency) return fn(user, getDb());
     if (auth.permission && NEVER_STORED.has(auth.permission)) {
       throw new Error(`${auth.permission} actions must use idempotency: false (their result is a secret)`);
     }
@@ -108,9 +113,9 @@ export async function gatedAction<T = unknown>(
       user.actor,
       key,
       idempotency.action,
-      async () => {
+      async (tx) => {
         try {
-          return await fn(user);
+          return await inActionTransaction(() => fn(user, tx));
         } catch (e) {
           // A redirect() after the change is the action's result: keep it, so a double-tap redirects instead of running again.
           const target = redirectTarget(e);

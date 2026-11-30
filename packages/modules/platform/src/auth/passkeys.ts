@@ -3,7 +3,7 @@ import {
   type AuthenticationResponseJSON, type AuthenticatorTransportFuture, type PublicKeyCredentialCreationOptionsJSON,
   type PublicKeyCredentialRequestOptionsJSON, type RegistrationResponseJSON,
 } from '@simplewebauthn/server';
-import { and, authChallenges, desc, eq, gt, passkeys, staff, type Db } from '@mmgc/db';
+import { and, authChallenges, desc, eq, gt, passkeys, staff, type DbOrTx } from '@mmgc/db';
 import { isUuid } from '@mmgc/domain';
 import { recordAudit } from '../audit';
 import { NotFoundError, ValidationError } from '../errors';
@@ -23,7 +23,7 @@ const CHALLENGE_MS = 5 * 60_000;
 const REGISTER = 'passkey-register';
 const LOGIN = 'passkey-login';
 
-export async function listPasskeys(db: Db, staffId: string) {
+export async function listPasskeys(db: DbOrTx, staffId: string) {
   return db
     .select({ id: passkeys.id, deviceName: passkeys.deviceName, createdAt: passkeys.createdAt, lastUsedAt: passkeys.lastUsedAt })
     .from(passkeys)
@@ -32,7 +32,7 @@ export async function listPasskeys(db: Db, staffId: string) {
 }
 
 /** Removes one of the person's own devices and signs out their other sessions (keeping `keepSessionId`). */
-export async function removePasskey(db: Db, staffId: string, passkeyId: string, keepSessionId?: string, ip?: string | null): Promise<void> {
+export async function removePasskey(db: DbOrTx, staffId: string, passkeyId: string, keepSessionId?: string, ip?: string | null): Promise<void> {
   await db.transaction(async (tx) => {
     const removed = await tx
       .delete(passkeys)
@@ -49,7 +49,7 @@ export async function removePasskey(db: Db, staffId: string, passkeyId: string, 
  * unattended signed-in browser cannot be given a new way in.
  */
 export async function startPasskeyRegistration(
-  db: Db,
+  db: DbOrTx,
   cfg: WebAuthnConfig,
   staffId: string,
   opts: { pin: string; ip?: string | null; now?: Date },
@@ -86,7 +86,7 @@ export async function startPasskeyRegistration(
 }
 
 export async function finishPasskeyRegistration(
-  db: Db,
+  db: DbOrTx,
   cfg: WebAuthnConfig,
   input: { staffId: string; response: RegistrationResponseJSON; deviceName: string; defaultDeviceName?: string; ip?: string | null },
 ): Promise<void> {
@@ -127,7 +127,7 @@ export async function finishPasskeyRegistration(
  * overall (D9); throws RateLimitError when refused.
  */
 export async function startPasskeyLogin(
-  db: Db,
+  db: DbOrTx,
   cfg: WebAuthnConfig,
   opts: { ip?: string | null; now?: Date } = {},
 ): Promise<{ challengeId: string; options: PublicKeyCredentialRequestOptionsJSON }> {
@@ -142,7 +142,7 @@ export async function startPasskeyLogin(
 }
 
 export async function finishPasskeyLogin(
-  db: Db,
+  db: DbOrTx,
   cfg: WebAuthnConfig,
   input: { challengeId: string; response: AuthenticationResponseJSON; ip?: string | null; userAgent?: string | null },
   now = new Date(),

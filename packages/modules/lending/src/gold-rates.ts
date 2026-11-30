@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { alias, and, desc, eq, gte, isNull, lte, ne, or, goldRates, staff, type Db, type DbOrTx } from '@mmgc/db';
+import { alias, and, desc, eq, gte, isNull, lte, ne, or, goldRates, staff, type DbOrTx } from '@mmgc/db';
 import { addDays, divHalfUp, isIsoDate, positivePaiseString, todayIST } from '@mmgc/domain';
 import {
   ConflictError, NotFoundError, ValidationError, assertCan, assertDifferentPeople, can, getSetting, parseInput,
@@ -100,7 +100,7 @@ export async function pendingGoldRatesFor(db: DbOrTx, actor: Actor): Promise<Pen
 }
 
 export async function proposeGoldRate(
-  db: Db,
+  db: DbOrTx,
   actor: Actor,
   input: unknown,
   now = new Date(),
@@ -127,7 +127,7 @@ export async function proposeGoldRate(
   });
 }
 
-export async function decideGoldRate(db: Db, actor: Actor, id: string, input: unknown, now = new Date()): Promise<void> {
+export async function decideGoldRate(db: DbOrTx, actor: Actor, id: string, input: unknown, now = new Date()): Promise<void> {
   assertCan(actor, 'goldRate.approve');
   const data = parseInput(decideSchema, input);
   await db.transaction(async (tx) => {

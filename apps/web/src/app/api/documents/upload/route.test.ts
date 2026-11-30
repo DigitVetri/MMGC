@@ -9,7 +9,7 @@ const upload = vi.hoisted(() => vi.fn(async () => ({ documentId: 'd1', version: 
 vi.mock('@mmgc/kyc', () => ({ DOCUMENT_MAX_BYTES: 10 * 1024 * 1024, uploadCustomerDocument: upload }));
 vi.mock('@mmgc/platform', async (orig) => ({
   ...(await orig<typeof import('@mmgc/platform')>()),
-  withIdempotency: async (_db: unknown, _a: unknown, _k: string, _n: string, fn: () => Promise<unknown>) => fn(),
+  withIdempotency: async (_db: unknown, _a: unknown, _k: string, _n: string, fn: (tx: unknown) => Promise<unknown>) => fn({ tx: true }),
   idempotencyPayloadHash: () => 'h',
 }));
 vi.mock('@/server/documents', async (orig) => ({

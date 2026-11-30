@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import {
-  concerns, desc, eq, isUniqueViolation, schemeVersions, schemes, staff, type Db, type DbOrTx,
+  concerns, desc, eq, isUniqueViolation, schemeVersions, schemes, staff, type DbOrTx,
 } from '@mmgc/db';
 import { LOAN_TYPES, schemeConfigFor, type LoanType, type SchemeConfig } from '@mmgc/domain';
 import {
@@ -71,7 +71,7 @@ export async function getScheme(db: DbOrTx, id: string) {
 }
 
 export async function createScheme(
-  db: Db,
+  db: DbOrTx,
   actor: Actor,
   input: { code: unknown; name: unknown; concernId: unknown; loanType: unknown; config: unknown },
 ): Promise<{ schemeId: string; version: 1 }> {
@@ -98,7 +98,7 @@ export async function createScheme(
  * with a ConflictError if someone else added a version in the meantime.
  */
 export async function addSchemeVersion(
-  db: Db,
+  db: DbOrTx,
   actor: Actor,
   schemeId: string,
   config: unknown,
@@ -125,7 +125,7 @@ export async function addSchemeVersion(
   }
 }
 
-export async function setSchemeActive(db: Db, actor: Actor, schemeId: string, active: boolean): Promise<void> {
+export async function setSchemeActive(db: DbOrTx, actor: Actor, schemeId: string, active: boolean): Promise<void> {
   assertCan(actor, 'schemes.manage');
   await db.transaction(async (tx) => {
     const updated = await tx.update(schemes).set({ active }).where(eq(schemes.id, schemeId)).returning({ id: schemes.id });

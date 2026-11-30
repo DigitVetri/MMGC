@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { branches, concerns, eq, isUniqueViolation, type Db, type DbOrTx } from '@mmgc/db';
+import { branches, concerns, eq, isUniqueViolation, type DbOrTx } from '@mmgc/db';
 import { recordAudit } from './audit';
 import { ConflictError, NotFoundError, parseInput } from './errors';
 import { assertCan, type Actor } from './permissions';
@@ -37,7 +37,7 @@ async function insertUnique<T>(fn: () => Promise<T>, message: string): Promise<T
   }
 }
 
-export async function createBranch(db: Db, actor: Actor, input: unknown): Promise<{ id: string }> {
+export async function createBranch(db: DbOrTx, actor: Actor, input: unknown): Promise<{ id: string }> {
   assertCan(actor, 'admin.org.manage');
   const data = parseInput(branchCreate, input);
   return insertUnique(
@@ -50,7 +50,7 @@ export async function createBranch(db: Db, actor: Actor, input: unknown): Promis
   );
 }
 
-export async function updateBranch(db: Db, actor: Actor, id: string, input: unknown): Promise<void> {
+export async function updateBranch(db: DbOrTx, actor: Actor, id: string, input: unknown): Promise<void> {
   assertCan(actor, 'admin.org.manage');
   const data = parseInput(branchUpdate, input);
   await db.transaction(async (tx) => {
@@ -61,7 +61,7 @@ export async function updateBranch(db: Db, actor: Actor, id: string, input: unkn
   });
 }
 
-export async function createConcern(db: Db, actor: Actor, input: unknown): Promise<{ id: string }> {
+export async function createConcern(db: DbOrTx, actor: Actor, input: unknown): Promise<{ id: string }> {
   assertCan(actor, 'admin.org.manage');
   const data = parseInput(concernCreate, input);
   return insertUnique(
@@ -74,7 +74,7 @@ export async function createConcern(db: Db, actor: Actor, input: unknown): Promi
   );
 }
 
-export async function updateConcern(db: Db, actor: Actor, id: string, input: unknown): Promise<void> {
+export async function updateConcern(db: DbOrTx, actor: Actor, id: string, input: unknown): Promise<void> {
   assertCan(actor, 'admin.org.manage');
   const data = parseInput(concernUpdate, input);
   await db.transaction(async (tx) => {

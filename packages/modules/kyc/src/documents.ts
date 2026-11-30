@@ -6,7 +6,7 @@ import { GetObjectCommand } from '@aws-sdk/client-s3';
 import { AiError, DOCUMENT_SCHEMAS, type AiProvider, type DocumentSchemaName, type ExtractedField } from '@mmgc/ai';
 import {
   alias, and, asc, auditLog, count, customers, desc, documents, eq, gt, gte, isNull, isUniqueViolation, kycSecrets, lte, isNotNull, sql, staff,
-  type Db, type DbOrTx,
+  type DbOrTx,
 } from '@mmgc/db';
 import {
   DOCUMENT_CATEGORIES, DOCUMENT_SOURCES, DOCUMENT_TYPES, DOCUMENT_TYPE_CATEGORY, addDays, isIsoDate, isRestrictedDocumentType, isUuid, todayIST,
@@ -131,7 +131,7 @@ const sha256Hex = (b: Uint8Array) => createHash('sha256').update(b).digest('hex'
  * DOCUMENT_UPLOADED event, audit 'document.uploaded'. Returns the new id and version.
  */
 export async function uploadCustomerDocument(
-  db: Db, s3: S3Client, actor: Actor, input: UploadDocumentInput,
+  db: DbOrTx, s3: S3Client, actor: Actor, input: UploadDocumentInput,
 ): Promise<{ documentId: string; version: number }> {
   assertCan(actor, 'documents.upload');
   const p = parseInput(uploadSchema, input);
@@ -406,7 +406,7 @@ export async function readDocumentWithAi(
  * Saves person-confirmed fields (source stays as read: AI/QR/MANUAL) and records who confirmed. Full PAN / account
  * numbers go to the vault (storeKycSecret); the document keeps masked values only.
  */
-export async function confirmDocumentFields(db: Db, actor: Actor, documentId: string, fields: Record<string, string | null>): Promise<void> {
+export async function confirmDocumentFields(db: DbOrTx, actor: Actor, documentId: string, fields: Record<string, string | null>): Promise<void> {
   const { doc, ref } = await loadDocument(db, actor, documentId, 'documents.upload');
   if (doc.supersededAt) throw new ConflictError('A newer version of this document was uploaded. Open the latest version.');
   const parsed = parseInput(fieldMap, fields);
@@ -449,7 +449,7 @@ const verifySchema = z.discriminatedUnion('decision', [
 
 /** documents.verify (COMPLIANCE): VERIFIED, or REJECTED with a reason. Events + audit. */
 export async function verifyDocument(
-  db: Db, actor: Actor, documentId: string, input: { decision: 'VERIFIED' | 'REJECTED'; reason?: string },
+  db: DbOrTx, actor: Actor, documentId: string, input: { decision: 'VERIFIED' | 'REJECTED'; reason?: string },
 ): Promise<void> {
   const { doc: seen, ref } = await loadDocument(db, actor, documentId, 'documents.verify');
   const p = parseInput(verifySchema, input);

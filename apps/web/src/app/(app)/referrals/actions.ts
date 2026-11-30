@@ -6,7 +6,6 @@ import { createReferralPartner, updateReferralPartner, type ReferralPartnerInput
 import type { ReferralPartnerType } from '@mmgc/domain';
 import type { ActionState } from '@/lib/action-state';
 import { bool, gatedAction, str } from '@/server/action';
-import { getDb } from '@/server/db';
 
 const GATE = { permission: 'referrals.manage' } as const;
 const fields = (fd: FormData): ReferralPartnerInput => ({
@@ -15,16 +14,16 @@ const fields = (fd: FormData): ReferralPartnerInput => ({
 });
 
 export async function createPartnerAction(_p: ActionState, fd: FormData): Promise<ActionState<{ partnerId: string }>> {
-  return gatedAction({ ...GATE, idempotency: { form: fd, action: 'referralPartner.create' } }, async (user) => {
-    const r = await createReferralPartner(getDb(), user.actor, fields(fd));
+  return gatedAction({ ...GATE, idempotency: { form: fd, action: 'referralPartner.create' } }, async (user, db) => {
+    const r = await createReferralPartner(db, user.actor, fields(fd));
     revalidatePath('/referrals');
     return { message: (await getTranslations('relationships'))('referrals.created'), data: { partnerId: r.id } };
   });
 }
 
 export async function updatePartnerAction(_p: ActionState, fd: FormData): Promise<ActionState> {
-  return gatedAction({ ...GATE, idempotency: { form: fd, action: 'referralPartner.update' } }, async (user) => {
-    await updateReferralPartner(getDb(), user.actor, str(fd, 'partnerId'), fields(fd));
+  return gatedAction({ ...GATE, idempotency: { form: fd, action: 'referralPartner.update' } }, async (user, db) => {
+    await updateReferralPartner(db, user.actor, str(fd, 'partnerId'), fields(fd));
     revalidatePath('/referrals');
     revalidatePath('/customers', 'layout');
     return { message: (await getTranslations('relationships'))('referrals.saved') };

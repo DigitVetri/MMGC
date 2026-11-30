@@ -50,13 +50,13 @@ export async function findDuplicatesAction(input: DedupeInput): Promise<ActionSt
  * A duplicate that appeared since step 4 comes back as `{ duplicates }` so the wizard can show it again.
  */
 export async function registerCustomerAction(_p: ActionState, fd: FormData): Promise<ActionState<RegisterResult>> {
-  return gatedAction<RegisterResult>({ permission: 'customers.create', idempotency: { form: fd, action: 'customers.register' } }, async (user) => {
+  return gatedAction<RegisterResult>({ permission: 'customers.create', idempotency: { form: fd, action: 'customers.register' } }, async (user, db) => {
     const qrText = str(fd, 'qrText').trim();
     const read = qrText ? readQr(qrText) : null;
     const serverQr = read?.ok ? { summary: read.summary, matchMobile: (m: string) => mobileMatch(read, m) } : null;
     const input = buildRegisterInput(json(fd, 'payload'), serverQr);
     try {
-      const r = await registerCustomer(getDb(), user.actor, input);
+      const r = await registerCustomer(db, user.actor, input);
       revalidatePath('/customers');
       return { data: r };
     } catch (e) {

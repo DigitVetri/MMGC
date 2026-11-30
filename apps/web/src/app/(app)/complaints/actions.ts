@@ -7,7 +7,6 @@ import { COMPLAINT_STATUSES, type ComplaintCategory, type ComplaintStatus } from
 import { ValidationError } from '@mmgc/platform';
 import type { ActionState } from '@/lib/action-state';
 import { gatedAction, int, str } from '@/server/action';
-import { getDb } from '@/server/db';
 
 const GATE = { permission: 'complaints.manage' } as const;
 const refresh = () => {
@@ -16,8 +15,7 @@ const refresh = () => {
 };
 
 export async function openComplaintAction(_p: ActionState, fd: FormData): Promise<ActionState<{ complaintId: string }>> {
-  return gatedAction({ ...GATE, idempotency: { form: fd, action: 'complaint.open' } }, async (user) => {
-    const db = getDb();
+  return gatedAction({ ...GATE, idempotency: { form: fd, action: 'complaint.open' } }, async (user, db) => {
     // From the register the customer is typed as a CID (form body, never the URL); from the 360 it is the id.
     let customerId = str(fd, 'customerId');
     if (!customerId) {
@@ -36,11 +34,11 @@ export async function openComplaintAction(_p: ActionState, fd: FormData): Promis
 }
 
 export async function updateComplaintAction(_p: ActionState, fd: FormData): Promise<ActionState> {
-  return gatedAction({ ...GATE, idempotency: { form: fd, action: 'complaint.update' } }, async (user) => {
+  return gatedAction({ ...GATE, idempotency: { form: fd, action: 'complaint.update' } }, async (user, db) => {
     const resolution = str(fd, 'resolution');
     const status = str(fd, 'status') as ComplaintStatus;
     try {
-      await updateComplaint(getDb(), user.actor, str(fd, 'complaintId'), {
+      await updateComplaint(db, user.actor, str(fd, 'complaintId'), {
         status, ownerStaffId: str(fd, 'ownerStaffId') || null, dueDate: str(fd, 'dueDate'),
         resolution: resolution.trim() ? resolution : undefined,
       }, int(fd, 'version') ?? 0);

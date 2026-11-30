@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
-import { eq, idempotencyKeys } from '@mmgc/db';
+import { branches, eq, idempotencyKeys, type Tx } from '@mmgc/db';
 import { ConflictError, ValidationError } from './errors';
 import { IDEMPOTENCY_KEY_FIELD, idempotencyPayloadHash, isIdempotencyKey, withIdempotency } from './idempotency';
 import { sha256Hex } from './crypto';
@@ -60,11 +60,9 @@ describe('withIdempotency', () => {
   it('a repeat while the first is still running is refused, not run twice', async () => {
     const k = key();
     let release!: () => void;
-    const slow = withIdempotency(t.db, a.actor, k, 'test.slow', () => new Promise<{ message: string }>((r) => { release = () => r({ message: 'done' }); }));
-    await vi.waitFor(async () => {
-      const rows = await t.db.select().from(idempotencyKeys).where(eq(idempotencyKeys.key, k));
-      expect(rows).toHaveLength(1);
-    });
+    let started = false;
+    const slow = withIdempotency(t.db, a.actor, k, 'test.slow', () => new Promise<{ message: string }>((r) => { started = true; release = () => r({ message: 'done' }); }));
+    await vi.waitFor(() => expect(started).toBe(true));
     const fn = vi.fn(async () => ({}));
     await expect(withIdempotency(t.db, a.actor, k, 'test.slow', fn)).rejects.toThrow(/still being saved/);
     expect(fn).not.toHaveBeenCalled();
@@ -135,3 +133,96 @@ describe('withIdempotency (T0 review)', () => {
   });
 });
 
+
+describe('withIdempotency is atomic with the business write (I6, D3 before money flows)', () => {
+  const code = () => `T${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+  const branchRows = (c: string) => t.db.select().from(branches).where(eq(branches.code, c));
+  const keyRows = (k: string) => t.db.select().from(idempotencyKeys).where(eq(idempotencyKeys.key, k));
+
+  it('the business row and the completed key commit together: neither is visible until both are', async () => {
+    const k = key();
+    const c = code();
+    let release!: () => void;
+    let wrote = false;
+    const run = withIdempotency(t.db, a.actor, k, 'test.atomic', async (tx: Tx) => {
+      await tx.insert(branches).values({ code: c, name: `${c} branch` });
+      wrote = true;
+      await new Promise<void>((r) => { release = r; });
+      return { message: 'saved' };
+    });
+    await vi.waitFor(() => expect(wrote).toBe(true));
+    expect(await branchRows(c)).toHaveLength(0);
+    expect(await keyRows(k)).toHaveLength(0);
+    release();
+    await run;
+    expect(await branchRows(c)).toHaveLength(1);
+    const [row] = await keyRows(k);
+    expect(row!.completedAt).not.toBeNull();
+    expect(row!.result).toEqual({ message: 'saved' });
+  });
+
+  it('a failure between the business write and storing the result keeps neither; the retry runs exactly once', async () => {
+    const k = key();
+    const c = code();
+    // The result cannot be stored (its JSON throws): this is the moment between the write and the result.
+    const unstorable = { toJSON() { throw new Error('result store failed'); } };
+    await expect(withIdempotency(t.db, a.actor, k, 'test.crash', async (tx: Tx) => {
+      await tx.insert(branches).values({ code: c, name: `${c} branch` });
+      return unstorable;
+    })).rejects.toThrow('result store failed');
+    expect(await branchRows(c)).toHaveLength(0);
+    expect(await keyRows(k)).toHaveLength(0);
+    const fn = vi.fn(async (tx: Tx) => {
+      await tx.insert(branches).values({ code: c, name: `${c} branch` });
+      return { message: 'saved' };
+    });
+    expect(await withIdempotency(t.db, a.actor, k, 'test.crash', fn)).toEqual({ message: 'saved' });
+    expect(await withIdempotency(t.db, a.actor, k, 'test.crash', fn)).toEqual({ message: 'saved' });
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(await branchRows(c)).toHaveLength(1);
+  });
+
+  it('a lost connection after the commit leaves a completed key: the replay returns the stored result and never re-runs', async () => {
+    const k = key();
+    const c = code();
+    const fn = vi.fn(async (tx: Tx) => {
+      await tx.insert(branches).values({ code: c, name: `${c} branch` });
+      return { data: { code: c } };
+    });
+    await withIdempotency(t.db, a.actor, k, 'test.replay', fn);
+    // (The caller never saw that result: the browser retries with the same key.)
+    expect(await withIdempotency(t.db, a.actor, k, 'test.replay', fn)).toEqual({ data: { code: c } });
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(await branchRows(c)).toHaveLength(1);
+  });
+
+  it('services that open their own transaction run inside it (a savepoint): a refusal there rolls back only that part', async () => {
+    const k = key();
+    const c = code();
+    const r = await withIdempotency(t.db, a.actor, k, 'test.nested', async (tx: Tx) => {
+      await tx.insert(branches).values({ code: c, name: `${c} branch` });
+      await expect(tx.transaction(async (inner) => {
+        await inner.insert(branches).values({ code: `${c}X`, name: 'rolled back' });
+        throw new ValidationError('refused');
+      })).rejects.toThrow('refused');
+      return { message: 'partly saved' };
+    });
+    expect(r).toEqual({ message: 'partly saved' });
+    expect(await branchRows(c)).toHaveLength(1);
+    expect(await branchRows(`${c}X`)).toHaveLength(0);
+  });
+
+  it('can join a transaction the caller already opened (withIdempotency(tx, …)): it commits or rolls back with it', async () => {
+    const k = key();
+    const c = code();
+    await expect(t.db.transaction(async (outer) => {
+      await withIdempotency(outer, a.actor, k, 'test.join', async (tx: Tx) => {
+        await tx.insert(branches).values({ code: c, name: `${c} branch` });
+        return { message: 'inner' };
+      });
+      throw new Error('caller failed after');
+    })).rejects.toThrow('caller failed after');
+    expect(await keyRows(k)).toHaveLength(0);
+    expect(await branchRows(c)).toHaveLength(0);
+  });
+});

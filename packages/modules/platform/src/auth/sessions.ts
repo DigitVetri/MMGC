@@ -1,4 +1,4 @@
-import { and, eq, gt, isNull, ne, sessions, staff, staffRoles, type Db, type DbOrTx } from '@mmgc/db';
+import { and, eq, gt, isNull, ne, sessions, staff, staffRoles, type DbOrTx } from '@mmgc/db';
 import type { Department, Role } from '@mmgc/domain';
 import { randomToken, sha256Hex } from '../crypto';
 import { requiresMfa, type Actor } from '../permissions';
@@ -59,7 +59,7 @@ export async function createSession(
   return token;
 }
 
-export async function getSessionContext(db: Db, token: string, now = new Date()): Promise<SessionContext | null> {
+export async function getSessionContext(db: DbOrTx, token: string, now = new Date()): Promise<SessionContext | null> {
   const id = sha256Hex(token);
   const [r] = await db
     .select({ s: sessions, st: staff })

@@ -48,10 +48,10 @@ async function endSession(): Promise<void> {
 
 export async function verifyMfaAction(_prev: ActionState, fd: FormData): Promise<ActionState> {
   const t = await getTranslations('auth');
-  return gatedAction({ allowPending: true }, async (user) => {
+  return gatedAction({ allowPending: true }, async (user, db) => {
     let r: Awaited<ReturnType<typeof verifySessionMfa>>;
     try {
-      r = await verifySessionMfa(getDb(), { staffId: user.staff.id, sessionId: user.sessionId, code: str(fd, 'code'), ip: user.actor.ip });
+      r = await verifySessionMfa(db, { staffId: user.staff.id, sessionId: user.sessionId, code: str(fd, 'code'), ip: user.actor.ip });
     } catch (e) {
       // The account was deactivated or removed after the PIN step: sign this browser out and say so plainly.
       if (!(e instanceof NotFoundError)) throw e;

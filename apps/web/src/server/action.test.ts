@@ -18,7 +18,7 @@ vi.mock('next-intl/server', () => ({
 const requireUser = vi.hoisted(() => vi.fn());
 vi.mock('./session', () => ({ requireUser }));
 const db = vi.hoisted(() => ({ fake: 'db' }));
-vi.mock('./db', () => ({ getDb: () => db }));
+vi.mock('./db', () => ({ getDb: () => db, inActionTransaction: <T,>(f: () => Promise<T>) => f() }));
 const withIdempotency = vi.hoisted(() => vi.fn());
 vi.mock('@mmgc/platform', async (orig) => ({ ...(await orig<typeof import('@mmgc/platform')>()), withIdempotency }));
 
@@ -100,6 +100,20 @@ describe('gatedAction idempotency (D3)', () => {
     expect(await gatedAction({ idempotency: { form: fd, action: 'test.save' } }, fn)).toEqual({ status: 'ok', message: 'done' });
     expect(withIdempotency).toHaveBeenCalledWith(db, user.actor, '0b6f3c1e-1f0a-4d6e-9a54-0c8f4f2b9a11', 'test.save', expect.any(Function), expect.anything());
     expect(fn).toHaveBeenCalledTimes(1);
+  });
+  it('I6: the body gets the transaction the key is stored in as its db; without idempotency it gets the pool', async () => {
+    const tx = { fake: 'tx' };
+    requireUser.mockResolvedValueOnce(user);
+    withIdempotency.mockImplementationOnce(async (_db: unknown, _a: unknown, _k: string, _n: string, run: (t: unknown) => Promise<unknown>) => run(tx));
+    const fd = new FormData();
+    fd.set(IDEMPOTENCY_FIELD, '0b6f3c1e-1f0a-4d6e-9a54-0c8f4f2b9a11');
+    const fn = vi.fn(async () => ({ message: 'done' }));
+    await gatedAction({ idempotency: { form: fd, action: 'test.save' } }, fn);
+    expect(fn).toHaveBeenCalledWith(user, tx);
+    requireUser.mockResolvedValueOnce(user);
+    const plain = vi.fn(async () => ({}));
+    await gatedAction({ idempotency: false }, plain);
+    expect(plain).toHaveBeenCalledWith(user, db);
   });
   it('a repeat returns the stored result without running the body', async () => {
     requireUser.mockResolvedValueOnce(user);

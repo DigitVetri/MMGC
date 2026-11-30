@@ -34,18 +34,18 @@ export async function searchCustomersAction(input: { text: string; page: number;
  * A double tap reveals twice and is audited twice (each counts toward the daily limit).
  */
 export async function revealKycAction(_p: ActionState, fd: FormData): Promise<ActionState<{ secretId: string; secret: string }>> {
-  return gatedAction({ permission: 'kyc.reveal', idempotency: false }, async (user) => {
+  return gatedAction({ permission: 'kyc.reveal', idempotency: false }, async (user, db) => {
     const secretId = str(fd, 'secretId');
-    const r = await revealKycSecret(getDb(), user.actor, { customerId: str(fd, 'customerId'), secretId, reason: str(fd, 'reason') });
+    const r = await revealKycSecret(db, user.actor, { customerId: str(fd, 'customerId'), secretId, reason: str(fd, 'reason') });
     return { data: { secretId, secret: r.secret } };
   });
 }
 
 /** Staff record the customer's WhatsApp-offers answer from the panel (opt in, or withdraw). customers.edit. */
 export async function setMarketingConsentAction(_p: ActionState, fd: FormData): Promise<ActionState> {
-  return gatedAction({ permission: 'customers.edit', idempotency: { form: fd, action: 'customers.marketingConsent' } }, async (user) => {
+  return gatedAction({ permission: 'customers.edit', idempotency: { form: fd, action: 'customers.marketingConsent' } }, async (user, db) => {
     const optIn = str(fd, 'optIn') === 'true';
-    await setMarketingConsent(getDb(), user.actor, str(fd, 'customerId'), { optIn, source: 'STAFF' });
+    await setMarketingConsent(db, user.actor, str(fd, 'customerId'), { optIn, source: 'STAFF' });
     revalidatePath('/customers', 'layout'); // the list's panel and the full 360 page
     const t = await getTranslations('customers');
     return { message: optIn ? t('marketing.savedYes') : t('marketing.savedNo') };
