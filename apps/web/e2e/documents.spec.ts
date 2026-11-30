@@ -105,7 +105,7 @@ test('operations uploads, types the details and marks the checklist; compliance 
   // C1: Compliance opens the PAN image with a reason. The view link is short-lived and private: it works for this
   // session, not when tampered with.
   await expect(pan.getByRole('link', { name: /View PAN card/ })).toHaveCount(0);
-  await pan.getByRole('button', { name: 'Show PAN card' }).click();
+  await pan.getByRole('button', { name: 'Show document: PAN card' }).click();
   await pan.getByLabel('Why do you need to see it?').fill('Checking the PAN copy for KYC');
   await pan.getByRole('button', { name: 'Show document' }).click();
   const viewLink = pan.getByRole('link', { name: 'View PAN card (opens in a new tab)' });

@@ -201,7 +201,7 @@
   },
   "reveal": {
     "show": "Show document",
-    "showFor": "Show {type}",
+    "showFor": "Show document: {type}",
     "reason": "Why do you need to see it?",
     "reasonHint": "Recorded with your name, and counted in your daily limit of reveals.",
     "confirm": "Show document",

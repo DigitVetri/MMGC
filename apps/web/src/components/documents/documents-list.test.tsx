@@ -165,7 +165,10 @@ describe('ID images are Compliance-only (C1)', () => {
     revealDocumentAction.mockResolvedValue({ status: 'ok', data: { documentId: 'd1', until: Date.now() + 600_000 } });
     const { container } = show(false, { doc: imagePan, perms: { revealIds: true } });
     expect(screen.queryByRole('link', { name: /View PAN card/ })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /Show PAN card/ }));
+    // m9 (WCAG 2.5.3 label in name): the accessible name starts with the visible text.
+    const showButton = screen.getByRole('button', { name: 'Show document: PAN card' });
+    expect(showButton.getAttribute('aria-label')!.startsWith(showButton.textContent!)).toBe(true);
+    fireEvent.click(showButton);
     const reason = screen.getByLabelText(/Why do you need to see it/) as HTMLTextAreaElement;
     expect(reason.required).toBe(true);
     expect(reason.minLength).toBe(5);
@@ -187,7 +190,7 @@ describe('ID images are Compliance-only (C1)', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     revealDocumentAction.mockResolvedValue({ status: 'ok', data: { documentId: 'd1', until: Date.now() + 1000 } });
     show(false, { perms: { revealIds: true } });
-    fireEvent.click(screen.getByRole('button', { name: /Show PAN card/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Show document: PAN card' }));
     fireEvent.change(screen.getByLabelText(/Why do you need to see it/), { target: { value: 'Verifying the PAN copy' } });
     await act(async () => { fireEvent.submit(screen.getByLabelText(/Why do you need to see it/).closest('form')!); });
     expect(screen.getByRole('link', { name: /View PAN card/ })).toBeTruthy();
