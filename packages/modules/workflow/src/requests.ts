@@ -10,7 +10,7 @@ import {
 } from '@mmgc/domain';
 import {
   ALL_BRANCH_ROLES, ConflictError, ForbiddenError, NotFoundError, StaleEditError, TwoPersonViolation, ValidationError, assertCan,
-  branchScope, can, createActionItem, getRequiredSetting, getSetting, parseInput, recordAudit, rolesWith, toAuditJson, type Actor,
+  branchScope, can, completeActionItemsByDedupeKey, createActionItem, getRequiredSetting, getSetting, parseInput, recordAudit, rolesWith, toAuditJson, type Actor,
 } from '@mmgc/platform';
 import { z } from 'zod';
 import { getChain } from './chains';
@@ -554,11 +554,16 @@ async function reuseAppraisal(tx: DbOrTx, actor: Actor, r: RequestRow, appraisal
   await setAppraisalStatus(tx, actor, r, a, 'USED');
 }
 
-/** USED ↔ COMPLETED for a request's appraisal, audited (appraisal.used_by_request / appraisal.freed_by_request). */
+/**
+ * USED ↔ COMPLETED for a request's appraisal, audited (appraisal.used_by_request / appraisal.freed_by_request). Once
+ * used, the appraiser's hand-back item to Operations is done (final review M1; key = lending's appraisalCompletedItemKey,
+ * which this package cannot import).
+ */
 async function setAppraisalStatus(
   tx: DbOrTx, actor: Actor, r: RequestRow, a: typeof appraisals.$inferSelect, to: 'USED' | 'COMPLETED',
 ): Promise<void> {
   await tx.update(appraisals).set({ status: to, version: a.version + 1 }).where(eq(appraisals.id, a.id));
+  if (to === 'USED') await completeActionItemsByDedupeKey(tx, `appraisal.completed:${a.id}`, actor.staffId);
   await recordAudit(tx, {
     actorStaffId: actor.staffId, action: to === 'USED' ? 'appraisal.used_by_request' : 'appraisal.freed_by_request', entityType: 'appraisal',
     entityId: a.id, before: { status: a.status }, after: { status: to, requestId: r.id, ref: r.ref }, reason: 'Request sent again', ip: actor.ip,

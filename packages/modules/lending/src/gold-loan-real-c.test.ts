@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDb, insertTestScheme, type TestDb } from '@mmgc/db/testing';
-import { and, appraisals, auditLog, concerns, customers, eq, requests, type Db } from '@mmgc/db';
-import { ForbiddenError, ValidationError, updateSetting } from '@mmgc/platform';
+import { actionItems, and, appraisals, auditLog, concerns, customers, eq, isNull, requests, type Db } from '@mmgc/db';
+import { ForbiddenError, ValidationError, createActionItem, updateSetting } from '@mmgc/platform';
 import { makeStaff, seedBranch, seedConcern } from '@mmgc/platform/testing';
 import { decideStep, getRequest } from '@mmgc/workflow';
 import { goldLoanRequestDataSchema } from '@mmgc/domain';
@@ -40,6 +40,13 @@ const appraised = async (customerId: string) => (await seedCompletedAppraisal(db
   customerId, branchId: hoId, appraiserId: appraiser.id,
   eligibility: { schemes: [offer(scheme.schemeId, { code: 'S' })], bestFitRule: null, bestFit: null },
 })).id;
+/** The appraiser's hand-back to Operations, as completeAppraisal raises it. */
+const handBack = (appraisalId: string) => createActionItem(db, {
+  kind: 'appraisal.completed', assigneeStaffId: ops.id, entityType: 'appraisal', entityId: appraisalId, href: `/loans/new?appraisal=${appraisalId}`,
+  dedupeKey: `appraisal.completed:${appraisalId}`, params: { customer: 'x', cid: 'CID0000' },
+});
+const handBackOpen = async (appraisalId: string) =>
+  (await db.select().from(actionItems).where(and(eq(actionItems.dedupeKey, `appraisal.completed:${appraisalId}`), isNull(actionItems.doneAt)))).length > 0;
 const choice = () => ({ ...scheme, amountPaise: '9000000', checklist: [] });
 const statusOf = async (id: string) => (await db.select({ s: appraisals.status }).from(appraisals).where(eq(appraisals.id, id)))[0]!.s;
 const versionOf = async (id: string) => (await db.select({ v: requests.version }).from(requests).where(eq(requests.id, id)))[0]!.v;
@@ -50,8 +57,11 @@ describe('the journey on the real workflow (G-3)', () => {
   it('submit marks the appraisal USED before raising; C’s DB trigger accepts it; one audit row for the take', async () => {
     const c = await seedCustomer(db, hoId, 'Real C One');
     const a = await appraised(c.id);
+    await handBack(a);
     const r = await submitGoldLoanRequest(db, ops.actor, { appraisalId: a, ...choice() });
     expect(await statusOf(a)).toBe('USED');
+    // M1: the "appraisal done — continue the gold loan" item closes once the appraisal is used.
+    expect(await handBackOpen(a)).toBe(false);
     expect((await getRequest(db, ops.actor, r.requestId))).toMatchObject({ status: 'PENDING', currentStep: 'APPRAISER_CHECK', appraisalId: a });
     const used = await db.select().from(auditLog).where(and(eq(auditLog.action, 'appraisal.used_by_request'), eq(auditLog.entityId, a)));
     expect(used).toHaveLength(1); // F's submit only; C's raiseRequest does not touch the appraisal
@@ -73,8 +83,10 @@ describe('the journey on the real workflow (G-3)', () => {
     const a2 = await appraised(c.id);
     const r = await submitGoldLoanRequest(db, ops.actor, { appraisalId: a1, ...choice() });
     await sendBack(r.requestId);
+    await handBack(a2);
     await resubmitGoldLoanRequest(db, ops.actor, { requestId: r.requestId, expectedVersion: await versionOf(r.requestId), appraisalId: a2, ...choice() });
     expect([await statusOf(a1), await statusOf(a2)]).toEqual(['COMPLETED', 'USED']);
+    expect(await handBackOpen(a2)).toBe(false); // M1: closed when the swap uses it
     const freed = await db.select().from(auditLog).where(and(eq(auditLog.action, 'appraisal.freed_by_request'), eq(auditLog.entityId, a1)));
     const used = await db.select().from(auditLog).where(and(eq(auditLog.action, 'appraisal.used_by_request'), eq(auditLog.entityId, a2)));
     expect([freed.length, used.length]).toEqual([1, 1]);

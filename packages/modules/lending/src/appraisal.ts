@@ -27,7 +27,9 @@ import type { AppraisalDetail, AppraisalQueueRow, DuplicateJewelHit, JewelRow } 
 export const MAX_JEWEL_PHOTOS = 8;
 
 const waitingKey = (id: string) => `appraisal.waiting:${id}`;
-const completedKey = (id: string) => `appraisal.completed:${id}`;
+/** The appraiser's hand-back to Operations ("appraisal done — continue the gold loan"); the workflow closes it by this key too. */
+export const appraisalCompletedItemKey = (id: string) => `appraisal.completed:${id}`;
+const completedKey = appraisalCompletedItemKey;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 /** '2026-11-27' → '27 Nov 2026' (plain-English error messages; shared with the journey and booking refusals). */
 export const dayLabel = (iso: string) => `${Number(iso.slice(8, 10))} ${MONTHS[Number(iso.slice(5, 7)) - 1]} ${iso.slice(0, 4)}`;

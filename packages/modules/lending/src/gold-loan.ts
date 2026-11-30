@@ -10,11 +10,12 @@ import {
   type ChecklistStatus, type DocumentType, type GoldLoanRequestData,
 } from '@mmgc/domain';
 import {
-  NotFoundError, SettingNotSetError, StaleEditError, ValidationError, assertCan, branchScope, getRequiredSetting, getSetting, parseInput, recordAudit, type Actor,
+  NotFoundError, SettingNotSetError, StaleEditError, ValidationError, assertCan, branchScope, completeActionItemsByDedupeKey, getRequiredSetting, getSetting,
+  parseInput, recordAudit, type Actor,
 } from '@mmgc/platform';
 import { assertFlaggedLoanPolicy } from './flagged';
 import { cancelRequest, raiseRequest, resubmitRequest } from '@mmgc/workflow';
-import { approvedGoldRatesOn, dayLabel, freeAppraisal } from './appraisal';
+import { appraisalCompletedItemKey, approvedGoldRatesOn, dayLabel, freeAppraisal } from './appraisal';
 
 /** The settings `documents.checklists` entry the journey uses. */
 export const GOLD_LOAN_CHECKLIST_TYPE = 'GOLD_LOAN';
@@ -311,6 +312,8 @@ export async function submitGoldLoanRequest(db: DbOrTx, actor: Actor, input: unk
     const r = await raiseRequest(tx, actor, {
       type: 'GOLD_LOAN', customerId: a.customerId, amountPaise: data.amountPaise, appraisalId: a.id, loanId: null, data,
     });
+    // Final review M1: the appraiser's hand-back ("continue the gold loan") is done once the appraisal is used.
+    await completeActionItemsByDedupeKey(tx, appraisalCompletedItemKey(a.id), actor.staffId);
     // Last in the transaction (audit chain lock).
     await recordAudit(tx, {
       actorStaffId: actor.staffId, action: 'appraisal.used_by_request', entityType: 'appraisal', entityId: a.id,
