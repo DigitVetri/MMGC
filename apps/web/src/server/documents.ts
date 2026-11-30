@@ -48,15 +48,6 @@ export async function authenticateRoute(permission: Permission): Promise<RouteAu
   return { ok: true, user: { ...user, actor } };
 }
 
-/** Same-origin check for state-changing POSTs to route handlers (server actions get this from Next.js). */
-export function isSameOrigin(req: Request): boolean {
-  const origin = req.headers.get('origin');
-  if (!origin) return false;
-  const allowed = new Set([new URL(req.url).origin]);
-  if (process.env.APP_ORIGIN) allowed.add(new URL(process.env.APP_ORIGIN).origin);
-  return allowed.has(origin);
-}
-
 /** File links live this long; after that the documents view must be reloaded (no long-lived or shareable URLs). */
 export const DOCUMENT_LINK_TTL_MS = 15 * 60 * 1000;
 
@@ -116,28 +107,3 @@ export async function routeError(e: unknown): Promise<{ status: number; body: Ro
 
 /** Upload request cap: the 10 MB file limit plus room for the multipart envelope and the small text fields. */
 export const UPLOAD_BODY_CAP = 10 * 1024 * 1024 + 256 * 1024;
-
-/**
- * Reads a request body but stops (and cancels the stream) as soon as it passes `cap` bytes, whatever the
- * Content-Length said (or when there is none: chunked uploads). Returns null when the body is too large.
- */
-export async function readCappedBody(req: Request, cap: number): Promise<Uint8Array | null> {
-  if (!req.body) return new Uint8Array(0);
-  const reader = req.body.getReader();
-  const parts: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > cap) {
-      await reader.cancel().catch(() => undefined);
-      return null;
-    }
-    parts.push(value);
-  }
-  const out = new Uint8Array(total);
-  let at = 0;
-  for (const p of parts) { out.set(p, at); at += p.byteLength; }
-  return out;
-}

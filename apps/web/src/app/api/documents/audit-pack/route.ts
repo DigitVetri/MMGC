@@ -2,7 +2,11 @@
 // so it cannot be triggered by a link or a prefetch; streamAuditPack writes the audit row and the timeline event.
 import { streamAuditPack } from '@mmgc/kyc';
 import { getDb } from '@/server/db';
-import { authenticateRoute, getFilesS3, isSameOrigin, routeError, routeTranslations } from '@/server/documents';
+import { authenticateRoute, getFilesS3, routeError, routeTranslations } from '@/server/documents';
+import { isSameOrigin, readCappedBody } from '@/server/route-guards';
+
+/** The form carries a customer id and a reason: a few hundred bytes. */
+const BODY_CAP = 16 * 1024;
 
 export const dynamic = 'force-dynamic';
 
@@ -15,7 +19,9 @@ export async function POST(req: Request) {
   const auth = await authenticateRoute('documents.auditPack');
   if (!auth.ok) return text(auth.message, auth.status);
   try {
-    const fd = await req.formData();
+    const raw = await readCappedBody(req.body, BODY_CAP);
+    if (raw === null) return text(t('errors.refused'), 413);
+    const fd = await new Response(raw, { headers: { 'content-type': req.headers.get('content-type') ?? '' } }).formData();
     const customerId = fd.get('customerId');
     const reason = fd.get('reason');
     // Streamed: one stored file at a time from S3, never the whole pack in memory (the audit row is written first).

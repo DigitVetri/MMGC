@@ -14,19 +14,12 @@ import { ValidationError } from '@mmgc/platform';
 import { runAction } from '@/server/action';
 import { requireUser } from '@/server/session';
 import { runInWorker } from '../_lib/jobs';
-import { BodyTooLargeError, isMultipart, readCappedBody } from '../_lib/upload-body';
+import { isMultipart, isSameOrigin, readCappedBody } from '@/server/route-guards';
 
 export const dynamic = 'force-dynamic';
 
-function sameOrigin(req: Request): boolean {
-  const origin = req.headers.get('origin');
-  if (!origin) return false;
-  const expected = process.env.APP_ORIGIN ? new URL(process.env.APP_ORIGIN).origin : new URL(req.url).origin;
-  return origin === expected;
-}
-
 export async function POST(req: Request): Promise<Response> {
-  if (!sameOrigin(req)) return Response.json({ status: 'error', message: 'This upload did not come from this app.' }, { status: 403 });
+  if (!isSameOrigin(req)) return Response.json({ status: 'error', message: 'This upload did not come from this app.' }, { status: 403 });
   const contentType = req.headers.get('content-type');
   if (!isMultipart(contentType)) return Response.json({ status: 'error', message: 'Send the file as a form upload.' }, { status: 415 });
   // Only a declared size is checked before signing in is verified; the body itself is read after requireUser.
@@ -35,15 +28,12 @@ export async function POST(req: Request): Promise<Response> {
   let tooLarge = false;
   const state = await runAction(async () => {
     const user = await requireUser({ permission: 'import.run', forAction: true });
-    let body: Uint8Array;
-    try {
-      body = await readCappedBody(req.body, BODY_CAP);
-    } catch (e) {
-      if (!(e instanceof BodyTooLargeError)) throw e;
+    const body = await readCappedBody(req.body, BODY_CAP);
+    if (body === null) {
       tooLarge = true;
       throw new ValidationError(TOO_LARGE, { file: TOO_LARGE });
     }
-    const fd = await new Response(Buffer.from(body), { headers: { 'content-type': contentType! } }).formData();
+    const fd = await new Response(body, { headers: { 'content-type': contentType! } }).formData();
     const file = fd.get('file');
     if (!(file instanceof File) || file.size === 0) throw new ValidationError('Choose a file first.', { file: 'Choose a file' });
     const bytes = new Uint8Array(await file.arrayBuffer());

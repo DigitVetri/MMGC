@@ -6,6 +6,7 @@
 // and the decoders themselves run sandboxed with a concurrency cap (@mmgc/kyc decode-sandbox).
 import { randomBytes } from 'node:crypto';
 import { can } from '@mmgc/platform';
+import { isSameOrigin, readCappedBody } from '@/server/route-guards';
 import { getCurrentUser, requireUser } from '@/server/session';
 import {
   AADHAAR_MOBILE_FIELD_MAX, AADHAAR_QR_TEXT_MAX, AADHAAR_UPLOAD_MAX_BYTES, type AadhaarScanResponse,
@@ -34,49 +35,12 @@ function rateLimited(staffId: string): boolean {
   return false;
 }
 
-/** Reads the body, counting bytes as they arrive; null as soon as it exceeds `max` (the rest is not read). */
-async function readBody(req: Request, max: number): Promise<Uint8Array<ArrayBuffer> | null> {
-  if (!req.body) return new Uint8Array(new ArrayBuffer(0));
-  const reader = req.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > max) {
-      await reader.cancel().catch(() => {});
-      return null;
-    }
-    chunks.push(value);
-  }
-  const out = new Uint8Array(new ArrayBuffer(total));
-  let at = 0;
-  for (const c of chunks) {
-    out.set(c, at);
-    at += c.byteLength;
-  }
-  return out;
-}
-
 function json(body: AadhaarScanResponse, status = 200): Response {
   return Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
 }
 
-/** Same rule as Next's server-action CSRF check: the Origin's host must be this request's (forwarded) host. */
-function sameOrigin(req: Request): boolean {
-  const origin = req.headers.get('origin');
-  if (!origin) return false;
-  const host = req.headers.get('x-forwarded-host')?.split(',')[0]?.trim() || req.headers.get('host');
-  try {
-    return !!host && new URL(origin).host === host;
-  } catch {
-    return false;
-  }
-}
-
 export async function POST(req: Request): Promise<Response> {
-  if (!sameOrigin(req)) return json({ ok: false, error: 'FORBIDDEN' }, 403);
+  if (!isSameOrigin(req)) return json({ ok: false, error: 'FORBIDDEN' }, 403);
   if (!(await getCurrentUser())) return json({ ok: false, error: 'SIGNED_OUT' }, 401);
   const user = await requireUser({ forAction: true }); // pending sign-in steps redirect, as on every page
   if (!can(user.roles, 'customers.create') && !can(user.roles, 'customers.edit')) return json({ ok: false, error: 'FORBIDDEN' }, 403);
@@ -84,7 +48,7 @@ export async function POST(req: Request): Promise<Response> {
   if (rateLimited(user.staff.id)) return json({ ok: false, error: 'RATE_LIMITED' }, 429);
 
   if (Number(req.headers.get('content-length') ?? 0) > MAX_BODY_BYTES) return json({ ok: false, error: 'BAD_REQUEST' }, 413);
-  const body = await readBody(req, MAX_BODY_BYTES);
+  const body = await readCappedBody(req.body, MAX_BODY_BYTES);
   if (!body) return json({ ok: false, error: 'BAD_REQUEST' }, 413);
   let fd: FormData;
   try {

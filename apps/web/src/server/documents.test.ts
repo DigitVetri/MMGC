@@ -5,7 +5,7 @@ vi.mock('./session', () => ({ getCurrentUser: vi.fn() }));
 vi.mock('next-intl/server', () => ({ getTranslations: async () => (k: string) => k }));
 vi.mock('./request', () => ({ getRequestInfo: async () => ({ ip: null, userAgent: null }) }));
 
-const { DOCUMENT_LINK_TTL_MS, documentFileUrl, isSameOrigin, signDocumentLink, verifyDocumentLink } = await import('./documents');
+const { DOCUMENT_LINK_TTL_MS, documentFileUrl, signDocumentLink, verifyDocumentLink } = await import('./documents');
 
 beforeAll(() => {
   process.env.APP_ENCRYPTION_KEY ??= 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=';
@@ -32,16 +32,5 @@ describe('document file links', () => {
   it('builds the file URL with the token and no personal data', () => {
     const url = documentFileUrl(DOC, STAFF, { download: true });
     expect(url).toMatch(new RegExp(`^/api/documents/${DOC}/file\\?t=\\d+\\.[A-Za-z0-9_-]{43}&download=1$`));
-  });
-});
-
-describe('isSameOrigin', () => {
-  it('accepts only a matching Origin header', () => {
-    const req = (origin: string | null) => new Request('http://localhost:3200/api/documents/upload', {
-      method: 'POST', headers: origin ? { origin } : {},
-    });
-    expect(isSameOrigin(req('http://localhost:3200'))).toBe(true);
-    expect(isSameOrigin(req('https://evil.example'))).toBe(false);
-    expect(isSameOrigin(req(null))).toBe(false);
   });
 });

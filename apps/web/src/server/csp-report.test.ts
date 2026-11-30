@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cspReportLimiter, readCapped, summariseCspReport } from './csp-report';
+import { cspReportLimiter, summariseCspReport } from './csp-report';
 import { buildCsp, responseSecurityHeaders } from './security-headers';
 
 describe('summariseCspReport', () => {
@@ -46,18 +46,6 @@ describe('cspReportLimiter (per client IP)', () => {
     const allow = cspReportLimiter(1, 60_000, 2);
     expect([allow('a', 0), allow('b', 0), allow('c', 0)]).toEqual([true, true, true]);
     expect(allow('a', 1)).toBe(true); // forgotten when the map was reset
-  });
-});
-
-const streamOf = (chunks: string[]) => new ReadableStream<Uint8Array>({
-  start(c) { for (const x of chunks) c.enqueue(new TextEncoder().encode(x)); c.close(); },
-});
-
-describe('readCapped', () => {
-  it('reads the body up to the cap without trusting Content-Length', async () => {
-    expect(await readCapped(streamOf(['{"a":', '1}']), 100)).toBe('{"a":1}');
-    expect(await readCapped(streamOf(['x'.repeat(60), 'y'.repeat(60)]), 100)).toBeNull();
-    expect(await readCapped(null, 100)).toBe('');
   });
 });
 

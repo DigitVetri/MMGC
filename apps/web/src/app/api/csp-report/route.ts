@@ -1,5 +1,6 @@
 import { ipKey } from '@mmgc/platform';
-import { cspReportLimiter, readCapped, summariseCspReport } from '@/server/csp-report';
+import { cspReportLimiter, summariseCspReport } from '@/server/csp-report';
+import { readCappedText } from '@/server/route-guards';
 import { getRequestInfo } from '@/server/request';
 
 const MAX_BYTES = 16 * 1024;
@@ -11,7 +12,7 @@ export async function POST(req: Request): Promise<Response> {
   const { ip } = await getRequestInfo();
   if (!allow(ipKey(ip) ?? 'unknown')) return new Response(null, { status: 204 });
   // The body is read with a hard byte cap; Content-Length is not trusted.
-  const text = await readCapped(req.body, MAX_BYTES);
+  const text = await readCappedText(req.body, MAX_BYTES);
   if (text === null) return new Response(null, { status: 413 });
   let body: unknown = null;
   try {

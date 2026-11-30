@@ -7,9 +7,8 @@ import { DOCUMENT_TYPES, type DocumentType } from '@mmgc/domain';
 import { DOCUMENT_MAX_BYTES, uploadCustomerDocument } from '@mmgc/kyc';
 import { ValidationError, idempotencyPayloadHash, withIdempotency } from '@mmgc/platform';
 import { getDb } from '@/server/db';
-import {
-  UPLOAD_BODY_CAP, authenticateRoute, getFilesS3, isSameOrigin, readCappedBody, routeError, routeTranslations,
-} from '@/server/documents';
+import { UPLOAD_BODY_CAP, authenticateRoute, getFilesS3, routeError, routeTranslations } from '@/server/documents';
+import { isMultipart, isSameOrigin, readCappedBody } from '@/server/route-guards';
 import { IDEMPOTENCY_FIELD } from '@/lib/idempotency';
 
 export const dynamic = 'force-dynamic';
@@ -21,16 +20,16 @@ export async function POST(req: Request) {
   if (!auth.ok) return NextResponse.json({ ok: false, message: auth.message }, { status: auth.status });
   const tooLarge = () => NextResponse.json({ ok: false, message: t('upload.tooLarge'), fieldErrors: { file: t('upload.tooLarge') } }, { status: 413 });
   const contentType = req.headers.get('content-type') ?? '';
-  if (!/^multipart\/form-data;\s*boundary=/i.test(contentType)) {
+  if (!isMultipart(contentType)) {
     return NextResponse.json({ ok: false, message: t('upload.failed') }, { status: 415 });
   }
   if (Number(req.headers.get('content-length') ?? '0') > UPLOAD_BODY_CAP) return tooLarge();
   try {
-    const raw = await readCappedBody(req, UPLOAD_BODY_CAP);
+    const raw = await readCappedBody(req.body, UPLOAD_BODY_CAP);
     if (raw === null) return tooLarge();
     let fd: FormData;
     try {
-      fd = await new Response(raw as Uint8Array<ArrayBuffer>, { headers: { 'content-type': contentType } }).formData();
+      fd = await new Response(raw, { headers: { 'content-type': contentType } }).formData();
     } catch {
       throw new ValidationError(t('upload.failed'));
     }
