@@ -10,3 +10,9 @@
 | 7 Funding | Expected loss | **MD-set loss table** by risk band × repayment record. |
 | 8 Accounts | Accounting export format | **Open — ask MMGC's CA** (remind). Build Tally Prime XML + generic Excel export. |
 | 9 HRMS | Attendance proof | **Location (geofence / field task) + selfie.** |
+
+## Decisions 30 Nov 2026 (product owner)
+- Document verification by the uploader: an MD admin setting (whether the uploader may verify their own document); every self-verify is audited. No silent default — until the MD sets it, the two-person rule applies (uploader cannot verify own upload).
+- Gold-loan resubmit after "sent back": staff may keep the same appraisal or choose another completed appraisal of the same customer; submit-time checks re-run on the chosen one.
+- Scheme choice reason: required only when a best-fit recommendation exists and staff choose a different scheme.
+- Stage 2 may be merged to main once its final review fixes are re-checked and CI is fully green.
