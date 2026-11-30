@@ -2,9 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { makeStaff } from '@mmgc/platform/testing';
 import {
-  assertCashAllowed, bookGoldLoan, cancelPayout, checkPayout,
-  generateLoanDocuments, getLoanDetail, goldLotPhotoS3Key, jewelPhotoS3Key, listLoans, listPayouts, noFundingCheck, preparePayout,
-  submitGoldLoanRequest,
+  generateLoanDocuments, getLoanDetail, goldLotPhotoS3Key, jewelPhotoS3Key, listLoans, noFundingCheck, submitGoldLoanRequest,
 } from './index';
 
 let t: TestDb;
@@ -23,10 +21,7 @@ describe('lending 3a contract', () => {
   it('track stubs throw "not implemented: 3a-<track>"', async () => {
     const { actor } = await makeStaff(t.db, { roles: ['MD'] });
     const cases: Array<[string, () => Promise<unknown>]> = [
-      // 3a-B (appraisal) is implemented: see appraisal.test.ts.
-      ['D', () => assertCashAllowed(t.db, 1n, 'CASH')], ['D', () => preparePayout(t.db, actor, {})], ['D', () => checkPayout(t.db, actor, {})],
-      ['D', () => cancelPayout(t.db, actor, {})], ['D', () => listPayouts(t.db, actor, {})],
-      ['D', () => t.db.transaction((tx) => bookGoldLoan(tx, actor, { requestId: 'r', payoutId: 'p', businessDate: '2026-11-28', referencePhotoKeys: [] }))],
+      // 3a-B (appraisal) and 3a-D (payout, booking) are implemented: see appraisal.test.ts and payout.test.ts.
       ['F', () => submitGoldLoanRequest(t.db, actor, {})], ['F', () => getLoanDetail(t.db, actor, 'l')], ['F', () => listLoans(t.db, actor, {})],
       ['E', () => generateLoanDocuments(t.db, actor, 'l')],
     ];
