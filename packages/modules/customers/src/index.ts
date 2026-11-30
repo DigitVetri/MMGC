@@ -8,4 +8,3 @@ export * from './relationships';
 export * from './loans-read';
 export * from './customer360';
 export * from './loans-export';
-export { notImplemented } from './not-implemented';
