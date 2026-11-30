@@ -52,6 +52,7 @@ export const ACTION_ITEM_KINDS = {
   'customers.aadhaarQrMismatch': { manualDone: false },
   'customers.aadhaarQrNameOnly': { manualDone: false },
   'customers.aadhaarQrPossibleDuplicate': { manualDone: false },
+  'customers.qrPhotoNotStored': { manualDone: true },
   'security.auditChainBroken': { manualDone: false },
   'security.backupFailed': { manualDone: false },
   'security.repeatedLocks': { manualDone: false },

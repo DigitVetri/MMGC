@@ -1,5 +1,5 @@
 // Stage 2 final review I7 + I9 (decision 30 Nov): verify an existing customer's Aadhaar with a UIDAI-signed Secure QR,
-// and keep the photo UIDAI signed as the customer's photo (registration does the same through storeVerifiedQrPhoto).
+// and keep the photo UIDAI signed as the customer's photo (registration does the same through prepareQrPhoto + storeQrPhoto).
 import type { S3Client } from '@aws-sdk/client-s3';
 import { z } from 'zod';
 import { actionItems, and, customerPhones, customers, eq, inArray, isNull, kycSecrets, sql, type DbOrTx } from '@mmgc/db';
@@ -22,7 +22,8 @@ export type AadhaarQrMismatch = 'NAME' | 'DOB' | 'LAST4';
 export type AadhaarQrReviewReason = 'NAME_ONLY' | 'POSSIBLE_DUPLICATE';
 
 export type VerifyAadhaarQrResult =
-  | { status: 'VERIFIED'; photoStored: boolean }
+  /** photoStored is set by the web action: the QR photo was converted and is stored right after the commit (N3). */
+  | { status: 'VERIFIED'; photoStored?: boolean }
   /** Nothing changed on the record except "scanned, unverified"; Compliance has an item to confirm (with a reason) or close. */
   | { status: 'NEEDS_REVIEW'; reason: AadhaarQrReviewReason }
   | { status: 'MISMATCH'; mismatches: AadhaarQrMismatch[] }
@@ -60,26 +61,43 @@ export async function openAadhaarQrReviews(db: DbOrTx, customerId: string): Prom
   return AADHAAR_QR_REVIEW_KINDS.filter((k) => rows.some((r) => r.kind === k));
 }
 
+/** A QR photo converted to JPEG / WebP, ready to store. */
+export interface QrPhoto { mime: 'image/jpeg' | 'image/webp'; bytes: Uint8Array }
+
 /**
- * I9: stores the photo from a VERIFIED Secure QR as the customer's PHOTO document (source QR, vault/ prefix like every
- * identity image). Only call it for a QR whose signature is UIDAI's and whose details matched the record: the decoder
- * only ever sees bytes UIDAI signed. The photo is optional, so a photo that cannot be converted returns false.
+ * I9 + N3: converts the JPEG 2000 photo of a decoded QR in the decode sandbox (which may queue). Call it BEFORE the
+ * action transaction opens, never inside it. The photo is optional: no photo, or one that cannot be converted, is null.
  */
-export async function storeVerifiedQrPhoto(
-  db: DbOrTx, s3: S3Client, actor: Actor, customerId: string, decoded: Pick<AadhaarQrDecoded, 'photoJp2'>,
-): Promise<boolean> {
-  if (!decoded.photoJp2) return false;
-  let photo: { mime: 'image/jpeg' | 'image/webp'; bytes: Uint8Array };
+export async function prepareQrPhoto(decoded: Pick<AadhaarQrDecoded, 'photoJp2'>): Promise<QrPhoto | null> {
+  if (!decoded.photoJp2) return null;
   try {
-    photo = await convertAadhaarPhoto(decoded.photoJp2);
+    return await convertAadhaarPhoto(decoded.photoJp2);
   } catch {
-    return false;
+    return null;
   }
+}
+
+/**
+ * N3, for "Verify with Aadhaar QR": the converted photo of a QR text, only when its signature is UIDAI's (the decoder
+ * then only ever saw bytes UIDAI signed). Stored only if the verification then says VERIFIED (the same QR text).
+ */
+export async function prepareVerifiedQrPhoto(qrText: string): Promise<QrPhoto | null> {
+  const certificates = uidaiCertificates();
+  if (certificates.length === 0) return null;
+  const read = readAadhaarQr(String(qrText ?? '').trim().slice(0, 20_000), { certificatesPem: certificates });
+  return read.ok && read.signature === 'VALID' ? prepareQrPhoto(read.decoded) : null;
+}
+
+/**
+ * I9: stores a converted photo from a VERIFIED Secure QR as the customer's PHOTO document (source QR, vault/ prefix like
+ * every identity image). N3: call it AFTER the action committed, on the pool: it puts the object to S3 first and then
+ * writes the document row in its own short transaction, so no lock is held while S3 is slow.
+ */
+export async function storeQrPhoto(db: DbOrTx, s3: S3Client, actor: Actor, customerId: string, photo: QrPhoto): Promise<void> {
   await uploadCustomerDocument(db, s3, actor, {
     customerId, type: 'PHOTO', source: 'QR',
     file: { bytes: photo.bytes, mime: photo.mime, name: `aadhaar-qr-photo.${photo.mime === 'image/jpeg' ? 'jpg' : 'webp'}` },
   });
-  return true;
 }
 
 /**
@@ -112,8 +130,8 @@ function compare(
  * I7: "Verify with Aadhaar QR" for an existing customer (customers.edit for the customer's branch). The server reads
  * the QR text itself and needs a UIDAI signature; then the name, DOB and last 4 must match the record (compare).
  * - Match: aadhaar_qr_status VERIFIED (+ scanned at, name on ID, empty DOB / last 4 filled), AADHAAR_UNVERIFIED cleared,
- *   timeline EDITED + RISK_FLAGS_CHANGED, audit customer.aadhaarQrVerified, an open mismatch item closed, and the QR
- *   photo stored as the customer's photo (I9).
+ *   timeline EDITED + RISK_FLAGS_CHANGED, audit customer.aadhaarQrVerified, open QR items closed. The caller stores the
+ *   QR photo after its commit (I9 + N3: prepareVerifiedQrPhoto before the transaction, storeQrPhoto after it).
  * - Details differ: stays unverified (status UNVERIFIED, scanned at), audit customer.aadhaarQrMismatch with the field
  *   names, and a Compliance item (closed by a later match).
  * - Not UIDAI-signed: nothing changes; a wrong signature also raises the Compliance item (possible forged QR).
@@ -128,7 +146,7 @@ function compare(
  * IMPORTED_UNCHECKED is not touched: Compliance clears it after review (clearImportedUnchecked).
  */
 export async function verifyCustomerAadhaarQr(
-  db: DbOrTx, s3: S3Client, actor: Actor, customerId: string, qrText: string, opts: { confirmReason?: string } = {},
+  db: DbOrTx, actor: Actor, customerId: string, qrText: string, opts: { confirmReason?: string } = {},
 ): Promise<VerifyAadhaarQrResult> {
   const confirming = opts.confirmReason !== undefined;
   const ref = await getCustomerRef(db, actor, customerId, confirming ? 'customers.review' : 'customers.edit');
@@ -222,17 +240,16 @@ export async function verifyCustomerAadhaarQr(
       });
     }
     await closeQrItems(tx, ref.id, actor.staffId);
-    const photoStored = await storeVerifiedQrPhoto(tx, s3, actor, ref.id, read.decoded);
     await recordAudit(tx, {
       actorStaffId: actor.staffId, action: 'customer.aadhaarQrVerified', entityType: 'customer', entityId: ref.id,
       before: { qrStatus: c.aadhaarQrStatus, riskFlags: c.riskFlags },
       after: {
-        cid: ref.cid, qrStatus: 'VERIFIED', idLast4: fill.aadhaarLast4 ?? vault?.last4 ?? c.aadhaarLast4, filled, photoStored,
+        cid: ref.cid, qrStatus: 'VERIFIED', idLast4: fill.aadhaarLast4 ?? vault?.last4 ?? c.aadhaarLast4, filled,
         ...(confirming ? { confirmedByCompliance: true, duplicateCids: overridden } : {}),
       },
       reason: confirmReason ?? undefined, ip: actor.ip,
     });
-    return { status: 'VERIFIED', photoStored } as const;
+    return { status: 'VERIFIED' } as const;
   });
 }
 

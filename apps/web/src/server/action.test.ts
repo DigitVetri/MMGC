@@ -20,13 +20,14 @@ vi.mock('./session', () => ({ requireUser }));
 const db = vi.hoisted(() => ({ fake: 'db' }));
 vi.mock('./db', () => ({ getDb: () => db, inActionTransaction: <T,>(f: () => Promise<T>) => f() }));
 const withIdempotency = vi.hoisted(() => vi.fn());
-vi.mock('@mmgc/platform', async (orig) => ({ ...(await orig<typeof import('@mmgc/platform')>()), withIdempotency }));
+const createActionItem = vi.hoisted(() => vi.fn());
+vi.mock('@mmgc/platform', async (orig) => ({ ...(await orig<typeof import('@mmgc/platform')>()), withIdempotency, createActionItem }));
 
 const { gatedAction, runAction } = await import('./action');
 const { ForbiddenError, IDEMPOTENCY_KEY_FIELD, ValidationError, idempotencyPayloadHash, toAuditJson } = await import('@mmgc/platform');
 const { IDEMPOTENCY_FIELD } = await import('@/lib/idempotency');
 
-beforeEach(() => { requireUser.mockReset(); withIdempotency.mockReset(); });
+beforeEach(() => { requireUser.mockReset(); withIdempotency.mockReset(); createActionItem.mockReset(); });
 
 describe('runAction', () => {
   it('turns a Postgres invalid-text error (22P02) into a plain-English message', async () => {
@@ -109,11 +110,11 @@ describe('gatedAction idempotency (D3)', () => {
     fd.set(IDEMPOTENCY_FIELD, '0b6f3c1e-1f0a-4d6e-9a54-0c8f4f2b9a11');
     const fn = vi.fn(async () => ({ message: 'done' }));
     await gatedAction({ idempotency: { form: fd, action: 'test.save' } }, fn);
-    expect(fn).toHaveBeenCalledWith(user, tx);
+    expect(fn).toHaveBeenCalledWith(user, tx, expect.objectContaining({ afterCommit: expect.any(Function) }));
     requireUser.mockResolvedValueOnce(user);
     const plain = vi.fn(async () => ({}));
     await gatedAction({ idempotency: false }, plain);
-    expect(plain).toHaveBeenCalledWith(user, db);
+    expect(plain).toHaveBeenCalledWith(user, db, expect.objectContaining({ afterCommit: expect.any(Function) }));
   });
   it('a repeat returns the stored result without running the body', async () => {
     requireUser.mockResolvedValueOnce(user);
@@ -202,3 +203,92 @@ describe('gatedAction idempotency (T0 review)', () => {
   });
 });
 
+describe('gatedAction prepare + afterCommit (N3: no slow work while the action transaction holds locks)', () => {
+  const user = { staff: { id: 's1' }, actor: { staffId: 's1', roles: ['MD'], branchId: 'b', ip: null } };
+  const keyed = () => {
+    const fd = new FormData();
+    fd.set(IDEMPOTENCY_FIELD, '0b6f3c1e-1f0a-4d6e-9a54-0c8f4f2b9a11');
+    return { form: fd, action: 'test.save' };
+  };
+  /** withIdempotency stand-in that records when its transaction is open; `commit` decides whether the commit succeeds. */
+  function txLog(commit: 'ok' | 'fail' = 'ok') {
+    const log: string[] = [];
+    withIdempotency.mockImplementationOnce(async (_db: unknown, _a: unknown, _k: string, _n: string, run: (t: unknown) => Promise<unknown>) => {
+      log.push('begin');
+      const r = await run({ fake: 'tx' });
+      if (commit === 'fail') { log.push('rollback'); throw new Error('commit failed'); }
+      log.push('commit');
+      return r;
+    });
+    return log;
+  }
+
+  it('prepare runs after the gate and before the transaction; its result reaches the body', async () => {
+    requireUser.mockResolvedValueOnce(user);
+    const log = txLog();
+    const prepare = vi.fn(async (u: unknown) => { log.push('prepare'); return { photo: (u as typeof user).actor.staffId }; });
+    const fn = vi.fn(async (_u: unknown, _db: unknown, ctx: { prepared: { photo: string } }) => { log.push(`body:${ctx.prepared.photo}`); return {}; });
+    await gatedAction({ idempotency: keyed(), prepare }, fn);
+    expect(log).toEqual(['prepare', 'begin', 'body:s1', 'commit']);
+  });
+
+  it('afterCommit tasks run only after the commit, on the pool, in order', async () => {
+    requireUser.mockResolvedValueOnce(user);
+    const log = txLog();
+    const r = await gatedAction({ idempotency: keyed() }, async (_u, _db, ctx) => {
+      ctx.afterCommit({ name: 'one', run: async (pool) => { log.push(`one:${(pool as unknown) === db}`); } });
+      ctx.afterCommit({ name: 'two', run: async () => { log.push('two'); } });
+      log.push('body');
+      return { message: 'saved' };
+    });
+    expect(r).toEqual({ status: 'ok', message: 'saved' });
+    expect(log).toEqual(['begin', 'body', 'commit', 'one:true', 'two']);
+  });
+
+  it('never runs a task when the body fails, the commit fails, or the result is a replay', async () => {
+    const task = vi.fn(async () => {});
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      requireUser.mockResolvedValueOnce(user);
+      txLog();
+      await gatedAction({ idempotency: keyed() }, async (_u, _db, ctx) => { ctx.afterCommit({ name: 't', run: task }); throw new Error('body failed'); });
+      requireUser.mockResolvedValueOnce(user);
+      txLog('fail');
+      const r = await gatedAction({ idempotency: keyed() }, async (_u, _db, ctx) => { ctx.afterCommit({ name: 't', run: task }); return {}; });
+      expect(r).toMatchObject({ status: 'error' });
+      requireUser.mockResolvedValueOnce(user);
+      withIdempotency.mockResolvedValueOnce({ message: 'stored' });
+      await gatedAction({ idempotency: keyed() }, async (_u, _db, ctx) => { ctx.afterCommit({ name: 't', run: task }); return {}; });
+    } finally { spy.mockRestore(); }
+    expect(task).not.toHaveBeenCalled();
+  });
+
+  it('a failing task never fails the saved action: logged by task, error name and reference only, and an action item is raised', async () => {
+    requireUser.mockResolvedValueOnce(user);
+    txLog();
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const r = await gatedAction({ idempotency: keyed() }, async (_u, _db, ctx) => {
+        ctx.afterCommit({
+          name: 'customers.qrPhoto',
+          run: async () => { throw Object.assign(new Error('PutObject failed for vault/customers/x 9876543210'), { name: 'S3ServiceException' }); },
+          failureItem: { kind: 'customers.qrPhotoNotStored', assigneeStaffId: 's1', params: { cid: 'CID0001' } },
+        });
+        return { data: { cid: 'CID0001' } };
+      });
+      expect(r).toEqual({ status: 'ok', data: { cid: 'CID0001' } });
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(spy.mock.calls[0]![1]).toEqual({ task: 'customers.qrPhoto', name: 'S3ServiceException', ref: expect.stringMatching(/^[A-Z0-9]{8}$/) });
+      expect(JSON.stringify(spy.mock.calls)).not.toContain('9876543210');
+      const ref = (spy.mock.calls[0]![1] as { ref: string }).ref;
+      expect(createActionItem).toHaveBeenCalledWith(db, { kind: 'customers.qrPhotoNotStored', assigneeStaffId: 's1', params: { cid: 'CID0001', ref } });
+    } finally { spy.mockRestore(); }
+  });
+
+  it('without idempotency, tasks run after the body returns', async () => {
+    requireUser.mockResolvedValueOnce(user);
+    const log: string[] = [];
+    await gatedAction({ idempotency: false }, async (_u, _db, ctx) => { ctx.afterCommit({ name: 'x', run: async () => { log.push('task'); } }); log.push('body'); return {}; });
+    expect(log).toEqual(['body', 'task']);
+  });
+});

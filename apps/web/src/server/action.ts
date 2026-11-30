@@ -2,8 +2,10 @@ import 'server-only';
 import { randomBytes } from 'node:crypto';
 import { permanentRedirect, redirect, unstable_rethrow } from 'next/navigation';
 import { getTranslations } from 'next-intl/server';
-import { isInvalidTextRepresentation, type DbOrTx } from '@mmgc/db';
-import { DomainError, ValidationError, idempotencyPayloadHash, withIdempotency, type Permission } from '@mmgc/platform';
+import { isInvalidTextRepresentation, type Db, type DbOrTx } from '@mmgc/db';
+import {
+  DomainError, ValidationError, createActionItem, idempotencyPayloadHash, withIdempotency, type ActionItemInput, type Permission,
+} from '@mmgc/platform';
 import type { ActionState } from '@/lib/action-state';
 import { IDEMPOTENCY_FIELD } from '@/lib/idempotency';
 import { getDb, inActionTransaction } from './db';
@@ -27,8 +29,10 @@ function errorCode(e: unknown): string | undefined {
  * D2: server logs carry only the error name, code and a correlation reference — never the message, stack or cause
  * (Drizzle messages contain query parameters, i.e. personal data). The reference is shown to the user to quote to IT.
  */
+const newRef = () => randomBytes(5).toString('hex').toUpperCase().slice(0, 8);
+
 function logUnexpected(e: unknown): string {
-  const ref = randomBytes(5).toString('hex').toUpperCase().slice(0, 8);
+  const ref = newRef();
   const name = e instanceof Error ? e.name : typeof e;
   console.error('[action] unexpected error', { name, code: errorCode(e) ?? null, ref });
   return ref;
@@ -55,8 +59,13 @@ export async function runAction<T = unknown>(fn: () => Promise<ActionResult<T>>)
  * The standard server action: checks the signed-in user (and permission) inside runAction, so a gate
  * failure is shown as form state instead of crashing the page. Redirects (sign in, pending steps) pass through.
  */
-export interface ActionGate {
+export interface ActionGate<P = undefined> {
   permission?: Permission;
+  /**
+   * N3: slow work the body needs (e.g. converting a photo in the decode sandbox), run after the gate and BEFORE the
+   * action transaction opens; the result reaches the body as `ctx.prepared`. Runs again on a replay (keep it read-only).
+   */
+  prepare?: (user: CurrentUser) => Promise<P>;
   allowPending?: boolean;
   /**
    * D3: every mutating form action passes its FormData and a stable action name ('staff.create'). The form's hidden
@@ -96,13 +105,58 @@ function formFields(fd: FormData): [string, string][] {
  * The body of a server action. `db` is the database to use: for an idempotent action it is the transaction the
  * idempotency key commits in (I6); otherwise the pool.
  */
-export type ActionBody<T> = (user: CurrentUser, db: DbOrTx) => Promise<ActionResult<T>>;
+export type ActionBody<T, P = undefined> = (user: CurrentUser, db: DbOrTx, ctx: ActionContext<P>) => Promise<ActionResult<T>>;
 
-export async function gatedAction<T = unknown>(gate: ActionGate, fn: ActionBody<T>): Promise<ActionState<T>> {
-  const { idempotency, ...auth } = gate;
+/**
+ * N3: work that must not run while the action transaction is open — after the first audit row it holds the company-wide
+ * audit-chain lock (and any row locks) until commit, so S3 puts, AI calls and sandbox work wait until after it.
+ */
+export interface AfterCommitTask {
+  /** Stable name for the log line ('customers.qrPhoto'). */
+  name: string;
+  /** Runs on the pool after a successful commit (never on a replay, never when the body or the commit failed). */
+  run: (db: Db) => Promise<void>;
+  /** Raised when `run` fails (the failure reference is added as params.ref), so a person can finish the work by hand. */
+  failureItem?: ActionItemInput;
+}
+
+export interface ActionContext<P> {
+  /** What gate.prepare returned (undefined without one). */
+  prepared: P;
+  /** Queues a task for after the commit. A failing task is logged (task, error name, reference) and never fails the action. */
+  afterCommit(task: AfterCommitTask): void;
+}
+
+/** Runs queued after-commit tasks one by one; a failure is logged by name + reference and raises its action item. */
+async function runAfterCommit(tasks: AfterCommitTask[]): Promise<void> {
+  for (const task of tasks) {
+    try {
+      await task.run(getDb());
+    } catch (e) {
+      const ref = newRef();
+      console.error('[action] after-commit task failed', { task: task.name, name: e instanceof Error ? e.name : typeof e, ref });
+      if (!task.failureItem) continue;
+      try {
+        await createActionItem(getDb(), { ...task.failureItem, params: { ...task.failureItem.params, ref } });
+      } catch (itemError) {
+        console.error('[action] after-commit failure item not raised', { task: task.name, name: itemError instanceof Error ? itemError.name : typeof itemError, ref });
+      }
+    }
+  }
+}
+
+export async function gatedAction<T = unknown, P = undefined>(gate: ActionGate<P>, fn: ActionBody<T, P>): Promise<ActionState<T>> {
+  const { idempotency, prepare, ...auth } = gate;
   return runAction<T>(async () => {
     const user = await requireUser({ ...auth, forAction: true });
-    if (!idempotency) return fn(user, getDb());
+    const prepared = (prepare ? await prepare(user) : undefined) as P;
+    const tasks: AfterCommitTask[] = [];
+    const ctx: ActionContext<P> = { prepared, afterCommit: (task) => { tasks.push(task); } };
+    if (!idempotency) {
+      const r = await fn(user, getDb(), ctx);
+      await runAfterCommit(tasks);
+      return r;
+    }
     if (auth.permission && NEVER_STORED.has(auth.permission)) {
       throw new Error(`${auth.permission} actions must use idempotency: false (their result is a secret)`);
     }
@@ -115,7 +169,7 @@ export async function gatedAction<T = unknown>(gate: ActionGate, fn: ActionBody<
       idempotency.action,
       async (tx) => {
         try {
-          return await inActionTransaction(() => fn(user, tx));
+          return await inActionTransaction(() => fn(user, tx, ctx));
         } catch (e) {
           // A redirect() after the change is the action's result: keep it, so a double-tap redirects instead of running again.
           const target = redirectTarget(e);
@@ -125,6 +179,8 @@ export async function gatedAction<T = unknown>(gate: ActionGate, fn: ActionBody<
       },
       { payloadHash: idempotencyPayloadHash(formFields(idempotency.form)) },
     );
+    // Committed (a replay never queued anything): now the work that must not hold the transaction's locks.
+    await runAfterCommit(tasks);
     if (isStoredRedirect(result)) {
       const { url, type, status } = result.redirect;
       if (status === 308) permanentRedirect(url, type);

@@ -151,7 +151,8 @@
   "actionItems": {
     "aadhaarQrMismatch": "The Aadhaar QR scanned for {cid} does not match the record. Check the customer.",
     "aadhaarQrNameOnly": "The Aadhaar QR scanned for {cid} matches by name only. Confirm the person's identity.",
-    "aadhaarQrPossibleDuplicate": "The Aadhaar QR scanned for {cid} matches other customers ({candidates}). Check before confirming."
+    "aadhaarQrPossibleDuplicate": "The Aadhaar QR scanned for {cid} matches other customers ({candidates}). Check before confirming.",
+    "qrPhotoNotStored": "The photo from an Aadhaar QR you scanned could not be saved (reference {ref}). Open the customer and upload their photo."
   },
   "qrReview": {
     "title": "Open Aadhaar QR checks",

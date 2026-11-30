@@ -3,11 +3,11 @@ import { revalidatePath } from 'next/cache';
 import { DuplicateCustomerError, findDuplicateCandidates, registerCustomer, type DedupeInput, type DuplicateCandidate } from '@mmgc/customers';
 import { normalizeMobile, type MobileMatchResult } from '@mmgc/domain';
 import { ValidationError } from '@mmgc/platform';
-import { storeVerifiedQrPhoto } from '@mmgc/kyc';
-import { getFilesS3 } from '@/server/documents';
+import { prepareQrPhoto, type QrPhoto } from '@mmgc/kyc';
 import type { ActionState } from '@/lib/action-state';
 import { gatedAction, json, runAction, str } from '@/server/action';
 import { getDb } from '@/server/db';
+import { qrPhotoTask } from '@/server/qr-photo';
 import { requireUser } from '@/server/session';
 import { mobileMatch, readQr, type QrReadFailure } from './qr';
 import { buildRegisterInput, toDuplicateNotice, verifiedQrForPhoto, type DuplicateNotice } from './register-input';
@@ -50,23 +50,25 @@ export async function findDuplicatesAction(input: DedupeInput): Promise<ActionSt
  * Step 5: save. `payload` is the wizard's JSON (toRegisterPayload); `qrText` (optional) is re-read here, and
  * buildRegisterInput derives every QR-dependent value from that server read (see register-input.ts).
  * A duplicate that appeared since step 4 comes back as `{ duplicates }` so the wizard can show it again.
+ * N3: registration holds the CID counter and the audit-chain lock until commit, so the QR photo is converted (decode
+ * sandbox) before the transaction and stored (S3) after the commit; a photo failure never undoes the registration.
  */
 export async function registerCustomerAction(_p: ActionState, fd: FormData): Promise<ActionState<RegisterResult>> {
-  return gatedAction<RegisterResult>({ permission: 'customers.create', idempotency: { form: fd, action: 'customers.register' } }, async (user, db) => {
-    const qrText = str(fd, 'qrText').trim();
-    const read = qrText ? readQr(qrText) : null;
-    const serverQr = read?.ok ? { summary: read.summary, matchMobile: (m: string) => mobileMatch(read, m) } : null;
-    const input = buildRegisterInput(json(fd, 'payload'), serverQr);
-    try {
-      const r = await registerCustomer(db, user.actor, input);
-      // I9: the photo UIDAI signed becomes the customer's photo (only for a VERIFIED QR). It is optional: a failure here
-      // never undoes the registration (the upload runs in its own savepoint).
+  return gatedAction<RegisterResult, { input: ReturnType<typeof buildRegisterInput>; photo: QrPhoto | null }>({
+    permission: 'customers.create', idempotency: { form: fd, action: 'customers.register' },
+    prepare: async () => {
+      const qrText = str(fd, 'qrText').trim();
+      const read = qrText ? readQr(qrText) : null;
+      const serverQr = read?.ok ? { summary: read.summary, matchMobile: (m: string) => mobileMatch(read, m) } : null;
+      const input = buildRegisterInput(json(fd, 'payload'), serverQr);
+      // I9: only the photo UIDAI signed (a VERIFIED QR) becomes the customer's photo.
       const qr = verifiedQrForPhoto(input, read);
-      if (qr) {
-        await storeVerifiedQrPhoto(db, await getFilesS3(), user.actor, r.customerId, qr).catch((e: unknown) => {
-          console.error('[registration] the QR photo was not stored', { name: e instanceof Error ? e.name : typeof e });
-        });
-      }
+      return { input, photo: qr ? await prepareQrPhoto(qr) : null };
+    },
+  }, async (user, db, { prepared, afterCommit }) => {
+    try {
+      const r = await registerCustomer(db, user.actor, prepared.input);
+      if (prepared.photo) afterCommit(qrPhotoTask(user.actor, r.customerId, prepared.photo));
       revalidatePath('/customers');
       return { data: r };
     } catch (e) {

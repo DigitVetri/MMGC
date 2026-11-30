@@ -444,13 +444,14 @@ export async function registerCustomer(db: DbOrTx, actor: Actor, input: unknown)
   return guardDuplicateDisclosure(db, actor, 'REGISTER', () => db.transaction(async (tx) => {
     // The CID counter row is locked until commit, so registrations run one at a time from here on and the duplicate
     // check below sees every customer committed before it (two people saving the same phone at once cannot both pass).
-    // Minor 6: an import commit holds this row for its whole run; wait at most 5 seconds for it, then say so.
+    // Minor 6: an import commit holds this row for its whole run; wait at most 5 seconds for it, then say so. N3: the
+    // message is neutral — another registration or an import can be what holds it.
     await tx.execute(sql`SET LOCAL lock_timeout = '5s'`);
     let cid: string;
     try {
       cid = await nextCid(tx);
     } catch (e) {
-      if (isLockNotAvailable(e)) throw new ConflictError('An import is being committed right now. Try again in a minute.');
+      if (isLockNotAvailable(e)) throw new ConflictError('Another change is being saved; try again in a moment.');
       throw e;
     }
     await tx.execute(sql`SET LOCAL lock_timeout TO DEFAULT`);

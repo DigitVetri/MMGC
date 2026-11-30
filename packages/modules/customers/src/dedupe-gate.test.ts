@@ -220,7 +220,7 @@ describe('a long import commit does not hold registrations for minutes (minor 6)
     while (!locked) await new Promise((r) => setTimeout(r, 5));
     const started = Date.now();
     try {
-      await expect(registerCustomer(t.db, ops.actor, base())).rejects.toThrow(/An import is being committed/);
+      await expect(registerCustomer(t.db, ops.actor, base())).rejects.toThrow('Another change is being saved; try again in a moment.');
       expect(Date.now() - started).toBeLessThan(9000);
     } finally {
       release();

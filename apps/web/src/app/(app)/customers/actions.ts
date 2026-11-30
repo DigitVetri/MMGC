@@ -1,13 +1,13 @@
 'use server';
 import { z } from 'zod';
 import { clearImportedUnchecked, revealKycSecret, setMarketingConsent } from '@mmgc/customers';
-import { closeAadhaarQrReview, verifyCustomerAadhaarQr, type VerifyAadhaarQrResult } from '@mmgc/kyc';
-import { getFilesS3 } from '@/server/documents';
+import { closeAadhaarQrReview, prepareVerifiedQrPhoto, verifyCustomerAadhaarQr, type QrPhoto, type VerifyAadhaarQrResult } from '@mmgc/kyc';
 import { revalidatePath } from 'next/cache';
 import { getTranslations } from 'next-intl/server';
 import type { ActionState } from '@/lib/action-state';
 import { gatedAction, runAction, str } from '@/server/action';
 import { getDb } from '@/server/db';
+import { qrPhotoTask } from '@/server/qr-photo';
 import { requireUser } from '@/server/session';
 import { loadCustomerPage, parseCustomerSort, type CustomerPageData } from './list-rows';
 
@@ -59,10 +59,23 @@ export async function setMarketingConsentAction(_p: ActionState, fd: FormData): 
  * the server (UIDAI signature, then name + DOB + last 4 against the record). The result holds no personal data.
  */
 export async function verifyAadhaarQrAction(_p: ActionState<VerifyAadhaarQrResult>, fd: FormData): Promise<ActionState<VerifyAadhaarQrResult>> {
-  return gatedAction<VerifyAadhaarQrResult>({ permission: 'customers.edit', idempotency: { form: fd, action: 'customers.verifyAadhaarQr' } }, async (user, db) => {
-    const r = await verifyCustomerAadhaarQr(db, await getFilesS3(), user.actor, str(fd, 'customerId'), str(fd, 'qrText'));
+  return verifyQr(fd, 'customers.edit', 'customers.verifyAadhaarQr');
+}
+
+/**
+ * Both QR verifications. N3: the QR photo is converted (decode sandbox) before the action transaction opens and stored
+ * after it commits — only when this QR verified the customer (I9) — so no lock is held during sandbox or S3 work.
+ */
+function verifyQr(fd: FormData, permission: 'customers.edit' | 'customers.review', action: string, confirmReason?: string) {
+  return gatedAction<VerifyAadhaarQrResult, QrPhoto | null>({
+    permission, idempotency: { form: fd, action }, prepare: () => prepareVerifiedQrPhoto(str(fd, 'qrText')),
+  }, async (user, db, { prepared: photo, afterCommit }) => {
+    const customerId = str(fd, 'customerId');
+    const r = await verifyCustomerAadhaarQr(db, user.actor, customerId, str(fd, 'qrText'), confirmReason === undefined ? {} : { confirmReason });
     revalidatePath('/customers', 'layout');
-    return { data: r };
+    if (r.status !== 'VERIFIED' || !photo) return { data: r };
+    afterCommit(qrPhotoTask(user.actor, customerId, photo));
+    return { data: { ...r, photoStored: true } };
   });
 }
 
@@ -71,11 +84,7 @@ export async function verifyAadhaarQrAction(_p: ActionState<VerifyAadhaarQrResul
  * same QR again with what they checked (customers.review). The reason is audited; the result holds no personal data.
  */
 export async function confirmAadhaarQrAction(_p: ActionState<VerifyAadhaarQrResult>, fd: FormData): Promise<ActionState<VerifyAadhaarQrResult>> {
-  return gatedAction<VerifyAadhaarQrResult>({ permission: 'customers.review', idempotency: { form: fd, action: 'customers.confirmAadhaarQr' } }, async (user, db) => {
-    const r = await verifyCustomerAadhaarQr(db, await getFilesS3(), user.actor, str(fd, 'customerId'), str(fd, 'qrText'), { confirmReason: str(fd, 'reason') });
-    revalidatePath('/customers', 'layout');
-    return { data: r };
-  });
+  return verifyQr(fd, 'customers.review', 'customers.confirmAadhaarQr', str(fd, 'reason'));
 }
 
 /** m11: Compliance closes the open QR checks for a customer after review (customers.review, reason audited). */
