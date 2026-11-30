@@ -1,5 +1,7 @@
 // Stage 3a integration (G): the gold-loan journey through every track's screens, shared by the functional spec and the
 // viewport/accessibility matrix spec. Panels are opened by URL (?open=…), so the same steps work on a phone.
+import { createHash } from 'node:crypto';
+import { crc32, deflateSync } from 'node:zlib';
 import { expect, type Page } from '@playwright/test';
 import { and, desc, documents, eq, ledgerEntries, loans, payouts, requests, type Db } from '@mmgc/db';
 import { E2E } from './fixtures';
@@ -8,6 +10,24 @@ import type { JourneySeed } from './stage3a-journey-seed';
 
 // A tiny PNG (1×1) for the jewel photo and the bank payment proof.
 export const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+
+/**
+ * A 1×1 PNG whose pixel comes from `seed`, so each run's payment proof is a different file: the same file (by its hash)
+ * never evidences two live payouts (money review M-3), and the matrix spec runs the journey once per screen size.
+ */
+export function uniquePng(seed: string): Buffer {
+  const chunk = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type, 'latin1'), data]);
+    const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+    const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(body) >>> 0);
+    return Buffer.concat([len, body, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(1, 0); ihdr.writeUInt32BE(1, 4); ihdr[8] = 8; ihdr[9] = 6; // 8-bit RGBA
+  const px = createHash('sha256').update(seed).digest().subarray(0, 3);
+  const raw = Buffer.from([0, px[0]!, px[1]!, px[2]!, 255]); // filter byte + one RGBA pixel
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
 
 /** Called on each screen of the journey (the matrix spec runs axe and the sideways-scroll check here). */
 export type ScreenCheck = (page: Page, screen: string) => Promise<void>;
@@ -126,7 +146,7 @@ export async function goldLoanJourney(page: Page, db: Db, seed: JourneySeed, che
   await source.selectOption((await source.locator('option', { hasText: 'Journey current account' }).getAttribute('value'))!);
   await expect(prep.getByLabel('Customer\'s bank account')).toHaveValue(/.+/); // the customer's vault account (last 4 only)
   await prep.getByLabel('UTR / UPI reference').fill(`UTR${seed.run}0001`);
-  await prep.getByLabel('Payment proof').setInputFiles({ name: 'utr.png', mimeType: 'image/png', buffer: PNG });
+  await prep.getByLabel('Payment proof').setInputFiles({ name: 'utr.png', mimeType: 'image/png', buffer: uniquePng(`proof:${seed.run}`) });
   await expect(prep.getByText('✓ utr.png')).toBeVisible();
   await check(page, 'payout to prepare');
   await prep.getByRole('button', { name: 'Prepare payout' }).click();

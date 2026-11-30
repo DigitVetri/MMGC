@@ -47,6 +47,8 @@ test('the MD previews the agreement wording, is told about a bad placeholder, an
   await expect(body).toHaveValue('## Agreement\n\nLoan {{loanNo}} for {{customerName}}.\n\n{{schemeTerms}}');
 
   await page.getByLabel('Note (optional)').fill('E2E wording');
+  // The editor starts from the current version's status (a FINAL when a booking spec published one): save a DRAFT here.
+  await page.getByLabel('Mark as DRAFT').check();
   await page.getByRole('button', { name: `Save as version ${next}` }).click();
   await expect(page.getByText(`Saved as version ${next}.`, { exact: false })).toBeVisible();
   await expect(page.getByText(`Current English version: ${next}`)).toBeVisible();
