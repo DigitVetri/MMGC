@@ -1,19 +1,20 @@
 // Owner: 3a track F (Gold-loan journey). Replace the body, keep the signature.
 import { z } from 'zod';
 import {
-  alias, and, appraisals, branches, customers, desc, documents, eq, inArray, isNull, jewels, requests, schemeVersions, schemes, sql, staff,
-  count, type Db, type DbOrTx,
+  alias, and, appraisalGoldRates, appraisals, branches, count, customers, desc, documents, eq, goldRates, inArray, isNull, jewels, max,
+  requests, schemeVersions, schemes, sql, staff, type Db, type DbOrTx,
 } from '@mmgc/db';
 import {
-  CHECKLIST_STATUSES, appraisalEligibilitySchema, appraisalValuationSchema, goldLoanRequestDataSchema, isBookableSchemeConfig, isUuid,
+  CHECKLIST_STATUSES, addDays, appraisalEligibilitySchema, todayIST, appraisalValuationSchema, goldLoanRequestDataSchema, isBookableSchemeConfig, isUuid,
   parseStoredSchemeConfig, positivePaiseString, type AppraisalEligibilitySnapshot, type AppraisalStatus, type AppraisalValuationSnapshot,
   type ChecklistStatus, type DocumentType, type GoldLoanRequestData,
 } from '@mmgc/domain';
 import {
-  NotFoundError, ValidationError, assertCan, branchScope, getSetting, parseInput, type Actor,
+  NotFoundError, SettingNotSetError, StaleEditError, ValidationError, assertCan, branchScope, getRequiredSetting, getSetting, parseInput, recordAudit, type Actor,
 } from '@mmgc/platform';
 import { cancelRequest, raiseRequest, resubmitRequest } from '@mmgc/workflow';
 import { freeAppraisal } from './appraisal';
+import { currentGoldRates } from './gold-rates';
 
 /** The settings `documents.checklists` entry the journey uses. */
 export const GOLD_LOAN_CHECKLIST_TYPE = 'GOLD_LOAN';
@@ -34,7 +35,12 @@ const choiceInput = z.object({
   checklist: z.array(checklistItemInput).max(60),
 });
 const submitInput = choiceInput.extend({ appraisalId: uuid('an appraisal') }).strict();
-const resubmitInput = choiceInput.extend({ requestId: uuid('a request'), expectedVersion: z.number().int().min(1) }).strict();
+const resubmitInput = choiceInput.extend({
+  requestId: uuid('a request'),
+  expectedVersion: z.number().int().min(1),
+  /** Another COMPLETED appraisal of the same customer (product owner, 30 Nov); omitted or the request's own = keep it. */
+  appraisalId: uuid('an appraisal').optional(),
+}).strict();
 const cancelInput = z.object({
   requestId: uuid('a request'),
   expectedVersion: z.number().int().min(1),
@@ -58,7 +64,71 @@ interface AppraisalForChoice {
   customerId: string;
   branchId: string;
   status: AppraisalStatus;
+  rateDate: string | null;
   eligibility: unknown;
+}
+
+const choiceColumns = {
+  id: appraisals.id, customerId: appraisals.customerId, branchId: appraisals.branchId, status: appraisals.status,
+  rateDate: appraisals.rateDate, eligibility: appraisals.eligibility,
+};
+
+/** Where an appraisal's gold rate stands against setting appraisal.maxRateAgeDays (for the journey's warning). */
+export interface JourneyRateCheck {
+  /** NOT_SET = no MD has set the setting (submit is refused); LAST_DAY = today is the last day it can be used. */
+  state: 'OK' | 'LAST_DAY' | 'TOO_OLD' | 'NOT_SET';
+  maxRateAgeDays: number | null;
+  /** The last business date a loan may be booked on this rate (null while the setting is not set). */
+  lastDay: string | null;
+}
+
+/** appraisal.maxRateAgeDays (required, no default) against the appraisal's rate date, as booking (track D) reads it. */
+export async function journeyRateCheck(db: DbOrTx, rateDate: string, today: string = todayIST()): Promise<JourneyRateCheck> {
+  let maxAge: number;
+  try {
+    maxAge = await getRequiredSetting(db, 'appraisal.maxRateAgeDays');
+  } catch (e) {
+    if (e instanceof SettingNotSetError) return { state: 'NOT_SET', maxRateAgeDays: null, lastDay: null };
+    throw e;
+  }
+  const lastDay = addDays(rateDate, maxAge);
+  return { state: lastDay < today ? 'TOO_OLD' : lastDay === today ? 'LAST_DAY' : 'OK', maxRateAgeDays: maxAge, lastDay };
+}
+
+/**
+ * The same gold-rate refusals as booking (bookGoldLoan, track D), caught before the request goes for approval:
+ * the appraisal's rate date must be within appraisal.maxRateAgeDays of today (refused while the setting is not set),
+ * and every purity's pinned rate must still be the approved rate of that date (a later approval of the same day
+ * replaces it — same order as currentGoldRates: decided, then proposed, then id).
+ */
+async function assertRatesCurrent(db: DbOrTx, a: AppraisalForChoice, today: string): Promise<void> {
+  if (!a.rateDate) throw new ValidationError('This appraisal has no gold rate. Ask the appraiser to complete it again.');
+  const check = await journeyRateCheck(db, a.rateDate, today);
+  if (check.state === 'NOT_SET') {
+    throw new ValidationError('An MD must first set the oldest gold rate a loan may use (Appraisals → Settings → Age of the gold rate at booking).');
+  }
+  if (check.state === 'TOO_OLD') {
+    throw new ValidationError(
+      `The appraisal used the gold rate of ${a.rateDate}, more than ${check.maxRateAgeDays} day(s) ago. Appraise the gold again at today's rate.`,
+    );
+  }
+  const [pinned, purities, current] = await Promise.all([
+    db.select({ purity: appraisalGoldRates.purity, goldRateId: appraisalGoldRates.goldRateId, status: goldRates.status, rateDate: goldRates.rateDate })
+      .from(appraisalGoldRates).innerJoin(goldRates, eq(goldRates.id, appraisalGoldRates.goldRateId))
+      .where(eq(appraisalGoldRates.appraisalId, a.id)),
+    db.selectDistinct({ purity: jewels.purityPpt }).from(jewels).where(eq(jewels.appraisalId, a.id)),
+    // TODO(G): swap to approvedGoldRatesOn(db, a.rateDate, purities) (track B's shared helper, same ordering) at integration.
+    currentGoldRates(db, a.rateDate),
+  ]);
+  for (const { purity } of purities) {
+    const pin = pinned.find((p) => p.purity === purity);
+    const approved = current.find((c) => c.purity === purity);
+    if (!pin || pin.status !== 'APPROVED' || pin.rateDate !== a.rateDate || !approved || approved.rateDate !== a.rateDate || approved.id !== pin.goldRateId) {
+      throw new ValidationError(
+        `The ${purity} gold rate the appraisal used is no longer the approved rate of ${a.rateDate}. Appraise the gold again at the approved rate.`,
+      );
+    }
+  }
 }
 
 /**
@@ -84,6 +154,13 @@ async function buildRequestData(db: DbOrTx, a: AppraisalForChoice, input: z.infe
     .where(and(eq(schemeVersions.schemeId, input.schemeId), eq(schemeVersions.version, input.schemeVersion)));
   if (!scheme || scheme.loanType !== 'GOLD') throw new ValidationError('This scheme was not found. Choose another scheme.', { schemeId: 'Choose a scheme from the list' });
   if (!scheme.active) throw new ValidationError('This scheme has been switched off since the appraisal. Choose another scheme.', { schemeId: 'Choose an active scheme' });
+  // Controller decision (28 Nov): only the scheme's latest version is offered; an MD's later edit means the appraisal's
+  // eligibility was worked out on old rules. (Whether booking must refuse it too is an open MMGC question.)
+  const [{ latest } = { latest: null }] = await db.select({ latest: max(schemeVersions.version) }).from(schemeVersions)
+    .where(eq(schemeVersions.schemeId, input.schemeId));
+  if (latest !== input.schemeVersion) {
+    throw new ValidationError('This scheme changed after the appraisal; check eligibility again.', { schemeId: 'This scheme has a newer version' });
+  }
   const stored = parseStoredSchemeConfig(scheme.config);
   if (!isBookableSchemeConfig(stored)) {
     throw new ValidationError('This scheme version still needs an MD to choose some of its rules. Choose another scheme.', { schemeId: 'Choose another scheme' });
@@ -183,48 +260,84 @@ export async function submitGoldLoanRequest(db: Db, actor: Actor, input: unknown
   const scope = branchScope(actor, 'requests.raise');
   return db.transaction(async (tx) => {
     const [a] = await tx
-      .select({ id: appraisals.id, customerId: appraisals.customerId, branchId: appraisals.branchId, status: appraisals.status, eligibility: appraisals.eligibility })
+      .select(choiceColumns)
       .from(appraisals)
       .where(and(eq(appraisals.id, v.appraisalId), scope ? eq(appraisals.branchId, scope) : undefined))
       .for('update');
     if (!a) throw new NotFoundError('This appraisal was not found.');
     assertCan(actor, 'requests.raise', { branchId: a.branchId });
     if (a.status !== 'COMPLETED') throw new ValidationError(STATUS_MESSAGE[a.status]);
+    await assertRatesCurrent(tx, a, todayIST());
     const data = await buildRequestData(tx, a, v);
     await tx.update(appraisals).set({ status: 'USED', version: sql`${appraisals.version} + 1` }).where(eq(appraisals.id, a.id));
     const r = await raiseRequest(tx, actor, {
       type: 'GOLD_LOAN', customerId: a.customerId, amountPaise: data.amountPaise, appraisalId: a.id, loanId: null, data,
+    });
+    // Last in the transaction (audit chain lock).
+    await recordAudit(tx, {
+      actorStaffId: actor.staffId, action: 'appraisal.used_by_request', entityType: 'appraisal', entityId: a.id,
+      before: { status: 'COMPLETED' }, after: { status: 'USED', requestId: r.requestId, ref: r.ref }, ip: actor.ip,
     });
     return { requestId: r.requestId, ref: r.ref };
   });
 }
 
 /**
- * requests.raise: a RETURNED gold-loan request goes back for approval with a new scheme / amount / checklist choice on
- * the same appraisal (checked exactly as on submit), through the workflow's resubmitRequest. To use a different
- * appraisal, cancel the request (cancelGoldLoanRequest frees the appraisal) and start again.
+ * requests.raise: a RETURNED gold-loan request goes back for approval with a new scheme / amount / checklist choice,
+ * checked exactly as on submit (gold rate age and approval, latest scheme version, eligibility, checklist), through the
+ * workflow's resubmitRequest. Staff keep the request's appraisal or choose another COMPLETED appraisal of the same
+ * customer (product owner, 30 Nov): the choice is then checked against that appraisal, and the workflow frees the old
+ * appraisal and marks the new one USED in its own transaction (it locks the request and checks expectedVersion, so of two
+ * sends at the same moment only one goes through). A send on an out-of-date version is refused here before the workflow.
  */
-export async function resubmitGoldLoanRequest(db: Db, actor: Actor, input: unknown): Promise<{ requestId: string }> {
+export async function resubmitGoldLoanRequest(db: Db, actor: Actor, input: unknown): Promise<{ requestId: string; ref: string }> {
   assertCan(actor, 'requests.raise');
   const v = parseInput(resubmitInput, input);
   const scope = branchScope(actor, 'requests.raise');
   const [r] = await db
-    .select({ id: requests.id, type: requests.type, status: requests.status, appraisalId: requests.appraisalId, branchId: requests.branchId })
+    .select({
+      id: requests.id, ref: requests.ref, type: requests.type, status: requests.status, appraisalId: requests.appraisalId, branchId: requests.branchId,
+      customerId: requests.customerId, version: requests.version,
+    })
     .from(requests)
     .where(and(eq(requests.id, v.requestId), scope ? eq(requests.branchId, scope) : undefined));
   if (!r || r.type !== 'GOLD_LOAN' || !r.appraisalId) throw new NotFoundError('This request was not found.');
   assertCan(actor, 'requests.raise', { branchId: r.branchId });
+  if (r.version !== v.expectedVersion) throw new StaleEditError();
   if (r.status !== 'RETURNED') throw new ValidationError('Only a request that was sent back can be sent again.');
-  const [a] = await db
-    .select({ id: appraisals.id, customerId: appraisals.customerId, branchId: appraisals.branchId, status: appraisals.status, eligibility: appraisals.eligibility })
-    .from(appraisals).where(eq(appraisals.id, r.appraisalId));
-  // USED by this request, or freed back to COMPLETED while it was returned (the workflow marks it USED again).
-  if (!a || (a.status !== 'USED' && a.status !== 'COMPLETED')) {
-    throw new ValidationError('This request’s appraisal can no longer be used. Cancel the request and start again.');
+
+  const switching = v.appraisalId !== undefined && v.appraisalId !== r.appraisalId;
+  let a: AppraisalForChoice | undefined;
+  if (switching) {
+    [a] = await db.select(choiceColumns).from(appraisals)
+      .where(and(eq(appraisals.id, v.appraisalId!), scope ? eq(appraisals.branchId, scope) : undefined));
+    if (!a || a.customerId !== r.customerId) {
+      throw new ValidationError('Choose a completed appraisal of this customer.', { appraisalId: 'Choose a completed appraisal of this customer' });
+    }
+    if (a.status !== 'COMPLETED') {
+      throw new ValidationError('This appraisal is not completed, or another request already uses it. Choose another.', { appraisalId: 'Choose a completed appraisal' });
+    }
+    // Freed back to COMPLETED while its own request is sent back: that request still holds it (one open request per appraisal).
+    const [busy] = await db.select({ ref: requests.ref }).from(requests)
+      .where(and(eq(requests.appraisalId, a.id), inArray(requests.status, ['PENDING', 'RETURNED'])));
+    if (busy) {
+      throw new ValidationError(`This appraisal is still on request ${busy.ref}. Cancel that request first, or choose another appraisal.`, {
+        appraisalId: 'Choose an appraisal no other request uses',
+      });
+    }
+  } else {
+    [a] = await db.select(choiceColumns).from(appraisals).where(eq(appraisals.id, r.appraisalId));
+    // USED by this request, or freed back to COMPLETED while it was returned (the workflow marks it USED again).
+    if (!a || (a.status !== 'USED' && a.status !== 'COMPLETED')) {
+      throw new ValidationError('This request’s appraisal can no longer be used. Choose another completed appraisal, or cancel the request.');
+    }
   }
+  await assertRatesCurrent(db, a, todayIST());
   const data = await buildRequestData(db, a, v);
-  await resubmitRequest(db, actor, { requestId: r.id, expectedVersion: v.expectedVersion, data, amountPaise: data.amountPaise });
-  return { requestId: r.id };
+  await resubmitRequest(db, actor, {
+    requestId: r.id, expectedVersion: v.expectedVersion, data, amountPaise: data.amountPaise, ...(switching ? { appraisalId: a.id } : {}),
+  });
+  return { requestId: r.id, ref: r.ref };
 }
 
 /**
@@ -295,6 +408,8 @@ export interface JourneyAppraisalRow {
   metalValuePaise: bigint | null;
   jewelCount: number;
   version: number;
+  /** A PENDING / RETURNED request already on this appraisal (e.g. returned and its appraisal freed): use that request instead. */
+  openRequest: { id: string; ref: string } | null;
 }
 
 /** The customer's appraisals the journey can use or wait for (DRAFT and COMPLETED), newest first. */
@@ -316,7 +431,15 @@ export async function listJourneyAppraisals(db: DbOrTx, actor: Actor, customerId
     .where(and(eq(appraisals.customerId, c.id), inArray(appraisals.status, ['DRAFT', 'COMPLETED'])))
     .orderBy(desc(appraisals.createdAt), desc(appraisals.id))
     .limit(20);
-  return rows.map(({ appraiserId, jewelCount, ...r }) => ({ ...r, waiting: r.status === 'DRAFT' && appraiserId === null, jewelCount: Number(jewelCount ?? 0) }));
+  const open = rows.length === 0 ? [] : await db.select({ appraisalId: requests.appraisalId, id: requests.id, ref: requests.ref }).from(requests)
+    .where(and(inArray(requests.appraisalId, rows.map((r) => r.id)), inArray(requests.status, ['PENDING', 'RETURNED'])));
+  return rows.map(({ appraiserId, jewelCount, ...r }) => {
+    const req = open.find((o) => o.appraisalId === r.id);
+    return {
+      ...r, waiting: r.status === 'DRAFT' && appraiserId === null, jewelCount: Number(jewelCount ?? 0),
+      openRequest: req ? { id: req.id, ref: req.ref } : null,
+    };
+  });
 }
 
 export interface JourneyAppraisal {
@@ -361,12 +484,14 @@ export interface JourneySchemeTerms {
   schemeId: string;
   schemeVersion: number;
   active: boolean;
+  /** The scheme's newest version: when it is not schemeVersion, an MD changed the scheme after the appraisal (refused at submit). */
+  latestVersion: number;
   minAmountPaise: bigint | null;
   maxAmountPaise: bigint | null;
   tenure: { unit: 'DAYS' | 'MONTHS'; count: number } | null;
 }
 
-/** The current state and amount limits of the scheme versions an appraisal offered (hints for the amount step). */
+/** The current state (switched off? replaced by a newer version?) and amount limits of the scheme versions an appraisal offered. */
 export async function journeySchemeTerms(db: DbOrTx, offers: readonly { schemeId: string; schemeVersion: number }[]): Promise<JourneySchemeTerms[]> {
   if (offers.length === 0) return [];
   const rows = await db
@@ -377,10 +502,11 @@ export async function journeySchemeTerms(db: DbOrTx, offers: readonly { schemeId
   return offers.flatMap((o) => {
     const r = rows.find((x) => x.schemeId === o.schemeId && x.version === o.schemeVersion);
     if (!r) return [];
+    const latestVersion = Math.max(...rows.filter((x) => x.schemeId === o.schemeId).map((x) => x.version));
     let config: ReturnType<typeof parseStoredSchemeConfig>['config'] | null = null;
     try { config = parseStoredSchemeConfig(r.config).config; } catch { /* unreadable: no hints */ }
     return [{
-      schemeId: o.schemeId, schemeVersion: o.schemeVersion, active: r.active,
+      schemeId: o.schemeId, schemeVersion: o.schemeVersion, active: r.active, latestVersion,
       minAmountPaise: config?.minAmountPaise ? BigInt(config.minAmountPaise) : null,
       maxAmountPaise: config?.maxAmountPaise ? BigInt(config.maxAmountPaise) : null,
       tenure: config?.tenure ?? null,

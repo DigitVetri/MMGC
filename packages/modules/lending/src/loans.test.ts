@@ -168,7 +168,37 @@ describe('getLoanPage', () => {
   });
 });
 
+describe('imported loans and unreadable schemes', () => {
+  it('an imported loan with a bookable scheme has no balance until its opening anchor is chosen (assign-scheme screen)', async () => {
+    const grc = await seedConcern(db, 'GRC');
+    const scheme = await insertTestScheme(db, grc.id);
+    const c = await seedCustomer(db, (await seedBranch(db, 'HO')).id, 'Anchor Customer');
+    const { loanId } = await seedImportedLoan(db, { customerId: c.id, concernId: grc.id, staffId: md.id, subHead: 'GRC 1100' });
+    await db.update(loans).set(scheme).where(eq(loans.id, loanId));
+    expect((await getLoanDetail(db, md.actor, loanId)).balance).toBeNull();
+    const p = await getLoanPage(db, md.actor, loanId);
+    expect(p).toMatchObject({ accrual: null, accrualProblem: 'IMPORT_ANCHOR', importedBalance: { totalPaise: 5_120_000n } });
+    expect(accrueMock).not.toHaveBeenCalled();
+  });
+  it('a stored config that cannot be read at all does not crash the page', async () => {
+    const grc = await seedConcern(db, 'GRC');
+    const scheme = await insertTestScheme(db, grc.id, { schemaVersion: 7 });
+    const c = await seedCustomer(db, (await seedBranch(db, 'HO')).id, 'Broken Scheme Customer');
+    const { loanId } = await seedImportedLoan(db, { customerId: c.id, concernId: grc.id, staffId: md.id, subHead: 'GRC 1200' });
+    await db.update(loans).set(scheme).where(eq(loans.id, loanId));
+    expect(await getLoanPage(db, md.actor, loanId)).toMatchObject({ accrual: null, accrualProblem: 'NOT_BOOKABLE', loan: { scheme: null } });
+  });
+});
+
 describe('getLoanFile', () => {
+  it('names files from the document’s mime type and the photo key’s last segment', async () => {
+    const [d] = await db.insert(documents).values({
+      customerId: (await db.select({ c: loans.customerId }).from(loans).where(eq(loans.id, ids.native)))[0]!.c, loanId: ids.native,
+      type: 'PAYOUT_RECEIPT', category: 'PAYMENT', s3Key: 'vault/customers/x.y/generated/no-extension', sha256: 'd'.repeat(64), mime: 'application/pdf',
+      sizeBytes: 5, uploadedBy: md.id,
+    }).returning();
+    expect((await getLoanFile(db, ops.actor, ids.native, { kind: 'document', documentId: d!.id })).fileName).toBe('GRC_5970-payout_receipt.pdf');
+  });
   it('serves a document linked to the loan, and refuses one of another loan', async () => {
     expect(await getLoanFile(db, ops.actor, ids.native, { kind: 'document', documentId: ids.doc })).toEqual({
       s3Key: expect.stringMatching(/^vault\/customers\/.+\/generated\/1\.pdf$/), mime: 'application/pdf', fileName: 'GRC_5970-loan_agreement.pdf',

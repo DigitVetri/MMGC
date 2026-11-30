@@ -1,7 +1,7 @@
 // Test-only seed helpers for the journey and loan-page tests (track F). Not exported from the package index.
 import { createHash, randomUUID as uuid4 } from 'node:crypto';
-import { appraisals, customers, eq, goldLots, importBatches, jewels, loanEvents, loans, type Db } from '@mmgc/db';
-import type { AppraisalEligibilitySnapshot } from '@mmgc/domain';
+import { and, appraisalGoldRates, appraisals, desc, customers, eq, goldLots, goldRates, importBatches, jewels, loanEvents, loans, type Db } from '@mmgc/db';
+import { todayIST, type AppraisalEligibilitySnapshot } from '@mmgc/domain';
 
 let cidSeq = 100;
 export async function seedCustomer(db: Db, branchId: string, fullName = 'Kumaravel Ramasamy'): Promise<{ id: string; cid: string }> {
@@ -17,29 +17,51 @@ export const offer = (
   rateBps: 200, interestBasis: 'MONTHLY_RATE', ...over,
 });
 
-const valuation = (metalValuePaise: string) => ({
-  rateDate: '2026-11-28',
-  byPurity: [{ purityPpt: 916, netMg: 20_000, goldRateId: uuid4(), ratePaisePerGram: '720000', valuePaise: metalValuePaise }],
+const valuation = (metalValuePaise: string, rateDate: string, goldRateId: string) => ({
+  rateDate,
+  byPurity: [{ purityPpt: 916, netMg: 20_000, goldRateId, ratePaisePerGram: '720000', valuePaise: metalValuePaise }],
   totalNetMg: 20_000,
   metalValuePaise,
 });
 
-/** A COMPLETED appraisal with two jewels (20 g net in all) and the given frozen eligibility. */
+/** The current APPROVED 916 rate of `rateDate`, or a new one (decided by `deciderId`); `fresh` always adds a newer one. */
+export async function seedApprovedRate(db: Db, rateDate: string, deciderId: string, opts: { fresh?: boolean; ratePaisePerGram?: bigint } = {}): Promise<string> {
+  if (!opts.fresh) {
+    const [cur] = await db.select({ id: goldRates.id }).from(goldRates)
+      .where(and(eq(goldRates.rateDate, rateDate), eq(goldRates.purity, 916), eq(goldRates.status, 'APPROVED')))
+      .orderBy(desc(goldRates.decidedAt), desc(goldRates.proposedAt), desc(goldRates.id)).limit(1);
+    if (cur) return cur.id;
+  }
+  const ratePaisePerGram = opts.ratePaisePerGram ?? 720_000n;
+  const [r] = await db.insert(goldRates).values({ rateDate, purity: 916, ratePaisePerGram, status: 'APPROVED', decidedBy: deciderId, decidedAt: new Date() }).returning();
+  return r!.id;
+}
+
+/**
+ * A COMPLETED appraisal with two 916 jewels (20 g net in all) and the given frozen eligibility, valued at a freshly
+ * APPROVED 916 rate of `rateDate` (default today, IST), pinned in appraisal_gold_rates.
+ */
 export async function seedCompletedAppraisal(
   db: Db,
-  o: { customerId: string; branchId: string; appraiserId: string; eligibility: AppraisalEligibilitySnapshot; status?: 'COMPLETED' | 'USED' },
-): Promise<{ id: string; jewelIds: string[] }> {
+  o: {
+    customerId: string; branchId: string; appraiserId: string; eligibility: AppraisalEligibilitySnapshot; status?: 'COMPLETED' | 'USED';
+    rateDate?: string;
+  },
+): Promise<{ id: string; jewelIds: string[]; goldRateId: string; rateDate: string }> {
+  const rateDate = o.rateDate ?? todayIST();
+  const goldRateId = await seedApprovedRate(db, rateDate, o.appraiserId);
   const [a] = await db.insert(appraisals).values({ customerId: o.customerId, branchId: o.branchId, appraiserStaffId: o.appraiserId }).returning();
   const js = await db.insert(jewels).values([
     { appraisalId: a!.id, lineNo: 1, description: 'Chain', category: 'CHAIN', grossMg: 12_500, stoneMg: 500, netMg: 12_000, testedPurityPpt: 916, purityPpt: 916, testMethod: 'TOUCHSTONE', createdBy: o.appraiserId, photoKeys: [`vault/appraisals/${a!.id}/jewels/x/1.jpg`, `vault/appraisals/${a!.id}/jewels/x/2.png`] },
     { appraisalId: a!.id, lineNo: 2, description: 'Ring', category: 'RING', grossMg: 8_000, stoneMg: 0, netMg: 8_000, testedPurityPpt: 916, purityPpt: 916, testMethod: 'XRF', createdBy: o.appraiserId, huid: 'AB12CD' },
   ]).returning();
   await db.update(appraisals).set({
-    status: 'COMPLETED', completedAt: new Date(), rateDate: '2026-11-28', valuation: valuation('14400000'), eligibility: o.eligibility,
+    status: 'COMPLETED', completedAt: new Date(), rateDate, valuation: valuation('14400000', rateDate, goldRateId), eligibility: o.eligibility,
     totalNetMg: 20_000, metalValuePaise: 14_400_000n,
   }).where(eq(appraisals.id, a!.id));
+  await db.insert(appraisalGoldRates).values({ appraisalId: a!.id, purity: 916, goldRateId });
   if (o.status === 'USED') await db.update(appraisals).set({ status: 'USED' }).where(eq(appraisals.id, a!.id));
-  return { id: a!.id, jewelIds: js.map((j) => j.id) };
+  return { id: a!.id, jewelIds: js.map((j) => j.id), goldRateId, rateDate };
 }
 
 /** A booked-looking NATIVE gold loan: USED appraisal, gold lot with its jewels, DISBURSAL event. */

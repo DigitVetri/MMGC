@@ -85,12 +85,14 @@ export async function listLoans(
 interface LoadedLoan {
   detail: Omit<LoanDetail, 'balance'>;
   stored: StoredSchemeConfig | null;
+  /** The pinned scheme version's stored config could not be read at all (getLoanDetail throws; the page reports it). */
+  schemeUnreadable: boolean;
   roiBpsPerMonth: number | null;
   legacyTerms: unknown;
   branchName: string;
 }
 
-async function loadLoan(db: DbOrTx, actor: Actor, loanId: string): Promise<LoadedLoan> {
+async function loadLoan(db: DbOrTx, actor: Actor, loanId: string, opts: { tolerant?: boolean } = {}): Promise<LoadedLoan> {
   assertCan(actor, 'loans.view');
   if (!isUuid(loanId)) throw new NotFoundError('This loan was not found.');
   const scope = branchScope(actor, 'loans.view');
@@ -137,7 +139,16 @@ async function loadLoan(db: DbOrTx, actor: Actor, loanId: string): Promise<Loade
       .where(and(eq(documents.loanId, row.id), isNull(documents.supersededAt))).orderBy(asc(documents.uploadedAt), asc(documents.id)),
   ]);
 
-  const stored = schemeRow ? parseStoredSchemeConfig(schemeRow.config) : null;
+  let stored: StoredSchemeConfig | null = null;
+  let schemeUnreadable = false;
+  if (schemeRow) {
+    try {
+      stored = parseStoredSchemeConfig(schemeRow.config);
+    } catch (e) {
+      if (!(opts.tolerant && e instanceof SchemeConfigError)) throw e;
+      schemeUnreadable = true;
+    }
+  }
   return {
     detail: {
       id: row.id, subHead: row.subHead, customerId: row.customerId, customerCid: row.customerCid, customerName: row.customerName,
@@ -151,6 +162,7 @@ async function loadLoan(db: DbOrTx, actor: Actor, loanId: string): Promise<Loade
       documents: docs,
     },
     stored,
+    schemeUnreadable,
     roiBpsPerMonth: row.roiBpsPerMonth,
     legacyTerms: row.legacyTerms,
     branchName: row.branchName,
@@ -173,10 +185,16 @@ const toBalance = (a: Accrual): NonNullable<LoanDetail['balance']> => ({
   principalPaise: a.principalPaise, interestPaise: a.interestPaise, penalPaise: a.penalPaise, totalPaise: a.totalPaise, asOf: a.asOf,
 });
 
+/**
+ * Imported (OPENING_BALANCE) loans need the MD's opening anchor for accrue (track A: AS_OF_DATE or ORIGINAL_LOAN_DATE),
+ * which the assign-scheme screen will store (needs a loans column — controller DDL). Until then they have no balance here.
+ */
+const needsOpeningAnchor = (l: Pick<LoanDetail, 'source'>) => l.source === 'IMPORT';
+
 /** loans.view, branch-scoped through the customer; balance from accrue() as of today. */
 export async function getLoanDetail(db: DbOrTx, actor: Actor, loanId: string): Promise<LoanDetail> {
   const loaded = await loadLoan(db, actor, loanId);
-  if (!loaded.stored) return { ...loaded.detail, balance: null };
+  if (!loaded.stored || needsOpeningAnchor(loaded.detail)) return { ...loaded.detail, balance: null };
   const events: LoanEventLike[] = await loanEventsOf(db, loaded.detail.id);
   return { ...loaded.detail, balance: toBalance(accrue(events, loaded.stored, todayIST())) };
 }
@@ -218,10 +236,11 @@ export interface LoanGeneratedDocument {
 }
 
 /**
- * Why the amount due could not be worked out: NOT_BOOKABLE = the pinned scheme version has assumed rules (an MD must
- * re-save it); EVENTS = an event the interest engine cannot apply yet; UNAVAILABLE = anything else (logged with a ref).
+ * Why the amount due could not be worked out: NOT_BOOKABLE = the pinned scheme version has rules an MD has not chosen
+ * (or cannot be read); IMPORT_ANCHOR = an imported loan whose opening anchor is not chosen yet; EVENTS = an event the
+ * interest engine cannot apply yet; UNAVAILABLE = anything else (logged with a ref).
  */
-export type AccrualProblem = 'NOT_BOOKABLE' | 'EVENTS' | 'UNAVAILABLE';
+export type AccrualProblem = 'NOT_BOOKABLE' | 'IMPORT_ANCHOR' | 'EVENTS' | 'UNAVAILABLE';
 
 export interface LoanPageData {
   /** `balance` is the accrual's (null when there is none). */
@@ -250,7 +269,7 @@ export interface LoanPageData {
  * be worked out does not fail the page: the gold, documents and events still show, with the reason (accrualProblem).
  */
 export async function getLoanPage(db: DbOrTx, actor: Actor, loanId: string, asOf: string = todayIST()): Promise<LoanPageData> {
-  const loaded = await loadLoan(db, actor, loanId);
+  const loaded = await loadLoan(db, actor, loanId, { tolerant: true });
   const id = loaded.detail.id;
   const [events, jewelRows, lot, generated, [request]] = await Promise.all([
     loanEventsOf(db, id),
@@ -276,7 +295,9 @@ export async function getLoanPage(db: DbOrTx, actor: Actor, loanId: string, asOf
   let accrual: Accrual | null = null;
   let accrualProblem: AccrualProblem | null = null;
   let accrualRef: string | null = null;
-  if (loaded.stored) {
+  if (loaded.schemeUnreadable || (loaded.stored && loaded.stored.assumed.length > 0)) accrualProblem = 'NOT_BOOKABLE';
+  else if (loaded.stored && needsOpeningAnchor(loaded.detail)) accrualProblem = 'IMPORT_ANCHOR';
+  else if (loaded.stored) {
     try {
       accrual = accrue(events, loaded.stored, asOf);
     } catch (e) {
@@ -325,7 +346,15 @@ export type LoanFileRef =
   | { kind: 'lotPhoto'; index: number };
 
 const PHOTO_MIME: Record<string, string> = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp' };
-const photoMime = (key: string): string => PHOTO_MIME[key.slice(key.lastIndexOf('.') + 1).toLowerCase()] ?? 'application/octet-stream';
+const MIME_EXT: Record<string, string> = { 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+/** The extension of the key's last path segment ('' when it has none). */
+const keyExt = (key: string): string => {
+  const last = key.slice(key.lastIndexOf('/') + 1);
+  const dot = last.lastIndexOf('.');
+  return dot > 0 && /^[a-z0-9]{1,5}$/i.test(last.slice(dot + 1)) ? last.slice(dot + 1).toLowerCase() : '';
+};
+const photoMime = (key: string): string => PHOTO_MIME[keyExt(key)] ?? 'application/octet-stream';
+const withExt = (name: string, ext: string) => (ext ? `${name}.${ext}` : name);
 const notFound = () => new NotFoundError('This file was not found.');
 
 /**
@@ -341,8 +370,7 @@ export async function getLoanFile(db: DbOrTx, actor: Actor, loanId: string, ref:
     const [d] = await db.select({ s3Key: documents.s3Key, mime: documents.mime, type: documents.type }).from(documents)
       .where(and(eq(documents.id, ref.documentId), eq(documents.loanId, loaded.detail.id)));
     if (!d) throw notFound();
-    const ext = d.mime === 'application/pdf' ? 'pdf' : d.s3Key.slice(d.s3Key.lastIndexOf('.') + 1);
-    return { s3Key: d.s3Key, mime: d.mime, fileName: `${base}-${(d.type as DocumentType).toLowerCase()}.${ext}` };
+    return { s3Key: d.s3Key, mime: d.mime, fileName: withExt(`${base}-${(d.type as DocumentType).toLowerCase()}`, MIME_EXT[d.mime] ?? keyExt(d.s3Key)) };
   }
   const lot = loaded.detail.goldLot;
   if (!lot || !Number.isSafeInteger(ref.index) || ref.index < 1) throw notFound();
@@ -362,7 +390,7 @@ export async function getLoanFile(db: DbOrTx, actor: Actor, loanId: string, ref:
   }
   const key = keys[ref.index - 1];
   if (!key) throw notFound();
-  return { s3Key: key, mime: photoMime(key), fileName: `${name}.${key.slice(key.lastIndexOf('.') + 1)}` };
+  return { s3Key: key, mime: photoMime(key), fileName: withExt(name, keyExt(key)) };
 }
 
 /** Status values the list filter offers (LOAN_STATUSES). */
