@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDb, insertTestScheme, type TestDb } from '@mmgc/db/testing';
-import { and, appraisals, auditLog, customers, eq, requests, type Db } from '@mmgc/db';
+import { and, appraisals, auditLog, concerns, customers, eq, requests, type Db } from '@mmgc/db';
 import { ForbiddenError, ValidationError, updateSetting } from '@mmgc/platform';
 import { makeStaff, seedBranch, seedConcern } from '@mmgc/platform/testing';
 import { decideStep, getRequest } from '@mmgc/workflow';
@@ -102,6 +102,23 @@ describe('the journey on the real workflow (G-3)', () => {
     expect([(await getRequest(db, ops.actor, r.requestId)).status, await statusOf(a)]).toEqual(['CANCELLED', 'COMPLETED']);
     // One way to free per case: a cancel frees through B's freeAppraisal (audited), a resubmit swap through C (audited).
     expect(await db.select().from(auditLog).where(and(eq(auditLog.action, 'appraisal.freed'), eq(auditLog.entityId, a)))).toHaveLength(1);
+  });
+});
+
+describe('G-1: no lending under an inactive concern', () => {
+  it('a submit on a scheme whose concern was switched off is refused, nothing is used', async () => {
+    const c = await seedCustomer(db, hoId, 'Concern Off');
+    const off = await seedConcern(db, 'OFFC');
+    const s = await insertTestScheme(db, off.id);
+    const [a] = [(await seedCompletedAppraisal(db, {
+      customerId: c.id, branchId: hoId, appraiserId: appraiser.id,
+      eligibility: { schemes: [offer(s.schemeId, { code: 'OFF' })], bestFitRule: null, bestFit: null },
+    })).id];
+    await db.update(concerns).set({ active: false }).where(eq(concerns.id, off.id));
+    const e = await submitGoldLoanRequest(db, ops.actor, { appraisalId: a!, ...s, amountPaise: '9000000', checklist: [] }).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(ValidationError);
+    expect((e as Error).message).toMatch(/concern/);
+    expect(await statusOf(a!)).toBe('COMPLETED');
   });
 });
 

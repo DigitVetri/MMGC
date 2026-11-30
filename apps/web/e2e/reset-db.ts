@@ -1,5 +1,5 @@
 import pg from 'pg';
-import { branches, concerns, createDb, staff, staffRoles } from '@mmgc/db';
+import { branches, concerns, createDb, settings, staff, staffRoles } from '@mmgc/db';
 import { migrateDatabase } from '@mmgc/db/migrate';
 import { ensureAppDbUser } from '../../worker/src/ops/app-db-user';
 import { ADMIN_URL, E2E_APP_PASSWORD, E2E_APP_USER, E2E_DATABASE_URL, E2E_DB, E2E_ENCRYPTION_KEY, E2E_LOOKUP_KEY } from './env';
@@ -23,6 +23,9 @@ await ensureAppDbUser(owner, { user: E2E_APP_USER, password: E2E_APP_PASSWORD, d
 await owner.end();
 
 const { db, pool } = createDb(E2E_DATABASE_URL, { max: 2 });
+// Stage 3a: approval.limits is required with no default (an MD sets it). The E2E database sets it explicitly once
+// (test value: the OH approves up to ₹2,00,000) so loan requests can be raised; it is not an MMGC rule.
+await db.insert(settings).values({ key: 'approval.limits', version: 1, value: { ohMaxPaise: '20000000' } });
 const [ho] = await db.insert(branches).values({ code: 'HO', name: 'Head Office', address: 'Coimbatore' }).returning();
 const [b2] = await db.insert(branches).values({ code: 'B2', name: 'Tiruppur', address: 'Tiruppur' }).returning();
 await db.insert(concerns).values([{ code: 'AP', name: 'AP' }, { code: 'GRC', name: 'GRC' }, { code: 'MAX', name: 'MAX' }]);

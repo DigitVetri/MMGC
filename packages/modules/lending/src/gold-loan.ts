@@ -1,7 +1,7 @@
 // Owner: 3a track F (Gold-loan journey). Replace the body, keep the signature.
 import { z } from 'zod';
 import {
-  alias, and, appraisalGoldRates, appraisals, branches, count, customers, desc, documents, eq, goldRates, inArray, isNull, jewels, max,
+  alias, and, appraisalGoldRates, appraisals, branches, concerns, count, customers, desc, documents, eq, goldRates, inArray, isNull, jewels, max,
   requests, schemeVersions, schemes, sql, staff, type DbOrTx,
 } from '@mmgc/db';
 import {
@@ -175,12 +175,19 @@ async function buildRequestData(db: DbOrTx, a: AppraisalForChoice, input: z.infe
     throw new ValidationError('This gold is not eligible under the chosen scheme. Choose an eligible scheme.', { schemeId: 'Choose an eligible scheme' });
   }
   const [scheme] = await db
-    .select({ concernId: schemes.concernId, active: schemes.active, loanType: schemes.loanType, config: schemeVersions.config })
+    .select({
+      concernId: schemes.concernId, active: schemes.active, loanType: schemes.loanType, config: schemeVersions.config, concernActive: concerns.active,
+    })
     .from(schemeVersions)
     .innerJoin(schemes, eq(schemes.id, schemeVersions.schemeId))
+    .innerJoin(concerns, eq(concerns.id, schemes.concernId))
     .where(and(eq(schemeVersions.schemeId, input.schemeId), eq(schemeVersions.version, input.schemeVersion)));
   if (!scheme || scheme.loanType !== 'GOLD') throw new ValidationError('This scheme was not found. Choose another scheme.', { schemeId: 'Choose a scheme from the list' });
   if (!scheme.active) throw new ValidationError('This scheme has been switched off since the appraisal. Choose another scheme.', { schemeId: 'Choose an active scheme' });
+  // G-1 (controller rule): no lending under an inactive concern.
+  if (!scheme.concernActive) {
+    throw new ValidationError('This scheme’s concern has been switched off, so no loan can be given under it. Choose another scheme.', { schemeId: 'Choose an active scheme' });
+  }
   // Controller decision (28 Nov): only the scheme's latest version is offered; an MD's later edit means the appraisal's
   // eligibility was worked out on old rules. (Whether booking must refuse it too is an open MMGC question.)
   const [{ latest } = { latest: null }] = await db.select({ latest: max(schemeVersions.version) }).from(schemeVersions)

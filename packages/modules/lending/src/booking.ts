@@ -101,8 +101,10 @@ export async function bookGoldLoan(tx: Tx, actor: Actor, input: BookGoldLoanInpu
     if (e instanceof SchemeConfigError) throw new ValidationError(e.message);
     throw e;
   }
-  const [concern] = await tx.select({ id: concerns.id, code: concerns.code }).from(concerns).where(eq(concerns.id, d.concernId));
+  const [concern] = await tx.select({ id: concerns.id, code: concerns.code, active: concerns.active }).from(concerns).where(eq(concerns.id, d.concernId));
   if (!concern) throw new ValidationError('The concern of this request was not found.');
+  // G-1 (controller rule): no lending under an inactive concern — checked again at booking.
+  if (!concern.active) throw new ValidationError('This loan’s concern has been switched off, so it cannot be booked. Send the request back to choose another scheme.');
   const [cust] = await tx.select({ language: customers.preferredLanguage }).from(customers).where(eq(customers.id, r.customerId));
   // E: the agreement version the loan pins, by E's rule (the customer's language, else English), inside this transaction.
   const template = await currentTemplate(tx, 'LOAN_AGREEMENT', cust?.language ?? 'en');
