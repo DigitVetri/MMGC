@@ -66,12 +66,13 @@ interface AppraisalForChoice {
   branchId: string;
   status: AppraisalStatus;
   rateDate: string | null;
+  version: number;
   eligibility: unknown;
 }
 
 const choiceColumns = {
   id: appraisals.id, customerId: appraisals.customerId, branchId: appraisals.branchId, status: appraisals.status,
-  rateDate: appraisals.rateDate, eligibility: appraisals.eligibility,
+  rateDate: appraisals.rateDate, eligibility: appraisals.eligibility, version: appraisals.version,
 };
 
 /** Where an appraisal's gold rate stands for booking (the journey's note / warning, and the refusals at submit). */
@@ -376,7 +377,9 @@ export async function resubmitGoldLoanRequest(db: DbOrTx, actor: Actor, input: u
   const warned = await assertFlaggedLoanPolicy(db, r.customerId);
   const data = { ...(await buildRequestData(db, a, v)), ...(warned.length ? { riskFlagsWarned: warned } : {}) };
   await resubmitRequest(db, actor, {
-    requestId: r.id, expectedVersion: v.expectedVersion, data, amountPaise: data.amountPaise, ...(switching ? { appraisalId: a.id } : {}),
+    requestId: r.id, expectedVersion: v.expectedVersion, data, amountPaise: data.amountPaise,
+    // M9: the workflow re-checks, under its lock, that the appraisal is still the version this choice was checked against.
+    ...(switching ? { appraisalId: a.id, appraisalVersion: a.version } : {}),
   });
   return { requestId: r.id, ref: r.ref };
 }

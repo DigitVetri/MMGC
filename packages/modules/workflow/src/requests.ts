@@ -65,6 +65,8 @@ const resubmitSchema = z
     data: z.unknown().optional(),
     amountPaise: positivePaiseString.nullable().optional(),
     appraisalId: uuid.nullable().optional(),
+    /** The new appraisal's version the caller checked the choice against (final review M9). */
+    appraisalVersion: z.number().int().min(1).optional(),
   })
   .strict();
 
@@ -527,7 +529,7 @@ export async function resubmitRequest(db: DbOrTx, actor: Actor, input: unknown):
       const data = inp.data === undefined ? r.data : parseRequestData(r.type, inp.data);
       assertDataMatches(r.type, data, amountText, appraisalId);
       if (r.type === 'GOLD_LOAN' && !appraisalId) throw new ValidationError('A gold loan request needs its appraisal.');
-      if (appraisalId !== r.appraisalId) await switchAppraisal(tx, actor, r, appraisalId);
+      if (appraisalId !== r.appraisalId) await switchAppraisal(tx, actor, r, appraisalId, inp.appraisalVersion);
       else if (appraisalId) await reuseAppraisal(tx, actor, r, appraisalId);
       const chain = (await getChain(tx, r.type, r.chainVersion)).definition;
       const amount = amountText === null ? null : BigInt(amountText);
@@ -590,11 +592,15 @@ async function setAppraisalStatus(
 }
 
 /** A new appraisal for a returned GOLD_LOAN: the old one goes back to COMPLETED (freed), the new one becomes USED. */
-async function switchAppraisal(tx: DbOrTx, actor: Actor, r: RequestRow, appraisalId: string | null): Promise<void> {
+async function switchAppraisal(tx: DbOrTx, actor: Actor, r: RequestRow, appraisalId: string | null, checkedVersion?: number): Promise<void> {
   if (!appraisalId) throw new ValidationError('A request on an appraisal keeps an appraisal.');
   const [a] = await tx.select().from(appraisals).where(eq(appraisals.id, appraisalId)).for('update');
   if (!a || a.customerId !== r.customerId) throw new ValidationError('Choose a completed appraisal of the same customer.', { appraisalId: 'Choose a completed appraisal of the same customer' });
   if (a.status !== 'COMPLETED') throw new ValidationError('Choose a completed appraisal that is not used by another loan.', { appraisalId: 'Choose a completed appraisal' });
+  // M9: the choice was checked against this version; a reopen-and-complete since then changed its figures.
+  if (checkedVersion !== undefined && a.version !== checkedVersion) {
+    throw new ConflictError('The appraisal changed while you were choosing. Reload the page and check the choice again.');
+  }
   if (r.appraisalId) {
     const [old] = await tx.select().from(appraisals).where(eq(appraisals.id, r.appraisalId)).for('update');
     if (old?.status === 'USED') await setAppraisalStatus(tx, actor, r, old, 'COMPLETED');

@@ -195,7 +195,11 @@ describe('return, resubmit and cancel', () => {
     const fresh = await makeAppraisal(t.db, customer, valuer.id, 'COMPLETED');
     const input = goldLoanInput(customer.id, fresh, '12000000');
     await expect(resubmitRequest(t.db, ops.actor, { requestId: r.requestId, expectedVersion: 2, appraisalId: fresh })).rejects.toBeInstanceOf(ValidationError);
-    const s = await resubmitRequest(t.db, ops.actor, { requestId: r.requestId, expectedVersion: 2, appraisalId: fresh, amountPaise: '12000000', data: input.data });
+    // M9: the appraisal version the choice was checked against must still be current (a reopen-and-complete in between).
+    const [cur] = await t.db.select({ v: appraisals.version }).from(appraisals).where(eq(appraisals.id, fresh));
+    await expect(resubmitRequest(t.db, ops.actor, { requestId: r.requestId, expectedVersion: 2, appraisalId: fresh, appraisalVersion: cur!.v + 1, amountPaise: '12000000', data: input.data }))
+      .rejects.toThrow('The appraisal changed while you were choosing');
+    const s = await resubmitRequest(t.db, ops.actor, { requestId: r.requestId, expectedVersion: 2, appraisalId: fresh, appraisalVersion: cur!.v, amountPaise: '12000000', data: input.data });
     expect(s.status).toBe('PENDING');
     const status = async (id: string) => (await t.db.select().from(appraisals).where(eq(appraisals.id, id)))[0]!.status;
     expect(await status(r.appraisalId)).toBe('COMPLETED');

@@ -415,7 +415,9 @@ describe('complete, reopen, cancel, free', () => {
     await db.update(requests).set({ status: 'RETURNED', currentStep: null }).where(eq(requests.id, req!.id));
     await expect(freeAppraisal(db, ops.actor, { appraisalId: id, expectedVersion: 1, to: 'COMPLETED' })).rejects.toThrow(StaleEditError);
     await expect(freeAppraisal(db, ops.actor, { appraisalId: id, expectedVersion: await version(id), to: 'CANCELLED' })).rejects.toThrow(ValidationError);
-    await expect(freeAppraisal(db, md.actor, { appraisalId: id, expectedVersion: await version(id), to: 'COMPLETED' })).rejects.toThrow(ForbiddenError);
+    // Q1 (30 Nov): an MD may free one as part of closing its request (requests.close); Accounts may not.
+    const accounts = await makeStaff(db, { roles: ['ACCOUNTS'] });
+    await expect(freeAppraisal(db, accounts.actor, { appraisalId: id, expectedVersion: await version(id), to: 'COMPLETED' })).rejects.toThrow(ForbiddenError);
     await expect(freeAppraisal(db, opsB2, { appraisalId: id, expectedVersion: await version(id), to: 'COMPLETED' })).rejects.toThrow(NotFoundError);
     await freeAppraisal(db, ops.actor, { appraisalId: id, expectedVersion: await version(id), to: 'COMPLETED' });
     expect((await getAppraisal(db, ops.actor, id)).status).toBe('COMPLETED');
