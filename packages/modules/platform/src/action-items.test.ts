@@ -58,7 +58,8 @@ describe('action items', () => {
 describe('closing by hand (I5)', () => {
   it('only kinds declared dismissible can be marked done by hand; every manual close is audited', async () => {
     expect(Object.entries(ACTION_ITEM_KINDS).filter(([, k]) => k.manualDone).map(([kind]) => kind).sort())
-      .toEqual(['customer360.complaintOverdue', 'customer360.mention', 'documents.rejected']);
+      // customers.qrPhotoNotStored (N3): a reminder to upload the photo by hand after an S3 failure, closed by the person.
+      .toEqual(['customer360.complaintOverdue', 'customer360.mention', 'customers.qrPhotoNotStored', 'documents.rejected']);
     const mention = await createActionItem(t.db, { kind: 'customer360.mention', assigneeStaffId: ops.id, entityType: 'customer', entityId: null });
     expect(await completeActionItem(t.db, ops.actor, mention!.id)).toBe(true);
     const [audit] = await t.db.select().from(auditLog).where(and(eq(auditLog.action, 'actionItem.completed'), eq(auditLog.entityId, mention!.id)));
