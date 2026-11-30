@@ -175,6 +175,16 @@ export async function retireGoldLoanSeed(seed: GoldLoanSeed | undefined): Promis
   try {
     await db.update(schemes).set({ active: false }).where(inArray(schemes.id, [seed.schemeA, seed.schemeB]));
     await db.update(concerns).set({ active: false }).where(eq(concerns.code, CONCERN.code));
+    // Its loan series goes too: the settings screen offers only active concerns, so a series of a switched-off concern
+    // would break the next save there (settings.spec).
+    const [series] = await db.select().from(settings).where(eq(settings.key, 'loan.series')).orderBy(desc(settings.version)).limit(1);
+    const list = (series?.value ?? []) as { concernCode: string }[];
+    if (series && list.some((x) => x.concernCode === CONCERN.code)) {
+      const [md] = await db.select().from(staff).where(eq(staff.mobile, E2E.md1.mobile));
+      await db.insert(settings).values({
+        key: 'loan.series', version: series.version + 1, createdBy: md!.id, value: list.filter((x) => x.concernCode !== CONCERN.code),
+      });
+    }
   } finally {
     await pool.end();
   }
