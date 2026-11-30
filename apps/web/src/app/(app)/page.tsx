@@ -65,7 +65,8 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
                       {i.dueAt ? t('itemDue', { when: format.relativeTime(i.dueAt) }) : format.relativeTime(i.createdAt)}
                     </p>
                   </Link>
-                  <MarkDone itemId={i.id} itemText={text} />
+                  {/* I5: alerts close when their condition clears; only reminders can be marked done by hand. */}
+                  {i.manualDone && <MarkDone itemId={i.id} itemText={text} />}
                 </li>
               );
             })}

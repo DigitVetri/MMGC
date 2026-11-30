@@ -5,7 +5,7 @@ import { Zip, ZipDeflate, ZipPassThrough, strToU8 } from 'fflate';
 import { GetObjectCommand } from '@aws-sdk/client-s3';
 import { AiError, DOCUMENT_SCHEMAS, type AiProvider, type DocumentSchemaName, type ExtractedField } from '@mmgc/ai';
 import {
-  alias, and, asc, auditLog, count, customers, desc, documents, eq, gt, gte, isNull, isUniqueViolation, kycSecrets, lte, isNotNull, sql, staff,
+  actionItems, alias, and, asc, auditLog, count, customers, desc, documents, eq, gt, gte, isNull, isUniqueViolation, kycSecrets, lte, isNotNull, sql, staff,
   type DbOrTx,
 } from '@mmgc/db';
 import {
@@ -554,9 +554,11 @@ export async function listDocumentMismatches(db: DbOrTx, actor: Actor, customerI
 const ddmmyyyy = (ymd: string) => `${ymd.slice(8, 10)}-${ymd.slice(5, 7)}-${ymd.slice(0, 4)}`;
 
 /**
- * Worker: documents expiring within 30 days -> 'documents.expiry' items, once per document (item + expiry_alerted_at in
- * one transaction per document). Also brings every customer's DOCUMENT_EXPIRED risk flag in line. Returns how many
- * items were raised.
+ * Worker: current documents expiring within 30 days (or already expired) -> 'documents.expiry' items, one open item per
+ * document (dedupe key; the item + the first expiry_alerted_at in one transaction per document). I5: the item closes
+ * when a new version replaces the document; one closed without that (by hand) is raised again on the next run while the
+ * document is still current. Also brings every customer's DOCUMENT_EXPIRED risk flag in line. Returns how many items
+ * were raised.
  */
 export async function raiseDocumentExpiryAlerts(db: DbOrTx, today: string): Promise<number> {
   if (!isIsoDate(today)) throw new RangeError(`Not a date: ${today}`);
@@ -568,8 +570,10 @@ export async function raiseDocumentExpiryAlerts(db: DbOrTx, today: string): Prom
     .from(documents)
     .innerJoin(customers, eq(customers.id, documents.customerId))
     .where(and(
-      isNotNull(documents.expiryDate), isNull(documents.supersededAt), isNull(documents.expiryAlertedAt),
+      isNotNull(documents.expiryDate), isNull(documents.supersededAt),
       lte(documents.expiryDate, addDays(today, 30)),
+      // Not while an alert for it is still open (the dedupe key would refuse a second one anyway).
+      sql`NOT EXISTS (SELECT 1 FROM ${actionItems} WHERE ${actionItems.dedupeKey} = 'documents.expiry:' || ${documents.id}::text AND ${actionItems.doneAt} IS NULL)`,
     ));
   let raised = 0;
   for (const d of due) {
