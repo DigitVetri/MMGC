@@ -14,3 +14,13 @@ export const goldLoanAppraisalHref = (appraisalId: string): string => `/loans/ne
 
 /** A submitted gold-loan request's status (and, when it was sent back, its edit form). */
 export const goldLoanRequestHref = (requestId: string): string => `/loans/new?request=${id(requestId)}`;
+
+/** A sent-back request's edit form on another appraisal of the same customer (instead of the request's own). */
+export const goldLoanResubmitOnHref = (requestId: string, appraisalId: string): string =>
+  `${goldLoanRequestHref(requestId)}&use=${id(appraisalId)}`;
+
+/**
+ * "Register a new customer" from the journey. `next` (a same-site path, read with safeNext) brings staff back to the
+ * journey; the registration screen adds `customer=<new id>` to it so the journey continues with that customer.
+ */
+export const registerCustomerForLoanHref = `/customers/new?next=${encodeURIComponent('/loans/new?service=gold')}`;

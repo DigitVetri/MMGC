@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { DRAFT_MAX_AGE_MS, clearDraft, draftKey, loadDraft, purgeOtherStaffDrafts, saveDraft, type DraftStorage } from './draft';
 import {
-  amountLtvBps, amountPaise, checklistPayload, initialChoice, schemeKey, stepForField, stepProblems, type ChecklistItem, type SchemeOffer,
+  amountLtvBps, amountPaise, carryChoice, checklistPayload, draftScope, fieldsChangedBy, initialChoice, offerUsable, schemeKey, stepForField, stepProblems, type ChecklistItem, type SchemeOffer,
 } from './journey-model';
 
 const offer = (id: string, over: Partial<SchemeOffer> = {}): SchemeOffer => ({
   key: schemeKey(id, 1), schemeId: id, schemeVersion: 1, code: id.toUpperCase(), name: `Scheme ${id}`, eligible: true, reasons: [],
-  eligiblePaise: '10000000', ltvBps: 7000, maxLtvBps: 7500, rateBps: 200, interestBasis: 'MONTHLY_RATE', best: false, inactive: false,
+  eligiblePaise: '10000000', ltvBps: 7000, maxLtvBps: 7500, rateBps: 200, interestBasis: 'MONTHLY_RATE', best: false, inactive: false, superseded: false,
   minAmountPaise: null, maxAmountPaise: null, tenure: { unit: 'MONTHS', count: 12 }, ...over,
 });
 const OFFERS = [offer('a', { best: true }), offer('b', { eligiblePaise: '8000000', minAmountPaise: '2000000' }), offer('c', { eligible: false, eligiblePaise: '0' })];
@@ -24,6 +24,15 @@ describe('gold-loan journey rules', () => {
     // No recommendation (MD has not chosen a best-fit rule), or it is no longer usable: nothing pre-selected.
     expect(initialChoice([offer('a')], []).schemeKey).toBeNull();
     expect(initialChoice([offer('a', { best: true, inactive: true })], []).schemeKey).toBeNull();
+    expect(initialChoice([offer('a', { best: true, superseded: true })], []).schemeKey).toBeNull();
+  });
+  it('a scheme switched off or changed by an MD since the appraisal cannot be chosen (eligibility must be checked again)', () => {
+    expect(offerUsable(offer('a'))).toBe(true);
+    expect(offerUsable(offer('a', { eligible: false }))).toBe(false);
+    expect(offerUsable(offer('a', { inactive: true }))).toBe(false);
+    expect(offerUsable(offer('a', { superseded: true }))).toBe(false);
+    const offers = [offer('a', { superseded: true })];
+    expect(stepProblems('scheme', { ...initialChoice(offers, []), schemeKey: 'a:1' }, offers, [])).toEqual({ schemeId: 'chooseEligible' });
   });
   it('scheme step: a scheme must be chosen and eligible; a reason only when the recommended one is passed over', () => {
     const s = initialChoice(OFFERS, ITEMS);
@@ -102,5 +111,32 @@ describe('journey drafts', () => {
     st.setItem('theme', 'dark');
     purgeOtherStaffDrafts(st, 's1');
     expect([...st.m.keys()].sort()).toEqual([draftKey('s1', 'ap1'), 'theme']);
+  });
+});
+
+describe('draft scope and server errors', () => {
+  it('ties a draft to the version the screen was built on, so fresher server data is never overridden', () => {
+    expect(draftScope({ kind: 'submit', appraisalId: 'a1', appraisalVersion: 3 })).toBe('a1:v3');
+    const initial = { schemeKey: null, reason: '', amount: '', checklist: {} };
+    expect(draftScope({ kind: 'resubmit', requestId: 'r1', expectedVersion: 4, initial })).toBe('request:r1:v4');
+    expect(draftScope({ kind: 'resubmit', requestId: 'r1', expectedVersion: 5, initial })).not.toBe(draftScope({ kind: 'resubmit', requestId: 'r1', expectedVersion: 4, initial }));
+    // Resubmitting on another appraisal is its own draft (its schemes and amounts differ).
+    expect(draftScope({ kind: 'resubmit', requestId: 'r1', expectedVersion: 4, initial, appraisalId: 'a2' })).toBe('request:r1:v4:a2');
+  });
+  it('switching a sent-back request to another appraisal keeps what still fits the new appraisal', () => {
+    const prev = { schemeKey: 'b:1', reason: 'Lower limit', amount: '72,000', checklist: { AADHAAR: { status: 'WITH_US' as const, note: 'seen' }, GONE: { status: 'WITH_US' as const, note: '' } } };
+    const kept = carryChoice(prev, OFFERS, ITEMS);
+    expect(kept).toEqual({
+      schemeKey: 'b:1', reason: 'Lower limit', amount: '72,000',
+      checklist: { AADHAAR: { status: 'WITH_US', note: 'seen' }, PHOTO: { status: 'NOT_MARKED', note: '' }, BILL: { status: 'NOT_MARKED', note: '' } },
+    });
+    // The scheme is not offered (or not usable) on the new appraisal: back to its recommendation.
+    expect(carryChoice({ ...prev, schemeKey: 'c:1' }, OFFERS, ITEMS).schemeKey).toBe('a:1');
+    expect(carryChoice({ ...prev, schemeKey: 'zz:9' }, OFFERS, ITEMS).schemeKey).toBe('a:1');
+  });
+  it('names the server field errors a change clears', () => {
+    expect(fieldsChangedBy({ amount: '1' })).toEqual(['amountPaise']);
+    expect(fieldsChangedBy({ reason: 'x' })).toEqual(['schemeChoiceReason']);
+    expect(fieldsChangedBy({ schemeKey: 'a:1' })).toEqual(['schemeId', 'schemeVersion', 'schemeChoiceReason', 'amountPaise']);
   });
 });

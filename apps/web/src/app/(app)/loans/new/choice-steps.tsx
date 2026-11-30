@@ -12,13 +12,12 @@ import { goldLoanRequestHref } from '@/lib/loan-links';
 import { resubmitGoldLoanAction, submitGoldLoanAction } from './actions';
 import { browserDraftStorage, clearDraft, loadDraft, purgeOtherStaffDrafts, saveDraft } from './draft';
 import {
-  CHOICE_STEPS, amountLtvBps, amountPaise, checklistPayload, initialChoice, stepForField, stepProblems,
-  type ChecklistItem, type ChoiceState, type ChoiceStep, type SchemeOffer,
+  CHOICE_STEPS, amountLtvBps, amountPaise, checklistPayload, draftScope, fieldsChangedBy, initialChoice, offerUsable, stepForField, stepProblems,
+  type ChecklistItem, type ChoiceMode, type ChoiceState, type ChoiceStep, type SchemeOffer,
 } from './journey-model';
+import { JourneyStepper } from './journey-stepper';
 
-export type ChoiceMode =
-  | { kind: 'submit'; appraisalId: string }
-  | { kind: 'resubmit'; requestId: string; ref: string; expectedVersion: number; initial: ChoiceState };
+export type { ChoiceMode } from './journey-model';
 
 export interface ChoiceAppraisal {
   id: string;
@@ -36,7 +35,7 @@ const STATUSES: ChecklistStatus[] = ['WITH_US', 'WITH_CUSTOMER', 'NOT_MARKED'];
 const rupees = (paise: string | bigint) => formatINR(typeof paise === 'bigint' ? paise : BigInt(paise));
 
 export function ChoiceSteps({
-  mode, staffId, customer, appraisal, offers, checklist,
+  mode, staffId, customer, appraisal, offers, checklist, headingLevel = 2,
 }: {
   mode: ChoiceMode;
   staffId: string;
@@ -44,20 +43,24 @@ export function ChoiceSteps({
   appraisal: ChoiceAppraisal;
   offers: SchemeOffer[];
   checklist: { label: string; items: ChecklistItem[] } | null;
+  /** 3 when the steps sit under the page's own section heading (resubmit). */
+  headingLevel?: 2 | 3;
 }) {
   const t = useTranslations('goldLoan');
   const tc = useTranslations('common');
   const router = useRouter();
   const items = useMemo(() => checklist?.items ?? [], [checklist]);
-  const scope = mode.kind === 'submit' ? mode.appraisalId : `request:${mode.requestId}`;
+  // The draft is tied to the version it was made on: a newer appraisal or request version starts clean.
+  const scope = draftScope(mode);
   const [step, setStep] = useState<ChoiceStep>('scheme');
   const [choice, setChoice] = useState<ChoiceState>(() => (mode.kind === 'resubmit' ? mode.initial : initialChoice(offers, items)));
   const [shown, setShown] = useState<Partial<Record<ChoiceStep, boolean>>>({});
   const [restored, setRestored] = useState(false);
-  const loaded = useRef(false);
+  /** Saved only after the user changed something (never on mount or restore). */
+  const dirty = useRef(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
 
-  // Restore this staff member's draft for this appraisal once, after hydration; drop other people's drafts.
+  // Restore this staff member's draft once, after hydration; drop other people's drafts.
   useEffect(() => {
     const storage = browserDraftStorage();
     purgeOtherStaffDrafts(storage, staffId);
@@ -67,10 +70,9 @@ export function ChoiceSteps({
       setStep(d.step);
       setRestored(true);
     }
-    loaded.current = true;
   }, [staffId, scope]);
   useEffect(() => {
-    if (loaded.current) saveDraft(browserDraftStorage(), staffId, scope, step, choice);
+    if (dirty.current) saveDraft(browserDraftStorage(), staffId, scope, step, choice);
   }, [staffId, scope, step, choice]);
 
   const action = mode.kind === 'submit' ? submitGoldLoanAction : resubmitGoldLoanAction;
@@ -81,7 +83,12 @@ export function ChoiceSteps({
       router.push(goldLoanRequestHref(state.data.requestId));
     }
   }, [state, staffId, scope, router]);
-  const serverErrors = state.status === 'error' ? state.fieldErrors ?? {} : {};
+  // A field's server error disappears as soon as the user changes that field.
+  const [cleared, setCleared] = useState<{ for: unknown; fields: Set<string> }>({ for: null, fields: new Set() });
+  const clearedFields = cleared.for === state ? cleared.fields : new Set<string>();
+  const serverErrors = Object.fromEntries(
+    Object.entries(state.status === 'error' ? state.fieldErrors ?? {} : {}).filter(([k]) => !clearedFields.has(k)),
+  );
 
   const offer = offers.find((o) => o.key === choice.schemeKey) ?? null;
   const hasBest = offers.some((o) => o.best);
@@ -93,53 +100,51 @@ export function ChoiceSteps({
     const key = shown[s] ? problems(s)[field] : undefined;
     return key ? t(`problems.${key}`) : undefined;
   };
-  const update = useCallback((patch: Partial<ChoiceState>) => setChoice((c) => ({ ...c, ...patch })), []);
-  const setItem = (code: string, patch: Partial<{ status: ChecklistStatus; note: string }>) =>
+  const touch = useCallback((fields: string[]) => {
+    dirty.current = true;
+    if (fields.length > 0) setCleared((c) => ({ for: state, fields: new Set([...(c.for === state ? c.fields : []), ...fields]) }));
+  }, [state]);
+  const update = (patch: Partial<ChoiceState>) => {
+    touch(fieldsChangedBy(patch));
+    setChoice((c) => ({ ...c, ...patch }));
+  };
+  const setItem = (code: string, patch: Partial<{ status: ChecklistStatus; note: string }>) => {
+    touch([`checklist.${code}`]);
     setChoice((c) => ({ ...c, checklist: { ...c.checklist, [code]: { status: 'NOT_MARKED', note: '', ...c.checklist[code], ...patch } } }));
+  };
 
   const index = CHOICE_STEPS.indexOf(step);
   const go = (s: ChoiceStep) => {
+    touch([]);
     setStep(s);
     requestAnimationFrame(() => headingRef.current?.focus());
   };
   const next = () => {
     if (Object.keys(problems(step)).length > 0) {
       setShown((x) => ({ ...x, [step]: true }));
-      requestAnimationFrame(() => document.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
+      // Never a disabled control (an ineligible scheme's radio).
+      requestAnimationFrame(() => document.querySelector<HTMLElement>('[aria-invalid="true"]:not(:disabled)')?.focus());
       return;
     }
     go(CHOICE_STEPS[index + 1]!);
   };
   const startAgain = () => {
     clearDraft(browserDraftStorage(), staffId, scope);
+    dirty.current = false;
     setChoice(mode.kind === 'resubmit' ? mode.initial : initialChoice(offers, items));
     setShown({});
     setRestored(false);
-    go('scheme');
+    setStep('scheme');
+    requestAnimationFrame(() => headingRef.current?.focus());
   };
 
   const reviewProblems = Object.entries({ ...problems('review'), ...Object.fromEntries(Object.keys(serverErrors).map((k) => [k, ''])) });
+  const Heading = headingLevel === 3 ? 'h3' : 'h2';
+  const schemeError = errorFor('scheme', 'schemeId');
 
   return (
     <div className="space-y-4">
-      <ol className="flex flex-wrap gap-2 text-sm" aria-label={t('choice.stepsLabel')}>
-        {CHOICE_STEPS.map((s, i) => (
-          <li key={s}>
-            <button
-              type="button"
-              onClick={() => (i <= index ? go(s) : undefined)}
-              aria-current={s === step ? 'step' : undefined}
-              disabled={i > index}
-              className={cn(
-                'inline-flex min-h-11 items-center gap-2 rounded-full border px-3 sm:min-h-9',
-                s === step ? 'border-navy bg-navy text-on-navy' : i < index ? 'border-line bg-surface text-ink' : 'border-line bg-sunken text-muted',
-              )}
-            >
-              <span className="tabular-nums">{i + 1}</span> {t(`choice.steps.${s}`)}
-            </button>
-          </li>
-        ))}
-      </ol>
+      <JourneyStepper current={step} onGo={go} />
 
       {restored && (
         <Alert tone="info">
@@ -150,16 +155,16 @@ export function ChoiceSteps({
 
       <Card>
         <CardBody className="space-y-4">
-          <h2 ref={headingRef} tabIndex={-1} className="font-serif text-xl text-ink focus:outline-none">{t(`choice.titles.${step}`)}</h2>
+          <Heading ref={headingRef} tabIndex={-1} className="font-serif text-xl text-ink focus:outline-none">{t(`choice.titles.${step}`)}</Heading>
 
           {step === 'scheme' && (
             <div className="space-y-3">
               {!appraisal.bestFitRuleSet && <Alert tone="info">{t('choice.noRecommendationRule')}</Alert>}
-              <fieldset className="space-y-2">
+              <fieldset className="space-y-2" aria-describedby={schemeError ? 'scheme-error' : undefined}>
                 <legend className="sr-only">{t('choice.titles.scheme')}</legend>
                 {offers.length === 0 && <Alert tone="warn">{t('choice.noSchemes')}</Alert>}
                 {offers.map((o) => {
-                  const usable = o.eligible && !o.inactive;
+                  const usable = offerUsable(o);
                   const id = `scheme-${o.key}`;
                   return (
                     <label
@@ -174,7 +179,7 @@ export function ChoiceSteps({
                       <input
                         id={id} type="radio" name="scheme" value={o.key} disabled={!usable} checked={choice.schemeKey === o.key}
                         onChange={() => update({ schemeKey: o.key })} className="mt-1 size-5 shrink-0"
-                        aria-invalid={!!errorFor('scheme', 'schemeId')}
+                        aria-invalid={usable && !!schemeError}
                       />
                       <span className="min-w-0 flex-1 space-y-1">
                         <span className="flex flex-wrap items-center gap-2">
@@ -182,6 +187,7 @@ export function ChoiceSteps({
                           <span className="text-xs text-muted">{o.code} · {t('choice.version', { version: o.schemeVersion })}</span>
                           {o.best && <Badge tone="gold">{t('choice.recommended')}</Badge>}
                           {o.inactive && <Badge tone="neutral">{t('choice.switchedOff')}</Badge>}
+                          {o.superseded && <Badge tone="warn">{t('choice.changedSince')}</Badge>}
                         </span>
                         <span className="block text-sm tabular-nums text-muted">
                           {t(o.interestBasis === 'MONTHLY_RATE' ? 'choice.ratePerMonth' : 'choice.ratePerYear', { rate: formatBps(o.rateBps) })}
@@ -197,6 +203,7 @@ export function ChoiceSteps({
                             {t('choice.notEligible')}: {o.reasons.map((r) => t(`ineligible.${r}`)).join(', ')}
                           </span>
                         )}
+                        {o.superseded && <span className="block text-sm text-ink">{t('choice.changedSinceHint')}</span>}
                         {o.best && appraisal.bestFitReason && (
                           <span className="block text-xs text-muted">{t(`bestFit.${appraisal.bestFitReason.code}`, appraisal.bestFitReason.params)}</span>
                         )}
@@ -205,7 +212,7 @@ export function ChoiceSteps({
                   );
                 })}
               </fieldset>
-              {errorFor('scheme', 'schemeId') && <p className="text-sm text-danger" role="alert">{errorFor('scheme', 'schemeId')}</p>}
+              {schemeError && <p id="scheme-error" className="text-sm text-danger" role="alert">{schemeError}</p>}
               {hasBest && offer && !offer.best && (
                 <Field label={t('choice.reason')} htmlFor="choice-reason" hint={t('choice.reasonHint')} error={errorFor('scheme', 'schemeChoiceReason')}>
                   <Textarea id="choice-reason" value={choice.reason} maxLength={500} onChange={(e) => update({ reason: e.target.value })} />
@@ -287,7 +294,7 @@ export function ChoiceSteps({
                 <>
                   <input type="hidden" name="requestId" value={mode.requestId} />
                   <input type="hidden" name="expectedVersion" value={mode.expectedVersion} />
-                  <input type="hidden" name="ref" value={mode.ref} />
+                  {mode.appraisalId && <input type="hidden" name="appraisalId" value={mode.appraisalId} />}
                 </>
               )}
               <input type="hidden" name="schemeId" value={offer?.schemeId ?? ''} />
@@ -304,7 +311,16 @@ export function ChoiceSteps({
                   </span>
                 </Row>
                 <Row label={t('review.scheme')}>
-                  {offer ? `${offer.name} (${offer.code})` : '—'}
+                  {offer ? (
+                    <>
+                      <p>{offer.name} ({offer.code} · {t('choice.version', { version: offer.schemeVersion })})</p>
+                      <p className="text-sm tabular-nums text-muted">
+                        {t(offer.interestBasis === 'MONTHLY_RATE' ? 'choice.ratePerMonth' : 'choice.ratePerYear', { rate: formatBps(offer.rateBps) })}
+                        {offer.tenure && <> · {t(offer.tenure.unit === 'MONTHS' ? 'choice.tenureMonths' : 'choice.tenureDays', { count: offer.tenure.count })}</>}
+                        {' · '}{t('choice.eligibleUpTo', { amount: rupees(offer.eligiblePaise) })}
+                      </p>
+                    </>
+                  ) : '—'}
                   {hasBest && offer && !offer.best && choice.reason.trim() && <p className="text-sm text-muted">{t('review.reason', { reason: choice.reason.trim() })}</p>}
                 </Row>
                 <Row label={t('review.amount')}>

@@ -27,6 +27,8 @@ export interface SchemeOffer {
   best: boolean;
   /** Switched off since the appraisal. */
   inactive: boolean;
+  /** An MD saved a newer version of the scheme since the appraisal: its eligibility must be checked again (refused at submit). */
+  superseded: boolean;
   minAmountPaise: string | null;
   maxAmountPaise: string | null;
   tenure: { unit: 'DAYS' | 'MONTHS'; count: number } | null;
@@ -50,9 +52,12 @@ export interface ChoiceState {
 
 export const schemeKey = (schemeId: string, schemeVersion: number) => `${schemeId}:${schemeVersion}`;
 
+/** An offer that can be chosen: eligible, still switched on, and still the scheme's latest version. */
+export const offerUsable = (o: Pick<SchemeOffer, 'eligible' | 'inactive' | 'superseded'>): boolean => o.eligible && !o.inactive && !o.superseded;
+
 /** The starting choice: the recommended scheme when there is one (and it is still usable), nothing else chosen. */
 export function initialChoice(offers: readonly SchemeOffer[], items: readonly ChecklistItem[]): ChoiceState {
-  const best = offers.find((o) => o.best && o.eligible && !o.inactive);
+  const best = offers.find((o) => o.best && offerUsable(o));
   return {
     schemeKey: best?.key ?? null,
     reason: '',
@@ -82,7 +87,7 @@ export function stepProblems(step: ChoiceStep, s: ChoiceState, offers: readonly 
   const hasBest = offers.some((o) => o.best);
   if (step === 'scheme' || step === 'review') {
     if (!offer) out.schemeId = 'chooseScheme';
-    else if (!offer.eligible || offer.inactive) out.schemeId = 'chooseEligible';
+    else if (!offerUsable(offer)) out.schemeId = 'chooseEligible';
     else if (hasBest && !offer.best && s.reason.trim().length < 3) out.schemeChoiceReason = 'reasonNeeded';
   }
   if (step === 'amount' || step === 'review') {
@@ -117,4 +122,43 @@ export function checklistPayload(s: ChoiceState, items: readonly ChecklistItem[]
     const c = s.checklist[i.code];
     return { itemCode: i.code, status: c?.status ?? 'NOT_MARKED', note: c?.note.trim() ? c.note.trim() : null };
   });
+}
+
+export type ChoiceMode =
+  | { kind: 'submit'; appraisalId: string; appraisalVersion: number }
+  /** `appraisalId`: resubmitting on another COMPLETED appraisal of the customer instead of the request's own. */
+  | { kind: 'resubmit'; requestId: string; expectedVersion: number; initial: ChoiceState; appraisalId?: string };
+
+/**
+ * The draft key's scope: the appraisal or request AND the version the screen was built on, so a draft never overrides
+ * fresher server data (a request sent back again, or a re-completed appraisal, starts clean).
+ */
+export const draftScope = (m: ChoiceMode): string =>
+  m.kind === 'submit'
+    ? `${m.appraisalId}:v${m.appraisalVersion}`
+    : `request:${m.requestId}:v${m.expectedVersion}${m.appraisalId ? `:${m.appraisalId}` : ''}`;
+
+/**
+ * The sent-back request's choice carried to another appraisal: the scheme while the new appraisal still offers it usably
+ * (else the new recommendation, if any), the reason and typed amount (re-checked on every step), and the checklist marks
+ * of items the template still has.
+ */
+export function carryChoice(prev: ChoiceState, offers: readonly SchemeOffer[], items: readonly ChecklistItem[]): ChoiceState {
+  const fresh = initialChoice(offers, items);
+  const same = offers.find((o) => o.key === prev.schemeKey && offerUsable(o));
+  return {
+    schemeKey: same ? same.key : fresh.schemeKey,
+    reason: prev.reason,
+    amount: prev.amount,
+    checklist: Object.fromEntries(items.map((i) => [i.code, prev.checklist[i.code] ?? fresh.checklist[i.code]!])),
+  };
+}
+
+/** The submit fields (server field-error keys) a change to the choice touches. */
+export function fieldsChangedBy(patch: Partial<ChoiceState>): string[] {
+  const out: string[] = [];
+  if ('schemeKey' in patch) out.push('schemeId', 'schemeVersion', 'schemeChoiceReason', 'amountPaise');
+  if ('reason' in patch) out.push('schemeChoiceReason');
+  if ('amount' in patch) out.push('amountPaise');
+  return out;
 }

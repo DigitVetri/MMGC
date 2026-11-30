@@ -4,18 +4,19 @@ import { getFormatter, getTranslations } from 'next-intl/server';
 import { Banknote, Gem, type LucideIcon, Bike, ArrowLeftRight, RefreshCw, Scale, ShoppingBag, Unlock, Wallet } from 'lucide-react';
 import { formatGrams, formatINR, goldLoanRequestDataSchema } from '@mmgc/domain';
 import {
-  findJourneyCustomer, getJourneyAppraisal, goldLoanChecklist, journeyDocumentsOnFile, journeySchemeTerms, listJourneyAppraisals,
-  type JourneyAppraisal,
+  findJourneyCustomer, getJourneyAppraisal, goldLoanChecklist, journeyDocumentsOnFile, journeyRateCheck, journeySchemeTerms, listJourneyAppraisals,
+  type JourneyAppraisal, type JourneyAppraisalRow,
 } from '@mmgc/lending';
 import { NotFoundError, can } from '@mmgc/platform';
 import { Alert, Badge, Card, CardBody, CardHeader, buttonClass, cn, type BadgeTone } from '@mmgc/ui';
 import { getRequest, type RequestDetail } from '@mmgc/workflow';
-import { goldLoanAppraisalHref, loanHref, newLoanHref } from '@/lib/loan-links';
+import { goldLoanAppraisalHref, goldLoanRequestHref, goldLoanResubmitOnHref, loanHref, newLoanHref, registerCustomerForLoanHref } from '@/lib/loan-links';
 import { getDb } from '@/server/db';
 import type { CurrentUser } from '@/server/session';
 import { ChoiceSteps, type ChoiceAppraisal } from './choice-steps';
 import { CancelRequestForm, CheckAgainButton, CustomerLookupForm, RequestAppraisalForm } from './journey-forms';
-import { JOURNEY_STEPS, schemeKey, type ChecklistItem, type ChoiceState, type JourneyStep, type SchemeOffer } from './journey-model';
+import { carryChoice, schemeKey, type ChecklistItem, type ChoiceState, type SchemeOffer } from './journey-model';
+import { JourneyStepper } from './journey-stepper';
 
 // ---------- "What does the customer want?" ----------
 
@@ -60,25 +61,6 @@ export async function ServicePicker() {
   );
 }
 
-// ---------- Step indicator ----------
-
-export async function JourneySteps({ current }: { current: JourneyStep }) {
-  const t = await getTranslations('goldLoan');
-  const at = JOURNEY_STEPS.indexOf(current);
-  return (
-    <nav aria-label={t('stepsLabel')}>
-      <ol className="flex flex-wrap gap-x-3 gap-y-1 text-sm">
-        {JOURNEY_STEPS.map((s, i) => (
-          <li key={s} aria-current={i === at ? 'step' : undefined} className={cn('flex items-center gap-1.5', i === at ? 'font-semibold text-ink' : i < at ? 'text-ink' : 'text-muted')}>
-            <span className={cn('grid size-6 place-items-center rounded-full text-xs tabular-nums', i <= at ? 'bg-navy text-on-navy' : 'bg-sunken')} aria-hidden>{i + 1}</span>
-            {t(`steps.${s}`)}
-          </li>
-        ))}
-      </ol>
-    </nav>
-  );
-}
-
 export async function NotFoundView({ what }: { what: 'request' | 'appraisal' | 'customer' }) {
   const t = await getTranslations('goldLoan');
   return (
@@ -95,14 +77,14 @@ export async function CustomerView() {
   const t = await getTranslations('goldLoan');
   return (
     <div className="space-y-4">
-      <JourneySteps current="customer" />
+      <JourneyStepper current="customer" />
       <Card>
         <CardHeader title={t('customer.title')} />
         <CardBody className="space-y-4">
           <CustomerLookupForm />
           <p className="text-sm text-muted">
             {t('customer.newHint')}{' '}
-            <Link href="/customers/new" className="inline-flex min-h-11 items-center font-medium text-accent underline sm:min-h-0">{t('customer.register')}</Link>
+            <Link href={registerCustomerForLoanHref} className="inline-flex min-h-11 items-center font-medium text-accent underline sm:min-h-0">{t('customer.register')}</Link>
           </p>
         </CardBody>
       </Card>
@@ -145,7 +127,7 @@ export async function AppraisalView({ user, customerId }: { user: CurrentUser; c
   const open = rows.filter((r) => r.status === 'DRAFT');
   return (
     <div className="space-y-4">
-      <JourneySteps current="appraisal" />
+      <JourneyStepper current="appraisal" />
       <CustomerCard customer={customer} />
       <Card>
         <CardHeader title={t('appraisal.title')} />
@@ -165,8 +147,13 @@ export async function AppraisalView({ user, customerId }: { user: CurrentUser; c
                       })}
                     </p>
                     {a.appraiserName && <p className="text-xs text-muted">{t('appraisal.by', { name: a.appraiserName })}</p>}
+                    {a.openRequest && <p className="text-sm text-ink">{t('appraisal.openRequestHint', { ref: a.openRequest.ref })}</p>}
                   </div>
-                  <Link href={goldLoanAppraisalHref(a.id)} className={buttonClass()}>{t('appraisal.use')}</Link>
+                  {a.openRequest ? (
+                    <Link href={goldLoanRequestHref(a.openRequest.id)} className={buttonClass('secondary')}>{t('appraisal.openRequest', { ref: a.openRequest.ref })}</Link>
+                  ) : (
+                    <Link href={goldLoanAppraisalHref(a.id)} className={buttonClass()}>{t('appraisal.use')}</Link>
+                  )}
                 </li>
               ))}
             </ul>
@@ -212,7 +199,7 @@ async function choiceData(user: CurrentUser, a: JourneyAppraisal) {
       key: schemeKey(s.schemeId, s.schemeVersion), schemeId: s.schemeId, schemeVersion: s.schemeVersion, code: s.code, name: s.name,
       eligible: s.eligible, reasons: s.reasons, eligiblePaise: s.eligiblePaise, ltvBps: s.ltvBps, maxLtvBps: s.maxLtvBps, rateBps: s.rateBps,
       interestBasis: s.interestBasis, best: e.bestFit !== null && e.bestFit.schemeId === s.schemeId && e.bestFit.schemeVersion === s.schemeVersion,
-      inactive: term ? !term.active : false,
+      inactive: term ? !term.active : false, superseded: term ? term.latestVersion !== s.schemeVersion : false,
       minAmountPaise: term?.minAmountPaise?.toString() ?? null, maxAmountPaise: term?.maxAmountPaise?.toString() ?? null, tenure: term?.tenure ?? null,
     };
   });
@@ -228,6 +215,19 @@ async function choiceData(user: CurrentUser, a: JourneyAppraisal) {
   return { offers, checklist: template ? { label: template.label, items } : null, appraisal };
 }
 
+/**
+ * The appraisal's gold rate against setting appraisal.maxRateAgeDays (the same limit booking applies): a note while it is
+ * fine, a warning on its last usable day, and an error once it is too old or while no MD has set the limit (submit is refused).
+ */
+async function RateWarning({ rateDate }: { rateDate: string | null }) {
+  if (!rateDate) return null;
+  const [t, format, c] = await Promise.all([getTranslations('goldLoan'), getFormatter(), journeyRateCheck(getDb(), rateDate)]);
+  const day = (d: string) => format.dateTime(new Date(`${d}T00:00:00+05:30`), { dateStyle: 'medium', timeZone: 'Asia/Kolkata' });
+  const values = { date: day(rateDate), days: c.maxRateAgeDays ?? 0, lastDay: c.lastDay ? day(c.lastDay) : '' };
+  if (c.state === 'OK') return <p className="text-sm text-muted">{t('rate.OK', values)}</p>;
+  return <Alert tone={c.state === 'LAST_DAY' ? 'warn' : 'danger'}>{t(`rate.${c.state}`, values)}</Alert>;
+}
+
 export async function ChoiceView({ user, appraisalId }: { user: CurrentUser; appraisalId: string }) {
   const t = await getTranslations('goldLoan');
   const db = getDb();
@@ -237,7 +237,7 @@ export async function ChoiceView({ user, appraisalId }: { user: CurrentUser; app
   if (a.status !== 'COMPLETED' || !a.eligibility) {
     return (
       <div className="space-y-4">
-        <JourneySteps current="appraisal" />
+        <JourneyStepper current="appraisal" />
         <CustomerCard customer={customer} />
         <Alert tone={a.status === 'DRAFT' ? 'info' : 'warn'}>{t(`appraisal.notReady.${a.status}`)}</Alert>
         <div className="flex flex-wrap gap-2">
@@ -250,10 +250,10 @@ export async function ChoiceView({ user, appraisalId }: { user: CurrentUser; app
   const data = await choiceData(user, a);
   return (
     <div className="space-y-4">
-      <JourneySteps current="scheme" />
       <CustomerCard customer={customer} />
+      <RateWarning rateDate={a.valuation?.rateDate ?? null} />
       <ChoiceSteps
-        mode={{ kind: 'submit', appraisalId: a.id }}
+        mode={{ kind: 'submit', appraisalId: a.id, appraisalVersion: a.version }}
         staffId={user.actor.staffId}
         customer={{ name: customer.fullName, cid: customer.cid }}
         {...data}
@@ -269,7 +269,41 @@ const STATUS_TONE: Record<RequestDetail['status'], BadgeTone> = {
 };
 const STEP_TONE = { DONE: 'ok', CURRENT: 'navy', WAITING: 'neutral', SKIPPED: 'neutral' } as const;
 
-export async function RequestStatusView({ user, requestId }: { user: CurrentUser; requestId: string }) {
+/** Which appraisal the corrected request goes on: its own, or another completed one of the customer. */
+async function ResubmitAppraisalPicker({ requestId, current, others }: { requestId: string; current: string | null; others: JourneyAppraisalRow[] }) {
+  if (others.length === 0) return null;
+  const [t, format] = await Promise.all([getTranslations('goldLoan'), getFormatter()]);
+  const label = (a: JourneyAppraisalRow) => t('resubmitOn.appraisal', {
+    when: a.completedAt ? format.dateTime(a.completedAt, { dateStyle: 'medium', timeStyle: 'short' }) : '—',
+    count: a.jewelCount, weight: formatGrams(a.totalNetMg ?? 0), value: formatINR(a.metalValuePaise ?? 0n),
+  });
+  return (
+    <Card>
+      <CardHeader title={t('resubmitOn.title')} />
+      <CardBody className="space-y-3">
+        <p className="text-sm text-muted">{t('resubmitOn.hint')}</p>
+        <ul className="space-y-2">
+          <li className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line p-3">
+            <p className="text-sm text-ink">{t('resubmitOn.own')}</p>
+            {current === null
+              ? <Badge tone="navy">{t('resubmitOn.chosen')}</Badge>
+              : <Link href={goldLoanRequestHref(requestId)} className={buttonClass('secondary')}>{t('resubmitOn.keepOwn')}</Link>}
+          </li>
+          {others.map((a) => (
+            <li key={a.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line p-3">
+              <p className="text-sm tabular-nums text-ink">{label(a)}</p>
+              {current === a.id
+                ? <Badge tone="navy">{t('resubmitOn.chosen')}</Badge>
+                : <Link href={goldLoanResubmitOnHref(requestId, a.id)} className={buttonClass('secondary')}>{t('resubmitOn.use')}</Link>}
+            </li>
+          ))}
+        </ul>
+      </CardBody>
+    </Card>
+  );
+}
+
+export async function RequestStatusView({ user, requestId, useAppraisalId = null }: { user: CurrentUser; requestId: string; useAppraisalId?: string | null }) {
   const t = await getTranslations('goldLoan');
   const tr = await getTranslations('roles');
   const format = await getFormatter();
@@ -281,18 +315,25 @@ export async function RequestStatusView({ user, requestId }: { user: CurrentUser
   const lastReturn = [...r.history].reverse().find((h) => h.action === 'RETURNED' || h.action === 'REJECTED');
   const mine = r.raisedBy === user.actor.staffId;
 
-  let resubmit: { appraisal: JourneyAppraisal; initial: ChoiceState } | null = null;
+  // Sent back: correct it on its own appraisal, or on another COMPLETED appraisal of the customer that no request uses
+  // (product owner, 30 Nov). The server checks the chosen one again exactly as on submit.
+  let resubmit: { appraisal: JourneyAppraisal; switched: boolean; initial: ChoiceState; others: JourneyAppraisalRow[]; data: Awaited<ReturnType<typeof choiceData>> } | null = null;
   if (r.status === 'RETURNED' && r.can.resubmit && data.success && can(user.actor, 'requests.raise', { branchId: r.branchId })) {
-    const a = await loadOrNull(() => getJourneyAppraisal(db, user.actor, data.data.appraisalId));
+    const others = (await listJourneyAppraisals(db, user.actor, r.customerId))
+      .filter((x) => x.status === 'COMPLETED' && !x.openRequest && x.id !== data.data.appraisalId);
+    const switchTo = useAppraisalId && others.some((x) => x.id === useAppraisalId) ? useAppraisalId : null;
+    const a = await loadOrNull(() => getJourneyAppraisal(db, user.actor, switchTo ?? data.data.appraisalId));
     if (a?.eligibility) {
+      const sent: ChoiceState = {
+        schemeKey: schemeKey(data.data.schemeId, data.data.schemeVersion),
+        reason: data.data.schemeChoiceReason ?? '',
+        amount: formatINR(BigInt(data.data.amountPaise), { symbol: false }),
+        checklist: Object.fromEntries(data.data.checklist.map((c) => [c.itemCode, { status: c.status, note: c.note ?? '' }])),
+      };
+      const cd = await choiceData(user, a);
       resubmit = {
-        appraisal: a,
-        initial: {
-          schemeKey: schemeKey(data.data.schemeId, data.data.schemeVersion),
-          reason: data.data.schemeChoiceReason ?? '',
-          amount: formatINR(BigInt(data.data.amountPaise), { symbol: false }),
-          checklist: Object.fromEntries(data.data.checklist.map((c) => [c.itemCode, { status: c.status, note: c.note ?? '' }])),
-        },
+        appraisal: a, switched: switchTo !== null, others, data: cd,
+        initial: switchTo ? carryChoice(sent, cd.offers, cd.checklist?.items ?? []) : sent,
       };
     }
   }
@@ -357,11 +398,15 @@ export async function RequestStatusView({ user, requestId }: { user: CurrentUser
       {resubmit && (
         <section aria-labelledby="resubmit-title" className="space-y-3">
           <h2 id="resubmit-title" className="font-serif text-xl text-ink">{t('status.fixAndResubmit')}</h2>
+          <ResubmitAppraisalPicker requestId={r.id} current={resubmit.switched ? resubmit.appraisal.id : null} others={resubmit.others} />
+          <RateWarning rateDate={resubmit.appraisal.valuation?.rateDate ?? null} />
           <ChoiceSteps
-            mode={{ kind: 'resubmit', requestId: r.id, ref: r.ref, expectedVersion: r.version, initial: resubmit.initial }}
+            key={resubmit.appraisal.id}
+            mode={{ kind: 'resubmit', requestId: r.id, expectedVersion: r.version, initial: resubmit.initial, ...(resubmit.switched ? { appraisalId: resubmit.appraisal.id } : {}) }}
+            headingLevel={3}
             staffId={user.actor.staffId}
             customer={{ name: r.customerName, cid: r.customerCid }}
-            {...await choiceData(user, resubmit.appraisal)}
+            {...resubmit.data}
           />
         </section>
       )}

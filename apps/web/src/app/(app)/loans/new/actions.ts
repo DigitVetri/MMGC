@@ -55,12 +55,15 @@ export async function submitGoldLoanAction(_p: ActionState, fd: FormData): Promi
   });
 }
 
-/** A returned request goes back for approval with the corrected choice. */
+/** A returned request goes back for approval with the corrected choice, on its own appraisal or another chosen one. */
 export async function resubmitGoldLoanAction(_p: ActionState, fd: FormData): Promise<ActionState<{ requestId: string; ref: string }>> {
   return gatedAction({ permission: 'requests.raise', idempotency: { form: fd, action: 'goldLoan.resubmit' } }, async (u) => {
-    const r = await resubmitGoldLoanRequest(getDb(), u.actor, { requestId: str(fd, 'requestId'), expectedVersion: int(fd, 'expectedVersion'), ...choiceFrom(fd) });
+    const appraisalId = str(fd, 'appraisalId');
+    const r = await resubmitGoldLoanRequest(getDb(), u.actor, {
+      requestId: str(fd, 'requestId'), expectedVersion: int(fd, 'expectedVersion'), ...choiceFrom(fd), ...(appraisalId ? { appraisalId } : {}),
+    });
     revalidatePath('/loans/new');
-    return { data: { requestId: r.requestId, ref: str(fd, 'ref') } };
+    return { data: r };
   });
 }
 

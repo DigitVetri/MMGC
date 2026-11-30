@@ -7,6 +7,13 @@
   "detailTitle": "Loan",
   "actionItems": {},
   "stepsLabel": "Gold loan steps",
+  "stepDone": "(done)",
+  "rate": {
+    "OK": "Valued at the gold rate of {date}. A loan can be booked on this rate until {lastDay}.",
+    "LAST_DAY": "Valued at the gold rate of {date}: today is the last day a loan can be booked on it. If the approvals take longer, the gold must be appraised again at a newer rate.",
+    "TOO_OLD": "Valued at the gold rate of {date}, more than {days, plural, one {# day} other {# days}} ago: too old to book a loan on. Ask for a new appraisal at today’s rate.",
+    "NOT_SET": "Valued at the gold rate of {date}. An MD has not yet set how old a gold rate a loan may use (Appraisals → Settings), so the request cannot be submitted until they do."
+  },
   "startOver": "Start again",
   "startAnother": "Start another",
   "steps": {
@@ -56,6 +63,8 @@
     "summary": "{count, plural, one {# jewel} other {# jewels}} · {weight} net · {value} at the rate of {date}",
     "by": "By {name}",
     "use": "Use this appraisal",
+    "openRequest": "Open request {ref}",
+    "openRequestHint": "Already used by request {ref}, which is still open. Continue that request instead of starting a new one.",
     "waitingBadge": "Waiting",
     "inProgressBadge": "Being appraised",
     "waitingSince": "Waiting for an appraiser to take it ({when})",
@@ -85,6 +94,8 @@
     "noSchemes": "No active gold scheme was offered for this appraisal. Ask the MD to set up a scheme.",
     "recommended": "Recommended",
     "switchedOff": "Switched off",
+    "changedSince": "Changed since the appraisal",
+    "changedSinceHint": "An MD changed this scheme after the gold was appraised. Ask the appraiser to reopen and complete the appraisal so eligibility is checked again under the new rules.",
     "version": "version {version}",
     "ratePerMonth": "{rate} a month",
     "ratePerYear": "{rate} a year",
@@ -249,7 +260,6 @@
     "dueTitle": "Amount due today",
     "interest": "Interest",
     "penal": "Penal interest",
-    "rounding": "Rounding",
     "totalDue": "Total due",
     "asOf": "As of {date}",
     "importedAsOf": "From the imported sheet, as of {date}. Interest after that date is worked out once an MD assigns a scheme.",
@@ -258,6 +268,7 @@
     "assumed": "This scheme version has {count, plural, one {# rule} other {# rules}} that an MD has not chosen yet. Ask the MD to save the scheme again.",
     "problems": {
       "NOT_BOOKABLE": "The amount due cannot be worked out: the scheme version still has rules an MD has not chosen. Ask the MD to save the scheme again.",
+      "IMPORT_ANCHOR": "Interest after the import date is not worked out yet: an MD must first choose where this imported loan’s interest starts (the import date or the original loan date) when assigning its scheme.",
       "EVENTS": "The amount due cannot be worked out yet: this loan has an event the interest engine does not handle yet.",
       "UNAVAILABLE": "The amount due could not be worked out. If it keeps happening, tell IT and quote reference {ref}."
     },
@@ -265,7 +276,12 @@
     "explainTitle": "How the amount is worked out",
     "explainIntro": "Each line is one period, with the base, the rate and the formula used.",
     "explainNone": "No interest has built up yet.",
-    "lineKinds": { "INTEREST": "Interest", "PENAL": "Penal interest", "MINIMUM_DAYS": "Minimum days", "ROUNDING": "Rounding" },
+    "lineKinds": {
+      "INTEREST": "Interest",
+      "PENAL": "Penal interest",
+      "MINIMUM_DAYS": "Minimum days",
+      "ROUNDING": "Rounding (included in interest)"
+    },
     "linePeriod": "{from} to {to} ({days, plural, one {# day} other {# days}})",
     "lineBase": "on {base}",
     "lineRateMonth": "{rate} a month",
@@ -298,6 +314,7 @@
   },
   "rules": {
     "rate": "Interest rate",
+    "dayCount": "Days charged",
     "toDaily": "Daily interest",
     "monthCounting": "Months counted",
     "partMonth": "Part month",
@@ -347,7 +364,15 @@
     "INTEREST": "interest",
     "PENAL": "penal",
     "MONTHLY_RATE": "a month",
-    "ANNUAL_RATE": "a year"
+    "ANNUAL_RATE": "a year",
+    "LOAN_DAY_CHARGED_ASOF_NOT": "the loan day, not the closing day",
+    "BOTH_DAYS_CHARGED": "both the loan day and the closing day",
+    "ONE_MONTH_AT_MONTHLY_RATE": "charged as one month at the monthly rate",
+    "EXTEND_TO_MONTH_END_DAYS": "charged for the days to the month’s end",
+    "CLOSING_ONLY": "only when the loan is closed",
+    "ANY_SETTLEMENT": "on every statement and payment",
+    "OWN_CYCLE": "the first part month falls due at its own month end",
+    "FOLD_INTO_NEXT": "the first part month is added to the next month"
   },
   "lotStatus": {
     "UNDER_LOAN": "Under loan",
@@ -363,7 +388,12 @@
     "INSTITUTION": "At an institution",
     "CUSTOMER": "With the customer"
   },
-  "testMethod": { "TOUCHSTONE": "touchstone", "XRF": "XRF", "ACID": "acid", "OTHER": "other test" },
+  "testMethod": {
+    "TOUCHSTONE": "touchstone",
+    "XRF": "XRF",
+    "ACID": "acid",
+    "OTHER": "other test"
+  },
   "eventKinds": {
     "OPENING_BALANCE": "Opening balance (import)",
     "DISBURSAL": "Paid out",
@@ -382,6 +412,29 @@
     "LOAN_AGREEMENT": "Loan agreement",
     "APPRAISAL_SLIP": "Appraisal slip",
     "PAYOUT_RECEIPT": "Payout receipt",
-    "PAYMENT_PROOF": "Payment proof"
+    "PAYMENT_PROOF": "Payment proof",
+    "AADHAAR": "Aadhaar",
+    "PAN": "PAN card",
+    "PASSBOOK": "Bank passbook",
+    "CHEQUE": "Cancelled cheque",
+    "PHOTO": "Photo",
+    "VOTER_ID": "Voter ID",
+    "DRIVING_LICENCE": "Driving licence",
+    "PASSPORT": "Passport",
+    "OTHER": "Other document"
+  },
+  "resubmitOn": {
+    "title": "Which appraisal",
+    "hint": "Send it again on the same appraisal, or on another completed appraisal of this customer. The scheme, amount and documents are checked again against the one you choose.",
+    "own": "The appraisal this request was raised on",
+    "keepOwn": "Use this one",
+    "use": "Use this appraisal instead",
+    "chosen": "Chosen",
+    "appraisal": "Appraised {when} · {count, plural, one {# jewel} other {# jewels}} · {weight} net · {value}"
+  },
+  "files": {
+    "forbidden": "You do not have access to this file.",
+    "notFound": "This file was not found.",
+    "failed": "The file could not be opened. If it keeps happening, tell IT and quote reference {ref}."
   }
 }
