@@ -11,7 +11,7 @@ import type { MonthCountingRule, SchemeConfigV2 } from './scheme-v2';
 import type { Accrual, AccrualLine, AccrualLineKind } from './interest';
 import {
   addMonthsClamped, dayNo, daysInYear, firstOfNextMonth, floorR, formatDay, formatExact, formatSigned, isZeroR,
-  isoOf, jan1, mulR, rat, ratToString, roundR, subR, sumR, yearOf, type Rational,
+  isoOf, jan1, mulR, rat, ratToString, roundR, subR, sumR, tenureEndDate, yearOf, type Rational,
 } from './interest-math';
 import { formatINR } from './money';
 
@@ -318,10 +318,8 @@ function dueBoundaries(ctx: Ctx, upTo: number): number[] {
 /** The due date of the cycle ending at boundary b: b itself, or the month's last day for CALENDAR_MONTH_END. */
 const dueDayOf = (ctx: Ctx, b: number) => (ctx.c.interestDueCycle.kind === 'CALENDAR_MONTH_END' ? b - 1 : b);
 
-function tenureEnd(ctx: Ctx): number {
-  const { tenure } = ctx.c;
-  return tenure.unit === 'DAYS' ? ctx.a0 + tenure.count : ctx.grid!.boundary(tenure.count);
-}
+/** The tenure end counted from the anchor (the same helper the agreement PDF states). */
+const tenureEnd = (ctx: Ctx): number => dayNo(tenureEndDate(isoOf(ctx.a0), ctx.c));
 
 interface InterestEnd {
   /** Charging ends here (exclusive): the charge end, or the end of the unfinished month counted as full. */

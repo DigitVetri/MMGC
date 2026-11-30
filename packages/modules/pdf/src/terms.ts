@@ -1,8 +1,6 @@
 // Owner: 3a track E. Every money rule of a scheme version (scheme config v2) in plain words, for {{schemeTerms}}.
 // Each enum choice has its own sentence (exhaustive switches), so a new option fails typecheck until it is worded.
-import {
-  addDays, formatBps, isIsoDate, type AllocationBucket, type SchemeConfigV2,
-} from '@mmgc/domain';
+import { formatBps, type AllocationBucket, type SchemeConfigV2 } from '@mmgc/domain';
 import { pdfDate } from './format';
 
 /**
@@ -62,29 +60,8 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 export const tenureText = (t: SchemeConfigV2): string =>
   t.tenure.unit === 'MONTHS' ? plural(t.tenure.count, 'month', 'months') : plural(t.tenure.count, 'day', 'days');
 
-function addCalendarMonths(iso: string, months: number): string {
-  const [y, m, d] = iso.split('-').map(Number) as [number, number, number];
-  const total = y * 12 + (m - 1) + months;
-  const ny = Math.floor(total / 12);
-  const nm = (total % 12) + 1;
-  const last = new Date(Date.UTC(ny, nm, 0)).getUTCDate();
-  return `${String(ny).padStart(4, '0')}-${String(nm).padStart(2, '0')}-${String(Math.min(d, last)).padStart(2, '0')}`;
-}
-
-/**
- * The loan date plus the tenure: days are added as days; months follow terms.monthCounting — the same day of the
- * month (that month's last day when it has no such day) or 30 days per month.
- */
-export function tenureEndDate(loanDate: string, t: SchemeConfigV2): string {
-  if (!isIsoDate(loanDate)) throw new RangeError(`Not a date: ${loanDate}`);
-  if (t.tenure.unit === 'DAYS') return addDays(loanDate, t.tenure.count);
-  switch (t.monthCounting) {
-    case 'CALENDAR_FROM_LOAN_DATE': return addCalendarMonths(loanDate, t.tenure.count);
-    case 'BLOCKS_OF_30_DAYS': return addDays(loanDate, 30 * t.tenure.count);
-    case null: throw new RangeError('A tenure in months needs the scheme to say what one month is');
-    default: return never(t.monthCounting);
-  }
-}
+/** The loan date plus the tenure: the one helper in @mmgc/domain, which the interest engine also uses (M-6). */
+export { tenureEndDate } from '@mmgc/domain';
 
 function dailyLine(t: SchemeConfigV2): string {
   if (t.interestBasis === 'ANNUAL_RATE') {

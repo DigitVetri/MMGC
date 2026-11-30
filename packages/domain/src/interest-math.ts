@@ -1,7 +1,9 @@
-// Owner: 3a track A. Exact arithmetic and calendar helpers for the interest engine (pure; not exported from the index).
+// Owner: 3a track A. Exact arithmetic and calendar helpers for the interest engine (pure; not exported from the index,
+// except tenureEndDate, which interest.ts re-exports for the agreement PDF).
+import { addDays, isIsoDate } from './dates';
 import { groupIndian } from './format';
 import { formatINR, type RoundingMode } from './money';
-import type { RoundingTieBreak } from './scheme-v2';
+import type { RoundingTieBreak, SchemeConfigV2 } from './scheme-v2';
 
 // ---------- exact rationals (paise) ----------
 
@@ -117,6 +119,26 @@ export function addMonthsClamped(iso: string, k: number): string {
   const nm = (((total % 12) + 12) % 12) + 1;
   const nd = Math.min(d, daysInMonth(ny, nm));
   return `${ny}-${String(nm).padStart(2, '0')}-${String(nd).padStart(2, '0')}`;
+}
+
+/**
+ * The date the tenure ends: the loan date (an imported loan's original loan date, for the engine) plus the scheme's
+ * tenure. Days are added as days; months follow monthCounting — the same day of the month (that month's last day when
+ * it has no such day) or 30 days per month. The one helper for the interest engine (penal after the tenure end) and
+ * the agreement PDF ({{tenureEndDate}}), so the two never disagree.
+ */
+export function tenureEndDate(loanDate: string, t: Pick<SchemeConfigV2, 'tenure' | 'monthCounting'>): string {
+  if (!isIsoDate(loanDate)) throw new RangeError(`Not a date: ${loanDate}`);
+  if (t.tenure.unit === 'DAYS') return addDays(loanDate, t.tenure.count);
+  switch (t.monthCounting) {
+    case 'CALENDAR_FROM_LOAN_DATE': return addMonthsClamped(loanDate, t.tenure.count);
+    case 'BLOCKS_OF_30_DAYS': return addDays(loanDate, 30 * t.tenure.count);
+    case null: throw new RangeError('A tenure in months needs the scheme to say what one month is');
+    default: {
+      const unknown: never = t.monthCounting;
+      throw new RangeError(`Unknown month counting: ${String(unknown)}`);
+    }
+  }
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];

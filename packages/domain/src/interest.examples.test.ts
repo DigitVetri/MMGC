@@ -9,6 +9,7 @@ import { computeAccrual } from './interest-engine';
 import { LAKH, cfg, checkInvariants, disbursal, stored } from '../test/interest-helpers';
 import { LoanEventError, type LoanEventLike } from './loan-balance';
 import { SchemeNotBookableError, parseStoredSchemeConfig, type SchemeConfigV2, type SchemeConfigV2Input } from './scheme-v2';
+import { tenureEndDate } from './index';
 
 function run(config: SchemeConfigV2, start: string, asOf: string, principal = LAKH, opts?: AccrueOptions): Accrual {
   const a = accrue([disbursal(start, principal)], stored(config), asOf, opts);
@@ -554,5 +555,23 @@ describe('allocatePayment (scheme allocationOrder)', () => {
     expect(() => allocatePayment(1n, dues, ['INTEREST', 'INTEREST', 'PRINCIPAL'])).toThrow(RangeError);
     expect(() => allocatePayment(1n, dues, ['INTEREST', 'PENAL', 'FEES' as never])).toThrow(RangeError);
     expect(() => allocatePayment(1n, { ...dues, PENAL: undefined as never }, ['INTEREST', 'PENAL', 'PRINCIPAL'])).toThrow(RangeError);
+  });
+});
+
+describe('the tenure end: one helper (@mmgc/domain tenureEndDate) for the engine and the agreement PDF (review M-6)', () => {
+  const months = (count: number, monthCounting: SchemeConfigV2['monthCounting']) => ({ tenure: { unit: 'MONTHS' as const, count }, monthCounting });
+  it('calendar months keep the loan day (else that month’s last day); 30-day blocks and day tenures count days', () => {
+    expect(tenureEndDate('2027-01-31', months(1, 'CALENDAR_FROM_LOAN_DATE'))).toBe('2027-02-28');
+    expect(tenureEndDate('2028-01-31', months(1, 'CALENDAR_FROM_LOAN_DATE'))).toBe('2028-02-29');
+    expect(tenureEndDate('2026-11-28', months(3, 'BLOCKS_OF_30_DAYS'))).toBe('2027-02-26');
+    expect(tenureEndDate('2026-11-28', { tenure: { unit: 'DAYS', count: 90 }, monthCounting: null })).toBe('2027-02-26');
+    expect(() => tenureEndDate('2026-11-28', months(3, null))).toThrow(RangeError);
+    expect(() => tenureEndDate('2026-02-30', months(1, 'CALENDAR_FROM_LOAN_DATE'))).toThrow(RangeError);
+  });
+  it('penal after the tenure end starts on that date: a 1-month loan of 31 Jan 2027 ends 28 Feb; as of 3 Mar, 3 days of penal', () => {
+    const c = cfg({ ...months(1, 'CALENDAR_FROM_LOAN_DATE'), penalRateBps: 200, penalBasis: 'PRINCIPAL', penalStart: 'AFTER_TENURE_END', penalFrom: 'DUE_DATE' });
+    const a = run(c, '2027-01-31', '2027-03-03');
+    expect(kinds(a, 'PENAL').map((l) => [l.from, l.to])).toEqual([[tenureEndDate('2027-01-31', c), '2027-03-03']]);
+    expect(tenureEndDate('2027-01-31', c)).toBe('2027-02-28');
   });
 });
