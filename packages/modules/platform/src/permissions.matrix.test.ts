@@ -37,6 +37,11 @@ const EXPECTED: Record<Permission, readonly Role[]> = {
   'payout.check': ['OH', 'ACCOUNTS'],
   'loans.book': ['OH', 'ACCOUNTS'],
   'ledger.view': ['MD', 'OH', 'ACCOUNTS', 'COMPLIANCE'],
+  // D-2 (controller decision, integration): dedicated ledger permissions instead of the stand-ins.
+  'ledger.reverse.request': ['ACCOUNTS'],
+  'ledger.reverse.approve': ['MD'],
+  'ledger.accounts.manage': ['MD'],
+  'ledger.openingBalances.post': ['MD'],
   'workflow.manage': ['MD'],
   'templates.manage': ['MD'],
 };

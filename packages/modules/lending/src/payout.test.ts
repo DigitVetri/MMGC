@@ -401,6 +401,23 @@ describe('cancelPayout', () => {
     expect(h).toMatchObject({ action: 'REASSIGNED', fromStep: 'PAYOUT_CHECK', toStep: 'PAYOUT_PREPARE' });
     await expect(cancelPayout(t.db, w.acc2.actor, { payoutId: p.payoutId, expectedVersion: p.payout.version + 1, reason: 'Again please' })).rejects.toBeInstanceOf(ConflictError);
   });
+  it('D-1: a cancelled payout sends the request to a new round at the prepare step; it is prepared and checked again there', async () => {
+    const p = await prepared();
+    // An OH approved in round 1 (the approval steps' round).
+    await t.db.insert(approvals).values({ requestId: p.requestId, round: 1, stepCode: 'OH_APPROVAL', stepKind: 'APPROVE', decision: 'APPROVED', decidedBy: w.oh.id, raiserStaffId: w.ops.id });
+    await cancelPayout(t.db, w.acc2.actor, { payoutId: p.payoutId, expectedVersion: p.payout.version, reason: 'Wrong account chosen' });
+    const req = await requestOf(p.requestId);
+    expect(req).toMatchObject({ status: 'PENDING', round: 2, currentStep: 'PAYOUT_PREPARE' });
+    const { payoutId } = await preparePayout(t.db, w.acc1.actor, cash(p.requestId, req.version));
+    const again = await payoutOf(p.requestId);
+    expect(again).toMatchObject({ id: payoutId, status: 'PREPARED', requestRound: 2 });
+    // Whoever approved in the earlier round still may not check the payout (separation of duties across the new round).
+    await expect(checkPayout(t.db, w.oh.actor, { payoutId, expectedVersion: again.version })).rejects.toBeInstanceOf(TwoPersonViolation);
+    const booked = await checkPayout(t.db, w.acc2.actor, { payoutId, expectedVersion: again.version });
+    expect(booked.loanId).toBeTruthy();
+    const aps = await t.db.select().from(approvals).where(eq(approvals.requestId, p.requestId)).orderBy(approvals.decidedAt);
+    expect(aps.map((a) => [a.round, a.stepCode])).toEqual([[1, 'PAYOUT_PREPARE'], [1, 'OH_APPROVAL'], [2, 'PAYOUT_PREPARE'], [2, 'PAYOUT_CHECK']]);
+  });
   it('a paid payout cannot be cancelled; Operations cannot cancel', async () => {
     const p = await prepared();
     await expect(cancelPayout(t.db, w.ops.actor, { payoutId: p.payoutId, expectedVersion: p.payout.version, reason: 'Nope nope' })).rejects.toBeInstanceOf(ForbiddenError);

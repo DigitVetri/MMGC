@@ -129,7 +129,8 @@ export default async function LedgerPage({ searchParams }: { searchParams: SP })
           ) : (
             <>
               <p className="text-sm text-muted">{t('reversalHelp')}</p>
-              <RequestReversalForm transactionId={detail.id} />
+              {/* D-2: only Accounts ask for a reversal (ledger.reverse.request). */}
+              {can(user.actor, 'ledger.reverse.request') && <RequestReversalForm transactionId={detail.id} />}
             </>
           )}
         </section>
@@ -234,11 +235,11 @@ export default async function LedgerPage({ searchParams }: { searchParams: SP })
         <CardBody className="space-y-3">
           <p className="text-sm text-ink">{t('openingPending', { count: pendingOpening })}</p>
           <p className="text-sm text-muted">{t('openingHelp')}</p>
-          {can(user.actor, 'import.commit') && pendingOpening > 0 && <OpeningBalancesForm />}
+          {can(user.actor, 'ledger.openingBalances.post') && pendingOpening > 0 && <OpeningBalancesForm />}
         </CardBody>
       </Card>
 
-      {can(user.actor, 'settings.manage') && (
+      {can(user.actor, 'ledger.accounts.manage') && (
         <Card>
           <CardHeader title={t('bankTitle')} />
           <CardBody className="space-y-3">

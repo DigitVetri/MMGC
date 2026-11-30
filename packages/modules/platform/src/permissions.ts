@@ -38,6 +38,11 @@ export const PERMISSIONS = [
   'payout.check',
   'loans.book',
   'ledger.view',
+  // D-2 (integration): dedicated ledger permissions.
+  'ledger.reverse.request',
+  'ledger.reverse.approve',
+  'ledger.accounts.manage',
+  'ledger.openingBalances.post',
   'workflow.manage',
   'templates.manage',
 ] as const;
@@ -94,6 +99,14 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   /** Booking happens inside checkPayout, so it needs the same people as payout.check. */
   'loans.book': ['OH', 'ACCOUNTS'],
   'ledger.view': ['MD', 'OH', 'ACCOUNTS', 'COMPLIANCE'],
+  /** D-2: ask for a posting to be reversed (with a reason). */
+  'ledger.reverse.request': ['ACCOUNTS'],
+  /** D-2: approve or reject a reversal request — never one's own (TwoPersonViolation). */
+  'ledger.reverse.approve': ['MD'],
+  /** D-2: add bank accounts to the chart. */
+  'ledger.accounts.manage': ['MD'],
+  /** D-2: post imported loans' opening balances to the ledger. */
+  'ledger.openingBalances.post': ['MD'],
   /** Edit approval chains (new version, audited). */
   'workflow.manage': ['MD'],
   /** Edit agreement / slip / receipt templates (new version, audited). */

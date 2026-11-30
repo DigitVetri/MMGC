@@ -25,6 +25,16 @@ export async function roundDeciders(tx: DbOrTx, requestId: string, round: number
 
 const isPayout = (k: StepKind) => k === 'PAYOUT_PREPARE' || k === 'PAYOUT_CHECK';
 
+/** Deciders of the check / approval steps (not payout steps) of the latest round that has any. */
+export async function approvalRoundDeciders(tx: DbOrTx, requestId: string): Promise<Map<string, RoundDecision>> {
+  const rows = await tx
+    .select({ round: approvals.round, stepCode: approvals.stepCode, decidedBy: approvals.decidedBy, decision: approvals.decision, stepKind: approvals.stepKind })
+    .from(approvals)
+    .where(and(eq(approvals.requestId, requestId), inArray(approvals.stepKind, ['CHECK', 'APPROVE'])));
+  const latest = Math.max(0, ...rows.map((a) => a.round));
+  return new Map(rows.filter((a) => a.round === latest).map((a) => [a.stepCode, { decidedBy: a.decidedBy, decision: a.decision, stepKind: a.stepKind }]));
+}
+
 /**
  * Why `staffId` may not do `step` of `r`, as the end of "The same person cannot …", or null. The DB trigger
  * approvals_before_insert / CHECKs repeat the chain's rules; the service adds the controller's separation of duties:
@@ -41,8 +51,10 @@ export async function twoPersonConflict(tx: DbOrTx, r: RequestRow, step: ChainSt
   }
   const deciders = await roundDeciders(tx, r.id, r.round);
   if (isPayout(step.kind)) {
-    for (const [code, d] of deciders) {
-      if (!isPayout(d.stepKind) && d.decidedBy === staffId) return `decide “${stepLabel(code)}” and also prepare or check the payout`;
+    // D-1: a cancelled payout starts a new round with no check / approval rows of its own — the people who checked or
+    // approved the request are those of the latest round that has them.
+    for (const [code, d] of await approvalRoundDeciders(tx, r.id)) {
+      if (d.decidedBy === staffId) return `decide “${stepLabel(code)}” and also prepare or check the payout`;
     }
   }
   for (const ref of step.differentFrom) {

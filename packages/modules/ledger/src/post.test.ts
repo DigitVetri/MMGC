@@ -249,10 +249,20 @@ describe('reversal requests (two people)', () => {
     const [item] = await t.db.select().from(actionItems).where(eq(actionItems.entityId, orig.transactionId));
     expect(item!.doneBy).toBe(md.id);
   });
-  it('refuses a loan payout disbursal, a reversal, and people without ledger.view', async () => {
+  it('refuses a loan payout disbursal, a reversal, and people without ledger.reverse.request', async () => {
     const payoutPosting = await post(t.db, acc.actor, draft({ kind: 'DISBURSAL', source: { type: 'payout', id: 'p1' } }));
     await expect(requestReversal(t.db, acc.actor, { transactionId: payoutPosting.transactionId, reason: 'Undo the loan' })).rejects.toThrow(/loan/);
     await expect(requestReversal(t.db, ops.actor, { transactionId: payoutPosting.transactionId, reason: 'x y z' })).rejects.toBeInstanceOf(ForbiddenError);
+  });
+  it('D-2: only Accounts ask (ledger.reverse.request); only an MD decides (ledger.reverse.approve) — never their own request', async () => {
+    const orig = await post(t.db, acc.actor, draft());
+    const oh = await makeStaff(t.db, { roles: ['OH'] });
+    const comp = await makeStaff(t.db, { roles: ['COMPLIANCE'] });
+    for (const who of [oh, comp, md]) {
+      await expect(requestReversal(t.db, who.actor, { transactionId: orig.transactionId, reason: 'Wrong day' })).rejects.toBeInstanceOf(ForbiddenError);
+    }
+    await requestReversal(t.db, acc.actor, { transactionId: orig.transactionId, reason: 'Wrong day' });
+    await expect(decideReversal(t.db, oh.actor, { transactionId: orig.transactionId, decision: 'APPROVE' })).rejects.toBeInstanceOf(ForbiddenError);
   });
 });
 

@@ -463,7 +463,7 @@ export async function listReversalRequests(db: DbOrTx, actor: Actor): Promise<Re
 }
 
 /** Who approves a reversal: an MD (the MD approval permission), never the person who asked for it. */
-export const canDecideReversal = (actor: Actor) => can(actor, 'requests.approve.md');
+export const canDecideReversal = (actor: Actor) => can(actor, 'ledger.reverse.approve');
 
 const requestReversalSchema = z.object({
   transactionId: z.uuid('Pick a posting'),
@@ -471,12 +471,12 @@ const requestReversalSchema = z.object({
 });
 
 /**
- * ledger.view: asks for a posting to be reversed, with a reason. Raises a My-actions item for the MD (one open request
+ * ledger.reverse.request (D-2: Accounts): asks for a posting to be reversed, with a reason. Raises a My-actions item for the MD (one open request
  * per posting); audit 'ledger.reversal_requested'. Refused for a reversal, an already reversed posting, and a loan
  * payout's disbursal (the loan would stay booked — it is corrected through the loan, not the ledger alone).
  */
 export async function requestReversal(db: DbOrTx, actor: Actor, input: unknown): Promise<{ actionItemId: string }> {
-  assertCan(actor, 'ledger.view');
+  assertCan(actor, 'ledger.reverse.request');
   const v = parseInput(requestReversalSchema, input);
   return db.transaction(async (tx) => {
     const [t] = await tx.select().from(ledgerTransactions).where(eq(ledgerTransactions.id, v.transactionId));
@@ -510,7 +510,7 @@ const decideReversalSchema = z.object({
 });
 
 /**
- * MD (requests.approve.md), a different person from the requester: APPROVE posts the reversal (business date today,
+ * ledger.reverse.approve (D-2: MD), a different person from the requester: APPROVE posts the reversal (business date today,
  * the requester's reason) and closes the request; REJECT closes it. Audit 'ledger.reversed' / 'ledger.reversal_rejected'.
  */
 export async function decideReversal(
@@ -578,9 +578,9 @@ const bankAccountSchema = z.object({
   last4: z.string().trim().regex(/^[0-9]{4}$/, 'Enter the last 4 digits of the account number'),
 });
 
-/** settings.manage (MD): adds a bank account to the chart (BANK:<id>; only the last 4 digits are kept). Audit 'ledger.account_added'. */
+/** ledger.accounts.manage (D-2: MD): adds a bank account to the chart (BANK:<id>; only the last 4 digits are kept). Audit 'ledger.account_added'. */
 export async function addBankAccount(db: DbOrTx, actor: Actor, input: unknown): Promise<{ id: string; code: string }> {
-  assertCan(actor, 'settings.manage');
+  assertCan(actor, 'ledger.accounts.manage');
   const v = parseInput(bankAccountSchema, input);
   return db.transaction(async (tx) => {
     const code = accountCode.bank(randomUUID());
@@ -666,13 +666,13 @@ export async function postLoanOpeningBalance(db: DbOrTx, actor: Actor | null, lo
 }
 
 /**
- * import.commit (MD): posts the opening balance of every imported loan with something to post (principal or interest
+ * ledger.openingBalances.post (D-2: MD): posts the opening balance of every imported loan with something to post (principal or interest
  * above zero) and no live posting yet. Each loan is its own transaction (posting + audit); a loan that fails is counted
  * and the run goes on. The totals are audited ('ledger.opening_balances_posted') even when the run stops early.
  * skipped = already posted by someone else meanwhile.
  */
 export async function postPendingOpeningBalances(db: DbOrTx, actor: Actor): Promise<{ posted: number; skipped: number; failed: number }> {
-  assertCan(actor, 'import.commit');
+  assertCan(actor, 'ledger.openingBalances.post');
   const totals = { posted: 0, skipped: 0, failed: 0 };
   try {
     const pending = await db

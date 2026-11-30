@@ -9,7 +9,7 @@ import { gatedAction, str } from '@/server/action';
 const PATH = '/accounts/ledger';
 
 export async function requestReversalAction(_p: ActionState, fd: FormData): Promise<ActionState> {
-  return gatedAction({ permission: 'ledger.view', idempotency: { form: fd, action: 'ledger.requestReversal' } }, async (u, db) => {
+  return gatedAction({ permission: 'ledger.reverse.request', idempotency: { form: fd, action: 'ledger.requestReversal' } }, async (u, db) => {
     await requestReversal(db, u.actor, { transactionId: str(fd, 'transactionId'), reason: str(fd, 'reason') });
     revalidatePath(PATH);
     revalidatePath('/');
@@ -18,7 +18,7 @@ export async function requestReversalAction(_p: ActionState, fd: FormData): Prom
 }
 
 export async function decideReversalAction(_p: ActionState, fd: FormData): Promise<ActionState> {
-  return gatedAction({ permission: 'requests.approve.md', idempotency: { form: fd, action: 'ledger.decideReversal' } }, async (u, db) => {
+  return gatedAction({ permission: 'ledger.reverse.approve', idempotency: { form: fd, action: 'ledger.decideReversal' } }, async (u, db) => {
     const decision = str(fd, 'decision');
     await decideReversal(db, u.actor, { transactionId: str(fd, 'transactionId'), decision, note: str(fd, 'note') || undefined });
     revalidatePath(PATH);
@@ -29,7 +29,7 @@ export async function decideReversalAction(_p: ActionState, fd: FormData): Promi
 }
 
 export async function addBankAccountAction(_p: ActionState, fd: FormData): Promise<ActionState> {
-  return gatedAction({ permission: 'settings.manage', idempotency: { form: fd, action: 'ledger.addBankAccount' } }, async (u, db) => {
+  return gatedAction({ permission: 'ledger.accounts.manage', idempotency: { form: fd, action: 'ledger.addBankAccount' } }, async (u, db) => {
     await addBankAccount(db, u.actor, { name: str(fd, 'name'), bankName: str(fd, 'bankName'), last4: str(fd, 'last4') });
     revalidatePath(PATH);
     return { message: (await getTranslations('ledger'))('bankAdded') };
@@ -37,7 +37,7 @@ export async function addBankAccountAction(_p: ActionState, fd: FormData): Promi
 }
 
 export async function postOpeningBalancesAction(_p: ActionState, fd: FormData): Promise<ActionState> {
-  return gatedAction({ permission: 'import.commit', idempotency: { form: fd, action: 'ledger.openingBalances' } }, async (u, db) => {
+  return gatedAction({ permission: 'ledger.openingBalances.post', idempotency: { form: fd, action: 'ledger.openingBalances' } }, async (u, db) => {
     const r = await postPendingOpeningBalances(db, u.actor);
     revalidatePath(PATH);
     return { message: (await getTranslations('ledger'))('openingDone', r) };

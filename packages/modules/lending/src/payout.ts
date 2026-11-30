@@ -272,7 +272,7 @@ const cancelSchema = z.object({
   reason: z.string().trim().min(3, 'Say why the payout is cancelled (at least 3 characters)').max(500, 'At most 500 characters'),
 });
 
-/** CancelPayoutInput: a PREPARED payout is cancelled (reason); the request returns to PAYOUT_PREPARE. */
+/** CancelPayoutInput: a PREPARED payout is cancelled (reason); the request starts a new round at PAYOUT_PREPARE (D-1). */
 export async function cancelPayout(db: DbOrTx, actor: Actor, input: unknown): Promise<void> {
   if (!can(actor, 'payout.prepare') && !can(actor, 'payout.check')) throw new ForbiddenError();
   const v = parseInput(cancelSchema, input);
@@ -288,30 +288,35 @@ export async function cancelPayout(db: DbOrTx, actor: Actor, input: unknown): Pr
       .where(eq(payouts.id, p.id));
     const r = await lockRequest(tx, p.requestId);
     if (r && r.status === 'PENDING') {
+      // D-1 (controller decision): the request starts a NEW ROUND at its PAYOUT_PREPARE step, so the next prepare and
+      // check get their own approvals rows (one per request, round and step) and the next payout its own round
+      // (UNIQUE payouts (request_id, request_round)). Who approved the earlier round still may not prepare or check it.
       const steps = await chainSteps(tx, r);
       const prepare = steps.find((s) => s.kind === 'PAYOUT_PREPARE');
-      if (prepare && r.currentStep !== prepare.code) {
+      if (prepare) {
         const sla = (await getSetting(tx, 'sla.hours')) as Record<string, number | undefined>;
         const hours = sla[prepare.slaKey];
         const now = new Date();
         // No SLA hours for the step → no deadline (never a made-up default).
         const dueAt = typeof hours === 'number' ? new Date(now.getTime() + hours * 3_600_000) : null;
+        const round = r.round + 1;
         await tx
           .update(requests)
           .set({
-            currentStep: prepare.code, assigneeRole: prepare.assigneeRole, assigneeStaffId: null, stepStartedAt: now,
+            round, currentStep: prepare.code, assigneeRole: prepare.assigneeRole, assigneeStaffId: null, stepStartedAt: now,
             slaDueAt: dueAt, escalationLevel: 0, escalatedAt: null, version: r.version + 1,
           })
           .where(eq(requests.id, r.id));
         const [h] = await tx.select({ n: max(requestHistory.seq) }).from(requestHistory).where(eq(requestHistory.requestId, r.id));
         await tx.insert(requestHistory).values({
-          requestId: r.id, seq: (h?.n ?? 0) + 1, action: 'REASSIGNED', actorStaffId: actor.staffId, round: r.round, fromStep: r.currentStep,
-          toStep: prepare.code, fromStatus: 'PENDING', toStatus: 'PENDING', reason: `Payout cancelled: ${v.reason}`, details: { payoutId: p.id },
+          requestId: r.id, seq: (h?.n ?? 0) + 1, action: 'REASSIGNED', actorStaffId: actor.staffId, round, fromStep: r.currentStep,
+          toStep: prepare.code, fromStatus: 'PENDING', toStatus: 'PENDING', reason: `Payout cancelled: ${v.reason}`,
+          details: { payoutId: p.id, fromRound: r.round },
         });
         if (r.currentStep) await completeActionItemsByDedupeKey(tx, `workflow.step:${r.id}:${r.round}:${r.currentStep}`, actor.staffId);
         await createActionItem(tx, {
           kind: 'workflow.stepPending', assigneeRole: prepare.assigneeRole, branchId: r.branchId, entityType: 'request', entityId: r.id,
-          href: '/accounts/payouts', params: { ref: r.ref, step: prepare.code, customer: (await tx.select({ cid: customers.cid }).from(customers).where(eq(customers.id, r.customerId)))[0]?.cid ?? '' }, dedupeKey: `workflow.step:${r.id}:${r.round}:${prepare.code}`,
+          href: '/accounts/payouts', params: { ref: r.ref, step: prepare.code, customer: (await tx.select({ cid: customers.cid }).from(customers).where(eq(customers.id, r.customerId)))[0]?.cid ?? '' }, dedupeKey: `workflow.step:${r.id}:${round}:${prepare.code}`,
           dueAt,
         });
       }
