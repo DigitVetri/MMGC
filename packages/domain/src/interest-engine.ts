@@ -326,15 +326,23 @@ interface InterestEnd {
   end: number;
   /** The part month counted as full, when it is charged as exactly one month (ONE_MONTH_AT_MONTHLY_RATE). */
   monthAtRate: MonthAtRate | null;
+  /** Q3: the as-of day (both days charged) fell on this monthly date and ended the month before it. */
+  endsOnMonthlyDate?: number;
 }
 
-/** Part month counted as full (partMonthAsFull), when it applies on this accrual (partMonthAppliesOn). */
-function interestEndFor(ctx: Ctx, chargeEnd: number, closing: boolean): InterestEnd {
+/**
+ * Part month counted as full (partMonthAsFull), when it applies on this accrual (partMonthAppliesOn). `asOf`: chargeEnd
+ * is the as-of date's charge end (not the minimum-days hypothetical).
+ */
+function interestEndFor(ctx: Ctx, chargeEnd: number, closing: boolean, asOf = false): InterestEnd {
   const { partMonthAsFull: pm, partMonthAppliesOn, partMonthCharge } = ctx.c;
   if (!pm || !ctx.grid || (partMonthAppliesOn === 'CLOSING_ONLY' && !closing)) return { end: chargeEnd, monthAtRate: null };
   const k = ctx.grid.indexOf(chargeEnd);
   const mb = ctx.grid.boundary(k);
   const d = chargeEnd - mb;
+  // Q3 (product owner, 30 Nov): under BOTH_DAYS_CHARGED an as-of day on a monthly date ends the month before it, so
+  // 15 Jan → 15 Feb is one month, not one month and a 1-day part month. The loan's own first day (k = 0) still counts.
+  if (asOf && ctx.c.dayCount === 'BOTH_DAYS_CHARGED' && d === 1 && k > 0) return { end: mb, monthAtRate: null, endsOnMonthlyDate: mb };
   if (d <= 0 || d < pm.thresholdDays) return { end: chargeEnd, monthAtRate: null };
   const me = ctx.grid.boundary(k + 1);
   return {
@@ -397,8 +405,12 @@ export function computeAccrual(tl: AccrualTimeline, c: SchemeConfigV2, asOf: str
   }
 
   // 2. Interest on the outstanding principal, per period (split at principal changes, due dates and month/year ends).
-  const ie = interestEndFor(ctx, ctx.E, closing);
+  const ie = interestEndFor(ctx, ctx.E, closing, true);
   const raw = interestLines(ctx, ie);
+  if (ie.endsOnMonthlyDate !== undefined) {
+    const last = raw.at(-1);
+    if (last) last.suffix = ` — as of the monthly date ${formatDay(ie.endsOnMonthlyDate)}: with both days charged, that day ends the month, it does not start a part month`;
+  }
   if (ie.end > ctx.E) {
     const k = ctx.grid!.indexOf(ctx.E);
     const mb = ctx.grid!.boundary(k);
