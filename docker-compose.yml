@@ -22,7 +22,9 @@ services:
   seaweedfs:
     # Local S3 for backups. The S3 identity in docker/seaweedfs/s3.json is DEV-ONLY - never reuse it elsewhere.
     image: chrislusf/seaweedfs:4.55
-    command: server -dir=/data -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json
+    # Each bucket grows 7 volumes on its first write; a higher volume cap with 64 MB volumes leaves room for every bucket
+    # (backups, files, tests) — weed's default cap allows only about one. Same flags as CI.
+    command: server -dir=/data -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json -master.volumeSizeLimitMB=64 -volume.max=100
     ports: ["127.0.0.1:58333:8333"]
     volumes:
       - seaweeddata:/data

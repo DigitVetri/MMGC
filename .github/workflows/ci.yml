@@ -35,8 +35,9 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: pnpm }
       - name: SeaweedFS (S3 for the storage test)
-        # Every bucket is a SeaweedFS collection that grows 7 volumes on first write; with the default 30 GB volume size a
-        # runner's free disk allows only a few, so a second bucket's writes failed with InternalError. Small volumes fix it.
+        # Every bucket is a SeaweedFS collection that grows 7 volumes on its first write. weed's default volume cap
+        # (-volume.max) leaves room for about one bucket, so a second bucket's writes failed with InternalError. A higher cap
+        # with small (64 MB) volumes gives every test bucket room.
         run: |
           docker run -d --name seaweedfs -p 58333:8333 \
             -v "$PWD/docker/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro" \
@@ -84,8 +85,9 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: pnpm }
       - name: SeaweedFS (S3)
-        # Every bucket is a SeaweedFS collection that grows 7 volumes on first write; with the default 30 GB volume size a
-        # runner's free disk allows only a few, so a second bucket's writes failed with InternalError. Small volumes fix it.
+        # Every bucket is a SeaweedFS collection that grows 7 volumes on its first write. weed's default volume cap
+        # (-volume.max) leaves room for about one bucket, so a second bucket's writes failed with InternalError. A higher cap
+        # with small (64 MB) volumes gives every test bucket room.
         run: |
           docker run -d --name seaweedfs -p 58333:8333 \
             -v "$PWD/docker/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro" \

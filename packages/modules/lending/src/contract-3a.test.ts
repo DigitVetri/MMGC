@@ -23,8 +23,8 @@ describe('lending 3a contract', () => {
     const cases: Array<[string, () => Promise<unknown>]> = [
       // 3a-B (appraisal) and 3a-D (payout, booking) are implemented: see appraisal.test.ts and payout.test.ts.
       ['F', () => submitGoldLoanRequest(t.db, actor, {})], ['F', () => getLoanDetail(t.db, actor, 'l')], ['F', () => listLoans(t.db, actor, {})],
-      ['E', () => generateLoanDocuments(t.db, actor, 'l')],
     ];
     for (const [track, c] of cases) await expect(c()).rejects.toThrow(`not implemented: 3a-${track}`);
+    await expect(generateLoanDocuments(t.db, actor, 'l')).rejects.toThrow(/permission/); // E: implemented (MD cannot book loans)
   });
 });
