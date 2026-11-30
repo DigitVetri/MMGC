@@ -2,7 +2,7 @@
 import sharp from 'sharp';
 import {
   and, appraisals, asc, branches, customers, desc, documents, eq, generatedDocuments, isNull, jewels, loanDocumentJobs, loans, lte, payouts,
-  schemeVersions, schemes, sql, staff, type Db, type DbOrTx,
+  requests, schemeVersions, schemes, sql, staff, type Db, type DbOrTx,
 } from '@mmgc/db';
 import {
   appraisalEligibilitySchema, assertBookableSchemeConfig, isUuid, parseStoredSchemeConfig, type CustomerLanguage, type TemplateKind,
@@ -82,6 +82,8 @@ async function gather(db: DbOrTx, loanId: string) {
     .orderBy(desc(payouts.checkedAt)).limit(1);
   if (!payout || !payout.checkedAt) throw new ValidationError('This loan has not been paid out yet. Generate its documents after the payout is checked.');
   const [branch] = await db.select({ name: branches.name }).from(branches).where(eq(branches.id, appraisal.branchId));
+  const [req] = await db.select({ ref: requests.ref }).from(requests).where(eq(requests.id, payout.requestId));
+  if (!req) throw new ValidationError('This loan’s request was not found.');
   const [sv] = await db.select({ name: schemes.name, config: schemeVersions.config }).from(schemeVersions)
     .innerJoin(schemes, eq(schemes.id, schemeVersions.schemeId))
     .where(and(eq(schemeVersions.schemeId, loan.schemeId), eq(schemeVersions.version, loan.schemeVersion)));
@@ -129,13 +131,13 @@ async function gather(db: DbOrTx, loanId: string) {
     gold: { jewels: jewelLines, totalNetMg: appraisal.totalNetMg, metalValuePaise: appraisal.metalValuePaise, goldRateDate: appraisal.rateDate },
   };
   const slip: AppraisalSlipData = {
-    branchName, appraisalId: appraisal.id, appraisedAt: appraisal.completedAt ?? appraisal.createdAt,
+    branchName, appraisalId: appraisal.id, requestRef: req.ref, appraisedAt: appraisal.completedAt ?? appraisal.createdAt,
     appraiserName: await nameOf(db, appraisal.appraiserStaffId), customer: { name: customerName, cid: customer.cid }, jewels: jewelLines,
     totalNetMg: appraisal.totalNetMg, metalValuePaise: appraisal.metalValuePaise, goldRateDate: appraisal.rateDate,
     eligiblePaise: BigInt(chosen.eligiblePaise), ltvBps: chosen.ltvBps, schemeName: sv.name, loanSubHead: loan.subHead,
   };
   const receipt: ReceiptData = {
-    branchName, payoutId: payout.id, paidAt: payout.checkedAt, customer: { name: customerName, cid: customer.cid }, loanSubHead: loan.subHead,
+    branchName, payoutId: payout.id, receiptRef: `${req.ref}/${payout.requestRound}`, paidAt: payout.checkedAt, customer: { name: customerName, cid: customer.cid }, loanSubHead: loan.subHead,
     amountPaise: payout.amountPaise, mode: payout.mode, reference: payout.reference,
     preparedByName: await nameOf(db, payout.preparedBy), checkedByName: await nameOf(db, payout.checkedBy),
   };

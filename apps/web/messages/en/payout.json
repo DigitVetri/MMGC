@@ -64,6 +64,7 @@
   "proofHint": "Screenshot or PDF of the transfer, up to 10 MB. Needed before the payout can be checked.",
   "proofUploading": "Uploading the proof…",
   "proofFailed": "The proof could not be uploaded. Try again.",
+  "proofFailedRef": "The proof could not be uploaded. Try again; if it keeps failing, tell IT reference {ref}.",
   "proofTooLarge": "The proof must be at most 10 MB.",
   "prepareSubmit": "Prepare payout",
   "preparing": "Preparing…",

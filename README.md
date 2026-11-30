@@ -90,9 +90,14 @@ This compose file is for local / VPS-dev use. It binds web to `127.0.0.1:3200` a
 ## Stage 3a: lending core
 
 - **Worker jobs** (`apps/worker`): besides the Stage 1–2 jobs, `workflow.escalate` (every minute: reminders and escalations of overdue approval steps) and `loan.documents` (every minute: generates the agreement, appraisal slip and receipt of booked loans from their outbox rows; retries with backoff and tells Accounts in My actions after 3 failed attempts). The web also generates them right after the payout check; the job only catches up.
-- **Settings an MD must choose before lending starts** (no defaults — the feature waits): the OH approval limit (`approval.limits`, Settings), the best-fit rule and the oldest gold rate a loan may use (Appraisals → Settings), each role's department for escalations (Approval chains → Overdue steps), the policy for flagged customers (Settings), a loan number series for each concern (Settings), and the GOLD_LOAN document checklist (Settings → Document checklists). Schemes are saved with every interest rule chosen (scheme settings v2).
+- **Settings an MD must choose before lending starts** (no defaults; until set, the feature waits):
+  - **Booking is refused** until set: the oldest gold rate a loan may use (`appraisal.maxRateAgeDays`, Appraisals → Settings), a loan number series for each concern (Settings), and a FINAL loan agreement (Document templates; decision Q4). Loans to flagged customers are refused until the MD chooses Block or Warn (`customers.flaggedLoanPolicy`, Settings).
+  - **A gold-loan request cannot be routed to its approval step** (submit is refused) until the OH approval limit is set (`approval.limits`, Settings).
+  - **Does not block:** without the best-fit rule (`appraisal.bestFitRule`) the appraisal simply recommends no scheme; without each role's department (`org.roleDepartments`) escalation skips the department head; without a GOLD_LOAN document checklist (Settings → Document checklists) a request is submitted with no required documents (an open question for MMGC).
+  - Schemes are saved with every interest rule chosen (scheme settings v2).
 - **PDFs** are rendered in-process (pdfkit with the embedded Noto Sans Tamil font and logo; sharp for jewel thumbnails) — nothing to install in the images.
-- **Database:** migrations 0015–0018. 0018 adds the opening anchor of imported loans, the loan-documents outbox (`loan_document_jobs`) and unique business references on payouts (`request_round`), booked loans (one per appraisal) and disbursal postings.
+- **Database:** migrations 0015–0019. 0018 adds the opening anchor of imported loans, the loan-documents outbox (`loan_document_jobs`) and unique business references on payouts (`request_round`), booked loans (one per appraisal) and disbursal postings. 0019 (final review) adds the customer's saved UPI ids (KYC vault), the payment proof rule (uploaded by the preparer, never the checker), one live payout per UTR, one opening-balance posting per loan event, one generated document per loan and kind, and freezes a booked loan's terms.
+- **Worker job** `ledger.opening-balances`: "Post opening balances" on the Ledger page queues a run; the worker posts each imported loan in its own short transaction and the page shows the progress.
 
 ## Production notes
 

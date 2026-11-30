@@ -67,8 +67,8 @@ Branch
 Sample branch
 Loan number
 SAMPLE-0001
-Appraisal reference
-00000000-0000-4000-8000-000000000001
+Request reference
+REQ000000
 Gold rate date
 28 Nov 2026
 Jewels (weights in grams)
@@ -94,7 +94,7 @@ Loan-to-value at the eligible amount
 69.44%
 Appraiser: Sample Appraiser Customer: Sample Customer
 DRAFT wording: the acknowledgement and signature captions on this document are placeholders until MMGC confirms them.
-MMGC · Appraisal slip 00000000-0000-4000-8000-000000000001 Page 1 of 1"
+MMGC · Appraisal slip REQ000000 Page 1 of 1"
 `;
 
 exports[`renderReceipt > amount in figures and Indian words, mode, reference and both staff (text snapshot) 1`] = `
@@ -104,7 +104,7 @@ Phone 0422 000000
 Payout receipt
 Loan SAMPLE-0001 · Branch: Sample branch
 Receipt reference
-00000000-0000-4000-8000-000000000002
+REQ000000/1
 Paid on
 28 Nov 2026, 14:15 IST
 Customer
@@ -129,5 +129,5 @@ Sample Accounts Two
 Received the amount above as the loan amount of loan SAMPLE-0001.
 Customer: Sample Customer Prepared by: Sample Accounts One Checked by: Sample Accounts Two
 DRAFT wording: the acknowledgement and signature captions on this document are placeholders until MMGC confirms them.
-MMGC · Payout receipt 00000000-0000-4000-8000-000000000002 Page 1 of 1"
+MMGC · Payout receipt REQ000000/1 Page 1 of 1"
 `;

@@ -13,7 +13,6 @@ export * from './kyc-format';
 export * from './customer';
 export * from './loan-balance';
 export * from './imports';
-export * from './not-implemented';
 export * from './scheme-v2';
 export * from './interest';
 export * from './loan-figures';

@@ -409,7 +409,7 @@ export async function cancelPayout(db: DbOrTx, actor: Actor, input: unknown): Pr
         const sla = (await getSetting(tx, 'sla.hours')) as Record<string, number | undefined>;
         const hours = sla[prepare.slaKey];
         const now = new Date();
-        // No SLA hours for the step → no deadline (never a made-up default).
+        // sla.hours has operational placeholder defaults (Settings); a step missing from a saved value gets no deadline.
         const dueAt = typeof hours === 'number' ? new Date(now.getTime() + hours * 3_600_000) : null;
         const round = r.round + 1;
         await tx

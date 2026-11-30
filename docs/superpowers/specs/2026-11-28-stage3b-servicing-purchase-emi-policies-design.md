@@ -43,6 +43,11 @@ Policy types: **INTEREST_UPI_POSTING** (UTR verified by a person until Stage 11'
 ### 2.9 Permissions
 `payments.post`, `payments.reverse.request`, `adjustment.request`, `topup.request`, `partRelease.request`, `closing.request`, `renewal.request`, `purchase.request`, `purchase.approve` (MD), `emiLoan.request`, `vehicle.manage`, `policies.manage` (MD), `policies.pause` (MD).
 
+### 2.10 Carried over from the Stage 3a final review (30 Nov 2026)
+- **Assign a scheme to imported loans (3a money review M-1).** `loans.opening_anchor` (and the imported loan's scheme) has no writer yet, so every imported loan shows its sheet balance. Build the "assign scheme to imported loans" screen: MD-only, two-person, audited (it changes money). It also asks, with no default, whether the sheet's pending interest already includes the import date under "both days charged" (open question in the decisions doc).
+- **Posting interest (3a money review M-7).** The ledger's "interest = engine interest" test covers PAISA rounding only. With PER_STATEMENT rounding to RUPEE / RUPEE_UP the engine's interest at a date is `round(pending)`; 3b posts the **difference** (engine interest − interest already receivable), never the pending interest again.
+- **Opening balances (3a money review I-2).** A reversed opening balance is never posted again from the same loan event; a corrected figure comes from a new event (an ADJUSTMENT here, or a corrected import).
+
 ## 3. Build tracks (after a contracts task)
 **A** Payments + allocation + receipts + adjustments + reversals · **B** Top-up + renewal · **C** Part release + closing + hand-back · **D** Gold purchase + stock + consent · **E** EMI engine (domain, property-tested) + non-gold loans + vehicles · **F** Policy engine + editor + daily report · **G** Integration (E2E journeys at 6 viewports + axe; whole-stage review).
 

@@ -2,10 +2,11 @@
 // (a route handler: server actions cap the body at 1 MB). Same rules as the proof upload: same-origin, session,
 // payout.check, multipart only, the body counted while read; the key goes to "Check and pay" (checkPayout).
 // Under /accounts/payouts/proof, so the proxy does not buffer the body (D-6).
+import { randomBytes } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { getTranslations } from 'next-intl/server';
 import { LOT_PHOTO_MAX_BYTES, uploadPayoutLotPhoto } from '@mmgc/lending';
-import { DomainError, ValidationError, idempotencyPayloadHash, withIdempotency } from '@mmgc/platform';
+import { DomainError, ValidationError, errorSummary, idempotencyPayloadHash, withIdempotency } from '@mmgc/platform';
 import { IDEMPOTENCY_FIELD } from '@/lib/idempotency';
 import { getDb } from '@/server/db';
 import { authenticateRoute, getFilesS3 } from '@/server/documents';
@@ -51,7 +52,7 @@ export async function POST(req: Request) {
   } catch (e) {
     if (e instanceof ValidationError) return fail(400, e.message);
     if (e instanceof DomainError) return fail(e.code === 'FORBIDDEN' ? 403 : e.code === 'NOT_FOUND' ? 404 : 409, e.message);
-    console.error('[payout] lot photo upload failed', { name: e instanceof Error ? e.name : typeof e });
+    console.error('[payout] lot photo upload failed', { ref: randomBytes(4).toString('hex').toUpperCase(), error: errorSummary(e) });
     return fail(500, t('lotPhotoFailed'));
   }
 }

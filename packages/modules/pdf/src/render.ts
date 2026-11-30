@@ -139,7 +139,7 @@ export async function renderAppraisalSlip(data: AppraisalSlipData, opts: RenderO
   const meta = {
     title: 'Appraisal slip',
     subtitle: `${data.customer.name} · ${data.customer.cid} · Branch: ${data.branchName}`,
-    footer: `${opts.branding.companyName} · Appraisal slip ${data.appraisalId}`,
+    footer: `${opts.branding.companyName} · Appraisal slip ${data.requestRef}`,
     createdAt: data.appraisedAt,
     note: wordingNote(),
   };
@@ -148,7 +148,7 @@ export async function renderAppraisalSlip(data: AppraisalSlipData, opts: RenderO
     ['Customer', data.customer.name], ['Customer ID', data.customer.cid],
     ['Appraised on', pdfDateTime(data.appraisedAt)], ['Appraiser', data.appraiserName],
     ['Branch', data.branchName], ['Loan number', data.loanSubHead ?? 'Not booked yet'],
-    ['Appraisal reference', data.appraisalId], ['Gold rate date', pdfDate(data.goldRateDate)],
+    ['Request reference', data.requestRef], ['Gold rate date', pdfDate(data.goldRateDate)],
   ]);
   heading(doc, 'Jewels (weights in grams)');
   jewelTable(doc, data.jewels, { photos: true, testMethod: true });
@@ -169,13 +169,13 @@ export async function renderReceipt(data: ReceiptData, opts: RenderOptions): Pro
   const meta = {
     title: 'Payout receipt',
     subtitle: `Loan ${data.loanSubHead} · Branch: ${data.branchName}`,
-    footer: `${opts.branding.companyName} · Payout receipt ${data.payoutId}`,
+    footer: `${opts.branding.companyName} · Payout receipt ${data.receiptRef}`,
     createdAt: data.paidAt,
     note: wordingNote(),
   };
   const doc = startDoc(opts, meta);
   fields(doc, [
-    ['Receipt reference', data.payoutId], ['Paid on', pdfDateTime(data.paidAt)],
+    ['Receipt reference', data.receiptRef], ['Paid on', pdfDateTime(data.paidAt)],
     ['Customer', data.customer.name], ['Customer ID', data.customer.cid],
     ['Loan number', data.loanSubHead], ['Branch', data.branchName],
   ]);

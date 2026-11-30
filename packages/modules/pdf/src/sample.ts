@@ -36,7 +36,7 @@ export function sampleAgreementData(): AgreementData {
 
 export function sampleSlipData(): AppraisalSlipData {
   return {
-    branchName: 'Sample branch', appraisalId: '00000000-0000-4000-8000-000000000001', appraisedAt: new Date('2026-11-28T05:30:00Z'),
+    branchName: 'Sample branch', appraisalId: '00000000-0000-4000-8000-000000000001', requestRef: 'REQ000000', appraisedAt: new Date('2026-11-28T05:30:00Z'),
     appraiserName: 'Sample Appraiser', customer: { name: 'Sample Customer', cid: 'C000000' }, jewels: SAMPLE_JEWELS,
     totalNetMg: 54_400, metalValuePaise: 39_168_000n, goldRateDate: LOAN_DATE, eligiblePaise: 27_200_000n, ltvBps: 6944,
     schemeName: 'Sample gold scheme', loanSubHead: 'SAMPLE-0001',
@@ -45,7 +45,7 @@ export function sampleSlipData(): AppraisalSlipData {
 
 export function sampleReceiptData(): ReceiptData {
   return {
-    branchName: 'Sample branch', payoutId: '00000000-0000-4000-8000-000000000002', paidAt: new Date('2026-11-28T08:45:00Z'),
+    branchName: 'Sample branch', payoutId: '00000000-0000-4000-8000-000000000002', receiptRef: 'REQ000000/1', paidAt: new Date('2026-11-28T08:45:00Z'),
     customer: { name: 'Sample Customer', cid: 'C000000' }, loanSubHead: 'SAMPLE-0001', amountPaise: 27_000_000n, mode: 'BANK',
     reference: 'UTR000000000001', preparedByName: 'Sample Accounts One', checkedByName: 'Sample Accounts Two',
   };

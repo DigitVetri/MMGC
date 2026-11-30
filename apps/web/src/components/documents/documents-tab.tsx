@@ -118,12 +118,11 @@ export async function DocumentsTab({ customer, headingLevel = 2 }: { customer: s
                       <p className="font-medium text-ink">{label}{d.loanSubHead ? ` · ${d.loanSubHead}` : ''}</p>
                       <p className="text-sm text-muted">{format.dateTime(d.uploadedAt, { dateStyle: 'medium', timeStyle: 'short' })}</p>
                     </div>
-                    {!d.restricted && (
-                      <a href={documentFileUrl(d.id, user.actor.staffId, { download: true })} className={buttonClass('secondary', 'sm')}
-                        aria-label={t('loanDocs.download', { name: label })}>
-                        {t('loanDocs.downloadShort')}
-                      </a>
-                    )}
+                    {/* Generated loan PDFs are never restricted images (listCustomerLoanDocuments lists only those). */}
+                    <a href={documentFileUrl(d.id, user.actor.staffId, { download: true })} className={buttonClass('secondary', 'sm')}
+                      aria-label={t('loanDocs.download', { name: label })}>
+                      {t('loanDocs.downloadShort')}
+                    </a>
                   </li>
                 );
               })}

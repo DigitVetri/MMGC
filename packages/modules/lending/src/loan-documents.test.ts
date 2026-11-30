@@ -179,6 +179,11 @@ describe('generateLoanDocuments', () => {
     for (const s of ['Appraiser Anu', '24.350 g', '30.050 g', 'XRF', 'Touchstone', 'AB12CD', '₹2,72,000.00', '69.44%', 'Test scheme', 'HO branch']) {
       expect(slipText).toContain(s);
     }
+    // Security m11: human references (the request's REQ number), never an internal id.
+    const [req] = await t.db.select({ ref: requests.ref, round: payouts.requestRound }).from(payouts).innerJoin(requests, eq(requests.id, payouts.requestId))
+      .where(eq(payouts.id, b.payoutId!));
+    expect(slipText).toContain(req!.ref);
+    expect(slipText).not.toContain(b.appraisalId);
     expect(slipText).not.toContain('Photo could not be printed'); // the PNG and the WebP were both turned into JPEG thumbnails
     expect((Buffer.from(slip.bytes).toString('latin1').match(/\/Subtype \/Image/g) ?? []).length).toBeGreaterThanOrEqual(3); // logo + 2 photos
     const [sLink] = await t.db.select().from(generatedDocuments).where(eq(generatedDocuments.documentId, r.slipDocumentId));
@@ -188,6 +193,8 @@ describe('generateLoanDocuments', () => {
     expect(receipt.doc).toMatchObject({ type: 'PAYOUT_RECEIPT', category: 'PAYMENT', loanId: b.loanId });
     const receiptText = await pdfText(receipt.bytes);
     for (const s of ['₹15,000.00', 'Rupees Fifteen Thousand Only', 'Cash', 'Accounts One', 'Accounts Two', '28 Nov 2026, 14:15 IST']) expect(receiptText).toContain(s);
+    expect(receiptText).toContain(`${req!.ref}/${req!.round}`);
+    expect(receiptText).not.toContain(b.payoutId!);
     const [rLink] = await t.db.select().from(generatedDocuments).where(eq(generatedDocuments.documentId, r.receiptDocumentId));
     expect(rLink).toMatchObject({ kind: 'PAYOUT_RECEIPT', payoutId: b.payoutId });
   });

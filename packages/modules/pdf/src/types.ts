@@ -66,6 +66,8 @@ export interface AgreementData {
 export interface AppraisalSlipData {
   branchName: string;
   appraisalId: string;
+  /** The gold-loan request's reference (REQ…), printed as the slip's reference (security m11: never an internal id). */
+  requestRef: string;
   appraisedAt: Date;
   appraiserName: string;
   customer: { name: string; cid: string };
@@ -83,6 +85,8 @@ export interface AppraisalSlipData {
 export interface ReceiptData {
   branchName: string;
   payoutId: string;
+  /** Printed receipt number: the request's reference and its payout round (REQ…/1) — a number a counter can read out. */
+  receiptRef: string;
   paidAt: Date;
   customer: { name: string; cid: string };
   loanSubHead: string;

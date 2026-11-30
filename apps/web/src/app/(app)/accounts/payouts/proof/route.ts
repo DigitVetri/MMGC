@@ -3,8 +3,9 @@
 // first result (withIdempotency, bound to the submitted values).
 import { NextResponse } from 'next/server';
 import { getTranslations } from 'next-intl/server';
-import { PAYMENT_PROOF_MAX_BYTES, uploadPayoutProof } from '@mmgc/lending';
-import { DomainError, ValidationError, idempotencyPayloadHash, withIdempotency } from '@mmgc/platform';
+import { randomBytes } from 'node:crypto';
+import { PAYMENT_PROOF_MAX_BYTES, discardUncommittedProof, uploadPayoutProof } from '@mmgc/lending';
+import { DomainError, ValidationError, errorSummary, idempotencyPayloadHash, withIdempotency } from '@mmgc/platform';
 import { IDEMPOTENCY_FIELD } from '@/lib/idempotency';
 import { getDb } from '@/server/db';
 import { authenticateRoute, getFilesS3 } from '@/server/documents';
@@ -26,6 +27,9 @@ export async function POST(req: Request) {
   const contentType = req.headers.get('content-type');
   if (!isMultipart(contentType)) return fail(415, t('proofFailed'));
   if (Number(req.headers.get('content-length') ?? '0') > BODY_CAP) return fail(413, t('proofTooLarge'), { proof: t('proofTooLarge') });
+  // Money M-5 / security m12: set once the object is stored; if the keyed transaction then fails (also at commit), the
+  // object is removed again unless a committed row points at it.
+  let discard: (() => Promise<void>) | undefined;
   try {
     // Counted while it is read, so a chunked body without Content-Length cannot get past the cap either.
     const raw = await readCappedBody(req.body, BODY_CAP);
@@ -51,12 +55,17 @@ export async function POST(req: Request) {
     );
     // I6: the document row commits with its idempotency key (the storage write happens before any lock or audit row).
     const r = await withIdempotency(db, actor, key, 'payout.proof', (tx) =>
-      uploadPayoutProof(tx, s3, actor, { requestId, file: { bytes, mime: file.type, name: file.name } }), { payloadHash });
+      uploadPayoutProof(tx, s3, actor, { requestId, file: { bytes, mime: file.type, name: file.name } }, {
+        onStored: (s3Key) => { discard = () => discardUncommittedProof(db, s3, s3Key); },
+      }), { payloadHash });
     return NextResponse.json({ ok: true, documentId: r.documentId });
   } catch (e) {
+    if (discard) await discard();
     if (e instanceof ValidationError) return fail(400, e.message, e.fieldErrors);
     if (e instanceof DomainError) return fail(e.code === 'FORBIDDEN' ? 403 : e.code === 'NOT_FOUND' ? 404 : 409, e.message);
-    console.error('[payout] proof upload failed', { name: e instanceof Error ? e.name : typeof e });
-    return fail(500, t('proofFailed'));
+    // Security m4: what IT needs (name, code, stack frames — never the message) with a reference.
+    const ref = randomBytes(4).toString('hex').toUpperCase();
+    console.error('[payout] proof upload failed', { ref, error: errorSummary(e) });
+    return fail(500, t('proofFailedRef', { ref }));
   }
 }

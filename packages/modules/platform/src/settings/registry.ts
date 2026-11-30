@@ -222,12 +222,12 @@ export const SETTINGS = {
    * Lending to a customer who carries a risk flag (e.g. imported, Aadhaar not verified): BLOCK or WARN. No default
    * (null = not chosen yet): Stage 3 refuses such loans until the MD chooses (money-changing choice, no silent default).
    */
-  'customers.flaggedLoanPolicy': def(z.enum(['BLOCK', 'WARN'], 'Choose Block or Warn').nullable(), null),
+  'customers.flaggedLoanPolicy': required(z.enum(['BLOCK', 'WARN'], 'Choose Block or Warn')),
   /**
    * Whether the person who uploaded a document may also verify it (decision 30 Nov). null (not chosen) or false keep
    * the two-person rule; every self-verify is audited with selfVerified: true.
    */
-  'documents.uploaderMayVerify': def(z.boolean('Choose yes or no').nullable(), null),
+  'documents.uploaderMayVerify': required(z.boolean('Choose yes or no')),
   /** Days after a commit that an import's row copies (names, phones, addresses, DOBs) are kept; issues and totals stay. */
   'imports.rowDataRetentionDays': def(z.number().int('Use a whole number').min(1, 'At least 1 day').max(3650, 'At most 3650 days'), 90),
 } as const;
