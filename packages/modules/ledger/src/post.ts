@@ -615,21 +615,15 @@ export async function payoutSourceAccounts(db: DbOrTx, branchId: string): Promis
 // ---------- Imported loans' opening balances ----------
 
 /**
- * Posts one imported loan's OPENING_BALANCE event (postOpeningBalance) — idempotent per loan: a loan that already has
- * an OPENING_BALANCE posting that was not reversed is skipped (serialised per loan by an advisory lock). Returns the
- * posting, or null when skipped (already posted, or principal and interest both zero). actor null = the system.
+ * Posts one imported loan's OPENING_BALANCE event (postOpeningBalance), serialised per loan by an advisory lock.
+ * I-2: idempotent per loan EVENT — once any posting has come from the event (source 'loan_event' + the event's id),
+ * the event is consumed, whether or not that posting was later reversed: the event is immutable, so posting it again
+ * would only undo the MD-approved reversal with the same figures. A corrected figure needs a new event.
+ * Returns the posting, or null when skipped (already posted, or principal and interest both zero). actor null = the system.
  */
 export async function postLoanOpeningBalance(db: DbOrTx, actor: Actor | null, loanId: string): Promise<PostedTransaction | null> {
   return db.transaction(async (tx) => {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`ledger.opening:${loanId}`}, 0))`);
-    const [existing] = await tx
-      .select({ id: ledgerTransactions.id })
-      .from(ledgerTransactions)
-      .where(and(
-        eq(ledgerTransactions.kind, 'OPENING_BALANCE'), eq(ledgerTransactions.loanId, loanId),
-        sql`NOT EXISTS (SELECT 1 FROM ledger_transactions r WHERE r.reverses_id = "ledger_transactions"."id")`,
-      ));
-    if (existing) return null;
     const [l] = await tx
       .select({
         id: loans.id, subHead: loans.subHead, type: loans.type, concernId: loans.concernId, concernCode: concerns.code, branchId: customers.branchId,
@@ -644,6 +638,12 @@ export async function postLoanOpeningBalance(db: DbOrTx, actor: Actor | null, lo
     }).from(loanEvents).where(eq(loanEvents.loanId, loanId)) : [];
     const ob = events.find((e) => e.kind === 'OPENING_BALANCE');
     if (!l || !ob) throw new NotFoundError('This loan has no opening balance to post.');
+    const [consumed] = await tx
+      .select({ id: ledgerTransactions.id })
+      .from(ledgerTransactions)
+      .where(and(eq(ledgerTransactions.loanId, loanId), eq(ledgerTransactions.sourceType, 'loan_event'), eq(ledgerTransactions.sourceId, ob.id)))
+      .limit(1);
+    if (consumed) return null;
     // I3: the same figures as every balance screen (domain openingBalanceOf: one opening event, valid, nothing else yet).
     let sheet: ReturnType<typeof openingBalanceOf>;
     try {
@@ -666,50 +666,4 @@ export async function postLoanOpeningBalance(db: DbOrTx, actor: Actor | null, lo
     });
     return posted;
   });
-}
-
-/**
- * ledger.openingBalances.post (D-2: MD): posts the opening balance of every imported loan with something to post (principal or interest
- * above zero) and no live posting yet. Each loan is its own transaction (posting + audit); a loan that fails is counted
- * and the run goes on. The totals are audited ('ledger.opening_balances_posted') even when the run stops early.
- * skipped = already posted by someone else meanwhile.
- */
-export async function postPendingOpeningBalances(db: DbOrTx, actor: Actor): Promise<{ posted: number; skipped: number; failed: number }> {
-  assertCan(actor, 'ledger.openingBalances.post');
-  const totals = { posted: 0, skipped: 0, failed: 0 };
-  try {
-    const pending = await db
-      .select({ id: loans.id })
-      .from(loans)
-      .innerJoin(loanEvents, and(eq(loanEvents.loanId, loans.id), eq(loanEvents.kind, 'OPENING_BALANCE')))
-      .where(sql`(${loanEvents.principalPaise} + ${loanEvents.interestPaise}) > 0 AND NOT EXISTS (SELECT 1 FROM ledger_transactions o
-        WHERE o.kind = 'OPENING_BALANCE' AND o.loan_id = "loans"."id" AND NOT EXISTS (SELECT 1 FROM ledger_transactions r WHERE r.reverses_id = o.id))`)
-      .orderBy(asc(loans.createdAt));
-    for (const p of pending) {
-      try {
-        if (await postLoanOpeningBalance(db, actor, p.id)) totals.posted++;
-        else totals.skipped++;
-      } catch (e) {
-        totals.failed++;
-        console.error('[ledger] opening balance not posted', { loanId: p.id, name: e instanceof Error ? e.name : typeof e });
-      }
-    }
-  } finally {
-    await recordAudit(db, {
-      actorStaffId: actor.staffId, action: 'ledger.opening_balances_posted', entityType: 'ledger', entityId: null, after: { ...totals }, ip: actor.ip,
-    });
-  }
-  return totals;
-}
-
-/** How many imported loans still have no opening-balance posting (for the ledger page). ledger.view. */
-export async function countPendingOpeningBalances(db: DbOrTx, actor: Actor): Promise<number> {
-  assertCan(actor, 'ledger.view');
-  const [c] = await db
-    .select({ n: count() })
-    .from(loans)
-    .innerJoin(loanEvents, and(eq(loanEvents.loanId, loans.id), eq(loanEvents.kind, 'OPENING_BALANCE')))
-    .where(sql`(${loanEvents.principalPaise} + ${loanEvents.interestPaise}) > 0 AND NOT EXISTS (SELECT 1 FROM ledger_transactions o
-      WHERE o.kind = 'OPENING_BALANCE' AND o.loan_id = "loans"."id" AND NOT EXISTS (SELECT 1 FROM ledger_transactions r WHERE r.reverses_id = o.id))`);
-  return Number(c?.n ?? 0);
 }

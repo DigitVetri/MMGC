@@ -3,3 +3,4 @@
 export * from './types';
 export * from './post';
 export * from './posting-rules';
+export * from './opening-runs';
