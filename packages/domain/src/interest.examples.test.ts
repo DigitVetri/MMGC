@@ -9,6 +9,7 @@ import { computeAccrual } from './interest-engine';
 import { LAKH, cfg, checkInvariants, disbursal, stored } from '../test/interest-helpers';
 import { LoanEventError, type LoanEventLike } from './loan-balance';
 import { SchemeNotBookableError, parseStoredSchemeConfig, type SchemeConfigV2, type SchemeConfigV2Input } from './scheme-v2';
+import { tenureEndDate } from './index';
 
 function run(config: SchemeConfigV2, start: string, asOf: string, principal = LAKH, opts?: AccrueOptions): Accrual {
   const a = accrue([disbursal(start, principal)], stored(config), asOf, opts);
@@ -368,6 +369,60 @@ describe('imported loans (OPENING_BALANCE) accrue from the as-of date; months an
   });
 });
 
+describe('imported loan anchored at its original loan date: the loan month that straddles the import date (review I-4)', () => {
+  // ₹1,00,000 imported as of 25 Mar 2026; original loan date 10 Jan 2026, so loan months start 10 Jan, 10 Feb, 10 Mar, 10 Apr.
+  // The sheet's pending interest (₹1,500 here) covers the loan up to 25 Mar. The loan month 10 Mar → 10 Apr is 31 days;
+  // the engine charges its days from 25 Mar: 16 days.
+  const ORIG = { openingAnchor: { kind: 'ORIGINAL_LOAN_DATE' as const, loanDate: '2026-01-10' } };
+  const ob = (date: string, interestPaise: bigint): LoanEventLike => ({
+    seq: 1, kind: 'OPENING_BALANCE', eventDate: date, principalPaise: LAKH, interestPaise, payload: { monthsDue: null, lastPaidDate: null, lastPaidPaise: null },
+  });
+  const imported = ob('2026-03-25', 150_000n);
+  const charged = (a: Accrual) => a.breakdown.filter((l) => l.kind === 'INTEREST' && l.days > 0).map((l) => [l.from, l.to, l.days, l.months, l.amountPaise]);
+  const oneMonth = (over: Partial<SchemeConfigV2Input> = {}) =>
+    cfg({ ...extend(1), partMonthCharge: 'ONE_MONTH_AT_MONTHLY_RATE', monthCounting: 'CALENDAR_FROM_LOAN_DATE', ...over });
+
+  it('ONE_MONTH_AT_MONTHLY_RATE, as of 5 Apr: the 16 days after the import cost 16/31 of ₹3,000 = 48,00,000 ÷ 31 = 1,54,838.71 → ₹1,548.39 (not a whole ₹3,000)', () => {
+    // 1,00,00,000 × 3% × 16/31 = 48,00,000 ÷ 31 = 1,54,838.709… paise → to the paisa (half up) 1,54,839.
+    const a = accrue([imported], stored(oneMonth()), '2026-04-05', ORIG);
+    checkInvariants(a);
+    expect(charged(a)).toEqual([['2026-03-25', '2026-04-10', 16, 0, 154_839n]]);
+    expect(a.interestPaise).toBe(150_000n + 154_839n);
+    expect(a.breakdown[1]!.formula).toBe(
+      '₹1,00,000 × 3% a month × 16/31 (16 of the 31 days of the month from 10 Mar 2026) = ₹1,548.39 (exact ₹1,548.3870…, rounded to the nearest paisa, an exact half up)'
+      + ' — part month: 26 days of the month from 10 Mar 2026 (at least 1 day) count as one month at the monthly rate, charged here from 25 Mar 2026 (the import date)',
+    );
+    // A closure on the same day (ANY_SETTLEMENT, no minimum days) charges the same.
+    expect(accrue([imported], stored(oneMonth()), '2026-04-05', { ...ORIG, closing: true }).interestPaise).toBe(150_000n + 154_839n);
+  });
+
+  it('the other part-month options are unchanged: EXTEND_TO_MONTH_END_DAYS 16 ÷ 30 = ₹1,600; CALENDAR_MONTH_THEN_DAILY 16/31 = ₹1,548.39', () => {
+    const ext = accrue([imported], stored(cfg({ ...extend(1), monthCounting: 'CALENDAR_FROM_LOAN_DATE' })), '2026-04-05', ORIG);
+    expect(charged(ext)).toEqual([['2026-03-25', '2026-04-10', 16, 0, 160_000n]]);
+    const cal = cfg({ monthlyToDaily: 'CALENDAR_MONTH_THEN_DAILY', partMonthAsFull: { thresholdDays: 1 }, partMonthAppliesOn: 'ANY_SETTLEMENT', monthCounting: 'CALENDAR_FROM_LOAN_DATE' });
+    expect(charged(accrue([imported], stored(cal), '2026-04-05', ORIG))).toEqual([['2026-03-25', '2026-04-10', 16, 0, 154_839n]]);
+  });
+
+  it('a later loan month is still one whole month: as of 15 Apr, 25 Mar → 10 Apr is 16/31 of a month (by days ÷ 30: ₹1,600) and 10 Apr → 10 May one month (₹3,000)', () => {
+    // The straddled month is finished, so it is charged by days (÷ 30); only the unfinished month counts as one month.
+    const a = accrue([imported], stored(oneMonth()), '2026-04-15', ORIG);
+    expect(charged(a)).toEqual([['2026-03-25', '2026-04-10', 16, 0, 160_000n], ['2026-04-10', '2026-05-10', 30, 1, 300_000n]]);
+  });
+
+  it('closing with minimum days: the hypothetical month that straddles the import costs its share too (25 Feb → 25 Mar is 28 days; 26 after the import)', () => {
+    // Original loan date 25 Jan 2026, imported 27 Feb (no pending interest), minimum 45 days (to 11 Mar), part month as
+    // full from 10 days. Closed 3 Mar: 4 days ÷ 30 = 40,000 (6 days into the month from 25 Feb: under 10, no part month).
+    // Had it run to 11 Mar (14 days into the month, at least 10) the month to 25 Mar counts as one month; its 26 days
+    // after the import cost 26/28 × 3,00,000 = 2,78,571.43 → 2,78,571. Top-up 2,78,571 − 40,000 = 2,38,571.
+    const c = oneMonth({ partMonthAsFull: { thresholdDays: 10 }, minimumDays: 45 });
+    const a = accrue([ob('2026-02-27', 0n)], stored(c), '2026-03-03', { closing: true, openingAnchor: { kind: 'ORIGINAL_LOAN_DATE', loanDate: '2026-01-25' } });
+    checkInvariants(a);
+    expect(charged(a)).toEqual([['2026-02-27', '2026-03-03', 4, 0, 40_000n]]);
+    expect(kinds(a, 'MINIMUM_DAYS').map((l) => [l.from, l.to, l.amountPaise])).toEqual([['2026-03-03', '2026-03-25', 238_571n]]);
+    expect(a.interestPaise).toBe(278_571n);
+  });
+});
+
 describe('principal changes move the base from their date (engine timeline, used by 3b top-ups and repayments)', () => {
   const tl = (delta: bigint) => ({
     start: '2026-01-01', anchor: '2026-01-01', openingInterestPaise: 0n, minimumDaysFrom: '2026-01-01',
@@ -500,5 +555,72 @@ describe('allocatePayment (scheme allocationOrder)', () => {
     expect(() => allocatePayment(1n, dues, ['INTEREST', 'INTEREST', 'PRINCIPAL'])).toThrow(RangeError);
     expect(() => allocatePayment(1n, dues, ['INTEREST', 'PENAL', 'FEES' as never])).toThrow(RangeError);
     expect(() => allocatePayment(1n, { ...dues, PENAL: undefined as never }, ['INTEREST', 'PENAL', 'PRINCIPAL'])).toThrow(RangeError);
+  });
+});
+
+describe('the tenure end: one helper (@mmgc/domain tenureEndDate) for the engine and the agreement PDF (review M-6)', () => {
+  const months = (count: number, monthCounting: SchemeConfigV2['monthCounting']) => ({ tenure: { unit: 'MONTHS' as const, count }, monthCounting });
+  it('calendar months keep the loan day (else that month’s last day); 30-day blocks and day tenures count days', () => {
+    expect(tenureEndDate('2027-01-31', months(1, 'CALENDAR_FROM_LOAN_DATE'))).toBe('2027-02-28');
+    expect(tenureEndDate('2028-01-31', months(1, 'CALENDAR_FROM_LOAN_DATE'))).toBe('2028-02-29');
+    expect(tenureEndDate('2026-11-28', months(3, 'BLOCKS_OF_30_DAYS'))).toBe('2027-02-26');
+    expect(tenureEndDate('2026-11-28', { tenure: { unit: 'DAYS', count: 90 }, monthCounting: null })).toBe('2027-02-26');
+    expect(() => tenureEndDate('2026-11-28', months(3, null))).toThrow(RangeError);
+    expect(() => tenureEndDate('2026-02-30', months(1, 'CALENDAR_FROM_LOAN_DATE'))).toThrow(RangeError);
+  });
+  it('penal after the tenure end starts on that date: a 1-month loan of 31 Jan 2027 ends 28 Feb; as of 3 Mar, 3 days of penal', () => {
+    const c = cfg({ ...months(1, 'CALENDAR_FROM_LOAN_DATE'), penalRateBps: 200, penalBasis: 'PRINCIPAL', penalStart: 'AFTER_TENURE_END', penalFrom: 'DUE_DATE' });
+    const a = run(c, '2027-01-31', '2027-03-03');
+    expect(kinds(a, 'PENAL').map((l) => [l.from, l.to])).toEqual([[tenureEndDate('2027-01-31', c), '2027-03-03']]);
+    expect(tenureEndDate('2027-01-31', c)).toBe('2027-02-28');
+  });
+});
+
+describe('Q3 (product owner, 30 Nov): both days charged + a part month counted as full — the as-of day on the monthly date ends that month', () => {
+  // ₹1,00,000 at 3% a month, calendar months from the loan date. Under BOTH_DAYS_CHARGED the as-of day is charged too,
+  // so 15 Jan → 15 Feb would reach 1 day into the month from 15 Feb; that day ends the month instead of starting a part
+  // month: 15 Jan → 15 Feb is one month, charged exactly as LOAN_DAY_CHARGED_ASOF_NOT charges it on 15 Feb.
+  const both = (over: Partial<SchemeConfigV2Input> = {}) => cfg({
+    dayCount: 'BOTH_DAYS_CHARGED', monthCounting: 'CALENDAR_FROM_LOAN_DATE', partMonthAsFull: { thresholdDays: 1 }, partMonthAppliesOn: 'ANY_SETTLEMENT', ...over,
+  });
+  const calendar = () => both({ monthlyToDaily: 'CALENDAR_MONTH_THEN_DAILY' });
+  const lines = (a: Accrual) => a.breakdown.map((l) => [l.from, l.to, l.months, l.amountPaise]);
+
+  it('CALENDAR_MONTH_THEN_DAILY: 15 Jan → 15 Feb = 1 month (₹3,000), no part month; a closure the same', () => {
+    const a = run(calendar(), '2026-01-15', '2026-02-15');
+    expect(lines(a)).toEqual([['2026-01-15', '2026-02-15', 1, 300_000n]]);
+    expect(a.breakdown[0]!.formula).toBe('₹1,00,000 × 3% a month × 1 month = ₹3,000 — as of the monthly date 15 Feb 2026: with both days charged, that day ends the month, it does not start a part month');
+    expect(run(calendar(), '2026-01-15', '2026-02-15', LAKH, { closing: true }).interestPaise).toBe(300_000n);
+  });
+  it('CALENDAR_MONTH_THEN_DAILY: 15 Jan → 16 Feb = 1 month + the part month counted as one month (2 days ≥ 1) = 2 months (₹6,000)', () => {
+    expect(lines(run(calendar(), '2026-01-15', '2026-02-16'))).toEqual([['2026-01-15', '2026-03-15', 2, 600_000n]]);
+  });
+  it('÷ 30, EXTEND_TO_MONTH_END_DAYS: 15 Feb = the 31 days to 15 Feb (₹3,100, as LOAN_DAY_CHARGED_ASOF_NOT); 16 Feb = 59 days to 15 Mar (₹5,900)', () => {
+    const c = both({ partMonthCharge: 'EXTEND_TO_MONTH_END_DAYS' });
+    expect(lines(run(c, '2026-01-15', '2026-02-15'))).toEqual([['2026-01-15', '2026-02-15', 0, 310_000n]]);
+    expect(run(cfg({ ...extend(1), monthCounting: 'CALENDAR_FROM_LOAN_DATE' }), '2026-01-15', '2026-02-15').interestPaise).toBe(310_000n);
+    expect(lines(run(c, '2026-01-15', '2026-02-16'))).toEqual([['2026-01-15', '2026-03-15', 0, 590_000n]]);
+  });
+  it('÷ 30, ONE_MONTH_AT_MONTHLY_RATE: 15 Feb = the finished month by days (₹3,100); 16 Feb = ₹3,100 + the part month as one month (₹3,000)', () => {
+    const c = both({ partMonthCharge: 'ONE_MONTH_AT_MONTHLY_RATE' });
+    expect(lines(run(c, '2026-01-15', '2026-02-15'))).toEqual([['2026-01-15', '2026-02-15', 0, 310_000n]]);
+    expect(lines(run(c, '2026-01-15', '2026-02-16'))).toEqual([['2026-01-15', '2026-02-15', 0, 310_000n], ['2026-02-15', '2026-03-15', 1, 300_000n]]);
+  });
+  it('month-end clamping: 31 Jan → 28 Feb 2026 and 31 Jan → 29 Feb 2028 are 1 month; 31 Jan → 31 Mar 2026 is 2 months; 31 Jan → 1 Mar 2026 is 2 months (part month)', () => {
+    expect(lines(run(calendar(), '2026-01-31', '2026-02-28'))).toEqual([['2026-01-31', '2026-02-28', 1, 300_000n]]);
+    expect(lines(run(calendar(), '2028-01-31', '2028-02-29'))).toEqual([['2028-01-31', '2028-02-29', 1, 300_000n]]);
+    expect(lines(run(calendar(), '2026-01-31', '2026-03-31'))).toEqual([['2026-01-31', '2026-03-31', 2, 600_000n]]);
+    expect(lines(run(calendar(), '2026-01-31', '2026-03-01'))).toEqual([['2026-01-31', '2026-03-31', 2, 600_000n]]);
+  });
+  it('unchanged: the loan day itself (closed the same day) is still a part month; without a part-month rule both days are charged', () => {
+    // Same day: 1 day into the first month (threshold 1) = one month.
+    expect(run(calendar(), '2026-01-15', '2026-01-15').interestPaise).toBe(300_000n);
+    // No part-month rule: 1 month + 1 day of the 28-day month from 15 Feb = 3,00,000 + 3,00,000 ÷ 28 (10,714.29 → 10,714).
+    const noPart = cfg({ dayCount: 'BOTH_DAYS_CHARGED', monthlyToDaily: 'CALENDAR_MONTH_THEN_DAILY', monthCounting: 'CALENDAR_FROM_LOAN_DATE' });
+    expect(run(noPart, '2026-01-15', '2026-02-15').interestPaise).toBe(310_714n);
+    // CLOSING_ONLY on a statement: no part month applies, so both days are charged (32 days ÷ 30 = ₹3,200).
+    const closingOnly = both({ partMonthCharge: 'EXTEND_TO_MONTH_END_DAYS', partMonthAppliesOn: 'CLOSING_ONLY' });
+    expect(run(closingOnly, '2026-01-15', '2026-02-15').interestPaise).toBe(320_000n);
+    expect(run(closingOnly, '2026-01-15', '2026-02-15', LAKH, { closing: true }).interestPaise).toBe(310_000n);
   });
 });

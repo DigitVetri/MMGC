@@ -1,6 +1,7 @@
 // Owner: 3a track A (Interest engine). Pure, property-tested; replace the body, keep the signature.
 import { isIsoDate } from './dates';
 import { computeAccrual, type AccrualTimeline } from './interest-engine';
+export { tenureEndDate } from './interest-math';
 import { LoanEventError, openingBalancePayloadSchema, type LoanEventLike } from './loan-balance';
 import { assertBookableSchemeConfig, type AnnualToDaily, type InterestBasis, type MonthlyToDaily, type StoredSchemeConfig } from './scheme-v2';
 

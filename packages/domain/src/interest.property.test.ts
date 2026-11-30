@@ -3,7 +3,7 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { accrue, allocatePayment, type Accrual } from './interest';
 import { addMonthsClamped, addR, dayNo, daysInYear, firstOfNextMonth, isoOf, mulR, rat, ratToString, roundR, sumR, yearOf, type Rational } from './interest-math';
-import { checkInvariants, disbursal, stored } from '../test/interest-helpers';
+import { cfg, checkInvariants, disbursal, stored } from '../test/interest-helpers';
 import {
   ALLOCATION_BUCKETS, ANNUAL_TO_DAILY, DAY_COUNT_RULES, FIRST_STUB_CYCLES, MONTHLY_TO_DAILY, MONTH_COUNTING_RULES, PART_MONTH_APPLIES_ON,
   PART_MONTH_CHARGES, PENAL_BASES, PENAL_FROM, PENAL_START_RULES, ROUNDING_SCOPES, ROUNDING_TIE_BREAKS, monthCountingApplies, schemeConfigV2Schema,
@@ -314,6 +314,70 @@ describe('interest engine properties', () => {
       const penal = after.breakdown.filter((l) => l.kind === 'PENAL');
       expect(penal.length > 0).toBe(c.penalBasis === 'PRINCIPAL' || owed);
       for (const l of penal) expect(l.unroundedPaise).not.toBe('0');
+    }));
+  });
+
+  it('an imported loan counted from its original loan date: the unfinished month that straddles the import counts as one month, so its days after the import cost (month end − import) ÷ the month’s days of it (I-4)', () => {
+    // Both ways of charging a part month counted as full at the monthly rate agree: ONE_MONTH_AT_MONTHLY_RATE (÷ 30 days
+    // otherwise) and CALENDAR_MONTH_THEN_DAILY. The days before the import are in the sheet's pending interest.
+    const arb = fc.record({
+      anchor: arbStart, after: fc.integer({ min: 0, max: 150 }), more: fc.integer({ min: 0, max: 40 }), threshold: fc.integer({ min: 1, max: 31 }),
+      counting: fc.constantFrom(...MONTH_COUNTING_RULES), dayCount: fc.constantFrom(...DAY_COUNT_RULES), p: arbPrincipal,
+      rateBps: fc.integer({ min: 1, max: 5_000 }), closing: fc.boolean(),
+      due: fc.constantFrom({ kind: 'DAYS' as const, days: 365 }, { kind: 'MONTHLY_ON_LOAN_DAY' as const }),
+    });
+    fc.assert(fc.property(arb, (r) => {
+      const s = dayNo(r.anchor) + r.after;
+      const A = s + r.more;
+      const E = A + (r.dayCount === 'BOTH_DAYS_CHARGED' ? 1 : 0);
+      const counting = r.due.kind === 'MONTHLY_ON_LOAN_DAY' ? 'CALENDAR_FROM_LOAN_DATE' : r.counting;
+      const bounds = monthBounds({ monthCounting: counting } as SchemeConfigV2, r.anchor, E);
+      const i = bounds.findIndex((b, j) => b <= E && bounds[j + 1]! > E);
+      const mb = bounds[i]!;
+      const me = bounds[i + 1]!;
+      // (Both days charged with the as-of day on a later monthly date: that day ends the month before it — Q3, below.)
+      fc.pre(mb <= s && E - mb >= r.threshold && !(r.dayCount === 'BOTH_DAYS_CHARGED' && E - mb === 1 && mb > dayNo(r.anchor)));
+      const base = {
+        rateBps: r.rateBps, dayCount: r.dayCount, interestDueCycle: r.due, monthCounting: counting,
+        partMonthAsFull: { thresholdDays: r.threshold }, partMonthAppliesOn: 'ANY_SETTLEMENT' as const,
+      };
+      const configs = [
+        cfg({ ...base, monthlyToDaily: 'DIV_30', partMonthCharge: 'ONE_MONTH_AT_MONTHLY_RATE' }),
+        cfg({ ...base, monthlyToDaily: 'CALENDAR_MONTH_THEN_DAILY', partMonthCharge: null }),
+      ];
+      const opening = { seq: 1, kind: 'OPENING_BALANCE' as const, eventDate: isoOf(s), principalPaise: r.p, interestPaise: 0n,
+        payload: { monthsDue: null, lastPaidDate: null, lastPaidPaise: null } };
+      const expected = ratToString(rat(r.p * BigInt(r.rateBps) * BigInt(me - s), 10_000n * BigInt(me - mb)));
+      for (const c of configs) {
+        const a = accrue([opening], stored(c), isoOf(A), { closing: r.closing, openingAnchor: { kind: 'ORIGINAL_LOAN_DATE', loanDate: r.anchor } });
+        checkInvariants(a);
+        expect(a.unroundedPaise).toBe(expected);
+      }
+    }));
+  });
+
+  it('Q3: with both days charged and a part month counted as full, an as-of date on monthly date n is exactly n months, no part month (every part-month option)', () => {
+    // Charged exactly as LOAN_DAY_CHARGED_ASOF_NOT charges that date (which has no part month); whole calendar months
+    // (CALENDAR_MONTH_THEN_DAILY) cost exactly n × the monthly interest.
+    const arb = fc.record({
+      start: arbStart, n: fc.integer({ min: 1, max: 24 }), threshold: fc.integer({ min: 1, max: 31 }), p: arbPrincipal, rateBps: fc.integer({ min: 1, max: 5_000 }),
+      counting: fc.constantFrom(...MONTH_COUNTING_RULES), conv: fc.constantFrom(...MONTHLY_TO_DAILY), charge: fc.constantFrom(...PART_MONTH_CHARGES),
+      appliesOn: fc.constantFrom(...PART_MONTH_APPLIES_ON), closing: fc.boolean(), applies: fc.constantFrom(...ROUNDING_SCOPES),
+    });
+    fc.assert(fc.property(arb, (r) => {
+      const asOf = r.counting === 'BLOCKS_OF_30_DAYS' ? isoOf(dayNo(r.start) + 30 * r.n) : addMonthsClamped(r.start, r.n);
+      const closing = r.closing || r.appliesOn === 'CLOSING_ONLY';
+      const of = (dayCount: SchemeConfigV2['dayCount']) => cfg({
+        dayCount, rateBps: r.rateBps, monthlyToDaily: r.conv, monthCounting: r.counting, partMonthAsFull: { thresholdDays: r.threshold },
+        partMonthAppliesOn: r.appliesOn, partMonthCharge: r.conv === 'CALENDAR_MONTH_THEN_DAILY' ? null : r.charge, roundingApplies: r.applies,
+      });
+      const both = accrue([disbursal(r.start, r.p)], stored(of('BOTH_DAYS_CHARGED')), asOf, { closing });
+      const asOfNot = accrue([disbursal(r.start, r.p)], stored(of('LOAN_DAY_CHARGED_ASOF_NOT')), asOf, { closing });
+      checkInvariants(both);
+      expect(both.unroundedPaise).toBe(asOfNot.unroundedPaise);
+      expect(both.interestPaise).toBe(asOfNot.interestPaise);
+      expect(both.breakdown.filter((l) => l.kind === 'INTEREST').at(-1)!.to).toBe(asOf);
+      if (r.conv === 'CALENDAR_MONTH_THEN_DAILY') expect(both.unroundedPaise).toBe(ratToString(rat(r.p * BigInt(r.rateBps) * BigInt(r.n), 10_000n)));
     }));
   });
 

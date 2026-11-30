@@ -3,7 +3,7 @@ import { TEST_SCHEME_CONFIG_V2 } from '@mmgc/db/testing';
 import {
   ALLOCATION_BUCKETS, ANNUAL_TO_DAILY, DAY_COUNT_RULES, FIRST_STUB_CYCLES, MONTH_COUNTING_RULES, MONTHLY_TO_DAILY, PART_MONTH_APPLIES_ON,
   PART_MONTH_CHARGES, PENAL_BASES, PENAL_FROM, PENAL_START_RULES, ROUNDING_MODES, ROUNDING_SCOPES, ROUNDING_TIE_BREAKS, schemeConfigV2Schema,
-  type SchemeConfigV2,
+  type SchemeConfigV2, tenureEndDate as domainTenureEndDate,
 } from '@mmgc/domain';
 import { SCHEME_RULE_WORDING, interestRateText, schemeTermsLines, tenureEndDate, tenureText, type WordedSchemeRule } from './terms';
 
@@ -98,6 +98,9 @@ describe('rate, tenure and tenure end', () => {
     expect(tenureEndDate('2027-01-31', v({ tenure: { unit: 'MONTHS', count: 1 } }))).toBe('2027-02-28');
     expect(tenureEndDate('2028-01-31', v({ tenure: { unit: 'MONTHS', count: 1 } }))).toBe('2028-02-29');
     expect(tenureEndDate('2026-08-31', v({ tenure: { unit: 'MONTHS', count: 3 } }))).toBe('2026-11-30');
+  });
+  it('tenure end: the one @mmgc/domain helper the interest engine also uses (M-6)', () => {
+    expect(tenureEndDate).toBe(domainTenureEndDate);
   });
   it('tenure end: 30-day blocks and day tenures count days', () => {
     const blocks = v({ monthCounting: 'BLOCKS_OF_30_DAYS', interestDueCycle: { kind: 'DAYS', days: 30 }, tenure: { unit: 'MONTHS', count: 3 } });

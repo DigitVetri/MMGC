@@ -11,7 +11,7 @@ import type { MonthCountingRule, SchemeConfigV2 } from './scheme-v2';
 import type { Accrual, AccrualLine, AccrualLineKind } from './interest';
 import {
   addMonthsClamped, dayNo, daysInYear, firstOfNextMonth, floorR, formatDay, formatExact, formatSigned, isZeroR,
-  isoOf, jan1, mulR, rat, ratToString, roundR, subR, sumR, yearOf, type Rational,
+  isoOf, jan1, mulR, rat, ratToString, roundR, subR, sumR, tenureEndDate, yearOf, type Rational,
 } from './interest-math';
 import { formatINR } from './money';
 
@@ -98,10 +98,17 @@ interface RawLine {
   suffix: string;
 }
 
-/** A part month charged as exactly one month (partMonthCharge ONE_MONTH_AT_MONTHLY_RATE): [from, to) = that loan month. */
+/**
+ * A part month charged as exactly one month (partMonthCharge ONE_MONTH_AT_MONTHLY_RATE): the loan month [monthStart, to),
+ * charged from `from`. `from` is after `monthStart` only for an imported loan counted from its original loan date whose
+ * import falls inside that month: its days after the import then cost (to − from) ÷ len of the month, not a whole month.
+ */
 interface MonthAtRate {
   from: number;
   to: number;
+  monthStart: number;
+  /** The loan month's length in days (to − monthStart): each of its days costs monthly ÷ len. */
+  len: number;
 }
 
 interface Ctx {
@@ -178,10 +185,10 @@ function buildLines(
       flush(h1);
     } else if (monthAtRate && h0 >= monthAtRate.from) {
       // The part month counted as one month at the monthly rate: each of its days costs monthly ÷ that month's days.
-      const len = monthAtRate.to - monthAtRate.from;
-      const whole = h0 === monthAtRate.from && h1 === monthAtRate.to;
+      const { monthStart, len } = monthAtRate;
+      const whole = h0 === monthStart && h1 === monthAtRate.to;
       out.push(line(h0, h1, base, whole ? 1 : 0, [{ count: h1 - h0, den: len, mult: 1n, month: true }],
-        whole ? undefined : { monthStart: monthAtRate.from, len }));
+        whole ? undefined : { monthStart, len }));
     } else {
       const den = ctx.conv === 'DIV_30' ? 30 : ctx.conv === 'DIV_DAYS_IN_YEAR' ? daysInYear(yearOf(h0)) : 365;
       out.push(line(h0, h1, base, 0, [{ count: h1 - h0, den, mult: ctx.mult, month: false }]));
@@ -311,28 +318,37 @@ function dueBoundaries(ctx: Ctx, upTo: number): number[] {
 /** The due date of the cycle ending at boundary b: b itself, or the month's last day for CALENDAR_MONTH_END. */
 const dueDayOf = (ctx: Ctx, b: number) => (ctx.c.interestDueCycle.kind === 'CALENDAR_MONTH_END' ? b - 1 : b);
 
-function tenureEnd(ctx: Ctx): number {
-  const { tenure } = ctx.c;
-  return tenure.unit === 'DAYS' ? ctx.a0 + tenure.count : ctx.grid!.boundary(tenure.count);
-}
+/** The tenure end counted from the anchor (the same helper the agreement PDF states). */
+const tenureEnd = (ctx: Ctx): number => dayNo(tenureEndDate(isoOf(ctx.a0), ctx.c));
 
 interface InterestEnd {
   /** Charging ends here (exclusive): the charge end, or the end of the unfinished month counted as full. */
   end: number;
   /** The part month counted as full, when it is charged as exactly one month (ONE_MONTH_AT_MONTHLY_RATE). */
   monthAtRate: MonthAtRate | null;
+  /** Q3: the as-of day (both days charged) fell on this monthly date and ended the month before it. */
+  endsOnMonthlyDate?: number;
 }
 
-/** Part month counted as full (partMonthAsFull), when it applies on this accrual (partMonthAppliesOn). */
-function interestEndFor(ctx: Ctx, chargeEnd: number, closing: boolean): InterestEnd {
+/**
+ * Part month counted as full (partMonthAsFull), when it applies on this accrual (partMonthAppliesOn). `asOf`: chargeEnd
+ * is the as-of date's charge end (not the minimum-days hypothetical).
+ */
+function interestEndFor(ctx: Ctx, chargeEnd: number, closing: boolean, asOf = false): InterestEnd {
   const { partMonthAsFull: pm, partMonthAppliesOn, partMonthCharge } = ctx.c;
   if (!pm || !ctx.grid || (partMonthAppliesOn === 'CLOSING_ONLY' && !closing)) return { end: chargeEnd, monthAtRate: null };
   const k = ctx.grid.indexOf(chargeEnd);
   const mb = ctx.grid.boundary(k);
   const d = chargeEnd - mb;
+  // Q3 (product owner, 30 Nov): under BOTH_DAYS_CHARGED an as-of day on a monthly date ends the month before it, so
+  // 15 Jan → 15 Feb is one month, not one month and a 1-day part month. The loan's own first day (k = 0) still counts.
+  if (asOf && ctx.c.dayCount === 'BOTH_DAYS_CHARGED' && d === 1 && k > 0) return { end: mb, monthAtRate: null, endsOnMonthlyDate: mb };
   if (d <= 0 || d < pm.thresholdDays) return { end: chargeEnd, monthAtRate: null };
   const me = ctx.grid.boundary(k + 1);
-  return { end: me, monthAtRate: partMonthCharge === 'ONE_MONTH_AT_MONTHLY_RATE' ? { from: Math.max(mb, ctx.s), to: me } : null };
+  return {
+    end: me,
+    monthAtRate: partMonthCharge === 'ONE_MONTH_AT_MONTHLY_RATE' ? { from: Math.max(mb, ctx.s), to: me, monthStart: mb, len: me - mb } : null,
+  };
 }
 
 function interestLines(ctx: Ctx, ie: InterestEnd): RawLine[] {
@@ -389,12 +405,19 @@ export function computeAccrual(tl: AccrualTimeline, c: SchemeConfigV2, asOf: str
   }
 
   // 2. Interest on the outstanding principal, per period (split at principal changes, due dates and month/year ends).
-  const ie = interestEndFor(ctx, ctx.E, closing);
+  const ie = interestEndFor(ctx, ctx.E, closing, true);
   const raw = interestLines(ctx, ie);
+  if (ie.endsOnMonthlyDate !== undefined) {
+    const last = raw.at(-1);
+    if (last) last.suffix = ` — as of the monthly date ${formatDay(ie.endsOnMonthlyDate)}: with both days charged, that day ends the month, it does not start a part month`;
+  }
   if (ie.end > ctx.E) {
     const k = ctx.grid!.indexOf(ctx.E);
     const mb = ctx.grid!.boundary(k);
-    const how = ie.monthAtRate ? 'count as one month at the monthly rate' : `count as the full month to ${formatDay(ie.end)}`;
+    const mar = ie.monthAtRate;
+    const how = !mar
+      ? `count as the full month to ${formatDay(ie.end)}`
+      : `count as one month at the monthly rate${mar.from > mar.monthStart ? `, charged here from ${formatDay(mar.from)} (the import date)` : ''}`;
     const note = ` — part month: ${plural(ctx.E - mb, 'day')} of the month from ${formatDay(mb)} (at least ${plural(c.partMonthAsFull!.thresholdDays, 'day')}) ${how}`;
     for (const l of raw) if (l.to > ctx.E || (ie.monthAtRate && l.from >= ie.monthAtRate.from)) l.suffix = note;
   }
