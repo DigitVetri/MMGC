@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { NextIntlClientProvider } from 'next-intl';
-import messages from '../../../../../messages/en.json';
+import { messages } from '@/i18n/messages';
 
 const decide = vi.hoisted(() => vi.fn(async () => ({ status: 'ok' as const })));
 vi.mock('./actions', () => ({ decideRateAction: decide, proposeRateAction: vi.fn() }));

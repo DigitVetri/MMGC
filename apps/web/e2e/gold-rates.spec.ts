@@ -74,6 +74,10 @@ test('search finds staff by name and mobile digits', async ({ page }) => {
   await page.keyboard.type('Dheepak');
   await page.keyboard.press('Enter');
   await expect(page.getByRole('link', { name: /Dheepak Collector/ })).toBeVisible();
-  await page.goto('/search?q=000000004');
+  // The text never goes in the URL (POST); the page's own box searches too.
+  expect(page.url()).not.toContain('Dheepak');
+  await page.locator('#search-page-q').fill('000000004');
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
   await expect(page.getByRole('link', { name: /Dheepak Collector/ })).toBeVisible();
+  expect(page.url()).not.toContain('000000004');
 });

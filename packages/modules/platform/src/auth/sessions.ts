@@ -1,11 +1,16 @@
-import { and, eq, gt, isNull, ne, sessions, staff, staffRoles, type Db, type DbOrTx } from '@mmgc/db';
+import { and, eq, gt, isNull, ne, sessions, staff, staffRoles, type DbOrTx } from '@mmgc/db';
 import type { Department, Role } from '@mmgc/domain';
 import { randomToken, sha256Hex } from '../crypto';
 import { requiresMfa, type Actor } from '../permissions';
 
 export const AUTH = {
   maxFailures: 5,
+  /** First lock length; later locks escalate (lockMinutesByLevel). */
   lockMinutes: 15,
+  /** D9: lock length by staff.lock_count (locks since the last clean sign-in after a quiet period): 15 min, 1 h, 24 h. */
+  lockMinutesByLevel: [15, 60, 24 * 60],
+  /** A clean sign-in at least this long after the last lock resets the escalation. */
+  lockQuietHours: 24,
   sessionAbsoluteHours: 12,
   sessionIdleMinutes: 120,
 } as const;
@@ -54,7 +59,7 @@ export async function createSession(
   return token;
 }
 
-export async function getSessionContext(db: Db, token: string, now = new Date()): Promise<SessionContext | null> {
+export async function getSessionContext(db: DbOrTx, token: string, now = new Date()): Promise<SessionContext | null> {
   const id = sha256Hex(token);
   const [r] = await db
     .select({ s: sessions, st: staff })
@@ -101,6 +106,32 @@ export async function markSessionMfaVerified(db: DbOrTx, sessionId: string, staf
     .where(and(eq(sessions.id, sessionId), eq(sessions.staffId, staffId), isNull(sessions.revokedAt), gt(sessions.expiresAt, now)))
     .returning({ id: sessions.id });
   return rows.length > 0;
+}
+
+/**
+ * Replaces a live session of this staff member with a fresh, 2-step-verified one (D10: a new token after 2-step, so a
+ * token seen before the second step is worthless). The old row is revoked; the new one keeps its absolute expiry.
+ * Returns the new token, or null when the session is not theirs or not live. Run it inside the caller's transaction.
+ */
+export async function rotateSessionAfterMfa(db: DbOrTx, sessionId: string, staffId: string, now = new Date()): Promise<string | null> {
+  const [old] = await db
+    .update(sessions)
+    .set({ revokedAt: now })
+    .where(and(eq(sessions.id, sessionId), eq(sessions.staffId, staffId), isNull(sessions.revokedAt), gt(sessions.expiresAt, now)))
+    .returning({ ip: sessions.ip, userAgent: sessions.userAgent, expiresAt: sessions.expiresAt });
+  if (!old) return null;
+  const token = randomToken();
+  await db.insert(sessions).values({
+    id: sha256Hex(token),
+    staffId,
+    mfaVerified: true,
+    ip: old.ip,
+    userAgent: old.userAgent,
+    createdAt: now,
+    lastSeenAt: now,
+    expiresAt: old.expiresAt,
+  });
+  return token;
 }
 
 /** Cheap pre-check that the session belongs to this staff member and is live. */

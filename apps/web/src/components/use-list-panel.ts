@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import type { SortingState } from '@tanstack/react-table';
-import { paramsSnapshot, shouldGoBack } from '@/lib/list-panel';
+import { panelUpdates, paramsSnapshot, shouldGoBack, type PanelParamOptions } from '@/lib/list-panel';
 import { formatSort, parseSort } from '@/lib/sort';
 
 /** Pathname -> params snapshot (minus `open`) at the time open() pushed an entry in this page session. */
@@ -14,12 +14,21 @@ const openedHere = new Map<string, string>();
  * - replaceOpen(id) is used for ↑/↓ so history is not flooded.
  * - close() goes Back when open() pushed the entry, else replaces.
  * - Navigation never scrolls the list.
+ * - options.panelParams: params owned by the open item (cleared on open / close, ignored by the Back decision);
+ *   options.dropOnSwitch: the subset cleared when ↑/↓ moves to another item.
  */
-export function useListPanel() {
+export function useListPanel(options: PanelParamOptions = {}) {
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
   const paramString = params.toString();
+  // Callers pass literals; key the memo on their contents so a new array each render does not churn callbacks.
+  const panelKey = (options.panelParams ?? []).join(',');
+  const switchKey = (options.dropOnSwitch ?? []).join(',');
+  const panelParams = useMemo(() => (panelKey ? panelKey.split(',') : []), [panelKey]);
+  const opts = useMemo<PanelParamOptions>(
+    () => ({ panelParams, dropOnSwitch: switchKey ? switchKey.split(',') : [] }), [panelParams, switchKey],
+  );
 
   const hrefWith = useCallback(
     (updates: Record<string, string | null>) => {
@@ -38,23 +47,23 @@ export function useListPanel() {
 
   const open = useCallback(
     (id: string) => {
-      openedHere.set(pathname, paramsSnapshot(paramString));
-      router.push(hrefWith({ open: id }), { scroll: false });
+      openedHere.set(pathname, paramsSnapshot(paramString, panelParams));
+      router.push(hrefWith(panelUpdates('open', id, opts)), { scroll: false });
     },
-    [router, pathname, paramString, hrefWith],
+    [router, pathname, paramString, hrefWith, panelParams, opts],
   );
   const replaceOpen = useCallback(
-    (id: string) => router.replace(hrefWith({ open: id }), { scroll: false }),
-    [router, hrefWith],
+    (id: string) => router.replace(hrefWith(panelUpdates('switch', id, opts)), { scroll: false }),
+    [router, hrefWith, opts],
   );
   // If this page session pushed the entry, go Back so history does not grow and a later
   // browser Back cannot reopen the panel; otherwise (deep link / reload) replace.
   const close = useCallback(() => {
     const snapshot = openedHere.get(pathname);
     openedHere.delete(pathname);
-    if (shouldGoBack(snapshot, paramString)) router.back();
-    else router.replace(hrefWith({ open: null }), { scroll: false });
-  }, [router, pathname, paramString, hrefWith]);
+    if (shouldGoBack(snapshot, paramString, panelParams)) router.back();
+    else router.replace(hrefWith(panelUpdates('close', null, opts)), { scroll: false });
+  }, [router, pathname, paramString, hrefWith, panelParams, opts]);
   const setSorting = useCallback(
     (s: SortingState) => router.replace(hrefWith({ sort: formatSort(s) }), { scroll: false }),
     [router, hrefWith],

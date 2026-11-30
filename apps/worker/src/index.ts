@@ -1,22 +1,36 @@
 import PgBoss from 'pg-boss';
 import { createDb } from '@mmgc/db';
+import { dbRoleProblem, errorSummary, s3FromEnv } from '@mmgc/platform';
+import { runAuditVerify } from './jobs/audit-verify';
 import { cleanupAuth } from './jobs/cleanup';
+import { runComplaintOverdue } from './jobs/complaint-overdue';
 import { beat } from './jobs/heartbeat';
 import { runBackup } from './jobs/backup';
 import { runAndRecordBackup } from './jobs/backup-record';
+import { runDocumentExpiryJob } from './jobs/document-expiry';
+import { runImportRowPurgeJob } from './jobs/import-row-purge';
 import { s3BackupStore } from './s3-store';
 
 const url = process.env.DATABASE_URL;
 if (!url) throw new Error('DATABASE_URL is not set');
 const { db, pool } = createDb(url, { max: 5 });
 const boss = new PgBoss({ connectionString: url, schema: 'pgboss' });
-boss.on('error', (e) => console.error('[worker] pg-boss error', e));
+// D2: like the web app, logs carry only the error summary (name, code, stack frames), never the message.
+boss.on('error', (e) => console.error('[worker] pg-boss error', errorSummary(e)));
 
 const TZ = { tz: 'Asia/Kolkata' };
 
 const jobs: { name: string; cron: string; queue: Omit<PgBoss.Queue, 'name'>; run: () => Promise<unknown> }[] = [
   { name: 'heartbeat', cron: '* * * * *', queue: { retryLimit: 0, expireInSeconds: 120 }, run: () => beat(db) },
   { name: 'auth-cleanup', cron: '30 2 * * *', queue: { retryLimit: 1, retryDelay: 60, expireInSeconds: 900 }, run: () => cleanupAuth(db) },
+  // D10: the audit page shows this result instead of walking the chain on every view.
+  { name: 'audit-verify', cron: '30 3 * * *', queue: { retryLimit: 1, retryDelay: 300, expireInSeconds: 3600 }, run: () => runAuditVerify(db) },
+  // T3: My-actions alerts 30 days before a document expires (once per document).
+  { name: 'document-expiry', cron: '15 6 * * *', queue: { retryLimit: 2, retryDelay: 300, expireInSeconds: 900 }, run: () => runDocumentExpiryJob(db) },
+  // T4: overdue complaints -> My actions (owner + OH), every morning IST.
+  { name: 'complaint-overdue', cron: '15 7 * * *', queue: { retryLimit: 2, retryDelay: 300, expireInSeconds: 900 }, run: () => runComplaintOverdue(db) },
+  // Minor 9 + m7: imports' row copies and sealed files (personal data) are deleted after the MD's retention period.
+  { name: 'import-row-purge', cron: '45 3 * * *', queue: { retryLimit: 1, retryDelay: 600, expireInSeconds: 3600 }, run: () => runImportRowPurgeJob(db, s3FromEnv()) },
   {
     name: 'nightly-backup',
     cron: '0 1 * * *',
@@ -25,6 +39,15 @@ const jobs: { name: string; cron: string; queue: Omit<PgBoss.Queue, 'name'>; run
     run: async () => runAndRecordBackup(db, async () => runBackup({ databaseUrl: url, store: await s3BackupStore() })),
   },
 ];
+
+// D10: in production the worker must not run as a superuser or the table owner (it could switch off the guards).
+if (process.env.NODE_ENV === 'production') {
+  const problem = await dbRoleProblem(db);
+  if (problem) {
+    console.error(`[worker] REFUSING TO START: ${problem}`);
+    process.exit(1);
+  }
+}
 
 await boss.start();
 for (const j of jobs) {
@@ -38,7 +61,7 @@ for (const j of jobs) {
       const result = await j.run();
       console.log(`[worker] ${j.name} done in ${Date.now() - started} ms`, result ?? '');
     } catch (e) {
-      console.error(`[worker] ${j.name} FAILED after ${Date.now() - started} ms:`, e);
+      console.error(`[worker] ${j.name} FAILED after ${Date.now() - started} ms:`, errorSummary(e));
       throw e;
     }
   });

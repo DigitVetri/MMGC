@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { makeStaff, seedBranch } from './testing/fixtures';
-import { auditLog, eq, and, isNull, passkeys, sessions, staff, staffRoles } from '@mmgc/db';
+import { actionItems, auditLog, eq, and, isNull, passkeys, sessions, staff, staffRoles } from '@mmgc/db';
+import { createActionItem } from './action-items';
 import { createSession } from './auth/sessions';
 import {
   ConflictError, ForbiddenError, NotFoundError, ValidationError, createStaff, getStaff, listAudit, listStaff, loginWithPin,
@@ -73,6 +74,18 @@ describe('roles, activation and resets', () => {
     const { starterPin } = await resetStaffPin(t.db, it_.actor, c.id);
     expect((await loginWithPin(t.db, { mobile: c.mobile, pin: c.pin })).ok).toBe(false);
     expect(await loginWithPin(t.db, { mobile: c.mobile, pin: starterPin })).toMatchObject({ ok: true, mustChangePin: true });
+  });
+  it('resetStaffPin and resetStaffTotp clear the lock escalation and close the repeated-lock alerts (D9)', async () => {
+    for (const reset of [resetStaffPin, resetStaffTotp] as const) {
+      const c = await makeStaff(t.db, { roles: ['COLLECTION'] });
+      await t.db.update(staff).set({ lockCount: 3, lastLockedAt: new Date() }).where(eq(staff.id, c.id));
+      await createActionItem(t.db, { kind: 'security.repeatedLocks', assigneeRole: 'MD', entityId: c.id, dedupeKey: `security.repeatedLocks:${c.id}:MD` });
+      await reset(t.db, md.actor, c.id);
+      const [row] = await t.db.select().from(staff).where(eq(staff.id, c.id));
+      expect(row).toMatchObject({ lockCount: 0, lastLockedAt: null });
+      const open = await t.db.select().from(actionItems).where(and(eq(actionItems.entityId, c.id), isNull(actionItems.doneAt)));
+      expect(open).toHaveLength(0);
+    }
   });
   it('updateStaff changes details and is audited', async () => {
     const c = await makeStaff(t.db, { roles: ['COLLECTION'] });
@@ -253,10 +266,21 @@ describe('final review: privileged roles and audit IP', () => {
       for (const role of ['ACCOUNTS', 'COMPLIANCE', 'OH']) {
         const err = await createStaff(t.db, actor, input({ mobile: `98431000${n++}`, roles: [role] })).catch((e: unknown) => e);
         expect(err).toBeInstanceOf(ForbiddenError);
-        expect((err as Error).message).toBe('Only an MD can give or change the MD, OH, Accounts, Compliance or IT Admin roles.');
+        expect((err as Error).message).toBe('Only an MD can give or change the MD, OH, Accounts, Compliance, IT Admin or HR Admin roles.');
       }
     }
     await expect(createStaff(t.db, md.actor, input({ mobile: '9843100040', roles: ['ACCOUNTS'] }))).resolves.toBeDefined();
+  });
+
+  it('IT/HR cannot create an HR Admin or IT Admin; an MD can', async () => {
+    const hr = await makeStaff(t.db, { roles: ['HR_ADMIN'] });
+    let n = 50;
+    for (const actor of [it_.actor, hr.actor]) {
+      for (const role of ['HR_ADMIN', 'IT_ADMIN']) {
+        await expect(createStaff(t.db, actor, input({ mobile: `98431000${n++}`, roles: [role] }))).rejects.toThrow(ForbiddenError);
+      }
+    }
+    await expect(createStaff(t.db, md.actor, input({ mobile: '9843100060', roles: ['HR_ADMIN'] }))).resolves.toBeDefined();
   });
 
   it('IT/HR cannot edit, re-role, reset or deactivate an Accounts user', async () => {

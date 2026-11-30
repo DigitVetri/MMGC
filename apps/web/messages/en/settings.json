@@ -1,0 +1,124 @@
+{
+  "title": "Settings",
+  "subtitle": "Business rules for MMGC. Only MDs can change them. Every change is versioned and audited.",
+  "reason": "Reason for this change",
+  "reasonHint": "Optional, but helps later",
+  "saved": "Saved as a new version.",
+  "lastChanged": "Version {version} · changed by {name} on {date}",
+  "usingDefault": "Using the default value",
+  "unknownSetting": "Unknown setting.",
+  "wholeNumber": "{field} must be a whole number, like 12.",
+  "company": {
+    "title": "Company",
+    "desc": "Shown on receipts and messages.",
+    "name": "Short name",
+    "legalName": "Legal name",
+    "address": "Address",
+    "phone": "Phone",
+    "gstin": "GSTIN"
+  },
+  "ltv": {
+    "title": "Loan-to-value risk bands",
+    "desc": "Gold loans are grouped by how close the loan is to the gold's value.",
+    "safeBelow": "Safe below (%)",
+    "watchBelow": "Watch below (%)",
+    "highBelow": "High below (%) — Critical above",
+    "preview": "Safe < {safe} · Watch {safe}–{watch} · High {watch}–{high} · Critical {high}+"
+  },
+  "approval": {
+    "title": "Approval limits",
+    "desc": "Loans up to this amount can be approved by the OH. Larger ones need an MD.",
+    "ohMax": "OH can approve up to (₹)"
+  },
+  "cash": {
+    "title": "Cash limits",
+    "desc": "Cash transactions at or above these amounts are blocked. Confirm with MMGC's chartered accountant.",
+    "receiptBlockAt": "Block a cash receipt of (₹) or more",
+    "loanCashBlockAt": "Block a cash loan or repayment of (₹) or more"
+  },
+  "purities": {
+    "title": "Gold purities",
+    "desc": "Purities used for gold rates and schemes.",
+    "ppt": "Purity (parts per 1000)",
+    "label": "Label",
+    "add": "Add purity"
+  },
+  "series": {
+    "title": "Loan number series",
+    "desc": "How new loan numbers are made for each concern and loan type.",
+    "concern": "Concern",
+    "loanType": "Loan type",
+    "prefix": "Prefix",
+    "nextNumber": "Next number",
+    "padding": "Digits",
+    "add": "Add series",
+    "example": "Next: {example}",
+    "empty": "No series yet."
+  },
+  "templates": {
+    "title": "WhatsApp reminder",
+    "desc": "The message staff send from the WhatsApp button.",
+    "reminder": "Reminder message",
+    "placeholders": "You can use: {list}",
+    "preview": "Preview",
+    "sample": {
+      "name": "Srinivasan",
+      "staff": "Dheepak",
+      "company": " from MMGC",
+      "type": "gold",
+      "loan": "GRC 5261",
+      "due": "18,900",
+      "months": " (34 months interest)"
+    }
+  },
+  "sla": {
+    "title": "Time limits",
+    "desc": "How long work can wait before the system reminds and escalates.",
+    "approvalOh": "OH approval (hours)",
+    "approvalMd": "MD approval (hours)",
+    "takeoverOpen": "Takeover money at risk (hours)",
+    "goldInTransit": "Gold in transit (hours)"
+  },
+  "limits": {
+    "title": "Customer and KYC limits",
+    "desc": "Limits that stop staff accounts being used to harvest customer data. Each applies per staff member.",
+    "revealsPerDay": "Reveals per Compliance officer per day",
+    "revealsPerDayHint": "Each Compliance officer, each day: how many full Aadhaar, PAN or account numbers and ID-document images they can open. Every reveal needs a reason and is recorded.",
+    "dedupeChecksPerHour": "Duplicate checks per person per hour",
+    "dedupeChecksPerHourHint": "How many times one person may see possible duplicate customers in an hour (registration, edits, phones and documents together).",
+    "phonesPerCustomer": "Mobile numbers per customer",
+    "phonesPerCustomerHint": "At most 10. Lowering it does not remove numbers already saved.",
+    "aiReadsPerHour": "AI document reads per person per hour",
+    "aiReadsPerHourHint": "Each read sends one document image to the AI provider and costs money. A registration usually needs 2 to 4 reads."
+  },
+  "language": {
+    "title": "Default customer language",
+    "desc": "The language of messages to a new customer when staff do not choose one (registration and import).",
+    "label": "Language for new customers",
+    "ta": "Tamil",
+    "en": "English"
+  },
+  "flaggedLoans": {
+    "title": "Loans to flagged customers",
+    "desc": "What happens when staff raise a loan for a customer with a risk flag (for example imported and not yet checked, or Aadhaar not verified). This decides money, so there is no default: until an MD chooses, such loans are refused.",
+    "notChosen": "Not chosen yet. Loans to flagged customers are refused until an MD chooses.",
+    "BLOCK": "Block — the loan cannot be raised until the flag is cleared",
+    "WARN": "Warn — staff see the flags before the loan goes ahead",
+    "choose": "Choose Block or Warn.",
+    "legend": "Policy"
+  },
+  "selfVerify": {
+    "title": "Verifying your own uploads",
+    "desc": "Whether the person who uploaded a document may also verify it. Every self-verify is recorded as such.",
+    "notChosen": "Not chosen yet: the two-person rule applies (someone else verifies).",
+    "yes": "Yes — the uploader may verify their own document",
+    "no": "No — someone else must verify (two-person rule)",
+    "choose": "Choose yes or no.",
+    "legend": "Uploader may verify"
+  },
+  "importRetention": {
+    "title": "Imported sheet details",
+    "desc": "An uploaded sheet file and the copy of each of its rows (names, phones, addresses, dates of birth) are kept this many days after the import is committed — or after the upload, for an import that was never committed — and then deleted. The issues, decisions and totals stay.",
+    "label": "Keep imported row details for (days)"
+  }
+}

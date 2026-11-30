@@ -1,7 +1,7 @@
 'use client';
 import { useState, type ReactNode } from 'react';
 import { useFormatter, useTranslations } from 'next-intl';
-import { LOAN_TYPES, formatBps, formatINR, parsePercentToBps, parseRupees } from '@mmgc/domain';
+import { CUSTOMER_LANGUAGES, LOAN_TYPES, formatBps, formatINR, parsePercentToBps, parseRupees, type CustomerLanguage } from '@mmgc/domain';
 import { Alert, Button, Field, Input, Select, Textarea } from '@mmgc/ui';
 import { useFormAction } from '@/components/use-form-action';
 import { IDLE, type ActionState } from '@/lib/action-state';
@@ -217,10 +217,10 @@ export function TemplatesForm({ value, meta, placeholders }: { value: { reminder
   );
 }
 
-export function SlaForm({ value, meta }: { value: { approvalOh: number; approvalMd: number; takeoverOpen: number; packetInTransit: number }; meta: SettingMeta }) {
+export function SlaForm({ value, meta }: { value: { approvalOh: number; approvalMd: number; takeoverOpen: number; goldInTransit: number }; meta: SettingMeta }) {
   const t = useTranslations('settings.sla');
   const int = useInt();
-  const keys = ['approvalOh', 'approvalMd', 'takeoverOpen', 'packetInTransit'] as const;
+  const keys = ['approvalOh', 'approvalMd', 'takeoverOpen', 'goldInTransit'] as const;
   return (
     <Shell settingKey="sla.hours" meta={meta} build={(fd) => Object.fromEntries(keys.map((k) => [k, int(fd, k, t(k))]))}>
       <div className="grid gap-4 sm:grid-cols-2">
@@ -228,6 +228,100 @@ export function SlaForm({ value, meta }: { value: { approvalOh: number; approval
           <Field key={k} label={t(k)} htmlFor={`sla-${k}`}><Input id={`sla-${k}`} name={k} inputMode="numeric" defaultValue={value[k]} /></Field>
         ))}
       </div>
+    </Shell>
+  );
+}
+
+/** Stage 2 limits (decisions 30 Nov): whole numbers, each with what it limits; bounds are checked by the server. */
+export function CustomerLimitsForm({ value, meta }: {
+  value: { revealsPerDay: number; dedupeChecksPerHour: number; phonesPerCustomer: number; aiReadsPerHour: number }; meta: SettingMeta;
+}) {
+  const t = useTranslations('settings.limits');
+  const int = useInt();
+  const keys = ['revealsPerDay', 'dedupeChecksPerHour', 'phonesPerCustomer', 'aiReadsPerHour'] as const;
+  return (
+    <Shell settingKey="customers.limits" meta={meta} build={(fd) => Object.fromEntries(keys.map((k) => [k, int(fd, k, t(k))]))}>
+      <div className="grid gap-4 sm:grid-cols-2">
+        {keys.map((k) => (
+          <Field key={k} label={t(k)} htmlFor={`limits-${k}`} hint={t(`${k}Hint`)}>
+            <Input id={`limits-${k}`} name={k} inputMode="numeric" defaultValue={value[k]} />
+          </Field>
+        ))}
+      </div>
+    </Shell>
+  );
+}
+
+export function DefaultLanguageForm({ value, meta }: { value: CustomerLanguage; meta: SettingMeta }) {
+  const t = useTranslations('settings.language');
+  return (
+    <Shell settingKey="customers.defaultLanguage" meta={meta} build={(fd) => s(fd, 'language')}>
+      <Field label={t('label')} htmlFor="default-language">
+        <Select id="default-language" name="language" defaultValue={value} className="max-w-xs">
+          {CUSTOMER_LANGUAGES.map((l) => <option key={l} value={l}>{t(l)}</option>)}
+        </Select>
+      </Field>
+    </Shell>
+  );
+}
+
+/**
+ * A choice with no default (decision 30 Nov: money-changing settings have no silent default): neither option is ticked
+ * until an MD saves one, and saving without a choice is refused here (and by the server).
+ */
+function Choice<V extends string>({ name, legend, options, value, notChosen }: {
+  name: string; legend: string; options: { value: V; label: string }[]; value: V | null; notChosen: string;
+}) {
+  return (
+    <fieldset className="space-y-2">
+      <legend className="text-sm font-medium text-ink">{legend}</legend>
+      {value === null && <Alert tone="warn">{notChosen}</Alert>}
+      {options.map((o) => (
+        <label key={o.value} className="flex min-h-11 items-start gap-2 text-sm sm:min-h-9">
+          <input type="radio" name={name} value={o.value} defaultChecked={value === o.value} className="mt-1 size-4 accent-[var(--color-navy)]" />
+          <span>{o.label}</span>
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
+export function FlaggedLoanPolicyForm({ value, meta }: { value: 'BLOCK' | 'WARN' | null; meta: SettingMeta }) {
+  const t = useTranslations('settings.flaggedLoans');
+  return (
+    <Shell settingKey="customers.flaggedLoanPolicy" meta={meta} build={(fd) => {
+      const v = s(fd, 'policy');
+      if (v !== 'BLOCK' && v !== 'WARN') throw new Error(t('choose'));
+      return v;
+    }}>
+      <Choice name="policy" legend={t('legend')} value={value} notChosen={t('notChosen')}
+        options={[{ value: 'BLOCK', label: t('BLOCK') }, { value: 'WARN', label: t('WARN') }]} />
+    </Shell>
+  );
+}
+
+export function UploaderMayVerifyForm({ value, meta }: { value: boolean | null; meta: SettingMeta }) {
+  const t = useTranslations('settings.selfVerify');
+  return (
+    <Shell settingKey="documents.uploaderMayVerify" meta={meta} build={(fd) => {
+      const v = s(fd, 'allowed');
+      if (v !== 'yes' && v !== 'no') throw new Error(t('choose'));
+      return v === 'yes';
+    }}>
+      <Choice name="allowed" legend={t('legend')} value={value === null ? null : value ? 'yes' : 'no'} notChosen={t('notChosen')}
+        options={[{ value: 'yes', label: t('yes') }, { value: 'no', label: t('no') }]} />
+    </Shell>
+  );
+}
+
+export function ImportRetentionForm({ value, meta }: { value: number; meta: SettingMeta }) {
+  const t = useTranslations('settings.importRetention');
+  const int = useInt();
+  return (
+    <Shell settingKey="imports.rowDataRetentionDays" meta={meta} build={(fd) => int(fd, 'days', t('label'))}>
+      <Field label={t('label')} htmlFor="import-retention">
+        <Input id="import-retention" name="days" inputMode="numeric" defaultValue={value} className="max-w-xs" />
+      </Field>
     </Shell>
   );
 }

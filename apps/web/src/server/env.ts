@@ -1,4 +1,5 @@
 import 'server-only';
+import { isSecureMode } from './security-headers';
 
 export function env(name: string): string {
   const v = process.env[name];
@@ -7,6 +8,4 @@ export function env(name: string): string {
 }
 
 /** Secure cookies by default in production; set SESSION_COOKIE_SECURE=false to opt out (e.g. plain-HTTP E2E). */
-export const isSecureCookie = () =>
-  process.env.SESSION_COOKIE_SECURE === 'true' ||
-  (process.env.NODE_ENV === 'production' && process.env.SESSION_COOKIE_SECURE !== 'false');
+export const isSecureCookie = () => isSecureMode();

@@ -13,8 +13,24 @@ export const PERMISSIONS = [
   'audit.view',
   'dashboard.view',
   'search.staff',
+  // Stage 2
+  'customers.view',
+  'customers.create',
+  'customers.edit',
+  'kyc.reveal',
+  'customers.review',
+  'documents.upload',
+  'documents.verify',
+  'documents.auditPack',
+  'complaints.manage',
+  'referrals.manage',
+  'import.run',
+  'import.commit',
+  'loans.view',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
+
+const CUSTOMER_READERS: readonly Role[] = ['MD', 'OH', 'OPERATIONS', 'APPRAISER', 'LOCKER', 'ACCOUNTS', 'COMPLIANCE', 'COLLECTION'];
 
 const MATRIX: Record<Permission, readonly Role[]> = {
   'admin.staff.manage': ['MD', 'IT_ADMIN', 'HR_ADMIN'],
@@ -26,6 +42,26 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   'audit.view': ['MD', 'OH', 'COMPLIANCE', 'IT_ADMIN'],
   'dashboard.view': ['MD', 'OH'],
   'search.staff': ['MD', 'OH', 'IT_ADMIN', 'HR_ADMIN'],
+  /** See customers (list, 360, timeline, notes). Read services filter to the actor's branch unless all-branch. */
+  'customers.view': CUSTOMER_READERS,
+  'customers.create': ['MD', 'OH', 'OPERATIONS'],
+  /** Edit details, phones, nominee, checklist links; add notes needs only customers.view. */
+  'customers.edit': ['MD', 'OH', 'OPERATIONS', 'COMPLIANCE'],
+  /** Show a full Aadhaar / PAN / account number from the vault (reason required, audited). */
+  'kyc.reveal': ['COMPLIANCE'],
+  /** Compliance review of a customer record: clear IMPORTED_UNCHECKED after checking an imported customer (reason required). */
+  'customers.review': ['COMPLIANCE'],
+  /** Upload documents and mark the checklist. */
+  'documents.upload': ['MD', 'OH', 'OPERATIONS', 'APPRAISER', 'COMPLIANCE'],
+  'documents.verify': ['COMPLIANCE'],
+  'documents.auditPack': ['MD', 'COMPLIANCE'],
+  'complaints.manage': ['MD', 'OH', 'OPERATIONS', 'COMPLIANCE'],
+  'referrals.manage': ['MD', 'OH', 'MARKETING'],
+  /** Upload, map, check and see the report of an import. */
+  'import.run': ['MD', 'IT_ADMIN'],
+  /** Accept the report and commit the import. */
+  'import.commit': ['MD'],
+  'loans.view': CUSTOMER_READERS,
 };
 
 export interface Actor {
@@ -38,26 +74,55 @@ export interface Actor {
   sessionId?: string;
 }
 
-export function can(roles: readonly Role[], p: Permission): boolean {
+/** Roles that work across every branch (D1). Everyone else is limited to their own branch. */
+export const ALL_BRANCH_ROLES: ReadonlySet<Role> = new Set<Role>(['MD', 'OH', 'COMPLIANCE', 'ACCOUNTS', 'IT_ADMIN']);
+
+export const rolesWith = (p: Permission): readonly Role[] => MATRIX[p];
+
+export interface CanOptions {
+  /** The branch of the record being touched. Null/undefined = no branch check. Only checked when an Actor is passed. */
+  branchId?: string | null;
+}
+
+/**
+ * Whether the actor (or a bare role list) has permission `p`. With an Actor and `branchId`, the permission must come
+ * from a role that is all-branch, or the record must be in the actor's own branch.
+ */
+export function can(subject: Actor | readonly Role[], p: Permission, opts: CanOptions = {}): boolean {
   const allowed = MATRIX[p];
-  return roles.some((r) => allowed.includes(r));
+  const isRoles = Array.isArray(subject);
+  const roles: readonly Role[] = isRoles ? (subject as readonly Role[]) : (subject as Actor).roles;
+  const granting = roles.filter((r) => allowed.includes(r));
+  if (granting.length === 0) return false;
+  if (isRoles || opts.branchId == null) return true;
+  return granting.some((r) => ALL_BRANCH_ROLES.has(r)) || (subject as Actor).branchId === opts.branchId;
 }
 
-export function assertCan(actor: Actor, p: Permission): void {
-  if (!can(actor.roles, p)) throw new ForbiddenError();
+export function assertCan(actor: Actor, p: Permission, opts: CanOptions = {}): void {
+  if (!can(actor, p, opts)) throw new ForbiddenError();
 }
 
-export const MFA_REQUIRED_ROLES: ReadonlySet<Role> = new Set<Role>(['MD', 'OH', 'ACCOUNTS', 'COMPLIANCE']);
+/**
+ * Branch filter for read services: null = every branch, otherwise the actor's branch id.
+ * Only roles that grant `p` count (an IT Admin who is also Operations sees customers of one branch), so `p` is required.
+ */
+export function branchScope(actor: Actor, p: Permission): string | null {
+  const allowed = MATRIX[p];
+  if (!allowed) throw new Error('branchScope needs the permission being used');
+  return actor.roles.some((r) => allowed.includes(r) && ALL_BRANCH_ROLES.has(r)) ? null : actor.branchId;
+}
+
+export const MFA_REQUIRED_ROLES: ReadonlySet<Role> = new Set<Role>(['MD', 'OH', 'ACCOUNTS', 'COMPLIANCE', 'IT_ADMIN', 'HR_ADMIN']);
 export const requiresMfa = (roles: readonly Role[]) => roles.some((r) => MFA_REQUIRED_ROLES.has(r));
 
 /**
- * Roles that only an MD may grant, change or reset: every role that needs 2-step verification, plus IT Admin
- * (otherwise IT/HR could reset the 2-step of, or give themselves, a role that guards money or compliance).
+ * Roles that only an MD may grant, change or reset: every role that needs 2-step verification (MD, OH, Accounts,
+ * Compliance, IT Admin, HR Admin), so IT/HR cannot reset the 2-step of, or hand out, a role that guards money or compliance.
  */
-export const PRIVILEGED_ROLES: ReadonlySet<Role> = new Set<Role>([...MFA_REQUIRED_ROLES, 'IT_ADMIN']);
+export const PRIVILEGED_ROLES: ReadonlySet<Role> = new Set<Role>(MFA_REQUIRED_ROLES);
 
 /** Plain-English refusal when a non-MD tries to grant or touch a privileged role. */
-export const PRIVILEGED_ROLES_MESSAGE = 'Only an MD can give or change the MD, OH, Accounts, Compliance or IT Admin roles.';
+export const PRIVILEGED_ROLES_MESSAGE = 'Only an MD can give or change the MD, OH, Accounts, Compliance, IT Admin or HR Admin roles.';
 
 export function canAssignRoles(actorRoles: readonly Role[], roles: readonly Role[]): boolean {
   if (actorRoles.includes('MD')) return true;

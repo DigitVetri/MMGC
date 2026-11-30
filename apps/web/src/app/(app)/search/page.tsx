@@ -1,54 +1,20 @@
-import Link from 'next/link';
 import { getTranslations } from 'next-intl/server';
-import { can, listStaff } from '@mmgc/platform';
-import { Card, CardHeader, EmptyState, PageHeader } from '@mmgc/ui';
-import { getDb } from '@/server/db';
+import { can } from '@mmgc/platform';
+import { PageHeader } from '@mmgc/ui';
 import { requireUser } from '@/server/session';
+import { GlobalSearch } from './global-search';
 
-export default async function SearchPage({ searchParams }: { searchParams: Promise<{ q?: string | string[] }> }) {
+/**
+ * Global search. The text never travels in the URL (spec §2.8): the shell's box hands it over in sessionStorage and
+ * the page searches by POST. An old `?q=` link is ignored (it would have put the text in history and access logs).
+ */
+export default async function SearchPage() {
   const user = await requireUser();
-  const t = await getTranslations();
-  const rawQ = (await searchParams).q;
-  const q = ((Array.isArray(rawQ) ? rawQ[0] : rawQ) ?? '').trim();
-  if (q.length < 2) {
-    return (
-      <div className="mx-auto max-w-3xl space-y-4">
-        <PageHeader title={t('search.title')} />
-        <EmptyState title={t('search.typeMore')} />
-      </div>
-    );
-  }
-  const staff = can(user.roles, 'search.staff') ? (await listStaff(getDb(), { q, includeInactive: true })).slice(0, 20) : [];
-  const canOpen = can(user.roles, 'admin.staff.manage');
+  const t = await getTranslations('search');
   return (
     <div className="mx-auto max-w-3xl space-y-4">
-      <PageHeader title={t('search.title')} subtitle={t('search.resultsFor', { q })} />
-      {staff.length === 0 ? (
-        <EmptyState title={t('search.noResults')} />
-      ) : (
-        <Card>
-          <CardHeader title={t('search.staffGroup')} />
-          <ul className="divide-y divide-line">
-            {staff.map((s) => {
-              const body = (
-                <>
-                  <span className="font-medium">{s.name}</span>
-                  <span className="text-sm tabular-nums text-muted"> · {s.mobile} · {s.roles.map((r) => t(`roles.${r}`)).join(', ')}</span>
-                </>
-              );
-              return (
-                <li key={s.id}>
-                  {canOpen ? (
-                    <Link href={`/admin/staff?open=${s.id}`} className="block px-4 py-3 hover:bg-sunken">{body}</Link>
-                  ) : (
-                    <p className="px-4 py-3">{body}</p>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </Card>
-      )}
+      <PageHeader title={t('title')} />
+      <GlobalSearch canOpenStaff={can(user.roles, 'admin.staff.manage')} />
     </div>
   );
 }

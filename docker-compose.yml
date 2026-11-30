@@ -1,4 +1,8 @@
-# Local / VPS-dev compose. Production: set APP_ORIGIN, WEBAUTHN_RP_ID, SESSION_COOKIE_SECURE=true, TRUSTED_PROXY_HOPS, DATABASE_URL_DOCKER (and DATABASE_ADMIN_URL_DOCKER) in .env.
+# Local / VPS-dev compose. web and worker read secrets (APP_ENCRYPTION_KEY, APP_LOOKUP_KEY, ANTHROPIC_API_KEY …) from .env.
+# Production: set APP_ORIGIN, WEBAUTHN_RP_ID, SESSION_COOKIE_SECURE=true, TRUSTED_PROXY_HOPS, APP_DB_PASSWORD,
+# DATABASE_OWNER_URL_DOCKER (and DATABASE_ADMIN_URL_DOCKER) in .env.
+# D10: migrations run as the owner; web and worker connect as APP_DB_USER (default mmgc_web), a LOGIN member of the
+# non-owner mmgc_app role created by the app-db-user step, so the app can never alter tables or switch off guards.
 name: mmgc360
 services:
   postgres:
@@ -27,36 +31,59 @@ services:
     build: { context: ., dockerfile: docker/worker.Dockerfile }
     profiles: ["app"]
     depends_on: { postgres: { condition: service_healthy } }
-    environment: { DATABASE_URL: "${DATABASE_URL_DOCKER:-postgres://mmgc:mmgc@postgres:5432/mmgc}" }
+    # Owner connection: only migrations and the app-db-user step use it.
+    environment: { DATABASE_URL: "${DATABASE_OWNER_URL_DOCKER:-postgres://mmgc:mmgc@postgres:5432/mmgc}" }
     working_dir: /app/packages/db
     command: ["node_modules/.bin/tsx", "src/migrate.ts"]
+  app-db-user:
+    # Creates / updates the app's LOGIN user (mmgc_app member) after migrations. Fails clearly if APP_DB_PASSWORD is unset.
+    build: { context: ., dockerfile: docker/worker.Dockerfile }
+    profiles: ["app"]
+    depends_on: { migrate: { condition: service_completed_successfully } }
+    environment:
+      DATABASE_OWNER_URL: "${DATABASE_OWNER_URL_DOCKER:-postgres://mmgc:mmgc@postgres:5432/mmgc}"
+      APP_DB_USER: "${APP_DB_USER:-mmgc_web}"
+      APP_DB_PASSWORD: "${APP_DB_PASSWORD:-}"
+    command: ["node_modules/.bin/tsx", "src/create-app-db-user.ts"]
   web:
     build: { context: ., dockerfile: docker/web.Dockerfile }
     profiles: ["app"]
     depends_on:
-      migrate: { condition: service_completed_successfully }
+      app-db-user: { condition: service_completed_successfully }
       seaweedfs: { condition: service_started }
     env_file: [.env]
     environment:
-      DATABASE_URL: "${DATABASE_URL_DOCKER:-postgres://mmgc:mmgc@postgres:5432/mmgc}"
+      DATABASE_URL: "${DATABASE_URL_DOCKER:-postgres://${APP_DB_USER:-mmgc_web}:${APP_DB_PASSWORD:-}@postgres:5432/mmgc}"
+      # I3: env_file (.env) also holds the owner / admin URLs for host-side tooling; the app never gets them.
+      DATABASE_OWNER_URL: ""
+      DATABASE_ADMIN_URL: ""
       S3_ENDPOINT: "http://seaweedfs:8333"
       APP_ORIGIN: "${APP_ORIGIN:-http://localhost:3200}"
       WEBAUTHN_RP_ID: "${WEBAUTHN_RP_ID:-localhost}"
       SESSION_COOKIE_SECURE: "${SESSION_COOKIE_SECURE:-false}"
       # 0 when browsers hit this container directly; 1 behind one reverse proxy (the client IP is read from X-Forwarded-For).
       TRUSTED_PROXY_HOPS: "${TRUSTED_PROXY_HOPS:-0}"
+      # A path inside the container (the host path in .env's AADHAAR_QR_CERT_PEM_PATH would be wrong here).
+      AADHAAR_QR_CERT_PEM_PATH: "${AADHAAR_QR_CERT_PEM_PATH_DOCKER:-}"
+    volumes:
+      # UIDAI Secure QR certificate, installed by ops on the server (docker/uidai/README.md). Read-only.
+      - ./docker/uidai:/etc/mmgc/uidai:ro
     ports: ["127.0.0.1:3200:3000"]
     restart: unless-stopped
   worker:
     build: { context: ., dockerfile: docker/worker.Dockerfile }
     profiles: ["app"]
     depends_on:
-      migrate: { condition: service_completed_successfully }
+      app-db-user: { condition: service_completed_successfully }
       seaweedfs: { condition: service_started }
     env_file: [.env]
     environment:
-      DATABASE_URL: "${DATABASE_URL_DOCKER:-postgres://mmgc:mmgc@postgres:5432/mmgc}"
-      DATABASE_ADMIN_URL: "${DATABASE_ADMIN_URL_DOCKER:-postgres://mmgc:mmgc@postgres:5432/postgres}"
+      # Also pg-boss and the nightly pg_dump; the app user owns the pgboss schema and can read everything it dumps.
+      DATABASE_URL: "${DATABASE_URL_DOCKER:-postgres://${APP_DB_USER:-mmgc_web}:${APP_DB_PASSWORD:-}@postgres:5432/mmgc}"
+      # I3: no owner / admin credentials in the long-running worker. The monthly restore drill gets the admin URL only
+      # for that one run: docker compose run --rm -e DATABASE_ADMIN_URL=… worker node_modules/.bin/tsx src/restore-drill.ts
+      DATABASE_OWNER_URL: ""
+      DATABASE_ADMIN_URL: ""
       S3_ENDPOINT: "http://seaweedfs:8333"
     restart: unless-stopped
     healthcheck:

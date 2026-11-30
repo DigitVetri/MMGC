@@ -1,0 +1,97 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createTestDb, type TestDb } from '@mmgc/db/testing';
+import { actionItems, and, auditLog, branches, eq } from '@mmgc/db';
+import { ACTION_ITEM_KINDS, completeActionItem, completeActionItemsByDedupeKey, createActionItem, listMyActionItems } from './action-items';
+import { ValidationError } from './errors';
+import { latestJobRun, recordJobRun } from './job-runs';
+import { makeStaff, type TestStaff } from './testing/fixtures';
+
+let t: TestDb;
+let compliance: TestStaff;
+let ops: TestStaff;
+let otherBranch: string;
+beforeAll(async () => {
+  t = await createTestDb();
+  compliance = await makeStaff(t.db, { roles: ['COMPLIANCE'] });
+  ops = await makeStaff(t.db, { roles: ['OPERATIONS'] });
+  const [b] = await t.db.insert(branches).values({ code: 'B2', name: 'B2' }).returning();
+  otherBranch = b!.id;
+});
+afterAll(async () => { await t.drop(); });
+
+describe('action items', () => {
+  it('reaches the named person or everyone with the role, oldest first', async () => {
+    await createActionItem(t.db, { kind: 'documents.mismatch', assigneeRole: 'COMPLIANCE', href: '/customers/CID0001', params: { cid: 'CID0001' } });
+    await createActionItem(t.db, { kind: 'customer360.mention', assigneeStaffId: ops.id, params: { by: 'Ravi' } });
+    const mine = await listMyActionItems(t.db, compliance.actor);
+    expect(mine.map((i) => i.kind)).toEqual(['documents.mismatch']);
+    expect(mine[0]!.params).toEqual({ cid: 'CID0001' });
+    expect((await listMyActionItems(t.db, ops.actor)).map((i) => i.kind)).toEqual(['customer360.mention']);
+  });
+  it('a role item for one branch reaches branch staff there, and all-branch roles everywhere', async () => {
+    await createActionItem(t.db, { kind: 'documents.expiry', assigneeRole: 'OPERATIONS', branchId: otherBranch, dedupeKey: 'branch-test-1' });
+    expect((await listMyActionItems(t.db, ops.actor)).map((i) => i.kind)).not.toContain('documents.expiry');
+    await createActionItem(t.db, { kind: 'import.postCommitDifferences', assigneeRole: 'COMPLIANCE', branchId: otherBranch });
+    expect((await listMyActionItems(t.db, compliance.actor)).map((i) => i.kind)).toContain('import.postCommitDifferences');
+  });
+  it('raises one open item per dedupe key, and a new one after it is done', async () => {
+    const first = await createActionItem(t.db, { kind: 'documents.expiry', assigneeRole: 'COMPLIANCE', dedupeKey: 'documents.expiry:d1' });
+    expect(first).not.toBeNull();
+    expect(await createActionItem(t.db, { kind: 'documents.expiry', assigneeRole: 'COMPLIANCE', dedupeKey: 'documents.expiry:d1' })).toBeNull();
+    expect(await completeActionItemsByDedupeKey(t.db, 'documents.expiry:d1')).toBe(1);
+    expect(await createActionItem(t.db, { kind: 'documents.expiry', assigneeRole: 'COMPLIANCE', dedupeKey: 'documents.expiry:d1' })).not.toBeNull();
+  });
+  it('only someone it reaches can mark it done', async () => {
+    const item = await createActionItem(t.db, { kind: 'customer360.mention', assigneeStaffId: ops.id });
+    expect(await completeActionItem(t.db, compliance.actor, item!.id)).toBe(false);
+    expect(await completeActionItem(t.db, ops.actor, item!.id)).toBe(true);
+    expect((await listMyActionItems(t.db, ops.actor)).map((i) => i.id)).not.toContain(item!.id);
+  });
+  it('refuses a kind that is not "<namespace>.<key>" or an href that leaves the app', async () => {
+    await expect(createActionItem(t.db, { kind: 'bad', assigneeRole: 'MD' })).rejects.toThrow();
+    await expect(createActionItem(t.db, { kind: 'customer360.mention', assigneeRole: 'MD', href: '//evil.example' })).rejects.toThrow();
+    // Every kind must be declared in the registry (it says whether a person may close it by hand).
+    await expect(createActionItem(t.db, { kind: 'customers.somethingNew', assigneeRole: 'MD' })).rejects.toThrow(/not registered/);
+  });
+});
+
+describe('closing by hand (I5)', () => {
+  it('only kinds declared dismissible can be marked done by hand; every manual close is audited', async () => {
+    expect(Object.entries(ACTION_ITEM_KINDS).filter(([, k]) => k.manualDone).map(([kind]) => kind).sort())
+      // customers.qrPhotoNotStored (N3): a reminder to upload the photo by hand after an S3 failure, closed by the person.
+      .toEqual(['customer360.complaintOverdue', 'customer360.mention', 'customers.qrPhotoNotStored', 'documents.rejected']);
+    const mention = await createActionItem(t.db, { kind: 'customer360.mention', assigneeStaffId: ops.id, entityType: 'customer', entityId: null });
+    expect(await completeActionItem(t.db, ops.actor, mention!.id)).toBe(true);
+    const [audit] = await t.db.select().from(auditLog).where(and(eq(auditLog.action, 'actionItem.completed'), eq(auditLog.entityId, mention!.id)));
+    expect(audit).toMatchObject({ actorStaffId: ops.id, entityType: 'action_item' });
+    expect(audit!.after).toMatchObject({ kind: 'customer360.mention' });
+  });
+
+  it('security, system and compliance alerts close only when their condition clears', async () => {
+    for (const kind of ['security.auditChainBroken', 'security.backupFailed', 'security.repeatedLocks', 'documents.mismatch', 'documents.expiry', 'import.postCommitDifferences'] as const) {
+      const item = await createActionItem(t.db, { kind, assigneeRole: 'COMPLIANCE' });
+      await expect(completeActionItem(t.db, compliance.actor, item!.id), kind).rejects.toThrow(ValidationError);
+      const [row] = await t.db.select().from(actionItems).where(eq(actionItems.id, item!.id));
+      expect(row!.doneAt, kind).toBeNull();
+    }
+  });
+
+  it('the list says which items a person may close', async () => {
+    const staff = await makeStaff(t.db, { roles: ['OPERATIONS'] });
+    await createActionItem(t.db, { kind: 'documents.rejected', assigneeStaffId: staff.id });
+    await createActionItem(t.db, { kind: 'documents.expiry', assigneeStaffId: staff.id });
+    const mine = await listMyActionItems(t.db, staff.actor);
+    expect(Object.fromEntries(mine.map((i) => [i.kind, i.manualDone]))).toEqual({ 'documents.rejected': true, 'documents.expiry': false });
+  });
+});
+
+describe('job runs', () => {
+  it('records runs and returns the latest one per job', async () => {
+    expect(await latestJobRun(t.db, 'audit.verify')).toBeNull();
+    await recordJobRun(t.db, { job: 'audit.verify', startedAt: new Date('2026-11-01T00:00:00Z'), ok: true, info: { brokenSeq: null } });
+    await recordJobRun(t.db, { job: 'audit.verify', startedAt: new Date('2026-11-02T00:00:00Z'), ok: false, info: { brokenSeq: '5' } });
+    const last = await latestJobRun(t.db, 'audit.verify');
+    expect(last!.ok).toBe(false);
+    expect(last!.info).toEqual({ brokenSeq: '5' });
+  });
+});

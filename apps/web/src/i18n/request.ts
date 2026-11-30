@@ -1,10 +1,8 @@
 import { getRequestConfig } from 'next-intl/server';
+import { messages } from './messages';
 
-export default getRequestConfig(async () => {
-  const locale = 'en';
-  return {
-    locale,
-    timeZone: 'Asia/Kolkata',
-    messages: (await import(`../../messages/${locale}.json`)).default,
-  };
-});
+export default getRequestConfig(async () => ({
+  locale: 'en',
+  timeZone: 'Asia/Kolkata',
+  messages,
+}));

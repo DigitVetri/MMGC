@@ -1,0 +1,171 @@
+{
+  "title": "Customers",
+  "subtitle": "Find a customer or register a new one.",
+  "newTitle": "Register a customer",
+  "detailTitle": "Customer",
+  "register": "Register a customer",
+  "openFullPage": "Open full page",
+  "notFoundTitle": "Customer not found",
+  "notFound": "This customer was not found. It may be in another branch, or the link is wrong.",
+  "sno": "S.No",
+  "cid": "CID",
+  "name": "Name",
+  "phone": "Mobile",
+  "branch": "Branch",
+  "loans": "Loans",
+  "outstanding": "Total due",
+  "risk": "Risk flags",
+  "riskFlags": {
+    "AADHAAR_UNVERIFIED": "Aadhaar not verified",
+    "DUPLICATE_OVERRIDDEN": "Possible duplicate",
+    "NAME_MISMATCH": "Name mismatch",
+    "DOCUMENT_EXPIRED": "Document expired",
+    "IMPORTED_UNCHECKED": "Imported, not checked"
+  },
+  "searchLabel": "Search customers",
+  "searchPlaceholder": "Name, CID, S.No or mobile",
+  "searchButton": "Search",
+  "clearSearch": "Clear search",
+  "searchHint": "A full 10-digit mobile number finds the customer it belongs to.",
+  "searchResults": "{count, plural, =0 {No customers match “{q}”} one {# customer matches “{q}”} other {# customers match “{q}”}}",
+  "count": "{count, plural, =0 {No customers yet} one {# customer} other {# customers}}",
+  "noMatches": "No customers match. Try part of the name, the CID, or the full mobile number.",
+  "empty": "No customers yet. Register the first one.",
+  "pagination": "Pages",
+  "prevPage": "Previous page",
+  "nextPage": "Next page",
+  "pageOf": "Page {page} of {pages}",
+  "kycKinds": {
+    "AADHAAR": "Aadhaar",
+    "PAN": "PAN",
+    "BANK_ACCOUNT": "Bank account"
+  },
+  "detail": {
+    "title": "Personal details",
+    "nickname": "Nickname",
+    "dob": "Date of birth",
+    "gender": "Gender",
+    "careOf": "Care of",
+    "address": "Address",
+    "kyc": "KYC numbers",
+    "noKyc": "No PAN, Aadhaar or bank account number saved."
+  },
+  "genders": {
+    "MALE": "Male",
+    "FEMALE": "Female",
+    "OTHER": "Other"
+  },
+  "languages": {
+    "ta": "Tamil",
+    "en": "English"
+  },
+  "qrStatus": {
+    "NOT_SCANNED": "QR not scanned",
+    "VERIFIED": "QR verified",
+    "UNVERIFIED": "QR not verified"
+  },
+  "mobileMatch": {
+    "UNCHECKED": "Not checked",
+    "MATCH": "Matches Aadhaar mobile",
+    "NO_MATCH": "Not the Aadhaar mobile",
+    "NOT_IN_QR": "No mobile in QR"
+  },
+  "reveal": {
+    "show": "Show full number",
+    "showFor": "Show full {label} number",
+    "hide": "Hide",
+    "auditedNote": "Shown for one minute. This view is recorded in the audit log.",
+    "reason": "Why do you need the full number?",
+    "reasonHint": "Recorded in the audit log with your name.",
+    "confirm": "Show number",
+    "cancel": "Cancel"
+  },
+  "marketing": {
+    "title": "WhatsApp offers",
+    "yes": "The customer agreed to receive offers on WhatsApp.",
+    "no": "No offers on WhatsApp.",
+    "since": "since {date}",
+    "agree": "Customer agreed to WhatsApp offers",
+    "withdraw": "Stop WhatsApp offers",
+    "savedYes": "Saved: the customer agreed to WhatsApp offers.",
+    "savedNo": "Saved: no more WhatsApp offers to this customer."
+  },
+  "edit": {
+    "editDetails": "Edit details",
+    "close": "Close",
+    "saveDetails": "Save details",
+    "saved": "Saved.",
+    "verifiedWarning": "This customer's Aadhaar QR is verified. Changing the name, date of birth or gender saves them as “Aadhaar not verified”.",
+    "phonesTitle": "Edit mobile numbers",
+    "phone": "Mobile number",
+    "newPhone": "New mobile number",
+    "label": "Label (optional)",
+    "whatsapp": "On WhatsApp",
+    "isPrimary": "Primary number",
+    "makePrimary": "Make this the primary number",
+    "edit": "Edit",
+    "editPhone": "Edit {phone}",
+    "savePhone": "Save number",
+    "addPhone": "Add a number",
+    "addPhoneSubmit": "Add number",
+    "maxPhones": "A customer can have at most {max} numbers."
+  },
+  "verifyQr": {
+    "title": "Aadhaar check",
+    "open": "Verify with Aadhaar QR",
+    "hint": "Scan the QR code on the customer's Aadhaar (or upload a photo of it). The name, date of birth and last 4 digits must match this record.",
+    "read": "QR code read. Verify it against this customer's record.",
+    "verify": "Verify",
+    "scanAgain": "Scan again",
+    "close": "Close",
+    "verified": "Aadhaar verified from its QR code.",
+    "verifiedWithPhoto": "Aadhaar verified from its QR code. The photo from the QR is now the customer's photo.",
+    "mismatch": "Not verified: the QR does not match this record ({fields}). Compliance has been asked to check.",
+    "fields": {
+      "NAME": "name",
+      "DOB": "date of birth",
+      "LAST4": "last 4 digits"
+    },
+    "notVerified": {
+      "BAD_SIGNATURE": "Not verified: this QR code is not signed by UIDAI. Compliance has been asked to check.",
+      "NO_CERTIFICATE": "QR codes cannot be verified until IT installs the UIDAI certificate. Ask IT."
+    },
+    "unreadable": "This is not an Aadhaar Secure QR code. Scan the large QR code on the Aadhaar card or e-Aadhaar.",
+    "needsReview": {
+      "NAME_ONLY": "Not verified yet: this QR matches this customer by name only. No date of birth, last 4 digits or mobile number that came with the customer's record matches it (details typed in later do not count). Compliance has been asked to confirm the person's identity.",
+      "POSSIBLE_DUPLICATE": "Not verified yet: the date of birth and Aadhaar digits on this QR match another customer. Compliance has been asked to check."
+    },
+    "confirmReason": "What did you check?",
+    "confirmHint": "Compliance only. Recorded with your name. Verifies the Aadhaar from this QR; for a possible duplicate the customer is marked “Duplicate overridden” with your reason.",
+    "confirm": "Confirm identity"
+  },
+  "review": {
+    "open": "Mark as checked",
+    "reason": "What did you check?",
+    "reasonHint": "Recorded with your name. Removes the “Imported, not checked” flag.",
+    "confirm": "Mark as checked",
+    "cancel": "Cancel",
+    "cleared": "Marked as checked.",
+    "alreadyChecked": "Checked by Compliance after import."
+  },
+  "actionItems": {
+    "aadhaarQrMismatch": "The Aadhaar QR scanned for {cid} does not match the record. Check the customer.",
+    "aadhaarQrNameOnly": "The Aadhaar QR scanned for {cid} matches by name only. Confirm the person's identity.",
+    "aadhaarQrPossibleDuplicate": "The Aadhaar QR scanned for {cid} matches other customers ({candidates}). Check before confirming.",
+    "qrPhotoNotStored": "The photo from an Aadhaar QR you scanned could not be saved (reference {ref}). Open the customer and upload their photo."
+  },
+  "qrReview": {
+    "title": "Open Aadhaar QR checks",
+    "kinds": {
+      "aadhaarQrMismatch": "The scanned QR does not match the record.",
+      "aadhaarQrNameOnly": "The scanned QR matches by name only.",
+      "aadhaarQrPossibleDuplicate": "The scanned QR matches another customer."
+    },
+    "open": "Close the QR check",
+    "reason": "What did you check?",
+    "reasonHint": "Recorded with your name. The customer stays unverified until a QR is verified.",
+    "confirm": "Close the QR check",
+    "cancel": "Cancel",
+    "closed": "The QR check is closed."
+  }
+}

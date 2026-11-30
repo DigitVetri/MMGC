@@ -92,6 +92,20 @@
       "when": 1795827379197,
       "tag": "0012_gold_rates_delete_guard",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1795840494900,
+      "tag": "0013_stage2_customers_kyc_import",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1795843482373,
+      "tag": "0014_stage2_t0_review_fixes",
+      "breakpoints": true
     }
   ]
 }

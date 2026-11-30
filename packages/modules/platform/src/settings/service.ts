@@ -1,4 +1,4 @@
-import { desc, eq, isUniqueViolation, settings, staff, type Db, type DbOrTx } from '@mmgc/db';
+import { desc, eq, isUniqueViolation, settings, staff, type DbOrTx } from '@mmgc/db';
 import { recordAudit } from '../audit';
 import { ConflictError, NotFoundError, StaleEditError } from '../errors';
 import { assertCan, type Actor } from '../permissions';
@@ -53,7 +53,7 @@ export async function listSettings(db: DbOrTx) {
 }
 
 export async function updateSetting<K extends SettingKey>(
-  db: Db,
+  db: DbOrTx,
   actor: Actor,
   key: K,
   value: unknown,

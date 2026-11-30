@@ -1,15 +1,18 @@
+import Link from 'next/link';
 import { getTranslations } from 'next-intl/server';
 import { TEMPLATE_PLACEHOLDERS, listConcerns, listSettings, type SettingKey, type SettingValue } from '@mmgc/platform';
-import { Card, CardBody, CardHeader, PageHeader } from '@mmgc/ui';
+import { Card, CardBody, CardHeader, PageHeader, buttonClass } from '@mmgc/ui';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
 import {
-  ApprovalLimitsForm, CashLimitsForm, CompanyForm, LoanSeriesForm, LtvBandsForm, PuritiesForm, SlaForm, TemplatesForm,
+  ApprovalLimitsForm, CashLimitsForm, CompanyForm, CustomerLimitsForm, DefaultLanguageForm, FlaggedLoanPolicyForm, ImportRetentionForm,
+  LoanSeriesForm, LtvBandsForm, PuritiesForm, SlaForm, TemplatesForm, UploaderMayVerifyForm,
 } from './settings-forms';
 
 export default async function SettingsPage() {
   await requireUser({ permission: 'settings.manage' });
   const t = await getTranslations('settings');
+  const td = await getTranslations('documents.checklistSettings');
   const db = getDb();
   const [list, concerns] = await Promise.all([listSettings(db), listConcerns(db, { activeOnly: true })]);
   const get = <K extends SettingKey>(key: K) => {
@@ -38,7 +41,16 @@ export default async function SettingsPage() {
       {section(t('series.title'), t('series.desc'), <LoanSeriesForm {...get('loan.series')} concernCodes={concerns.map((c) => c.code)} />)}
       {section(t('templates.title'), t('templates.desc'), <TemplatesForm {...get('whatsapp.templates')} placeholders={TEMPLATE_PLACEHOLDERS} />)}
       {section(t('sla.title'), t('sla.desc'), <SlaForm {...get('sla.hours')} />)}
+      {section(t('flaggedLoans.title'), t('flaggedLoans.desc'), <FlaggedLoanPolicyForm {...get('customers.flaggedLoanPolicy')} />)}
+      {section(t('limits.title'), t('limits.desc'), <CustomerLimitsForm {...get('customers.limits')} />)}
+      {section(t('selfVerify.title'), t('selfVerify.desc'), <UploaderMayVerifyForm {...get('documents.uploaderMayVerify')} />)}
+      {section(t('language.title'), t('language.desc'), <DefaultLanguageForm {...get('customers.defaultLanguage')} />)}
+      {section(t('importRetention.title'), t('importRetention.desc'), <ImportRetentionForm {...get('imports.rowDataRetentionDays')} />)}
       {section(t('company.title'), t('company.desc'), <CompanyForm {...get('company')} />)}
+      {/* Checklists have their own editor (one card per request type), owned by the documents module. */}
+      {section(td('title'), td('subtitle'), (
+        <Link href="/admin/document-checklists" className={buttonClass('secondary')}>{td('link')}</Link>
+      ))}
     </div>
   );
 }

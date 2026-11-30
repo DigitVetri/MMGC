@@ -1,5 +1,6 @@
 'use client';
 import { useCallback, useEffect, useRef, useState, useTransition, type FormEvent } from 'react';
+import { IDEMPOTENCY_FIELD, newIdempotencyKey } from '@/lib/idempotency';
 
 /*
  * Why this exists: React 19 resets an uncontrolled <form> after a successful
@@ -14,6 +15,9 @@ import { useCallback, useEffect, useRef, useState, useTransition, type FormEvent
  * `prepare(fd)` may add or change fields before the action runs (e.g. build a JSON
  * value). If it throws, the action is not called and the message is returned as
  * `clientError`.
+ *
+ * D3: every submit carries a hidden `idempotencyKey` (one per form mount, kept across retries after an error,
+ * renewed after a success), so a double-tap or a network retry never runs the mutation twice.
  */
 export function useFormAction<S>(
   action: (prev: S, formData: FormData) => Promise<S>,
@@ -24,6 +28,7 @@ export function useFormAction<S>(
   const [clientError, setClientError] = useState<string | null>(null);
   const stateRef = useRef<S>(initial);
   const prepareRef = useRef(opts.prepare);
+  const keyRef = useRef<string | null>(null);
   useEffect(() => { prepareRef.current = opts.prepare; });
   const [pending, startTransition] = useTransition();
   const onSubmit = useCallback(
@@ -39,9 +44,12 @@ export function useFormAction<S>(
         return;
       }
       setClientError(null);
+      keyRef.current ??= newIdempotencyKey();
+      fd.set(IDEMPOTENCY_FIELD, keyRef.current);
       startTransition(async () => {
         const next = await action(stateRef.current, fd);
         stateRef.current = next;
+        if ((next as { status?: unknown } | null)?.status === 'ok') keyRef.current = null;
         // State updates after an await are no longer inside the transition: re-enter one.
         startTransition(() => { setState(next); });
       });

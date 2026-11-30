@@ -52,7 +52,7 @@ describe('settings', () => {
   });
 
   it('settings rows cannot be edited, deleted or truncated', async () => {
-    await t.db.insert(settings).values({ key: 'sla.hours', version: 1, value: { approvalOh: 24, approvalMd: 24, takeoverOpen: 48, packetInTransit: 4 }, createdBy: md.actor.staffId });
+    await t.db.insert(settings).values({ key: 'sla.hours', version: 1, value: { approvalOh: 24, approvalMd: 24, takeoverOpen: 48, goldInTransit: 4 }, createdBy: md.actor.staffId });
     await expect(t.db.execute(sql`UPDATE settings SET version = 99`)).rejects.toSatisfy(isRaisedException);
     await expect(t.db.delete(settings)).rejects.toSatisfy(isRaisedException);
     await expect(t.db.execute(sql`TRUNCATE settings`)).rejects.toSatisfy(isRaisedException);
@@ -129,7 +129,7 @@ describe('settings', () => {
 
   it('refuses a save based on a stale version (optimistic concurrency)', async () => {
     const v = (await listSettings(t.db)).find((x) => x.key === 'sla.hours')!.version;
-    const value = { approvalOh: 12, approvalMd: 24, takeoverOpen: 48, packetInTransit: 4 };
+    const value = { approvalOh: 12, approvalMd: 24, takeoverOpen: 48, goldInTransit: 4 };
     await expect(updateSetting(t.db, md.actor, 'sla.hours', value, 'first', v)).resolves.toEqual({ version: v + 1 });
     const stale = await updateSetting(t.db, md.actor, 'sla.hours', { ...value, approvalOh: 6 }, 'second', v).catch((e: unknown) => e);
     expect(stale).toBeInstanceOf(ConflictError);
@@ -148,5 +148,38 @@ describe('settings', () => {
 
   it('paise settings refuse amounts over 15 digits', async () => {
     await expect(updateSetting(t.db, md.actor, 'approval.limits', { ohMaxPaise: '1' + '0'.repeat(15) })).rejects.toThrow(ValidationError);
+  });
+});
+
+describe('Stage 2 settings (decisions 30 Nov)', () => {
+  it('limits start at today\'s values: 20 reveals a day, 60 duplicate checks an hour, 5 numbers, 30 AI reads an hour; Tamil', async () => {
+    const db = (await createTestDb());
+    try {
+      expect(await getSetting(db.db, 'customers.limits')).toEqual({ revealsPerDay: 20, dedupeChecksPerHour: 60, phonesPerCustomer: 5, aiReadsPerHour: 30 });
+      expect(await getSetting(db.db, 'customers.defaultLanguage')).toBe('ta');
+      expect(await getSetting(db.db, 'imports.rowDataRetentionDays')).toBe(90);
+    } finally { await db.drop(); }
+  });
+  it('the flagged-customer loan policy and the uploader self-verify switch have no default (unset until the MD chooses)', async () => {
+    const db = (await createTestDb());
+    try {
+      expect(await getSetting(db.db, 'customers.flaggedLoanPolicy')).toBeNull();
+      expect(await getSetting(db.db, 'documents.uploaderMayVerify')).toBeNull();
+      const mdx = await makeStaff(db.db, { roles: ['MD'] });
+      await updateSetting(db.db, mdx.actor, 'customers.flaggedLoanPolicy', 'WARN', 'Board decision');
+      expect(await getSetting(db.db, 'customers.flaggedLoanPolicy')).toBe('WARN');
+      await updateSetting(db.db, mdx.actor, 'documents.uploaderMayVerify', true);
+      expect(await getSetting(db.db, 'documents.uploaderMayVerify')).toBe(true);
+    } finally { await db.drop(); }
+  });
+  it('bounds are validated', async () => {
+    const ok = { revealsPerDay: 20, dedupeChecksPerHour: 60, phonesPerCustomer: 5, aiReadsPerHour: 30 };
+    for (const bad of [{ revealsPerDay: 0 }, { revealsPerDay: 201 }, { dedupeChecksPerHour: 0 }, { phonesPerCustomer: 0 }, { phonesPerCustomer: 11 }, { aiReadsPerHour: 501 }, { revealsPerDay: 1.5 }]) {
+      await expect(updateSetting(t.db, md.actor, 'customers.limits', { ...ok, ...bad })).rejects.toThrow(ValidationError);
+    }
+    await expect(updateSetting(t.db, md.actor, 'customers.flaggedLoanPolicy', 'ALLOW')).rejects.toThrow(ValidationError);
+    await expect(updateSetting(t.db, md.actor, 'customers.defaultLanguage', 'hi')).rejects.toThrow(ValidationError);
+    await expect(updateSetting(t.db, md.actor, 'imports.rowDataRetentionDays', 0)).rejects.toThrow(ValidationError);
+    await expect(updateSetting(t.db, md.actor, 'documents.uploaderMayVerify', 'yes')).rejects.toThrow(ValidationError);
   });
 });

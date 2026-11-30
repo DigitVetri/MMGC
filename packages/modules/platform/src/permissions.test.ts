@@ -22,16 +22,22 @@ describe('permissions', () => {
   it('assertCan throws ForbiddenError', () => {
     expect(() => assertCan({ staffId: 'a', roles: ['COLLECTION'], branchId: 'b', ip: null }, 'audit.view')).toThrow(ForbiddenError);
   });
-  it('requires 2FA for MD, OH, Accounts and Compliance only', () => {
+  it('requires 2FA for MD, OH, Accounts, Compliance, IT Admin and HR Admin only', () => {
     expect(requiresMfa(['MD'])).toBe(true);
     expect(requiresMfa(['ACCOUNTS'])).toBe(true);
     expect(requiresMfa(['COMPLIANCE', 'COLLECTION'])).toBe(true);
+    expect(requiresMfa(['IT_ADMIN'])).toBe(true);
+    expect(requiresMfa(['HR_ADMIN'])).toBe(true);
+    expect([...MFA_REQUIRED_ROLES].sort()).toEqual(['ACCOUNTS', 'COMPLIANCE', 'HR_ADMIN', 'IT_ADMIN', 'MD', 'OH']);
     expect(requiresMfa(['COLLECTION', 'FIELD_RUNNER'])).toBe(false);
   });
-  it('only an MD can give the MD, OH, Accounts, Compliance or IT Admin role', () => {
+  it('only an MD can give the MD, OH, Accounts, Compliance, IT Admin or HR Admin role', () => {
     expect(canAssignRoles(['IT_ADMIN'], ['COLLECTION'])).toBe(true);
     expect(canAssignRoles(['IT_ADMIN'], ['MD'])).toBe(false);
     expect(canAssignRoles(['HR_ADMIN'], ['IT_ADMIN'])).toBe(false);
+    expect(canAssignRoles(['IT_ADMIN'], ['HR_ADMIN'])).toBe(false);
+    expect(canAssignRoles(['HR_ADMIN'], ['HR_ADMIN'])).toBe(false);
+    expect(canAssignRoles(['MD'], ['HR_ADMIN'])).toBe(true);
     for (const r of ['ACCOUNTS', 'COMPLIANCE', 'OH'] as const) {
       expect(canAssignRoles(['IT_ADMIN'], [r])).toBe(false);
       expect(canAssignRoles(['HR_ADMIN'], ['COLLECTION', r])).toBe(false);
@@ -41,6 +47,7 @@ describe('permissions', () => {
   it('every role that needs 2-step is privileged (MD-only to grant or reset)', () => {
     for (const r of MFA_REQUIRED_ROLES) expect(PRIVILEGED_ROLES.has(r)).toBe(true);
     expect(PRIVILEGED_ROLES.has('IT_ADMIN')).toBe(true);
+    expect(PRIVILEGED_ROLES.has('HR_ADMIN')).toBe(true);
     expect(PRIVILEGED_ROLES.has('COLLECTION')).toBe(false);
   });
 });

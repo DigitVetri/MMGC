@@ -1,0 +1,165 @@
+{
+  "title": "Register a customer",
+  "subtitle": "Five short steps. Your progress is kept on this device until you save.",
+  "optional": "Optional",
+  "draft": {
+    "restored": "We restored the registration you started earlier. Full Aadhaar, PAN and account numbers are not kept — type them again.",
+    "discard": "Start again"
+  },
+  "steps": {
+    "label": "Registration steps",
+    "heading": "Step {n} of {total}: {label}",
+    "aadhaar": "Aadhaar",
+    "details": "Details",
+    "kyc": "PAN and bank",
+    "duplicates": "Duplicate check",
+    "review": "Review and save"
+  },
+  "aadhaar": {
+    "intro": "Scan the Secure QR on the customer's Aadhaar to fill their details and check them, or enter the details by hand.",
+    "verified": "Aadhaar QR verified. The details below come from UIDAI's signed QR.",
+    "notVerified": "The QR was read but its signature could not be verified. You can continue; the customer will be marked “Aadhaar not verified”.",
+    "scanAgain": "Use a different QR",
+    "qrTextLabel": "QR from a handheld scanner",
+    "qrTextHint": "Click here and scan the Aadhaar QR with the desk scanner; it types the QR for you.",
+    "readQr": "Read QR",
+    "enterManually": "Enter details manually",
+    "inputHint": "The full 12-digit number (kept encrypted), or only the last 4 digits. You can leave it empty.",
+    "verifiedShort": "QR verified",
+    "notVerifiedShort": "QR not verified",
+    "manualShort": "Typed by hand (not verified)",
+    "fromQrNote": "Date of birth and gender come from the Aadhaar QR and cannot be changed here.",
+    "changedFromQr": "You changed {fields} from what the Aadhaar QR says. The customer will be saved as “Aadhaar not verified”."
+  },
+  "qrErrors": {
+    "NOT_SECURE_QR": "This is not an Aadhaar Secure QR. Scan the large QR on the Aadhaar letter or e-Aadhaar, or enter the details manually.",
+    "OLD_XML_QR": "This is an old Aadhaar QR that cannot be verified. Use a newer Aadhaar print, or enter the details manually.",
+    "CORRUPT": "The QR could not be read. Scan it again, or enter the details manually.",
+    "UNAVAILABLE": "QR reading is not available right now. Enter the details manually."
+  },
+  "fields": {
+    "fullName": "Full name",
+    "aadhaar": "Aadhaar",
+    "aadhaarInput": "Aadhaar number",
+    "dob": "Date of birth",
+    "address": "Address",
+    "branch": "Branch",
+    "nickname": "Nickname",
+    "careOf": "Care of (father / husband)",
+    "gender": "Gender",
+    "genderNone": "Not given",
+    "pincode": "Pincode",
+    "language": "Message language",
+    "languageHint": "WhatsApp and SMS messages go out in this language.",
+    "phones": "Mobile numbers",
+    "phoneN": "Mobile {n}",
+    "primary": "Primary number",
+    "whatsapp": "On WhatsApp",
+    "removePhone": "Remove",
+    "removePhoneN": "Remove mobile {n}",
+    "addPhone": "Add another number",
+    "pan": "PAN",
+    "panName": "Name on PAN",
+    "accountHolder": "Account holder name",
+    "accountNumber": "Bank account number",
+    "ifsc": "IFSC",
+    "bankName": "Bank name"
+  },
+  "genders": {
+    "MALE": "Male",
+    "FEMALE": "Female",
+    "OTHER": "Other"
+  },
+  "languages": {
+    "ta": "Tamil",
+    "en": "English"
+  },
+  "mobile": {
+    "check": "Check against Aadhaar",
+    "checkN": "Check mobile {n} against Aadhaar",
+    "noQr": "Not checked against Aadhaar (no QR scanned).",
+    "UNCHECKED": "Could not check",
+    "MATCH": "Matches the Aadhaar-linked mobile",
+    "NO_MATCH": "Does not match the Aadhaar-linked mobile",
+    "NOT_IN_QR": "No mobile in this QR"
+  },
+  "kyc": {
+    "intro": "All of this is optional. Full PAN and account numbers are kept encrypted; everyone else sees only the last 4.",
+    "panTitle": "PAN",
+    "panHint": "Like ABCPE1234F.",
+    "panImage": "Photo of the PAN card",
+    "bankTitle": "Bank account",
+    "ifscHint": "11 characters, like SBIN0001234.",
+    "bankImage": "Photo of the passbook or cancelled cheque",
+    "bankDocType": "Document",
+    "passbook": "Passbook",
+    "cheque": "Cancelled cheque",
+    "imageChosen": "Chosen: {name}. It is uploaded after you save.",
+    "imageHint": "Take a photo or choose a file (JPEG, PNG, WebP or PDF).",
+    "nameMatchHint": "Compared with the name on the Aadhaar.",
+    "nameMatch": "Name match {score}%",
+    "nameMatchOk": "Matches the Aadhaar name.",
+    "nameMatchLow": "Different from the Aadhaar name — check it."
+  },
+  "dup": {
+    "checking": "Checking for customers who may already be registered…",
+    "retry": "Check again",
+    "none": "No possible duplicates found.",
+    "found": "{count, plural, one {# customer} other {# customers}} may be the same person. Check before you continue.",
+    "reasons": {
+      "SAME_PHONE": "Same mobile",
+      "SAME_PAN": "Same PAN",
+      "SAME_AADHAAR": "Same Aadhaar",
+      "SAME_AADHAAR_LAST4_DOB": "Same Aadhaar last 4 and date of birth",
+      "SIMILAR_NAME_DOB": "Similar name, same date of birth",
+      "SAME_BANK_ACCOUNT": "Same bank account"
+    },
+    "nameScore": "Name match {score}%",
+    "otherBranch": "Another branch",
+    "confirm": "This is a different person",
+    "reason": "Why is this a different person?",
+    "reasonHint": "Recorded in the audit log. The customer is marked “Possible duplicate”.",
+    "newSinceCheck": "Someone else registered a possible match while you were working. Check the list again before saving.",
+    "more": "{count, plural, one {# more possible match is} other {# more possible matches are}} not listed here. Ticking the box covers all of them."
+  },
+  "review": {
+    "documents": "Document photos",
+    "documentCount": "{count, plural, one {# photo} other {# photos}} to upload",
+    "override": "Saving as a different person: {reason}",
+    "marketingOptIn": "May MMGC send offers on WhatsApp?",
+    "marketingOptInHint": "Tick only if the customer agrees. The answer and the date are recorded.",
+    "save": "Save customer",
+    "saving": "Saving…"
+  },
+  "nav": {
+    "back": "Back",
+    "continue": "Continue"
+  },
+  "done": {
+    "title": "Registered as {cid}",
+    "body": "{name} is saved as {cid}.",
+    "uploading": "Uploading the document photos…",
+    "uploaded": "{count, plural, one {# document photo} other {# document photos}} uploaded.",
+    "uploadLater": "The document photos were not uploaded. Upload them from the customer's Documents tab.",
+    "open": "Open customer",
+    "another": "Register another"
+  },
+  "errors": {
+    "chooseAadhaarPath": "Read the Aadhaar QR, or choose “Enter details manually”.",
+    "aadhaarInvalid": "Enter a valid 12-digit Aadhaar number, or only its last 4 digits.",
+    "nameRequired": "Enter the full name.",
+    "addressRequired": "Enter the address.",
+    "pincodeInvalid": "Enter a 6-digit pincode.",
+    "dobInvalid": "Enter a date of birth in the past.",
+    "phoneRequired": "Add at least one mobile number.",
+    "phoneInvalid": "Enter a 10-digit Indian mobile number.",
+    "phoneRepeated": "This number is already entered above.",
+    "panInvalid": "Enter a valid PAN like ABCPE1234F.",
+    "accountInvalid": "Enter a bank account number of 9 to 18 digits.",
+    "ifscRequired": "Enter the IFSC for this account.",
+    "ifscInvalid": "Enter a valid IFSC like SBIN0001234.",
+    "overrideRequired": "Tick “This is a different person”, or go back and correct the details.",
+    "overrideReasonRequired": "Say why this is a different person (at least 5 characters).",
+    "lookupFailed": "The duplicate check could not run. Try again."
+  }
+}

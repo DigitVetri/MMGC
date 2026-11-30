@@ -10,10 +10,12 @@ import { finishPasskeyRegistrationAction, removePasskeyAction, startPasskeyRegis
 
 export function Passkeys({ items }: { items: { id: string; deviceName: string; lastUsedAt: string | null }[] }) {
   const t = useTranslations('account');
+  const ts = useTranslations('security');
   const tc = useTranslations('common');
   const format = useFormatter();
   const [supported, setSupported] = useState(true);
   const [name, setName] = useState('');
+  const [pin, setPin] = useState('');
   const [msg, setMsg] = useState<{ tone: 'ok' | 'danger'; text: string } | null>(null);
   const [pending, startTransition] = useTransition();
   const remove = useFormAction(removePasskeyAction, IDLE);
@@ -23,8 +25,14 @@ export function Passkeys({ items }: { items: { id: string; deviceName: string; l
   const add = () =>
     startTransition(async () => {
       setMsg(null);
+      // An empty PIN never reaches the server, so it cannot count towards the lock.
+      if (!/^\d{4,6}$/.test(pin)) {
+        setMsg({ tone: 'danger', text: ts('passkeyPinNeeded') });
+        return;
+      }
       try {
-        const started = await startPasskeyRegistrationAction();
+        const started = await startPasskeyRegistrationAction(pin);
+        setPin('');
         if (started.status !== 'ok' || !started.data) {
           setMsg({ tone: 'danger', text: started.status === 'error' ? started.message : t('passkeyFailed') });
           return;
@@ -72,6 +80,12 @@ export function Passkeys({ items }: { items: { id: string; deviceName: string; l
         <div className="flex flex-wrap items-end gap-3">
           <Field label={t('deviceName')} htmlFor="pk-name" className="flex-1">
             <Input id="pk-name" value={name} onChange={(e) => setName(e.target.value)} placeholder={t('devicePlaceholder')} />
+          </Field>
+          <Field label={ts('passkeyPin')} htmlFor="pk-pin" hint={ts('passkeyPinHint')} className="w-40">
+            <Input
+              id="pk-pin" type="password" inputMode="numeric" autoComplete="current-password" maxLength={6}
+              value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
+            />
           </Field>
           <Button onClick={add} disabled={pending}>{pending ? tc('saving') : t('addPasskey')}</Button>
         </div>

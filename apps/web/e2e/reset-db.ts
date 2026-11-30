@@ -1,10 +1,12 @@
 import pg from 'pg';
 import { branches, concerns, createDb, staff, staffRoles } from '@mmgc/db';
 import { migrateDatabase } from '@mmgc/db/migrate';
-import { ADMIN_URL, E2E_DATABASE_URL, E2E_DB, E2E_ENCRYPTION_KEY } from './env';
-import { E2E } from './fixtures';
+import { ensureAppDbUser } from '../../worker/src/ops/app-db-user';
+import { ADMIN_URL, E2E_APP_PASSWORD, E2E_APP_USER, E2E_DATABASE_URL, E2E_DB, E2E_ENCRYPTION_KEY, E2E_LOOKUP_KEY } from './env';
+import { E2E, type E2EUser } from './fixtures';
 
 process.env.APP_ENCRYPTION_KEY = E2E_ENCRYPTION_KEY;
+process.env.APP_LOOKUP_KEY = E2E_LOOKUP_KEY;
 const { encryptSecret, hashPin } = await import('@mmgc/platform');
 
 const admin = new pg.Client({ connectionString: ADMIN_URL });
@@ -14,21 +16,30 @@ await admin.query(`CREATE DATABASE ${E2E_DB}`);
 await admin.end();
 
 await migrateDatabase(E2E_DATABASE_URL);
+// D10: the E2E server runs as this non-owner user (E2E_SERVER_ENV.DATABASE_URL).
+const owner = new pg.Client({ connectionString: E2E_DATABASE_URL });
+await owner.connect();
+await ensureAppDbUser(owner, { user: E2E_APP_USER, password: E2E_APP_PASSWORD, database: E2E_DB });
+await owner.end();
 
 const { db, pool } = createDb(E2E_DATABASE_URL, { max: 2 });
 const [ho] = await db.insert(branches).values({ code: 'HO', name: 'Head Office', address: 'Coimbatore' }).returning();
+const [b2] = await db.insert(branches).values({ code: 'B2', name: 'Tiruppur', address: 'Tiruppur' }).returning();
 await db.insert(concerns).values([{ code: 'AP', name: 'AP' }, { code: 'GRC', name: 'GRC' }, { code: 'MAX', name: 'MAX' }]);
-for (const u of Object.values(E2E)) {
+const DEPARTMENT: Record<string, 'LEADERSHIP' | 'IT' | 'COMPLIANCE' | 'OPERATIONS' | 'COLLECTION'> = {
+  MD: 'LEADERSHIP', IT_ADMIN: 'IT', COMPLIANCE: 'COMPLIANCE', OPERATIONS: 'OPERATIONS',
+};
+for (const u of Object.values(E2E) as E2EUser[]) {
   const roles: readonly string[] = u.roles;
   const [s] = await db.insert(staff).values({
     name: u.name,
     mobile: u.mobile,
     pinHash: await hashPin(u.pin),
-    pinIsStarter: 'starter' in u ? u.starter : false,
-    branchId: ho!.id,
-    department: roles.includes('MD') ? 'LEADERSHIP' : roles.includes('IT_ADMIN') ? 'IT' : 'COLLECTION',
-    totpSecretEnc: 'totpSecret' in u ? encryptSecret(u.totpSecret) : null,
-    totpEnabledAt: 'totpSecret' in u ? new Date() : null,
+    pinIsStarter: u.starter ?? false,
+    branchId: u.branch === 'B2' ? b2!.id : ho!.id,
+    department: DEPARTMENT[roles[0]!] ?? 'COLLECTION',
+    totpSecretEnc: u.totpSecret ? encryptSecret(u.totpSecret) : null,
+    totpEnabledAt: u.totpSecret ? new Date() : null,
   }).returning();
   await db.insert(staffRoles).values(u.roles.map((role) => ({ staffId: s!.id, role })));
 }

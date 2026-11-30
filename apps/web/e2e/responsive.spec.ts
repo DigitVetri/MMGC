@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-const PAGES = ['/', '/admin/staff', '/admin/settings', '/admin/schemes', '/admin/gold-rates', '/admin/audit', '/admin/org', '/account', '/search?q=MD'];
+const PAGES = ['/', '/admin/staff', '/admin/settings', '/admin/schemes', '/admin/gold-rates', '/admin/audit', '/admin/org', '/account', '/search'];
 
 for (const path of PAGES) {
   test(`no sideways scrolling on ${path}`, async ({ page }) => {

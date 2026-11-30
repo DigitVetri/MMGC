@@ -39,6 +39,10 @@ describe('DataTable', () => {
     expect(firstCells().map((c) => [c[0], c[1]])).toEqual([['1', 'Mission Sports'], ['2', 'Natarajan'], ['3', 'Andavar']]);
     expect(onOrder).toHaveBeenLastCalledWith(['b', 'c', 'a']);
   });
+  it('continues the running # from rowNumberOffset on a server-paged list (page 2 starts at 51)', () => {
+    render(<DataTable columns={columns} data={data} getRowId={(r) => r.id} caption="Loans" emptyText="None" rowNumberOffset={50} />);
+    expect(firstCells().map((c) => c[0])).toEqual(['51', '52', '53']);
+  });
   it('opens a row on click and on Enter, and marks the active row', () => {
     const onOpen = vi.fn();
     render(<Harness onOpen={onOpen} active="c" />);

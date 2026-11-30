@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { NextIntlClientProvider } from 'next-intl';
-import messages from '../../../../../messages/en.json';
+import { messages } from '@/i18n/messages';
 
 const create = vi.hoisted(() => vi.fn());
 const addVersion = vi.hoisted(() => vi.fn());

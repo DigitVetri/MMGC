@@ -8,13 +8,15 @@ import {
 import { getDb } from './db';
 import { isSecureCookie } from './env';
 import { getRequestInfo } from './request';
+import { sessionCookieName } from './security-headers';
 
 export type CurrentUser = SessionContext & { actor: Actor };
 
-export const SESSION_COOKIE = 'mmgc_session';
+/** `__Host-mmgc_session` over https (D10); `mmgc_session` only when SESSION_COOKIE_SECURE=false (local http, E2E). */
+export const sessionCookie = () => sessionCookieName(isSecureCookie());
 
 export const getCurrentUser = cache(async (): Promise<SessionContext | null> => {
-  const token = (await cookies()).get(SESSION_COOKIE)?.value;
+  const token = (await cookies()).get(sessionCookie())?.value;
   if (!token) return null;
   return getSessionContext(getDb(), token);
 });
@@ -47,20 +49,17 @@ export async function requireUser(
   return { ...user, actor: actorFromSession(user, ip) };
 }
 
+const cookieOptions = () => ({ httpOnly: true, sameSite: 'lax' as const, secure: isSecureCookie(), path: '/' });
+
 export async function setSessionCookie(token: string): Promise<void> {
-  (await cookies()).set(SESSION_COOKIE, token, {
-    httpOnly: true,
-    sameSite: 'lax',
-    secure: isSecureCookie(),
-    path: '/',
-    maxAge: AUTH.sessionAbsoluteHours * 3600,
-  });
+  (await cookies()).set(sessionCookie(), token, { ...cookieOptions(), maxAge: AUTH.sessionAbsoluteHours * 3600 });
 }
 
+/** Expires the cookie with the same attributes it was set with (a `__Host-` cookie is only replaced by a Secure one). */
 export async function clearSessionCookie(): Promise<void> {
-  (await cookies()).delete(SESSION_COOKIE);
+  (await cookies()).set(sessionCookie(), '', { ...cookieOptions(), maxAge: 0 });
 }
 
 export async function currentToken(): Promise<string | null> {
-  return (await cookies()).get(SESSION_COOKIE)?.value ?? null;
+  return (await cookies()).get(sessionCookie())?.value ?? null;
 }

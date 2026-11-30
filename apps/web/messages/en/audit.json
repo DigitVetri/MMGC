@@ -1,0 +1,17 @@
+{
+  "title": "Audit log",
+  "subtitle": "Every important action, who did it and when. It cannot be edited.",
+  "entityType": "Record type",
+  "action": "Action starts with",
+  "filter": "Filter",
+  "when": "When",
+  "who": "Who",
+  "what": "Action",
+  "entity": "Record",
+  "reason": "Reason",
+  "details": "Details",
+  "before": "Before",
+  "after": "After",
+  "older": "Older entries",
+  "empty": "No entries match."
+}

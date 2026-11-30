@@ -1,0 +1,153 @@
+import { actionItems, and, asc, eq, inArray, isNull, or, sql, type DbOrTx } from '@mmgc/db';
+import { recordAudit, toAuditJson } from './audit';
+import { ValidationError } from './errors';
+import type { Role } from '@mmgc/domain';
+import { ALL_BRANCH_ROLES, type Actor } from './permissions';
+
+export interface ActionItemInput {
+  /** '<i18n namespace>.<key>' — shown as t(`${namespace}.actionItems.${key}`, params). E.g. 'documents.mismatch'. */
+  kind: string;
+  assigneeStaffId?: string | null;
+  assigneeRole?: Role | null;
+  /** With assigneeRole: only staff of this branch (all-branch roles always see it). */
+  branchId?: string | null;
+  entityType?: string | null;
+  entityId?: string | null;
+  /** In-app path, must start with a single '/'. */
+  href?: string | null;
+  /** i18n params; masked through toAuditJson. */
+  params?: Record<string, string | number | boolean | null>;
+  /** One open item per key, e.g. 'documents.expiry:<documentId>'. */
+  dedupeKey?: string | null;
+  dueAt?: Date | null;
+}
+
+export interface ActionItemRow {
+  id: string;
+  kind: string;
+  href: string | null;
+  params: Record<string, unknown>;
+  entityType: string | null;
+  entityId: string | null;
+  dueAt: Date | null;
+  createdAt: Date;
+  /** A person may mark it done (ACTION_ITEM_KINDS); otherwise it closes when its condition clears. */
+  manualDone: boolean;
+}
+
+const KIND_RE = /^[a-z0-9]+\.[A-Za-z0-9_.]+$/;
+
+/**
+ * Every My-actions item kind, and whether a person may close it by hand (I5). Reminders a person can act on and then
+ * dismiss are manualDone; security, system and compliance alerts are not — they close only when the system sees their
+ * condition clear (the document replaced, the mismatch gone, the check passing). A new kind must be added here.
+ */
+export const ACTION_ITEM_KINDS = {
+  'customer360.mention': { manualDone: true },
+  'customer360.complaintOverdue': { manualDone: true },
+  'documents.rejected': { manualDone: true },
+  'documents.expiry': { manualDone: false },
+  'documents.mismatch': { manualDone: false },
+  'import.postCommitDifferences': { manualDone: false },
+  'customers.aadhaarQrMismatch': { manualDone: false },
+  'customers.aadhaarQrNameOnly': { manualDone: false },
+  'customers.aadhaarQrPossibleDuplicate': { manualDone: false },
+  'customers.qrPhotoNotStored': { manualDone: true },
+  'security.auditChainBroken': { manualDone: false },
+  'security.backupFailed': { manualDone: false },
+  'security.repeatedLocks': { manualDone: false },
+  'security.unknownIpThrottled': { manualDone: false },
+  'security.noAadhaarCertificate': { manualDone: false },
+} as const satisfies Record<string, { manualDone: boolean }>;
+export type ActionItemKind = keyof typeof ACTION_ITEM_KINDS;
+
+const isRegisteredKind = (kind: string): kind is ActionItemKind => Object.hasOwn(ACTION_ITEM_KINDS, kind);
+/** Whether a person may mark this kind of item done by hand (unknown kinds: no). */
+export const isManuallyCompletable = (kind: string): boolean => isRegisteredKind(kind) && ACTION_ITEM_KINDS[kind].manualDone;
+
+/** Raises a My-actions item. Returns null when an open item with the same dedupeKey already exists. */
+export async function createActionItem(db: DbOrTx, input: ActionItemInput): Promise<{ id: string } | null> {
+  if (!KIND_RE.test(input.kind)) throw new Error(`Bad action item kind: ${input.kind}`);
+  if (!isRegisteredKind(input.kind)) throw new Error(`Action item kind ${input.kind} is not registered in ACTION_ITEM_KINDS`);
+  if (!input.assigneeStaffId && !input.assigneeRole) throw new Error('An action item needs a person or a role');
+  const [row] = await db
+    .insert(actionItems)
+    .values({
+      kind: input.kind,
+      assigneeStaffId: input.assigneeStaffId ?? null,
+      assigneeRole: input.assigneeRole ?? null,
+      branchId: input.branchId ?? null,
+      entityType: input.entityType ?? null,
+      entityId: input.entityId ?? null,
+      href: input.href ?? null,
+      params: (toAuditJson(input.params ?? {}) as Record<string, unknown>) ?? {},
+      dedupeKey: input.dedupeKey ?? null,
+      dueAt: input.dueAt ?? null,
+    })
+    .onConflictDoNothing()
+    .returning({ id: actionItems.id });
+  return row ?? null;
+}
+
+function reaches(actor: Actor) {
+  const allBranch = actor.roles.filter((r) => ALL_BRANCH_ROLES.has(r));
+  const branchOnly = actor.roles.filter((r) => !ALL_BRANCH_ROLES.has(r));
+  const conds = [eq(actionItems.assigneeStaffId, actor.staffId)];
+  if (allBranch.length) conds.push(inArray(actionItems.assigneeRole, allBranch));
+  if (branchOnly.length) {
+    conds.push(and(
+      inArray(actionItems.assigneeRole, branchOnly),
+      or(isNull(actionItems.branchId), eq(actionItems.branchId, actor.branchId)),
+    )!);
+  }
+  return or(...conds)!;
+}
+
+/** Open items for the actor (own + role items), oldest deadline first, then oldest. */
+export async function listMyActionItems(db: DbOrTx, actor: Actor, opts: { limit?: number } = {}): Promise<ActionItemRow[]> {
+  const rows = await db
+    .select({
+      id: actionItems.id, kind: actionItems.kind, href: actionItems.href, params: actionItems.params,
+      entityType: actionItems.entityType, entityId: actionItems.entityId, dueAt: actionItems.dueAt, createdAt: actionItems.createdAt,
+    })
+    .from(actionItems)
+    .where(and(isNull(actionItems.doneAt), reaches(actor)))
+    .orderBy(sql`${actionItems.dueAt} ASC NULLS LAST`, asc(actionItems.createdAt))
+    .limit(Math.min(Math.max(opts.limit ?? 100, 1), 500));
+  return rows.map((r) => ({ ...r, params: (r.params ?? {}) as Record<string, unknown>, manualDone: isManuallyCompletable(r.kind) }));
+}
+
+/**
+ * Marks one item done by hand, if it reaches the actor (false otherwise: already done, or not theirs). Only kinds
+ * declared manualDone may be closed this way (ValidationError for an alert that closes when its condition clears).
+ * Every manual close is audited 'actionItem.completed' with the kind and the entity.
+ */
+export async function completeActionItem(db: DbOrTx, actor: Actor, id: string): Promise<boolean> {
+  return db.transaction(async (tx) => {
+    const [item] = await tx
+      .select({ id: actionItems.id, kind: actionItems.kind, entityType: actionItems.entityType, entityId: actionItems.entityId })
+      .from(actionItems)
+      .where(and(eq(actionItems.id, id), isNull(actionItems.doneAt), reaches(actor)))
+      .for('update');
+    if (!item) return false;
+    if (!isManuallyCompletable(item.kind)) {
+      throw new ValidationError('This item closes by itself once the problem is fixed. Open it to see what is needed.');
+    }
+    await tx.update(actionItems).set({ doneAt: sql`now()`, doneBy: actor.staffId }).where(eq(actionItems.id, item.id));
+    await recordAudit(tx, {
+      actorStaffId: actor.staffId, action: 'actionItem.completed', entityType: 'action_item', entityId: item.id,
+      after: { kind: item.kind, entityType: item.entityType, entityId: item.entityId }, ip: actor.ip,
+    });
+    return true;
+  });
+}
+
+/** System close (e.g. the complaint was resolved, the document replaced). Returns how many were closed. */
+export async function completeActionItemsByDedupeKey(db: DbOrTx, dedupeKey: string, doneBy: string | null = null): Promise<number> {
+  const r = await db
+    .update(actionItems)
+    .set({ doneAt: sql`now()`, doneBy })
+    .where(and(eq(actionItems.dedupeKey, dedupeKey), isNull(actionItems.doneAt)))
+    .returning({ id: actionItems.id });
+  return r.length;
+}

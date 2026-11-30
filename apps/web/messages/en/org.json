@@ -1,0 +1,17 @@
+{
+  "title": "Branches & concerns",
+  "subtitle": "Branches are places. Concerns are the companies loans are booked under (AP, GRC, MAX).",
+  "branches": "Branches",
+  "concerns": "Concerns",
+  "code": "Code",
+  "name": "Name",
+  "address": "Address",
+  "addBranch": "Add branch",
+  "addConcern": "Add concern",
+  "codeHintBranch": "2–10 letters or digits, e.g. HO",
+  "codeHintConcern": "2–6 letters, e.g. GRC",
+  "active": "Active",
+  "empty": "None yet.",
+  "notFoundTitle": "Not found",
+  "notFound": "This item was not found. Close this panel and pick one from the list."
+}

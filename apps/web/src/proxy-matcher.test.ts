@@ -1,0 +1,19 @@
+import { describe, expect, it } from 'vitest';
+import { config } from './proxy';
+
+// The proxy (CSP nonce + security headers) buffers request bodies up to Next's 10 MB proxy limit, which would cut
+// the large uploads short. Those three route handlers read and cap their own bodies, so the proxy skips them.
+const matches = (path: string) => config.matcher.some((m) => new RegExp(`^${m.source}$`).test(path));
+
+describe('proxy matcher', () => {
+  it('runs on pages, actions and other API routes', () => {
+    for (const p of ['/', '/customers', '/customers/CID0187', '/admin/import', '/admin/import/abc', '/api/documents/abc/file', '/api/health', '/search']) {
+      expect(matches(p), p).toBe(true);
+    }
+  });
+  it('skips static files and the large-upload route handlers (documents 10 MB, Aadhaar QR 9.5 MB, import 20 MB)', () => {
+    for (const p of ['/_next/static/x.js', '/favicon.ico', '/api/documents/upload', '/api/aadhaar/decode', '/admin/import/upload']) {
+      expect(matches(p), p).toBe(false);
+    }
+  });
+});

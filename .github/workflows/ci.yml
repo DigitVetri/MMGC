@@ -1,7 +1,8 @@
 name: CI
 on:
-  push: { branches: [main] }
-  pull_request:
+  # Every pushed branch is tested (agents push track branches; PRs show these runs on their head commit).
+  push: { branches: ['**'] }
+  workflow_dispatch:
 
 permissions: { contents: read }
 
@@ -34,10 +35,13 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: pnpm }
       - name: SeaweedFS (S3 for the storage test)
+        # Every bucket is a SeaweedFS collection that grows 7 volumes on first write; with the default 30 GB volume size a
+        # runner's free disk allows only a few, so a second bucket's writes failed with InternalError. Small volumes fix it.
         run: |
           docker run -d --name seaweedfs -p 58333:8333 \
             -v "$PWD/docker/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro" \
-            chrislusf/seaweedfs:4.55 server -dir=/data -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json
+            chrislusf/seaweedfs:4.55 server -dir=/data -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json \
+            -master.volumeSizeLimitMB=64 -volume.max=100
           for i in $(seq 1 30); do curl -s -o /dev/null http://localhost:58333 && break; sleep 2; done
       - name: PostgreSQL 17 client (pg_dump for the backup test)
         run: |
@@ -50,11 +54,55 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
+
+  e2e:
+    # Browser tests split by Playwright project so all screen sizes run in parallel on separate runners.
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [functional, phone-s, phone, tablet, laptop-s, laptop, desktop]
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env: { POSTGRES_USER: mmgc, POSTGRES_PASSWORD: mmgc, POSTGRES_DB: mmgc }
+        ports: ["55432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U mmgc" --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      DATABASE_ADMIN_URL: postgres://mmgc:mmgc@localhost:55432/postgres
+      S3_ENDPOINT: http://localhost:58333
+      S3_REGION: ap-south-1
+      S3_ACCESS_KEY: mmgcdev
+      S3_SECRET_KEY: mmgcdev-dev-secret
+      S3_BUCKET_FILES: mmgc-files
+      S3_BUCKET_BACKUPS: mmgc-backups
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - name: SeaweedFS (S3)
+        # Every bucket is a SeaweedFS collection that grows 7 volumes on first write; with the default 30 GB volume size a
+        # runner's free disk allows only a few, so a second bucket's writes failed with InternalError. Small volumes fix it.
+        run: |
+          docker run -d --name seaweedfs -p 58333:8333 \
+            -v "$PWD/docker/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro" \
+            chrislusf/seaweedfs:4.55 server -dir=/data -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json \
+            -master.volumeSizeLimitMB=64 -volume.max=100
+          for i in $(seq 1 30); do curl -s -o /dev/null http://localhost:58333 && break; sleep 2; done
+      - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @mmgc/web exec playwright install --with-deps chromium
-      - run: pnpm test:e2e
+      - name: E2E (${{ matrix.project }})
+        working-directory: apps/web
+        run: pnpm exec tsx e2e/reset-db.ts && pnpm exec playwright test --project=${{ matrix.project }}
       - if: always()
         uses: actions/upload-artifact@v4
-        with: { name: playwright-report, path: apps/web/playwright-report, retention-days: 7 }
+        with:
+          name: playwright-report-${{ matrix.project }}
+          path: apps/web/playwright-report
+          retention-days: 7
 
   docker:
     # Both production images must keep building (no push; nothing leaves the runner).

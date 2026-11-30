@@ -71,3 +71,23 @@ describe('useFormAction', () => {
     await waitFor(() => expect(screen.getByRole('status').textContent).toBe('added'));
   });
 });
+
+describe('useFormAction idempotency key (D3)', () => {
+  it('sends the same key until a success, then a new one', async () => {
+    const results: ActionState[] = [{ status: 'error', message: 'bad' }, { status: 'ok' }, { status: 'ok' }];
+    const action = vi.fn(async (_p: ActionState, _fd: FormData): Promise<ActionState> => results.shift()!);
+    render(<Harness action={action} />);
+    const go = () => act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Go' })); });
+    await go();
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('bad'));
+    await go();
+    await waitFor(() => expect(action).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('ok'));
+    await go();
+    await waitFor(() => expect(action).toHaveBeenCalledTimes(3));
+    const keys = action.mock.calls.map((c) => c[1].get('idempotencyKey'));
+    expect(keys[0]).toMatch(/^[0-9a-f-]{36}$/);
+    expect(keys[1]).toBe(keys[0]); // retry after an error: same key
+    expect(keys[2]).not.toBe(keys[1]); // after a success: a new key
+  });
+});

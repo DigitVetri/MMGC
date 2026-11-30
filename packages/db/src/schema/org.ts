@@ -37,6 +37,9 @@ export const staff = pgTable(
     failedPinAttempts: integer('failed_pin_attempts').notNull().default(0),
     failedTotpAttempts: integer('failed_totp_attempts').notNull().default(0),
     lockedUntil: timestamp('locked_until', { withTimezone: true, mode: 'date' }),
+    /** D9 escalation level: how many times the account has been locked recently (15 min -> 1 h -> 24 h). */
+    lockCount: integer('lock_count').notNull().default(0),
+    lastLockedAt: timestamp('last_locked_at', { withTimezone: true, mode: 'date' }),
     totpSecretEnc: text('totp_secret_enc'),
     totpEnabledAt: timestamp('totp_enabled_at', { withTimezone: true, mode: 'date' }),
     totpLastStep: bigint('totp_last_step', { mode: 'number' }),

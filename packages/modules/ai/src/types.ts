@@ -1,0 +1,91 @@
+/** Document layouts the reader knows. Field names are what callers get back in `fields`. */
+export const DOCUMENT_SCHEMAS = {
+  /** Printed Aadhaar card. Never the full number: only its last 4 digits. */
+  AADHAAR_CARD: { label: 'Aadhaar card', fields: ['name', 'dob', 'gender', 'careOf', 'address', 'pincode', 'aadhaarLast4'] },
+  PAN_CARD: { label: 'PAN card', fields: ['name', 'fatherName', 'dob', 'pan'] },
+  PASSBOOK: { label: 'bank passbook front page', fields: ['accountHolderName', 'bankName', 'branchName', 'ifsc', 'accountNumber'] },
+  CHEQUE: { label: 'cancelled cheque', fields: ['accountHolderName', 'bankName', 'branchName', 'ifsc', 'accountNumber'] },
+} as const satisfies Record<string, { label: string; fields: readonly string[] }>;
+export type DocumentSchemaName = keyof typeof DOCUMENT_SCHEMAS;
+export const DOCUMENT_SCHEMA_NAMES = Object.keys(DOCUMENT_SCHEMAS) as DocumentSchemaName[];
+
+/** Why the document is being read (shapes the instruction; never changes what is returned). */
+export type DocumentReadPurpose = 'REGISTRATION' | 'DOCUMENT_UPLOAD';
+
+export interface AiImage {
+  mediaType: 'image/jpeg' | 'image/png' | 'image/webp' | 'application/pdf';
+  /** Base64 without a data: prefix. */
+  dataBase64: string;
+}
+
+/** value null = not readable / not present. confidence 0..1. A person confirms every field before it is saved. */
+export interface ExtractedField {
+  value: string | null;
+  confidence: number;
+}
+
+export interface ExtractDocumentInput {
+  purpose: DocumentReadPurpose;
+  images: AiImage[];
+  schemaName: DocumentSchemaName;
+}
+export interface ExtractDocumentResult {
+  /** Exactly the schema's fields. */
+  fields: Record<string, ExtractedField>;
+}
+
+export interface TargetField {
+  field: string;
+  description: string;
+}
+export interface SuggestColumnMappingInput {
+  headers: string[];
+  /** header -> a few values already passed through maskSample. Never raw values. */
+  maskedSamples: Record<string, string[]>;
+  targetFields: TargetField[];
+}
+export interface ColumnMappingSuggestion {
+  header: string;
+  /** One of targetFields[].field, or null when no field fits. */
+  field: string | null;
+  confidence: number;
+  reason: string;
+}
+export interface SuggestColumnMappingResult {
+  /** One entry per input header, same order. */
+  mappings: ColumnMappingSuggestion[];
+}
+
+export interface IssueGroup {
+  code: string;
+  severity: 'BLOCKER' | 'WARNING' | 'INFO';
+  count: number;
+  /** Masked example messages (no personal data). */
+  examples: string[];
+}
+export interface ExplainIssuesInput {
+  groups: IssueGroup[];
+}
+export interface IssueSummary {
+  code: string;
+  summary: string;
+  /** A suggestion only — never applied without a person choosing it. */
+  suggestedFix: string | null;
+}
+export interface ExplainIssuesResult {
+  summaries: IssueSummary[];
+}
+
+/** Who/what the call is for; stored in ai_calls (never the payload). */
+export interface AiCallContext {
+  actorStaffId?: string | null;
+  entityType?: string | null;
+  entityId?: string | null;
+}
+
+export interface AiProvider {
+  readonly name: string;
+  extractDocument(input: ExtractDocumentInput, ctx?: AiCallContext): Promise<ExtractDocumentResult>;
+  suggestColumnMapping(input: SuggestColumnMappingInput, ctx?: AiCallContext): Promise<SuggestColumnMappingResult>;
+  explainIssues(input: ExplainIssuesInput, ctx?: AiCallContext): Promise<ExplainIssuesResult>;
+}

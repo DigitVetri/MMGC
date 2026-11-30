@@ -2,8 +2,8 @@
 
 Source: Stage 1 final whole-branch review (Nov 2026). Each item names the stage that must handle it.
 
-## Open decision for the product owner
-- **2-step for IT Admin and HR Admin.** Today they sign in with PIN only. Their power over 2-step accounts is already blocked (MD-only for MD/OH/Accounts/Compliance/IT Admin), but HR can still create HR admins and manage Appraiser/Locker/Banker/Investment staff. Recommended: require 2-step for IT Admin and HR Admin, and revisit `PRIVILEGED_ROLES` when Stage 3 gives custody/approval powers to those roles.
+## Decided (product owner)
+- **2-step for IT Admin and HR Admin: required.** Both now sign in with an authenticator code or passkey, like MD/OH/Accounts/Compliance (`MFA_REQUIRED_ROLES`). `PRIVILEGED_ROLES` follows, so HR Admin is now MD-only to grant or reset (closes "HR can create HR admins"). Revisit when Stage 3 gives custody/approval powers to Appraiser/Locker/Banker/Investment roles.
 
 ## Stage 2 (customers, KYC, import) — first tasks
 - **D1 Data scope:** read services take no `Actor`; branch scope (`Actor.branchId`) is unused; `can()` is global. Decide `can(actor, perm, { branchId })` and pass `Actor` to every read service before customers exist. Audit every Aadhaar reveal.

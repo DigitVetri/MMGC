@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { parseInput } from '../errors';
-import { LOAN_TYPES, ltvBandsSchema, positivePaiseString as positivePaise } from '@mmgc/domain';
+import { CUSTOMER_LANGUAGES, DOCUMENT_TYPES, LOAN_TYPES, ltvBandsSchema, positivePaiseString as positivePaise } from '@mmgc/domain';
 
 export const TEMPLATE_PLACEHOLDERS = ['name', 'staff', 'company', 'type', 'loan', 'due', 'months'] as const;
 
@@ -18,6 +18,9 @@ const template = z
   .refine(hasOnlyValidPlaceholders, {
     message: 'Use only these placeholders, each written like {name}: {name} {staff} {company} {type} {loan} {due} {months}',
   });
+
+/** Most mobile numbers any customer can have, whatever the setting says (the setting can only lower it). */
+export const MAX_PHONES_HARD_CAP = 10;
 
 function def<S extends z.ZodType>(schema: S, defaultValue: z.output<S>) {
   return { schema, default: defaultValue };
@@ -86,10 +89,72 @@ export const SETTINGS = {
       approvalOh: z.number().int().min(1).max(720),
       approvalMd: z.number().int().min(1).max(720),
       takeoverOpen: z.number().int().min(1).max(720),
-      packetInTransit: z.number().int().min(1).max(72),
+      goldInTransit: z.number().int().min(1).max(72),
     }),
-    { approvalOh: 24, approvalMd: 24, takeoverOpen: 48, packetInTransit: 4 },
+    { approvalOh: 24, approvalMd: 24, takeoverOpen: 48, goldInTransit: 4 },
   ),
+  /** Document checklist templates per request type (Stage 2: REGISTRATION; later stages add theirs). */
+  'documents.checklists': def(
+    z
+      .array(
+        z.object({
+          requestType: z.string().regex(/^[A-Z][A-Z0-9_]{1,39}$/, 'Request type like REGISTRATION'),
+          label: z.string().trim().min(1).max(60),
+          items: z
+            .array(
+              z.object({
+                code: z.string().regex(/^[A-Z][A-Z0-9_]{0,39}$/, 'Item code like PAN'),
+                label: z.string().trim().min(1).max(80),
+                /** The document that satisfies the item when uploaded (null = paper only). */
+                documentType: z.enum(DOCUMENT_TYPES).nullable(),
+                required: z.boolean(),
+              }),
+            )
+            .min(1, 'Add at least one item')
+            .refine((l) => new Set(l.map((i) => i.code)).size === l.length, { message: 'Each item code can appear only once' }),
+        }),
+      )
+      .refine((l) => new Set(l.map((c) => c.requestType)).size === l.length, { message: 'Each request type can have only one checklist' }),
+    [
+      {
+        requestType: 'REGISTRATION',
+        label: 'Registration',
+        items: [
+          { code: 'AADHAAR', label: 'Aadhaar', documentType: 'AADHAAR', required: true },
+          { code: 'PAN', label: 'PAN card', documentType: 'PAN', required: false },
+          { code: 'PHOTO', label: 'Photo', documentType: 'PHOTO', required: true },
+          { code: 'PASSBOOK', label: 'Bank passbook or cancelled cheque', documentType: 'PASSBOOK', required: false },
+        ],
+      },
+    ],
+  ),
+  /**
+   * Stage 2 limits (decision 30 Nov: MD settings pre-filled with the values the code used before). Reveals and
+   * duplicate checks are per staff member; AI reads too (each read sends a customer's document to the AI provider).
+   */
+  'customers.limits': def(
+    z.object({
+      revealsPerDay: z.number().int('Use a whole number').min(1, 'At least 1').max(200, 'At most 200'),
+      dedupeChecksPerHour: z.number().int('Use a whole number').min(1, 'At least 1').max(1000, 'At most 1000'),
+      phonesPerCustomer: z.number().int('Use a whole number').min(1, 'At least 1').max(MAX_PHONES_HARD_CAP, `At most ${MAX_PHONES_HARD_CAP}`),
+      aiReadsPerHour: z.number().int('Use a whole number').min(1, 'At least 1').max(500, 'At most 500'),
+    }),
+    { revealsPerDay: 20, dedupeChecksPerHour: 60, phonesPerCustomer: 5, aiReadsPerHour: 30 },
+  ),
+  /** Language of messages to a new customer when none is chosen (registration and import). */
+  'customers.defaultLanguage': def(z.enum(CUSTOMER_LANGUAGES, 'Pick a language'), 'ta'),
+  /**
+   * Lending to a customer who carries a risk flag (e.g. imported, Aadhaar not verified): BLOCK or WARN. No default
+   * (null = not chosen yet): Stage 3 refuses such loans until the MD chooses (money-changing choice, no silent default).
+   */
+  'customers.flaggedLoanPolicy': def(z.enum(['BLOCK', 'WARN'], 'Choose Block or Warn').nullable(), null),
+  /**
+   * Whether the person who uploaded a document may also verify it (decision 30 Nov). null (not chosen) or false keep
+   * the two-person rule; every self-verify is audited with selfVerified: true.
+   */
+  'documents.uploaderMayVerify': def(z.boolean('Choose yes or no').nullable(), null),
+  /** Days after a commit that an import's row copies (names, phones, addresses, DOBs) are kept; issues and totals stay. */
+  'imports.rowDataRetentionDays': def(z.number().int('Use a whole number').min(1, 'At least 1 day').max(3650, 'At most 3650 days'), 90),
 } as const;
 
 export type SettingKey = keyof typeof SETTINGS;

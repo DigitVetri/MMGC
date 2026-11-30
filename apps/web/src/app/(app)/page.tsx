@@ -3,23 +3,32 @@ import { getFormatter, getTranslations } from 'next-intl/server';
 import { Alert, Card, CardHeader, EmptyState, Money, PageHeader } from '@mmgc/ui';
 import { todayIST } from '@mmgc/domain';
 import { currentGoldRates, pendingGoldRatesFor } from '@mmgc/lending';
-import { getSetting } from '@mmgc/platform';
+import { getSetting, listMyActionItems } from '@mmgc/platform';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
+import { MarkDone } from './_home/mark-done';
 
 export default async function HomePage({ searchParams }: { searchParams: Promise<{ notice?: string }> }) {
   const user = await requireUser();
   const t = await getTranslations('home');
   const tc = await getTranslations('common');
+  const tAll = await getTranslations();
   const format = await getFormatter();
   const db = getDb();
-  const [pending, rates, purities, { notice }] = await Promise.all([
+  const [pending, items, rates, purities, { notice }] = await Promise.all([
     pendingGoldRatesFor(db, user.actor),
+    listMyActionItems(db, user.actor),
     currentGoldRates(db, todayIST()),
     getSetting(db, 'gold.purities'),
     searchParams,
   ]);
   const labelFor = (ppt: number) => purities.find((p) => p.ppt === ppt)?.label ?? String(ppt);
+  // Action item kind '<namespace>.<key>' is shown as '<namespace>.actionItems.<key>' from the owning track's messages.
+  const itemText = (kind: string, params: Record<string, unknown>) => {
+    const dot = kind.indexOf('.');
+    const key = `${kind.slice(0, dot)}.actionItems.${kind.slice(dot + 1)}`;
+    return tAll.has(key) ? tAll(key, params as Record<string, string | number>) : t('actionItemFallback');
+  };
 
   return (
     <div className="mx-auto max-w-5xl space-y-6">
@@ -29,7 +38,7 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
 
       <Card>
         <CardHeader title={t('actionsTitle')} />
-        {pending.length === 0 ? (
+        {pending.length === 0 && items.length === 0 ? (
           <EmptyState title={t('nothingTitle')} body={t('nothingBody')} />
         ) : (
           <ul className="divide-y divide-line">
@@ -46,6 +55,21 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
                 </Link>
               </li>
             ))}
+            {items.map((i) => {
+              const text = itemText(i.kind, i.params);
+              return (
+                <li key={i.id} className="flex items-center gap-2 pr-4 hover:bg-sunken">
+                  <Link href={i.href ?? '/'} className="min-w-0 flex-1 px-4 py-3">
+                    <p className="font-medium">{text}</p>
+                    <p className="text-sm text-muted">
+                      {i.dueAt ? t('itemDue', { when: format.relativeTime(i.dueAt) }) : format.relativeTime(i.createdAt)}
+                    </p>
+                  </Link>
+                  {/* I5: alerts close when their condition clears; only reminders can be marked done by hand. */}
+                  {i.manualDone && <MarkDone itemId={i.id} itemText={text} />}
+                </li>
+              );
+            })}
           </ul>
         )}
       </Card>

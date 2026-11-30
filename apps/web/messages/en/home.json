@@ -1,0 +1,19 @@
+{
+  "title": "My actions",
+  "subtitle": "Good to see you, {name}.",
+  "actionsTitle": "Waiting for you",
+  "nothingTitle": "Nothing needs you right now.",
+  "nothingBody": "New work will appear here, oldest first.",
+  "goldRateWaiting": "Approve today's gold rate · {purity}",
+  "proposedBy": "Proposed by {name} · {when}",
+  "ratesTitle": "Today's gold rate",
+  "rateNotSet": "Not set yet",
+  "perGram": "per gram",
+  "pinChanged": "Your new PIN is saved.",
+  "totpOn": "2-step verification is on.",
+  "actionItemFallback": "Something needs your attention.",
+  "itemDue": "Due {when}",
+  "markDone": "Mark done",
+  "markDoneFor": "Mark done: {item}",
+  "itemNotYours": "This item is already done or is not yours."
+}
