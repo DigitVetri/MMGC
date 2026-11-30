@@ -351,6 +351,11 @@ describe('checkPayout = booking (one transaction)', () => {
       await own.db.execute(sql`ALTER TABLE document_template_versions ENABLE TRIGGER USER`);
       await expect(checkPayout(own.db, w2.acc2.actor, { payoutId, expectedVersion: p.version })).rejects.toThrow('The MD must publish a final loan agreement first.');
       expect(await own.db.select().from(loans)).toEqual([]);
+      // Re-check N-3: and no payout is prepared meanwhile (no money leaves for a loan that cannot be booked).
+      const r2 = await goldLoanAtPayout(own.db, w2);
+      await expect(preparePayout(own.db, w2.acc1.actor, { ...cash(r2.requestId, r2.version), sourceAccountId: w2.cashAccountId }))
+        .rejects.toThrow('The MD must publish a final loan agreement first.');
+      expect(await own.db.select().from(payouts).where(eq(payouts.requestId, r2.requestId))).toEqual([]);
     } finally {
       await own.drop();
     }

@@ -340,9 +340,10 @@ function interestEndFor(ctx: Ctx, chargeEnd: number, closing: boolean, asOf = fa
   const k = ctx.grid.indexOf(chargeEnd);
   const mb = ctx.grid.boundary(k);
   const d = chargeEnd - mb;
-  // Q3 (product owner, 30 Nov): under BOTH_DAYS_CHARGED an as-of day on a monthly date ends the month before it, so
-  // 15 Jan → 15 Feb is one month, not one month and a 1-day part month. The loan's own first day (k = 0) still counts.
-  if (asOf && ctx.c.dayCount === 'BOTH_DAYS_CHARGED' && d === 1 && k > 0) return { end: mb, monthAtRate: null, endsOnMonthlyDate: mb };
+  // Q3 (product owner, 30 Nov): with BOTH_DAYS_CHARGED and a 1-DAY part-month rule, an as-of day on a monthly date ends
+  // the month before it, so 15 Jan → 15 Feb is one month, not one month and a 1-day part month. The loan's own first day
+  // (k = 0) still counts. Larger thresholds keep the scheme's normal part-month rule (an open question for MMGC).
+  if (asOf && ctx.c.dayCount === 'BOTH_DAYS_CHARGED' && pm.thresholdDays === 1 && d === 1 && k > 0) return { end: mb, monthAtRate: null, endsOnMonthlyDate: mb };
   if (d <= 0 || d < pm.thresholdDays) return { end: chargeEnd, monthAtRate: null };
   const me = ctx.grid.boundary(k + 1);
   return {

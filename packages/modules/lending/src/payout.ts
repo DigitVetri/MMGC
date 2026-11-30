@@ -10,6 +10,7 @@ import {
   type ChainStep, type PayoutMode,
 } from '@mmgc/domain';
 import { ensureBranchCashAccount, payoutSourceAccounts } from '@mmgc/ledger';
+import { NO_FINAL_AGREEMENT_MESSAGE, agreementForBooking } from '@mmgc/pdf';
 import {
   ConflictError, ForbiddenError, NotFoundError, StaleEditError, ValidationError, assertCan, assertDifferentPeople, branchScope, can,
   completeActionItemsByDedupeKey, createActionItem, deleteObjects, filesBucket, getObjectBytes, getSetting, getSettingStrict, parseInput, putObject, recordAudit,
@@ -190,6 +191,10 @@ export async function preparePayout(db: DbOrTx, actor: Actor, input: unknown, fu
     const step = await currentChainStep(tx, r);
     if (r.status !== 'PENDING' || step?.kind !== 'PAYOUT_PREPARE') throw new ConflictError('This request is not waiting for a payout to be prepared.');
     assertDifferentPeople(r.raisedBy, actor.staffId, 'raise a request and prepare its payout');
+    // Re-check N-3 (decision Q4): no money leaves for a loan that could not be booked — booking needs a FINAL agreement
+    // (customer's language, else English), so the payout is refused already here, with booking's message.
+    const [cust] = await tx.select({ language: customers.preferredLanguage }).from(customers).where(eq(customers.id, r.customerId));
+    if (!(await agreementForBooking(tx, cust?.language ?? 'en'))) throw new ValidationError(NO_FINAL_AGREEMENT_MESSAGE);
     const data = goldLoanRequestDataSchema.safeParse(r.data);
     if (!data.success || r.amountPaise == null) throw new ValidationError('This request’s details could not be read.');
     const amountPaise = r.amountPaise;

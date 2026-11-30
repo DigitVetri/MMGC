@@ -336,7 +336,7 @@ describe('interest engine properties', () => {
       const mb = bounds[i]!;
       const me = bounds[i + 1]!;
       // (Both days charged with the as-of day on a later monthly date: that day ends the month before it — Q3, below.)
-      fc.pre(mb <= s && E - mb >= r.threshold && !(r.dayCount === 'BOTH_DAYS_CHARGED' && E - mb === 1 && mb > dayNo(r.anchor)));
+      fc.pre(mb <= s && E - mb >= r.threshold && !(r.dayCount === 'BOTH_DAYS_CHARGED' && r.threshold === 1 && E - mb === 1 && mb > dayNo(r.anchor)));
       const base = {
         rateBps: r.rateBps, dayCount: r.dayCount, interestDueCycle: r.due, monthCounting: counting,
         partMonthAsFull: { thresholdDays: r.threshold }, partMonthAppliesOn: 'ANY_SETTLEMENT' as const,
@@ -356,11 +356,11 @@ describe('interest engine properties', () => {
     }));
   });
 
-  it('Q3: with both days charged and a part month counted as full, an as-of date on monthly date n is exactly n months, no part month (every part-month option)', () => {
+  it('Q3: with both days charged and a 1-day part-month rule, an as-of date on monthly date n is exactly n months, no part month (every part-month option)', () => {
     // Charged exactly as LOAN_DAY_CHARGED_ASOF_NOT charges that date (which has no part month); whole calendar months
     // (CALENDAR_MONTH_THEN_DAILY) cost exactly n × the monthly interest.
     const arb = fc.record({
-      start: arbStart, n: fc.integer({ min: 1, max: 24 }), threshold: fc.integer({ min: 1, max: 31 }), p: arbPrincipal, rateBps: fc.integer({ min: 1, max: 5_000 }),
+      start: arbStart, n: fc.integer({ min: 1, max: 24 }), threshold: fc.constant(1), p: arbPrincipal, rateBps: fc.integer({ min: 1, max: 5_000 }),
       counting: fc.constantFrom(...MONTH_COUNTING_RULES), conv: fc.constantFrom(...MONTHLY_TO_DAILY), charge: fc.constantFrom(...PART_MONTH_CHARGES),
       appliesOn: fc.constantFrom(...PART_MONTH_APPLIES_ON), closing: fc.boolean(), applies: fc.constantFrom(...ROUNDING_SCOPES),
     });
@@ -378,6 +378,26 @@ describe('interest engine properties', () => {
       expect(both.interestPaise).toBe(asOfNot.interestPaise);
       expect(both.breakdown.filter((l) => l.kind === 'INTEREST').at(-1)!.to).toBe(asOf);
       if (r.conv === 'CALENDAR_MONTH_THEN_DAILY') expect(both.unroundedPaise).toBe(ratToString(rat(r.p * BigInt(r.rateBps) * BigInt(r.n), 10_000n)));
+    }));
+  });
+
+  it('N-1: with a part-month threshold above 1 day, Q3 does not apply — the as-of day on monthly date n is charged as the scheme says (as LOAN_DAY_CHARGED_ASOF_NOT one day later)', () => {
+    const arb = fc.record({
+      start: arbStart, n: fc.integer({ min: 1, max: 24 }), threshold: fc.integer({ min: 2, max: 31 }), p: arbPrincipal, rateBps: fc.integer({ min: 1, max: 5_000 }),
+      counting: fc.constantFrom(...MONTH_COUNTING_RULES), conv: fc.constantFrom(...MONTHLY_TO_DAILY), charge: fc.constantFrom(...PART_MONTH_CHARGES),
+      appliesOn: fc.constantFrom(...PART_MONTH_APPLIES_ON), closing: fc.boolean(), applies: fc.constantFrom(...ROUNDING_SCOPES),
+    });
+    fc.assert(fc.property(arb, (r) => {
+      const asOf = r.counting === 'BLOCKS_OF_30_DAYS' ? isoOf(dayNo(r.start) + 30 * r.n) : addMonthsClamped(r.start, r.n);
+      const closing = r.closing || r.appliesOn === 'CLOSING_ONLY';
+      const of = (dayCount: SchemeConfigV2['dayCount']) => cfg({
+        dayCount, rateBps: r.rateBps, monthlyToDaily: r.conv, monthCounting: r.counting, partMonthAsFull: { thresholdDays: r.threshold },
+        partMonthAppliesOn: r.appliesOn, partMonthCharge: r.conv === 'CALENDAR_MONTH_THEN_DAILY' ? null : r.charge, roundingApplies: r.applies,
+      });
+      const both = accrue([disbursal(r.start, r.p)], stored(of('BOTH_DAYS_CHARGED')), asOf, { closing });
+      const dayLater = accrue([disbursal(r.start, r.p)], stored(of('LOAN_DAY_CHARGED_ASOF_NOT')), isoOf(dayNo(asOf) + 1), { closing });
+      checkInvariants(both);
+      expect(both.unroundedPaise).toBe(dayLater.unroundedPaise);
     }));
   });
 

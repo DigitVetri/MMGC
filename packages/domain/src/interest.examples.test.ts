@@ -623,4 +623,10 @@ describe('Q3 (product owner, 30 Nov): both days charged + a part month counted a
     expect(run(closingOnly, '2026-01-15', '2026-02-15').interestPaise).toBe(320_000n);
     expect(run(closingOnly, '2026-01-15', '2026-02-15', LAKH, { closing: true }).interestPaise).toBe(310_000n);
   });
+  it('N-1: a part-month threshold of 7 days is not the decided case — 15 Jan → 15 Feb, ÷ 30, is 32 days (₹3,200), as before Q3', () => {
+    // Open question for MMGC (decisions doc): should this also be one month (₹3,100)?
+    const c = both({ partMonthAsFull: { thresholdDays: 7 }, partMonthCharge: 'EXTEND_TO_MONTH_END_DAYS' });
+    expect(lines(run(c, '2026-01-15', '2026-02-15'))).toEqual([['2026-01-15', '2026-02-16', 0, 320_000n]]);
+    expect(lines(run(both({ partMonthCharge: 'EXTEND_TO_MONTH_END_DAYS' }), '2026-01-15', '2026-02-15'))).toEqual([['2026-01-15', '2026-02-15', 0, 310_000n]]);
+  });
 });

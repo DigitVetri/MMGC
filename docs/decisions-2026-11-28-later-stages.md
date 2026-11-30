@@ -25,9 +25,9 @@
 Product-owner answers to the Stage 3a final review's questions.
 - **Q1 — closing an approved request before payout:** an OH or MD who is not the raiser may close an approved gold-loan request before its payout, with a reason. It is audited and the request's appraisal is freed.
 - **Q2 — a rejected request's appraisal:** it is freed and may be reused for a new request while its gold rate is within `appraisal.maxRateAgeDays`.
-- **Q3 — "both days charged" with a 1-day part-month rule:** closing on the monthly date counts as one month with no extra part month (15 Jan → 15 Feb = one month). This holds at every monthly boundary (15 Jan → 15 Mar = two months).
+- **Q3 — "both days charged" with a 1-day part-month rule:** closing on the monthly date counts as one month with no extra part month (15 Jan → 15 Feb = one month). This holds at every monthly boundary (15 Jan → 15 Mar = two months). It applies only to a part-month threshold of 1 day; larger thresholds keep the scheme's normal part-month rule until MMGC answers the open question below.
 - **Q4 — agreement version for new loans:** a loan pins the latest FINAL agreement in the customer's language, else the latest FINAL in English. When there is no FINAL version, booking is refused ("The MD must publish a final loan agreement first."). A loan is never booked with a draft.
-- **Q5 — UPI payouts:** a UPI payout may only go to the customer's own UPI id. UPI ids are saved on the customer record like bank accounts (in the KYC vault, masked in lists, changes audited with a customer event, the same duplicate rules). A UPI payout picks a saved id, and the payout check verifies again that it is still the customer's current id.
+- **Q5 — UPI payouts:** a UPI payout may only go to the customer's own UPI id. UPI ids are saved on the customer record like bank accounts (in the KYC vault, masked in lists, changes audited with a customer event, the same duplicate rules). A UPI payout picks a saved id, and the payout check (the service) verifies again that it is still the customer's current id; the database checks it when the payout is written.
 
 ## Open questions for MMGC
 
@@ -67,6 +67,7 @@ setting or scheme field with **no default** (the feature waits for an MD), or it
 **Imported loans (track A, F, integration)**
 - No minimum-days charge on an imported loan (its real start is unknown) — confirm.
 - Interest already pending at import draws no penal (its due dates are unknown) — confirm.
+- Under "both days charged" with a part-month threshold **larger than 1 day** (e.g. 7 days): does closing on the monthly date also count as exactly one month? Example: ₹1,00,000 at 3% a month, ÷ 30, closed 15 Jan → 15 Feb: **₹3,200** (32 days — built, the scheme's normal rule) or **₹3,100** (one month of 31 days, as for the 1-day rule)?
 - Under "both days charged": is the import (as-of) date already included in the sheet's pending interest? If it is, charging after the import starts the next day; if not, it starts on the import date (built). This will be a required choice on the assign-scheme screen.
 - Each imported loan needs its scheme and opening anchor (import date or original loan date) assigned by an MD before interest after the import date is worked out; until then it shows the sheet's balance "as of the import" — confirm this is acceptable for the first months.
 

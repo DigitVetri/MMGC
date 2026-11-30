@@ -234,6 +234,20 @@ describe('approvals: differentFrom at the DB', () => {
     await expect(decide(r.id, 'NOT_A_STEP', 'CHECK', appraiser)).rejects.toSatisfy(isRaisedException);
     await expect(decide(r.id, 'APPRAISER_CHECK', 'APPROVE', appraiser)).rejects.toSatisfy(isRaisedException);
   });
+  it('process M5: whoever checked or approved the request never prepares or checks its payout, also in a later round (after a cancelled payout)', async () => {
+    const r = await request();
+    await decide(r.id, 'APPRAISER_CHECK', 'CHECK', appraiser2);
+    await decide(r.id, 'OH_APPROVAL', 'APPROVE', acc2);
+    const isRule = (e: unknown) => isRaisedException(e) && /checked or approved this request/.test(String((e as { cause?: Error }).cause?.message));
+    await expect(decide(r.id, 'PAYOUT_PREPARE', 'PAYOUT_PREPARE', acc2)).rejects.toSatisfy(isRule);
+    await expect(decide(r.id, 'PAYOUT_PREPARE', 'PAYOUT_PREPARE', appraiser2)).rejects.toSatisfy(isRule);
+    await decide(r.id, 'PAYOUT_PREPARE', 'PAYOUT_PREPARE', acc1);
+    // Round 2 (a cancelled payout): the approvers of round 1 are still the latest check / approval round.
+    const round2 = (stepCode: 'PAYOUT_PREPARE' | 'PAYOUT_CHECK', decidedBy: string) =>
+      t.db.insert(approvals).values({ requestId: r.id, round: 2, stepCode, stepKind: stepCode, decision: 'APPROVED', decidedBy, raiserStaffId: ops });
+    await expect(round2('PAYOUT_CHECK', acc2)).rejects.toSatisfy(isRule);
+    await round2('PAYOUT_PREPARE', acc1);
+  });
   it('payout steps are approvals rows too: the checker differs from the preparer', async () => {
     const r = await request();
     await decide(r.id, 'PAYOUT_PREPARE', 'PAYOUT_PREPARE', acc1);

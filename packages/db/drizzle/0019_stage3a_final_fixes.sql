@@ -12,6 +12,16 @@
 --     parseStoredSchemeConfig would have to assume), as the service does.
 -- (6) loans_booked_terms_frozen — money M-2: once a NATIVE loan's DISBURSAL exists, its concern, scheme (id + version),
 --     principal, loan date, appraisal and pinned agreement version never change (corrections are new events, 3b).
+-- (7) kyc_kind UPI_ID, kyc_secrets.upi_handle, payouts.beneficiary_upi_secret_id — decision Q5 (30 Nov 2026): a UPI payout
+--     goes only to the customer's own UPI id, saved in the KYC vault like a bank account (several allowed; the one-current
+--     AADHAAR / PAN rule is listed positively). The typed payouts.beneficiary_upi text is dropped. payouts_accounts_check
+--     (4) checks, when a payout is inserted or its mode / beneficiary / customer / branch changes, that the UPI id is a
+--     current UPI id of the payout's customer; the re-check at the payout check is the service's (checkPayout), as for
+--     bank accounts. New-enum comparisons use ::text (a value added in this migration cannot be cast here).
+-- (8) approvals_payout_not_approver — process review M5: whoever checked or approved the request (the check / approval
+--     steps of the latest round that has them, as workflow approvalRoundDeciders) never prepares or checks its payout.
+-- NO BACKFILL (re-check N-2): 0019 needs a database with no Stage 3a payouts, opening-balance postings or test loans —
+--     reset dev / staging / E2E databases. Production holds no Stage 3a rows yet.
 ALTER TYPE "public"."kyc_kind" ADD VALUE 'UPI_ID';--> statement-breakpoint
 ALTER TABLE "kyc_secrets" DROP CONSTRAINT "kyc_secrets_last4";--> statement-breakpoint
 DROP INDEX "kyc_secrets_one_current";--> statement-breakpoint
@@ -124,3 +134,19 @@ END
 $$;
 --> statement-breakpoint
 CREATE TRIGGER loans_booked_terms_frozen BEFORE UPDATE ON loans FOR EACH ROW EXECUTE FUNCTION loans_booked_terms_frozen();
+--> statement-breakpoint
+-- (8) An approver of this request (latest round with check / approval steps) never prepares or checks its payout.
+CREATE FUNCTION approvals_payout_not_approver() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+BEGIN
+  IF NEW.decided_by IS NOT NULL AND NEW.step_kind::text IN ('PAYOUT_PREPARE', 'PAYOUT_CHECK') AND EXISTS (
+    SELECT 1 FROM approvals a
+    WHERE a.request_id = NEW.request_id AND a.decided_by = NEW.decided_by AND a.step_kind::text IN ('CHECK', 'APPROVE')
+      AND a.round = (SELECT max(b.round) FROM approvals b WHERE b.request_id = NEW.request_id AND b.step_kind::text IN ('CHECK', 'APPROVE'))
+  ) THEN
+    RAISE EXCEPTION 'approvals: whoever checked or approved this request cannot also prepare or check its payout' USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NEW;
+END
+$$;
+--> statement-breakpoint
+CREATE TRIGGER approvals_payout_not_approver BEFORE INSERT ON approvals FOR EACH ROW EXECUTE FUNCTION approvals_payout_not_approver();
