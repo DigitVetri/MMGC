@@ -5,9 +5,10 @@ import { redirect } from 'next/navigation';
 import { getTranslations } from 'next-intl/server';
 import { WeightParseError, parseGramsStrict } from '@mmgc/domain';
 import {
-  GOLD_PHOTO_MAX_BYTES, addJewel, addJewelPhoto, cancelAppraisal, completeAppraisal, deleteJewelPhotos, findDuplicateJewels, getAppraisal, removeJewel,
-  reopenAppraisal, startAppraisal, takeAppraisal, updateJewel, withdrawAppraisalRequest,
+  GOLD_PHOTO_MAX_BYTES, addJewel, cancelAppraisal, completeAppraisal, deleteJewelPhotos, findDuplicateJewels, getAppraisal, removeJewel,
+  prepareJewelPhoto, recordJewelPhoto, reopenAppraisal, startAppraisal, takeAppraisal, updateJewel, withdrawAppraisalRequest,
 } from '@mmgc/lending';
+import { getDb } from '@/server/db';
 import { ValidationError } from '@mmgc/platform';
 import type { ActionState } from '@/lib/action-state';
 import { gatedAction, int, str } from '@/server/action';
@@ -107,13 +108,21 @@ export async function removeJewelAction(_p: ActionState, fd: FormData): Promise<
  * expect a check; who they are goes to Compliance (action item appraisal.duplicatePhoto).
  */
 export async function addPhotoAction(_p: ActionState<{ duplicates: number }>, fd: FormData): Promise<ActionState<{ duplicates: number }>> {
-  return gatedAction({ permission: P, idempotency: { form: fd, action: 'appraisal.addPhoto' } }, async (u, db) => {
+  return gatedAction({
+    permission: P,
+    idempotency: { form: fd, action: 'appraisal.addPhoto' },
+    // Final review M2 (N3/I6): the checks and the storage write run before the keyed transaction opens; the body does
+    // database work only. (Content-named key: a replay stores the same object again, harmlessly.)
+    prepare: async (u) => {
+      const file = fd.get('photo');
+      if (!(file instanceof File)) throw new ValidationError('Choose a photo.', { photo: 'Choose a photo' });
+      // Refuse an oversized upload before reading it into memory.
+      if (file.size > GOLD_PHOTO_MAX_BYTES) throw new ValidationError('The photo is larger than 10 MB.', { photo: 'The photo is larger than 10 MB' });
+      return prepareJewelPhoto(getDb(), u.actor, str(fd, 'jewelId'), { bytes: new Uint8Array(await file.arrayBuffer()), mime: file.type });
+    },
+  }, async (u, db, ctx) => {
     const id = str(fd, 'appraisalId');
-    const file = fd.get('photo');
-    if (!(file instanceof File)) throw new ValidationError('Choose a photo.', { photo: 'Choose a photo' });
-    // Refuse an oversized upload before reading it into memory.
-    if (file.size > GOLD_PHOTO_MAX_BYTES) throw new ValidationError('The photo is larger than 10 MB.', { photo: 'The photo is larger than 10 MB' });
-    const r = await addJewelPhoto(db, u.actor, str(fd, 'jewelId'), { bytes: new Uint8Array(await file.arrayBuffer()), mime: file.type });
+    const r = await recordJewelPhoto(db, u.actor, ctx.prepared);
     const a = await getAppraisal(db, u.actor, id);
     const hits = await findDuplicateJewels(db, u.actor, r.sha256, a.customerId);
     refresh(id);

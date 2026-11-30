@@ -350,17 +350,29 @@ function sniffMime(b: Uint8Array): string | null {
 /** ensureBucket once per bucket per process (a failure is retried on the next upload). */
 const bucketsReady = new Map<string, Promise<void>>();
 
+/** A checked, stored jewel photo waiting to be recorded (prepareJewelPhoto → recordJewelPhoto). */
+export interface PreparedJewelPhoto {
+  jewelId: string;
+  appraisalId: string;
+  key: string;
+  sha256: string;
+  mime: string;
+  bytes: number;
+}
+
 /**
- * Stores a jewel photo (jpeg/png/webp ≤ 10 MB) at jewelPhotoS3Key and appends it to photo_keys; the first photo sets
- * photo_sha256 (duplicate hook). Returns the key and hash. A first photo matching another customer's jewel raises a
- * Compliance action item `appraisal.duplicatePhoto` (no personal data in it beyond the CIDs).
+ * Step 1 of adding a jewel photo, run BEFORE any transaction (an action's gate.prepare; final review M2): checks the
+ * file (jpeg/png/webp ≤ 10 MB, readable, not too many pixels), that the jewel is inside the actor's scope and that the
+ * actor is the appraiser doing its appraisal — and only then strips the camera metadata and stores the photo under a
+ * key of its own (named by its content hash, so a replay writes the same object and two uploads at once never collide).
+ * Whether the appraisal is still a draft is checked again when the photo is recorded.
  */
-export async function addJewelPhoto(
+export async function prepareJewelPhoto(
   db: DbOrTx,
   actor: Actor,
   jewelId: string,
   file: { bytes: Uint8Array; mime: string },
-): Promise<{ key: string; sha256: string }> {
+): Promise<PreparedJewelPhoto> {
   assertCan(actor, 'appraisal.create');
   if (!GOLD_PHOTO_MIME_TYPES.includes(file.mime)) throw new ValidationError('Use a JPEG, PNG or WebP photo.', { photo: 'Use a JPEG, PNG or WebP photo' });
   if (file.bytes.byteLength === 0) throw new ValidationError('The photo is empty. Take it again.', { photo: 'The photo is empty' });
@@ -372,33 +384,49 @@ export async function addJewelPhoto(
     const msg = `This photo is too large (more than ${PHOTO_MAX_PIXELS / 1_000_000} megapixels or ${PHOTO_MAX_SIDE.toLocaleString('en-IN')} pixels a side). Take it again at a lower resolution.`;
     throw new ValidationError(msg, { photo: 'This photo is too large' });
   }
+  // M2(a): authorise (read only, no lock) before anything is written to storage.
+  if (!isUuid(jewelId)) throw new NotFoundError('This jewel was not found.');
+  const [cur] = await db
+    .select({ appraisalId: jewels.appraisalId, branchId: appraisals.branchId, appraiserStaffId: appraisals.appraiserStaffId })
+    .from(jewels)
+    .innerJoin(appraisals, eq(appraisals.id, jewels.appraisalId))
+    .where(eq(jewels.id, jewelId));
+  const scope = branchScope(actor, 'appraisal.create');
+  if (!cur || (scope && cur.branchId !== scope)) throw new NotFoundError('This jewel was not found.');
+  if (cur.appraiserStaffId === null) throw new ConflictError('Take this appraisal from the queue before working on it.');
+  if (cur.appraiserStaffId !== actor.staffId) throw new ForbiddenError('Only the appraiser doing this appraisal can change it.');
   // Never store the camera's metadata (GPS location, device, time); a JPEG keeps only its orientation.
   const bytes = stripPhotoMetadata(file.bytes, file.mime);
   const sha256 = createHash('sha256').update(bytes).digest('hex');
-  // I6: write the photo to storage BEFORE any row lock (and long before the audit row's chain lock). The key is the
-  // next number for this jewel, read without a lock; the transaction below re-checks it and refuses a race.
-  if (!isUuid(jewelId)) throw new NotFoundError('This jewel was not found.');
-  const [cur] = await db.select({ appraisalId: jewels.appraisalId, photoKeys: jewels.photoKeys }).from(jewels).where(eq(jewels.id, jewelId));
-  if (!cur) throw new NotFoundError('This jewel was not found.');
-  if (cur.photoKeys.length >= MAX_JEWEL_PHOTOS) throw new ValidationError(`A jewel can have up to ${MAX_JEWEL_PHOTOS} photos.`, { photo: 'Too many photos' });
-  const key = jewelPhotoS3Key(cur.appraisalId, jewelId, cur.photoKeys.length + 1, file.mime);
+  const key = jewelPhotoS3Key(cur.appraisalId, jewelId, sha256, file.mime);
   const s3 = s3FromEnv();
   const bucket = filesBucket();
   if (!bucketsReady.has(bucket)) bucketsReady.set(bucket, ensureBucket(s3, bucket).catch((e: unknown) => { bucketsReady.delete(bucket); throw e; }));
   await bucketsReady.get(bucket);
   await putObject(s3, bucket, key, bytes, file.mime);
+  return { jewelId, appraisalId: cur.appraisalId, key, sha256, mime: file.mime, bytes: bytes.byteLength };
+}
+
+/**
+ * Step 2, database work only (inside the action's keyed transaction): appends the prepared photo to photo_keys under
+ * the jewel lock (draft, appraiser, count and "not already on this jewel" checked again); the first photo sets
+ * photo_sha256 (duplicate hook). A first photo matching another customer's jewel raises a Compliance action item
+ * `appraisal.duplicatePhoto` (no personal data in it beyond the CIDs).
+ */
+export async function recordJewelPhoto(db: DbOrTx, actor: Actor, p: PreparedJewelPhoto): Promise<{ key: string; sha256: string }> {
+  assertCan(actor, 'appraisal.create');
   return db.transaction(async (tx) => {
-    const { a, j } = await lockJewel(tx, actor, jewelId);
-    if (j.photoKeys.length !== cur.photoKeys.length || a.id !== cur.appraisalId) {
-      throw new ConflictError('Another photo was added to this jewel at the same time. Reload and try again.');
-    }
+    const { a, j } = await lockJewel(tx, actor, p.jewelId);
+    if (a.id !== p.appraisalId || !p.key.startsWith(`vault/appraisals/${a.id}/jewels/${j.id}/`)) throw new NotFoundError('This jewel was not found.');
+    if (j.photoKeys.includes(p.key)) throw new ConflictError('This photo is already on this jewel.');
+    if (j.photoKeys.length >= MAX_JEWEL_PHOTOS) throw new ValidationError(`A jewel can have up to ${MAX_JEWEL_PHOTOS} photos.`, { photo: 'Too many photos' });
     const first = j.photoSha256 === null;
     await tx.update(jewels)
-      .set({ photoKeys: [...j.photoKeys, key], photoSha256: first ? sha256 : j.photoSha256, version: j.version + 1 })
+      .set({ photoKeys: [...j.photoKeys, p.key], photoSha256: first ? p.sha256 : j.photoSha256, version: j.version + 1 })
       .where(eq(jewels.id, j.id));
     await bumpAppraisal(tx, a.id);
     if (first) {
-      const hits = await duplicateHits(tx, sha256, a.customerId);
+      const hits = await duplicateHits(tx, p.sha256, a.customerId);
       if (hits.length) {
         const [c] = await tx.select({ cid: customers.cid }).from(customers).where(eq(customers.id, a.customerId));
         await createActionItem(tx, {
@@ -409,10 +437,20 @@ export async function addJewelPhoto(
     }
     await recordAudit(tx, {
       actorStaffId: actor.staffId, action: 'appraisal.jewelPhotoAdded', entityType: 'jewel', entityId: j.id,
-      after: { key, sha256, mime: file.mime, bytes: bytes.byteLength }, ip: actor.ip,
+      after: { key: p.key, sha256: p.sha256, mime: p.mime, bytes: p.bytes }, ip: actor.ip,
     });
-    return { key, sha256 };
+    return { key: p.key, sha256: p.sha256 };
   });
+}
+
+/** prepareJewelPhoto then recordJewelPhoto (callers outside a keyed action; an action splits them, prepare first). */
+export async function addJewelPhoto(
+  db: DbOrTx,
+  actor: Actor,
+  jewelId: string,
+  file: { bytes: Uint8Array; mime: string },
+): Promise<{ key: string; sha256: string }> {
+  return recordJewelPhoto(db, actor, await prepareJewelPhoto(db, actor, jewelId, file));
 }
 
 // ---------- complete / reopen / cancel / free ----------

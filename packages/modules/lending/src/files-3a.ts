@@ -9,9 +9,12 @@ function ext(mime: string): string {
   return e;
 }
 
-/** 'vault/appraisals/<appraisalId>/jewels/<jewelId>/<n>.<ext>' (n = 1, 2 …). */
-export const jewelPhotoS3Key = (appraisalId: string, jewelId: string, n: number, mime: string): string =>
-  `vault/appraisals/${appraisalId}/jewels/${jewelId}/${n}.${ext(mime)}`;
+/**
+ * 'vault/appraisals/<appraisalId>/jewels/<jewelId>/<name>.<ext>'. addJewelPhoto names each photo by its content hash
+ * (final review M2: a key of its own per photo, so two uploads at once never share one).
+ */
+export const jewelPhotoS3Key = (appraisalId: string, jewelId: string, name: string | number, mime: string): string =>
+  `vault/appraisals/${appraisalId}/jewels/${jewelId}/${name}.${ext(mime)}`;
 
 /** 'vault/gold-lots/<lotId>/reference/<n>.<ext>' — whole-lot reference photos taken at booking. */
 export const goldLotPhotoS3Key = (lotId: string, n: number, mime: string): string => `vault/gold-lots/${lotId}/reference/${n}.${ext(mime)}`;

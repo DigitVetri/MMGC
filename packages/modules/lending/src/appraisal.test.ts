@@ -212,8 +212,9 @@ describe('jewels', () => {
     const jpg = jpgOf(640, 480);
     const p1 = await addJewelPhoto(db, appraiser.actor, j!.id, { bytes: png, mime: 'image/png' });
     const p2 = await addJewelPhoto(db, appraiser.actor, j!.id, { bytes: jpg, mime: 'image/jpeg' });
-    expect(p1.key).toBe(`vault/appraisals/${id}/jewels/${j!.id}/1.png`);
-    expect(p2.key).toBe(`vault/appraisals/${id}/jewels/${j!.id}/2.jpg`);
+    // M2: a key of its own per photo (named by its content hash), never "the next number".
+    expect(p1.key).toBe(`vault/appraisals/${id}/jewels/${j!.id}/${p1.sha256}.png`);
+    expect(p2.key).toBe(`vault/appraisals/${id}/jewels/${j!.id}/${p2.sha256}.jpg`);
     expect(p1.sha256).toMatch(/^[0-9a-f]{64}$/);
     const [after] = await db.select().from(jewels).where(eq(jewels.id, j!.id));
     expect(after!.photoKeys).toEqual([p1.key, p2.key]);
