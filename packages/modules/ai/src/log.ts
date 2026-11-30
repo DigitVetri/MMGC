@@ -17,10 +17,14 @@ export interface AiCallLog {
   ctx?: AiCallContext;
 }
 
-/** One ai_calls row. Never throws: a logging failure must not hide the AI result (it is reported to stderr by code only). */
+/**
+ * One ai_calls row. Never throws: a logging failure must not hide the AI result (it is reported to stderr by code only).
+ * m8: the insert runs in its own savepoint (its own transaction on the pool), so a failure inside a caller's transaction
+ * (a keyed action) rolls back only the log row, never the caller's work.
+ */
 export async function logAiCall(db: DbOrTx, l: AiCallLog): Promise<void> {
   try {
-    await db.insert(aiCalls).values({
+    await db.transaction((sp) => sp.insert(aiCalls).values({
       purpose: l.purpose,
       provider: l.provider,
       model: l.model,
@@ -32,8 +36,9 @@ export async function logAiCall(db: DbOrTx, l: AiCallLog): Promise<void> {
       actorStaffId: l.ctx?.actorStaffId ?? null,
       entityType: l.ctx?.entityType ?? null,
       entityId: l.ctx?.entityId ?? null,
-    });
+    }));
   } catch (e) {
-    console.error('[ai] could not log the call', { name: (e as Error)?.name, code: (e as { code?: string })?.code });
+    const err = e as { name?: string; code?: string; cause?: { code?: string } } | null;
+    console.error('[ai] could not log the call', { name: err?.name, code: err?.code ?? err?.cause?.code });
   }
 }

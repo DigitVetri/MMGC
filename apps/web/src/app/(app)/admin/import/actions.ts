@@ -64,8 +64,12 @@ export async function runChecksAction(_p: ActionState, fd: FormData): Promise<Ac
   });
 }
 
+/**
+ * AI explanations of the open issues. m8: deliberately unkeyed (idempotency: false), so no action transaction is held
+ * open during the AI call; it changes nothing but the stored explanations, so a repeat only explains again.
+ */
 export async function explainAction(_p: ActionState, fd: FormData): Promise<ActionState> {
-  return gatedAction({ permission: 'import.run', idempotency: { form: fd, action: 'import.explain' } }, async (u, db) => {
+  return gatedAction({ permission: 'import.run', idempotency: false }, async (u, db) => {
     const t = await getTranslations('import');
     const ai = getAiProvider(db);
     if (!ai) throw new ValidationError(t('mapping.aiOff'));
