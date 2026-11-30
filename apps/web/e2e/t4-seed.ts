@@ -1,6 +1,7 @@
 // T4 E2E data: customers and loans inserted directly (T2 registration and T5 import are separate tracks).
 // Idempotent: safe for every viewport project to call. Rows are inserted directly; the CID counter is not moved.
-import { branches, concerns, createDb, customerPhones, customers, eq, loanEvents, loans, staff } from '@mmgc/db';
+import { createHash } from 'node:crypto';
+import { branches, concerns, createDb, customerPhones, customers, eq, importBatches, loanEvents, loans, staff } from '@mmgc/db';
 import { E2E_DATABASE_URL, E2E_ENCRYPTION_KEY, E2E_LOOKUP_KEY } from './env';
 import { E2E } from './fixtures';
 
@@ -44,9 +45,17 @@ export async function seedT4(): Promise<void> {
       const [other] = await db.select({ name: customers.fullName }).from(customers).where(eq(customers.cid, T4.otherBranchCid));
       if (other?.name !== T4.otherBranchName) throw new Error(`${T4.otherBranchCid} exists but is not the T4 seed customer; pick another CID.`);
     }
+    // Imported loans (an OPENING_BALANCE event), as Stage 2's loans are: since Stage 3a a NATIVE loan is booked by the
+    // payout check under a bookable scheme. One committed import batch for T4's rows.
+    const [batch] = await db.insert(importBatches).values({
+      fileName: 't4-seed.xlsx', fileSha256: createHash('sha256').update('t4-seed').digest('hex'), s3Key: 'imports/t4-seed.xlsx',
+      mime: 'application/octet-stream', sizeBytes: 1, status: 'COMMITTED', uploadedBy: ops!.id, acceptedBy: ops!.id, acceptedAt: new Date(),
+      committedBy: ops!.id, committedAt: new Date(),
+    }).returning();
     const add = async (o: { concernId: string; type: 'GOLD' | 'BIKE'; subHead: string; sno: string; principal: bigint; pp: bigint; pi: bigint; vehicleNo?: string }) => {
       const [l] = await db.insert(loans).values({
-        customerId: c.id, concernId: o.concernId, type: o.type, subHead: o.subHead, legacySno: o.sno, principalPaise: o.principal, source: 'NATIVE',
+        customerId: c.id, concernId: o.concernId, type: o.type, subHead: o.subHead, legacySno: o.sno, principalPaise: o.principal, source: 'IMPORT',
+        importBatchId: batch!.id,
         roiBpsPerMonth: 200, loanDate: '2025-04-01', followByStaffId: ops!.id, vehicleNo: o.vehicleNo ?? null,
       }).returning();
       await db.insert(loanEvents).values({

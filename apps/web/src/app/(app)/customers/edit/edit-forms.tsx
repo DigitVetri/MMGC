@@ -95,6 +95,9 @@ export function CustomerDetailsEditor({ customer: c }: { customer: EditableCusto
             <Field label={tr('fields.pincode')} htmlFor={id('pincode')} error={fe.pincode}>
               <Input id={id('pincode')} name="pincode" inputMode="numeric" defaultValue={c.pincode ?? ''} maxLength={6} autoComplete="off" />
             </Field>
+            <Field label={t('upiId')} htmlFor={id('upiId')} hint={t('upiIdHint')} error={fe.upiId}>
+              <Input id={id('upiId')} name="upiId" autoComplete="off" spellCheck={false} autoCapitalize="none" maxLength={130} />
+            </Field>
             <Field label={tr('fields.language')} htmlFor={id('preferredLanguage')} hint={tr('fields.languageHint')} error={fe.preferredLanguage}>
               <Select id={id('preferredLanguage')} name="preferredLanguage" defaultValue={c.preferredLanguage}>
                 {LANGUAGES.map((l) => <option key={l} value={l}>{tc(`languages.${l}`)}</option>)}

@@ -61,9 +61,15 @@ export const documents = pgTable(
     check('documents_verified', sql`(${t.verificationStatus} = 'PENDING') = (${t.verifiedBy} IS NULL AND ${t.verifiedAt} IS NULL)`),
     check('documents_rejected_reason', sql`(${t.verificationStatus} = 'REJECTED') = (${t.rejectionReason} IS NOT NULL)`),
     check('documents_confirmed', sql`(${t.fieldsConfirmedBy} IS NULL) = (${t.fieldsConfirmedAt} IS NULL)`),
-    // One current document per customer and type (customer-level, except OTHER).
+    // One current document per customer and type, for the customer-level identity/financial types only (not OTHER,
+    // not the Stage 3a loan/payout types — a customer has one of those per loan or payout). Listed positively so the
+    // predicate never names an enum value added in the same migration transaction.
     uniqueIndex('documents_one_current').on(t.customerId, t.type)
-      .where(sql`${t.supersededAt} IS NULL AND ${t.loanId} IS NULL AND ${t.type} <> 'OTHER'`),
+      .where(sql`${t.supersededAt} IS NULL AND ${t.loanId} IS NULL
+        AND ${t.type} IN ('AADHAAR', 'PAN', 'PASSBOOK', 'CHEQUE', 'PHOTO', 'VOTER_ID', 'DRIVING_LICENCE', 'PASSPORT')`),
+    // Security review m5: one current generated document per loan and kind (generateLoanDocuments also locks per loan).
+    uniqueIndex('documents_one_generated_per_loan').on(t.loanId, t.type)
+      .where(sql`${t.supersededAt} IS NULL AND ${t.type} IN ('LOAN_AGREEMENT', 'APPRAISAL_SLIP', 'PAYOUT_RECEIPT')`),
     index('documents_customer_idx').on(t.customerId, t.type),
     index('documents_expiry_idx').on(t.expiryDate).where(sql`${t.expiryDate} IS NOT NULL AND ${t.supersededAt} IS NULL`),
   ],

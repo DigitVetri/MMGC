@@ -27,6 +27,25 @@ export const PERMISSIONS = [
   'import.run',
   'import.commit',
   'loans.view',
+  // Stage 3a
+  'appraisal.create',
+  'requests.view',
+  'requests.raise',
+  'requests.check',
+  'requests.approve.oh',
+  'requests.approve.md',
+  'requests.close',
+  'payout.prepare',
+  'payout.check',
+  'loans.book',
+  'ledger.view',
+  // D-2 (integration): dedicated ledger permissions.
+  'ledger.reverse.request',
+  'ledger.reverse.approve',
+  'ledger.accounts.manage',
+  'ledger.openingBalances.post',
+  'workflow.manage',
+  'templates.manage',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -62,6 +81,42 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   /** Accept the report and commit the import. */
   'import.commit': ['MD'],
   'loans.view': CUSTOMER_READERS,
+  // Stage 3a (spec §2.8). Two-person rules are enforced on top: the raiser never decides a step (DB CHECK on approvals),
+  // the payout checker differs from the preparer (DB CHECK on payouts).
+  /** Add jewels, weigh, test and value gold. */
+  'appraisal.create': ['OH', 'APPRAISER'],
+  /** See requests and their history (Approvals page). Branch-scoped for branch roles. */
+  'requests.view': ['MD', 'OH', 'OPERATIONS', 'APPRAISER', 'ACCOUNTS', 'COMPLIANCE'],
+  /** Start a request ("What does the customer want?") and resubmit it after a return. */
+  'requests.raise': ['OH', 'OPERATIONS'],
+  /** The appraiser check step of a chain. */
+  'requests.check': ['OH', 'APPRAISER'],
+  /** OH approval step (up to approval.limits.ohMaxPaise); an MD may also take it. Also reassigns requests. */
+  'requests.approve.oh': ['MD', 'OH'],
+  'requests.approve.md': ['MD'],
+  /**
+   * Product owner, 30 Nov (Q1): close a request that has an approved step but is not paid out (the customer walked
+   * away, the gold rate expired, a BLOCK flag appeared, the concern was switched off) — never one's own request.
+   */
+  'requests.close': ['MD', 'OH'],
+  'payout.prepare': ['ACCOUNTS'],
+  /** Second person on a payout; checking books the loan. */
+  'payout.check': ['OH', 'ACCOUNTS'],
+  /** Booking happens inside checkPayout, so it needs the same people as payout.check. */
+  'loans.book': ['OH', 'ACCOUNTS'],
+  'ledger.view': ['MD', 'OH', 'ACCOUNTS', 'COMPLIANCE'],
+  /** D-2: ask for a posting to be reversed (with a reason). */
+  'ledger.reverse.request': ['ACCOUNTS'],
+  /** D-2: approve or reject a reversal request — never one's own (TwoPersonViolation). */
+  'ledger.reverse.approve': ['MD'],
+  /** D-2: add bank accounts to the chart. */
+  'ledger.accounts.manage': ['MD'],
+  /** D-2: post imported loans' opening balances to the ledger. */
+  'ledger.openingBalances.post': ['MD'],
+  /** Edit approval chains (new version, audited). */
+  'workflow.manage': ['MD'],
+  /** Edit agreement / slip / receipt templates (new version, audited). */
+  'templates.manage': ['MD'],
 };
 
 export interface Actor {
@@ -112,17 +167,18 @@ export function branchScope(actor: Actor, p: Permission): string | null {
   return actor.roles.some((r) => allowed.includes(r) && ALL_BRANCH_ROLES.has(r)) ? null : actor.branchId;
 }
 
-export const MFA_REQUIRED_ROLES: ReadonlySet<Role> = new Set<Role>(['MD', 'OH', 'ACCOUNTS', 'COMPLIANCE', 'IT_ADMIN', 'HR_ADMIN']);
+/** APPRAISER added 28 Nov 2026 (product decision): the Appraiser decides the approval chain's check step. */
+export const MFA_REQUIRED_ROLES: ReadonlySet<Role> = new Set<Role>(['MD', 'OH', 'APPRAISER', 'ACCOUNTS', 'COMPLIANCE', 'IT_ADMIN', 'HR_ADMIN']);
 export const requiresMfa = (roles: readonly Role[]) => roles.some((r) => MFA_REQUIRED_ROLES.has(r));
 
 /**
- * Roles that only an MD may grant, change or reset: every role that needs 2-step verification (MD, OH, Accounts,
- * Compliance, IT Admin, HR Admin), so IT/HR cannot reset the 2-step of, or hand out, a role that guards money or compliance.
+ * Roles that only an MD may grant, change or reset: every role that needs 2-step verification (MD, OH, Appraiser,
+ * Accounts, Compliance, IT Admin, HR Admin), so IT/HR cannot reset the 2-step of, or hand out, a role that guards money or compliance.
  */
 export const PRIVILEGED_ROLES: ReadonlySet<Role> = new Set<Role>(MFA_REQUIRED_ROLES);
 
 /** Plain-English refusal when a non-MD tries to grant or touch a privileged role. */
-export const PRIVILEGED_ROLES_MESSAGE = 'Only an MD can give or change the MD, OH, Accounts, Compliance, IT Admin or HR Admin roles.';
+export const PRIVILEGED_ROLES_MESSAGE = 'Only an MD can give or change the MD, OH, Appraiser, Accounts, Compliance, IT Admin or HR Admin roles.';
 
 export function canAssignRoles(actorRoles: readonly Role[], roles: readonly Role[]): boolean {
   if (actorRoles.includes('MD')) return true;

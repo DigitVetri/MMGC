@@ -1,0 +1,133 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`renderAgreement > fills every placeholder and states every scheme rule (text snapshot) 1`] = `
+"Max O Max Gold Consulting Pvt. Ltd.
+Coimbatore, Tamil Nadu
+Phone 0422 000000
+Gold loan agreement
+Loan SAMPLE-0001 · 28 Nov 2026 · Branch: Sample branch
+Gold loan agreement
+Max O Max Gold Consulting Pvt. Ltd. (MMGC), Coimbatore, Tamil Nadu, branch Sample branch, lends to
+Sample Customer (customer C000000), 1 Sample Street, Sample Town 600001.
+Loan
+Loan SAMPLE-0001 dated 28 Nov 2026: principal ₹2,70,000.00 (Rupees Two Lakh Seventy Thousand Only),
+scheme Sample gold scheme at 3% per month for 12 months, ending 28 Nov 2027.
+Rules
+• Interest: 3% per month, simple interest on the outstanding principal, charged for each day the loan is
+open.
+• Daily interest: the monthly rate divided by 30 for each day.
+• Days charged: the loan date is charged and the day of payment or closing is not (a loan from 1 Jan to
+31 Jan is charged 30 days; a loan closed on the day it was taken, 0 days).
+• A month of the loan runs from the loan date to the same date in the next month (or that month's last
+day when it has no such date).
+• Part months: a part month is charged only for its days.
+• Minimum interest: if the loan is closed early, interest is charged for at least 15 days.
+• Interest falls due every month on the loan date (or that month's last day when it has no such date).
+• Grace: 7 days after each due date.
+• Penal interest: 2% per month on the overdue interest. It starts when interest is not paid by its due
+date and the 7 grace days have passed, and is then charged from the day after the grace days end.
+• Rounding: amounts are rounded to the nearest paisa (an exact half is rounded up), once for each line
+of the interest breakdown (one rate over one period).
+• Payments are applied first to interest, then to penal interest, then to principal.
+• Tenure: 12 months, ending on 28 Nov 2027.
+• Maximum loan-to-value: 75% of the gold's value.
+Gold
+# Description Gross Stone Net Purity HUID
+1 Sample chain
+Chain
+24.350 g 0.000 g 24.350 g 916 AB12CD
+2 Sample bangle pair
+Bangle
+31.200 g 1.150 g 30.050 g 916 —
+Total (2 items) 55.550 g 1.150 g 54.400 g
+DRAFT wording: the acknowledgement and signature captions on this document are placeholders until MMGC confirms them.
+MMGC · Loan agreement SAMPLE-0001 · template v3 Page 1 of 2
+=== page ===
+Total net weight 54.400 g worth ₹3,91,680.00 at the gold rate of 28 Nov 2026.
+Borrower: Sample Customer For Max O Max Gold Consulting Pvt. Ltd.
+DRAFT wording: the acknowledgement and signature captions on this document are placeholders until MMGC confirms them.
+MMGC · Loan agreement SAMPLE-0001 · template v3 Page 2 of 2"
+`;
+
+exports[`renderAppraisalSlip > jewels table in grams (3 decimals), purity, test method, value, eligible amount and LTV (text snapshot) 1`] = `
+"Max O Max Gold Consulting Pvt. Ltd.
+Coimbatore, Tamil Nadu
+Phone 0422 000000
+Appraisal slip
+Sample Customer · C000000 · Branch: Sample branch
+Customer
+Sample Customer
+Customer ID
+C000000
+Appraised on
+28 Nov 2026, 11:00 IST
+Appraiser
+Sample Appraiser
+Branch
+Sample branch
+Loan number
+SAMPLE-0001
+Request reference
+REQ000000
+Gold rate date
+28 Nov 2026
+Jewels (weights in grams)
+# Photo Description Gross Stone Net Purity Test HUID
+1 No photo Sample chain
+Chain
+24.350 g 0.000 g 24.350 g 916 XRF AB12CD
+2 No photo Sample bangle pair
+Bangle
+31.200 g 1.150 g 30.050 g 916 Touchstone —
+Total (2 items) 55.550 g 1.150 g 54.400 g
+Value
+Total net weight
+54.400 g
+Metal value
+₹3,91,680.00 at the approved gold rate of 28 Nov
+2026
+Scheme
+Sample gold scheme
+Eligible amount
+₹2,72,000.00
+Loan-to-value at the eligible amount
+69.44%
+Appraiser: Sample Appraiser Customer: Sample Customer
+DRAFT wording: the acknowledgement and signature captions on this document are placeholders until MMGC confirms them.
+MMGC · Appraisal slip REQ000000 Page 1 of 1"
+`;
+
+exports[`renderReceipt > amount in figures and Indian words, mode, reference and both staff (text snapshot) 1`] = `
+"Max O Max Gold Consulting Pvt. Ltd.
+Coimbatore, Tamil Nadu
+Phone 0422 000000
+Payout receipt
+Loan SAMPLE-0001 · Branch: Sample branch
+Receipt reference
+REQ000000/1
+Paid on
+28 Nov 2026, 14:15 IST
+Customer
+Sample Customer
+Customer ID
+C000000
+Loan number
+SAMPLE-0001
+Branch
+Sample branch
+Amount paid
+₹2,70,000.00
+Rupees Two Lakh Seventy Thousand Only
+Mode
+Bank transfer
+Reference
+UTR000000000001
+Prepared by
+Sample Accounts One
+Checked by
+Sample Accounts Two
+Received the amount above as the loan amount of loan SAMPLE-0001.
+Customer: Sample Customer Prepared by: Sample Accounts One Checked by: Sample Accounts Two
+DRAFT wording: the acknowledgement and signature captions on this document are placeholders until MMGC confirms them.
+MMGC · Payout receipt REQ000000/1 Page 1 of 1"
+`;

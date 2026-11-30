@@ -21,6 +21,10 @@ describe('customer edit forms → service input', () => {
     expect(confirmed.patch.duplicateOverride).toEqual({ reason: 'Brother of the other one', candidateIds: ['d1', 'd2'] });
   });
 
+  it('decision Q5: a UPI id to add is passed on trimmed; a blank one adds nothing', () => {
+    expect(detailsFromForm(fd({ customerId: 'c1', version: '1', fullName: 'K', address: 'a', upiId: '  kumar@okaxis ' })).patch.upiId).toBe('kumar@okaxis');
+    expect(detailsFromForm(fd({ customerId: 'c1', version: '1', fullName: 'K', address: 'a', upiId: '' })).patch).not.toHaveProperty('upiId');
+  });
   it('a bad version or candidate list is refused (the form was tampered with or is stale)', () => {
     expect(() => detailsFromForm(fd({ customerId: 'c1', version: 'x', fullName: 'K', address: 'a' }))).toThrow();
     expect(() => detailsFromForm(fd({ customerId: 'c1', version: '1', fullName: 'K', address: 'a', overrideConfirmed: 'on', overrideReason: 'x', candidateIds: '{' }))).toThrow();

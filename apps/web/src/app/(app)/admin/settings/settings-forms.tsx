@@ -106,11 +106,13 @@ export function LtvBandsForm({ value, meta }: { value: { safeBelowBps: number; w
   );
 }
 
-export function ApprovalLimitsForm({ value, meta }: { value: { ohMaxPaise: string }; meta: SettingMeta }) {
+/** Required, no default (Stage 3a): empty with a warning until an MD sets it; loan requests are refused meanwhile. */
+export function ApprovalLimitsForm({ value, meta }: { value: { ohMaxPaise: string } | null; meta: SettingMeta }) {
   const t = useTranslations('settings.approval');
   return (
     <Shell settingKey="approval.limits" meta={meta} build={(fd) => ({ ohMaxPaise: paise(fd, 'ohMax') })}>
-      <Field label={t('ohMax')} htmlFor="ap-oh"><Input id="ap-oh" name="ohMax" inputMode="decimal" defaultValue={rupees(value.ohMaxPaise)} className="max-w-xs" /></Field>
+      {value === null && <Alert tone="warn">{t('notSet')}</Alert>}
+      <Field label={t('ohMax')} htmlFor="ap-oh"><Input id="ap-oh" name="ohMax" inputMode="decimal" defaultValue={value ? rupees(value.ohMaxPaise) : ''} className="max-w-xs" /></Field>
     </Shell>
   );
 }
@@ -217,10 +219,12 @@ export function TemplatesForm({ value, meta, placeholders }: { value: { reminder
   );
 }
 
-export function SlaForm({ value, meta }: { value: { approvalOh: number; approvalMd: number; takeoverOpen: number; goldInTransit: number }; meta: SettingMeta }) {
+type SlaValue = { approvalOh: number; approvalMd: number; takeoverOpen: number; goldInTransit: number; appraisalCheck: number; payoutPrepare: number; payoutCheck: number };
+
+export function SlaForm({ value, meta }: { value: SlaValue; meta: SettingMeta }) {
   const t = useTranslations('settings.sla');
   const int = useInt();
-  const keys = ['approvalOh', 'approvalMd', 'takeoverOpen', 'goldInTransit'] as const;
+  const keys = ['approvalOh', 'approvalMd', 'appraisalCheck', 'payoutPrepare', 'payoutCheck', 'takeoverOpen', 'goldInTransit'] as const;
   return (
     <Shell settingKey="sla.hours" meta={meta} build={(fd) => Object.fromEntries(keys.map((k) => [k, int(fd, k, t(k))]))}>
       <div className="grid gap-4 sm:grid-cols-2">

@@ -112,7 +112,8 @@
       "SAME_AADHAAR": "Same Aadhaar",
       "SAME_AADHAAR_LAST4_DOB": "Same Aadhaar last 4 and date of birth",
       "SIMILAR_NAME_DOB": "Similar name, same date of birth",
-      "SAME_BANK_ACCOUNT": "Same bank account"
+      "SAME_BANK_ACCOUNT": "Same bank account",
+      "SAME_UPI_ID": "Same UPI id"
     },
     "nameScore": "Name match {score}%",
     "otherBranch": "Another branch",
@@ -142,7 +143,8 @@
     "uploaded": "{count, plural, one {# document photo} other {# document photos}} uploaded.",
     "uploadLater": "The document photos were not uploaded. Upload them from the customer's Documents tab.",
     "open": "Open customer",
-    "another": "Register another"
+    "another": "Register another",
+    "continue": "Continue with this customer"
   },
   "errors": {
     "chooseAadhaarPath": "Read the Aadhaar QR, or choose “Enter details manually”.",

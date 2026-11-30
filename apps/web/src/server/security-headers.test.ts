@@ -20,6 +20,12 @@ describe('buildCsp', () => {
     expect(d['upgrade-insecure-requests']).toEqual([]);
   });
 
+  it('3a (integration): the template preview shows its generated PDF in a frame from a blob URL; nothing else may be framed', () => {
+    const d = directives(buildCsp({ nonce: 'n', dev: false, secure: true }));
+    expect(d['frame-src']).toEqual(["'self'", 'blob:']);
+    expect(d['connect-src']).toEqual(["'self'", 'blob:']);
+  });
+
   it('dev adds unsafe-eval (React dev tools need it); plain-http mode does not upgrade requests', () => {
     const d = directives(buildCsp({ nonce: 'n', dev: true, secure: false }));
     expect(d['script-src']).toContain("'unsafe-eval'");

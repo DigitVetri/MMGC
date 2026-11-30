@@ -6,23 +6,8 @@ import {
 import { DOCUMENT_SCHEMAS } from '@mmgc/ai';
 import { ValidationError, scrubText } from '@mmgc/platform';
 
-/** True when the first bytes are what the declared file type should start with (never trust the browser's type alone). */
-export function fileLooksLike(bytes: Uint8Array, mime: string): boolean {
-  const starts = (sig: readonly number[], at = 0) => sig.every((b, i) => bytes[at + i] === b);
-  switch (mime) {
-    case 'image/jpeg': return starts([0xff, 0xd8, 0xff]);
-    case 'image/png': return starts([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-    case 'image/webp': return starts([0x52, 0x49, 0x46, 0x46]) && starts([0x57, 0x45, 0x42, 0x50], 8);
-    case 'application/pdf': return starts([0x25, 0x50, 0x44, 0x46, 0x2d]);
-    default: return false;
-  }
-}
-
-/** The allowed type the bytes really are (JPEG, PNG, WebP, PDF), whatever the browser claimed; null for anything else. */
-export function sniffDocumentMime(bytes: Uint8Array): 'image/jpeg' | 'image/png' | 'image/webp' | 'application/pdf' | null {
-  for (const m of ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'] as const) if (fileLooksLike(bytes, m)) return m;
-  return null;
-}
+// One byte sniffer for every upload (customer documents, payment proofs, jewel and lot photos): it lives in platform.
+export { fileLooksLike, sniffDocumentMime } from '@mmgc/platform';
 
 /** A file name safe to show and to put in a Content-Disposition header: no paths, control characters or quotes. */
 export function safeFileName(name: string | null | undefined): string | null {
@@ -79,6 +64,8 @@ export function documentFieldNames(type: DocumentType): readonly string[] {
     case 'CHEQUE': return DOCUMENT_SCHEMAS.CHEQUE.fields;
     case 'VOTER_ID': case 'DRIVING_LICENCE': case 'PASSPORT': return ['name', 'dob'];
     case 'PHOTO': case 'OTHER': return [];
+    // Stage 3a: generated loan PDFs and payout proofs carry no fields a person confirms.
+    case 'LOAN_AGREEMENT': case 'APPRAISAL_SLIP': case 'PAYOUT_RECEIPT': case 'PAYMENT_PROOF': return [];
   }
 }
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { LoanEventError, deriveLoanBalance, openingBalancePayloadSchema, type LoanEventLike } from './loan-balance';
+import { LoanEventError, openingBalancePayloadSchema, type LoanEventLike } from './loan-balance';
+import { openingBalanceOf } from './loan-figures';
 
 const ob = (over: Partial<LoanEventLike> = {}): LoanEventLike => ({
   seq: 1,
@@ -11,36 +12,24 @@ const ob = (over: Partial<LoanEventLike> = {}): LoanEventLike => ({
   ...over,
 });
 
-describe('deriveLoanBalance', () => {
-  it('is zero with no events', () => {
-    expect(deriveLoanBalance([])).toEqual({
-      principalPaise: 0n, interestPaise: 0n, totalPaise: 0n, asOf: null, monthsDue: null, lastPaidDate: null, lastPaidPaise: null,
-    });
-  });
-  it('takes pending principal and interest from the opening balance', () => {
-    expect(deriveLoanBalance([ob()])).toEqual({
-      principalPaise: 28_100_000n,
-      interestPaise: 5_901_000n,
-      totalPaise: 34_001_000n,
-      asOf: '2026-11-01',
-      monthsDue: 7,
-      lastPaidDate: '2026-04-01',
-      lastPaidPaise: 843_000n,
+describe('openingBalanceOf (the sheet balance inside loanBalance — loan-figures.test.ts covers the derivation)', () => {
+  it('takes pending principal and interest from the opening balance (no penal)', () => {
+    expect(openingBalanceOf([ob()])).toEqual({
+      principalPaise: 28_100_000n, interestPaise: 5_901_000n, penalPaise: 0n, totalPaise: 34_001_000n, asOf: '2026-11-01', monthsDue: 7,
+      lastPaidDate: '2026-04-01', lastPaidPaise: 843_000n,
     });
   });
   it('accepts missing optional payload fields', () => {
-    const b = deriveLoanBalance([ob({ payload: { monthsDue: null, lastPaidDate: null, lastPaidPaise: null } })]);
+    const b = openingBalanceOf([ob({ payload: { monthsDue: null, lastPaidDate: null, lastPaidPaise: null } })]);
     expect(b.monthsDue).toBeNull();
     expect(b.lastPaidPaise).toBeNull();
   });
-  it('refuses a second opening balance, a negative amount, a bad payload or a kind not supported yet', () => {
-    expect(() => deriveLoanBalance([ob(), ob({ seq: 2 })])).toThrow(LoanEventError);
-    expect(() => deriveLoanBalance([ob({ principalPaise: -1n })])).toThrow(LoanEventError);
-    expect(() => deriveLoanBalance([ob({ payload: { monthsDue: -1 } })])).toThrow(LoanEventError);
-    expect(() => deriveLoanBalance([ob(), ob({ seq: 2, kind: 'PAYMENT' })])).toThrow(/not supported/);
-  });
-  it('orders by seq regardless of input order', () => {
-    expect(() => deriveLoanBalance([ob({ seq: 2, kind: 'PAYMENT' }), ob({ seq: 1 })])).toThrow(/not supported/);
+  it('refuses no event, a second opening balance, a negative amount, a bad payload or another kind', () => {
+    expect(() => openingBalanceOf([])).toThrow(LoanEventError);
+    expect(() => openingBalanceOf([ob(), ob({ seq: 2 })])).toThrow(LoanEventError);
+    expect(() => openingBalanceOf([ob({ principalPaise: -1n })])).toThrow(LoanEventError);
+    expect(() => openingBalanceOf([ob({ payload: { monthsDue: -1 } })])).toThrow(LoanEventError);
+    expect(() => openingBalanceOf([ob(), ob({ seq: 2, kind: 'PAYMENT' })])).toThrow(LoanEventError);
   });
 });
 

@@ -153,6 +153,8 @@ export const kycSecrets = pgTable(
     /** BANK_ACCOUNT only (not secret). */
     ifsc: text('ifsc'),
     bankName: text('bank_name'),
+    /** UPI_ID only (decision Q5): the handle after '@' (the bank / app, not secret), shown with last4 as a mask. */
+    upiHandle: text('upi_handle'),
     createdBy: uuid('created_by').references(() => staff.id),
     createdAt: createdAt(),
     /** Set when a newer value of the same kind replaces this one (history kept). */
@@ -160,11 +162,16 @@ export const kycSecrets = pgTable(
   },
   (t) => [
     check('kyc_secrets_v2', sql`${t.ciphertext} LIKE 'v2.%'`),
-    check('kyc_secrets_last4', sql`(${t.kind} = 'PAN' AND ${t.last4} ~ '^[0-9]{3}[A-Z]$') OR (${t.kind} <> 'PAN' AND ${t.last4} ~ '^[0-9]{4}$')`),
+    // ::text comparisons: UPI_ID is added to the enum in the same migration (a new enum value cannot be cast there).
+    check('kyc_secrets_last4', sql`(${t.kind}::text = 'PAN' AND ${t.last4} ~ '^[0-9]{3}[A-Z]$')
+      OR (${t.kind}::text = 'UPI_ID' AND ${t.last4} ~ '^[a-z0-9._-]{1,4}$')
+      OR (${t.kind}::text NOT IN ('PAN', 'UPI_ID') AND ${t.last4} ~ '^[0-9]{4}$')`),
+    check('kyc_secrets_upi_handle', sql`(${t.kind}::text = 'UPI_ID') = (${t.upiHandle} IS NOT NULL)
+      AND (${t.upiHandle} IS NULL OR ${t.upiHandle} ~ '^[a-z][a-z0-9]{1,63}$')`),
     check('kyc_secrets_ifsc', sql`${t.ifsc} IS NULL OR (${t.kind} = 'BANK_ACCOUNT' AND ${t.ifsc} ~ '^[A-Z]{4}0[A-Z0-9]{6}$')`),
     check('kyc_secrets_hash', sql`${t.lookupHash} ~ '^[0-9a-f]{64}$'`),
-    // One current AADHAAR and one current PAN per customer; several bank accounts are allowed.
-    uniqueIndex('kyc_secrets_one_current').on(t.customerId, t.kind).where(sql`${t.supersededAt} IS NULL AND ${t.kind} <> 'BANK_ACCOUNT'`),
+    // One current AADHAAR and one current PAN per customer; several bank accounts and UPI ids are allowed.
+    uniqueIndex('kyc_secrets_one_current').on(t.customerId, t.kind).where(sql`${t.supersededAt} IS NULL AND ${t.kind} IN ('AADHAAR', 'PAN')`),
     index('kyc_secrets_lookup_idx').on(t.kind, t.lookupHash),
     index('kyc_secrets_customer_idx').on(t.customerId),
   ],

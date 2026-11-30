@@ -28,7 +28,8 @@
   "approval": {
     "title": "Approval limits",
     "desc": "Loans up to this amount can be approved by the OH. Larger ones need an MD.",
-    "ohMax": "OH can approve up to (₹)"
+    "ohMax": "OH can approve up to (₹)",
+    "notSet": "Not set yet. Loan requests cannot be raised until an MD sets the OH approval limit."
   },
   "cash": {
     "title": "Cash limits",
@@ -77,7 +78,10 @@
     "approvalOh": "OH approval (hours)",
     "approvalMd": "MD approval (hours)",
     "takeoverOpen": "Takeover money at risk (hours)",
-    "goldInTransit": "Gold in transit (hours)"
+    "goldInTransit": "Gold in transit (hours)",
+    "appraisalCheck": "Appraiser check (hours)",
+    "payoutPrepare": "Prepare payout (hours)",
+    "payoutCheck": "Check payout (hours)"
   },
   "limits": {
     "title": "Customer and KYC limits",
@@ -120,5 +124,13 @@
     "title": "Imported sheet details",
     "desc": "An uploaded sheet file and the copy of each of its rows (names, phones, addresses, dates of birth) are kept this many days after the import is committed — or after the upload, for an import that was never committed — and then deleted. The issues, decisions and totals stay.",
     "label": "Keep imported row details for (days)"
+  },
+  "lending": {
+    "appraisalTitle": "Appraisal settings",
+    "appraisalDesc": "How the recommended scheme is picked, and how old the gold rate may be when a loan is booked. Both must be chosen by an MD: until then there is no recommendation, and loans cannot be booked.",
+    "appraisalLink": "Open appraisal settings",
+    "escalationTitle": "Overdue approval steps",
+    "escalationDesc": "Each role’s department, and how many hours after a step’s deadline it goes to the department head and then the OH.",
+    "escalationLink": "Open escalation settings"
   }
 }

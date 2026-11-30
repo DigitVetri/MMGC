@@ -1,0 +1,26 @@
+{
+  "name": "@mmgc/pdf",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@mmgc/db": "workspace:*",
+    "@mmgc/domain": "workspace:*",
+    "@mmgc/platform": "workspace:*",
+    "pdfkit": "0.20.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@expo-google-fonts/noto-sans-tamil": "0.4.3",
+    "@types/pdfkit": "0.17.7",
+    "fast-check": "4.10.2",
+    "pg": "^8.23.1",
+    "unpdf": "1.9.1"
+  }
+}

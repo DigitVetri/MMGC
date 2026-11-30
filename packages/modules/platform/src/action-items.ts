@@ -58,6 +58,22 @@ export const ACTION_ITEM_KINDS = {
   'security.repeatedLocks': { manualDone: false },
   'security.unknownIpThrottled': { manualDone: false },
   'security.noAadhaarCertificate': { manualDone: false },
+  // Stage 3a. Waiting appraisals close when taken / withdrawn / cancelled; the hand-back (completed) also closes when the
+  // appraisal is used, reopened or cancelled, but the person may dismiss it (a customer who walks away clears nothing).
+  'appraisal.waiting': { manualDone: false },
+  'appraisal.completed': { manualDone: true },
+  // Compliance reviews a photo seen on another customer's jewel; no system condition clears it (the close is audited).
+  'appraisal.duplicatePhoto': { manualDone: true },
+  // Approval steps: closed by the decision, the reassignment, the resubmit / cancel, or a run with nothing blocked.
+  'workflow.stepPending': { manualDone: false },
+  'workflow.stepOverdue': { manualDone: false },
+  'workflow.escalated': { manualDone: false },
+  'workflow.escalationBlocked': { manualDone: false },
+  'workflow.returned': { manualDone: false },
+  // Closed when the MD approves or rejects the reversal.
+  'ledger.reversalRequested': { manualDone: false },
+  // D-7: a booked loan's documents failed repeatedly; closes when they are generated (worker or "Generate documents again").
+  'payout.loanDocumentsFailed': { manualDone: false },
 } as const satisfies Record<string, { manualDone: boolean }>;
 export type ActionItemKind = keyof typeof ACTION_ITEM_KINDS;
 
@@ -87,6 +103,15 @@ export async function createActionItem(db: DbOrTx, input: ActionItemInput): Prom
     .onConflictDoNothing()
     .returning({ id: actionItems.id });
   return row ?? null;
+}
+
+/**
+ * Refreshes the params of the OPEN item with this dedupe key (e.g. a retry count and the newest failure reference), so
+ * the item never shows stale details while its first copy stays open. No-op when none is open.
+ */
+export async function refreshOpenActionItemParams(db: DbOrTx, dedupeKey: string, params: Record<string, unknown>): Promise<void> {
+  await db.update(actionItems).set({ params: (toAuditJson(params) as Record<string, unknown>) ?? {} })
+    .where(and(eq(actionItems.dedupeKey, dedupeKey), isNull(actionItems.doneAt)));
 }
 
 function reaches(actor: Actor) {

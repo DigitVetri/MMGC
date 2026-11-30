@@ -25,6 +25,7 @@
   },
   "devDependencies": {
     "@types/sax": "^1.2.7",
-    "pg": "^8.23.1"
+    "pg": "^8.23.1",
+    "@mmgc/ledger": "workspace:*"
   }
 }

@@ -14,7 +14,7 @@
   "statusStarterPin": "Starter PIN",
   "status2fa": "2-step on",
   "isHead": "Head of department",
-  "privilegedHint": "Only an MD can give or change the MD, OH, Accounts, Compliance, IT Admin or HR Admin roles.",
+  "privilegedHint": "Only an MD can give or change the MD, OH, Appraiser, Accounts, Compliance, IT Admin or HR Admin roles.",
   "create": "Create staff member",
   "starterPinNotice": "Give this starter PIN to {name} in person: {pin}",
   "starterPinOnce": "It is shown only once. They must choose their own PIN when they first sign in.",

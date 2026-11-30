@@ -6,7 +6,7 @@ import {
 } from '@mmgc/db';
 import {
   CUSTOMER_LANGUAGES, GENDERS, MOBILE_MATCH_RESULTS, NAME_MATCH_THRESHOLD, isIsoDate, isUuid, isValidAadhaar, isValidBankAccount,
-  isValidIfsc, isValidPan, isValidPincode, maskAadhaar, maskAccount, maskPan, nameSimilarity, normaliseAadhaar, normaliseIfsc,
+  isValidIfsc, isValidPan, isValidPincode, maskAadhaar, maskAccount, maskPan, maskUpiId, normaliseUpiId, UPI_ID_PATTERN, nameSimilarity, normaliseAadhaar, normaliseIfsc,
   normaliseName, normalisePan, normalizeMobile, todayIST, type AadhaarQrStatus, type KycKind, type RiskFlag,
 } from '@mmgc/domain';
 import {
@@ -113,6 +113,7 @@ const detailFields = {
       bankName: optText(80),
     })
     .nullish(),
+  upiId: blank(z.string().trim().regex(UPI_ID_PATTERN, 'Enter the UPI id, like name@bank').transform(normaliseUpiId)),
   preferredLanguage: z.enum(CUSTOMER_LANGUAGES, 'Pick a language').optional(),
   referralPartnerId: blank(z.uuid('Pick a referral partner')),
 };
@@ -199,8 +200,8 @@ function auditView(c: Partial<CustomerRow>): Record<string, unknown> {
   return out;
 }
 
-const maskedKyc = (kind: KycKind, last4: string) =>
-  kind === 'AADHAAR' ? maskAadhaar(last4) : kind === 'PAN' ? maskPan(last4) : maskAccount(last4);
+const maskedKyc = (kind: KycKind, last4: string, upiHandle: string | null) =>
+  kind === 'AADHAAR' ? maskAadhaar(last4) : kind === 'PAN' ? maskPan(last4) : kind === 'UPI_ID' ? maskUpiId(last4, upiHandle ?? '') : maskAccount(last4);
 
 async function currentKyc(db: DbOrTx, customerId: string): Promise<KycMaskedRow[]> {
   const rows = await db
@@ -209,7 +210,8 @@ async function currentKyc(db: DbOrTx, customerId: string): Promise<KycMaskedRow[
     .where(and(eq(kycSecrets.customerId, customerId), isNull(kycSecrets.supersededAt)))
     .orderBy(asc(kycSecrets.kind), desc(kycSecrets.createdAt));
   return rows.map((r) => ({
-    id: r.id, kind: r.kind, last4: r.last4, masked: maskedKyc(r.kind, r.last4), ifsc: r.ifsc, bankName: r.bankName, createdAt: r.createdAt,
+    id: r.id, kind: r.kind, last4: r.last4, masked: maskedKyc(r.kind, r.last4, r.upiHandle), ifsc: r.ifsc, bankName: r.bankName, upiHandle: r.upiHandle,
+    createdAt: r.createdAt,
   }));
 }
 
@@ -232,6 +234,8 @@ interface DedupeKeys {
   panHash: string | null;
   /** Bank account lookup hash (a joint account is a reason to override, not to skip the warning). */
   bankAccountHash?: string | null;
+  /** UPI id lookup hash (decision Q5: the same duplicate rule as a bank account). */
+  upiIdHash?: string | null;
   excludeCustomerId: string | null;
 }
 
@@ -249,6 +253,7 @@ async function collectCandidates(db: DbOrTx, actor: Actor, k: DedupeKeys): Promi
   }
   for (const [kind, hash, reason] of [
     ['PAN', k.panHash, 'SAME_PAN'], ['AADHAAR', k.aadhaarHash, 'SAME_AADHAAR'], ['BANK_ACCOUNT', k.bankAccountHash ?? null, 'SAME_BANK_ACCOUNT'],
+    ['UPI_ID', k.upiIdHash ?? null, 'SAME_UPI_ID'],
   ] as const) {
     if (!hash) continue;
     const rows = await db
@@ -295,7 +300,7 @@ async function requireDuplicateOverride(
 ): Promise<DuplicateCandidate[]> {
   // m5: an identity number about to be saved: take the identity-vault lock BEFORE looking, so an import commit running
   // now is either seen (it committed first) or sees this save (it waits for it).
-  if (keys.aadhaarHash || keys.panHash || keys.bankAccountHash) await lockIdentityVault(db, 'WRITE');
+  if (keys.aadhaarHash || keys.panHash || keys.bankAccountHash || keys.upiIdHash) await lockIdentityVault(db, 'WRITE');
   const candidates = await collectCandidates(db, actor, keys);
   if (candidates.length === 0) return [];
   const covered = new Set(override?.candidateIds ?? []);
@@ -479,6 +484,7 @@ export async function registerCustomer(db: DbOrTx, actor: Actor, input: unknown)
       aadhaarHash: data.aadhaarNumber ? lookupHash('AADHAAR', data.aadhaarNumber) : null,
       panHash: data.pan ? lookupHash('PAN', data.pan) : null,
       bankAccountHash: data.bankAccount ? lookupHash('BANK_ACCOUNT', data.bankAccount.accountNumber) : null,
+      upiIdHash: data.upiId ? lookupHash('UPI_ID', data.upiId) : null,
       excludeCustomerId: null,
     }, data.duplicateOverride);
     const override = candidates.length ? data.duplicateOverride! : null;
@@ -525,6 +531,7 @@ export async function registerCustomer(db: DbOrTx, actor: Actor, input: unknown)
     if (data.aadhaarNumber) await store('AADHAAR', data.aadhaarNumber);
     if (data.pan) await store('PAN', data.pan);
     if (data.bankAccount) await store('BANK_ACCOUNT', data.bankAccount.accountNumber, { ifsc: data.bankAccount.ifsc, bankName: data.bankAccount.bankName ?? null });
+    if (data.upiId) await store('UPI_ID', data.upiId);
 
     const candidateCids = candidates.map((c) => c.cid);
     await recordCustomerEvent(tx, {
@@ -629,6 +636,16 @@ export async function updateCustomer(db: DbOrTx, actor: Actor, customerId: strin
         .where(and(eq(kycSecrets.customerId, ref.id), eq(kycSecrets.kind, 'BANK_ACCOUNT'), eq(kycSecrets.lookupHash, h), isNull(kycSecrets.supersededAt)));
       if (!same) bankAccountHash = h;
     }
+    // A UPI id already on file for this customer is not new either (decision Q5: UPI ids are kept like bank accounts).
+    let upiIdHash: string | null = null;
+    if (data.upiId) {
+      const h = lookupHash('UPI_ID', data.upiId);
+      const [same] = await tx
+        .select({ id: kycSecrets.id })
+        .from(kycSecrets)
+        .where(and(eq(kycSecrets.customerId, ref.id), eq(kycSecrets.kind, 'UPI_ID'), eq(kycSecrets.lookupHash, h), isNull(kycSecrets.supersededAt)));
+      if (!same) upiIdHash = h;
+    }
 
     // Duplicate warning for what changed only (an unrelated edit never re-warns): a confirmed override is required.
     const nameOrDob = 'fullName' in patch || 'dob' in patch;
@@ -641,6 +658,7 @@ export async function updateCustomer(db: DbOrTx, actor: Actor, customerId: strin
       aadhaarHash,
       panHash,
       bankAccountHash,
+      upiIdHash,
       excludeCustomerId: ref.id,
     }, data.duplicateOverride);
 
@@ -674,6 +692,10 @@ export async function updateCustomer(db: DbOrTx, actor: Actor, customerId: strin
         customerId: ref.id, kind: 'BANK_ACCOUNT', value: data.bankAccount.accountNumber, ifsc: data.bankAccount.ifsc, bankName: data.bankAccount.bankName ?? null,
       });
       kyc.push({ kind: 'BANK_ACCOUNT', last4: s.last4 });
+    }
+    if (data.upiId && upiIdHash) {
+      const s = await storeKycSecret(tx, actor, { customerId: ref.id, kind: 'UPI_ID', value: data.upiId });
+      kyc.push({ kind: 'UPI_ID', last4: s.last4 });
     }
 
     const fields = Object.keys(before);

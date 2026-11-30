@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { aiCalls, and, auditLog, customers, eq, inArray, kycSecrets } from '@mmgc/db';
 import { FakeAiProvider } from '@mmgc/ai';
-import { RESTRICTED_DOCUMENT_TYPES } from '@mmgc/domain';
+import { CUSTOMER_UPLOAD_DOCUMENT_TYPES, RESTRICTED_DOCUMENT_TYPES } from '@mmgc/domain';
 import { ConflictError, ForbiddenError, TwoPersonViolation, ValidationError, updateSetting } from '@mmgc/platform';
 import { makeStaff, type TestStaff } from '@mmgc/platform/testing';
 import { revealKycSecret, storeKycSecret } from '@mmgc/customers';
@@ -45,7 +45,8 @@ afterAll(async () => { await t.drop(); });
 describe('restricted document images (C1)', () => {
   it('no one but Compliance can open an identity document, passbook, cheque or OTHER image (C1 + m4); a face photo stays open to customer readers', async () => {
     const c = await newCustomer();
-    for (const type of RESTRICTED_DOCUMENT_TYPES) {
+    // PAYMENT_PROOF (3a) is restricted too, but filed by the payout (not uploadable here): covered by the domain test.
+    for (const type of RESTRICTED_DOCUMENT_TYPES.filter((x) => (CUSTOMER_UPLOAD_DOCUMENT_TYPES as readonly string[]).includes(x))) {
       const d = await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type, file: jpeg() });
       for (const who of [ops, md, appraiser]) {
         await expect(getDocumentFile(t.db, s3, who.actor, d.documentId)).rejects.toThrow(/Only Compliance can open it/);

@@ -2,10 +2,10 @@
 // for every way a PAN, bank account or phone enters, and the decision-30-Nov settings that replace constants.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
-import { and, auditLog, customerPhones, customers, eq, sql } from '@mmgc/db';
+import { and, auditLog, customerEvents, customerPhones, customers, eq, kycSecrets, sql } from '@mmgc/db';
 import { ConflictError, ValidationError, updateSetting } from '@mmgc/platform';
 import { makeStaff, type TestStaff } from '@mmgc/platform/testing';
-import { DuplicateCustomerError, addCustomerPhone, findDuplicateCandidates, registerCustomer, updateCustomer, updateCustomerPhone } from './customers';
+import { DuplicateCustomerError, addCustomerPhone, findDuplicateCandidates, listKycMasked, registerCustomer, updateCustomer, updateCustomerPhone } from './customers';
 import { lockIdentityVault, storeKycSecret } from './vault';
 
 const LETTERS = 'abcdefghijklmnopqrstuvwxyz';
@@ -96,6 +96,37 @@ describe('the same gate for a bank account on every path (I2)', () => {
     expect(c!.riskFlags).toContain('DUPLICATE_OVERRIDDEN');
     const other = await registerCustomer(t.db, ops.actor, base());
     await expect(updateCustomer(t.db, ops.actor, other.customerId, { bankAccount: account }, 1)).rejects.toThrow(DuplicateCustomerError);
+  });
+});
+
+describe('decision Q5: the customer’s own UPI ids are kept in the vault like bank accounts', () => {
+  it('saved encrypted with a lookup hash, shown masked, audited without the id, several allowed; the same id on another customer needs the override', async () => {
+    const name = `${word()}.${seq++}`;
+    const upi = `${name}9876543210@OKAxis`;
+    const c = await registerCustomer(t.db, ops.actor, base({ upiId: upi }));
+    const [row] = await t.db.select().from(kycSecrets).where(and(eq(kycSecrets.customerId, c.customerId), eq(kycSecrets.kind, 'UPI_ID')));
+    expect(row).toMatchObject({ last4: '3210', upiHandle: 'okaxis', supersededAt: null });
+    expect(row!.ciphertext.startsWith('v2.')).toBe(true);
+    expect(row!.ciphertext).not.toContain('9876543210');
+    expect((await listKycMasked(t.db, ops.actor, c.customerId)).find((k) => k.kind === 'UPI_ID')).toMatchObject({ masked: '••3210@okaxis' });
+    // A second UPI id adds to the first (like bank accounts); the same id again (any case) is not stored twice.
+    await updateCustomer(t.db, ops.actor, c.customerId, { upiId: `${name}@ybl` }, 1);
+    await updateCustomer(t.db, ops.actor, c.customerId, { upiId: upi.toUpperCase() }, 2);
+    const current = await t.db.select().from(kycSecrets).where(and(eq(kycSecrets.customerId, c.customerId), eq(kycSecrets.kind, 'UPI_ID')));
+    expect(current.map((r) => r.upiHandle).sort()).toEqual(['okaxis', 'ybl']);
+    // The change is audited and on the timeline, never with the full id.
+    const audits = await t.db.select().from(auditLog).where(and(eq(auditLog.entityId, c.customerId), eq(auditLog.action, 'customer.updated')));
+    expect(audits.length).toBeGreaterThan(0);
+    expect(JSON.stringify(audits.map((a) => a.after))).not.toContain(name);
+    const events = await t.db.select().from(customerEvents).where(and(eq(customerEvents.customerId, c.customerId), eq(customerEvents.kind, 'KYC_STORED')));
+    expect(events.map((e) => e.summary)).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'UPI_ID' })]));
+    expect(JSON.stringify(events.map((e) => e.summary))).not.toContain(name);
+    // Duplicate rule as for a bank account.
+    const err = await registerCustomer(t.db, ops.actor, base({ upiId: upi })).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(DuplicateCustomerError);
+    expect((err as DuplicateCustomerError).candidates).toEqual([expect.objectContaining({ customerId: c.customerId, reasons: ['SAME_UPI_ID'] })]);
+    // A malformed id is refused with a field message.
+    await expect(updateCustomer(t.db, ops.actor, c.customerId, { upiId: 'not a upi' }, 3)).rejects.toThrow(ValidationError);
   });
 });
 

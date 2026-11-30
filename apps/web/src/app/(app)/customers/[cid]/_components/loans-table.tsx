@@ -1,5 +1,6 @@
 'use client';
 // Owner: T4. F4 grouped loans table: groups by type with subtotal rows, expandable rows, running # + S.No (F1).
+import Link from 'next/link';
 import { Fragment, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { Badge, Money, type BadgeTone } from '@mmgc/ui';
@@ -25,6 +26,10 @@ export interface LoanRowView extends LoanTotalsView {
   support: string | null;
   /** The balance could not be read from the loan's events (shown as zero, flagged). */
   unreadable: boolean;
+  /** The loan page (3a: loanHref), when the viewer may open it. */
+  href: string | null;
+  /** Imported loans still on their sheet figures: why (shown under the as-of date), e.g. "Scheme not assigned yet". */
+  pendingNote: string | null;
   /** Imported loans: what the old sheet said, as label + value (money already formatted on the server). */
   legacy: { label: string; value: string }[];
 }
@@ -93,7 +98,11 @@ export function GroupedLoansTable({ groups, grand }: { groups: LoanGroupView[]; 
                       <td data-label={tc('number')} className="px-3 py-2 text-right tabular-nums text-muted">{running}</td>
                       <td data-label={t('sno')} className="px-3 py-2 tabular-nums">{l.sno ?? '—'}</td>
                       <td data-label={t('subHead')} className="px-3 py-2">
-                        <span className="font-medium text-ink">{l.subHead}</span>
+                        {l.href ? (
+                          <Link href={l.href} className="inline-flex min-h-11 items-center font-medium text-accent-ink underline underline-offset-2 sm:min-h-0">
+                            {l.subHead}
+                          </Link>
+                        ) : <span className="font-medium text-ink">{l.subHead}</span>}
                         <span className="ml-2 text-xs text-muted">{l.concern}</span>
                       </td>
                       <td data-label={t('status')} className="px-3 py-2"><Badge tone={STATUS_TONE[l.status]}>{ts(l.status)}</Badge></td>
@@ -103,6 +112,7 @@ export function GroupedLoansTable({ groups, grand }: { groups: LoanGroupView[]; 
                       <td data-label={t('totalDue')} className="px-3 py-2 text-right">{money(l.total, true)}</td>
                       <td data-label={t('asOf')} className="px-3 py-2 tabular-nums">
                         {l.unreadable ? <Badge tone="danger">{t('unreadable')}</Badge> : l.asOf ?? notSet}
+                        {!l.unreadable && l.pendingNote && <span className="block text-xs text-muted">{l.pendingNote}</span>}
                       </td>
                       <td className="px-3 py-1 text-right">
                         <button

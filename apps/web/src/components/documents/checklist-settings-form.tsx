@@ -3,7 +3,7 @@
 // settings action (settings.manage, idempotent, versioned, audited).
 import { useState } from 'react';
 import { useFormatter, useTranslations } from 'next-intl';
-import { DOCUMENT_TYPES, type DocumentType } from '@mmgc/domain';
+import { CUSTOMER_UPLOAD_DOCUMENT_TYPES, type DocumentType } from '@mmgc/domain';
 import { Alert, Button, Card, Field, Input, Select } from '@mmgc/ui';
 import { useFormAction } from '@/components/use-form-action';
 import { IDLE, type ActionState } from '@/lib/action-state';
@@ -76,7 +76,7 @@ export function ChecklistSettingsForm({ value, meta }: { value: ChecklistTemplat
                 <Field label={t('documentType')} htmlFor={`id-${i.key}`}>
                   <Select id={`id-${i.key}`} value={i.documentType ?? ''} onChange={(e) => setItem(c.key, i.key, { documentType: (e.target.value || null) as DocumentType | null })}>
                     <option value="">{t('paperOnly')}</option>
-                    {DOCUMENT_TYPES.map((d) => <option key={d} value={d}>{td(d)}</option>)}
+                    {CUSTOMER_UPLOAD_DOCUMENT_TYPES.map((d) => <option key={d} value={d}>{td(d)}</option>)}
                   </Select>
                 </Field>
                 <label className="inline-flex min-h-11 items-center gap-2 text-sm sm:min-h-10">

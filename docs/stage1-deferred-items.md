@@ -3,7 +3,7 @@
 Source: Stage 1 final whole-branch review (Nov 2026). Each item names the stage that must handle it.
 
 ## Decided (product owner)
-- **2-step for IT Admin and HR Admin: required.** Both now sign in with an authenticator code or passkey, like MD/OH/Accounts/Compliance (`MFA_REQUIRED_ROLES`). `PRIVILEGED_ROLES` follows, so HR Admin is now MD-only to grant or reset (closes "HR can create HR admins"). Revisit when Stage 3 gives custody/approval powers to Appraiser/Locker/Banker/Investment roles.
+- **2-step for IT Admin and HR Admin: required.** Both now sign in with an authenticator code or passkey, like MD/OH/Accounts/Compliance (`MFA_REQUIRED_ROLES`). `PRIVILEGED_ROLES` follows, so HR Admin is now MD-only to grant or reset (closes "HR can create HR admins"). Revisit when Stage 3 gives custody/approval powers to Appraiser/Locker/Banker/Investment roles. **Appraiser: done (28 Nov 2026, product decision)** — Stage 3a gives the Appraiser the chain's check step, so APPRAISER is in `MFA_REQUIRED_ROLES` and therefore MD-only to grant. Locker/Banker/Investment: revisit in Stages 4/7.
 
 ## Stage 2 (customers, KYC, import) — first tasks
 - **D1 Data scope:** read services take no `Actor`; branch scope (`Actor.branchId`) is unused; `can()` is global. Decide `can(actor, perm, { branchId })` and pass `Actor` to every read service before customers exist. Audit every Aadhaar reveal.

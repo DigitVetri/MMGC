@@ -4,7 +4,9 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { S3Client } from '@aws-sdk/client-s3';
-import { deleteObjects, downloadToFile, ensureBucket, filesBucket, getObjectBytes, listObjects, putObject, s3FromEnv, uploadStream } from './storage';
+import {
+  deleteObjects, downloadToFile, ensureBucket, filesBucket, filesS3, getObjectBytes, isNoSuchKey, listObjects, putObject, s3FromEnv, uploadStream,
+} from './storage';
 
 // Runs only against a local S3-compatible store (SeaweedFS via docker compose) when S3_ENDPOINT is set.
 describe.skipIf(!process.env.S3_ENDPOINT)('storage (S3 round-trip)', () => {
@@ -64,6 +66,23 @@ describe('storage error handling (no network)', () => {
     });
     await expect(ensureBucket(s3, 'b')).rejects.toThrow(/Forbidden/);
     expect(calls).toEqual(['HeadBucketCommand']);
+  });
+
+  it('isNoSuchKey: the one "object is missing" rule (served as 404, printed as "could not be printed")', () => {
+    expect(isNoSuchKey(named('NoSuchKey', 404))).toBe(true);
+    expect(isNoSuchKey({ Code: 'NoSuchKey' })).toBe(true);
+    expect(isNoSuchKey(named('NotFound', 404))).toBe(true);
+    expect(isNoSuchKey(named('AccessDenied', 403))).toBe(false);
+    expect(isNoSuchKey(named('NoSuchBucket', 404))).toBe(false);
+    expect(isNoSuchKey(null)).toBe(false);
+  });
+});
+
+describe.skipIf(!process.env.S3_ENDPOINT)('filesS3', () => {
+  it('is one client per process for the files bucket (created on first use)', async () => {
+    process.env.S3_BUCKET_FILES ??= 'mmgc-files-test';
+    const a = await filesS3();
+    expect(await filesS3()).toBe(a);
   });
 });
 

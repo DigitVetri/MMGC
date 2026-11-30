@@ -131,6 +131,52 @@ describe('ensureAppDbUser (D10 ops step)', () => {
     expect(byTable.has('staff')).toBe(false);
   });
 
+  it('I4 (Stage 3a integration): the eight 3a append-only tables and the never-emptied ones are revoked for the app user (42501)', async () => {
+    const appendOnly3a: Record<string, string> = {
+      request_history: 'seq', approvals: 'round', approval_chain_versions: 'version', document_template_versions: 'version',
+      generated_documents: 'kind', ledger_transactions: 'narration', ledger_entries: 'line_no', loan_gold_rates: 'purity',
+    };
+    const guards = new Map((await appendOnlyGuards(owner)).map((g) => [g.table, g.privileges]));
+    for (const table of Object.keys(appendOnly3a)) expect(guards.get(table), table).toEqual(['UPDATE', 'DELETE', 'TRUNCATE']);
+    // Rows change but are never deleted or emptied (0016 + 0018's loan-documents outbox).
+    for (const table of ['requests', 'payouts', 'gold_lots', 'appraisals', 'ledger_accounts', 'loan_document_jobs']) {
+      expect(guards.get(table), table).toEqual(['DELETE', 'TRUNCATE']);
+    }
+    await ensureAppDbUser(owner, { user: USER, password: PASSWORD, database: new URL(t.url).pathname.slice(1) });
+    await asApp(async (c) => {
+      for (const [table, col] of Object.entries(appendOnly3a)) {
+        expect(await sqlState(c, `UPDATE ${table} SET ${col} = ${col} WHERE false`), `UPDATE ${table}`).toBe('42501');
+        expect(await sqlState(c, `DELETE FROM ${table} WHERE false`), `DELETE ${table}`).toBe('42501');
+        expect(await sqlState(c, `TRUNCATE ${table}`), `TRUNCATE ${table}`).toBe('42501');
+      }
+      for (const table of ['requests', 'payouts', 'loan_document_jobs']) {
+        expect(await sqlState(c, `DELETE FROM ${table} WHERE false`), `DELETE ${table}`).toBe('42501');
+      }
+      expect(await sqlState(c, `UPDATE loan_document_jobs SET attempts = attempts WHERE false`)).toBe('ok'); // the worker updates it
+    });
+  });
+
+  it('3a ledger runs as the app user: a posting and its reversal (no row lock that needs UPDATE on an append-only table)', async () => {
+    await ensureAppDbUser(owner, { user: USER, password: PASSWORD, database: new URL(t.url).pathname.slice(1) });
+    const { post, reverse, ensureAccount } = await import('@mmgc/ledger');
+    const [b] = (await owner.query(`INSERT INTO branches (code, name) VALUES ('LG', 'Ledger') RETURNING id`)).rows;
+    const [s] = (await owner.query(`INSERT INTO staff (name, mobile, pin_hash, branch_id, department) VALUES ('Acc', '9000099901', 'x', $1, 'ACCOUNTS') RETURNING id`, [b.id])).rows;
+    const { db: appDb, pool } = createDb(urlAs(USER, PASSWORD), { max: 1 });
+    try {
+      const actor = { staffId: s.id, roles: ['MD' as const], branchId: b.id, ip: null };
+      await ensureAccount(appDb, { code: 'CASH:LG', name: 'Cash', type: 'ASSET', kind: 'CASH', branchId: b.id });
+      await ensureAccount(appDb, { code: 'SUSPENSE', name: 'Suspense', type: 'LIABILITY', kind: 'SUSPENSE' });
+      const p = await post(appDb, actor, {
+        kind: 'ADJUSTMENT', businessDate: '2026-11-30', narration: 'App-user posting', branchId: b.id,
+        entries: [{ accountCode: 'CASH:LG', side: 'DR', amountPaise: 100n }, { accountCode: 'SUSPENSE', side: 'CR', amountPaise: 100n }],
+      });
+      const r = await reverse(appDb, actor, { transactionId: p.transactionId, reason: 'Wrong account', businessDate: '2026-11-30' });
+      expect(r.transactionId).toEqual(expect.any(String));
+    } finally {
+      await pool.end();
+    }
+  });
+
   it('I4: a table a later migration makes append-only (as Stage 3a does) is revoked on the next run, without a code change', async () => {
     await owner.query(`CREATE TABLE public.ledger_entries_t (id int, amount bigint)`);
     await owner.query(`CREATE TRIGGER ledger_entries_t_no_change BEFORE UPDATE OR DELETE ON public.ledger_entries_t FOR EACH ROW EXECUTE FUNCTION forbid_mutation()`);

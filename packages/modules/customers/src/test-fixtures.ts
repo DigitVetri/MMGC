@@ -1,6 +1,7 @@
 // Test-only helpers for T4 tests: rows are inserted directly (T2's registerCustomer and T5's importer are stubs until merge).
+import { randomBytes } from 'node:crypto';
 import {
-  branches, concerns, customerPhones, customers, eq, loanEvents, loans, staff, type Db,
+  branches, concerns, customerPhones, customers, eq, importBatches, loanEvents, loans, staff, type Db,
 } from '@mmgc/db';
 import { normaliseName, type LoanStatus, type LoanType, type Role } from '@mmgc/domain';
 import { lookupHash, type Actor } from '@mmgc/platform';
@@ -38,6 +39,28 @@ export async function insertCustomer(
   return { id: c!.id, cid, fullName };
 }
 
+const testBatches = new WeakMap<Db, Promise<string>>();
+/**
+ * One committed import batch per test database for fixture loans. Stage 2's loans all come from the import (an
+ * OPENING_BALANCE event); since Stage 3a a NATIVE loan needs a bookable scheme version and is booked by the payout check.
+ */
+export function testImportBatch(db: Db): Promise<string> {
+  let p = testBatches.get(db);
+  if (!p) {
+    p = (async () => {
+      const md = await makeStaff(db, { roles: ['MD'] });
+      const [b] = await db.insert(importBatches).values({
+        fileName: 'fixture.xlsx', fileSha256: randomBytes(32).toString('hex'), s3Key: 'imports/fixture.xlsx', mime: 'application/octet-stream',
+        sizeBytes: 1, status: 'COMMITTED', uploadedBy: md.id, acceptedBy: md.id, acceptedAt: new Date(), committedBy: md.id, committedAt: new Date(),
+      }).returning({ id: importBatches.id });
+      return b!.id;
+    })();
+    testBatches.set(db, p);
+  }
+  return p;
+}
+
+/** An imported loan (source IMPORT), with an OPENING_BALANCE event when a pending amount is given. */
 export async function insertLoan(
   db: Db,
   opts: {
@@ -49,7 +72,7 @@ export async function insertLoan(
 ): Promise<{ id: string }> {
   const [l] = await db.insert(loans).values({
     customerId: opts.customerId, concernId: opts.concernId, type: opts.type, subHead: opts.subHead, principalPaise: opts.principal,
-    status: opts.status ?? 'OPEN', legacySno: opts.legacySno ?? null, source: 'NATIVE',
+    status: opts.status ?? 'OPEN', legacySno: opts.legacySno ?? null, source: 'IMPORT', importBatchId: await testImportBatch(db),
     followByStaffId: opts.followByStaffId ?? null, supportStaffId: opts.supportStaffId ?? null,
     roiBpsPerMonth: opts.roiBps ?? null, loanDate: opts.loanDate ?? null, vehicleNo: opts.vehicleNo ?? null,
   }).returning();

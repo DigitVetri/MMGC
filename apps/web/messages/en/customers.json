@@ -38,7 +38,8 @@
   "kycKinds": {
     "AADHAAR": "Aadhaar",
     "PAN": "PAN",
-    "BANK_ACCOUNT": "Bank account"
+    "BANK_ACCOUNT": "Bank account",
+    "UPI_ID": "UPI id"
   },
   "detail": {
     "title": "Personal details",
@@ -108,7 +109,9 @@
     "savePhone": "Save number",
     "addPhone": "Add a number",
     "addPhoneSubmit": "Add number",
-    "maxPhones": "A customer can have at most {max} numbers."
+    "maxPhones": "A customer can have at most {max} numbers.",
+    "upiId": "Add a UPI id (optional)",
+    "upiIdHint": "The customer's own UPI id, like name@bank. It is kept in the secure vault and shown masked; UPI payouts go only to a saved id."
   },
   "verifyQr": {
     "title": "Aadhaar check",
@@ -167,5 +170,6 @@
     "confirm": "Close the QR check",
     "cancel": "Cancel",
     "closed": "The QR check is closed."
-  }
+  },
+  "unreadableLoans": "{count, plural, one {# loan not counted (balance cannot be worked out)} other {# loans not counted (balances cannot be worked out)}}"
 }

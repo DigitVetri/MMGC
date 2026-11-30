@@ -16,7 +16,9 @@ export interface CustomerListItem {
   phoneMasked: string | null;
   riskFlags: RiskFlag[];
   loans: number;
+  /** Readable loans only; `unreadableLoans` counts the ones left out (flagged, never a silent ₹0). */
   outstandingPaise: string;
+  unreadableLoans: number;
 }
 
 export interface CustomerPageData {
@@ -45,7 +47,7 @@ export async function loadCustomerPage(
       return {
         id: c.id, cid: c.cid, legacySno: c.legacySno, fullName: c.fullName, nickname: c.nickname, branchName: c.branchName,
         phoneMasked: c.primaryPhone ? maskPhonePartial(c.primaryPhone) : null, riskFlags: c.riskFlags,
-        loans: s?.loans ?? 0, outstandingPaise: (s?.outstandingPaise ?? 0n).toString(),
+        loans: s?.loans ?? 0, outstandingPaise: (s?.outstandingPaise ?? 0n).toString(), unreadableLoans: s?.unreadableLoans ?? 0,
       };
     }),
   };

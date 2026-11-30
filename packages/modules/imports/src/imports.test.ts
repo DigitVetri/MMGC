@@ -3,11 +3,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FakeAiProvider, type AiProvider, type ExplainIssuesInput, type SuggestColumnMappingInput } from '@mmgc/ai';
 import { nextCid, storeKycSecret, vaultAad } from '@mmgc/customers';
 import {
-  actionItems, aiCalls, and, auditLog, inArray, customerEvents, customerPhones, customers, eq, importBatches, importIssues, importRows, kycSecrets, loanEvents, loans, sql,
+  actionItems, aiCalls, and, auditLog, inArray, customerEvents, customerPhones, customers, eq, importBatches, importIssues, importRows, kycSecrets, ledgerAccounts, ledgerEntries, ledgerTransactions, loanEvents, loans, sql,
   staffAliases, type Db,
 } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
-import { deriveLoanBalance, type LoanEventLike } from '@mmgc/domain';
+import { openingBalanceOf, type LoanEventLike } from '@mmgc/domain';
+import { postPendingOpeningBalances } from '@mmgc/ledger';
 import { ConflictError, ForbiddenError, StaleEditError, ValidationError, decryptSecret, lookupHash, updateSetting } from '@mmgc/platform';
 import { makeStaff, seedBranch, seedConcern, type TestStaff } from '@mmgc/platform/testing';
 import type { MappingOptions } from './checks';
@@ -224,7 +225,7 @@ describe('clean sheet end to end', () => {
       for (const l of ls) {
         expect(l).toMatchObject({ source: 'IMPORT', status: 'OPEN', followByStaffId: dheepak.id });
         const ev = await db.select().from(loanEvents).where(eq(loanEvents.loanId, l.id));
-        total += deriveLoanBalance(ev as LoanEventLike[]).totalPaise;
+        total += openingBalanceOf(ev as LoanEventLike[]).totalPaise;
         expect(ev[0]).toMatchObject({ kind: 'OPENING_BALANCE', eventDate: '2026-11-27' });
       }
       expect(total).toBe(expectedPaise(c));
@@ -239,6 +240,29 @@ describe('clean sheet end to end', () => {
     const [b] = await db.select().from(importBatches).where(eq(importBatches.id, batchId));
     expect(b!.status).toBe('COMMITTED');
     expect((b!.committedTotals as { mismatches: unknown[] }).mismatches).toEqual([]);
+  });
+
+  it('3a imports ↔ ledger: the MD posts the opening balances once; the ledger equals the import’s committed totals to the paisa', async () => {
+    const [b] = await db.select().from(importBatches).where(eq(importBatches.id, batchId));
+    const totals = (b!.totals as { totals: { byType: Record<string, { pendingPrincipalPaise: string; pendingInterestPaise: string }> } }).totals;
+    const committed = b!.committedTotals as { perCustomerPaise: Record<string, string> };
+    const sheetPrincipal = Object.values(totals.byType).reduce((a, x) => a + BigInt(x.pendingPrincipalPaise), 0n);
+    const sheetInterest = Object.values(totals.byType).reduce((a, x) => a + BigInt(x.pendingInterestPaise), 0n);
+    expect(Object.values(committed.perCustomerPaise).reduce((a, x) => a + BigInt(x), 0n)).toBe(sheetPrincipal + sheetInterest);
+    const r = await postPendingOpeningBalances(db, md.actor);
+    expect(r.failed).toBe(0);
+    expect(r.posted).toBeGreaterThan(0);
+    const batchLoans = db.select({ id: loans.id }).from(loans).where(eq(loans.importBatchId, batchId));
+    const sums = await db.select({ kind: ledgerAccounts.kind, side: ledgerEntries.side, total: sql<string>`sum(${ledgerEntries.amountPaise})::text` })
+      .from(ledgerEntries).innerJoin(ledgerAccounts, eq(ledgerAccounts.id, ledgerEntries.accountId))
+      .innerJoin(ledgerTransactions, eq(ledgerTransactions.id, ledgerEntries.transactionId))
+      .where(and(eq(ledgerTransactions.kind, 'OPENING_BALANCE'), inArray(ledgerTransactions.loanId, batchLoans)))
+      .groupBy(ledgerAccounts.kind, ledgerEntries.side);
+    const of = (kind: string, side: string) => BigInt(sums.find((x) => x.kind === kind && x.side === side)?.total ?? '0');
+    expect(of('LOAN_PRINCIPAL', 'DR')).toBe(sheetPrincipal);
+    expect(of('INTEREST_RECEIVABLE', 'DR')).toBe(sheetInterest);
+    // Idempotent: a second run posts nothing more.
+    expect(await postPendingOpeningBalances(db, md.actor)).toMatchObject({ posted: 0, failed: 0 });
   });
 
   it('a committed file cannot be committed again, and re-uploading it returns the committed batch', async () => {

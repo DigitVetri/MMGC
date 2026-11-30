@@ -55,11 +55,31 @@ describe('action items', () => {
   });
 });
 
+describe('Stage 3a item kinds (integration)', () => {
+  it('every kind the 3a modules raise is registered; workflow, waiting and ledger items close only when the system sees them done', () => {
+    const kinds3a = {
+      'appraisal.waiting': false, 'appraisal.completed': true, 'appraisal.duplicatePhoto': true,
+      'workflow.stepPending': false, 'workflow.stepOverdue': false, 'workflow.escalated': false, 'workflow.escalationBlocked': false,
+      'workflow.returned': false, 'ledger.reversalRequested': false, 'payout.loanDocumentsFailed': false,
+    } as const;
+    for (const [kind, manualDone] of Object.entries(kinds3a)) {
+      expect(Object.hasOwn(ACTION_ITEM_KINDS, kind), kind).toBe(true);
+      expect(ACTION_ITEM_KINDS[kind as keyof typeof ACTION_ITEM_KINDS].manualDone, kind).toBe(manualDone);
+    }
+  });
+});
+
 describe('closing by hand (I5)', () => {
   it('only kinds declared dismissible can be marked done by hand; every manual close is audited', async () => {
     expect(Object.entries(ACTION_ITEM_KINDS).filter(([, k]) => k.manualDone).map(([kind]) => kind).sort())
       // customers.qrPhotoNotStored (N3): a reminder to upload the photo by hand after an S3 failure, closed by the person.
-      .toEqual(['customer360.complaintOverdue', 'customer360.mention', 'customers.qrPhotoNotStored', 'documents.rejected']);
+      // appraisal.completed (3a): the hand-back to Operations; it also closes itself when the appraisal is used, reopened
+      // or cancelled, but a customer who walks away leaves nothing to clear it. appraisal.duplicatePhoto (3a): Compliance's
+      // review of a photo seen on another customer's jewel — no system condition clears it; the person closes it (audited).
+      .toEqual([
+        'appraisal.completed', 'appraisal.duplicatePhoto', 'customer360.complaintOverdue', 'customer360.mention', 'customers.qrPhotoNotStored',
+        'documents.rejected',
+      ]);
     const mention = await createActionItem(t.db, { kind: 'customer360.mention', assigneeStaffId: ops.id, entityType: 'customer', entityId: null });
     expect(await completeActionItem(t.db, ops.actor, mention!.id)).toBe(true);
     const [audit] = await t.db.select().from(auditLog).where(and(eq(auditLog.action, 'actionItem.completed'), eq(auditLog.entityId, mention!.id)));

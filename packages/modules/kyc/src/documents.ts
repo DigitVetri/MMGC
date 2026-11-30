@@ -5,11 +5,12 @@ import { Zip, ZipDeflate, ZipPassThrough, strToU8 } from 'fflate';
 import { GetObjectCommand } from '@aws-sdk/client-s3';
 import { AiError, DOCUMENT_SCHEMAS, type AiProvider, type DocumentSchemaName, type ExtractedField } from '@mmgc/ai';
 import {
-  actionItems, alias, and, asc, auditLog, count, customers, desc, documents, eq, gt, gte, isNull, isUniqueViolation, kycSecrets, lte, isNotNull, sql, staff,
+  actionItems, alias, and, asc, auditLog, count, customers, desc, documents, eq, gt, gte, inArray, isNull, isUniqueViolation, kycSecrets, loans, lte,
+  isNotNull, not, sql, staff,
   type DbOrTx,
 } from '@mmgc/db';
 import {
-  DOCUMENT_CATEGORIES, DOCUMENT_SOURCES, DOCUMENT_TYPES, DOCUMENT_TYPE_CATEGORY, addDays, isIsoDate, isRestrictedDocumentType, isUuid, isValidBankAccount,
+  CUSTOMER_UPLOAD_DOCUMENT_TYPES, DOCUMENT_CATEGORIES, DOCUMENT_SOURCES, DOCUMENT_TYPE_CATEGORY, LOAN_DOCUMENT_TYPES, addDays, isIsoDate, isRestrictedDocumentType, isUuid, isValidBankAccount,
   isValidPan, maskAccount, maskPan, normalisePan, todayIST,
   type DocumentCategory, type DocumentSource, type DocumentType, type VerificationStatus,
 } from '@mmgc/domain';
@@ -98,7 +99,8 @@ const fieldMap = z.record(z.string().regex(/^[a-zA-Z][a-zA-Z0-9]{0,39}$/), z.str
 
 const uploadSchema = z.object({
   customerId: z.string().min(1),
-  type: z.enum(DOCUMENT_TYPES, { message: 'Choose the document type.' }),
+  // Stage 3a: loan PDFs and payout proofs are filed by the system, never uploaded here.
+  type: z.enum(CUSTOMER_UPLOAD_DOCUMENT_TYPES, { message: 'Choose the document type.' }),
   category: z.enum(DOCUMENT_CATEGORIES).optional(),
   file: z.object({
     bytes: z.instanceof(Uint8Array, { message: 'Choose a file to upload.' }),
@@ -232,7 +234,10 @@ export async function listCustomerDocuments(
     .from(documents)
     .innerJoin(uploader, eq(uploader.id, documents.uploadedBy))
     .leftJoin(verifier, eq(verifier.id, documents.verifiedBy))
-    .where(and(eq(documents.customerId, ref.id), isNull(documents.loanId), opts.includeSuperseded ? undefined : isNull(documents.supersededAt)))
+    .where(and(
+      eq(documents.customerId, ref.id), isNull(documents.loanId), not(inArray(documents.type, [...GENERATED_LOAN_DOCUMENT_TYPES])),
+      opts.includeSuperseded ? undefined : isNull(documents.supersededAt),
+    ))
     .orderBy(asc(documents.type), desc(documents.version), desc(documents.uploadedAt));
   return rows.map(({ fieldsConfirmedAt, ...r }) => ({
     ...r,
@@ -240,6 +245,34 @@ export async function listCustomerDocuments(
     confidence: (r.confidence as Record<string, number> | null) ?? null,
     fieldsConfirmed: fieldsConfirmedAt !== null,
   }));
+}
+
+/** The PDFs generated for a booked loan (a payout proof stays with the customer's documents: restricted, revealable). */
+const GENERATED_LOAN_DOCUMENT_TYPES = LOAN_DOCUMENT_TYPES.filter((t) => t !== 'PAYMENT_PROOF');
+
+export interface LoanDocumentRow {
+  id: string;
+  type: DocumentType;
+  loanId: string | null;
+  loanSubHead: string | null;
+  mime: string;
+  uploadedAt: Date;
+  restricted: boolean;
+}
+
+/**
+ * Stage 3a (integration): the PDFs generated for the customer's booked loans (agreement, appraisal slip, receipt), for
+ * the Documents tab's own list (customers.view, branch-scoped). Filed by the system: never verified or replaced there.
+ */
+export async function listCustomerLoanDocuments(db: DbOrTx, actor: Actor, customerId: string): Promise<LoanDocumentRow[]> {
+  const ref = await getCustomerRef(db, actor, customerId, 'customers.view');
+  const rows = await db
+    .select({ id: documents.id, type: documents.type, loanId: documents.loanId, loanSubHead: loans.subHead, mime: documents.mime, uploadedAt: documents.uploadedAt })
+    .from(documents)
+    .leftJoin(loans, eq(loans.id, documents.loanId))
+    .where(and(eq(documents.customerId, ref.id), inArray(documents.type, [...GENERATED_LOAN_DOCUMENT_TYPES]), isNull(documents.supersededAt)))
+    .orderBy(desc(documents.uploadedAt), asc(documents.type));
+  return rows.map((r) => ({ ...r, type: r.type as DocumentType, restricted: isRestrictedDocumentType(r.type as DocumentType) }));
 }
 
 /** The document row if it exists and its customer is in the actor's scope for `perm` (NotFound otherwise). */
@@ -262,8 +295,14 @@ async function loadDocument(
 const downloadName = (d: { originalName: string | null; type: DocumentType; version: number; mime: string }) =>
   d.originalName ?? `${d.type}-v${d.version}.${DOCUMENT_MIME_TYPES[d.mime as DocumentMime] ?? 'bin'}`;
 
-/** Categories whose views are audited (identity and bank documents). */
-const AUDITED_VIEW_CATEGORIES: ReadonlySet<DocumentCategory> = new Set(['IDENTITY', 'FINANCIAL']);
+/**
+ * Categories whose views are audited: identity and bank documents, and (Stage 3a, I-2) loan agreements. The loan's
+ * generated PDFs (agreement, appraisal slip, payout receipt) are audited whatever their category: they carry the
+ * customer's details and the loan's money, and this route is the one way they are downloaded (Customer 360 and the loan page).
+ */
+const AUDITED_VIEW_CATEGORIES: ReadonlySet<DocumentCategory> = new Set(['IDENTITY', 'FINANCIAL', 'LOAN_AGREEMENT']);
+const AUDITED_VIEW_TYPES: ReadonlySet<DocumentType> = new Set(GENERATED_LOAN_DOCUMENT_TYPES);
+const viewIsAudited = (d: { category: DocumentCategory; type: DocumentType }) => AUDITED_VIEW_CATEGORIES.has(d.category) || AUDITED_VIEW_TYPES.has(d.type);
 /** Repeated views by the same person within this window are one audit row (previews, reloads). */
 const VIEW_AUDIT_WINDOW = sql`interval '10 minutes'`;
 
@@ -337,15 +376,15 @@ export async function revealDocument(
 }
 
 /**
- * Bytes for viewing (customers.view, branch-scoped); audited 'document.viewed' for identity and financial documents,
- * at most once per staff member and document every 10 minutes. An image that shows a full ID number (C1) is served
+ * Bytes for viewing (customers.view, branch-scoped); audited 'document.viewed' for identity, financial and loan documents
+ * (viewIsAudited), at most once per staff member and document every 10 minutes. An image that shows a full ID number (C1) is served
  * only to Compliance within DOCUMENT_REVEAL_MINUTES of their revealDocument (ForbiddenError with a plain message otherwise).
  */
 export async function getDocumentFile(db: DbOrTx, s3: S3Client, actor: Actor, documentId: string): Promise<{ bytes: Uint8Array; mime: string; name: string }> {
   const { doc, ref } = await loadDocument(db, actor, documentId, 'customers.view');
   if (isRestrictedDocumentType(doc.type)) await assertDocumentRevealed(db, actor, doc, ref.branchId);
   const bytes = await getObjectBytes(s3, filesBucket(), doc.s3Key);
-  const [recent] = AUDITED_VIEW_CATEGORIES.has(doc.category)
+  const [recent] = viewIsAudited(doc)
     ? await db.select({ seq: auditLog.seq }).from(auditLog).where(and(
       eq(auditLog.action, 'document.viewed'), eq(auditLog.entityType, 'document'), eq(auditLog.entityId, doc.id), eq(auditLog.actorStaffId, actor.staffId),
       gt(auditLog.at, sql`now() - ${VIEW_AUDIT_WINDOW}`),
@@ -544,6 +583,10 @@ export async function verifyDocument(
   db: DbOrTx, actor: Actor, documentId: string, input: { decision: 'VERIFIED' | 'REJECTED'; reason?: string },
 ): Promise<void> {
   const { doc: seen, ref } = await loadDocument(db, actor, documentId, 'documents.verify');
+  // Stage 3a (integration): generated loan PDFs and payout proofs are not identity documents to verify.
+  if ((LOAN_DOCUMENT_TYPES as readonly string[]).includes(seen.type)) {
+    throw new ValidationError('Loan documents and payment proofs are not checked here: they come from the loan and its payout.');
+  }
   const p = parseInput(verifySchema, input);
   const selfVerified = seen.uploadedBy === actor.staffId;
   if (selfVerified && (await getSetting(db, 'documents.uploaderMayVerify')) !== true) throw new TwoPersonViolation('upload and verify the same document');

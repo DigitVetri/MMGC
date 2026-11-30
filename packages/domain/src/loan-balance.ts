@@ -28,7 +28,7 @@ export const openingBalancePayloadSchema = z.object({
 });
 export type OpeningBalancePayload = z.infer<typeof openingBalancePayloadSchema>;
 
-/** The shape deriveLoanBalance needs (a loan_events row fits). */
+/** The shape loanBalance needs (a loan_events row fits). */
 export interface LoanEventLike {
   /** Per-loan order, 1, 2, 3 … */
   seq: number;
@@ -43,7 +43,9 @@ export interface LoanEventLike {
 export interface LoanBalance {
   principalPaise: bigint;
   interestPaise: bigint;
-  /** principal + interest */
+  /** Penal interest (accrued native / anchored imported loans; 0 for an imported balance as of its sheet). */
+  penalPaise: bigint;
+  /** principal + interest + penal */
   totalPaise: bigint;
   /** Date the balance is valid for (latest event date), null with no events. */
   asOf: string | null;
@@ -57,34 +59,4 @@ export class LoanEventError extends Error {
     super(message);
     this.name = 'LoanEventError';
   }
-}
-
-/** A loan's balances, derived from its events — never stored as editable fields. */
-export function deriveLoanBalance(events: readonly LoanEventLike[]): LoanBalance {
-  const b: LoanBalance = {
-    principalPaise: 0n, interestPaise: 0n, totalPaise: 0n, asOf: null, monthsDue: null, lastPaidDate: null, lastPaidPaise: null,
-  };
-  let opened = false;
-  for (const e of [...events].sort((x, y) => x.seq - y.seq)) {
-    switch (e.kind) {
-      case 'OPENING_BALANCE': {
-        if (opened) throw new LoanEventError('A loan can have only one opening balance.');
-        if (e.principalPaise < 0n || e.interestPaise < 0n) throw new LoanEventError('An opening balance cannot be negative.');
-        const p = openingBalancePayloadSchema.safeParse(e.payload);
-        if (!p.success) throw new LoanEventError('The opening balance details could not be read.');
-        opened = true;
-        b.principalPaise = e.principalPaise;
-        b.interestPaise = e.interestPaise;
-        b.asOf = e.eventDate;
-        b.monthsDue = p.data.monthsDue;
-        b.lastPaidDate = p.data.lastPaidDate;
-        b.lastPaidPaise = p.data.lastPaidPaise === null ? null : BigInt(p.data.lastPaidPaise);
-        break;
-      }
-      default:
-        throw new LoanEventError(`Loan event ${e.kind} is not supported yet (Stage 3).`);
-    }
-  }
-  b.totalPaise = b.principalPaise + b.interestPaise;
-  return b;
 }

@@ -4,6 +4,7 @@ import { customers, eq, type DbOrTx } from '@mmgc/db';
 import { LOAN_TYPES, todayIST, type LoanStatus, type LoanType } from '@mmgc/domain';
 import { recordAudit, type Actor } from '@mmgc/platform';
 import { getCustomerRef } from './access';
+import { interestDueOf } from './loan-balances';
 import { listCustomerLoans } from './loans-read';
 import type { CustomerLoanRow } from './types';
 
@@ -11,7 +12,7 @@ export interface LoanGroupSubtotal {
   principalPaise: bigint;
   pendingPrincipalPaise: bigint;
   pendingInterestPaise: bigint;
-  /** pending principal + pending interest */
+  /** pending principal + pending interest (penal included) */
   totalPaise: bigint;
 }
 
@@ -26,7 +27,7 @@ const subtotalOf = (rows: readonly CustomerLoanRow[]): LoanGroupSubtotal => {
   for (const l of rows) {
     s.principalPaise += l.principalPaise;
     s.pendingPrincipalPaise += l.balance.principalPaise;
-    s.pendingInterestPaise += l.balance.interestPaise;
+    s.pendingInterestPaise += interestDueOf(l.balance); // penal is interest due too (so principal + interest = total)
     s.totalPaise += l.balance.totalPaise;
   }
   return s;
@@ -125,7 +126,7 @@ export async function buildLoansWorkbook(input: {
         { value: ++n, type: Number }, text(l.legacySno), text(L.types[l.type]), text(l.concernCode), text(l.subHead), text(L.statuses[l.status]),
         text(l.loanDate), l.roiBpsPerMonth === null ? null : { value: l.roiBpsPerMonth / 100, type: Number, format: '0.00' },
         money(l.principalPaise),
-        ...(l.balanceUnreadable ? [text(L.balanceUnreadable, true), null, null] : [money(b.principalPaise), money(b.interestPaise), money(b.totalPaise)]),
+        ...(l.balanceUnreadable ? [text(L.balanceUnreadable, true), null, null] : [money(b.principalPaise), money(interestDueOf(b)), money(b.totalPaise)]),
         text(b.asOf),
         b.monthsDue === null ? null : { value: b.monthsDue, type: Number }, text(b.lastPaidDate),
         b.lastPaidPaise === null ? null : money(b.lastPaidPaise),

@@ -3,7 +3,7 @@ import { alias, and, complaints, concerns, count, customers, eq, inArray, loans,
 import { LOAN_TYPES, type RiskFlag } from '@mmgc/domain';
 import { can, type Actor } from '@mmgc/platform';
 import { getCustomerRef } from './access';
-import { deriveLoanBalances } from './loan-balances';
+import { deriveLoanBalances, interestDueOf } from './loan-balances';
 import type { CustomerLoanRow, CustomerOverview, LoanTypeSplitRow } from './types';
 
 const followBy = alias(staff, 'follow_by');
@@ -31,12 +31,15 @@ async function loansFor(db: DbOrTx, customerId: string): Promise<CustomerLoanRow
   return rows
     .map((r) => {
       const d = balances.get(r.id)!;
-      return { ...r, legacyTerms: (r.legacyTerms ?? null) as Record<string, unknown> | null, balance: d.balance, balanceUnreadable: d.unreadable };
+      return {
+        ...r, legacyTerms: (r.legacyTerms ?? null) as Record<string, unknown> | null, balance: d.balance, balanceUnreadable: d.unreadable,
+        balanceKind: d.result.kind, balancePending: d.result.kind === 'IMPORTED' ? d.result.pending : null,
+      };
     })
     .sort((a, b) => typeOrder(a.type) - typeOrder(b.type) || subHeadCompare(a.subHead, b.subHead));
 }
 
-/** A customer's loans with balances from deriveLoanBalance(loan_events). loans.view, branch-scoped via the customer. */
+/** A customer's loans with balances from the one derivation (loan-balances.ts). loans.view, branch-scoped via the customer. */
 export async function listCustomerLoans(db: DbOrTx, actor: Actor, customerId: string): Promise<CustomerLoanRow[]> {
   const ref = await getCustomerRef(db, actor, customerId, 'loans.view');
   return loansFor(db, ref.id);
@@ -51,7 +54,8 @@ export function loanTypeSplit(loanRows: readonly CustomerLoanRow[]): LoanTypeSpl
       count: of.length,
       principalPaise: of.reduce((s, l) => s + l.principalPaise, 0n),
       outstandingPaise: of.reduce((s, l) => s + l.balance.principalPaise, 0n),
-      interestDuePaise: of.reduce((s, l) => s + l.balance.interestPaise, 0n),
+      // Interest due includes penal; an unreadable loan is zero here (flagged on screen).
+      interestDuePaise: of.reduce((s, l) => s + interestDueOf(l.balance), 0n),
     };
   });
 }
@@ -93,7 +97,7 @@ export async function getCustomerOverview(
   ]);
   return {
     outstandingPaise: loanRows.reduce((s, l) => s + l.balance.principalPaise, 0n),
-    interestDuePaise: loanRows.reduce((s, l) => s + l.balance.interestPaise, 0n),
+    interestDuePaise: loanRows.reduce((s, l) => s + interestDueOf(l.balance), 0n),
     worstLtvBps: null,
     riskFlags: (cust?.riskFlags ?? []) as RiskFlag[],
     missingDocuments,
