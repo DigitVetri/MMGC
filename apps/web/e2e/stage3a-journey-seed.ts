@@ -10,6 +10,7 @@ import { TEST_SCHEME_CONFIG_V2 } from '@mmgc/db/testing';
 import { todayIST } from '@mmgc/domain';
 import { E2E_DATABASE_URL, E2E_ENCRYPTION_KEY, E2E_LOOKUP_KEY } from './env';
 import { E2E } from './fixtures';
+import { ensureFinalAgreement } from './agreement-seed';
 
 // Letters only: loan.series names concerns by a 2–6 letter code.
 const CONCERN = { code: 'JRNY', name: 'E2E journey' };
@@ -47,6 +48,7 @@ export async function seedJourney(): Promise<JourneySeed> {
     // Required settings with no default — an MD's choices; test values (not MMGC rules).
     await ensureSetting(db, 'appraisal.maxRateAgeDays', 3, md.id);
     await ensureSetting(db, 'appraisal.bestFitRule', 'HIGHEST_ELIGIBLE_AMOUNT', md.id);
+    await ensureFinalAgreement(db, md.id); // decision Q4: booking needs a FINAL agreement
     await ensureSetting(db, 'loan.series', [{ concernCode: CONCERN.code, loanType: 'GOLD', prefix: 'EJ', nextNumber: 1, padding: 5 }], md.id);
     const [series] = await db.select().from(settings).where(eq(settings.key, 'loan.series')).orderBy(desc(settings.version)).limit(1);
     const list = (series?.value ?? []) as { concernCode: string }[];

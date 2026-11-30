@@ -115,8 +115,9 @@ describe('agreementForBooking: the version a new loan pins (security I-1)', () =
       const md2 = await makeStaff(own.db, { roles: ['MD'] });
       const add = (language: 'en' | 'ta', isDraft: boolean, expectedVersion: number) =>
         addTemplateVersion(own.db, md2.actor, { kind: 'LOAN_AGREEMENT', language, body: BODY, isDraft, expectedVersion });
-      // Seeded: DRAFT v1, v2 (English). No FINAL yet → PENDING Q4: today's behaviour (the newest version, drafts included).
-      expect((await agreementForBooking(own.db, 'en'))!.id).toBe((await currentTemplate(own.db, 'LOAN_AGREEMENT', 'en'))!.id);
+      // Seeded: DRAFT v1, v2 (English). Decision Q4: no FINAL in any language → nothing (booking is refused).
+      expect(await agreementForBooking(own.db, 'en')).toBeNull();
+      expect(await agreementForBooking(own.db, 'ta')).toBeNull();
       const v3 = await add('en', false, 2);
       const v4 = await add('en', true, 3);
       expect((await currentTemplate(own.db, 'LOAN_AGREEMENT', 'en'))!.id).toBe(v4.id); // the editor's newest version

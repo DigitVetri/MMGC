@@ -337,6 +337,24 @@ describe('checkPayout = booking (one transaction)', () => {
       expect(loan!.tpl).toBe(final.id);
     }
   });
+  it('decision Q4: with no FINAL agreement (customer’s language or English) booking is refused; nothing is booked', async () => {
+    const own = await createTestDb();
+    try {
+      const w2 = await setupPayoutWorld(own.db);
+      // setupPayoutWorld published an English FINAL; take it away again (test-only, past the append-only guard) so only the
+      // seeded DRAFT versions remain.
+      const r = await goldLoanAtPayout(own.db, w2);
+      const { payoutId } = await preparePayout(own.db, w2.acc1.actor, { ...cash(r.requestId, r.version), sourceAccountId: w2.cashAccountId });
+      const p = (await own.db.select().from(payouts).where(eq(payouts.id, payoutId)))[0]!;
+      await own.db.execute(sql`ALTER TABLE document_template_versions DISABLE TRIGGER USER`);
+      await own.db.execute(sql`DELETE FROM document_template_versions WHERE is_draft = false AND id NOT IN (SELECT agreement_template_id FROM loans WHERE agreement_template_id IS NOT NULL)`);
+      await own.db.execute(sql`ALTER TABLE document_template_versions ENABLE TRIGGER USER`);
+      await expect(checkPayout(own.db, w2.acc2.actor, { payoutId, expectedVersion: p.version })).rejects.toThrow('The MD must publish a final loan agreement first.');
+      expect(await own.db.select().from(loans)).toEqual([]);
+    } finally {
+      await own.drop();
+    }
+  });
   it('a stale screen is refused', async () => {
     const p = await prepared();
     await expect(checkPayout(t.db, w.acc2.actor, { payoutId: p.payoutId, expectedVersion: p.payout.version + 1 })).rejects.toBeInstanceOf(StaleEditError);

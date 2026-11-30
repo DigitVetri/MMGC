@@ -6,7 +6,7 @@ import {
 import {
   addDays, assertBookableSchemeConfig, disbursalPayloadSchema, goldLoanRequestDataSchema, isIsoDate, parseStoredSchemeConfig, SchemeConfigError,
 } from '@mmgc/domain';
-import { agreementForBooking } from '@mmgc/pdf';
+import { NO_FINAL_AGREEMENT_MESSAGE, agreementForBooking } from '@mmgc/pdf';
 import { ensureLoanAccounts, post, postDisbursal } from '@mmgc/ledger';
 import {
   ConflictError, NotFoundError, ValidationError, assertCan, getRequiredSetting, recordAudit, toAuditJson, type Actor,
@@ -108,7 +108,7 @@ export async function bookGoldLoan(tx: Tx, actor: Actor, input: BookGoldLoanInpu
   const [cust] = await tx.select({ language: customers.preferredLanguage }).from(customers).where(eq(customers.id, r.customerId));
   // The agreement version the loan pins: the latest FINAL (customer's language, else English) — agreementForBooking.
   const template = await agreementForBooking(tx, cust?.language ?? 'en');
-  if (!template) throw new ValidationError('There is no loan agreement template. Ask an MD to add one before booking.');
+  if (!template) throw new ValidationError(NO_FINAL_AGREEMENT_MESSAGE); // decision Q4: never booked with a draft
 
   // Numbers, gold lot, loan.
   const subHead = await nextLoanSubHead(tx, concern.code, 'GOLD');

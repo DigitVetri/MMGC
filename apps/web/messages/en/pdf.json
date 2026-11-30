@@ -9,6 +9,8 @@
   },
   "currentVersion": "Current {language} version: {version}",
   "noVersion": "There is no {language} version yet. Customers who prefer {language} get the English agreement until one is saved.",
+  "newLoansUse": "New loans for {language}-speaking customers use version {version} ({versionLanguage}, final).",
+  "noFinalAgreement": "No loan can be booked yet: there is no final loan agreement. Save a version without “Mark as DRAFT” once MMGC’s lawyer has approved the wording.",
   "fixedLayouts": "The appraisal slip and the payout receipt have a fixed layout. They print the company name, address and phone from Settings and the MMGC logo.",
   "startingFrom": "Starting from version {version} ({language}).",
   "body": "Wording",

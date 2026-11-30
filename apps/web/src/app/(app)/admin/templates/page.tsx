@@ -20,6 +20,9 @@ export default async function TemplatesPage({ searchParams }: { searchParams: SP
   const versions = await listTemplateVersions(getDb(), user.actor, 'LOAN_AGREEMENT');
   const latest = (l: TemplateLanguage) => versions.find((v) => v.language === l) ?? null;
   const current = latest(lang);
+  // Decision Q4: new loans pin the latest FINAL version (this language, else English); with none, booking is refused.
+  const latestFinal = (l: TemplateLanguage) => versions.find((v) => v.language === l && !v.isDraft) ?? null;
+  const forNewLoans = latestFinal(lang) ?? latestFinal('en');
   // A version is loaded only into the editor of its own language (?lang=ta&from=<an English version> is ignored).
   const from = sp.from ? versions.find((v) => v.id === sp.from && v.language === lang) ?? null : null;
   const start = from ?? current ?? latest('en');
@@ -29,6 +32,9 @@ export default async function TemplatesPage({ searchParams }: { searchParams: SP
   return (
     <div className="mx-auto max-w-5xl space-y-6">
       <PageHeader title={t('templatesTitle')} subtitle={t('templatesSubtitle')} />
+      {forNewLoans
+        ? <Alert tone="info">{t('newLoansUse', { language: languageName(lang), version: forNewLoans.version, versionLanguage: languageName(forNewLoans.language) })}</Alert>
+        : <Alert tone="warn">{t('noFinalAgreement')}</Alert>}
       <Alert tone="info">{t('fixedLayouts')}</Alert>
 
       <Card>

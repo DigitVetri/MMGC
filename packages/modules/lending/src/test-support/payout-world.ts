@@ -4,6 +4,7 @@ import { insertTestScheme } from '@mmgc/db/testing';
 import { DEFAULT_GOLD_LOAN_CHAIN_VERSION, addDays, todayIST } from '@mmgc/domain';
 import { ensureAccount, ensureBranchCashAccount } from '@mmgc/ledger';
 import { updateSetting } from '@mmgc/platform';
+import { publishFinalAgreementForTests } from './final-agreement';
 import { makeStaff, seedBranch, seedConcern, type TestStaff } from '@mmgc/platform/testing';
 import { nextRequestRef } from '@mmgc/workflow';
 
@@ -43,6 +44,7 @@ export async function setupPayoutWorld(db: Db, opts: { maxRateAgeDays?: number |
   const [rate] = await db.insert(goldRates).values({
     rateDate: RATE_DATE, purity: 916, ratePaisePerGram: 700_000n, status: 'APPROVED', proposedBy: acc1.id, decidedBy: md.id, decidedAt: new Date(),
   }).returning();
+  await publishFinalAgreementForTests(db, md.actor); // decision Q4: booking needs a FINAL agreement
   const cash = await ensureBranchCashAccount(db, branchId);
   const bank = await ensureAccount(db, { code: 'BANK:MAIN', name: 'Main bank', type: 'ASSET', kind: 'BANK', bankName: 'IOB', bankAccountLast4: '9876' });
   return {

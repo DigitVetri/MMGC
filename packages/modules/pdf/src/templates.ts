@@ -40,12 +40,15 @@ export async function currentTemplate(db: DbOrTx, kind: TemplateKind, language: 
   return null;
 }
 
+/** Decision Q4 (30 Nov 2026): no loan is booked with a draft agreement. */
+export const NO_FINAL_AGREEMENT_MESSAGE = 'The MD must publish a final loan agreement first.';
+
 /**
  * The agreement version a NEW loan pins (booking, and the fallback for an older loan without a pinned version) —
- * security I-1: an MD's work-in-progress DRAFT never replaces approved wording.
+ * security I-1 + decision Q4 (30 Nov 2026): an MD's DRAFT never applies to a loan.
  *   1. the latest FINAL version in the customer's language;
- *   2. else the latest FINAL version in English.
- * Drafts stay usable through Preview.
+ *   2. else the latest FINAL version in English;
+ *   3. else null: booking is refused (NO_FINAL_AGREEMENT_MESSAGE). Drafts are for Preview only.
  */
 export async function agreementForBooking(db: DbOrTx, language: CustomerLanguage): Promise<TemplateVersionRow | null> {
   for (const lang of language === 'en' ? (['en'] as const) : ([language, 'en'] as const)) {
@@ -55,10 +58,7 @@ export async function agreementForBooking(db: DbOrTx, language: CustomerLanguage
       .limit(1);
     if (row) return row;
   }
-  // ---- PENDING product-owner decision Q4: which agreement applies when no FINAL version exists (in the customer's
-  // language or English). Until it is answered, today's behaviour is kept: the newest version, drafts included, in the
-  // customer's language, else English (it prints with the DRAFT watermark). Replace this line with the decided rule. ----
-  return currentTemplate(db, 'LOAN_AGREEMENT', language);
+  return null;
 }
 
 /** One version by id (a loan's pinned agreement version); null when there is none. */

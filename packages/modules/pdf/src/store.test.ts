@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { and, appraisals, auditLog, concerns, customerEvents, customers, documents, eq, generatedDocuments, loans } from '@mmgc/db';
+import { and, appraisals, auditLog, concerns, customerEvents, customers, documents, eq, generatedDocuments, isUniqueViolation, loans } from '@mmgc/db';
 import { createTestDb, insertTestScheme, type TestDb } from '@mmgc/db/testing';
 import { ValidationError, filesBucket, getObjectBytes, s3FromEnv } from '@mmgc/platform';
 import { makeStaff, seedBranch } from '@mmgc/platform/testing';
@@ -64,12 +64,19 @@ describe('storeGeneratedPdf', () => {
   });
 
   it('rows go in the caller’s transaction: a rollback leaves no document', async () => {
+    const [l] = await t.db.select().from(loans).where(eq(loans.id, loanId));
+    const loan2 = (await t.db.insert(loans).values({ ...l!, id: undefined, subHead: 'GRC GL/0002' }).returning())[0]!.id;
     const before = (await t.db.select().from(documents)).length;
     await expect(t.db.transaction(async (tx) => {
-      await storeGeneratedPdf(tx, ops.actor, { customerId, loanId, kind: 'APPRAISAL_SLIP', bytes: PDF, isDraft: false, appraisalId, dataSha256: hash });
+      await storeGeneratedPdf(tx, ops.actor, { customerId, loanId: loan2, kind: 'APPRAISAL_SLIP', bytes: PDF, isDraft: false, appraisalId, dataSha256: hash });
       throw new Error('caller failed');
     })).rejects.toThrow('caller failed');
     expect(await t.db.select().from(documents)).toHaveLength(before);
+  });
+
+  it('security m5: a second current document of the same kind for the same loan is refused by the database', async () => {
+    await expect(storeGeneratedPdf(t.db, ops.actor, { customerId, loanId, kind: 'APPRAISAL_SLIP', bytes: PDF, isDraft: false, appraisalId, dataSha256: hash }))
+      .rejects.toSatisfy(isUniqueViolation);
   });
 
   it('refuses what the link rules would refuse, before writing anything', async () => {

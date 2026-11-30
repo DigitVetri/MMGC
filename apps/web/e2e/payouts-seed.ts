@@ -10,6 +10,7 @@ import { ensureAccount, ensureBranchCashAccount, post } from '@mmgc/ledger';
 import { nextRequestRef } from '@mmgc/workflow';
 import { E2E_DATABASE_URL } from './env';
 import { E2E } from './fixtures';
+import { ensureFinalAgreement } from './agreement-seed';
 
 // Track A's full v2 rule set (integration: the contract-time config lacked dayCount and friends, so it was not bookable).
 const SCHEME_CONFIG = TEST_SCHEME_CONFIG_V2;
@@ -46,6 +47,7 @@ export async function seedWorld(db: Db): Promise<SeedWorld> {
   const [concern] = await db.execute<{ id: string }>(sql`SELECT id FROM concerns WHERE code = 'GRC'`).then((r) => r.rows);
   await ensureSetting(db, 'loan.series', [{ concernCode: 'GRC', loanType: 'GOLD', prefix: 'GRC', nextNumber: 1, padding: 4 }], md.id);
   await ensureSetting(db, 'appraisal.maxRateAgeDays', 3, md.id);
+  await ensureFinalAgreement(db, md.id);
   let [c] = await db.select({ id: customers.id }).from(customers).where(eq(customers.cid, 'CID00090001'));
   c ??= (await db.insert(customers).values({ cid: 'CID00090001', branchId: ops.branchId, fullName: 'Selvam Payout', nameNormalised: 'selvam payout', preferredLanguage: 'en' }).returning())[0];
   let [s] = await db.select({ id: schemes.id }).from(schemes).where(eq(schemes.code, 'E2EGOLD'));

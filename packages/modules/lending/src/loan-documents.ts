@@ -8,7 +8,7 @@ import {
   appraisalEligibilitySchema, assertBookableSchemeConfig, isUuid, parseStoredSchemeConfig, type CustomerLanguage, type TemplateKind,
 } from '@mmgc/domain';
 import {
-  NONE, agreementForBooking, interestRateText, loadBranding, putGeneratedPdf, recordGeneratedPdf, renderAgreement, renderAppraisalSlip, renderDataSha256,
+  NONE, NO_FINAL_AGREEMENT_MESSAGE, agreementForBooking, interestRateText, loadBranding, putGeneratedPdf, recordGeneratedPdf, renderAgreement, renderAppraisalSlip, renderDataSha256,
   renderReceipt, templateVersionById, type StoreGeneratedPdfInput, tenureEndDate, tenureText, type AgreementData, type AppraisalSlipData, type PdfJewelLine, type ReceiptData,
 } from '@mmgc/pdf';
 import { randomBytes } from 'node:crypto';
@@ -103,7 +103,7 @@ async function gather(db: DbOrTx, loanId: string) {
     }
   } else {
     template = await agreementForBooking(db, language);
-    if (!template) throw new ValidationError('There is no loan agreement template. Ask an MD to add one in Document templates.');
+    if (!template) throw new ValidationError(NO_FINAL_AGREEMENT_MESSAGE);
   }
 
   const categories = new Map((await getSetting(db, 'appraisal.jewelCategories')).map((c) => [c.code, c.label]));

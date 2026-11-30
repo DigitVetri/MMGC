@@ -8,12 +8,15 @@ test('the MD previews the agreement wording, is told about a bad placeholder, an
   await loginAs(page, E2E.md1);
   await page.getByRole('link', { name: 'Document templates' }).first().click();
   await expect(page.getByRole('heading', { level: 1, name: 'Document templates' })).toBeVisible();
-  await expect(page.getByText('Current English version: 2')).toBeVisible();
+  // Specs that book a loan publish a FINAL English version first (decision Q4), so the current version depends on order.
+  const current = Number((await page.getByText(/Current English version: \d+/).textContent())!.match(/(\d+)/)![1]);
+  expect(current).toBeGreaterThanOrEqual(2);
+  const next = current + 1;
 
   const body = page.getByRole('textbox', { name: 'Wording', exact: true });
   await expect(body).toHaveValue(/\{\{schemeTerms\}\}/);
 
-  // Preview the seeded DRAFT wording with sample data: the PDF is shown inline.
+  // Preview the current wording with sample data: the PDF is shown inline.
   await page.getByRole('button', { name: 'Preview with sample data' }).click();
   const frame = page.getByTitle('Preview of the loan agreement');
   await expect(frame).toBeVisible();
@@ -27,12 +30,12 @@ test('the MD previews the agreement wording, is told about a bad placeholder, an
 
   // An unknown placeholder is refused and named.
   await body.fill('## Agreement\n\nLoan {{loanNo}} for {{customerPhone}}.\n\n{{schemeTerms}}');
-  await page.getByRole('button', { name: 'Save as version 3' }).click();
+  await page.getByRole('button', { name: `Save as version ${next}` }).click();
   await expect(page.getByText(/Unknown placeholder \{\{customerPhone\}\}/).first()).toBeVisible();
 
   // The agreement must state the scheme terms.
   await body.fill('## Agreement\n\nLoan {{loanNo}} for {{customerName}}.');
-  await page.getByRole('button', { name: 'Save as version 3' }).click();
+  await page.getByRole('button', { name: `Save as version ${next}` }).click();
   await expect(page.getByText(/must include \{\{schemeTerms\}\}/).first()).toBeVisible();
 
   // Placeholders are inserted where the cursor is.
@@ -44,10 +47,10 @@ test('the MD previews the agreement wording, is told about a bad placeholder, an
   await expect(body).toHaveValue('## Agreement\n\nLoan {{loanNo}} for {{customerName}}.\n\n{{schemeTerms}}');
 
   await page.getByLabel('Note (optional)').fill('E2E wording');
-  await page.getByRole('button', { name: 'Save as version 3' }).click();
-  await expect(page.getByText(/Saved as version 3\./)).toBeVisible();
-  await expect(page.getByText('Current English version: 3')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Save as version 4' })).toBeVisible();
+  await page.getByRole('button', { name: `Save as version ${next}` }).click();
+  await expect(page.getByText(`Saved as version ${next}.`, { exact: false })).toBeVisible();
+  await expect(page.getByText(`Current English version: ${next}`)).toBeVisible();
+  await expect(page.getByRole('button', { name: `Save as version ${next + 1}` })).toBeVisible();
   const row = page.getByRole('row').filter({ hasText: 'E2E wording' });
   await expect(row).toContainText('Meena MD');
   await expect(row).toContainText('Draft');
@@ -61,7 +64,7 @@ test('the MD previews the agreement wording, is told about a bad placeholder, an
   const href = await page.getByRole('link', { name: 'Load version 2 into the editor' }).getAttribute('href');
   const v2 = new URL(href!, 'http://x').searchParams.get('from');
   await page.goto(`/admin/templates?lang=ta&from=${v2}`);
-  await expect(page.getByText('Starting from version 3 (English).')).toBeVisible();
+  await expect(page.getByText(`Starting from version ${next} (English).`)).toBeVisible();
   await expect(page.getByText(/Starting from version 2/)).toHaveCount(0);
   await page.goto(`/admin/templates?lang=en&from=${v2}`);
   await expect(page.getByText('Starting from version 2 (English).')).toBeVisible();
