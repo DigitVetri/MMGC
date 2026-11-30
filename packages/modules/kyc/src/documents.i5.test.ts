@@ -37,3 +37,28 @@ it('a closed expiry alert reappears while the document is still current and expi
   expect(await openExpiry(d.documentId)).toHaveLength(0);
   expect(await raiseDocumentExpiryAlerts(t.db, '2026-12-01')).toBe(0);
 });
+
+it('decision 30 Nov: the uploader may verify their own document only when the MD allows it; each self-verify is audited', async () => {
+  const { TwoPersonViolation, updateSetting } = await import('@mmgc/platform');
+  const { auditLog } = await import('@mmgc/db');
+  const { verifyDocument } = await import('./documents');
+  const officer = await makeStaff(t.db, { roles: ['COMPLIANCE'] });
+  const md = await makeStaff(t.db, { roles: ['MD'] });
+  const [c] = await t.db.insert(customers).values({ cid: 'CID9402', branchId: ops.actor.branchId, fullName: 'Kumar', nameNormalised: 'kumar' }).returning();
+  const up = () => uploadCustomerDocument(t.db, s3, officer.actor, { customerId: c!.id, type: 'VOTER_ID', file: { bytes: SAMPLE.jpeg(String(Math.random())), mime: 'image/jpeg', name: 'v.jpg' } });
+  // Not set: the two-person rule holds.
+  const d1 = await up();
+  await expect(verifyDocument(t.db, officer.actor, d1.documentId, { decision: 'VERIFIED' })).rejects.toThrow(TwoPersonViolation);
+  await updateSetting(t.db, md.actor, 'documents.uploaderMayVerify', false);
+  await expect(verifyDocument(t.db, officer.actor, d1.documentId, { decision: 'VERIFIED' })).rejects.toThrow(TwoPersonViolation);
+  // Allowed: the uploader verifies, and the audit row says so.
+  await updateSetting(t.db, md.actor, 'documents.uploaderMayVerify', true);
+  await verifyDocument(t.db, officer.actor, d1.documentId, { decision: 'VERIFIED' });
+  const [self] = await t.db.select().from(auditLog).where(and(eq(auditLog.action, 'document.verified'), eq(auditLog.entityId, d1.documentId)));
+  expect(self!.after).toMatchObject({ status: 'VERIFIED', selfVerified: true });
+  // Someone else's verification is not marked as a self-verify.
+  const d2 = await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c!.id, type: 'PASSPORT', file: { bytes: SAMPLE.jpeg(String(Math.random())), mime: 'image/jpeg', name: 'p.jpg' } });
+  await verifyDocument(t.db, officer.actor, d2.documentId, { decision: 'VERIFIED' });
+  const [other] = await t.db.select().from(auditLog).where(and(eq(auditLog.action, 'document.verified'), eq(auditLog.entityId, d2.documentId)));
+  expect(other!.after).toMatchObject({ selfVerified: false });
+});

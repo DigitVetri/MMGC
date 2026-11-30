@@ -470,13 +470,18 @@ const verifySchema = z.discriminatedUnion('decision', [
   }),
 ], { message: 'Choose verify or reject.' });
 
-/** documents.verify (COMPLIANCE): VERIFIED, or REJECTED with a reason. Events + audit. */
+/**
+ * documents.verify (COMPLIANCE): VERIFIED, or REJECTED with a reason. Events + audit.
+ * Two-person rule: the uploader may not verify their own upload, unless the MD setting documents.uploaderMayVerify is
+ * true (decision 30 Nov; not set = not allowed); every such self-verify is audited with selfVerified: true.
+ */
 export async function verifyDocument(
   db: DbOrTx, actor: Actor, documentId: string, input: { decision: 'VERIFIED' | 'REJECTED'; reason?: string },
 ): Promise<void> {
   const { doc: seen, ref } = await loadDocument(db, actor, documentId, 'documents.verify');
   const p = parseInput(verifySchema, input);
-  if (seen.uploadedBy === actor.staffId) throw new TwoPersonViolation('upload and verify the same document');
+  const selfVerified = seen.uploadedBy === actor.staffId;
+  if (selfVerified && (await getSetting(db, 'documents.uploaderMayVerify')) !== true) throw new TwoPersonViolation('upload and verify the same document');
   const reason = p.decision === 'REJECTED' ? p.reason : null;
   await db.transaction(async (tx) => {
     // Lock the row and re-check: a new version may have been uploaded since the page was opened.
@@ -499,7 +504,7 @@ export async function verifyDocument(
     });
     await recordAudit(tx, {
       actorStaffId: actor.staffId, action: p.decision === 'VERIFIED' ? 'document.verified' : 'document.rejected', entityType: 'document',
-      entityId: doc.id, before: { status: doc.verificationStatus, reason: doc.rejectionReason }, after: { status: p.decision, reason },
+      entityId: doc.id, before: { status: doc.verificationStatus, reason: doc.rejectionReason }, after: { status: p.decision, reason, selfVerified },
       reason, ip: actor.ip,
     });
   });

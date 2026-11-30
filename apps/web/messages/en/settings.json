@@ -78,5 +78,47 @@
     "approvalMd": "MD approval (hours)",
     "takeoverOpen": "Takeover money at risk (hours)",
     "goldInTransit": "Gold in transit (hours)"
+  },
+  "limits": {
+    "title": "Customer and KYC limits",
+    "desc": "Limits that stop staff accounts being used to harvest customer data. Each applies per staff member.",
+    "revealsPerDay": "Reveals per Compliance officer per day",
+    "revealsPerDayHint": "Each Compliance officer, each day: how many full Aadhaar, PAN or account numbers and ID-document images they can open. Every reveal needs a reason and is recorded.",
+    "dedupeChecksPerHour": "Duplicate checks per person per hour",
+    "dedupeChecksPerHourHint": "How many times one person may see possible duplicate customers in an hour (registration, edits, phones and documents together).",
+    "phonesPerCustomer": "Mobile numbers per customer",
+    "phonesPerCustomerHint": "At most 10. Lowering it does not remove numbers already saved.",
+    "aiReadsPerHour": "AI document reads per person per hour",
+    "aiReadsPerHourHint": "Each read sends one document image to the AI provider and costs money. A registration usually needs 2 to 4 reads."
+  },
+  "language": {
+    "title": "Default customer language",
+    "desc": "The language of messages to a new customer when staff do not choose one (registration and import).",
+    "label": "Language for new customers",
+    "ta": "Tamil",
+    "en": "English"
+  },
+  "flaggedLoans": {
+    "title": "Loans to flagged customers",
+    "desc": "What happens when staff raise a loan for a customer with a risk flag (for example imported and not yet checked, or Aadhaar not verified). This decides money, so there is no default: until an MD chooses, such loans are refused.",
+    "notChosen": "Not chosen yet. Loans to flagged customers are refused until an MD chooses.",
+    "BLOCK": "Block — the loan cannot be raised until the flag is cleared",
+    "WARN": "Warn — staff see the flags before the loan goes ahead",
+    "choose": "Choose Block or Warn.",
+    "legend": "Policy"
+  },
+  "selfVerify": {
+    "title": "Verifying your own uploads",
+    "desc": "Whether the person who uploaded a document may also verify it. Every self-verify is recorded as such.",
+    "notChosen": "Not chosen yet: the two-person rule applies (someone else verifies).",
+    "yes": "Yes — the uploader may verify their own document",
+    "no": "No — someone else must verify (two-person rule)",
+    "choose": "Choose yes or no.",
+    "legend": "Uploader may verify"
+  },
+  "importRetention": {
+    "title": "Imported sheet details",
+    "desc": "After an import is committed, the copy of each sheet row (names, phones, addresses, dates of birth) is kept this many days and then deleted. The issues, decisions and totals stay.",
+    "label": "Keep imported row details for (days)"
   }
 }

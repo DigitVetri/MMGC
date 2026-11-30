@@ -27,7 +27,7 @@ const pan: DocView = {
   aiReadable: true, restricted: true,
 };
 
-const PERMS = { upload: true, verify: false, auditPack: false, idNumbers: true, revealIds: false };
+const PERMS = { upload: true, verify: false, auditPack: false, idNumbers: true, revealIds: false, selfVerify: false };
 const show = (aiOn: boolean, opts: { doc?: DocView; history?: DocView[]; perms?: Partial<typeof PERMS>; staff?: string; qrVerified?: boolean } = {}) => render(
   <NextIntlClientProvider locale="en" messages={messages} timeZone="Asia/Kolkata">
     <DocumentsList
@@ -90,6 +90,12 @@ describe('AI document reader in the documents list', () => {
     expect(screen.queryByRole('button', { name: 'Mark verified' })).toBeNull();
     unmount();
     show(false, { perms: { verify: true }, staff: 'u2' });
+    open();
+    expect(screen.getByRole('button', { name: 'Mark verified' })).toBeTruthy();
+  });
+
+  it('the uploader gets the verify form for their own upload only when the MD allows it (decision 30 Nov)', () => {
+    show(false, { perms: { verify: true, selfVerify: true }, staff: 'u1' });
     open();
     expect(screen.getByRole('button', { name: 'Mark verified' })).toBeTruthy();
   });

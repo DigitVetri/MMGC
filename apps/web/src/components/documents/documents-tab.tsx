@@ -8,7 +8,7 @@ import {
   AI_SCHEMA_FOR_TYPE, documentFieldNames, getCustomerChecklist, getDocumentContact, listChecklistTemplates, listCustomerDocuments,
   listDocumentMismatches, missingChecklistLabels, whatsAppLink, type DocumentRow,
 } from '@mmgc/kyc';
-import { can } from '@mmgc/platform';
+import { can, getSetting } from '@mmgc/platform';
 import { Alert } from '@mmgc/ui';
 import { getDb } from '@/server/db';
 import { documentFileUrl } from '@/server/documents';
@@ -23,10 +23,11 @@ export async function DocumentsTab({ customer, headingLevel = 2 }: { customer: s
   const t = await getTranslations('documents');
   const db = getDb();
   const contact = await getDocumentContact(db, user.actor, customer);
-  const [all, templates, mismatches] = await Promise.all([
+  const [all, templates, mismatches, uploaderMayVerify] = await Promise.all([
     listCustomerDocuments(db, user.actor, contact.customerId, { includeSuperseded: true }),
     listChecklistTemplates(db),
     listDocumentMismatches(db, user.actor, contact.customerId),
+    getSetting(db, 'documents.uploaderMayVerify'),
   ]);
   const checklists: ChecklistDto[] = await Promise.all(templates.map(async (tpl) => {
     const v = await getCustomerChecklist(db, user.actor, contact.customerId, tpl.requestType);
@@ -72,6 +73,7 @@ export async function DocumentsTab({ customer, headingLevel = 2 }: { customer: s
     // Full PAN / account numbers go to the KYC vault, which needs customers.edit (or create); so does the AI reader.
     idNumbers: can(user.roles, 'customers.edit') || can(user.roles, 'customers.create'),
     revealIds,
+    selfVerify: uploaderMayVerify === true,
   };
   return (
     <DocHeadingLevel base={headingLevel}>

@@ -32,7 +32,6 @@ export interface EditablePhone {
   whatsapp: boolean;
 }
 
-const MAX_PHONES = 5;
 const GENDERS: Gender[] = ['MALE', 'FEMALE', 'OTHER'];
 const LANGUAGES: CustomerLanguage[] = ['ta', 'en'];
 
@@ -158,7 +157,11 @@ function PhoneForm({ customerId, version, phone, onDone }: {
 }
 
 /** Mobile numbers: change a number, its label, WhatsApp and the primary mark, or add one (at most 5). */
-export function PhonesEditor({ customerId, version, phones }: { customerId: string; version: number; phones: EditablePhone[] }) {
+export function PhonesEditor({ customerId, version, phones, maxPhones = 5 }: {
+  customerId: string; version: number; phones: EditablePhone[];
+  /** MD setting customers.limits.phonesPerCustomer. */
+  maxPhones?: number;
+}) {
   const t = useTranslations('customers.edit');
   const [editing, setEditing] = useState<string | null>(null);
   return (
@@ -178,12 +181,12 @@ export function PhonesEditor({ customerId, version, phones }: { customerId: stri
           </li>
         ))}
       </ul>
-      {phones.length < MAX_PHONES ? (
+      {phones.length < maxPhones ? (
         <>
           <Button variant="secondary" aria-expanded={editing === 'new'} onClick={() => setEditing(editing === 'new' ? null : 'new')}>{t('addPhone')}</Button>
           {editing === 'new' && <PhoneForm key={`new:${version}`} customerId={customerId} version={version} phone={null} onDone={() => setEditing(null)} />}
         </>
-      ) : <p className="text-sm text-muted">{t('maxPhones', { max: MAX_PHONES })}</p>}
+      ) : <p className="text-sm text-muted">{t('maxPhones', { max: maxPhones })}</p>}
     </div>
   );
 }

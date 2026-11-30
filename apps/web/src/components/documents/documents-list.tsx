@@ -378,8 +378,8 @@ function DocumentItem({ doc, perms, aiOn, aadhaarQrVerified, currentStaffId, tod
           </div>
           <div className="space-y-6">
             <FieldsForm doc={doc} canEdit={perms.upload} canIdNumbers={perms.idNumbers} aiOn={aiOn} aadhaarQrVerified={aadhaarQrVerified} />
-            {/* Two-person rule: the uploader never sees the verify form for their own upload (the server refuses it too). */}
-            {perms.verify && doc.uploadedById !== currentStaffId && <VerifyForm doc={doc} />}
+            {/* Two-person rule: the uploader gets no verify form for their own upload unless the MD allows it (the server checks too). */}
+            {perms.verify && (doc.uploadedById !== currentStaffId || perms.selfVerify) && <VerifyForm doc={doc} />}
           </div>
         </div>
       )}

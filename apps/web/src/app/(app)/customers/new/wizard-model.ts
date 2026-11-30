@@ -58,10 +58,11 @@ export interface WizardData {
   marketingOptIn: boolean;
 }
 
-export function emptyWizard(): WizardData {
+/** An empty form; `language` is the MD's default for new customers (setting customers.defaultLanguage). */
+export function emptyWizard(language: CustomerLanguage = 'ta'): WizardData {
   return {
     qr: null, manual: false, aadhaarInput: '', branchId: '', fullName: '', nickname: '', careOf: '', dob: '', gender: '', address: '',
-    pincode: '', preferredLanguage: 'ta', phones: [{ phone: '', whatsapp: true, isPrimary: true }], pan: '', panName: '',
+    pincode: '', preferredLanguage: language, phones: [{ phone: '', whatsapp: true, isPrimary: true }], pan: '', panName: '',
     accountHolder: '', accountNumber: '', ifsc: '', bankName: '', override: { confirmed: false, reason: '' }, marketingOptIn: false,
   };
 }

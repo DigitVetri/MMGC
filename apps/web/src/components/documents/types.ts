@@ -60,4 +60,6 @@ export interface DocumentsPermissions {
   idNumbers: boolean;
   /** May open images that show full ID numbers, with a reason (kyc.reveal: Compliance). */
   revealIds: boolean;
+  /** The MD allows the uploader to verify their own upload (documents.uploaderMayVerify; audited as a self-verify). */
+  selfVerify: boolean;
 }

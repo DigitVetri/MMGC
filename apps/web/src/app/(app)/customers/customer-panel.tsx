@@ -1,5 +1,7 @@
 import { getTranslations } from 'next-intl/server';
 import type { CustomerDetail } from '@mmgc/customers';
+import { getSetting } from '@mmgc/platform';
+import { getDb } from '@/server/db';
 import { formatDateIN } from './format';
 import { CustomerDetailsEditor, PhonesEditor } from './edit/edit-forms';
 import { MarketingConsent } from './marketing-consent';
@@ -14,6 +16,7 @@ export async function CustomerDetailsSection({
   customer: c, canReveal, canEdit, headingLevel,
 }: { customer: CustomerDetail; canReveal: boolean; canEdit: boolean; headingLevel: 3 | 4 }) {
   const t = await getTranslations('customers');
+  const { phonesPerCustomer } = await getSetting(getDb(), 'customers.limits');
   const H = headingLevel === 3 ? 'h3' : 'h4';
   const kycLabel = (kind: string) => t(`kycKinds.${kind}`);
   return (
@@ -41,7 +44,7 @@ export async function CustomerDetailsSection({
         <section className="space-y-2">
           <H className="font-serif text-lg text-ink">{t('edit.phonesTitle')}</H>
           <PhonesEditor
-            customerId={c.id} version={c.version}
+            customerId={c.id} version={c.version} maxPhones={phonesPerCustomer}
             phones={c.phones.map((p) => ({ id: p.id, phone: p.phone, label: p.label, isPrimary: p.isPrimary, whatsapp: p.whatsapp }))}
           />
         </section>

@@ -22,7 +22,6 @@ import {
 } from './wizard-model';
 
 const storage = () => browserStorages().local;
-const MAX_PHONES = 5;
 /** Candidates listed on screen; the override still covers every one returned. */
 const SHOW_CANDIDATES = 20;
 const idsKey = (c: DuplicateCandidate[] | null) => (c ?? []).map((x) => x.customerId).sort().join(',');
@@ -35,10 +34,14 @@ export interface BranchOption { id: string; name: string }
  * cleared on save.
  */
 export function RegistrationWizard({
-  staffId, branches, defaultBranchId,
-}: { staffId: string; branches: BranchOption[] | null; defaultBranchId: string }) {
+  staffId, branches, defaultBranchId, maxPhones = 5, defaultLanguage = 'ta',
+}: {
+  staffId: string; branches: BranchOption[] | null; defaultBranchId: string;
+  /** MD settings: numbers per customer (customers.limits.phonesPerCustomer) and the default language. */
+  maxPhones?: number; defaultLanguage?: WizardData['preferredLanguage'];
+}) {
   const t = useTranslations('registration');
-  const [data, setData] = useState<WizardData>(() => ({ ...emptyWizard(), branchId: branches ? defaultBranchId : '' }));
+  const [data, setData] = useState<WizardData>(() => ({ ...emptyWizard(defaultLanguage), branchId: branches ? defaultBranchId : '' }));
   const [stepIndex, setStepIndex] = useState(0);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [restoredAt, setRestoredAt] = useState<number | null>(null);
@@ -181,7 +184,7 @@ export function RegistrationWizard({
   const back = () => goTo(stepIndex - 1);
   const discardDraft = () => {
     clearDraft(storage(), staffId);
-    setData({ ...emptyWizard(), branchId: branches ? defaultBranchId : '' });
+    setData({ ...emptyWizard(defaultLanguage), branchId: branches ? defaultBranchId : '' });
     setRestoredAt(null);
     clearQr();
     setDocs([]);
@@ -361,7 +364,7 @@ export function RegistrationWizard({
                 );
               })}
               {errors.phones && <p role="alert" className="text-xs text-danger">{t(`errors.${errors.phones}`)}</p>}
-              {data.phones.length < MAX_PHONES && (
+              {data.phones.length < maxPhones && (
                 <Button variant="secondary" size="sm" onClick={() => set('phones', [...data.phones, { phone: '', whatsapp: false, isPrimary: false }])}>
                   {t('fields.addPhone')}
                 </Button>
