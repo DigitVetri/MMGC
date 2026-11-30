@@ -127,7 +127,10 @@ export async function escalateOverdue(db: Db, now: Date = new Date()): Promise<E
       return out;
     }).catch((e: unknown) => {
       if (e instanceof LostRace) return { reminded: 0, escalated: 0, blocked: 0, skipped: 1 };
-      throw e;
+      // Final review M4: one failing request must not stop the run for every request after it (the job runs every
+      // minute). Logged by its opaque id and the error name only (no message: it may carry personal data); retried next run.
+      console.warn('[workflow.escalate] request skipped', { requestId: id, error: e instanceof Error ? e.name : typeof e });
+      return { reminded: 0, escalated: 0, blocked: 0, skipped: 1 };
     });
     result.reminded += r1.reminded;
     result.escalated += r1.escalated;
