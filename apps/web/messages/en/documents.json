@@ -78,7 +78,9 @@
     "historyCount": "{count, plural, one {# earlier version} other {# earlier versions}}",
     "superseded": "Replaced {when}",
     "previewAlt": "{type}, version {version}",
-    "pdfPreview": "This is a PDF. Use View to open it."
+    "pdfPreview": "This is a PDF. Use View to open it.",
+    "restricted": "Restricted — Compliance only",
+    "restrictedHint": "This image shows a full ID number. Compliance can open it after giving a reason."
   },
   "upload": {
     "open": "Upload a document",
@@ -123,7 +125,8 @@
     "qrVerified": "This customer's Aadhaar was read from its QR code, so the printed card is not sent to AI.",
     "checked": "I checked this against the document",
     "checkLowFirst": "Tick \"I checked this\" for every highlighted field before confirming.",
-    "idNumbersOnlyDesk": "Front desk or Compliance confirms ID numbers."
+    "idNumbersOnlyDesk": "Front desk or Compliance confirms ID numbers.",
+    "aiNeedsDesk": "Front desk or Compliance reads documents with AI (it shows full ID numbers)."
   },
   "verify": {
     "title": "Verification",
@@ -163,7 +166,9 @@
   },
   "auditPack": {
     "button": "Download audit pack",
-    "hint": "A zip of every document and version, with an index. Your download is recorded."
+    "hint": "A zip of every document and version, with an index. Your download is recorded.",
+    "reason": "Why do you need the ID documents in the pack?",
+    "reasonHint": "The pack includes images that show full ID numbers. Your reason is recorded and counts as one reveal."
   },
   "errors": {
     "sessionEnded": "Your session has ended. Sign in again.",
@@ -192,5 +197,15 @@
   "whatsappText": {
     "en": "Dear customer, to complete your records with us we still need: {items}. Please bring or send them at your convenience. Thank you.",
     "ta": "வணக்கம். உங்கள் பதிவை முடிக்க பின்வரும் ஆவணங்கள் இன்னும் தேவை: {items}. உங்களுக்கு வசதியான நேரத்தில் கொண்டு வரவும் அல்லது அனுப்பவும். நன்றி."
+  },
+  "reveal": {
+    "show": "Show document",
+    "showFor": "Show {type}",
+    "reason": "Why do you need to see it?",
+    "reasonHint": "Recorded with your name, and counted in your daily limit of reveals.",
+    "confirm": "Show document",
+    "cancel": "Cancel",
+    "hide": "Hide",
+    "openUntil": "Open until {time}. Every view is recorded."
   }
 }

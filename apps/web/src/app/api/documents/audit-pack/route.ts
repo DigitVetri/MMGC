@@ -17,8 +17,12 @@ export async function POST(req: Request) {
   try {
     const fd = await req.formData();
     const customerId = fd.get('customerId');
+    const reason = fd.get('reason');
     // Streamed: one stored file at a time from S3, never the whole pack in memory (the audit row is written first).
-    const pack = await streamAuditPack(getDb(), await getFilesS3(), auth.user.actor, typeof customerId === 'string' ? customerId : '');
+    // C1: images that show full ID numbers are in the pack only for Compliance, with this reason (counted as a reveal).
+    const pack = await streamAuditPack(getDb(), await getFilesS3(), auth.user.actor, typeof customerId === 'string' ? customerId : '', {
+      reason: typeof reason === 'string' ? reason : null,
+    });
     return new Response(pack.stream, {
       headers: {
         'Content-Type': 'application/zip',

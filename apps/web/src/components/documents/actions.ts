@@ -4,7 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { getTranslations } from 'next-intl/server';
 import { getAiProvider, type ExtractedField } from '@mmgc/ai';
 import { CHECKLIST_STATUSES, type ChecklistStatus } from '@mmgc/domain';
-import { confirmDocumentFields, markChecklistItem, readDocumentWithAi, recordDocumentsRequested, verifyDocument } from '@mmgc/kyc';
+import { confirmDocumentFields, markChecklistItem, readDocumentWithAi, recordDocumentsRequested, revealDocument, verifyDocument } from '@mmgc/kyc';
 import { ValidationError, updateSetting } from '@mmgc/platform';
 import type { ActionState } from '@/lib/action-state';
 import { gatedAction, int, json, str } from '@/server/action';
@@ -34,6 +34,7 @@ export interface AiReadResult {
 /**
  * I-3: no idempotency storage (`idempotency: false`) — the result holds AI-read personal data, which must never sit in
  * idempotency_keys. A double-click reads twice; nothing is saved except the document's confidence map.
+ * C1: the service also requires customers.create/edit for the customer's branch, limits reads per hour and audits each.
  */
 export async function readWithAiAction(_p: ActionState<AiReadResult>, fd: FormData): Promise<ActionState<AiReadResult>> {
   return gatedAction<AiReadResult>({ permission: 'documents.upload', idempotency: false }, async (user) => {
@@ -44,6 +45,25 @@ export async function readWithAiAction(_p: ActionState<AiReadResult>, fd: FormDa
     const documentId = str(fd, 'documentId');
     const { fields } = await readDocumentWithAi(db, await getFilesS3(), ai, user.actor, documentId, { qrUnreadable: fd.get('qrUnreadable') === 'on' });
     return { message: t('aiDone'), data: { documentId, fields, readAt: Date.now() } };
+  });
+}
+
+export interface RevealDocumentResult {
+  documentId: string;
+  /** When the reveal ends (ms since epoch); the page hides the image then. */
+  until: number;
+}
+
+/**
+ * C1: Compliance opens an image that shows a full ID number, with a typed reason (audited, counted in the daily reveal
+ * limit). Like the number reveal, no idempotency storage (`idempotency: false`; gatedAction refuses it for kyc.reveal):
+ * a double tap is two audited reveals. The result only says until when the file links work; it holds no personal data.
+ */
+export async function revealDocumentAction(_p: ActionState<RevealDocumentResult>, fd: FormData): Promise<ActionState<RevealDocumentResult>> {
+  return gatedAction<RevealDocumentResult>({ permission: 'kyc.reveal', idempotency: false }, async (user) => {
+    const documentId = str(fd, 'documentId');
+    const { until } = await revealDocument(getDb(), user.actor, documentId, { reason: str(fd, 'reason') });
+    return { data: { documentId, until: until.getTime() } };
   });
 }
 

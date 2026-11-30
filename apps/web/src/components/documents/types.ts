@@ -22,9 +22,11 @@ export interface DocView {
   uploadedById: string;
   uploadedAt: string;
   supersededAt: string | null;
-  /** Short-lived signed links (see server/documents.ts). */
-  viewUrl: string;
-  downloadUrl: string;
+  /** Short-lived signed links (see server/documents.ts). Null when the image is restricted and the viewer cannot reveal it. */
+  viewUrl: string | null;
+  downloadUrl: string | null;
+  /** C1: the image shows a full Aadhaar, PAN or account number (Compliance only, with a reason). */
+  restricted: boolean;
   /** Fields a person can confirm for this type (empty = none). */
   fieldNames: string[];
   /** The AI reader knows this type (only used when AI is on). */
@@ -54,6 +56,8 @@ export interface DocumentsPermissions {
   upload: boolean;
   verify: boolean;
   auditPack: boolean;
-  /** May confirm full PAN / account numbers (customers.edit or customers.create). */
+  /** May confirm full PAN / account numbers and run the AI reader (customers.edit or customers.create). */
   idNumbers: boolean;
+  /** May open images that show full ID numbers, with a reason (kyc.reveal: Compliance). */
+  revealIds: boolean;
 }

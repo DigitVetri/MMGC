@@ -10,7 +10,7 @@ import {
   normaliseName, normalisePan, normalizeMobile, todayIST, type AadhaarQrStatus, type KycKind, type RiskFlag,
 } from '@mmgc/domain';
 import {
-  ConflictError, NotFoundError, StaleEditError, ValidationError, assertCan, branchScope, decryptSecret, lookupHash, parseInput,
+  ConflictError, NotFoundError, StaleEditError, ValidationError, assertCan, branchScope, decryptSecret, getSetting, lookupHash, parseInput,
   recordAudit, type Actor,
 } from '@mmgc/platform';
 import { getCustomerRef } from './access';
@@ -27,10 +27,27 @@ export { customerLoanSummaries, type CustomerLoanSummary } from './loan-summarie
 export { maskNameToInitials, maskPhone, maskPhonePartial, scrubPhones } from './masking';
 
 /**
- * Reveals per Compliance officer per IST day (spec §2.2: every reveal is audited; a cap stops bulk harvesting).
- * A fixed constant, not a setting, so it cannot be raised quietly; changing it is a code change with review.
+ * Audit actions that count toward a Compliance officer's daily reveal limit (setting customers.limits.revealsPerDay,
+ * spec §2.2: every reveal is audited; a cap stops bulk harvesting): a vault number shown, or an ID-document image opened.
  */
-export const KYC_REVEAL_DAILY_LIMIT = 20;
+export const REVEAL_AUDIT_ACTIONS = ['kyc.revealed', 'document.revealed'] as const;
+
+/**
+ * Takes the officer's reveal lock (until the caller's transaction ends) and refuses when today's reveals (IST) have
+ * reached the MD's limit. Run inside the transaction that then writes the reveal's audit row.
+ */
+export async function assertRevealBudget(tx: DbOrTx, actor: Actor): Promise<void> {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`kyc.reveal:${actor.staffId}`}))`);
+  const { revealsPerDay } = await getSetting(tx, 'customers.limits');
+  const since = new Date(`${todayIST()}T00:00:00+05:30`);
+  const [{ n } = { n: 0 }] = await tx
+    .select({ n: count() })
+    .from(auditLog)
+    .where(and(eq(auditLog.actorStaffId, actor.staffId), inArray(auditLog.action, [...REVEAL_AUDIT_ACTIONS]), gte(auditLog.at, since)));
+  if (n >= revealsPerDay) {
+    throw new ConflictError(`You have reached today's limit of ${revealsPerDay} reveals. The limit resets tomorrow.`);
+  }
+}
 /** Most numbers one customer can have. */
 export const MAX_CUSTOMER_PHONES = 5;
 export const CUSTOMER_SORT_IDS: readonly CustomerSortId[] = ['cid', 'name', 'createdAt'];
@@ -909,8 +926,8 @@ export async function listKycMasked(db: DbOrTx, actor: Actor, customerId: string
 
 /**
  * kyc.reveal (COMPLIANCE only): decrypts one vault value after a typed reason. Writes audit 'kyc.revealed'
- * (kind + last4 + reason, never the value) and customer_events KYC_REVEALED. At most KYC_REVEAL_DAILY_LIMIT
- * reveals per officer per IST day (counted from the audit log under a per-officer lock). Only current (not superseded)
+ * (kind + last4 + reason, never the value) and customer_events KYC_REVEALED. At most customers.limits.revealsPerDay
+ * reveals (numbers and ID-document images together) per officer per IST day (assertRevealBudget). Only current (not superseded)
  * values can be revealed.
  * Returns `{ secret }` — a denylisted key, so the value is masked wherever a result is stored or logged. The web action
  * must NOT use idempotency storage (`gatedAction({ permission: 'kyc.reveal', idempotency: false }, …)`): a reveal is
@@ -921,15 +938,7 @@ export async function revealKycSecret(db: Db, actor: Actor, input: RevealKycInpu
   const data = parseInput(revealSchema, input);
   const ref = await getCustomerRef(db, actor, data.customerId, 'kyc.reveal');
   return db.transaction(async (tx) => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`kyc.reveal:${actor.staffId}`}))`);
-    const since = new Date(`${todayIST()}T00:00:00+05:30`);
-    const [{ n } = { n: 0 }] = await tx
-      .select({ n: count() })
-      .from(auditLog)
-      .where(and(eq(auditLog.actorStaffId, actor.staffId), eq(auditLog.action, 'kyc.revealed'), gte(auditLog.at, since)));
-    if (n >= KYC_REVEAL_DAILY_LIMIT) {
-      throw new ConflictError(`You have reached today's limit of ${KYC_REVEAL_DAILY_LIMIT} reveals. The limit resets tomorrow.`);
-    }
+    await assertRevealBudget(tx, actor);
     const [s] = await tx
       .select()
       .from(kycSecrets)

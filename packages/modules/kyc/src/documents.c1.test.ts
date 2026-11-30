@@ -1,0 +1,156 @@
+// Stage 2 final review C1: images that show a full Aadhaar, PAN or account number are Compliance-only (reason, audited,
+// counted), and the AI reader needs the same permission as storing those numbers (rate-limited, audited by field name).
+import { strFromU8, unzipSync } from 'fflate';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createTestDb, type TestDb } from '@mmgc/db/testing';
+import { aiCalls, and, auditLog, customers, eq, inArray, kycSecrets } from '@mmgc/db';
+import { FakeAiProvider } from '@mmgc/ai';
+import { RESTRICTED_DOCUMENT_TYPES } from '@mmgc/domain';
+import { ConflictError, ForbiddenError, ValidationError, updateSetting } from '@mmgc/platform';
+import { makeStaff, type TestStaff } from '@mmgc/platform/testing';
+import { revealKycSecret, storeKycSecret } from '@mmgc/customers';
+import { buildAuditPack, getDocumentFile, readDocumentWithAi, revealDocument, uploadCustomerDocument } from './documents';
+import { memoryS3, SAMPLE } from './testing/memory-s3';
+
+let t: TestDb;
+let ops: TestStaff;
+let compliance: TestStaff;
+let md: TestStaff;
+let appraiser: TestStaff;
+const { s3 } = memoryS3();
+let n = 0;
+async function newCustomer(over: Partial<typeof customers.$inferInsert> = {}) {
+  n += 1;
+  const [c] = await t.db.insert(customers).values({
+    cid: `CID${9100 + n}`, branchId: ops.actor.branchId, fullName: 'Kumar Selvam', nameNormalised: 'kumar selvam', dob: '1980-05-01', ...over,
+  }).returning();
+  return c!;
+}
+const jpeg = () => ({ bytes: SAMPLE.jpeg(String(Math.random())), mime: 'image/jpeg', name: 'x.jpg' });
+const REASON = 'Bank asked for the KYC copy';
+const AADHAAR_NO = '234123412346';
+
+beforeAll(async () => {
+  process.env.S3_BUCKET_FILES ??= 'test-files';
+  t = await createTestDb();
+  ops = await makeStaff(t.db, { roles: ['OPERATIONS'] });
+  compliance = await makeStaff(t.db, { roles: ['COMPLIANCE'] });
+  md = await makeStaff(t.db, { roles: ['MD'] });
+  appraiser = await makeStaff(t.db, { roles: ['APPRAISER'] });
+});
+afterAll(async () => { await t.drop(); });
+
+describe('restricted document images (C1)', () => {
+  it('no one but Compliance can open an Aadhaar, PAN, passbook or cheque image; a face photo stays open to customer readers', async () => {
+    const c = await newCustomer();
+    for (const type of RESTRICTED_DOCUMENT_TYPES) {
+      const d = await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type, file: jpeg() });
+      for (const who of [ops, md, appraiser]) {
+        await expect(getDocumentFile(t.db, s3, who.actor, d.documentId)).rejects.toThrow(/Only Compliance can open it/);
+      }
+      await expect(revealDocument(t.db, ops.actor, d.documentId, { reason: REASON })).rejects.toThrow(ForbiddenError);
+    }
+    const photo = await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type: 'PHOTO', file: jpeg() });
+    await expect(getDocumentFile(t.db, s3, appraiser.actor, photo.documentId)).resolves.toMatchObject({ mime: 'image/jpeg' });
+    await expect(revealDocument(t.db, compliance.actor, photo.documentId, { reason: REASON })).rejects.toThrow(ValidationError);
+  });
+
+  it('Compliance opens one with a typed reason; the reveal is audited (reason scrubbed) and unlocks only that officer and document', async () => {
+    const c = await newCustomer();
+    const d = await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type: 'AADHAAR', file: jpeg() });
+    const other = await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type: 'PAN', file: jpeg() });
+    await expect(getDocumentFile(t.db, s3, compliance.actor, d.documentId)).rejects.toThrow(/Give a reason/);
+    await expect(revealDocument(t.db, compliance.actor, d.documentId, { reason: 'abc' })).rejects.toThrow(ValidationError);
+    const r = await revealDocument(t.db, compliance.actor, d.documentId, { reason: `${REASON} for ${AADHAAR_NO}` });
+    expect(r.until.getTime()).toBeGreaterThan(Date.now());
+    await expect(getDocumentFile(t.db, s3, compliance.actor, d.documentId)).resolves.toMatchObject({ mime: 'image/jpeg' });
+    await expect(getDocumentFile(t.db, s3, compliance.actor, other.documentId)).rejects.toThrow(/Give a reason/);
+    const second = await makeStaff(t.db, { roles: ['COMPLIANCE'] });
+    await expect(getDocumentFile(t.db, s3, second.actor, d.documentId)).rejects.toThrow(/Give a reason/);
+    const [audit] = await t.db.select().from(auditLog).where(and(eq(auditLog.action, 'document.revealed'), eq(auditLog.entityId, d.documentId)));
+    expect(audit).toMatchObject({ actorStaffId: compliance.id, entityType: 'document' });
+    expect(audit!.reason).toContain(REASON);
+    expect(audit!.reason).not.toContain(AADHAAR_NO);
+    expect(audit!.after).toMatchObject({ customerId: c.id, cid: c.cid, type: 'AADHAAR', version: 1 });
+  });
+
+  it('document reveals and number reveals share one daily limit (an MD setting)', async () => {
+    const officer = await makeStaff(t.db, { roles: ['COMPLIANCE'] });
+    await updateSetting(t.db, md.actor, 'customers.limits', { revealsPerDay: 3, dedupeChecksPerHour: 60, phonesPerCustomer: 5, aiReadsPerHour: 30 });
+    try {
+      const c = await newCustomer();
+      const s = await storeKycSecret(t.db, ops.actor, { customerId: c.id, kind: 'AADHAAR', value: AADHAAR_NO });
+      const [secret] = await t.db.select().from(kycSecrets).where(eq(kycSecrets.id, s.id));
+      await revealKycSecret(t.db, officer.actor, { customerId: c.id, secretId: secret!.id, reason: REASON });
+      await revealKycSecret(t.db, officer.actor, { customerId: c.id, secretId: secret!.id, reason: REASON });
+      const d = await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type: 'PASSBOOK', file: jpeg() });
+      await revealDocument(t.db, officer.actor, d.documentId, { reason: REASON });
+      await expect(revealDocument(t.db, officer.actor, d.documentId, { reason: REASON })).rejects.toThrow(/limit of 3 reveals/);
+      await expect(revealKycSecret(t.db, officer.actor, { customerId: c.id, secretId: secret!.id, reason: REASON })).rejects.toThrow(ConflictError);
+    } finally {
+      await updateSetting(t.db, md.actor, 'customers.limits', { revealsPerDay: 20, dedupeChecksPerHour: 60, phonesPerCustomer: 5, aiReadsPerHour: 30 });
+    }
+  });
+
+  it('the audit pack leaves restricted images out for the MD; Compliance must give a reason, which counts as a reveal', async () => {
+    const c = await newCustomer();
+    const pan = jpeg();
+    await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type: 'PAN', file: pan });
+    await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type: 'PHOTO', file: jpeg() });
+    const mdPack = unzipSync((await buildAuditPack(t.db, s3, md.actor, c.id)).bytes);
+    expect(Object.keys(mdPack).filter((f) => f !== 'index.csv')).toEqual([expect.stringContaining('PHOTO')]);
+    expect(strFromU8(mdPack['index.csv']!)).toMatch(/,PAN,.*RESTRICTED/);
+    await expect(buildAuditPack(t.db, s3, compliance.actor, c.id)).rejects.toThrow(/Say why you need them/);
+    const packs = await t.db.select().from(auditLog).where(and(eq(auditLog.action, 'document.auditPack'), eq(auditLog.entityId, c.id)));
+    expect(packs).toHaveLength(1); // the refused attempt wrote nothing
+    const full = unzipSync((await buildAuditPack(t.db, s3, compliance.actor, c.id, { reason: REASON })).bytes);
+    const panFile = Object.keys(full).find((f) => f.includes('PAN'))!;
+    expect([...full[panFile]!]).toEqual([...pan.bytes]);
+    const reveal = await t.db.select().from(auditLog).where(and(eq(auditLog.action, 'document.revealed'), eq(auditLog.entityId, c.id)));
+    expect(reveal).toEqual([expect.objectContaining({ actorStaffId: compliance.id, entityType: 'customer', reason: REASON })]);
+    expect(reveal[0]!.after).toMatchObject({ auditPack: true, documents: 1 });
+  });
+});
+
+describe('AI reader (C1): same permission as storing the numbers, rate-limited, audited by field name', () => {
+  const ai = () => new FakeAiProvider({
+    db: t.db,
+    documents: { PAN_CARD: { name: { value: 'KUMAR SELVAM', confidence: 0.95 }, pan: { value: 'ABCPE1234F', confidence: 0.9 } } },
+  });
+
+  it('an Appraiser (documents.upload without customers.create/edit) cannot run it; front desk can', async () => {
+    const c = await newCustomer();
+    const d = await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type: 'PAN', file: jpeg() });
+    await expect(readDocumentWithAi(t.db, s3, ai(), appraiser.actor, d.documentId)).rejects.toThrow(ForbiddenError);
+    const r = await readDocumentWithAi(t.db, s3, ai(), ops.actor, d.documentId);
+    expect(r.fields.pan?.value).toBe('ABCPE1234F');
+  });
+
+  it('each read is audited with the field names it read, never the values', async () => {
+    const c = await newCustomer();
+    const d = await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type: 'PAN', file: jpeg() });
+    await readDocumentWithAi(t.db, s3, ai(), ops.actor, d.documentId);
+    const [audit] = await t.db.select().from(auditLog).where(and(eq(auditLog.action, 'document.aiRead'), eq(auditLog.entityId, d.documentId)));
+    expect(audit).toMatchObject({ actorStaffId: ops.id, entityType: 'document' });
+    expect(audit!.after).toMatchObject({ customerId: c.id, type: 'PAN', outcome: 'OK', fieldsRead: ['name', 'pan'] });
+    expect(JSON.stringify({ after: audit!.after, before: audit!.before, reason: audit!.reason })).not.toMatch(/ABCPE1234F|KUMAR SELVAM/);
+  });
+
+  it('a failed read is audited too, and reads per person per hour are limited by the MD setting', async () => {
+    const reader = await makeStaff(t.db, { roles: ['OPERATIONS'] });
+    await updateSetting(t.db, md.actor, 'customers.limits', { revealsPerDay: 20, dedupeChecksPerHour: 60, phonesPerCustomer: 5, aiReadsPerHour: 2 });
+    try {
+      const c = await newCustomer();
+      const d = await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type: 'PAN', file: jpeg() });
+      await expect(readDocumentWithAi(t.db, s3, new FakeAiProvider({ fail: true }), reader.actor, d.documentId)).rejects.toThrow(/by hand/);
+      await readDocumentWithAi(t.db, s3, ai(), reader.actor, d.documentId);
+      const before = (await t.db.select().from(aiCalls).where(eq(aiCalls.actorStaffId, reader.id))).length;
+      await expect(readDocumentWithAi(t.db, s3, ai(), reader.actor, d.documentId)).rejects.toThrow(/2 times in the last hour/);
+      expect((await t.db.select().from(aiCalls).where(eq(aiCalls.actorStaffId, reader.id))).length).toBe(before);
+      const reads = await t.db.select().from(auditLog).where(and(eq(auditLog.actorStaffId, reader.id), inArray(auditLog.action, ['document.aiRead'])));
+      expect(reads.map((r) => (r.after as { outcome: string }).outcome).sort()).toEqual(['FAILED', 'OK']);
+    } finally {
+      await updateSetting(t.db, md.actor, 'customers.limits', { revealsPerDay: 20, dedupeChecksPerHour: 60, phonesPerCustomer: 5, aiReadsPerHour: 30 });
+    }
+  });
+});

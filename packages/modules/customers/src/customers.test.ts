@@ -3,10 +3,10 @@ import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import {
   auditLog, branches, concerns, customerEvents, customerPhones, customers, eq, kycSecrets, loanEvents, loans,
 } from '@mmgc/db';
-import { ConflictError, ForbiddenError, NotFoundError, StaleEditError, ValidationError, lookupHash, type Actor } from '@mmgc/platform';
+import { ConflictError, ForbiddenError, NotFoundError, StaleEditError, ValidationError, getSetting, lookupHash, type Actor } from '@mmgc/platform';
 import { makeStaff, type TestStaff } from '@mmgc/platform/testing';
 import {
-  DuplicateCustomerError, KYC_REVEAL_DAILY_LIMIT, addCustomerPhone, customerLoanSummaries, findDuplicateCandidates, getCustomer,
+  DuplicateCustomerError, addCustomerPhone, customerLoanSummaries, findDuplicateCandidates, getCustomer,
   listCustomers, listKycMasked, maskNameToInitials, maskPhone, registerCustomer, revealKycSecret, updateCustomer, updateCustomerPhone,
 } from './customers';
 
@@ -439,12 +439,14 @@ describe('revealKycSecret', () => {
     expect(events.map((e) => e.kind)).toContain('KYC_REVEALED');
   });
 
-  it(`limits each officer to ${KYC_REVEAL_DAILY_LIMIT} reveals a day`, async () => {
+  it('limits each officer to the MD\'s daily number of reveals (20 by default)', async () => {
+    const { revealsPerDay } = await getSetting(t.db, 'customers.limits');
+    expect(revealsPerDay).toBe(20);
     const officer = await makeStaff(t.db, { roles: ['COMPLIANCE'] });
     const r = await registerCustomer(t.db, ops.actor, base({ pan: 'EEEPF1234T' }));
     const [secret] = await listKycMasked(t.db, ops.actor, r.customerId);
     const input = { customerId: r.customerId, secretId: secret!.id, reason: 'Routine KYC audit sample' };
-    for (let i = 0; i < KYC_REVEAL_DAILY_LIMIT; i++) await revealKycSecret(t.db, officer.actor, input);
+    for (let i = 0; i < revealsPerDay; i++) await revealKycSecret(t.db, officer.actor, input);
     await expect(revealKycSecret(t.db, officer.actor, input)).rejects.toThrow(/limit/);
   });
 });

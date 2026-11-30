@@ -3,7 +3,7 @@
 // level of its top section headings: 2 on its own page, 3 in the Customer 360 page, 4 in the customers side panel.
 import { getTranslations } from 'next-intl/server';
 import { getAiProvider } from '@mmgc/ai';
-import { todayIST } from '@mmgc/domain';
+import { isRestrictedDocumentType, todayIST } from '@mmgc/domain';
 import {
   AI_SCHEMA_FOR_TYPE, documentFieldNames, getCustomerChecklist, getDocumentContact, listChecklistTemplates, listCustomerDocuments,
   listDocumentMismatches, missingChecklistLabels, whatsAppLink, type DocumentRow,
@@ -45,24 +45,33 @@ export async function DocumentsTab({ customer, headingLevel = 2 }: { customer: s
       })),
     };
   }));
-  const view = (d: DocumentRow): DocView => ({
-    id: d.id, type: d.type, category: d.category, version: d.version, mime: d.mime, sizeBytes: d.sizeBytes, originalName: d.originalName,
-    source: d.source, extracted: d.extracted, confidence: d.confidence, fieldsConfirmed: d.fieldsConfirmed,
-    verificationStatus: d.verificationStatus, verifiedByName: d.verifiedByName, verifiedAt: d.verifiedAt?.toISOString() ?? null,
-    rejectionReason: d.rejectionReason, expiryDate: d.expiryDate, uploadedByName: d.uploadedByName, uploadedAt: d.uploadedAt.toISOString(),
-    supersededAt: d.supersededAt?.toISOString() ?? null,
-    uploadedById: d.uploadedById,
-    viewUrl: documentFileUrl(d.id, user.actor.staffId, { inline: true }), downloadUrl: documentFileUrl(d.id, user.actor.staffId, { download: true }),
-    fieldNames: [...documentFieldNames(d.type)], aiReadable: Boolean(AI_SCHEMA_FOR_TYPE[d.type]),
-  });
+  const revealIds = can(user.roles, 'kyc.reveal');
+  const view = (d: DocumentRow): DocView => {
+    const restricted = isRestrictedDocumentType(d.type);
+    // C1: no link at all for an image this person can never open (the file route refuses it too).
+    const linked = !restricted || revealIds;
+    return {
+      id: d.id, type: d.type, category: d.category, version: d.version, mime: d.mime, sizeBytes: d.sizeBytes, originalName: d.originalName,
+      source: d.source, extracted: d.extracted, confidence: d.confidence, fieldsConfirmed: d.fieldsConfirmed,
+      verificationStatus: d.verificationStatus, verifiedByName: d.verifiedByName, verifiedAt: d.verifiedAt?.toISOString() ?? null,
+      rejectionReason: d.rejectionReason, expiryDate: d.expiryDate, uploadedByName: d.uploadedByName, uploadedAt: d.uploadedAt.toISOString(),
+      supersededAt: d.supersededAt?.toISOString() ?? null,
+      uploadedById: d.uploadedById,
+      viewUrl: linked ? documentFileUrl(d.id, user.actor.staffId, { inline: true }) : null,
+      downloadUrl: linked ? documentFileUrl(d.id, user.actor.staffId, { download: true }) : null,
+      restricted,
+      fieldNames: [...documentFieldNames(d.type)], aiReadable: Boolean(AI_SCHEMA_FOR_TYPE[d.type]),
+    };
+  };
   const current = all.filter((d) => !d.supersededAt).map(view);
   const history = all.filter((d) => d.supersededAt).map(view);
   const perms = {
     upload: can(user.roles, 'documents.upload'),
     verify: can(user.roles, 'documents.verify'),
     auditPack: can(user.roles, 'documents.auditPack'),
-    // Full PAN / account numbers go to the KYC vault, which needs customers.edit (or create).
+    // Full PAN / account numbers go to the KYC vault, which needs customers.edit (or create); so does the AI reader.
     idNumbers: can(user.roles, 'customers.edit') || can(user.roles, 'customers.create'),
+    revealIds,
   };
   return (
     <DocHeadingLevel base={headingLevel}>

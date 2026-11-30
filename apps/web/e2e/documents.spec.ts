@@ -68,15 +68,10 @@ test('operations uploads, types the details and marks the checklist; compliance 
   await expect(page.getByTestId('cl-REGISTRATION-AADHAAR-WITH_CUSTOMER')).toBeChecked();
   await expect(page.getByTestId('cl-REGISTRATION-PAN-WITH_US')).toBeChecked();
 
-  // The view link is short-lived and private: it works for this session, not when tampered with.
-  const viewHref = await pan.getByRole('link', { name: 'View PAN card (opens in a new tab)' }).getAttribute('href');
-  expect(viewHref).toMatch(/^\/api\/documents\/[0-9a-f-]{36}\/file\?t=\d+\.[A-Za-z0-9_-]{43}&inline=1$/);
-  const ok = await page.request.get(viewHref!);
-  expect(ok.status()).toBe(200);
-  expect(ok.headers()['content-type']).toBe('image/png');
-  expect(ok.headers()['cache-control']).toContain('no-store');
-  expect((await ok.body()).equals(PNG)).toBe(true);
-  expect((await page.request.get(viewHref!.replace(/\.[A-Za-z0-9_-]{43}&/, `.${'A'.repeat(43)}&`))).status()).toBe(403);
+  // C1: the PAN image shows the full number, so front desk gets a "Compliance only" tile, never a link or a preview.
+  await expect(pan.getByText('Restricted — Compliance only').first()).toBeVisible();
+  await expect(pan.getByRole('link', { name: /View PAN card/ })).toHaveCount(0);
+  await expect(pan.locator('img')).toHaveCount(0);
 
   // A second PAN upload supersedes the first; history keeps it.
   await upload(page, 'PAN card', 'pan-again.png');
@@ -107,6 +102,28 @@ test('operations uploads, types the details and marks the checklist; compliance 
   await expect(pan.getByText('Marked as verified.')).toBeVisible();
   await expect(pan.getByText(/^Verified by Kavya Compliance/)).toBeVisible();
 
+  // C1: Compliance opens the PAN image with a reason. The view link is short-lived and private: it works for this
+  // session, not when tampered with.
+  await expect(pan.getByRole('link', { name: /View PAN card/ })).toHaveCount(0);
+  await pan.getByRole('button', { name: 'Show PAN card' }).click();
+  await pan.getByLabel('Why do you need to see it?').fill('Checking the PAN copy for KYC');
+  await pan.getByRole('button', { name: 'Show document' }).click();
+  const viewLink = pan.getByRole('link', { name: 'View PAN card (opens in a new tab)' });
+  await expect(viewLink).toBeVisible();
+  await expect(pan.getByText(/Every view is recorded/)).toBeVisible();
+  const viewHref = await viewLink.getAttribute('href');
+  expect(viewHref).toMatch(/^\/api\/documents\/[0-9a-f-]{36}\/file\?t=\d+\.[A-Za-z0-9_-]{43}&inline=1$/);
+  const ok = await page.request.get(viewHref!);
+  expect(ok.status()).toBe(200);
+  expect(ok.headers()['content-type']).toBe('image/png');
+  expect(ok.headers()['cache-control']).toContain('no-store');
+  expect((await ok.body()).equals(PNG)).toBe(true);
+  expect((await page.request.get(viewHref!.replace(/\.[A-Za-z0-9_-]{43}&/, `.${'A'.repeat(43)}&`))).status()).toBe(403);
+  await pan.getByRole('button', { name: 'Hide', exact: true }).click();
+  await expect(viewLink).toHaveCount(0);
+
+  // The audit pack holds the ID images too, so Compliance gives a reason (counted as one reveal).
+  await page.getByLabel('Why do you need the ID documents in the pack?').fill('Regulator inspection sample');
   const [download] = await Promise.all([
     page.waitForEvent('download'),
     page.getByRole('button', { name: 'Download audit pack' }).click(),

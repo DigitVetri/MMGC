@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { CID_PATTERN, formatCid, parseCid } from './customer';
+import {
+  CID_PATTERN, DOCUMENT_TYPES, DOCUMENT_TYPE_ID_NUMBER, RESTRICTED_DOCUMENT_TYPES, formatCid, isRestrictedDocumentType, parseCid,
+} from './customer';
 
 describe('CID', () => {
   it('formats with at least 4 digits', () => {
@@ -21,5 +23,22 @@ describe('CID', () => {
   it('the pattern matches the database check', () => {
     expect(CID_PATTERN.test('CID0001')).toBe(true);
     expect(CID_PATTERN.test('CID001')).toBe(false);
+  });
+});
+
+describe('restricted document types (C1: images that show a full Aadhaar, PAN or account number)', () => {
+  it('every document type declares which vault number its image shows (or none)', () => {
+    expect(Object.keys(DOCUMENT_TYPE_ID_NUMBER).sort()).toEqual([...DOCUMENT_TYPES].sort());
+  });
+  it('Aadhaar (front/back, e-Aadhaar), PAN, passbook and cancelled cheque are restricted; a face photo is not', () => {
+    expect([...RESTRICTED_DOCUMENT_TYPES].sort()).toEqual(['AADHAAR', 'CHEQUE', 'PAN', 'PASSBOOK']);
+    expect(DOCUMENT_TYPE_ID_NUMBER.PASSBOOK).toBe('BANK_ACCOUNT');
+    expect(DOCUMENT_TYPE_ID_NUMBER.CHEQUE).toBe('BANK_ACCOUNT');
+    expect(isRestrictedDocumentType('AADHAAR')).toBe(true);
+    expect(isRestrictedDocumentType('PHOTO')).toBe(false);
+    expect(isRestrictedDocumentType('VOTER_ID')).toBe(false);
+  });
+  it('the set is derived from the per-type map (one source of truth)', () => {
+    expect(RESTRICTED_DOCUMENT_TYPES).toEqual(DOCUMENT_TYPES.filter((t) => DOCUMENT_TYPE_ID_NUMBER[t] !== null));
   });
 });

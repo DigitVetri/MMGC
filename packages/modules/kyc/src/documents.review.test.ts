@@ -103,7 +103,8 @@ describe('file type from the bytes (M-6)', () => {
 describe('view audit (M-8)', () => {
   it('audits identity and financial views, once per staff and document per 10 minutes', async () => {
     const c = await newCustomer();
-    const pb = await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type: 'PASSBOOK', file: jpeg() });
+    // A voter id (identity, no vault number on it): ID images with a full number are Compliance-only (C1, own tests).
+    const pb = await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type: 'VOTER_ID', file: jpeg() });
     await getDocumentFile(t.db, s3, ops.actor, pb.documentId);
     await getDocumentFile(t.db, s3, ops.actor, pb.documentId);
     await getDocumentFile(t.db, s3, compliance.actor, pb.documentId);

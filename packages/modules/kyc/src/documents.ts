@@ -5,18 +5,18 @@ import { Zip, ZipDeflate, ZipPassThrough, strToU8 } from 'fflate';
 import { GetObjectCommand } from '@aws-sdk/client-s3';
 import { AiError, DOCUMENT_SCHEMAS, type AiProvider, type DocumentSchemaName, type ExtractedField } from '@mmgc/ai';
 import {
-  alias, and, asc, auditLog, customers, desc, documents, eq, gt, isNull, isUniqueViolation, kycSecrets, lte, isNotNull, sql, staff,
+  alias, and, asc, auditLog, count, customers, desc, documents, eq, gt, gte, isNull, isUniqueViolation, kycSecrets, lte, isNotNull, sql, staff,
   type Db, type DbOrTx,
 } from '@mmgc/db';
 import {
-  DOCUMENT_CATEGORIES, DOCUMENT_SOURCES, DOCUMENT_TYPES, DOCUMENT_TYPE_CATEGORY, addDays, isIsoDate, isUuid, todayIST,
+  DOCUMENT_CATEGORIES, DOCUMENT_SOURCES, DOCUMENT_TYPES, DOCUMENT_TYPE_CATEGORY, addDays, isIsoDate, isRestrictedDocumentType, isUuid, todayIST,
   type DocumentCategory, type DocumentSource, type DocumentType, type VerificationStatus,
 } from '@mmgc/domain';
 import {
-  ConflictError, DomainError, NotFoundError, TwoPersonViolation, ValidationError, assertCan, can, completeActionItemsByDedupeKey,
-  createActionItem, deleteObjects, filesBucket, getObjectBytes, lookupHash, parseInput, putObject, recordAudit, type Actor,
+  ConflictError, DomainError, ForbiddenError, NotFoundError, TwoPersonViolation, ValidationError, assertCan, can, completeActionItemsByDedupeKey,
+  createActionItem, deleteObjects, filesBucket, getObjectBytes, getSetting, lookupHash, parseInput, putObject, recordAudit, scrubText, type Actor,
 } from '@mmgc/platform';
-import { getCustomerRef, recordCustomerEvent, storeKycSecret } from '@mmgc/customers';
+import { assertRevealBudget, getCustomerRef, recordCustomerEvent, scrubPhones, storeKycSecret } from '@mmgc/customers';
 import { z } from 'zod';
 import { markChecklistForUpload } from './checklist';
 import { prepareImageForAi } from './ai-image';
@@ -240,7 +240,9 @@ export async function listCustomerDocuments(
 }
 
 /** The document row if it exists and its customer is in the actor's scope for `perm` (NotFound otherwise). */
-async function loadDocument(db: DbOrTx, actor: Actor, documentId: string, perm: 'customers.view' | 'documents.upload' | 'documents.verify') {
+async function loadDocument(
+  db: DbOrTx, actor: Actor, documentId: string, perm: 'customers.view' | 'documents.upload' | 'documents.verify' | 'kyc.reveal',
+) {
   assertCan(actor, perm);
   if (!isUuid(documentId)) throw new NotFoundError('This document was not found.');
   const [doc] = await db.select().from(documents).where(eq(documents.id, documentId));
@@ -262,12 +264,59 @@ const AUDITED_VIEW_CATEGORIES: ReadonlySet<DocumentCategory> = new Set(['IDENTIT
 /** Repeated views by the same person within this window are one audit row (previews, reloads). */
 const VIEW_AUDIT_WINDOW = sql`interval '10 minutes'`;
 
+/** Minutes a Compliance officer's reveal of one ID-document image stays open (view, preview and download). */
+export const DOCUMENT_REVEAL_MINUTES = 10;
+const REVEAL_WINDOW = sql`interval '10 minutes'`;
+
+/** Shown to anyone without kyc.reveal who asks for an image that shows a full ID number (C1). */
+export const RESTRICTED_DOCUMENT_MESSAGE = 'This document shows a full ID number. Only Compliance can open it, after giving a reason.';
+const NOT_REVEALED_MESSAGE = 'Give a reason to open this document first (Show document). It then stays open for 10 minutes.';
+
+const revealReasonSchema = z.object({
+  reason: z.string({ message: 'Say why you need to see the document' }).trim()
+    .min(5, 'Say why you need to see the document').max(300, 'Keep the reason under 300 characters')
+    .transform((r) => scrubPhones(scrubText(r))),
+});
+
+/** C1: the officer opened this document with a reason within the last DOCUMENT_REVEAL_MINUTES (Forbidden otherwise). */
+async function assertDocumentRevealed(db: DbOrTx, actor: Actor, doc: { id: string; customerId: string }, branchId: string): Promise<void> {
+  if (!can(actor, 'kyc.reveal', { branchId })) throw new ForbiddenError(RESTRICTED_DOCUMENT_MESSAGE);
+  const [open] = await db.select({ seq: auditLog.seq }).from(auditLog).where(and(
+    eq(auditLog.action, 'document.revealed'), eq(auditLog.entityType, 'document'), eq(auditLog.entityId, doc.id),
+    eq(auditLog.actorStaffId, actor.staffId), gt(auditLog.at, sql`now() - ${REVEAL_WINDOW}`),
+  )).limit(1);
+  if (!open) throw new ForbiddenError(NOT_REVEALED_MESSAGE);
+}
+
+/**
+ * C1 (PDF §8.1 "everyone except Compliance sees a masked copy"; §17 "every reveal is recorded"): kyc.reveal opens an image
+ * that shows a full Aadhaar, PAN or account number (RESTRICTED_DOCUMENT_TYPES) for DOCUMENT_REVEAL_MINUTES, after a typed
+ * reason. Audited 'document.revealed' (reason scrubbed, never a number) and counted in the same daily limit as number
+ * reveals (assertRevealBudget). Returns when the reveal ends.
+ */
+export async function revealDocument(db: DbOrTx, actor: Actor, documentId: string, input: { reason: string }): Promise<{ until: Date }> {
+  assertCan(actor, 'kyc.reveal');
+  const { reason } = parseInput(revealReasonSchema, input);
+  const { doc, ref } = await loadDocument(db, actor, documentId, 'kyc.reveal');
+  if (!isRestrictedDocumentType(doc.type)) throw new ValidationError('This document can be opened without a reason.');
+  await db.transaction(async (tx) => {
+    await assertRevealBudget(tx, actor);
+    await recordAudit(tx, {
+      actorStaffId: actor.staffId, action: 'document.revealed', entityType: 'document', entityId: doc.id,
+      after: { customerId: ref.id, cid: ref.cid, type: doc.type, version: doc.version }, reason, ip: actor.ip,
+    });
+  });
+  return { until: new Date(Date.now() + DOCUMENT_REVEAL_MINUTES * 60_000) };
+}
+
 /**
  * Bytes for viewing (customers.view, branch-scoped); audited 'document.viewed' for identity and financial documents,
- * at most once per staff member and document every 10 minutes.
+ * at most once per staff member and document every 10 minutes. An image that shows a full ID number (C1) is served
+ * only to Compliance within DOCUMENT_REVEAL_MINUTES of their revealDocument (ForbiddenError with a plain message otherwise).
  */
-export async function getDocumentFile(db: Db, s3: S3Client, actor: Actor, documentId: string): Promise<{ bytes: Uint8Array; mime: string; name: string }> {
-  const { doc } = await loadDocument(db, actor, documentId, 'customers.view');
+export async function getDocumentFile(db: DbOrTx, s3: S3Client, actor: Actor, documentId: string): Promise<{ bytes: Uint8Array; mime: string; name: string }> {
+  const { doc, ref } = await loadDocument(db, actor, documentId, 'customers.view');
+  if (isRestrictedDocumentType(doc.type)) await assertDocumentRevealed(db, actor, doc, ref.branchId);
   const bytes = await getObjectBytes(s3, filesBucket(), doc.s3Key);
   const [recent] = AUDITED_VIEW_CATEGORIES.has(doc.category)
     ? await db.select({ seq: auditLog.seq }).from(auditLog).where(and(
@@ -284,17 +333,26 @@ export async function getDocumentFile(db: Db, s3: S3Client, actor: Actor, docume
   return { bytes, mime: doc.mime, name: downloadName(doc) };
 }
 
+/** May store full ID numbers for this customer: customers.create or customers.edit for its branch (the vault rule). */
+const mayStoreIdNumbers = (actor: Actor, branchId: string) =>
+  can(actor, 'customers.edit', { branchId }) || can(actor, 'customers.create', { branchId });
+
 /**
  * AI reader (only when `ai` is non-null): returns suggestions; nothing is saved. Low-confidence fields are flagged
  * in the UI; a person confirms every field with confirmDocumentFields.
+ * C1: the result can hold full PAN / account numbers, so the reader needs the permission that stores them
+ * (customers.create or customers.edit for the customer's branch), is limited per person per hour
+ * (customers.limits.aiReadsPerHour) and every read — failed ones too — is audited 'document.aiRead' with the names of
+ * the fields read, never their values. The web action never stores the result (idempotency: false).
  * The document is marked as AI-read (source AI) with the per-field confidence; no read value is stored.
  * A printed Aadhaar goes to AI only when the QR path failed (spec §1): never for a QR-verified customer, and only
  * with `opts.qrUnreadable` (the person says the QR code could not be read). Images are downscaled first.
  */
 export async function readDocumentWithAi(
-  db: Db, s3: S3Client, ai: AiProvider, actor: Actor, documentId: string, opts: { qrUnreadable?: boolean } = {},
+  db: DbOrTx, s3: S3Client, ai: AiProvider, actor: Actor, documentId: string, opts: { qrUnreadable?: boolean } = {},
 ): Promise<{ fields: Record<string, ExtractedField> }> {
   const { doc, ref } = await loadDocument(db, actor, documentId, 'documents.upload');
+  if (!mayStoreIdNumbers(actor, ref.branchId)) throw new ForbiddenError('Front desk or Compliance reads documents with AI (it shows full ID numbers).');
   const schemaName = AI_SCHEMA_FOR_TYPE[doc.type];
   if (!schemaName) throw new ValidationError('This kind of document cannot be read automatically. Enter the details by hand.');
   if (doc.supersededAt) throw new ConflictError('A newer version of this document was uploaded. Open the latest version.');
@@ -305,15 +363,27 @@ export async function readDocumentWithAi(
     }
     if (!opts.qrUnreadable) throw new ValidationError('Scan the QR code first. Use AI only when the QR code cannot be read.');
   }
-  const image = await prepareImageForAi(await getObjectBytes(s3, filesBucket(), doc.s3Key), doc.mime as DocumentMime)
-    .catch(() => { throw new AiError(); });
+  const { aiReadsPerHour } = await getSetting(db, 'customers.limits');
+  const [{ n } = { n: 0 }] = await db.select({ n: count() }).from(auditLog).where(and(
+    eq(auditLog.actorStaffId, actor.staffId), eq(auditLog.action, 'document.aiRead'), gte(auditLog.at, sql`now() - interval '1 hour'`),
+  ));
+  if (n >= aiReadsPerHour) {
+    throw new ConflictError(`You have used the AI reader ${aiReadsPerHour} times in the last hour. Enter the details by hand, or wait a while.`);
+  }
+  const auditRead = (on: DbOrTx, outcome: 'OK' | 'FAILED', fieldsRead: string[]) => recordAudit(on, {
+    actorStaffId: actor.staffId, action: 'document.aiRead', entityType: 'document', entityId: doc.id,
+    after: { customerId: ref.id, type: doc.type, version: doc.version, outcome, fieldsRead }, ip: actor.ip,
+  });
   let result;
   try {
+    const image = await prepareImageForAi(await getObjectBytes(s3, filesBucket(), doc.s3Key), doc.mime as DocumentMime)
+      .catch(() => { throw new AiError(); });
     result = await ai.extractDocument(
       { purpose: 'DOCUMENT_UPLOAD', schemaName, images: [{ mediaType: image.mime, dataBase64: Buffer.from(image.bytes).toString('base64') }] },
       { actorStaffId: actor.staffId, entityType: 'document', entityId: doc.id },
     );
   } catch (e) {
+    await auditRead(db, 'FAILED', []);
     if (e instanceof DomainError) throw e;
     throw new AiError();
   }
@@ -325,7 +395,10 @@ export async function readDocumentWithAi(
     fields[f] = { value, confidence: value === null ? 0 : c };
   }
   const confidence = Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, v.confidence]));
-  await db.update(documents).set({ source: 'AI', confidence }).where(eq(documents.id, doc.id));
+  await db.transaction(async (tx) => {
+    await tx.update(documents).set({ source: 'AI', confidence }).where(eq(documents.id, doc.id));
+    await auditRead(tx, 'OK', Object.keys(fields).filter((k) => fields[k]!.value !== null));
+  });
   return { fields };
 }
 
@@ -521,9 +594,12 @@ async function* objectChunks(s3: S3Client, bucket: string, key: string): AsyncGe
  * documents.auditPack, streamed: the audit row and timeline event are written first (the download is the audited act),
  * then the zip is produced one S3 object at a time (stored, hashed while streaming) with index.csv last, whose
  * integrity column compares each file's sha256 with the stored one (OK / MISMATCH / MISSING).
+ * C1: images that show a full ID number go into the pack only for Compliance (kyc.reveal), who must give a reason
+ * (`opts.reason`); that pack counts as one reveal ('document.revealed' on the customer, same daily limit). For anyone
+ * else they are left out and index.csv says RESTRICTED.
  */
 export async function streamAuditPack(
-  db: Db, s3: S3Client, actor: Actor, customerId: string,
+  db: DbOrTx, s3: S3Client, actor: Actor, customerId: string, opts: { reason?: string | null } = {},
 ): Promise<{ filename: string; files: number; stream: ReadableStream<Uint8Array> }> {
   assertCan(actor, 'documents.auditPack');
   const ref = await getCustomerRef(db, actor, customerId, 'documents.auditPack');
@@ -539,14 +615,29 @@ export async function streamAuditPack(
     .leftJoin(verifier, eq(verifier.id, documents.verifiedBy))
     .where(eq(documents.customerId, ref.id))
     .orderBy(asc(documents.type), asc(documents.version), asc(documents.uploadedAt));
+  const restricted = rows.filter((r) => isRestrictedDocumentType(r.type));
+  const includeRestricted = restricted.length > 0 && can(actor, 'kyc.reveal', { branchId: ref.branchId });
+  if (includeRestricted && (opts.reason ?? '').trim().length < 5) {
+    const msg = 'This pack includes ID documents that show full numbers. Say why you need them.';
+    throw new ValidationError(msg, { reason: msg });
+  }
+  const reason = includeRestricted ? parseInput(revealReasonSchema, { reason: opts.reason ?? '' }).reason : null;
   await db.transaction(async (tx) => {
+    if (includeRestricted) {
+      await assertRevealBudget(tx, actor);
+      await recordAudit(tx, {
+        actorStaffId: actor.staffId, action: 'document.revealed', entityType: 'customer', entityId: ref.id,
+        after: { cid: ref.cid, auditPack: true, documents: restricted.length }, reason, ip: actor.ip,
+      });
+    }
     await recordCustomerEvent(tx, {
       customerId: ref.id, kind: 'AUDIT_PACK_DOWNLOADED', actorStaffId: actor.staffId, entityType: 'customer', entityId: ref.id,
       summary: { files: rows.length },
     });
     await recordAudit(tx, {
       actorStaffId: actor.staffId, action: 'document.auditPack', entityType: 'customer', entityId: ref.id,
-      after: { cid: ref.cid, files: rows.length }, ip: actor.ip,
+      after: { cid: ref.cid, files: rows.length, restrictedIncluded: includeRestricted ? restricted.length : 0, restrictedLeftOut: includeRestricted ? 0 : restricted.length },
+      reason, ip: actor.ip,
     });
   });
   const bucket = filesBucket();
@@ -565,6 +656,11 @@ export async function streamAuditPack(
       n += 1;
       const ext = DOCUMENT_MIME_TYPES[r.mime as DocumentMime] ?? 'bin';
       const file = `${String(n).padStart(3, '0')}-${r.type}-v${r.version}${r.supersededAt ? '-superseded' : ''}.${ext}`;
+      if (isRestrictedDocumentType(r.type) && !includeRestricted) {
+        lines.push(['', r.type, r.category, r.version, r.supersededAt ? 'no' : 'yes', r.uploadedByName, r.uploadedAt, r.verificationStatus,
+          r.verifiedByName, r.verifiedAt, r.rejectionReason, r.expiryDate, r.sha256, r.sizeBytes, r.originalName, 'RESTRICTED'].map(csvCell).join(','));
+        continue;
+      }
       let integrity = 'OK';
       let entry: ZipPassThrough | null = null;
       const hash = createHash('sha256');
@@ -611,8 +707,10 @@ export async function streamAuditPack(
 }
 
 /** documents.auditPack as one byte array (streamAuditPack collected; for small packs and tests). */
-export async function buildAuditPack(db: Db, s3: S3Client, actor: Actor, customerId: string): Promise<{ filename: string; bytes: Uint8Array }> {
-  const pack = await streamAuditPack(db, s3, actor, customerId);
+export async function buildAuditPack(
+  db: DbOrTx, s3: S3Client, actor: Actor, customerId: string, opts: { reason?: string | null } = {},
+): Promise<{ filename: string; bytes: Uint8Array }> {
+  const pack = await streamAuditPack(db, s3, actor, customerId, opts);
   const parts: Uint8Array[] = [];
   const reader = pack.stream.getReader();
   for (let r = await reader.read(); !r.done; r = await reader.read()) parts.push(r.value);

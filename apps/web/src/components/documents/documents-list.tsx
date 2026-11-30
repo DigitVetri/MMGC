@@ -1,6 +1,6 @@
 'use client';
 // Owner: T3. Documents on file: upload, versions, view/download, AI reading + person confirmation, verification.
-import { useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { useFormatter, useTranslations } from 'next-intl';
 import { DOCUMENT_TYPES, addDays, type DocumentType } from '@mmgc/domain';
@@ -9,7 +9,7 @@ import { ConfirmButton } from '@/components/confirm-button';
 import { useFormAction } from '@/components/use-form-action';
 import { IDLE, type ActionState } from '@/lib/action-state';
 import { IDEMPOTENCY_FIELD, newIdempotencyKey } from '@/lib/idempotency';
-import { confirmFieldsAction, readWithAiAction, verifyDocumentAction, type AiReadResult } from './actions';
+import { confirmFieldsAction, readWithAiAction, revealDocumentAction, verifyDocumentAction, type AiReadResult, type RevealDocumentResult } from './actions';
 import type { DocView, DocumentsPermissions } from './types';
 import { DocHeading } from './heading';
 
@@ -26,6 +26,7 @@ function useDates() {
   return {
     when: (iso: string) => format.dateTime(new Date(iso), { dateStyle: 'medium', timeStyle: 'short' }),
     day: (ymd: string) => format.dateTime(new Date(`${ymd}T00:00:00+05:30`), { dateStyle: 'medium' }),
+    time: (ms: number) => format.dateTime(new Date(ms), { timeStyle: 'short' }),
   };
 }
 
@@ -141,7 +142,8 @@ function FieldsForm({ doc, canEdit, canIdNumbers, aiOn, aadhaarQrVerified }: {
   if (doc.fieldNames.length === 0) return null;
   const errors = confirm.state.status === 'error' ? confirm.state.fieldErrors ?? {} : {};
   const isAadhaar = doc.type === 'AADHAAR';
-  const canAi = aiOn && doc.aiReadable && canEdit && !(isAadhaar && aadhaarQrVerified);
+  // C1: the AI result can show full ID numbers, so only staff who may store them (front desk, Compliance) run it.
+  const canAi = aiOn && doc.aiReadable && canEdit && canIdNumbers && !(isAadhaar && aadhaarQrVerified);
   return (
     <section aria-labelledby={`fields-${doc.id}`} className="space-y-3">
       <DocHeading offset={2} id={`fields-${doc.id}`} className="font-medium text-ink">{t('read.title')}</DocHeading>
@@ -167,7 +169,9 @@ function FieldsForm({ doc, canEdit, canIdNumbers, aiOn, aadhaarQrVerified }: {
         </form>
       ) : (
         <p className="text-sm text-muted">
-          {aiOn && isAadhaar && aadhaarQrVerified ? t('read.qrVerified') : aiOn && !doc.aiReadable ? t('read.aiCannot') : t('read.aiOff')}
+          {aiOn && isAadhaar && aadhaarQrVerified ? t('read.qrVerified')
+            : aiOn && !doc.aiReadable ? t('read.aiCannot')
+              : aiOn && !canIdNumbers ? t('read.aiNeedsDesk') : t('read.aiOff')}
         </p>
       ))}
       {read.state.status === 'error' && <Alert tone="danger">{read.state.message}</Alert>}
@@ -221,6 +225,59 @@ function FieldsForm({ doc, canEdit, canIdNumbers, aiOn, aadhaarQrVerified }: {
   );
 }
 
+/**
+ * C1: whether a restricted image is open for this Compliance officer right now (after revealDocumentAction), until the
+ * server's end time; Hide or the timer closes it, and the reveal form starts empty again.
+ */
+function useDocumentReveal() {
+  const [until, setUntil] = useState<number | null>(null);
+  const [generation, setGeneration] = useState(0);
+  const hide = useCallback(() => { setUntil(null); setGeneration((g) => g + 1); }, []);
+  useEffect(() => {
+    if (until === null) return;
+    const timer = setTimeout(hide, Math.max(0, until - Date.now()));
+    return () => clearTimeout(timer);
+  }, [until, hide]);
+  return { open: until !== null, until, generation, onRevealed: setUntil, hide };
+}
+
+function RevealDocumentForm({ doc, typeLabel, onRevealed }: { doc: DocView; typeLabel: string; onRevealed: (until: number) => void }) {
+  const t = useTranslations('documents.reveal');
+  const [formOpen, setFormOpen] = useState(false);
+  const { state, pending, onSubmit } = useFormAction(revealDocumentAction, IDLE as ActionState<RevealDocumentResult>);
+  const done = state.status === 'ok' && state.data?.documentId === doc.id ? state.data.until : null;
+  useEffect(() => { if (done !== null) onRevealed(done); }, [done, onRevealed]);
+  const fieldId = `reveal-doc-${doc.id}`;
+  const fe = state.status === 'error' ? state.fieldErrors ?? {} : {};
+  if (!formOpen) {
+    return <Button size="sm" variant="secondary" onClick={() => setFormOpen(true)} aria-label={t('showFor', { type: typeLabel })}>{t('show')}</Button>;
+  }
+  return (
+    <form method="post" onSubmit={onSubmit} className="w-full space-y-2 rounded-lg border border-line p-3 sm:w-80">
+      <input type="hidden" name="documentId" value={doc.id} />
+      <Field label={t('reason')} htmlFor={fieldId} hint={t('reasonHint')} error={fe.reason}>
+        <Textarea id={fieldId} name="reason" required minLength={5} maxLength={300} />
+      </Field>
+      {state.status === 'error' && !fe.reason && <Alert tone="danger">{state.message}</Alert>}
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" size="sm" disabled={pending} aria-busy={pending}>{t('confirm')}</Button>
+        <Button size="sm" variant="ghost" onClick={() => setFormOpen(false)}>{t('cancel')}</Button>
+      </div>
+    </form>
+  );
+}
+
+/** What stands in for the view/download links of an image this person cannot open (C1). */
+function RestrictedTile() {
+  const t = useTranslations('documents.list');
+  return (
+    <div className="rounded-lg border border-line bg-sunken px-3 py-2 text-sm" data-restricted>
+      <p className="font-medium text-ink">{t('restricted')}</p>
+      <p className="text-xs text-muted">{t('restrictedHint')}</p>
+    </div>
+  );
+}
+
 function VerifyForm({ doc }: { doc: DocView }) {
   const t = useTranslations('documents.verify');
   const { state, pending, onSubmit } = useFormAction(verifyDocumentAction, IDLE as ActionState);
@@ -251,8 +308,11 @@ function DocumentItem({ doc, perms, aiOn, aadhaarQrVerified, currentStaffId, tod
 }) {
   const t = useTranslations('documents');
   const d = useDates();
+  const reveal = useDocumentReveal();
   const typeLabel = t(`types.${doc.type}`);
   const detailsId = `doc-details-${doc.id}`;
+  // C1: a restricted image is linked only while a Compliance officer has it open (the file route enforces the same).
+  const canOpen = doc.viewUrl !== null && (!doc.restricted || reveal.open);
   const expiry = doc.expiryDate
     ? doc.expiryDate < today
       ? { tone: 'danger' as const, text: t('list.expired', { date: d.day(doc.expiryDate) }) }
@@ -280,10 +340,20 @@ function DocumentItem({ doc, perms, aiOn, aadhaarQrVerified, currentStaffId, tod
             <p className="mt-1 text-xs text-muted">{t('list.verifiedBy', { status: t(`status.${doc.verificationStatus}`), name: doc.verifiedByName, when: d.when(doc.verifiedAt) })}</p>
           )}
           {doc.rejectionReason && <p className="mt-1 text-sm text-danger">{t('list.rejectedBecause', { reason: doc.rejectionReason })}</p>}
+          {doc.restricted && reveal.until !== null && (
+            <p role="status" className="mt-1 text-xs text-muted">{t('reveal.openUntil', { time: d.time(reveal.until) })}</p>
+          )}
         </div>
-        <div className="flex flex-wrap gap-2">
-          <a href={doc.viewUrl} target="_blank" rel="noopener" aria-label={t('list.viewLabel', { type: typeLabel })} className={buttonClass('secondary', 'sm')}>{t('list.view')}</a>
-          <a href={doc.downloadUrl} aria-label={t('list.downloadLabel', { type: typeLabel })} className={buttonClass('ghost', 'sm')}>{t('list.download')}</a>
+        <div className="flex flex-wrap items-start gap-2">
+          {canOpen ? (
+            <>
+              <a href={doc.viewUrl!} target="_blank" rel="noopener" aria-label={t('list.viewLabel', { type: typeLabel })} className={buttonClass('secondary', 'sm')}>{t('list.view')}</a>
+              <a href={doc.downloadUrl!} aria-label={t('list.downloadLabel', { type: typeLabel })} className={buttonClass('ghost', 'sm')}>{t('list.download')}</a>
+              {doc.restricted && <Button size="sm" variant="ghost" onClick={reveal.hide}>{t('reveal.hide')}</Button>}
+            </>
+          ) : doc.restricted && perms.revealIds ? (
+            <RevealDocumentForm key={reveal.generation} doc={doc} typeLabel={typeLabel} onRevealed={reveal.onRevealed} />
+          ) : doc.restricted ? <RestrictedTile /> : null}
           <Button size="sm" variant="secondary" aria-expanded={expanded} aria-controls={detailsId} onClick={onToggle}>
             {expanded ? t('list.hideDetails') : t('list.showDetails')}{' '}
             <span className="sr-only">{t('list.detailsOf', { type: typeLabel })}</span>
@@ -293,10 +363,12 @@ function DocumentItem({ doc, perms, aiOn, aadhaarQrVerified, currentStaffId, tod
       {expanded && (
         <div id={detailsId} className="mt-4 grid gap-6 lg:grid-cols-2">
           <div>
-            {doc.mime.startsWith('image/')
-              // A plain <img>: the link is private and short-lived; next/image would proxy and cache it.
-              ? <img src={doc.viewUrl} alt={t('list.previewAlt', { type: typeLabel, version: doc.version })} className="max-h-96 w-auto rounded-lg border border-line" />
-              : <p className="text-sm text-muted">{t('list.pdfPreview')}</p>}
+            {!canOpen
+              ? (doc.restricted ? <RestrictedTile /> : null)
+              : doc.mime.startsWith('image/')
+                // A plain <img>: the link is private and short-lived; next/image would proxy and cache it.
+                ? <img src={doc.viewUrl!} alt={t('list.previewAlt', { type: typeLabel, version: doc.version })} className="max-h-96 w-auto rounded-lg border border-line" />
+                : <p className="text-sm text-muted">{t('list.pdfPreview')}</p>}
           </div>
           <div className="space-y-6">
             <FieldsForm doc={doc} canEdit={perms.upload} canIdNumbers={perms.idNumbers} aiOn={aiOn} aadhaarQrVerified={aadhaarQrVerified} />
@@ -309,13 +381,40 @@ function DocumentItem({ doc, perms, aiOn, aadhaarQrVerified, currentStaffId, tod
   );
 }
 
+function HistoryRow({ doc, canReveal }: { doc: DocView; canReveal: boolean }) {
+  const t = useTranslations('documents');
+  const d = useDates();
+  const reveal = useDocumentReveal();
+  const label = `${t(`types.${doc.type}`)} ${t('list.version', { version: doc.version })}`;
+  const canOpen = doc.viewUrl !== null && (!doc.restricted || reveal.open);
+  return (
+    <li className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+      <span>
+        <span className="font-medium text-ink">{t(`types.${doc.type}`)}</span>{' '}
+        <span className="text-muted">
+          · {t('list.version', { version: doc.version })} · {t(`status.${doc.verificationStatus}`)} · {t('list.superseded', { when: d.when(doc.supersededAt!) })}
+        </span>
+      </span>
+      {canOpen ? (
+        <span className="flex flex-wrap gap-2">
+          <a href={doc.viewUrl!} target="_blank" rel="noopener" className={buttonClass('ghost', 'sm')} aria-label={t('list.viewLabel', { type: label })}>
+            {t('list.view')}
+          </a>
+          {doc.restricted && <Button size="sm" variant="ghost" onClick={reveal.hide}>{t('reveal.hide')}</Button>}
+        </span>
+      ) : doc.restricted && canReveal ? (
+        <RevealDocumentForm key={reveal.generation} doc={doc} typeLabel={label} onRevealed={reveal.onRevealed} />
+      ) : doc.restricted ? <span className="text-xs text-muted" data-restricted>{t('list.restricted')}</span> : null}
+    </li>
+  );
+}
+
 export function DocumentsList({ customerId, current, history, perms, aiOn, aadhaarQrVerified = false, currentStaffId, today }: {
   customerId: string; current: DocView[]; history: DocView[]; perms: DocumentsPermissions; aiOn: boolean; aadhaarQrVerified?: boolean;
   currentStaffId: string; today: string;
 }) {
   const t = useTranslations('documents');
   const ta = useTranslations('documents.auditPack');
-  const d = useDates();
   const [openId, setOpenId] = useState<string | null>(null);
   const [showHistory, setShowHistory] = useState(false);
   const currentTypes = new Set(current.map((c) => c.type));
@@ -324,8 +423,14 @@ export function DocumentsList({ customerId, current, history, perms, aiOn, aadha
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
         <DocHeading id="documents-list-title" className="font-serif text-lg text-ink">{t('list.title')}</DocHeading>
         {perms.auditPack && (
-          <form method="post" action="/api/documents/audit-pack">
+          <form method="post" action="/api/documents/audit-pack" className="flex flex-wrap items-end gap-2">
             <input type="hidden" name="customerId" value={customerId} />
+            {/* C1: Compliance's pack includes the images that show full ID numbers, so it needs a reason (one reveal). */}
+            {perms.revealIds && (
+              <Field label={ta('reason')} htmlFor="audit-pack-reason" hint={ta('reasonHint')}>
+                <Input id="audit-pack-reason" name="reason" required minLength={5} maxLength={300} />
+              </Field>
+            )}
             <button type="submit" className={buttonClass('secondary', 'sm')} aria-describedby="audit-pack-hint">{ta('button')}</button>
             <span id="audit-pack-hint" className="sr-only">{ta('hint')}</span>
           </form>
@@ -351,20 +456,7 @@ export function DocumentsList({ customerId, current, history, perms, aiOn, aadha
           </Button>
           {showHistory && (
             <ul id="documents-history" className="mt-2 divide-y divide-line">
-              {history.map((h) => (
-                <li key={h.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
-                  <span>
-                    <span className="font-medium text-ink">{t(`types.${h.type}`)}</span>{' '}
-                    <span className="text-muted">
-                      · {t('list.version', { version: h.version })} · {t(`status.${h.verificationStatus}`)} · {t('list.superseded', { when: d.when(h.supersededAt!) })}
-                    </span>
-                  </span>
-                  <a href={h.viewUrl} target="_blank" rel="noopener" className={buttonClass('ghost', 'sm')}
-                    aria-label={t('list.viewLabel', { type: `${t(`types.${h.type}`)} ${t('list.version', { version: h.version })}` })}>
-                    {t('list.view')}
-                  </a>
-                </li>
-              ))}
+              {history.map((h) => <HistoryRow key={h.id} doc={h} canReveal={perms.revealIds} />)}
             </ul>
           )}
         </div>

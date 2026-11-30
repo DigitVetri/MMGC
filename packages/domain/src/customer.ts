@@ -54,6 +54,20 @@ export const DOCUMENT_TYPE_CATEGORY: Record<DocumentType, DocumentCategory> = {
   VOTER_ID: 'IDENTITY', DRIVING_LICENCE: 'IDENTITY', PASSPORT: 'IDENTITY', OTHER: 'IDENTITY',
 };
 
+/**
+ * C1 (PDF §8.1, §17): the full vault number each document type's image shows, or null. Aadhaar covers the front, the
+ * back and an e-Aadhaar; passbooks and cancelled cheques show the account number. A face photo shows no number.
+ * Every type must be listed (Record), so a new type has to decide whether its image is restricted.
+ */
+export const DOCUMENT_TYPE_ID_NUMBER: Record<DocumentType, KycKind | null> = {
+  AADHAAR: 'AADHAAR', PAN: 'PAN', PASSBOOK: 'BANK_ACCOUNT', CHEQUE: 'BANK_ACCOUNT', PHOTO: null,
+  VOTER_ID: null, DRIVING_LICENCE: null, PASSPORT: null, OTHER: null,
+};
+
+/** Document types whose image is shown only to Compliance (kyc.reveal), with a typed reason, audited and counted. */
+export const RESTRICTED_DOCUMENT_TYPES: readonly DocumentType[] = DOCUMENT_TYPES.filter((t) => DOCUMENT_TYPE_ID_NUMBER[t] !== null);
+export const isRestrictedDocumentType = (t: DocumentType): boolean => DOCUMENT_TYPE_ID_NUMBER[t] !== null;
+
 /** Where a document's extracted fields came from. */
 export const DOCUMENT_SOURCES = ['MANUAL', 'QR', 'AI'] as const;
 export type DocumentSource = (typeof DOCUMENT_SOURCES)[number];

@@ -166,12 +166,12 @@ describe('uploadCustomerDocument', () => {
 describe('getDocumentFile', () => {
   it('returns the bytes within scope and audits views of identity documents', async () => {
     const c = await newCustomer();
-    const file = jpeg('aadhaar.jpg');
-    const r = await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type: 'AADHAAR', file });
+    const file = jpeg('voter.jpg');
+    const r = await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type: 'VOTER_ID', file });
     const got = await getDocumentFile(t.db, s3, ops.actor, r.documentId);
     expect([...got.bytes]).toEqual([...file.bytes]);
     expect(got.mime).toBe('image/jpeg');
-    expect(got.name).toBe('aadhaar.jpg');
+    expect(got.name).toBe('voter.jpg');
     const views = await t.db.select().from(auditLog).where(and(eq(auditLog.action, 'document.viewed'), eq(auditLog.entityId, r.documentId)));
     expect(views).toHaveLength(1);
     const b2Ops = await makeStaff(t.db, { roles: ['OPERATIONS'] });
@@ -351,7 +351,7 @@ describe('buildAuditPack', () => {
     await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type: 'AADHAAR', file: v2 });
     await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type: 'PASSBOOK', file: { bytes: SAMPLE.pdf(), mime: 'application/pdf' } });
     await expect(buildAuditPack(t.db, s3, ops.actor, c.id)).rejects.toThrow(ForbiddenError);
-    const pack = await buildAuditPack(t.db, s3, compliance.actor, c.id);
+    const pack = await buildAuditPack(t.db, s3, compliance.actor, c.id, { reason: 'Regulator inspection' });
     expect(pack.filename).toMatch(new RegExp(`^audit-pack-${c.cid}-\\d{8}\\.zip$`));
     const files = unzipSync(pack.bytes);
     const names = Object.keys(files).sort();
@@ -369,7 +369,10 @@ describe('buildAuditPack', () => {
     expect(audit[0]!.after).toMatchObject({ files: 3 });
     const kinds = (await t.db.select().from(customerEvents).where(eq(customerEvents.customerId, c.id))).map((e) => e.kind);
     expect(kinds).toContain('AUDIT_PACK_DOWNLOADED');
-    await expect(buildAuditPack(t.db, s3, md.actor, c.id)).resolves.toBeTruthy();
+    // The MD gets the pack without the images that show full numbers (C1).
+    const mdFiles = unzipSync((await buildAuditPack(t.db, s3, md.actor, c.id)).bytes);
+    expect(Object.keys(mdFiles)).toEqual(['index.csv']);
+    expect(strFromU8(mdFiles['index.csv']!).match(/RESTRICTED/g)).toHaveLength(3);
   });
 
   it('flags a file whose bytes no longer match the stored hash', async () => {
