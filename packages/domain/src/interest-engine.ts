@@ -98,10 +98,17 @@ interface RawLine {
   suffix: string;
 }
 
-/** A part month charged as exactly one month (partMonthCharge ONE_MONTH_AT_MONTHLY_RATE): [from, to) = that loan month. */
+/**
+ * A part month charged as exactly one month (partMonthCharge ONE_MONTH_AT_MONTHLY_RATE): the loan month [monthStart, to),
+ * charged from `from`. `from` is after `monthStart` only for an imported loan counted from its original loan date whose
+ * import falls inside that month: its days after the import then cost (to − from) ÷ len of the month, not a whole month.
+ */
 interface MonthAtRate {
   from: number;
   to: number;
+  monthStart: number;
+  /** The loan month's length in days (to − monthStart): each of its days costs monthly ÷ len. */
+  len: number;
 }
 
 interface Ctx {
@@ -178,10 +185,10 @@ function buildLines(
       flush(h1);
     } else if (monthAtRate && h0 >= monthAtRate.from) {
       // The part month counted as one month at the monthly rate: each of its days costs monthly ÷ that month's days.
-      const len = monthAtRate.to - monthAtRate.from;
-      const whole = h0 === monthAtRate.from && h1 === monthAtRate.to;
+      const { monthStart, len } = monthAtRate;
+      const whole = h0 === monthStart && h1 === monthAtRate.to;
       out.push(line(h0, h1, base, whole ? 1 : 0, [{ count: h1 - h0, den: len, mult: 1n, month: true }],
-        whole ? undefined : { monthStart: monthAtRate.from, len }));
+        whole ? undefined : { monthStart, len }));
     } else {
       const den = ctx.conv === 'DIV_30' ? 30 : ctx.conv === 'DIV_DAYS_IN_YEAR' ? daysInYear(yearOf(h0)) : 365;
       out.push(line(h0, h1, base, 0, [{ count: h1 - h0, den, mult: ctx.mult, month: false }]));
@@ -332,7 +339,10 @@ function interestEndFor(ctx: Ctx, chargeEnd: number, closing: boolean): Interest
   const d = chargeEnd - mb;
   if (d <= 0 || d < pm.thresholdDays) return { end: chargeEnd, monthAtRate: null };
   const me = ctx.grid.boundary(k + 1);
-  return { end: me, monthAtRate: partMonthCharge === 'ONE_MONTH_AT_MONTHLY_RATE' ? { from: Math.max(mb, ctx.s), to: me } : null };
+  return {
+    end: me,
+    monthAtRate: partMonthCharge === 'ONE_MONTH_AT_MONTHLY_RATE' ? { from: Math.max(mb, ctx.s), to: me, monthStart: mb, len: me - mb } : null,
+  };
 }
 
 function interestLines(ctx: Ctx, ie: InterestEnd): RawLine[] {
@@ -394,7 +404,10 @@ export function computeAccrual(tl: AccrualTimeline, c: SchemeConfigV2, asOf: str
   if (ie.end > ctx.E) {
     const k = ctx.grid!.indexOf(ctx.E);
     const mb = ctx.grid!.boundary(k);
-    const how = ie.monthAtRate ? 'count as one month at the monthly rate' : `count as the full month to ${formatDay(ie.end)}`;
+    const mar = ie.monthAtRate;
+    const how = !mar
+      ? `count as the full month to ${formatDay(ie.end)}`
+      : `count as one month at the monthly rate${mar.from > mar.monthStart ? `, charged here from ${formatDay(mar.from)} (the import date)` : ''}`;
     const note = ` — part month: ${plural(ctx.E - mb, 'day')} of the month from ${formatDay(mb)} (at least ${plural(c.partMonthAsFull!.thresholdDays, 'day')}) ${how}`;
     for (const l of raw) if (l.to > ctx.E || (ie.monthAtRate && l.from >= ie.monthAtRate.from)) l.suffix = note;
   }
