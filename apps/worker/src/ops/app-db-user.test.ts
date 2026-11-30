@@ -6,7 +6,7 @@ import { auditLog, createDb, eq } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { dbRoleProblem, recordAudit } from '@mmgc/platform';
 import { spawnSync } from 'node:child_process';
-import { ensureAppDbUser } from './app-db-user';
+import { appendOnlyGuards, ensureAppDbUser } from './app-db-user';
 
 /** Roles are cluster-wide: a unique name per run, dropped at the end. */
 const USER = `mmgc_web_t${randomBytes(4).toString('hex')}`;
@@ -120,6 +120,32 @@ describe('ensureAppDbUser (D10 ops step)', () => {
     } finally {
       await pool.end();
     }
+  });
+
+  it('I4: the append-only list comes from the catalogue: every table guarded by forbid_mutation(), with what it forbids', async () => {
+    const guards = await appendOnlyGuards(owner);
+    const byTable = new Map(guards.map((g) => [g.table, g.privileges]));
+    for (const table of APPEND_ONLY) expect(byTable.get(table), table).toEqual(['UPDATE', 'DELETE', 'TRUNCATE']);
+    // Tables that may change rows but must never be emptied lose only TRUNCATE.
+    for (const table of ['customers', 'loans', 'documents', 'kyc_secrets', 'gold_rates']) expect(byTable.get(table), table).toEqual(['TRUNCATE']);
+    expect(byTable.has('staff')).toBe(false);
+  });
+
+  it('I4: a table a later migration makes append-only (as Stage 3a does) is revoked on the next run, without a code change', async () => {
+    await owner.query(`CREATE TABLE public.ledger_entries_t (id int, amount bigint)`);
+    await owner.query(`CREATE TRIGGER ledger_entries_t_no_change BEFORE UPDATE OR DELETE ON public.ledger_entries_t FOR EACH ROW EXECUTE FUNCTION forbid_mutation()`);
+    await owner.query(`CREATE TRIGGER ledger_entries_t_no_truncate BEFORE TRUNCATE ON public.ledger_entries_t FOR EACH STATEMENT EXECUTE FUNCTION forbid_mutation()`);
+    // The migration's default privileges hand the app full DML on it.
+    await owner.query(`GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE ON public.ledger_entries_t TO mmgc_app`);
+    expect(await asApp((c) => sqlState(c, `UPDATE ledger_entries_t SET amount = amount WHERE false`))).toBe('ok');
+    const database = new URL(t.url).pathname.slice(1);
+    await ensureAppDbUser(owner, { user: USER, password: PASSWORD, database });
+    await asApp(async (c) => {
+      expect(await sqlState(c, `UPDATE ledger_entries_t SET amount = amount WHERE false`)).toBe('42501');
+      expect(await sqlState(c, `DELETE FROM ledger_entries_t WHERE false`)).toBe('42501');
+      expect(await sqlState(c, `TRUNCATE ledger_entries_t`)).toBe('42501');
+      expect(await sqlState(c, `INSERT INTO ledger_entries_t VALUES (1, 100)`)).toBe('ok');
+    });
   });
 
   it.skipIf(spawnSync('pg_dump', ['--version']).status !== 0)('the nightly pg_dump can run as the app user', () => {
