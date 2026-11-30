@@ -247,6 +247,9 @@ describe('payouts', () => {
     await expect(t.db.update(payouts).set({ amountPaise: 200n }).where(eq(payouts.id, p!.id))).rejects.toSatisfy(isRaisedException);
     await t.db.update(payouts).set({ status: 'CANCELLED', cancelledBy: acc2, cancelledAt: new Date(), cancelReason: 'Wrong mode' }).where(eq(payouts.id, p!.id));
     await expect(t.db.update(payouts).set({ reference: 'x' }).where(eq(payouts.id, p!.id))).rejects.toSatisfy(isRaisedException);
+    // D-1 (integration): one payout per request round — a cancelled payout sends the request to a new round first.
+    await expect(t.db.insert(payouts).values(again)).rejects.toSatisfy(isUniqueViolation);
+    await t.db.update(requests).set({ round: 2 }).where(eq(requests.id, p!.requestId));
     await t.db.insert(payouts).values(again);
     await expect(t.db.delete(payouts).where(eq(payouts.id, p!.id))).rejects.toSatisfy(isRaisedException);
   });

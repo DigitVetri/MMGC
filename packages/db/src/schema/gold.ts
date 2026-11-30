@@ -104,7 +104,8 @@ export const appraisals = pgTable(
     check('appraisals_completed', sql`${t.status} NOT IN ('COMPLETED', 'USED') OR (${t.completedAt} IS NOT NULL AND ${t.rateDate} IS NOT NULL
       AND ${t.valuation} IS NOT NULL AND ${t.eligibility} IS NOT NULL AND ${t.totalNetMg} IS NOT NULL AND ${t.metalValuePaise} IS NOT NULL)`),
     check('appraisals_draft', sql`${t.status} <> 'DRAFT' OR ${t.completedAt} IS NULL`),
-    check('appraisals_appraiser', sql`${t.status} = 'DRAFT' OR ${t.appraiserStaffId} IS NOT NULL`),
+    // A waiting appraisal (no appraiser yet) may be cancelled or withdrawn with the appraiser left empty (integration).
+    check('appraisals_appraiser', sql`${t.status} IN ('DRAFT', 'CANCELLED') OR ${t.appraiserStaffId} IS NOT NULL`),
     check('appraisals_cancelled', sql`(${t.status} = 'CANCELLED') = (${t.cancelReason} IS NOT NULL)`),
     check('appraisals_values', sql`(${t.totalNetMg} IS NULL OR ${t.totalNetMg} >= 0) AND (${t.metalValuePaise} IS NULL OR ${t.metalValuePaise} >= 0)`),
     index('appraisals_customer_idx').on(t.customerId, t.status),

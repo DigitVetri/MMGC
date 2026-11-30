@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
-  bigint, bigserial, boolean, check, customType, date, index, integer, pgEnum, pgTable, pgView, text, timestamp, unique, uuid, type AnyPgColumn,
+  bigint, bigserial, boolean, check, customType, date, index, integer, pgEnum, pgTable, pgView, text, timestamp, unique, uniqueIndex, uuid, type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
 import { ACCOUNT_KINDS, ACCOUNT_TYPES, LEDGER_SIDES, LEDGER_TXN_KINDS } from '@mmgc/domain';
 import { loanTypeEnum } from './lending';
@@ -89,6 +89,8 @@ export const ledgerTransactions = pgTable(
     check('ledger_transactions_reversal_reason', sql`${t.kind} <> 'REVERSAL' OR length(trim(coalesce(${t.reason}, ''))) > 0`),
     check('ledger_transactions_source', sql`(${t.sourceType} IS NULL) = (${t.sourceId} IS NULL)`),
     check('ledger_transactions_narration', sql`length(trim(${t.narration})) > 0`),
+    // A disbursal's business reference: one DISBURSAL posting per source payout.
+    uniqueIndex('ledger_transactions_one_disbursal_per_source').on(t.sourceType, t.sourceId).where(sql`${t.kind} = 'DISBURSAL'`),
     index('ledger_transactions_loan_idx').on(t.loanId),
     index('ledger_transactions_date_idx').on(t.businessDate),
   ],

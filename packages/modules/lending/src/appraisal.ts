@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import {
-  alias, and, appraisalGoldRates, appraisals, asc, customerEvents, customers, desc, eq, goldRates, inArray, isCheckViolation, isNull,
+  alias, and, appraisalGoldRates, appraisals, asc, customerEvents, customers, desc, eq, goldRates, inArray, isNull,
   jewels, loans, lte, ne, not, requests, schemeVersions, schemes, sql, staff, type Db, type DbOrTx, type Tx,
 } from '@mmgc/db';
 import {
@@ -126,33 +126,11 @@ export function jewelsValuedAboveTest<J extends Pick<JewelRow, 'purityPpt' | 'te
 }
 
 /**
- * Cancels a DRAFT that may still have no appraiser. The controller's integration DDL lets a CANCELLED appraisal keep a
- * null appraiser; until then CHECK appraisals_appraiser refuses it, and the person cancelling is recorded instead.
- * TODO(integration): drop the fallback once appraisals_appraiser allows null on CANCELLED.
+ * Cancels an appraisal with a reason. A waiting one (nobody took it) keeps its appraiser empty: CHECK
+ * appraisals_appraiser allows a null appraiser on CANCELLED (integration migration 0018).
  */
-async function setCancelled(tx: DbOrTx, a: AppraisalRow, actor: Actor, reason: string): Promise<void> {
-  const set = { status: 'CANCELLED' as const, cancelReason: reason, version: a.version + 1 };
-  if (a.appraiserStaffId !== null) {
-    await tx.update(appraisals).set(set).where(eq(appraisals.id, a.id));
-    return;
-  }
-  try {
-    await tx.transaction(async (sp) => { await sp.update(appraisals).set(set).where(eq(appraisals.id, a.id)); });
-  } catch (e) {
-    if (!isCheckViolation(e) || !String(constraintOf(e)).startsWith('appraisals_appraiser')) throw e;
-    await tx.update(appraisals).set({ ...set, appraiserStaffId: actor.staffId }).where(eq(appraisals.id, a.id));
-  }
-}
-
-/** The violated constraint's name from a (wrapped) pg error. */
-function constraintOf(e: unknown): string | undefined {
-  let cur: unknown = e;
-  for (let d = 0; d < 5 && typeof cur === 'object' && cur !== null; d++) {
-    const c = (cur as { constraint?: unknown }).constraint;
-    if (typeof c === 'string') return c;
-    cur = (cur as { cause?: unknown }).cause;
-  }
-  return undefined;
+async function setCancelled(tx: DbOrTx, a: AppraisalRow, reason: string): Promise<void> {
+  await tx.update(appraisals).set({ status: 'CANCELLED', cancelReason: reason, version: a.version + 1 }).where(eq(appraisals.id, a.id));
 }
 
 // ---------- start / request / take / queue ----------
@@ -239,7 +217,7 @@ export async function withdrawAppraisalRequest(db: Db, actor: Actor, appraisalId
     if (a.requestedBy !== actor.staffId) throw new ForbiddenError('Only the person who asked for this appraisal can withdraw it.');
     if (a.status !== 'DRAFT') throw new ConflictError('This appraisal is no longer waiting.');
     if (a.appraiserStaffId !== null) throw new ConflictError('An appraiser has already taken this appraisal. Ask them or the OH to cancel it.');
-    await setCancelled(tx, a, actor, why);
+    await setCancelled(tx, a, why);
     await completeActionItemsByDedupeKey(tx, waitingKey(a.id), actor.staffId);
     await recordAudit(tx, {
       actorStaffId: actor.staffId, action: 'appraisal.withdrawn', entityType: 'appraisal', entityId: a.id, before: { status: a.status }, reason: why, ip: actor.ip,
@@ -565,7 +543,7 @@ export async function cancelAppraisal(db: Db, actor: Actor, appraisalId: string,
     if (a.status === 'USED') throw new ConflictError('A gold-loan request uses this appraisal. Return or reject the request first.');
     const mine = a.appraiserStaffId === null || a.appraiserStaffId === actor.staffId || actor.roles.includes('OH');
     if (!mine) throw new ForbiddenError('Only the appraiser doing this appraisal, or the OH, can cancel it.');
-    await setCancelled(tx, a, actor, why);
+    await setCancelled(tx, a, why);
     await completeActionItemsByDedupeKey(tx, waitingKey(a.id), actor.staffId);
     await completeActionItemsByDedupeKey(tx, completedKey(a.id), actor.staffId);
     await recordAudit(tx, {

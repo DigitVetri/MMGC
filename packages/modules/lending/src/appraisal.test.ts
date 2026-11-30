@@ -426,7 +426,8 @@ describe('complete, reopen, cancel, free', () => {
     await expect(withdrawAppraisalRequest(db, ops.actor, w, ' ')).rejects.toThrow(ValidationError);
     await withdrawAppraisalRequest(db, ops.actor, w, 'Customer left');
     const [row] = await db.select().from(appraisals).where(eq(appraisals.id, w));
-    expect(row).toMatchObject({ status: 'CANCELLED', cancelReason: 'Customer left' });
+    // Integration DDL (0018): nobody appraised it, so the appraiser of record stays empty (not the person withdrawing).
+    expect(row).toMatchObject({ status: 'CANCELLED', cancelReason: 'Customer left', appraiserStaffId: null });
     expect(await db.select().from(actionItems).where(and(eq(actionItems.dedupeKey, `appraisal.waiting:${w}`), isNull(actionItems.doneAt)))).toEqual([]);
 
     const taken = (await requestAppraisal(db, ops.actor, { customerId: 'CID0002' })).appraisalId;
@@ -444,6 +445,8 @@ describe('complete, reopen, cancel, free', () => {
   it('the OH can cancel a waiting appraisal and the waiting item closes', async () => {
     const w = (await requestAppraisal(db, ops.actor, { customerId: 'CID0001' })).appraisalId;
     await cancelAppraisal(db, oh.actor, w, 'Asked twice');
+    const [row] = await db.select().from(appraisals).where(eq(appraisals.id, w));
+    expect(row).toMatchObject({ status: 'CANCELLED', appraiserStaffId: null }); // the OH did not appraise it
     const open = await db.select().from(actionItems).where(and(eq(actionItems.dedupeKey, `appraisal.waiting:${w}`), isNull(actionItems.doneAt)));
     expect(open).toEqual([]);
   });

@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { bigint, check, index, integer, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { bigint, check, index, integer, pgEnum, pgTable, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { PAYOUT_BENEFICIARY_TYPES, PAYOUT_MODES, PAYOUT_PURPOSES, PAYOUT_STATUSES } from '@mmgc/domain';
 import { customers, kycSecrets } from './customers';
 import { documents } from './documents';
@@ -28,6 +28,13 @@ export const payouts = pgTable(
   {
     id: uuid('id').primaryKey().defaultRandom(),
     requestId: uuid('request_id').notNull().references(() => requests.id),
+    /**
+     * The request's round when the payout was prepared — filled by the DB from requests.round (never from the caller).
+     * UNIQUE (request_id, request_round) is the payout's business reference: one payout per round, even if cancelled;
+     * a cancelled payout sends the request to a new round (D-1) and a replayed old prepare is refused.
+     */
+    // Optional for callers: the insert sends NULL and the BEFORE INSERT trigger fills it (NOT NULL is checked after it).
+    requestRound: integer('request_round').notNull().$defaultFn(() => sql`NULL`),
     /** Why the money goes out (PAYOUT_PURPOSES). LOAN_DISBURSAL / TOPUP are loan payouts. */
     purpose: payoutPurposeEnum('purpose').notNull(),
     /** Who receives it. CUSTOMER ⇒ customer_id; others ⇒ beneficiary_name. */
@@ -65,6 +72,7 @@ export const payouts = pgTable(
     updatedAt: ts('updated_at').notNull().defaultNow().$onUpdate(() => new Date()),
   },
   (t) => [
+    unique('payouts_request_round').on(t.requestId, t.requestRound),
     check('payouts_amount', sql`${t.amountPaise} > 0`),
     check('payouts_two_person', sql`${t.checkedBy} IS NULL OR ${t.checkedBy} <> ${t.preparedBy}`),
     check('payouts_checked_pair', sql`(${t.checkedBy} IS NULL) = (${t.checkedAt} IS NULL)`),
