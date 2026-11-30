@@ -2,7 +2,7 @@
 import { revalidatePath } from 'next/cache';
 import { getTranslations } from 'next-intl/server';
 import { goldLoanRequestDataSchema } from '@mmgc/domain';
-import { resubmitGoldLoanRequest } from '@mmgc/lending';
+import { cancelGoldLoanRequest, resubmitGoldLoanRequest } from '@mmgc/lending';
 import { cancelRequest, decideStep, getRequest, reassignRequest, resubmitRequest } from '@mmgc/workflow';
 import type { ActionState } from '@/lib/action-state';
 import { gatedAction, int, str } from '@/server/action';
@@ -32,10 +32,17 @@ export async function reassignAction(_p: ActionState, fd: FormData): Promise<Act
   });
 }
 
+/**
+ * The raiser cancels. A gold-loan request goes through the journey's cancel (final review I1): the request is cancelled
+ * and its appraisal freed in ONE transaction, whichever screen is used (one way per case).
+ */
 export async function cancelAction(_p: ActionState, fd: FormData): Promise<ActionState> {
   return gatedAction({ permission: 'requests.raise', idempotency: { form: fd, action: 'requests.cancel' } }, async (user, db) => {
     const t = await getTranslations('workflow.cancel');
-    await cancelRequest(db, user.actor, { requestId: str(fd, 'requestId'), expectedVersion: int(fd, 'expectedVersion'), reason: str(fd, 'reason') });
+    const input = { requestId: str(fd, 'requestId'), expectedVersion: int(fd, 'expectedVersion'), reason: str(fd, 'reason') };
+    const r = await getRequest(db, user.actor, input.requestId);
+    if (r.type === 'GOLD_LOAN') await cancelGoldLoanRequest(db, user.actor, input);
+    else await cancelRequest(db, user.actor, input);
     revalidatePath('/approvals');
     return { message: t('done') };
   });
