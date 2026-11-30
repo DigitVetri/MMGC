@@ -7,9 +7,241 @@
     "GOLD_LOAN": "Gold loan"
   },
   "actionItems": {
-    "stepPending": "{ref}: {step} for {customer} is waiting for you",
-    "stepOverdue": "{ref}: {step} for {customer} is past its deadline",
-    "escalated": "{ref}: {step} for {customer} is overdue and has come to you",
-    "escalationBlocked": "Overdue steps cannot reach a department head: choose each role’s department in Settings"
+    "stepPending": "{ref}: {step, select, APPRAISER_CHECK {Appraiser check} OH_APPROVAL {OH approval} MD_APPROVAL {MD approval} PAYOUT_PREPARE {Prepare payout} PAYOUT_CHECK {Check payout} other {{stepName}}} for {customer} is waiting for you",
+    "stepOverdue": "{ref}: {step, select, APPRAISER_CHECK {Appraiser check} OH_APPROVAL {OH approval} MD_APPROVAL {MD approval} PAYOUT_PREPARE {Prepare payout} PAYOUT_CHECK {Check payout} other {{stepName}}} for {customer} is past its deadline",
+    "escalated": "{ref}: {step, select, APPRAISER_CHECK {Appraiser check} OH_APPROVAL {OH approval} MD_APPROVAL {MD approval} PAYOUT_PREPARE {Prepare payout} PAYOUT_CHECK {Check payout} other {{stepName}}} for {customer} is overdue and has come to you",
+    "escalationBlocked": "Overdue steps cannot reach a department head: choose each role’s department in Settings",
+    "returned": "{ref}: {customer}’s request was sent back at {step, select, APPRAISER_CHECK {Appraiser check} OH_APPROVAL {OH approval} MD_APPROVAL {MD approval} PAYOUT_PREPARE {Prepare payout} PAYOUT_CHECK {Check payout} other {{stepName}}}. Correct it and send it again"
+  },
+  "steps": {
+    "APPRAISER_CHECK": "Appraiser check",
+    "OH_APPROVAL": "OH approval",
+    "MD_APPROVAL": "MD approval",
+    "PAYOUT_PREPARE": "Prepare payout",
+    "PAYOUT_CHECK": "Check payout"
+  },
+  "kinds": {
+    "CHECK": "Check",
+    "APPROVE": "Approve",
+    "PAYOUT_PREPARE": "Prepare payout",
+    "PAYOUT_CHECK": "Check payout"
+  },
+  "permissions": {
+    "check": "Appraiser check (OH or Appraiser)",
+    "approveOh": "OH approval (OH or MD)",
+    "approveMd": "MD approval (MD)",
+    "payoutPrepare": "Prepare payout (Accounts)",
+    "payoutCheck": "Check payout (OH or Accounts)"
+  },
+  "slaKeys": {
+    "appraisalCheck": "Appraiser check deadline",
+    "approvalOh": "OH approval deadline",
+    "approvalMd": "MD approval deadline",
+    "payoutPrepare": "Payout prepare deadline",
+    "payoutCheck": "Payout check deadline"
+  },
+  "status": {
+    "PENDING": "Waiting",
+    "RETURNED": "Sent back",
+    "COMPLETED": "Completed",
+    "REJECTED": "Rejected",
+    "CANCELLED": "Cancelled"
+  },
+  "views": {
+    "label": "Which requests",
+    "mine": "Waiting for me",
+    "open": "All open",
+    "closed": "Closed"
+  },
+  "empty": {
+    "mine": "Nothing is waiting for you.",
+    "open": "There are no open requests.",
+    "closed": "No closed requests yet."
+  },
+  "listCaption": "Requests",
+  "shownFirst": "Showing the first {shown} of {total} requests.",
+  "col": {
+    "request": "Request",
+    "customer": "Customer",
+    "step": "Step",
+    "amount": "Amount",
+    "age": "Waiting for",
+    "deadline": "Deadline",
+    "status": "Status"
+  },
+  "age": {
+    "minutes": "{m} min",
+    "hours": "{h} h {m} min",
+    "days": "{d} d {h} h"
+  },
+  "overdue": "Overdue",
+  "escalation": {
+    "1": "Reminded",
+    "2": "With the department head",
+    "3": "With the OH"
+  },
+  "notFoundTitle": "Request not found",
+  "notFound": "This request was not found. It may belong to another branch.",
+  "panel": {
+    "summary": "Summary",
+    "raisedBy": "Raised by {name} on {date}",
+    "round": "Round {round}",
+    "chainVersion": "Approval chain version {version}",
+    "assignedTo": "Waiting for {who}",
+    "stepStarted": "Step started",
+    "deadline": "Deadline",
+    "steps": "Steps",
+    "stepState": {
+      "DONE": "Done",
+      "CURRENT": "Now",
+      "WAITING": "Later",
+      "SKIPPED": "Not needed"
+    },
+    "history": "History",
+    "bySystem": "System",
+    "payoutStep": "This step is the payout. Accounts prepare it and a second person checks it on the Payouts screen.",
+    "openPayouts": "Open Payouts",
+    "cannotDecide": "You cannot decide this step. It needs a different person from the one who raised the request, appraised the gold or decided an earlier step.",
+    "closed": "This request is closed."
+  },
+  "history": {
+    "SUBMITTED": "Raised",
+    "APPROVED": "Approved",
+    "RETURNED": "Sent back",
+    "REJECTED": "Rejected",
+    "RESUBMITTED": "Sent again",
+    "REASSIGNED": "Reassigned",
+    "ESCALATED": "Overdue — escalated",
+    "STEP_SKIPPED": "Step not needed",
+    "POLICY_APPROVED": "Approved by policy",
+    "CANCELLED": "Cancelled",
+    "COMPLETED": "Completed"
+  },
+  "goldLoan": {
+    "amount": "Loan amount",
+    "eligible": "Eligible amount",
+    "scheme": "Scheme",
+    "schemeValue": "Version {version}",
+    "schemeReason": "Why this scheme",
+    "checklist": "Documents with us",
+    "checklistValue": "{withUs} of {total}",
+    "appraisal": "Appraisal",
+    "openAppraisal": "Open the appraisal",
+    "none": "—"
+  },
+  "decide": {
+    "title": "Your decision",
+    "reason": "Reason",
+    "reasonHint": "Needed to send back or reject; an optional note when approving. Everyone who opens the request sees it.",
+    "approve": "Approve",
+    "approveConfirm": "Yes, approve",
+    "return": "Send back",
+    "returnConfirm": "Yes, send back",
+    "reject": "Reject",
+    "rejectConfirm": "Yes, reject",
+    "done": {
+      "APPROVE": "Approved.",
+      "RETURN": "Sent back to the person who raised it.",
+      "REJECT": "Rejected."
+    }
+  },
+  "reassign": {
+    "title": "Reassign this step",
+    "toPerson": "Give it to a person",
+    "toRole": "Or to everyone with a role",
+    "choose": "— choose —",
+    "reason": "Reason",
+    "submit": "Reassign",
+    "done": "Reassigned.",
+    "pickOne": "Choose a person or a role, not both."
+  },
+  "cancel": {
+    "title": "Cancel this request",
+    "reason": "Reason",
+    "submit": "Cancel request",
+    "confirm": "Yes, cancel it",
+    "done": "Request cancelled."
+  },
+  "resubmit": {
+    "title": "Send it again",
+    "body": "Fix what the approver asked for, then send the request again. It starts again at the first step.",
+    "submit": "Send again unchanged",
+    "done": "Sent again for approval.",
+    "openJourney": "Change the loan details"
+  },
+  "admin": {
+    "currentVersion": "Version {version} (current)",
+    "previewTitle": "Who approves what",
+    "previewUpTo": "Up to {limit}",
+    "previewAbove": "Above {limit}",
+    "previewHint": "The limit is the OH approval limit in Settings.",
+    "col": {
+      "step": "Step",
+      "doneBy": "Assigned to",
+      "permission": "Who may decide",
+      "when": "Runs",
+      "deadline": "Deadline",
+      "differentFrom": "Must be a different person from"
+    },
+    "when": {
+      "always": "Always",
+      "LTE": "Up to the OH limit ({limit})",
+      "GT": "Above the OH limit ({limit})"
+    },
+    "hours": "{hours} h",
+    "differentFrom": {
+      "RAISER": "the person who raised it",
+      "APPRAISER_OF_RECORD": "the appraiser of the gold"
+    },
+    "editTitle": "Change the chain",
+    "editHint": "Saving makes a new version. Requests already raised keep the version they started with.",
+    "stepN": "Step {n}",
+    "code": "Step code",
+    "codeHint": "Capital letters and _, like OH_APPROVAL",
+    "kind": "Kind",
+    "permission": "Who may decide",
+    "role": "Assigned to",
+    "slaKey": "Deadline from",
+    "whenLabel": "Runs",
+    "whenAlways": "Always",
+    "whenLte": "Only up to the OH limit",
+    "whenGt": "Only above the OH limit",
+    "moveUp": "Move step {n} up",
+    "moveDown": "Move step {n} down",
+    "removeStep": "Remove step {n}",
+    "addStep": "Add a step",
+    "note": "What changed and why",
+    "noteHint": "Kept with the version and in the audit log",
+    "save": "Save as a new version",
+    "saveConfirm": "Yes, save the new version",
+    "saved": "Saved as version {version}.",
+    "fixErrors": "Please correct these:",
+    "versionsTitle": "Versions",
+    "versionBy": "Version {version} · {name} · {date}",
+    "seeded": "Placeholder set up with the system — not yet confirmed by MMGC",
+    "noNote": "No note",
+    "auditTitle": "Recent changes",
+    "auditRow": "{name} saved version {to}",
+    "noAudit": "No changes yet.",
+    "placeholderNotice": "The approval chain, step deadlines and escalation hours are placeholders until MMGC confirms them.",
+    "limitsUnreadable": "The OH approval limit in Settings cannot be read, so approvals above and below it are on hold. Ask an MD to open Settings and save it again.",
+    "slaPlaceholder": "Step deadlines come from Settings (SLA hours) — placeholders until MMGC confirms them."
+  },
+  "escalationSettings": {
+    "title": "Overdue steps",
+    "desc": "When a step passes its deadline the person it waits for is reminded, then it goes to the head of their department, then to the OH.",
+    "roleDeptTitle": "Each role’s department",
+    "roleDeptDesc": "An overdue step goes to the head of the department its role belongs to. Department heads are marked on the Staff screen.",
+    "notSet": "Not set yet: overdue steps are reminded and go to the OH, but cannot reach a department head. Choose at least one role’s department.",
+    "noDepartment": "— no department —",
+    "notSetShort": "Not set yet",
+    "thresholdsTitle": "When to escalate",
+    "thresholdsDesc": "Hours after the deadline. Each level must be the same as or later than the one before.",
+    "personAfter": "Remind the person after (hours)",
+    "headAfter": "Send to the department head after (hours)",
+    "ohAfter": "Send to the OH after (hours)",
+    "saved": "Saved as a new version.",
+    "unknownSetting": "This setting cannot be changed here.",
+    "placeholder": "Placeholder — not yet confirmed by MMGC"
   }
 }
