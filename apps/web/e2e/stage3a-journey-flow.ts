@@ -3,7 +3,7 @@
 import { expect, type Page } from '@playwright/test';
 import { and, desc, documents, eq, ledgerEntries, loans, payouts, requests, type Db } from '@mmgc/db';
 import { E2E } from './fixtures';
-import { loginAs, logout } from './helpers';
+import { loginAs, logout as signOutHere } from './helpers';
 import type { JourneySeed } from './stage3a-journey-seed';
 
 // A tiny PNG (1×1) for the jewel photo and the bank payment proof.
@@ -17,6 +17,12 @@ export async function openRequestPanel(page: Page, requestId: string, ref: strin
   const panel = page.getByRole('dialog');
   await expect(panel.getByRole('heading', { name: new RegExp(ref) })).toBeVisible();
   return panel;
+}
+
+/** Sign out from the home page: an open side panel can cover the phone menu button. */
+async function logout(page: Page): Promise<void> {
+  await page.goto('/');
+  await signOutHere(page);
 }
 
 export async function goldLoanJourney(page: Page, db: Db, seed: JourneySeed, check: ScreenCheck = async () => {}): Promise<void> {

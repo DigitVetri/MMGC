@@ -20,7 +20,8 @@ test('Operations starts a gold loan: customer by CID (never in the URL), complet
   // Registering a new customer comes back to the journey (a same-site `next`, never personal data).
   await expect(page.getByRole('link', { name: 'Register a new customer' })).toHaveAttribute('href', '/customers/new?next=%2Floans%2Fnew%3Fservice%3Dgold');
 
-  await page.getByLabel('Customer ID (CID)').fill('CID00000001');
+  // A CID no spec ever creates (registration specs take the low numbers; seeds draw below 99999999).
+  await page.getByLabel('Customer ID (CID)').fill('CID99999999');
   await page.getByRole('button', { name: 'Continue' }).click();
   await expect(page.getByText(/No customer with this CID/)).toBeVisible();
   await page.getByLabel('Customer ID (CID)').fill(seed.cid.toLowerCase());
