@@ -21,8 +21,9 @@ export const config = {
     {
       // Not the large-upload route handlers: the proxy would buffer their bodies and cut them at its 10 MB limit.
       // They check the session, permission and same-origin themselves and cap the body while reading it
-      // (documents 10 MiB, Aadhaar QR 9.5 MB, import 20 MB). Their JSON responses keep next.config's static headers.
-      source: '/((?!_next/static|_next/image|favicon.ico|brand/|api/documents/upload|api/aadhaar/decode|admin/import/upload).*)',
+      // (documents 10 MiB, Aadhaar QR 9.5 MB, import 20 MB, payout proof 10 MB — D-6). Their JSON responses keep
+      // next.config's static headers; the payout proof view (same prefix) sends its own sandboxing CSP.
+      source: '/((?!_next/static|_next/image|favicon.ico|brand/|api/documents/upload|api/aadhaar/decode|admin/import/upload|accounts/payouts/proof).*)',
       missing: [
         { type: 'header', key: 'next-router-prefetch' },
         { type: 'header', key: 'purpose', value: 'prefetch' },

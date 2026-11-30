@@ -7,12 +7,16 @@ const matches = (path: string) => config.matcher.some((m) => new RegExp(`^${m.so
 
 describe('proxy matcher', () => {
   it('runs on pages, actions and other API routes', () => {
-    for (const p of ['/', '/customers', '/customers/CID0187', '/admin/import', '/admin/import/abc', '/api/documents/abc/file', '/api/health', '/search']) {
+    for (const p of ['/', '/customers', '/customers/CID0187', '/admin/import', '/admin/import/abc', '/api/documents/abc/file', '/api/health', '/search',
+      '/accounts/payouts', '/accounts/ledger']) {
       expect(matches(p), p).toBe(true);
     }
   });
   it('skips static files and the large-upload route handlers (documents 10 MB, Aadhaar QR 9.5 MB, import 20 MB)', () => {
-    for (const p of ['/_next/static/x.js', '/favicon.ico', '/api/documents/upload', '/api/aadhaar/decode', '/admin/import/upload']) {
+    // D-6 (3a): the payout proof upload (10 MB + form overhead) — its proof view under the same path sends its own
+    // sandboxing CSP (no inline content to nonce).
+    for (const p of ['/_next/static/x.js', '/favicon.ico', '/api/documents/upload', '/api/aadhaar/decode', '/admin/import/upload',
+      '/accounts/payouts/proof', '/accounts/payouts/proof/7c0a3c3e-0000-4000-8000-000000000001']) {
       expect(matches(p), p).toBe(false);
     }
   });

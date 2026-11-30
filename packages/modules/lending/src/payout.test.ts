@@ -14,7 +14,7 @@ import { currentTemplate } from '@mmgc/pdf';
 import { makeStaff } from '@mmgc/platform/testing';
 import {
   assertCashAllowed, attachPayoutProof, cancelPayout, checkPayout, ensurePayoutCashAccount, getPayoutProofFile, listPayouts, listPayoutsToCheck, listPayoutsToPrepare,
-  preparePayout, uploadPayoutProof,
+  preparePayout, uploadPayoutLotPhoto, uploadPayoutProof,
 } from './index';
 import { BOOK_DATE, RATE_DATE, goldLoanAtPayout, setupPayoutWorld, type PayoutWorld } from './test-support/payout-world';
 
@@ -487,6 +487,25 @@ describe('queues and proof files', () => {
     const before = (await t.db.select().from(documents).where(eq(documents.customerId, w.customerId))).length;
     await expect(uploadPayoutProof(t.db, s3, w.acc1.actor, { requestId: r.requestId, file: { bytes: PNG, mime: 'image/png' } })).rejects.toThrow('S3 down');
     expect((await t.db.select().from(documents).where(eq(documents.customerId, w.customerId))).length).toBe(before);
+  });
+  it('D-4: optional whole-lot photos taken at the counter become the lot’s reference photos; only this payout’s own uploads', async () => {
+    const puts: string[] = [];
+    const s3 = { send: vi.fn(async (cmd: { input?: { Key?: string } }) => { if (cmd.input?.Key) puts.push(cmd.input.Key); return {}; }) } as unknown as Parameters<typeof uploadPayoutLotPhoto>[1];
+    const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 10, 0, 0, 0, 10, 8, 6, 0, 0, 0, 0, 0, 0, 0]);
+    const p = await prepared();
+    // Only the payout's checkers upload; a PDF or non-image is refused.
+    await expect(uploadPayoutLotPhoto(t.db, s3, w.ops.actor, { payoutId: p.payoutId, file: { bytes: PNG, mime: 'image/png' } })).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(uploadPayoutLotPhoto(t.db, s3, w.acc1.actor, { payoutId: p.payoutId, file: { bytes: PNG, mime: 'image/png' } })).rejects.toBeInstanceOf(TwoPersonViolation); // the preparer
+    await expect(uploadPayoutLotPhoto(t.db, s3, w.acc2.actor, { payoutId: p.payoutId, file: { bytes: new Uint8Array([1, 2, 3]), mime: 'image/png' } })).rejects.toBeInstanceOf(ValidationError);
+    const { key } = await uploadPayoutLotPhoto(t.db, s3, w.acc2.actor, { payoutId: p.payoutId, file: { bytes: PNG, mime: 'image/png' } });
+    expect(key).toMatch(new RegExp(`^vault/payouts/${p.payoutId}/lot/[0-9a-f-]{36}\\.png$`));
+    expect(puts).toEqual([key]);
+    // A key that is not this payout's lot upload is refused at the check; nothing is booked.
+    await expect(checkPayout(t.db, w.acc2.actor, { payoutId: p.payoutId, expectedVersion: p.payout.version, referencePhotoKeys: ['vault/appraisals/x/1.jpg'] }))
+      .rejects.toBeInstanceOf(ValidationError);
+    const booked = await checkPayout(t.db, w.acc2.actor, { payoutId: p.payoutId, expectedVersion: p.payout.version, referencePhotoKeys: [key] });
+    const [lot] = await t.db.select().from(goldLots).where(eq(goldLots.id, booked.goldLotId));
+    expect(lot!.referencePhotoKeys).toEqual([key]);
   });
   it('refuses a proof upload for a request that is not waiting for its payout', async () => {
     const s3 = { send: vi.fn(async () => ({})) } as unknown as Parameters<typeof uploadPayoutProof>[1];

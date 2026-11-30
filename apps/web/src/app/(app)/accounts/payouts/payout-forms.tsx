@@ -137,6 +137,59 @@ export function ProofUpload({ requestId, inputId }: { requestId: string; inputId
   );
 }
 
+/**
+ * D-4 (optional): photos of the whole lot taken at the counter before "Check and pay". Each is uploaded as soon as it
+ * is picked (route handler); the stored keys go with the check and become the lot's reference photos. Without any,
+ * the jewels' appraisal photos are used.
+ */
+function LotPhotos({ payoutId }: { payoutId: string }) {
+  const t = useTranslations('payout');
+  const [keys, setKeys] = useState<string[]>([]);
+  const [status, setStatus] = useState<{ kind: 'idle' | 'uploading' } | { kind: 'error'; message: string }>({ kind: 'idle' });
+  const inputId = `lot-photos-${payoutId.slice(0, 8)}`;
+  const onChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = [...(e.target.files ?? [])].slice(0, 8 - keys.length);
+    for (const file of files) {
+      if (file.size > 10 * 1024 * 1024) { setStatus({ kind: 'error', message: t('lotPhotoTooLarge') }); continue; }
+      setStatus({ kind: 'uploading' });
+      const fd = new FormData();
+      fd.set('file', file);
+      fd.set('payoutId', payoutId);
+      fd.set(IDEMPOTENCY_FIELD, newIdempotencyKey());
+      try {
+        const res = await fetch('/accounts/payouts/proof/lot', { method: 'POST', body: fd, credentials: 'same-origin' });
+        const body = (await res.json().catch(() => null)) as { ok?: boolean; key?: string; message?: string } | null;
+        if (res.ok && body?.ok && body.key) {
+          setKeys((k) => [...k, body.key!]);
+          setStatus({ kind: 'idle' });
+        } else setStatus({ kind: 'error', message: body?.message ?? t('lotPhotoFailed') });
+      } catch {
+        setStatus({ kind: 'error', message: t('lotPhotoFailed') });
+      }
+    }
+    e.target.value = '';
+  };
+  return (
+    <Field label={t('lotPhotosLabel')} htmlFor={inputId} hint={t('lotPhotosHint')} error={status.kind === 'error' ? status.message : undefined}>
+      <div>
+        <input
+          id={inputId}
+          type="file"
+          accept="image/jpeg,image/png,image/webp"
+          capture="environment"
+          multiple
+          disabled={keys.length >= 8}
+          onChange={onChange}
+          className="block min-h-11 w-full text-sm text-ink file:mr-3 file:min-h-11 file:rounded-lg file:border file:border-line file:bg-sunken file:px-3 file:text-ink"
+        />
+        {keys.map((k) => <input key={k} type="hidden" name="referencePhotoKeys" value={k} />)}
+        {status.kind === 'uploading' && <p className="mt-1 text-xs text-muted" role="status">{t('lotPhotoUploading')}</p>}
+        {keys.length > 0 && <p className="mt-1 text-xs text-ok" role="status">{t('lotPhotosTaken', { count: keys.length })}</p>}
+      </div>
+    </Field>
+  );
+}
+
 export interface PrepareFormProps {
   requestId: string;
   requestRef: string;
@@ -231,6 +284,7 @@ export function CheckForm({ payoutId, version, amountText, blockedReason }: { pa
     <form method="post" onSubmit={onSubmit} className="space-y-2">
       <input type="hidden" name="payoutId" value={payoutId} />
       <input type="hidden" name="expectedVersion" value={version} />
+      <LotPhotos payoutId={payoutId} />
       {state.status === 'error' && <Alert tone="danger">{state.message}</Alert>}
       <ConfirmButton
         label={t('checkSubmit')}

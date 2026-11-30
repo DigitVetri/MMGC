@@ -89,5 +89,11 @@
   "cancelConfirm": "Yes, cancel it",
   "proofPageTitle": "Payment proof",
   "cashLimitUnreadable": "The cash limit setting cannot be read, so cash payouts are blocked. Ask an MD to save the cash limits again, or pay by bank or UPI.",
-  "branchCash": "This branch’s cash"
+  "branchCash": "This branch’s cash",
+  "lotPhotosLabel": "Photos of the whole lot (optional)",
+  "lotPhotosHint": "Take photos of all the jewels together at the counter. They become the gold lot’s reference photos; without them the appraisal photos are used. Up to 8.",
+  "lotPhotoUploading": "Uploading the photo…",
+  "lotPhotosTaken": "{count, plural, one {# photo of the lot added} other {# photos of the lot added}}",
+  "lotPhotoFailed": "The photo could not be uploaded. Try again.",
+  "lotPhotoTooLarge": "The photo is larger than 10 MB."
 }

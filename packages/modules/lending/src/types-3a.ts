@@ -151,6 +151,8 @@ export interface PreparePayoutInput {
 export interface CheckPayoutInput {
   payoutId: string;
   expectedVersion: number;
+  /** D-4 (integration, optional): photos of the whole lot taken at the counter (uploadPayoutLotPhoto keys). */
+  referencePhotoKeys?: string[];
 }
 
 export interface CancelPayoutInput {

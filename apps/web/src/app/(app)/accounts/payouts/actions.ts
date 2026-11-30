@@ -7,7 +7,7 @@ import {
   BRANCH_CASH, attachPayoutProof, cancelPayout, checkPayout, ensurePayoutCashAccount, generateLoanDocuments, preparePayout,
 } from '@mmgc/lending';
 import type { ActionState } from '@/lib/action-state';
-import { gatedAction, str } from '@/server/action';
+import { gatedAction, str, strs } from '@/server/action';
 
 const PATH = '/accounts/payouts';
 
@@ -37,7 +37,10 @@ export async function preparePayoutAction(_p: ActionState, fd: FormData): Promis
 
 export async function checkPayoutAction(_p: ActionState, fd: FormData): Promise<ActionState> {
   return gatedAction({ permission: 'payout.check', idempotency: { form: fd, action: 'payout.check' } }, async (u, db, ctx) => {
-    const booked = await checkPayout(db, u.actor, { payoutId: str(fd, 'payoutId'), expectedVersion: str(fd, 'expectedVersion') });
+    const lotPhotos = strs(fd, 'referencePhotoKeys');
+    const booked = await checkPayout(db, u.actor, {
+      payoutId: str(fd, 'payoutId'), expectedVersion: str(fd, 'expectedVersion'), ...(lotPhotos.length ? { referencePhotoKeys: lotPhotos } : {}),
+    });
     // D-7 / E: the PDFs right after the commit, so the checker sees them at once. Optional here: the booking wrote the
     // loan's outbox row, and the worker's loan-documents job generates (and retries) whatever this run does not.
     ctx.afterCommit({ name: 'loan.documents', run: async (pool) => { await generateLoanDocuments(pool, u.actor, booked.loanId); } });

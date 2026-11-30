@@ -17,6 +17,7 @@ import {
 } from '@mmgc/platform';
 import { completePayoutStep } from '@mmgc/workflow';
 import { bookGoldLoan } from './booking';
+import { checkPhotoSize, stripPhotoMetadata } from './photo-image';
 import type { BookedLoan, FundingCheck, PayoutRow } from './types-3a';
 
 type S3 = Parameters<typeof putObject>[0];
@@ -206,7 +207,12 @@ export async function ensurePayoutCashAccount(db: DbOrTx, actor: Actor, requestI
 
 // ---------- check (= booking) ----------
 
-const checkSchema = z.object({ payoutId: uuid('Pick a payout'), expectedVersion: version });
+const checkSchema = z.object({
+  payoutId: uuid('Pick a payout'),
+  expectedVersion: version,
+  /** D-4 (optional): photos of the whole lot taken at the counter (uploadPayoutLotPhoto); else the jewels' appraisal photos. */
+  referencePhotoKeys: z.array(z.string().max(300)).max(8, 'At most 8 photos of the lot').optional(),
+});
 
 /**
  * payout.check + loans.book: a different person than the preparer (service + DB CHECK + approvals differentFrom).
@@ -244,10 +250,17 @@ export async function checkPayout(db: DbOrTx, actor: Actor, input: unknown): Pro
     }
     await assertCashAllowed(tx, p.amountPaise, p.mode);
 
-    // Whole-lot reference photos: the jewels' appraisal photos (Stage 4 adds hand-over photos of the lot).
-    const photos = r.appraisalId
-      ? (await tx.select({ keys: jewels.photoKeys }).from(jewels).where(eq(jewels.appraisalId, r.appraisalId)).orderBy(asc(jewels.lineNo))).flatMap((j) => j.keys)
-      : [];
+    // Whole-lot reference photos: those taken at the counter for this payout (D-4, optional), else the jewels' appraisal
+    // photos (Stage 4 adds hand-over photos of the lot).
+    const counter = v.referencePhotoKeys ?? [];
+    if (counter.some((k) => !k.startsWith(payoutLotPhotoPrefix(p.id)))) {
+      throw new ValidationError('Those lot photos do not belong to this payout. Take them again.', { referencePhotoKeys: 'Take the lot photos again' });
+    }
+    const photos = counter.length
+      ? counter
+      : r.appraisalId
+        ? (await tx.select({ keys: jewels.photoKeys }).from(jewels).where(eq(jewels.appraisalId, r.appraisalId)).orderBy(asc(jewels.lineNo))).flatMap((j) => j.keys)
+        : [];
     const booked = await bookGoldLoan(tx, actor, { requestId: r.id, payoutId: p.id, businessDate: todayIST(), referencePhotoKeys: photos });
     await tx
       .update(payouts)
@@ -262,6 +275,42 @@ export async function checkPayout(db: DbOrTx, actor: Actor, input: unknown): Pro
     return booked;
   });
   return booked;
+}
+
+/** D-4: where the counter photos of a payout's whole lot are kept until the lot exists (the key is the link). */
+export const payoutLotPhotoPrefix = (payoutId: string) => `vault/payouts/${payoutId}/lot/`;
+export const LOT_PHOTO_MAX_BYTES = 10 * 1024 * 1024;
+const LOT_PHOTO_EXT: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+
+/**
+ * D-4: payout.check — stores one photo of the whole lot, taken at the counter before checking (jpeg/png/webp by its
+ * bytes, ≤ 10 MB, ≤ 40 MP, camera metadata removed). Storage only (no row): the key, under payoutLotPhotoPrefix, is
+ * passed to checkPayout, which makes those photos the lot's reference photos. Audit 'payout.lot_photo_uploaded'.
+ */
+export async function uploadPayoutLotPhoto(
+  db: DbOrTx, s3: S3, actor: Actor, input: { payoutId: string; file: { bytes: Uint8Array; mime: string } },
+): Promise<{ key: string }> {
+  assertCan(actor, 'payout.check');
+  if (!z.uuid().safeParse(input.payoutId).success) throw new NotFoundError('This payout was not found.');
+  const notPhoto = 'Use a JPEG, PNG or WebP photo.';
+  if (input.file.bytes.byteLength === 0 || input.file.bytes.byteLength > LOT_PHOTO_MAX_BYTES) {
+    throw new ValidationError('The photo must be at most 10 MB.', { lotPhoto: 'At most 10 MB' });
+  }
+  const mime = sniffProofMime(input.file.bytes);
+  if (!mime || !LOT_PHOTO_EXT[mime]) throw new ValidationError(notPhoto, { lotPhoto: notPhoto });
+  const size = checkPhotoSize(input.file.bytes, mime);
+  if (size !== 'ok') throw new ValidationError('This photo cannot be used (unreadable or too large). Take it again.', { lotPhoto: 'Take it again' });
+  const [p] = await db.select({ id: payouts.id, status: payouts.status, branchId: payouts.branchId, preparedBy: payouts.preparedBy }).from(payouts).where(eq(payouts.id, input.payoutId));
+  if (!p) throw new NotFoundError('This payout was not found.');
+  assertCan(actor, 'payout.check', { branchId: p.branchId });
+  // The counter photos are the checker's (the second person): never the preparer's.
+  assertDifferentPeople(p.preparedBy, actor.staffId, 'prepare a payout and take its lot photos');
+  if (p.status !== 'PREPARED') throw new ConflictError('This payout was already checked or cancelled.');
+  const key = `${payoutLotPhotoPrefix(p.id)}${randomUUID()}.${LOT_PHOTO_EXT[mime]}`;
+  // Storage first, before any lock or audit row (I6); the audit row records the key.
+  await putObject(s3, filesBucket(), key, stripPhotoMetadata(input.file.bytes, mime), mime);
+  await recordAudit(db, { actorStaffId: actor.staffId, action: 'payout.lot_photo_uploaded', entityType: 'payout', entityId: p.id, after: { key, mime }, ip: actor.ip });
+  return { key };
 }
 
 // ---------- cancel ----------
