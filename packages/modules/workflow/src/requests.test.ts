@@ -268,8 +268,26 @@ describe('product owner 30 Nov: closing an approved request before its payout (Q
     await approve(mine.requestId, 1, checker);
     await expect(close(mine.requestId, 2, oh)).rejects.toBeInstanceOf(TwoPersonViolation);
     const fresh = await raise();
-    await expect(close(fresh.requestId, 1, oh)).rejects.toThrow(/No step of this request is approved yet/);
+    await expect(close(fresh.requestId, 1, oh)).rejects.toThrow(/No step of this request is approved in this round/);
     // A prepared payout: the lending tests (payout world) prove that refusal with a real preparePayout.
+  });
+  it('N1: waiting at the MD step after the check was approved — an OH who did not raise it may close it', async () => {
+    const r = await raise('30000000');
+    await approve(r.requestId, 1, checker);
+    expect((await row(r.requestId)).currentStep).toBe('MD_APPROVAL');
+    expect((await getRequest(t.db, oh2.actor, r.requestId)).can.close).toBe(true);
+    await expect(close(r.requestId, 2, oh2)).resolves.toMatchObject({ status: 'CANCELLED' });
+  });
+  it('N1: nothing approved in the CURRENT round (returned and resubmitted) — close is refused; the raiser cancels instead', async () => {
+    const r = await raise();
+    await approve(r.requestId, 1, checker);
+    await decideStep(t.db, oh.actor, { requestId: r.requestId, expectedVersion: 2, decision: 'RETURN', reason: 'Recheck the purity' });
+    await resubmitRequest(t.db, ops.actor, { requestId: r.requestId, expectedVersion: 3 }); // round 2, nothing approved yet
+    const v = (await row(r.requestId)).version;
+    expect((await getRequest(t.db, oh2.actor, r.requestId)).can.close).toBe(false);
+    expect((await getRequest(t.db, ops.actor, r.requestId)).can.cancel).toBe(true);
+    await expect(close(r.requestId, v, oh2)).rejects.toThrow(/No step of this request is approved in this round/);
+    await cancelRequest(t.db, ops.actor, { requestId: r.requestId, expectedVersion: v, reason: 'Customer walked away' });
   });
 });
 
@@ -303,7 +321,7 @@ describe('reads', () => {
       ['APPRAISER_CHECK', 'DONE'], ['OH_APPROVAL', 'CURRENT'], ['MD_APPROVAL', 'SKIPPED'], ['PAYOUT_PREPARE', 'WAITING'], ['PAYOUT_CHECK', 'WAITING'],
     ]);
     expect(d).toMatchObject({ currentStepKind: 'APPROVE', customerCid: customer.cid, raisedByName: 'Arun Ops', chainVersion: 2 });
-    // Q1: an OH who did not raise it may also close it now a step is approved.
+    // Q1 / N1: an OH who did not raise it may also close it — a step of the current round is approved and nothing is paid out.
     expect(d.can).toEqual({ decide: true, resubmit: false, reassign: true, cancel: false, close: true });
     expect(d.history.map((h) => h.action)).toEqual(['SUBMITTED', 'APPROVED']);
     expect(d.approvals[0]).toMatchObject({ stepCode: 'APPRAISER_CHECK', decision: 'APPROVED', decidedByName: 'Checker' });

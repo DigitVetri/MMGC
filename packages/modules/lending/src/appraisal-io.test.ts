@@ -3,8 +3,8 @@ import { customers, eq, jewels, sql } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { filesBucket, getObjectBytes, s3FromEnv } from '@mmgc/platform';
 import { makeStaff, type TestStaff } from '@mmgc/platform/testing';
-import { ForbiddenError } from '@mmgc/platform';
-import { addJewel, addJewelPhoto, deleteJewelPhotos, prepareJewelPhoto, recordJewelPhoto, removeJewel, startAppraisal } from './appraisal';
+import { ConflictError, ForbiddenError } from '@mmgc/platform';
+import { MAX_JEWEL_PHOTOS, addJewel, addJewelPhoto, deleteJewelPhotos, prepareJewelPhoto, recordJewelPhoto, removeJewel, startAppraisal } from './appraisal';
 
 // I6 rule (Stage 2 re-review, wired at the 3a integration): a keyed action body runs in one transaction; after its
 // first row lock or audit row it does database work only. The jewel photo is written to storage BEFORE the jewel is
@@ -81,6 +81,26 @@ describe.skipIf(!process.env.S3_ENDPOINT)('appraisal photos and the action trans
     probe.jewelId = jewelId;
     try {
       await expect(prepareJewelPhoto(t.db, other.actor, jewelId, { bytes: png, mime: 'image/png' })).rejects.toBeInstanceOf(ForbiddenError);
+    } finally {
+      probe.url = '';
+    }
+    expect(probe.puts).toBe(before);
+  });
+  it('re-check m2: a full jewel or an appraisal that is no longer a draft is refused BEFORE anything is stored', async () => {
+    const jewelId = await newJewel();
+    const [j] = await t.db.select().from(jewels).where(eq(jewels.id, jewelId));
+    const full = Array.from({ length: MAX_JEWEL_PHOTOS }, (_, i) => `vault/appraisals/${j!.appraisalId}/jewels/${jewelId}/${i}.png`);
+    await t.db.update(jewels).set({ photoKeys: full }).where(eq(jewels.id, jewelId));
+    const before = probe.puts;
+    probe.url = t.url;
+    probe.jewelId = jewelId;
+    try {
+      await expect(prepareJewelPhoto(t.db, appraiser.actor, jewelId, { bytes: png, mime: 'image/png' })).rejects.toThrow(/up to/);
+      const other2 = await newJewel();
+      const [o] = await t.db.select().from(jewels).where(eq(jewels.id, other2));
+      await t.db.execute(sql`UPDATE appraisals SET status = 'CANCELLED', cancel_reason = 'test' WHERE id = ${o!.appraisalId}`);
+      probe.jewelId = other2;
+      await expect(prepareJewelPhoto(t.db, appraiser.actor, other2, { bytes: png, mime: 'image/png' })).rejects.toBeInstanceOf(ConflictError);
     } finally {
       probe.url = '';
     }

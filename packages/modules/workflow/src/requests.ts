@@ -719,13 +719,17 @@ export async function closeRequest(db: DbOrTx, actor: Actor, input: unknown): Pr
     if (r.raisedBy === actor.staffId) throw new TwoPersonViolation('raise a request and also close it');
     if (r.version !== inp.expectedVersion) throw new StaleEditError();
     if (r.status !== 'PENDING') throw new ConflictError('This request is no longer open.');
+    // Q1 as the controller reads it (N1): an APPROVED decision in the CURRENT round — exactly when the raiser can no longer
+    // cancel — and no payout prepared or paid. Earlier rounds do not count (a returned and resubmitted request is the
+    // raiser's to cancel again until a step of the new round is approved).
     const [approved] = await tx.select({ id: approvals.id }).from(approvals)
-      .where(and(eq(approvals.requestId, r.id), eq(approvals.decision, 'APPROVED'))).limit(1);
+      .where(and(eq(approvals.requestId, r.id), eq(approvals.round, r.round), eq(approvals.decision, 'APPROVED'))).limit(1);
     if (!approved) {
-      throw new ConflictError('No step of this request is approved yet: the person who raised it can cancel it, or the person at the current step can reject it.');
+      throw new ConflictError('No step of this request is approved in this round: the person who raised it can cancel it, or the person at the current step can reject it.');
     }
-    const [prepared] = await tx.select({ id: payouts.id }).from(payouts).where(and(eq(payouts.requestId, r.id), eq(payouts.status, 'PREPARED'))).limit(1);
-    if (prepared) throw new ConflictError('Cancel the prepared payout on the Payouts screen first.');
+    const live = await tx.select({ status: payouts.status }).from(payouts).where(and(eq(payouts.requestId, r.id), inArray(payouts.status, ['PREPARED', 'PAID'])));
+    if (live.some((p) => p.status === 'PAID')) throw new ConflictError('This request’s payout is already paid; it cannot be closed.');
+    if (live.length) throw new ConflictError('Cancel the prepared payout on the Payouts screen first.');
     const u = await writeState(tx, r, finished('CANCELLED', new Date()));
     const history = new History();
     history.add({
@@ -901,9 +905,10 @@ export async function getRequest(db: DbOrTx, actor: Actor, requestId: string): P
       reassign: row.status === 'PENDING' && can(actor, 'requests.approve.oh', { branchId: row.branchId }) && row.raisedBy !== actor.staffId
         && (await appraiserOfRecord(db, r)) !== actor.staffId,
       cancel: isRaiser && (row.status === 'RETURNED' || (row.status === 'PENDING' && !approvedThisRound)),
-      // Q1: an OH / MD who did not raise it, once a step is approved (a prepared payout is refused with its own message).
+      // Q1 / N1: an OH / MD who did not raise it, once a step of the current round is approved (exactly when the raiser can
+      // no longer cancel); a prepared payout is refused with its own message.
       close: row.status === 'PENDING' && row.raisedBy !== actor.staffId && can(actor, 'requests.close', { branchId: row.branchId })
-        && approvalRows.some((a) => a.decision === 'APPROVED'),
+        && approvedThisRound,
     },
   };
 }

@@ -63,7 +63,9 @@ export interface ActionGate<P = undefined> {
   permission?: Permission;
   /**
    * N3: slow work the body needs (e.g. converting a photo in the decode sandbox), run after the gate and BEFORE the
-   * action transaction opens; the result reaches the body as `ctx.prepared`. Runs again on a replay (keep it read-only).
+   * action transaction opens; the result reaches the body as `ctx.prepared`. Runs again on a replay (keep it read-only,
+   * except for idempotent content-addressed storage writes — e.g. a jewel photo keyed by its hash: a replay rewrites the
+   * same bytes under the same key and the body is not run again).
    */
   prepare?: (user: CurrentUser) => Promise<P>;
   allowPending?: boolean;

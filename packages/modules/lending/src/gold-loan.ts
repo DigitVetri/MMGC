@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import {
   alias, and, appraisalGoldRates, appraisals, branches, concerns, count, customers, desc, documents, eq, goldRates, inArray, isNull, jewels, max,
-  requests, schemeVersions, schemes, sql, staff, type DbOrTx,
+  requests, schemeVersions, schemes, sql, staff, type DbOrTx, type Tx,
 } from '@mmgc/db';
 import {
   CHECKLIST_STATUSES, addDays, appraisalEligibilitySchema, todayIST, appraisalValuationSchema, goldLoanRequestDataSchema, isBookableSchemeConfig, isUuid,
@@ -328,11 +328,12 @@ export async function submitGoldLoanRequest(db: DbOrTx, actor: Actor, input: unk
     const data = { ...(await buildRequestData(tx, a, v)), ...(warned.length ? { riskFlagsWarned: warned } : {}) };
     await assertBookingSetUp(tx, data.concernId, a.customerId);
     await tx.update(appraisals).set({ status: 'USED', version: sql`${appraisals.version} + 1` }).where(eq(appraisals.id, a.id));
+    // Final review M1: the appraiser's hand-back ("continue the gold loan") is done once the appraisal is used. Re-check m1:
+    // closed before raiseRequest, whose audit row takes the audit-chain lock (no row is written after that lock).
+    await completeActionItemsByDedupeKey(tx, appraisalCompletedItemKey(a.id), actor.staffId);
     const r = await raiseRequest(tx, actor, {
       type: 'GOLD_LOAN', customerId: a.customerId, amountPaise: data.amountPaise, appraisalId: a.id, loanId: null, data,
     });
-    // Final review M1: the appraiser's hand-back ("continue the gold loan") is done once the appraisal is used.
-    await completeActionItemsByDedupeKey(tx, appraisalCompletedItemKey(a.id), actor.staffId);
     // Last in the transaction (audit chain lock).
     await recordAudit(tx, {
       actorStaffId: actor.staffId, action: 'appraisal.used_by_request', entityType: 'appraisal', entityId: a.id,
@@ -404,6 +405,20 @@ export async function resubmitGoldLoanRequest(db: DbOrTx, actor: Actor, input: u
 }
 
 /**
+ * Re-check m1: the rows a cancel / close changes are locked BEFORE the workflow writes its audit row (which takes the
+ * company-wide audit-chain lock), in booking's order (request → appraisal), so no transaction ever waits for a row while
+ * holding that lock. Returns the appraisal's status and version as locked.
+ */
+// Re-check m5 (accepted): REJECT frees the appraisal inside workflow (decideStep), while cancel and close free it here,
+// because they are lending's gold-loan entry points (the web routes a GOLD_LOAN cancel / close only through these).
+async function lockRequestThenAppraisal(tx: Tx, requestId: string, appraisalId: string | null) {
+  await tx.select({ id: requests.id }).from(requests).where(eq(requests.id, requestId)).for('update');
+  if (!appraisalId) return null;
+  const [a] = await tx.select({ status: appraisals.status, version: appraisals.version }).from(appraisals).where(eq(appraisals.id, appraisalId)).for('update');
+  return a ?? null;
+}
+
+/**
  * requests.raise: the raiser cancels a gold-loan request (workflow cancelRequest, reason required); its appraisal then
  * goes back to COMPLETED so the customer's gold need not be appraised again.
  */
@@ -418,10 +433,9 @@ export async function cancelGoldLoanRequest(db: DbOrTx, actor: Actor, input: unk
   if (!r || r.type !== 'GOLD_LOAN') throw new NotFoundError('This request was not found.');
   // Integration: C's cancel and B's freeAppraisal in ONE transaction — never a cancelled request on a USED appraisal.
   await db.transaction(async (tx) => {
+    const a = await lockRequestThenAppraisal(tx, r.id, r.appraisalId);
     await cancelRequest(tx, actor, { requestId: r.id, expectedVersion: v.expectedVersion, reason: v.reason });
-    if (!r.appraisalId) return;
-    const [a] = await tx.select({ status: appraisals.status, version: appraisals.version }).from(appraisals).where(eq(appraisals.id, r.appraisalId)).for('update');
-    if (a?.status === 'USED') await freeAppraisal(tx, actor, { appraisalId: r.appraisalId, expectedVersion: a.version, to: 'COMPLETED' });
+    if (r.appraisalId && a?.status === 'USED') await freeAppraisal(tx, actor, { appraisalId: r.appraisalId, expectedVersion: a.version, to: 'COMPLETED' });
   });
 }
 
@@ -441,10 +455,9 @@ export async function closeGoldLoanRequest(db: DbOrTx, actor: Actor, input: unkn
     .where(and(eq(requests.id, v.requestId), scope ? eq(requests.branchId, scope) : undefined));
   if (!r || r.type !== 'GOLD_LOAN') throw new NotFoundError('This request was not found.');
   await db.transaction(async (tx) => {
+    const a = await lockRequestThenAppraisal(tx, r.id, r.appraisalId);
     await closeRequest(tx, actor, { requestId: r.id, expectedVersion: v.expectedVersion, reason: v.reason });
-    if (!r.appraisalId) return;
-    const [a] = await tx.select({ status: appraisals.status, version: appraisals.version }).from(appraisals).where(eq(appraisals.id, r.appraisalId)).for('update');
-    if (a?.status === 'USED') await freeAppraisal(tx, actor, { appraisalId: r.appraisalId, expectedVersion: a.version, to: 'COMPLETED' });
+    if (r.appraisalId && a?.status === 'USED') await freeAppraisal(tx, actor, { appraisalId: r.appraisalId, expectedVersion: a.version, to: 'COMPLETED' });
   });
 }
 

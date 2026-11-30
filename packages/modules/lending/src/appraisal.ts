@@ -375,7 +375,10 @@ export async function prepareJewelPhoto(
   // M2(a): authorise (read only, no lock) before anything is written to storage.
   if (!isUuid(jewelId)) throw new NotFoundError('This jewel was not found.');
   const [cur] = await db
-    .select({ appraisalId: jewels.appraisalId, branchId: appraisals.branchId, appraiserStaffId: appraisals.appraiserStaffId })
+    .select({
+      appraisalId: jewels.appraisalId, branchId: appraisals.branchId, appraiserStaffId: appraisals.appraiserStaffId, status: appraisals.status,
+      photoKeys: jewels.photoKeys,
+    })
     .from(jewels)
     .innerJoin(appraisals, eq(appraisals.id, jewels.appraisalId))
     .where(eq(jewels.id, jewelId));
@@ -383,6 +386,10 @@ export async function prepareJewelPhoto(
   if (!cur || (scope && cur.branchId !== scope)) throw new NotFoundError('This jewel was not found.');
   if (cur.appraiserStaffId === null) throw new ConflictError('Take this appraisal from the queue before working on it.');
   if (cur.appraiserStaffId !== actor.staffId) throw new ForbiddenError('Only the appraiser doing this appraisal can change it.');
+  // Re-check m2: what recordJewelPhoto would refuse is refused before the photo is stored (no orphan object); record
+  // checks both again under the jewel lock.
+  if (cur.status !== 'DRAFT') throw new ConflictError('This appraisal is no longer a draft, so its jewels cannot change. Reopen it first.');
+  if (cur.photoKeys.length >= MAX_JEWEL_PHOTOS) throw new ValidationError(`A jewel can have up to ${MAX_JEWEL_PHOTOS} photos.`, { photo: 'Too many photos' });
   // Never store the camera's metadata (GPS location, device, time); a JPEG keeps only its orientation.
   const bytes = stripPhotoMetadata(file.bytes, file.mime);
   const sha256 = createHash('sha256').update(bytes).digest('hex');

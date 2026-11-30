@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { and, appraisals, approvals, auditLog, eq, payouts, requests } from '@mmgc/db';
+import { and, appraisals, approvals, auditLog, createDb, eq, payouts, requests, sql } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { ForbiddenError, TwoPersonViolation } from '@mmgc/platform';
 import { makeStaff, type TestStaff } from '@mmgc/platform/testing';
-import { cancelPayout, closeGoldLoanRequest, preparePayout } from './index';
+import { cancelGoldLoanRequest, cancelPayout, closeGoldLoanRequest, preparePayout } from './index';
 import { goldLoanAtPayout, setupPayoutWorld, type PayoutWorld } from './test-support/payout-world';
 
 // Product owner, 30 Nov (Q1): an OH or MD who did not raise it closes an approved gold-loan request before its payout
@@ -51,7 +51,7 @@ describe('closeGoldLoanRequest', () => {
     await closeGoldLoanRequest(t.db, w.md.actor, input(ownByOh, ownByOh.version));
     expect([(await requestOf(ownByOh.requestId)).status, await statusOf(ownByOh.appraisalId)]).toEqual(['CANCELLED', 'COMPLETED']);
   });
-  it('a prepared payout is refused in plain words; once it is cancelled the request can be closed', async () => {
+  it('a prepared payout is refused in plain words; once it is cancelled (a new round, nothing approved in it — N1) the raiser cancels the request instead', async () => {
     const r = await approvedAtPayout();
     const { payoutId } = await preparePayout(t.db, w.acc1.actor, {
       requestId: r.requestId, expectedVersion: r.version, purpose: 'LOAN_DISBURSAL', mode: 'CASH', sourceAccountId: w.cashAccountId,
@@ -61,7 +61,8 @@ describe('closeGoldLoanRequest', () => {
     expect([(await requestOf(r.requestId)).status, await statusOf(r.appraisalId)]).toEqual(['PENDING', 'USED']);
     const [p] = await t.db.select().from(payouts).where(eq(payouts.id, payoutId));
     await cancelPayout(t.db, w.acc2.actor, { payoutId, expectedVersion: p!.version, reason: 'Customer walked away' });
-    await closeGoldLoanRequest(t.db, w.oh.actor, input(r, (await requestOf(r.requestId)).version));
+    await expect(closeGoldLoanRequest(t.db, w.oh.actor, input(r, (await requestOf(r.requestId)).version))).rejects.toThrow(/approved in this round/);
+    await cancelGoldLoanRequest(t.db, w.ops.actor, input(r, (await requestOf(r.requestId)).version));
     expect([(await requestOf(r.requestId)).status, await statusOf(r.appraisalId)]).toEqual(['CANCELLED', 'COMPLETED']);
   });
   it('closing and freeing are one transaction (a failure after both leaves neither)', async () => {
@@ -71,5 +72,51 @@ describe('closeGoldLoanRequest', () => {
       throw new Error('fails after the close');
     })).rejects.toThrow('fails after');
     expect([(await requestOf(r.requestId)).status, await statusOf(r.appraisalId)]).toEqual(['PENDING', 'USED']);
+  });
+});
+
+describe('m1 lock order: close and cancel never wait on the appraisal while holding the audit-chain lock', () => {
+  const AUDIT_CHAIN_LOCK = 727360001;
+  /** Runs `act` while another connection holds the appraisal row; reports whether the audit-chain lock was free meanwhile. */
+  async function auditLockFreeWhileWaiting(appraisalId: string, act: () => Promise<unknown>): Promise<boolean> {
+    const blocker = createDb(t.url, { max: 1 });
+    const probe = createDb(t.url, { max: 1 });
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    let locked!: () => void;
+    const isLocked = new Promise<void>((r) => { locked = r; });
+    const blocking = blocker.db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT 1 FROM appraisals WHERE id = ${appraisalId} FOR UPDATE`);
+      locked();
+      await held;
+    });
+    try {
+      await isLocked;
+      const running = act();
+      await new Promise((r) => setTimeout(r, 400)); // the action is now waiting for the appraisal row
+      const got = await probe.db.execute(sql`SELECT pg_try_advisory_lock(${AUDIT_CHAIN_LOCK}) AS ok`);
+      const free = (got.rows[0] as { ok: boolean }).ok;
+      if (free) await probe.db.execute(sql`SELECT pg_advisory_unlock(${AUDIT_CHAIN_LOCK})`);
+      release();
+      await blocking;
+      await running;
+      return free;
+    } finally {
+      release();
+      await blocker.pool.end();
+      await probe.pool.end();
+    }
+  }
+  it('close: the request and appraisal rows are locked before any audit row', async () => {
+    const r = await approvedAtPayout();
+    const v = (await requestOf(r.requestId)).version;
+    expect(await auditLockFreeWhileWaiting(r.appraisalId, () => closeGoldLoanRequest(t.db, w.oh.actor, input(r, v)))).toBe(true);
+    expect([(await requestOf(r.requestId)).status, await statusOf(r.appraisalId)]).toEqual(['CANCELLED', 'COMPLETED']);
+  });
+  it('cancel (the raiser, nothing approved): the same order', async () => {
+    const r = await goldLoanAtPayout(t.db, w);
+    const v = (await requestOf(r.requestId)).version;
+    expect(await auditLockFreeWhileWaiting(r.appraisalId, () => cancelGoldLoanRequest(t.db, w.ops.actor, input(r, v)))).toBe(true);
+    expect([(await requestOf(r.requestId)).status, await statusOf(r.appraisalId)]).toEqual(['CANCELLED', 'COMPLETED']);
   });
 });

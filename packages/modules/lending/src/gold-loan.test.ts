@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { publishFinalAgreementForTests } from './test-support/final-agreement';
 import { createTestDb, insertTestScheme, TEST_SCHEME_CONFIG_V2, type TestDb } from '@mmgc/db/testing';
-import { and, appraisals, auditLog, documents, eq, requests, schemeVersions, schemes, staff, type Db } from '@mmgc/db';
+import { and, appraisals, auditLog, documents, eq, requests, schemeVersions, schemes, sql, staff, type Db } from '@mmgc/db';
 import { addDays, todayIST, type AppraisalEligibilitySnapshot } from '@mmgc/domain';
 import { ConflictError, ForbiddenError, NotFoundError, StaleEditError, ValidationError, getSetting, updateSetting } from '@mmgc/platform';
 import { makeStaff, seedBranch, seedConcern } from '@mmgc/platform/testing';
@@ -93,6 +93,26 @@ describe('booking set-up checked at submit (final review I2)', () => {
     expect(e.message).toMatch(/no loan number series for NOSR gold loans/);
     expect(await statusOf(id)).toBe('COMPLETED');
     expect(wf.raiseRequest).not.toHaveBeenCalled();
+  });
+  it('N2 / m4 (decision Q4): with DRAFT agreements only, submit is refused as booking would be; nothing is used, nothing raised', async () => {
+    const s = await insertTestScheme(db, concernId);
+    const { id } = await seedCompletedAppraisal(db, {
+      customerId: customer.id, branchId: hoId, appraiserId: appraiser.id,
+      eligibility: { schemes: [offer(s.schemeId, { code: 'D' })], bestFitRule: null, bestFit: null },
+    });
+    // Take the FINAL versions away (test only, past the append-only guard); the seeded DRAFTs stay.
+    await db.execute(sql`ALTER TABLE document_template_versions DISABLE TRIGGER USER`);
+    await db.execute(sql`DELETE FROM document_template_versions WHERE is_draft = false AND id NOT IN (SELECT agreement_template_id FROM loans WHERE agreement_template_id IS NOT NULL)`);
+    await db.execute(sql`ALTER TABLE document_template_versions ENABLE TRIGGER USER`);
+    try {
+      wf.raiseRequest.mockClear();
+      const e = await errorOf(submitGoldLoanRequest(db, ops.actor, { appraisalId: id, ...s, amountPaise: '9000000', checklist: [] }));
+      expect(e.message).toBe('The MD must publish a final loan agreement first.');
+      expect(await statusOf(id)).toBe('COMPLETED');
+      expect(wf.raiseRequest).not.toHaveBeenCalled();
+    } finally {
+      await publishFinalAgreementForTests(db, md.actor);
+    }
   });
 });
 
