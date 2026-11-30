@@ -31,6 +31,8 @@ export interface PlannedCustomer {
   pan: { enc: string; rowIndex: number } | null;
   /** Reason given when a person accepted that this customer's Aadhaar / PAN is already registered (a different person). */
   duplicateOverrideReason: string | null;
+  /** m5: the exact customers accepted as "a different person" per number kind (the commit re-check skips only these). */
+  acceptedOwners: { AADHAAR: string[]; PAN: string[] };
   firstSheet: string;
   firstRow: number;
   loans: PlannedLoan[];
@@ -80,6 +82,7 @@ const big = (s: string | null) => (s === null ? null : BigInt(s));
 
 /** Accepting one of these says "a different person": the customer is imported flagged DUPLICATE_OVERRIDDEN (I2). */
 const ALREADY_REGISTERED_CODES: ReadonlySet<string> = new Set(['AADHAAR_ALREADY_REGISTERED', 'PAN_ALREADY_REGISTERED']);
+const ALREADY_REGISTERED_KIND: Record<string, 'AADHAAR' | 'PAN'> = { AADHAAR_ALREADY_REGISTERED: 'AADHAAR', PAN_ALREADY_REGISTERED: 'PAN' };
 
 export function buildCommitPlan(input: {
   rows: PlanRow[]; issues: PlanIssue[]; staffByNorm: Map<string, string>;
@@ -91,6 +94,7 @@ export function buildCommitPlan(input: {
   const excludedCids = new Set<string>();
   const noAadhaar = new Set<string>();
   const duplicateOverride = new Map<string, string>();
+  const acceptedOwners = new Map<string, { AADHAAR: string[]; PAN: string[] }>();
   const staffByNorm = new Map(input.staffByNorm);
   const aliases: CommitPlan['aliases'] = [];
   for (const i of input.issues) {
@@ -101,8 +105,11 @@ export function buildCommitPlan(input: {
       else if (i.sheet && i.rowNumber) excludedRows.add(`${i.sheet}|${i.rowNumber}`);
     }
     if (r.action === 'ACCEPT' && i.code === 'CONFLICTING_AADHAAR' && i.suggestion?.cid) noAadhaar.add(i.suggestion.cid);
-    if (r.action === 'ACCEPT' && ALREADY_REGISTERED_CODES.has(i.code) && i.suggestion?.cid && !duplicateOverride.has(i.suggestion.cid)) {
-      duplicateOverride.set(i.suggestion.cid, r.reason);
+    if (r.action === 'ACCEPT' && ALREADY_REGISTERED_CODES.has(i.code) && i.suggestion?.cid) {
+      if (!duplicateOverride.has(i.suggestion.cid)) duplicateOverride.set(i.suggestion.cid, r.reason);
+      const owners = acceptedOwners.get(i.suggestion.cid) ?? { AADHAAR: [], PAN: [] };
+      if (i.suggestion.existingCid) owners[ALREADY_REGISTERED_KIND[i.code]!].push(i.suggestion.existingCid);
+      acceptedOwners.set(i.suggestion.cid, owners);
     }
     if (r.action === 'MAP_ALIAS' && i.suggestion?.staffName) {
       const norm = i.suggestion.staffNameNormalised ?? normaliseName(i.suggestion.staffName);
@@ -132,6 +139,7 @@ export function buildCommitPlan(input: {
       c = {
         cid: n.cid, legacySno: n.sno, branchCode: n.branchCode, fullName: '', nickname: null, aadhaarName: null, dob: null, address: '',
         phones: [], aadhaar: null, aadhaarLast4: null, pan: null, duplicateOverrideReason: duplicateOverride.get(n.cid) ?? null,
+        acceptedOwners: acceptedOwners.get(n.cid) ?? { AADHAAR: [], PAN: [] },
         firstSheet: row.sheet, firstRow: row.rowNumber, loans: [],
       };
       customers.set(n.cid, c);

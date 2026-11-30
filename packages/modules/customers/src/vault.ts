@@ -1,8 +1,8 @@
-import { and, customers, eq, isNull, kycSecrets, sql, type DbOrTx } from '@mmgc/db';
+import { and, customers, eq, isLockNotAvailable, isNull, kycSecrets, sql, type DbOrTx } from '@mmgc/db';
 import {
   isValidAadhaar, isValidBankAccount, isValidIfsc, isValidPan, normaliseAadhaar, normaliseIfsc, normalisePan, type KycKind,
 } from '@mmgc/domain';
-import { ForbiddenError, NotFoundError, ValidationError, can, encryptSecret, lookupHash, type Actor } from '@mmgc/platform';
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError, can, encryptSecret, lookupHash, type Actor } from '@mmgc/platform';
 
 /** Associated data binding a vault ciphertext to its row (spec §2.2: customer id + kind). */
 export const vaultAad = (customerId: string, kind: KycKind) => `kyc:${customerId}:${kind}`;
@@ -32,6 +32,38 @@ function canonical(kind: KycKind, value: string): string {
   }
 }
 
+/** Advisory lock key of the identity vault (the audit chain uses 727360001). */
+const IDENTITY_VAULT_LOCK = 727360002;
+
+/**
+ * m5: serialises the import commit's identity re-check with every other way an Aadhaar / PAN / account number enters
+ * the vault (registration, edit, document confirmation), so neither side can miss the other's uncommitted number.
+ * - 'WRITE' (shared; many writers at once): taken before a writer's duplicate check and again in storeKycSecret (a
+ *   transaction re-takes its own lock freely). Waits at most 5 seconds for an import commit, then "Another change is
+ *   being saved". Inside the caller's transaction (outside one it only waits for a running commit).
+ * - 'COMMIT_CHECK' (exclusive): the import commit, before it re-checks its numbers; it waits for the writers already
+ *   running to commit, and new writers wait for it, so after it the writers' duplicate checks see the imported numbers.
+ * Lock order (no deadlocks): CID counter row → identity vault → audit chain. Registration and the import commit take the
+ * counter first; edits and document confirmation never take the counter; nobody writes an audit row before taking this.
+ */
+export async function lockIdentityVault(db: DbOrTx, mode: 'WRITE' | 'COMMIT_CHECK'): Promise<void> {
+  if (mode === 'COMMIT_CHECK') {
+    await db.execute(sql`select pg_advisory_xact_lock(${sql.raw(String(IDENTITY_VAULT_LOCK))})`);
+    return;
+  }
+  try {
+    // A savepoint, so a timeout does not abort the caller's transaction; the lock stays with it until it ends.
+    await db.transaction(async (sp) => {
+      await sp.execute(sql`SET LOCAL lock_timeout = '5s'`);
+      await sp.execute(sql`select pg_advisory_xact_lock_shared(${sql.raw(String(IDENTITY_VAULT_LOCK))})`);
+      await sp.execute(sql`SET LOCAL lock_timeout TO DEFAULT`);
+    });
+  } catch (e) {
+    if (isLockNotAvailable(e)) throw new ConflictError('Another change is being saved; try again in a moment.');
+    throw e;
+  }
+}
+
 /**
  * Stores a full Aadhaar / PAN / account number in the vault (v2 ciphertext + last 4 + lookup hash). For AADHAAR and
  * PAN the previous current value is superseded (history kept); bank accounts accumulate. Does NOT write audit or
@@ -47,6 +79,7 @@ export async function storeKycSecret(db: DbOrTx, actor: Actor, input: StoreKycSe
     throw new NotFoundError('This customer was not found.');
   }
   const value = canonical(input.kind, input.value);
+  await lockIdentityVault(db, 'WRITE');
   let ifsc: string | null = null;
   if (input.kind === 'BANK_ACCOUNT' && input.ifsc) {
     if (!isValidIfsc(input.ifsc)) throw new ValidationError('Enter a valid IFSC like SBIN0001234.', { ifsc: 'Enter a valid IFSC like SBIN0001234.' });

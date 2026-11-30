@@ -6,6 +6,7 @@ import { and, auditLog, customerPhones, customers, eq, sql } from '@mmgc/db';
 import { ConflictError, ValidationError, updateSetting } from '@mmgc/platform';
 import { makeStaff, type TestStaff } from '@mmgc/platform/testing';
 import { DuplicateCustomerError, addCustomerPhone, findDuplicateCandidates, registerCustomer, updateCustomer, updateCustomerPhone } from './customers';
+import { lockIdentityVault, storeKycSecret } from './vault';
 
 const LETTERS = 'abcdefghijklmnopqrstuvwxyz';
 const word = () => Array.from({ length: 7 }, () => LETTERS[Math.floor(Math.random() * 26)]).join('');
@@ -229,4 +230,29 @@ describe('a long import commit does not hold registrations for minutes (minor 6)
     // Afterwards registration works again (the timeout was only for that wait).
     await expect(registerCustomer(t.db, ops.actor, base())).resolves.toMatchObject({ cid: expect.stringMatching(/^CID/) });
   }, 20_000);
+});
+
+describe('m5: an identity number saved while an import commit checks its numbers', () => {
+  it('an edit saving a PAN waits for the commit holding the identity vault, then sees the imported number', async () => {
+    const holder = await registerCustomer(t.db, ops.actor, base());
+    const editing = await registerCustomer(t.db, ops.actor, base());
+    let release!: () => void;
+    let locked = false;
+    // Stands in for the import commit: exclusive identity-vault lock, then the imported number, not yet committed.
+    const commit = t.db.transaction(async (tx) => {
+      await lockIdentityVault(tx, 'COMMIT_CHECK');
+      await storeKycSecret(tx, ops.actor, { customerId: holder.customerId, kind: 'PAN', value: 'KKKPL5678M' });
+      locked = true;
+      await new Promise<void>((r) => { release = r; });
+    });
+    while (!locked) await new Promise((r) => setTimeout(r, 5));
+    let settled = false;
+    const edit = updateCustomer(t.db, ops.actor, editing.customerId, { pan: 'KKKPL5678M' }, 1).finally(() => { settled = true; });
+    edit.catch(() => undefined);
+    await new Promise((r) => setTimeout(r, 400));
+    expect(settled).toBe(false);
+    release();
+    await commit;
+    await expect(edit).rejects.toThrow(DuplicateCustomerError);
+  });
 });

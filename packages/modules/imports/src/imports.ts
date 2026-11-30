@@ -2,7 +2,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { S3Client } from '@aws-sdk/client-s3';
 import { AiError, maskIssueExample, maskSample, maskSamples, type AiProvider } from '@mmgc/ai';
-import { CID_COUNTER, ensureCidCounterAbove, vaultAad } from '@mmgc/customers';
+import { CID_COUNTER, ensureCidCounterAbove, lockIdentityVault, vaultAad } from '@mmgc/customers';
 import {
   alias, and, asc, branches, concerns, count, customerEvents, customerPhones, customers, desc, eq, importBatches, importIssues,
   importMappingTemplates, importRows, inArray, isNotNull, isNull, isUniqueViolation, kycSecrets, loanEvents, loans, sql, staff,
@@ -900,9 +900,12 @@ async function applyCommit(tx: Tx, actor: Actor, b: BatchRow): Promise<Applied> 
   const loanClash = plan.customers.flatMap((c) => c.loans).find((l) => ctx.existingLoanKeys.has(loanKey(l.concernCode, l.subHead)));
   if (loanClash) throw new ConflictError(`Loan ${loanClash.subHead} was added after the checks ran. Run the checks again.`);
 
-  // I2: an Aadhaar or PAN registered since the checks ran is never imported as a silent second record. Registrations
-  // wait for the counter lock held above, so the vault cannot change under this check. A decided customer (accepted as
-  // a different person) goes ahead; any other match fails the commit, and the re-run checks ask for a decision.
+  // I2 + m5: an Aadhaar or PAN registered since the checks ran is never imported as a silent second record.
+  // Registrations wait for the counter lock held above; edits and document confirmations hold the identity-vault lock
+  // (shared) while they check and save a number, so this commit takes it exclusively first (lock order: counter →
+  // identity vault → audit chain; see lockIdentityVault): it waits for those already saving, and later ones see what it
+  // imports. A match is allowed only for the exact customer a person accepted as a different person for that kind of
+  // number; any other match fails the commit, and the re-run checks ask for a decision.
   const identity = new Map(plan.customers.map((c) => {
     const values: { kind: 'AADHAAR' | 'PAN'; value: string; hash: string }[] = [];
     for (const [kind, cell, field] of [['AADHAAR', c.aadhaar, 'aadhaar'], ['PAN', c.pan, 'pan']] as const) {
@@ -912,18 +915,20 @@ async function applyCommit(tx: Tx, actor: Actor, b: BatchRow): Promise<Applied> 
     }
     return [c.cid, values] as const;
   }));
-  const owners = new Map<string, string>();
+  await lockIdentityVault(tx, 'COMMIT_CHECK');
+  const owners = new Map<string, Set<string>>();
   for (const part of chunks([...identity.values()].flat().map((v) => v.hash), 1000)) {
     const found = await tx.select({ hash: kycSecrets.lookupHash, cid: customers.cid }).from(kycSecrets)
       .innerJoin(customers, eq(customers.id, kycSecrets.customerId))
       .where(and(inArray(kycSecrets.lookupHash, part), isNull(kycSecrets.supersededAt)));
-    for (const r of found) owners.set(r.hash, r.cid);
+    for (const r of found) owners.set(r.hash, (owners.get(r.hash) ?? new Set()).add(r.cid));
   }
   for (const c of plan.customers) {
-    if (c.duplicateOverrideReason) continue;
-    const hit = identity.get(c.cid)!.find((v) => owners.has(v.hash));
-    if (hit) {
-      throw new ConflictError(`The ${hit.kind === 'AADHAAR' ? 'Aadhaar' : 'PAN'} of ${c.cid} was registered for ${owners.get(hit.hash)} after the checks ran. Run the checks again and decide that customer.`);
+    for (const v of identity.get(c.cid)!) {
+      const other = [...owners.get(v.hash) ?? []].find((cid) => !c.acceptedOwners[v.kind].includes(cid));
+      if (other) {
+        throw new ConflictError(`The ${v.kind === 'AADHAAR' ? 'Aadhaar' : 'PAN'} of ${c.cid} was registered for ${other} after the checks ran. Run the checks again and decide that customer.`);
+      }
     }
   }
 

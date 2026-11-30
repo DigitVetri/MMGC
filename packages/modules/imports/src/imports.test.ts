@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FakeAiProvider, type AiProvider, type ExplainIssuesInput, type SuggestColumnMappingInput } from '@mmgc/ai';
-import { nextCid, vaultAad } from '@mmgc/customers';
+import { nextCid, storeKycSecret, vaultAad } from '@mmgc/customers';
 import {
   actionItems, aiCalls, and, auditLog, customerEvents, customerPhones, customers, eq, importBatches, importIssues, importRows, kycSecrets, loanEvents, loans, sql,
   staffAliases, type Db,
@@ -372,6 +372,57 @@ describe('identity numbers registered meanwhile (I2: never a silent second recor
     const [imported] = await db.select().from(customers).where(eq(customers.cid, 'CID0611'));
     expect(imported!.riskFlags).toEqual(['IMPORTED_UNCHECKED', 'AADHAAR_UNVERIFIED', 'DUPLICATE_OVERRIDDEN']);
     expect(imported!.duplicateOverrideReason).toBe('Father and son; the sheet has the son ***');
+  });
+});
+
+describe('m5: the commit re-check covers decided customers and numbers saved while it runs', () => {
+  const walkIn = async (name: string, aadhaar: string) => {
+    const [c] = await db.insert(customers).values({ cid: await nextCid(db), branchId: ops.actor.branchId, fullName: name, nameNormalised: name.toLowerCase() }).returning();
+    await db.insert(kycSecrets).values({
+      customerId: c!.id, kind: 'AADHAAR', ciphertext: `v2.${'x'.repeat(10)}`, last4: aadhaar.slice(-4), lookupHash: lookupHash('AADHAAR', aadhaar), createdBy: ops.id,
+    });
+    return c!;
+  };
+
+  it('"a different person" covers only the customer it was decided for: the same number registered for anyone else meanwhile fails the commit', async () => {
+    const aadhaar = fakeAadhaar(62);
+    const first = await walkIn('First Holder', aadhaar);
+    const { batchId } = await upload(await sheetFile([{ cid: 'CID0621', name: 'Decided Person', aadhaar, loans: [{ subHead: 'GRC 6211', pendingPrincipal: 10 }], subtotal: false }]));
+    await mapAll(batchId);
+    await runImportChecks(db, s3, it_.actor, batchId);
+    const issue = (await queryImportIssues(db, it_.actor, batchId, { code: 'AADHAAR_ALREADY_REGISTERED' })).rows[0]!;
+    await resolveImportIssue(db, it_.actor, issue.id, { action: 'ACCEPT', reason: `Not the same person as ${first.cid}` });
+    await acceptImport(db, md.actor, batchId, await version(batchId));
+    // Meanwhile someone else registers with the same number (a duplicate overridden at the front desk).
+    const second = await walkIn('Second Holder', aadhaar);
+    await expect(commitImport(db, md.actor, batchId)).rejects.toThrow(new RegExp(`Aadhaar of CID0621 was registered for ${second.cid} after the checks ran`));
+    expect(await db.select().from(customers).where(eq(customers.cid, 'CID0621'))).toEqual([]);
+  });
+
+  it('a number being saved by an edit when the commit starts is waited for and seen (identity-vault lock)', async () => {
+    const aadhaar = fakeAadhaar(63);
+    const { batchId } = await upload(await sheetFile([{ cid: 'CID0631', name: 'Racing Person', aadhaar, loans: [{ subHead: 'GRC 6311', pendingPrincipal: 10 }], subtotal: false }]));
+    await mapAll(batchId);
+    await runImportChecks(db, s3, it_.actor, batchId);
+    await acceptImport(db, md.actor, batchId, await version(batchId));
+    const [editing] = await db.insert(customers).values({ cid: await nextCid(db), branchId: ops.actor.branchId, fullName: 'Edited Now', nameNormalised: 'edited now' }).returning();
+    let release!: () => void;
+    let saved = false;
+    // An edit / document confirmation saving the same Aadhaar, not yet committed.
+    const edit = db.transaction(async (tx) => {
+      await storeKycSecret(tx, ops.actor, { customerId: editing!.id, kind: 'AADHAAR', value: aadhaar });
+      saved = true;
+      await new Promise<void>((r) => { release = r; });
+    });
+    while (!saved) await new Promise((r) => setTimeout(r, 5));
+    let settled = false;
+    const commit = commitImport(db, md.actor, batchId).finally(() => { settled = true; });
+    commit.catch(() => undefined);
+    await new Promise((r) => setTimeout(r, 400));
+    expect(settled).toBe(false); // the commit waits for the edit
+    release();
+    await edit;
+    await expect(commit).rejects.toThrow(new RegExp(`Aadhaar of CID0631 was registered for ${editing!.cid} after the checks ran`));
   });
 });
 

@@ -21,7 +21,7 @@ import type {
   CustomerDetail, CustomerListQuery, CustomerListRow, CustomerSortId, DedupeInput, DuplicateCandidate, DuplicateReason, KycMaskedRow,
   Page, PhoneInput, PhoneRow, RevealKycInput,
 } from './types';
-import { storeKycSecret, vaultAad } from './vault';
+import { lockIdentityVault, storeKycSecret, vaultAad } from './vault';
 
 export { customerLoanSummaries, type CustomerLoanSummary } from './loan-summaries';
 export { maskNameToInitials, maskPhone, maskPhonePartial, scrubPhones } from './masking';
@@ -283,6 +283,9 @@ async function collectCandidates(db: DbOrTx, actor: Actor, k: DedupeKeys): Promi
 async function requireDuplicateOverride(
   db: DbOrTx, actor: Actor, keys: DedupeKeys, override: { reason: string; candidateIds: string[] } | null | undefined,
 ): Promise<DuplicateCandidate[]> {
+  // m5: an identity number about to be saved: take the identity-vault lock BEFORE looking, so an import commit running
+  // now is either seen (it committed first) or sees this save (it waits for it).
+  if (keys.aadhaarHash || keys.panHash || keys.bankAccountHash) await lockIdentityVault(db, 'WRITE');
   const candidates = await collectCandidates(db, actor, keys);
   if (candidates.length === 0) return [];
   const covered = new Set(override?.candidateIds ?? []);

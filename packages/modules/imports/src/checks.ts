@@ -73,6 +73,8 @@ export interface IssueSuggestion {
   rows?: number;
   /** Loan rows a subtotal was compared with (what accepting a difference imports). */
   loanRows?: number[];
+  /** *_ALREADY_REGISTERED: the CID that held the number when the checks ran (m5: accepting covers that customer only). */
+  existingCid?: string;
 }
 
 export interface IssueOut {
@@ -811,7 +813,7 @@ class Engine {
         if (other) this.issue('DUPLICATE_AADHAAR', { ...at, column: c.headers.aadhaar ?? null }, `${other} and ${c.cid} have the same Aadhaar number.`);
         else aadhaarOwner.set(hashes[0]!, c.cid);
         const existing = this.ctx.existingAadhaarHashes.get(hashes[0]!);
-        if (existing && existing !== c.cid) this.issue('AADHAAR_ALREADY_REGISTERED', { ...at, column: c.headers.aadhaar ?? null }, `The Aadhaar number of ${c.cid} already belongs to customer ${existing}.`);
+        if (existing && existing !== c.cid) this.issue('AADHAAR_ALREADY_REGISTERED', { ...at, column: c.headers.aadhaar ?? null }, `The Aadhaar number of ${c.cid} already belongs to customer ${existing}.`, { existingCid: existing });
       }
       const panHashes = [...new Set(c.pans.map((x) => x.v))];
       if (panHashes.length === 1) {
@@ -819,7 +821,7 @@ class Engine {
         if (other) this.issue('DUPLICATE_PAN', { ...at, column: c.headers.pan ?? null }, `${other} and ${c.cid} have the same PAN.`);
         else panOwner.set(panHashes[0]!, c.cid);
         const existing = this.ctx.existingPanHashes.get(panHashes[0]!);
-        if (existing && existing !== c.cid) this.issue('PAN_ALREADY_REGISTERED', { ...at, column: c.headers.pan ?? null }, `The PAN of ${c.cid} already belongs to customer ${existing}.`);
+        if (existing && existing !== c.cid) this.issue('PAN_ALREADY_REGISTERED', { ...at, column: c.headers.pan ?? null }, `The PAN of ${c.cid} already belongs to customer ${existing}.`, { existingCid: existing });
       }
       // Phones are only reported (families and shops share numbers): once per customer, never the number itself.
       let sharedInBatch: string | null = null;
