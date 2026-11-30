@@ -4,7 +4,8 @@ import { and, appraisals, auditLog, concerns, customers, eq, requests, type Db }
 import { ForbiddenError, ValidationError, updateSetting } from '@mmgc/platform';
 import { makeStaff, seedBranch, seedConcern } from '@mmgc/platform/testing';
 import { decideStep, getRequest } from '@mmgc/workflow';
-import { cancelGoldLoanRequest, resubmitGoldLoanRequest, submitGoldLoanRequest } from './index';
+import { goldLoanRequestDataSchema } from '@mmgc/domain';
+import { cancelGoldLoanRequest, goldLoanApprovalSummary, resubmitGoldLoanRequest, submitGoldLoanRequest } from './index';
 import { offer, seedCompletedAppraisal, seedCustomer } from './journey-test-seed';
 
 // Stage 3a integration (g-integration-notes G-3 + "Flagged customers", decision 30 Nov): the journey (track F) against
@@ -54,6 +55,16 @@ describe('the journey on the real workflow (G-3)', () => {
     expect((await getRequest(db, ops.actor, r.requestId))).toMatchObject({ status: 'PENDING', currentStep: 'APPRAISER_CHECK', appraisalId: a });
     const used = await db.select().from(auditLog).where(and(eq(auditLog.action, 'appraisal.used_by_request'), eq(auditLog.entityId, a)));
     expect(used).toHaveLength(1); // F's submit only; C's raiseRequest does not touch the appraisal
+    // I3: the approver's one-screen summary reads the appraisal's frozen figures (scheme, gold, LTV at the amount).
+    const d = goldLoanRequestDataSchema.parse((await getRequest(db, md.actor, r.requestId)).data);
+    expect(await goldLoanApprovalSummary(db, md.actor, a, d)).toEqual({
+      scheme: { code: 'S', name: 'Scheme', version: 1, rateBps: 200, interestBasis: 'MONTHLY_RATE', maxLtvBps: 7500 },
+      recommended: 'NONE', netMg: 20_000, metalValuePaise: '14400000', rateDate: expect.any(String), ltvBps: 6250, // ₹90,000 ÷ ₹1,44,000
+    });
+    // Outside the actor's branch the appraisal's figures are not read.
+    const b9 = (await seedBranch(db, 'B9')).id;
+    const away = await makeStaff(db, { roles: ['OPERATIONS'] });
+    expect(await goldLoanApprovalSummary(db, { ...away.actor, branchId: b9 }, a, d)).toMatchObject({ scheme: null, netMg: null, ltvBps: null });
   });
 
   it('resubmit on another appraisal: the old one is freed and the new one used, both audited, in one go', async () => {
