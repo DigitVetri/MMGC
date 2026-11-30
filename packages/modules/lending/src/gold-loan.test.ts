@@ -47,6 +47,8 @@ beforeAll(async () => {
   customer = await seedCustomer(db, hoId, 'Kumaravel Ramasamy');
   // Required, no default: an MD sets it (1 day here). The NOT_SET case has a database of its own.
   await updateSetting(db, md.actor, 'appraisal.maxRateAgeDays', 1);
+  // I2: booking needs a loan number series for the concern (checked at submit); test value.
+  await updateSetting(db, md.actor, 'loan.series', [{ concernCode: 'GRC', loanType: 'GOLD', prefix: 'GRC', nextNumber: 1, padding: 4 }]);
 });
 afterAll(async () => { await t.drop(); });
 beforeEach(() => {
@@ -76,6 +78,21 @@ async function errorOf(p: Promise<unknown>): Promise<ValidationError> {
   expect(e).toBeInstanceOf(ValidationError);
   return e as ValidationError;
 }
+
+describe('booking set-up checked at submit (final review I2)', () => {
+  it('a concern with no loan number series is refused before the request goes for approval; nothing is used', async () => {
+    const other = await seedConcern(db, 'NOSR');
+    const s = await insertTestScheme(db, other.id);
+    const { id } = await seedCompletedAppraisal(db, {
+      customerId: customer.id, branchId: hoId, appraiserId: appraiser.id,
+      eligibility: { schemes: [offer(s.schemeId, { code: 'N' })], bestFitRule: null, bestFit: null },
+    });
+    const e = await errorOf(submitGoldLoanRequest(db, ops.actor, { appraisalId: id, ...s, amountPaise: '9000000', checklist: [] }));
+    expect(e.message).toMatch(/no loan number series for NOSR gold loans/);
+    expect(await statusOf(id)).toBe('COMPLETED');
+    expect(wf.raiseRequest).not.toHaveBeenCalled();
+  });
+});
 
 describe('gold rate checks at submit (same rules as booking)', () => {
   it('refuses while the MD has not set appraisal.maxRateAgeDays (required, no default)', async () => {

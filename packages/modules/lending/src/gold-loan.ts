@@ -10,9 +10,10 @@ import {
   type ChecklistStatus, type DocumentType, type GoldLoanRequestData,
 } from '@mmgc/domain';
 import {
-  NotFoundError, SettingNotSetError, StaleEditError, ValidationError, assertCan, branchScope, completeActionItemsByDedupeKey, getRequiredSetting, getSetting,
+  NotFoundError, SettingNotSetError, StaleEditError, ValidationError, assertCan, branchScope, completeActionItemsByDedupeKey, getRequiredSetting, getSetting, getSettingStrict,
   parseInput, recordAudit, type Actor,
 } from '@mmgc/platform';
+import { currentTemplate } from '@mmgc/pdf';
 import { assertFlaggedLoanPolicy } from './flagged';
 import { cancelRequest, closeRequest, raiseRequest, resubmitRequest } from '@mmgc/workflow';
 import { appraisalCompletedItemKey, approvedGoldRatesOn, dayLabel, freeAppraisal } from './appraisal';
@@ -150,6 +151,23 @@ async function assertRatesCurrent(db: DbOrTx, a: AppraisalForChoice, today: stri
     throw new ValidationError(
       `The ${check.revisedPurities.join(', ')} gold rate the appraisal used is no longer the approved rate of ${dayLabel(a.rateDate)}. Appraise the gold again at the approved rate.`,
     );
+  }
+}
+
+/**
+ * Final review I2: what booking will need, checked before the request goes for approval (booking is the wrong place
+ * to find out): a loan number series for the concern (setting loan.series) and a loan agreement template in the
+ * customer's language or English — the same lookup booking uses (@mmgc/pdf currentTemplate).
+ */
+async function assertBookingSetUp(db: DbOrTx, concernId: string, customerId: string): Promise<void> {
+  const [c] = await db.select({ code: concerns.code }).from(concerns).where(eq(concerns.id, concernId));
+  const series = (await getSettingStrict(db, 'loan.series')).find((x) => x.concernCode === c?.code && x.loanType === 'GOLD');
+  if (!c || !series) {
+    throw new ValidationError(`There is no loan number series for ${c?.code ?? 'this concern'} gold loans, so this loan could not be booked. Ask an MD to add one in Settings before you submit.`);
+  }
+  const [cust] = await db.select({ language: customers.preferredLanguage }).from(customers).where(eq(customers.id, customerId));
+  if (!(await currentTemplate(db, 'LOAN_AGREEMENT', cust?.language ?? 'en'))) {
+    throw new ValidationError('There is no loan agreement template, so this loan could not be booked. Ask an MD to add one (Admin → Templates) before you submit.');
   }
 }
 
@@ -309,6 +327,7 @@ export async function submitGoldLoanRequest(db: DbOrTx, actor: Actor, input: unk
     await assertRatesCurrent(tx, a, todayIST());
     const warned = await assertFlaggedLoanPolicy(tx, a.customerId);
     const data = { ...(await buildRequestData(tx, a, v)), ...(warned.length ? { riskFlagsWarned: warned } : {}) };
+    await assertBookingSetUp(tx, data.concernId, a.customerId);
     await tx.update(appraisals).set({ status: 'USED', version: sql`${appraisals.version} + 1` }).where(eq(appraisals.id, a.id));
     const r = await raiseRequest(tx, actor, {
       type: 'GOLD_LOAN', customerId: a.customerId, amountPaise: data.amountPaise, appraisalId: a.id, loanId: null, data,
@@ -376,6 +395,7 @@ export async function resubmitGoldLoanRequest(db: DbOrTx, actor: Actor, input: u
   await assertRatesCurrent(db, a, todayIST());
   const warned = await assertFlaggedLoanPolicy(db, r.customerId);
   const data = { ...(await buildRequestData(db, a, v)), ...(warned.length ? { riskFlagsWarned: warned } : {}) };
+  await assertBookingSetUp(db, data.concernId, r.customerId);
   await resubmitRequest(db, actor, {
     requestId: r.id, expectedVersion: v.expectedVersion, data, amountPaise: data.amountPaise,
     // M9: the workflow re-checks, under its lock, that the appraisal is still the version this choice was checked against.

@@ -33,6 +33,8 @@ beforeAll(async () => {
   // Required settings, set explicitly (test values): rate age, OH approval limit.
   await updateSetting(db, md.actor, 'appraisal.maxRateAgeDays', 1);
   await updateSetting(db, md.actor, 'approval.limits', { ohMaxPaise: '20000000' });
+  // I2: booking needs a loan number series for the concern (checked at submit); test value.
+  await updateSetting(db, md.actor, 'loan.series', [{ concernCode: 'GRC', loanType: 'GOLD', prefix: 'GRC', nextNumber: 1, padding: 4 }]);
 });
 afterAll(async () => { await t.drop(); });
 
