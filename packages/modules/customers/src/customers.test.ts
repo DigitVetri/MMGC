@@ -415,7 +415,7 @@ describe('customerLoanSummaries', () => {
       { loanId: l2!.id, seq: 1, kind: 'OPENING_BALANCE', eventDate: '2026-11-01', principalPaise: 0n, interestPaise: 0n, payload: { monthsDue: 0, lastPaidDate: null, lastPaidPaise: null } },
     ]);
     const s = await customerLoanSummaries(t.db, ops.actor, [r.customerId]);
-    expect(s.get(r.customerId)).toEqual({ loans: 2, openLoans: 1, outstandingPaise: 81_234_56n });
+    expect(s.get(r.customerId)).toEqual({ loans: 2, openLoans: 1, outstandingPaise: 81_234_56n, unreadableLoans: 0 });
     expect((await customerLoanSummaries(t.db, opsB2, [r.customerId])).get(r.customerId)).toBeUndefined();
     expect((await customerLoanSummaries(t.db, ops.actor, [])).size).toBe(0);
   });

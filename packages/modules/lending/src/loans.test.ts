@@ -1,26 +1,27 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createTestDb, insertTestScheme, type TestDb } from '@mmgc/db/testing';
+import { TEST_SCHEME_CONFIG_V2, createTestDb, insertTestScheme, type TestDb } from '@mmgc/db/testing';
 import {
   documentTemplateVersions, documents, eq, generatedDocuments, loans, staff, type Db,
 } from '@mmgc/db';
-import { LoanEventError, type Accrual } from '@mmgc/domain';
+import { listCustomerLoans } from '@mmgc/customers';
+import { accrue, parseStoredSchemeConfig, todayIST, type LoanBalanceResult } from '@mmgc/domain';
 import { ForbiddenError, NotFoundError } from '@mmgc/platform';
 import { makeStaff, seedBranch, seedConcern } from '@mmgc/platform/testing';
 import { getLoanDetail, getLoanFile, getLoanPage, listLoans } from './index';
 import { seedCustomer, seedImportedLoan, seedNativeLoan } from './journey-test-seed';
 
-// The interest engine is track A's (a stub on this branch): the loan page is tested against a controlled accrue().
-const accrueMock = vi.hoisted(() => vi.fn());
-vi.mock('@mmgc/domain', async (orig) => ({ ...(await orig<typeof import('@mmgc/domain')>()), accrue: accrueMock }));
-
-const ACCRUAL: Accrual = {
-  asOf: '2026-11-28', principalPaise: 9_000_000n, interestPaise: 162_000n, penalPaise: 0n, unroundedPaise: '162000',
-  roundingAdjustmentPaise: 0n, totalPaise: 9_162_000n,
-  breakdown: [{
-    kind: 'INTEREST', from: '2026-11-01', to: '2026-11-28', days: 27, basePaise: 9_000_000n, rateBps: 200, basis: 'MONTHLY_RATE',
-    conversion: 'DIV_30', months: 0, unroundedPaise: '162000', amountPaise: 162_000n, formula: '₹90,000 × 2% ÷ 30 × 27 days = ₹1,620',
-  }],
-};
+// I3 (integration): the loan page reads the one derivation (customers' deriveLoanBalances → domain loanBalance) with the
+// real interest engine (track A). loanBalance is wrapped only to force an unexpected failure in one test.
+const forced = vi.hoisted(() => ({ next: null as null | (() => never) }));
+vi.mock('@mmgc/domain', async (orig) => {
+  const real = await orig<typeof import('@mmgc/domain')>();
+  return { ...real, loanBalance: (...a: Parameters<typeof real.loanBalance>): LoanBalanceResult => {
+    if (forced.next) { const f = forced.next; forced.next = null; return { kind: 'UNREADABLE', problem: 'UNAVAILABLE', error: (() => { try { f(); } catch (e) { return e; } })() }; }
+    return real.loanBalance(...a);
+  } };
+});
+const LOAN_EVENTS = [{ seq: 1, kind: 'DISBURSAL' as const, eventDate: '2026-11-01', principalPaise: 9_000_000n, interestPaise: 0n, payload: {} }];
+const engine = (asOf: string) => accrue(LOAN_EVENTS, parseStoredSchemeConfig(TEST_SCHEME_CONFIG_V2), asOf);
 
 let t: TestDb;
 let db: Db;
@@ -59,7 +60,7 @@ beforeAll(async () => {
   ids = { native: n.loanId, imported: imp.loanId, b2: b2Loan.loanId, closed: closed.loanId, lot: n.lotId, jewels: n.jewelIds, doc: doc!.id, otherDoc: other!.id };
 });
 afterAll(async () => { await t.drop(); });
-beforeEach(() => { accrueMock.mockReset(); accrueMock.mockReturnValue(ACCRUAL); });
+beforeEach(() => { forced.next = null; });
 
 describe('listLoans', () => {
   it('needs loans.view', async () => {
@@ -97,21 +98,26 @@ describe('listLoans', () => {
 });
 
 describe('getLoanDetail', () => {
-  it('a native loan: scheme pin, gold lot, template, documents and the balance from accrue() as of today', async () => {
+  it('a native loan: scheme pin, gold lot, template, documents and the balance from the interest engine as of today', async () => {
     const d = await getLoanDetail(db, ops.actor, ids.native);
     expect(d.scheme).toMatchObject({ version: 1, config: expect.objectContaining({ schemaVersion: 2, rateBps: 300 }) });
     expect(d.goldLot).toMatchObject({ id: ids.lot, status: 'UNDER_LOAN', location: 'COUNTER', referenceNetMg: 20_000, frozen: false });
     expect(d.documents.map((x) => x.id)).toEqual([ids.doc]);
-    expect(d.balance).toEqual({ principalPaise: 9_000_000n, interestPaise: 162_000n, penalPaise: 0n, totalPaise: 9_162_000n, asOf: '2026-11-28' });
-    const [events, stored, asOf] = accrueMock.mock.calls[0]!;
-    expect(events).toEqual([expect.objectContaining({ seq: 1, kind: 'DISBURSAL', principalPaise: 9_000_000n })]);
-    expect(stored).toMatchObject({ upgradedFrom: null, assumed: [] });
-    expect(asOf).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    const a = engine(todayIST());
+    expect(d.balance).toEqual({ principalPaise: a.principalPaise, interestPaise: a.interestPaise, penalPaise: a.penalPaise, totalPaise: a.totalPaise, asOf: todayIST() });
+    expect(a.interestPaise).toBeGreaterThan(0n);
   });
-  it('an imported loan without a scheme has no balance (no accrual)', async () => {
+  it('I3: the loan page, getLoanDetail and the Customer 360 loan row show the same figures', async () => {
+    const d = await getLoanDetail(db, ops.actor, ids.native);
+    const p = await getLoanPage(db, ops.actor, ids.native);
+    const row = (await listCustomerLoans(db, ops.actor, d.customerId)).find((r) => r.id === ids.native)!;
+    expect(p.loan.balance).toEqual(d.balance);
+    expect(row).toMatchObject({ balanceKind: 'ACCRUED', balanceUnreadable: false });
+    expect({ ...row.balance }).toEqual({ ...d.balance!, monthsDue: null, lastPaidDate: null, lastPaidPaise: null });
+  });
+  it('an imported loan without a scheme has no accrued balance', async () => {
     const d = await getLoanDetail(db, md.actor, ids.imported);
     expect(d).toMatchObject({ source: 'IMPORT', scheme: null, goldLot: null, balance: null });
-    expect(accrueMock).not.toHaveBeenCalled();
   });
   it('another branch’s loan, a missing loan and a non-uuid are all NotFound', async () => {
     await expect(getLoanDetail(db, opsB2.actor, ids.native)).rejects.toThrow(NotFoundError);
@@ -123,8 +129,8 @@ describe('getLoanDetail', () => {
 describe('getLoanPage', () => {
   it('gathers the gold lot’s jewels, events, generated documents and the originating request', async () => {
     const p = await getLoanPage(db, ops.actor, ids.native, '2026-11-28');
-    expect(p.accrual).toBe(ACCRUAL);
-    expect(p.loan.balance?.totalPaise).toBe(9_162_000n);
+    expect(p.accrual).toEqual(engine('2026-11-28'));
+    expect(p.loan.balance?.totalPaise).toBe(engine('2026-11-28').totalPaise);
     expect(p.accrualProblem).toBeNull();
     expect(p.jewels.map((j) => [j.lineNo, j.description, j.netMg, j.photoCount, j.huid])).toEqual([[1, 'Chain', 12_000, 2, null], [2, 'Ring', 8_000, 0, 'AB12CD']]);
     expect(p.lotReferencePhotoCount).toBe(1);
@@ -135,10 +141,8 @@ describe('getLoanPage', () => {
     expect(p.branchName).toBe('HO branch');
   });
   it('a balance that cannot be worked out does not fail the page', async () => {
-    accrueMock.mockImplementation(() => { throw new LoanEventError('Loan event TOP_UP is not supported yet (Stage 3).'); });
-    expect(await getLoanPage(db, ops.actor, ids.native)).toMatchObject({ accrual: null, accrualProblem: 'EVENTS', accrualRef: null, loan: { balance: null } });
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    accrueMock.mockImplementation(() => { throw new Error('boom with CID0101 inside'); });
+    forced.next = () => { throw new Error('boom with CID0101 inside'); };
     const p = await getLoanPage(db, ops.actor, ids.native);
     expect(p).toMatchObject({ accrualProblem: 'UNAVAILABLE', accrualRef: expect.stringMatching(/^[0-9A-F]{8}$/) });
     expect(JSON.stringify(spy.mock.calls)).not.toContain('CID0101');
@@ -147,11 +151,9 @@ describe('getLoanPage', () => {
   it('an imported loan shows the opening balance from the sheet', async () => {
     const p = await getLoanPage(db, md.actor, ids.imported);
     expect(p.importedBalance).toEqual({ principalPaise: 5_000_000n, interestPaise: 120_000n, totalPaise: 5_120_000n, asOf: '2026-10-31' });
-    expect(p).toMatchObject({ accrual: null, accrualProblem: null, roiBpsPerMonth: 200, jewels: [], lotReferencePhotoCount: 0 });
+    expect(p).toMatchObject({ accrual: null, accrualProblem: 'SCHEME_NOT_ASSIGNED', roiBpsPerMonth: 200, jewels: [], lotReferencePhotoCount: 0 });
   });
   it('a scheme version with assumed rules (v1, never re-saved) is reported, not crashed on', async () => {
-    const real = await vi.importActual<typeof import('@mmgc/domain')>('@mmgc/domain');
-    accrueMock.mockImplementation(real.accrue);
     const grc = await seedConcern(db, 'GRC');
     const v1 = {
       interestMethod: 'MONTHLY', rateBps: 300, monthCounting: 'DAYS_30', partMonth: 'PRO_RATA', minimumDays: 15, graceDays: 7, penalRateBps: 200,
@@ -163,7 +165,8 @@ describe('getLoanPage', () => {
     // An MD assigned the (old) scheme to the imported loan.
     await db.update(loans).set(scheme).where(eq(loans.id, loanId));
     const p = await getLoanPage(db, md.actor, loanId);
-    expect(p).toMatchObject({ accrual: null, accrualProblem: 'NOT_BOOKABLE', loan: { balance: null, scheme: { version: 1 } } });
+    // I3: an imported loan keeps its sheet figures while its assigned scheme is not bookable.
+    expect(p).toMatchObject({ accrual: null, accrualProblem: 'NOT_BOOKABLE', importedBalance: { totalPaise: 5_120_000n }, loan: { balance: null, scheme: { version: 1 } } });
     expect(p.schemeAssumed.length).toBeGreaterThan(0);
   });
 });
@@ -178,7 +181,12 @@ describe('imported loans and unreadable schemes', () => {
     expect((await getLoanDetail(db, md.actor, loanId)).balance).toBeNull();
     const p = await getLoanPage(db, md.actor, loanId);
     expect(p).toMatchObject({ accrual: null, accrualProblem: 'IMPORT_ANCHOR', importedBalance: { totalPaise: 5_120_000n } });
-    expect(accrueMock).not.toHaveBeenCalled();
+    // Once the MD chooses the anchor (0018 loans.opening_anchor), interest after the import is worked out.
+    await db.update(loans).set({ openingAnchor: 'AS_OF_DATE' }).where(eq(loans.id, loanId));
+    const after = await getLoanPage(db, md.actor, loanId, '2026-11-30');
+    expect(after).toMatchObject({ accrualProblem: null, importedBalance: null, accrual: { asOf: '2026-11-30' } });
+    expect(after.accrual!.totalPaise).toBeGreaterThan(5_120_000n);
+    expect((await getLoanDetail(db, md.actor, loanId)).balance).not.toBeNull();
   });
   it('a stored config that cannot be read at all does not crash the page', async () => {
     const grc = await seedConcern(db, 'GRC');

@@ -13,6 +13,8 @@ import {
   requestReversal, reverse, trialBalance,
 } from './index';
 
+// The importer always writes the opening-balance details (loanBalance / openingBalanceOf refuse a row without them).
+const OB_PAYLOAD = { monthsDue: null, lastPaidDate: null, lastPaidPaise: null };
 let t: TestDb;
 let acc: TestStaff;
 let acc2: TestStaff;
@@ -313,12 +315,12 @@ describe('imported loans: opening balances', () => {
     }).returning();
     loanId = l!.id;
     await t.db.insert(loanEvents).values({
-      loanId, seq: 1, kind: 'OPENING_BALANCE', eventDate: '2026-04-01', principalPaise: 10_000_000n, interestPaise: 250_000n, importBatchId: batch!.id,
+      loanId, seq: 1, kind: 'OPENING_BALANCE', eventDate: '2026-04-01', principalPaise: 10_000_000n, interestPaise: 250_000n, payload: OB_PAYLOAD, importBatchId: batch!.id,
     });
     const [zero] = await t.db.insert(loans).values({
       customerId: cust!.id, concernId, type: 'GOLD', subHead: 'GRC 5971', principalPaise: 0n, source: 'IMPORT', importBatchId: batch!.id,
     }).returning();
-    await t.db.insert(loanEvents).values({ loanId: zero!.id, seq: 1, kind: 'OPENING_BALANCE', eventDate: '2026-04-01', importBatchId: batch!.id });
+    await t.db.insert(loanEvents).values({ loanId: zero!.id, seq: 1, kind: 'OPENING_BALANCE', eventDate: '2026-04-01', payload: OB_PAYLOAD, importBatchId: batch!.id });
   });
   it('posts DR principal + interest receivable / CR opening equity once per loan (idempotent, also concurrently)', async () => {
     expect(await countPendingOpeningBalances(t.db, md.actor)).toBe(1);
@@ -349,7 +351,7 @@ describe('imported loans: opening balances', () => {
     const [batch] = await t.db.select().from(importBatches).limit(1);
     const mk = async (concern: string, subHead: string) => {
       const [l] = await t.db.insert(loans).values({ customerId: cust!.id, concernId: concern, type: 'GOLD', subHead, principalPaise: 500n, source: 'IMPORT', importBatchId: batch!.id }).returning();
-      await t.db.insert(loanEvents).values({ loanId: l!.id, seq: 1, kind: 'OPENING_BALANCE', eventDate: '2026-04-01', principalPaise: 500n, importBatchId: batch!.id });
+      await t.db.insert(loanEvents).values({ loanId: l!.id, seq: 1, kind: 'OPENING_BALANCE', eventDate: '2026-04-01', principalPaise: 500n, payload: OB_PAYLOAD, importBatchId: batch!.id });
       return l!.id;
     };
     await mk(bad!.id, 'BAD 1');

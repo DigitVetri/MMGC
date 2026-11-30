@@ -80,7 +80,12 @@
   },
   "choice": {
     "stepsLabel": "Steps of this loan",
-    "steps": { "scheme": "Scheme", "amount": "Amount", "documents": "Documents", "review": "Review" },
+    "steps": {
+      "scheme": "Scheme",
+      "amount": "Amount",
+      "documents": "Documents",
+      "review": "Review"
+    },
     "titles": {
       "scheme": "Choose a scheme",
       "amount": "How much does the customer need?",
@@ -185,7 +190,12 @@
     "timeline": "Progress",
     "submitted": "Submitted",
     "loanBooked": "Loan booked",
-    "stepStates": { "DONE": "Done", "CURRENT": "Now", "WAITING": "Next", "SKIPPED": "Not needed" },
+    "stepStates": {
+      "DONE": "Done",
+      "CURRENT": "Now",
+      "WAITING": "Next",
+      "SKIPPED": "Not needed"
+    },
     "stepKinds": {
       "CHECK": "Check by {role}",
       "APPROVE": "Approval by {role}",
@@ -218,7 +228,11 @@
     "keep": "Keep the request",
     "cancelled": "Cancelled. The appraisal can be used again for a new request."
   },
-  "loanStatus": { "OPEN": "Open", "REVIEW": "Under review", "CLOSED": "Closed" },
+  "loanStatus": {
+    "OPEN": "Open",
+    "REVIEW": "Under review",
+    "CLOSED": "Closed"
+  },
   "list": {
     "newLoan": "New loan",
     "openLoan": "Open the loan page",
@@ -269,6 +283,7 @@
     "assumed": "This scheme version has {count, plural, one {# rule} other {# rules}} that an MD has not chosen yet. Ask the MD to save the scheme again.",
     "problems": {
       "NOT_BOOKABLE": "The amount due cannot be worked out: the scheme version still has rules an MD has not chosen. Ask the MD to save the scheme again.",
+      "SCHEME_NOT_ASSIGNED": "Scheme not assigned yet: this imported loan shows the balance from the sheet as of its import date. Interest after that date is worked out once an MD assigns its scheme.",
       "IMPORT_ANCHOR": "Interest after the import date is not worked out yet: an MD must first choose where this imported loan’s interest starts (the import date or the original loan date) when assigning its scheme.",
       "EVENTS": "The amount due cannot be worked out yet: this loan has an event the interest engine does not handle yet.",
       "UNAVAILABLE": "The amount due could not be worked out. If it keeps happening, tell IT and quote reference {ref}."

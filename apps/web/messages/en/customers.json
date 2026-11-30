@@ -167,5 +167,6 @@
     "confirm": "Close the QR check",
     "cancel": "Cancel",
     "closed": "The QR check is closed."
-  }
+  },
+  "unreadableLoans": "{count, plural, one {# loan not counted (balance cannot be worked out)} other {# loans not counted (balances cannot be worked out)}}"
 }

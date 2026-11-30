@@ -580,6 +580,9 @@ importers:
 
   packages/modules/lending:
     dependencies:
+      '@mmgc/customers':
+        specifier: workspace:*
+        version: link:../customers
       '@mmgc/db':
         specifier: workspace:*
         version: link:../../db

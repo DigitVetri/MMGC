@@ -1,6 +1,6 @@
 import type {
-  AadhaarQrStatus, ComplaintCategory, ComplaintStatus, CustomerEventKind, CustomerLanguage, CustomerSource, Gender, KycKind, LoanBalance,
-  LoanSource, LoanStatus, LoanType, MobileMatchResult, ReferralPartnerType, RiskFlag,
+  AadhaarQrStatus, ComplaintCategory, ComplaintStatus, CustomerEventKind, CustomerLanguage, CustomerSource, Gender, ImportedPending, KycKind,
+  LoanBalance, LoanBalanceResult, LoanSource, LoanStatus, LoanType, MobileMatchResult, ReferralPartnerType, RiskFlag,
 } from '@mmgc/domain';
 
 /** Server-side paging for every list (spec §2.8: lists page and sort server-side). */
@@ -306,10 +306,14 @@ export interface CustomerLoanRow {
   vehicleName: string | null;
   followByName: string | null;
   supportName: string | null;
-  /** deriveLoanBalance(events) */
+  /** The one derivation (loan-balances.ts → @mmgc/domain loanBalance), as of today; zero when unreadable. */
   balance: LoanBalance;
-  /** T4: true when the loan's events could not be turned into a balance (shown as zero, flagged on screen). */
+  /** True when the balance could not be worked out (shown as zero, flagged on screen, left out of totals). */
   balanceUnreadable?: boolean;
+  /** ACCRUED (interest engine), IMPORTED (the sheet's figures at their as-of date), NONE (no events), UNREADABLE. */
+  balanceKind: LoanBalanceResult['kind'];
+  /** IMPORTED: what the accrued balance waits for (a scheme, the MD's opening anchor, or bookable rules). */
+  balancePending: ImportedPending | null;
   /** Imported loans: what the old sheet said (importer's loans.legacy_terms jsonb); null for native loans. */
   legacyTerms?: Record<string, unknown> | null;
 }

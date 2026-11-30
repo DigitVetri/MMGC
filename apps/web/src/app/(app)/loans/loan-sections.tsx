@@ -81,7 +81,7 @@ export async function AmountDue({ page }: { page: LoanPageData }) {
             ]} />
             <p className="text-xs text-muted">{t('loan.asOf', { date: accrual.asOf })}</p>
           </>
-        ) : page.accrualProblem && !(page.accrualProblem === 'IMPORT_ANCHOR' && page.importedBalance) ? (
+        ) : page.accrualProblem && !page.importedBalance ? (
           <Alert tone="warn">{t(`loan.problems.${page.accrualProblem}`, { ref: page.accrualRef ?? '' })}</Alert>
         ) : page.importedBalance ? (
           <>
@@ -91,7 +91,8 @@ export async function AmountDue({ page }: { page: LoanPageData }) {
               [t('loan.totalDue'), <Money key="t" paise={page.importedBalance.totalPaise} className="font-semibold" />],
             ]} />
             <p className="text-xs text-muted">{t('loan.importedAsOf', { date: page.importedBalance.asOf ?? '—' })}</p>
-            {page.accrualProblem === 'IMPORT_ANCHOR' && <Alert tone="info">{t('loan.problems.IMPORT_ANCHOR')}</Alert>}
+            {/* I3: what the accrued balance waits for (scheme, opening anchor or bookable rules) — never a made-up figure. */}
+            {page.accrualProblem && <Alert tone="info">{t(`loan.problems.${page.accrualProblem}`, { ref: page.accrualRef ?? '' })}</Alert>}
           </>
         ) : (
           <p className="text-sm text-muted">{t('loan.noScheme')}</p>

@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
+    "@mmgc/customers": "workspace:*",
     "@mmgc/db": "workspace:*",
     "@mmgc/domain": "workspace:*",
     "@mmgc/ledger": "workspace:*",

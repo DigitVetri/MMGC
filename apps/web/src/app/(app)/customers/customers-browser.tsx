@@ -124,7 +124,14 @@ export function CustomersBrowser({
     { id: 'loans', accessorKey: 'loans', header: t('customers.loans'), enableSorting: false, meta: { label: t('customers.loans'), align: 'right' } },
     {
       id: 'outstanding', header: t('customers.outstanding'), enableSorting: false, meta: { label: t('customers.outstanding'), align: 'right' },
-      cell: ({ row }) => <Money paise={row.original.outstandingPaise} />,
+      cell: ({ row }) => (
+        <span className="inline-flex flex-col items-end">
+          <Money paise={row.original.outstandingPaise} />
+          {row.original.unreadableLoans > 0 && (
+            <span className="text-xs text-warn-ink">{t('customers.unreadableLoans', { count: row.original.unreadableLoans })}</span>
+          )}
+        </span>
+      ),
     },
     {
       id: 'risk', header: t('customers.risk'), enableSorting: false, meta: { label: t('customers.risk') },

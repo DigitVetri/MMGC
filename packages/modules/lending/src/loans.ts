@@ -3,9 +3,10 @@ import {
   and, asc, concerns, count, customers, desc, documentTemplateVersions, documents, eq, generatedDocuments, goldLots, ilike, inArray,
   isNull, jewels, loanEvents, loanGoldRates, loans, or, requests, schemeVersions, schemes, sql, staff, branches, type DbOrTx,
 } from '@mmgc/db';
+import { deriveLoanBalances } from '@mmgc/customers';
 import {
-  LoanEventError, SchemeConfigError, accrue, deriveLoanBalance, isUuid, normaliseName, parseStoredSchemeConfig, todayIST,
-  type Accrual, type DocumentType, type LoanEventKind, type LoanEventLike, type LoanStatus, type PurityTestMethod, type SchemeConfigV2Field,
+  LoanEventError, SchemeConfigError, isUuid, normaliseName, parseStoredSchemeConfig, todayIST,
+  type Accrual, type DocumentType, type LoanEventKind, type LoanStatus, type PurityTestMethod, type SchemeConfigV2Field,
   type StoredSchemeConfig, type TemplateKind,
 } from '@mmgc/domain';
 import { NotFoundError, assertCan, branchScope, type Actor } from '@mmgc/platform';
@@ -186,17 +187,19 @@ const toBalance = (a: Accrual): NonNullable<LoanDetail['balance']> => ({
 });
 
 /**
- * Imported (OPENING_BALANCE) loans need the MD's opening anchor for accrue (track A: AS_OF_DATE or ORIGINAL_LOAN_DATE),
- * which the assign-scheme screen will store (needs a loans column — controller DDL). Until then they have no balance here.
+ * loans.view, branch-scoped through the customer; balance as of today from the one derivation (I3: @mmgc/customers
+ * deriveLoanBalances → @mmgc/domain loanBalance). Null for an imported loan still on its sheet figures (no scheme or
+ * no opening anchor yet) and a loan with no events; strict otherwise (an unreadable balance throws — the page is tolerant).
  */
-const needsOpeningAnchor = (l: Pick<LoanDetail, 'source'>) => l.source === 'IMPORT';
-
-/** loans.view, branch-scoped through the customer; balance from accrue() as of today. */
 export async function getLoanDetail(db: DbOrTx, actor: Actor, loanId: string): Promise<LoanDetail> {
   const loaded = await loadLoan(db, actor, loanId);
-  if (!loaded.stored || needsOpeningAnchor(loaded.detail)) return { ...loaded.detail, balance: null };
-  const events: LoanEventLike[] = await loanEventsOf(db, loaded.detail.id);
-  return { ...loaded.detail, balance: toBalance(accrue(events, loaded.stored, todayIST())) };
+  const d = (await deriveLoanBalances(db, [loaded.detail.id]))!.get(loaded.detail.id)!;
+  if (d.result.kind === 'UNREADABLE') {
+    if (d.result.problem === 'EVENTS') throw new LoanEventError('This loan’s events cannot be turned into a balance yet.');
+    if (d.result.problem === 'NOT_BOOKABLE') throw new SchemeConfigError('This loan’s scheme version is not bookable.');
+    throw d.result.error ?? new Error('The balance could not be worked out.');
+  }
+  return { ...loaded.detail, balance: d.result.kind === 'ACCRUED' ? toBalance(d.result.accrual) : null };
 }
 
 // ---------- The loan page (/loans/[id]) ----------
@@ -237,10 +240,11 @@ export interface LoanGeneratedDocument {
 
 /**
  * Why the amount due could not be worked out: NOT_BOOKABLE = the pinned scheme version has rules an MD has not chosen
- * (or cannot be read); IMPORT_ANCHOR = an imported loan whose opening anchor is not chosen yet; EVENTS = an event the
- * interest engine cannot apply yet; UNAVAILABLE = anything else (logged with a ref).
+ * (or cannot be read); SCHEME_NOT_ASSIGNED = an imported loan with no scheme yet; IMPORT_ANCHOR = an imported loan whose
+ * opening anchor is not chosen yet; EVENTS = an event the interest engine cannot apply yet; UNAVAILABLE = anything else
+ * (logged with a ref).
  */
-export type AccrualProblem = 'NOT_BOOKABLE' | 'IMPORT_ANCHOR' | 'EVENTS' | 'UNAVAILABLE';
+export type AccrualProblem = 'NOT_BOOKABLE' | 'SCHEME_NOT_ASSIGNED' | 'IMPORT_ANCHOR' | 'EVENTS' | 'UNAVAILABLE';
 
 export interface LoanPageData {
   /** `balance` is the accrual's (null when there is none). */
@@ -253,7 +257,7 @@ export interface LoanPageData {
   accrualRef: string | null;
   /** Rules an upgraded v1 scheme version had to assume (the loan page lists them). */
   schemeAssumed: SchemeConfigV2Field[];
-  /** Imported loans: the opening balance from the sheet (deriveLoanBalance), when it can be read. */
+  /** Imported loans: the opening balance from the sheet (as of the import), when it can be read. */
   importedBalance: { principalPaise: bigint; interestPaise: bigint; totalPaise: bigint; asOf: string | null } | null;
   roiBpsPerMonth: number | null;
   events: LoanEventRow[];
@@ -292,33 +296,17 @@ export async function getLoanPage(db: DbOrTx, actor: Actor, loanId: string, asOf
     db.select({ id: requests.id, ref: requests.ref }).from(requests).where(and(eq(requests.loanId, id), eq(requests.type, 'GOLD_LOAN'))).limit(1),
   ]);
 
-  let accrual: Accrual | null = null;
+  // I3: the one derivation (the same figures as the customers list and the Customer 360).
+  const d = (await deriveLoanBalances(db, [id], asOf)).get(id)!;
+  const r = d.result;
+  const accrual: Accrual | null = r.kind === 'ACCRUED' ? r.accrual : null;
+  const accrualRef: string | null = d.ref;
   let accrualProblem: AccrualProblem | null = null;
-  let accrualRef: string | null = null;
-  if (loaded.schemeUnreadable || (loaded.stored && loaded.stored.assumed.length > 0)) accrualProblem = 'NOT_BOOKABLE';
-  else if (loaded.stored && needsOpeningAnchor(loaded.detail)) accrualProblem = 'IMPORT_ANCHOR';
-  else if (loaded.stored) {
-    try {
-      accrual = accrue(events, loaded.stored, asOf);
-    } catch (e) {
-      if (e instanceof SchemeConfigError) accrualProblem = 'NOT_BOOKABLE';
-      else if (e instanceof LoanEventError) accrualProblem = 'EVENTS';
-      else {
-        accrualProblem = 'UNAVAILABLE';
-        accrualRef = crypto.randomUUID().slice(0, 8).toUpperCase();
-        // Only the error name and the reference: messages may carry query parameters (personal data).
-        console.error('[loans] accrual failed', { name: e instanceof Error ? e.name : typeof e, ref: accrualRef });
-      }
-    }
-  }
+  if (r.kind === 'UNREADABLE') accrualProblem = r.problem;
+  else if (r.kind === 'IMPORTED') accrualProblem = r.pending;
   let importedBalance: LoanPageData['importedBalance'] = null;
-  if (loaded.detail.source === 'IMPORT') {
-    try {
-      const b = deriveLoanBalance(events);
-      importedBalance = { principalPaise: b.principalPaise, interestPaise: b.interestPaise, totalPaise: b.totalPaise, asOf: b.asOf };
-    } catch (e) {
-      if (!(e instanceof LoanEventError)) throw e;
-    }
+  if (r.kind === 'IMPORTED') {
+    importedBalance = { principalPaise: r.balance.principalPaise, interestPaise: r.balance.interestPaise, totalPaise: r.balance.totalPaise, asOf: r.balance.asOf };
   }
 
   return {

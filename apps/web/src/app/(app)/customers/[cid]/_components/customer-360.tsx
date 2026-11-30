@@ -5,7 +5,7 @@ import { randomBytes } from 'node:crypto';
 import Link from 'next/link';
 import { getFormatter, getTranslations } from 'next-intl/server';
 import {
-  getCustomer, getCustomer360Header, getCustomerOverview, grandTotalOf, groupLoansByType, listComplaints, listCustomerEvents, listCustomerLoans,
+  getCustomer, getCustomer360Header, getCustomerOverview, grandTotalOf, groupLoansByType, interestDueOf, listComplaints, listCustomerEvents, listCustomerLoans,
   listCustomerNotes, listNominees, markCustomerMentionsSeen, listReferralPartners, listStaffForCustomer, loanTypeSplit, sumLoanTypeSplit,
   type Customer360Header, type LoanGroupSubtotal,
 } from '@mmgc/customers';
@@ -16,6 +16,7 @@ import { Alert, Badge, Card, EmptyState, Money, PageHeader, buttonClass, cn } fr
 import { getDb } from '@/server/db';
 import { documentFileUrl } from '@/server/documents';
 import { requireUser, type CurrentUser } from '@/server/session';
+import { loanHref, newLoanHref } from '@/lib/loan-links';
 import { OpenComplaintForm } from '../../../complaints/complaint-forms';
 import { STATUS_TONE } from '../../../complaints/status-tone';
 import { parseCustomerKey } from './customer-key';
@@ -326,6 +327,8 @@ async function LoansTab({ h, actor, level }: { h: Customer360Header; actor: Acto
   const split = loanTypeSplit(loans);
   const sum = sumLoanTypeSplit(split);
   const groups = groupLoansByType(loans);
+  // 3a: start a gold loan for this customer ("What does the customer want?" with the customer already chosen).
+  const canRaise = can(actor, 'requests.raise', { branchId: h.branchId });
   const H = level === 2 ? 'h3' : 'h4';
   const cell = 'px-3 py-2';
   return (
@@ -364,11 +367,14 @@ async function LoansTab({ h, actor, level }: { h: Customer360Header; actor: Acto
       <section className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <H className="font-serif text-lg text-ink">{t('loans.tableTitle')}</H>
+          <div className="flex flex-wrap gap-2">
+          {canRaise && <Link href={newLoanHref(h.id)} className={buttonClass('primary', 'sm')}>{t('loans.newLoan')}</Link>}
           {loans.length > 0 && (
             <a href={`/customers/${h.cid}/loans-export`} download className={buttonClass('secondary', 'sm')} aria-describedby="loans-export-hint">
               {t('loans.export')}
             </a>
           )}
+          </div>
         </div>
         {loans.length > 0 && <p id="loans-export-hint" className="text-xs text-muted">{t('loans.exportHint')}</p>}
         {loans.some((l) => l.balanceUnreadable) && <Alert tone="warn">{t('loans.unreadableWarning')}</Alert>}
@@ -384,11 +390,13 @@ async function LoansTab({ h, actor, level }: { h: Customer360Header; actor: Acto
                 sourceLabel: t(`loans.source${l.source}`), loanDate: l.loanDate,
                 roi: l.roiBpsPerMonth === null ? null : t('loans.roiValue', { rate: (l.roiBpsPerMonth / 100).toFixed(2) }),
                 principal: l.principalPaise.toString(), pendingPrincipal: l.balance.principalPaise.toString(),
-                pendingInterest: l.balance.interestPaise.toString(), total: l.balance.totalPaise.toString(), asOf: l.balance.asOf,
+                pendingInterest: interestDueOf(l.balance).toString(), total: l.balance.totalPaise.toString(), asOf: l.balance.asOf,
                 monthsDue: l.balance.monthsDue, lastPaidDate: l.balance.lastPaidDate,
                 lastPaid: l.balance.lastPaidPaise === null ? null : l.balance.lastPaidPaise.toString(),
                 vehicle: [l.vehicleNo, l.vehicleName].filter(Boolean).join(' ') || null, followBy: l.followByName, support: l.supportName,
                 unreadable: l.balanceUnreadable === true,
+                href: loanHref(l.id),
+                pendingNote: l.balancePending ? t(`loans.pending.${l.balancePending}`) : null,
                 legacy: legacyTermEntries(l.legacyTerms).map((e) => ({
                   label: e.key === 'source' ? t('loans.legacy.where') : t(`loans.legacy.${e.key}`),
                   value: e.key === 'source' ? t('loans.legacy.source', { sheet: e.sheet, row: e.row })

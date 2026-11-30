@@ -67,7 +67,7 @@
     "outstanding": "Outstanding principal",
     "interestDue": "Interest due",
     "totalDue": "Total due",
-    "fromOpeningBalances": "From opening balances",
+    "fromOpeningBalances": "Booked loans as of today; imported loans as of their import",
     "worstLtv": "Worst LTV",
     "worstLtvLater": "Shown once gold values are recorded (Stage 3)",
     "openLoans": "Open loans",
@@ -139,6 +139,12 @@
       "remarks": "Remarks",
       "followByAsWritten": "Follow by",
       "supportAsWritten": "Support by"
+    },
+    "newLoan": "New loan",
+    "pending": {
+      "SCHEME_NOT_ASSIGNED": "From the sheet — scheme not assigned yet",
+      "IMPORT_ANCHOR": "From the sheet — interest start not chosen yet",
+      "NOT_BOOKABLE": "From the sheet — scheme rules not chosen yet"
     }
   },
   "notes": {

@@ -7,7 +7,7 @@ import {
   staffAliases, type Db,
 } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
-import { deriveLoanBalance, type LoanEventLike } from '@mmgc/domain';
+import { openingBalanceOf, type LoanEventLike } from '@mmgc/domain';
 import { ConflictError, ForbiddenError, StaleEditError, ValidationError, decryptSecret, lookupHash, updateSetting } from '@mmgc/platform';
 import { makeStaff, seedBranch, seedConcern, type TestStaff } from '@mmgc/platform/testing';
 import type { MappingOptions } from './checks';
@@ -224,7 +224,7 @@ describe('clean sheet end to end', () => {
       for (const l of ls) {
         expect(l).toMatchObject({ source: 'IMPORT', status: 'OPEN', followByStaffId: dheepak.id });
         const ev = await db.select().from(loanEvents).where(eq(loanEvents.loanId, l.id));
-        total += deriveLoanBalance(ev as LoanEventLike[]).totalPaise;
+        total += openingBalanceOf(ev as LoanEventLike[]).totalPaise;
         expect(ev[0]).toMatchObject({ kind: 'OPENING_BALANCE', eventDate: '2026-11-27' });
       }
       expect(total).toBe(expectedPaise(c));

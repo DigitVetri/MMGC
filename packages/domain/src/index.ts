@@ -16,6 +16,7 @@ export * from './imports';
 export * from './not-implemented';
 export * from './scheme-v2';
 export * from './interest';
+export * from './loan-figures';
 export * from './gold';
 export * from './appraisal';
 export * from './workflow';

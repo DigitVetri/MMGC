@@ -6,7 +6,7 @@ import {
   ledgerEntries, ledgerTransactions, loanEvents, loans, lte, or, sql, staff, isUniqueViolation, type DbOrTx,
 } from '@mmgc/db';
 import {
-  ACCOUNT_CODE_PATTERN, LEDGER_TXN_KINDS, accountCode, formatINR, isAllowedAccountType, isBalanced, isIsoDate, todayIST,
+  ACCOUNT_CODE_PATTERN, LEDGER_TXN_KINDS, LoanEventError, accountCode, formatINR, isAllowedAccountType, isBalanced, isIsoDate, openingBalanceOf, todayIST,
   type AccountKind, type AccountType, type LedgerSide, type LedgerTxnKind, type LedgerTransactionDraft, type LoanType,
 } from '@mmgc/domain';
 import {
@@ -630,24 +630,35 @@ export async function postLoanOpeningBalance(db: DbOrTx, actor: Actor | null, lo
     const [l] = await tx
       .select({
         id: loans.id, subHead: loans.subHead, type: loans.type, concernId: loans.concernId, concernCode: concerns.code, branchId: customers.branchId,
-        eventId: loanEvents.id, eventDate: loanEvents.eventDate, principalPaise: loanEvents.principalPaise, interestPaise: loanEvents.interestPaise,
       })
       .from(loans)
       .innerJoin(concerns, eq(concerns.id, loans.concernId))
       .innerJoin(customers, eq(customers.id, loans.customerId))
-      .innerJoin(loanEvents, and(eq(loanEvents.loanId, loans.id), eq(loanEvents.kind, 'OPENING_BALANCE')))
       .where(eq(loans.id, loanId));
-    if (!l) throw new NotFoundError('This loan has no opening balance to post.');
-    if (l.principalPaise + l.interestPaise === 0n) return null;
+    const events = l ? await tx.select({
+      id: loanEvents.id, seq: loanEvents.seq, kind: loanEvents.kind, eventDate: loanEvents.eventDate, principalPaise: loanEvents.principalPaise,
+      interestPaise: loanEvents.interestPaise, payload: loanEvents.payload,
+    }).from(loanEvents).where(eq(loanEvents.loanId, loanId)) : [];
+    const ob = events.find((e) => e.kind === 'OPENING_BALANCE');
+    if (!l || !ob) throw new NotFoundError('This loan has no opening balance to post.');
+    // I3: the same figures as every balance screen (domain openingBalanceOf: one opening event, valid, nothing else yet).
+    let sheet: ReturnType<typeof openingBalanceOf>;
+    try {
+      sheet = openingBalanceOf(events);
+    } catch (e) {
+      if (e instanceof LoanEventError) throw new ValidationError('This imported loan’s opening balance cannot be read, so it cannot be posted.');
+      throw e;
+    }
+    if (sheet.totalPaise === 0n) return null;
     await ensureLoanAccounts(tx, { concernId: l.concernId, concernCode: l.concernCode, loanType: l.type });
     await ensureAccount(tx, { code: accountCode.openingEquity(l.concernCode), name: `${l.concernCode} opening equity`, type: 'EQUITY', kind: 'OTHER', concernId: l.concernId });
     const posted = await post(tx, actor, postOpeningBalance({
       loanId: l.id, subHead: l.subHead, concernId: l.concernId, concernCode: l.concernCode, loanType: l.type, branchId: l.branchId,
-      businessDate: l.eventDate, principalPaise: l.principalPaise, interestPaise: l.interestPaise, loanEventId: l.eventId,
+      businessDate: ob.eventDate, principalPaise: sheet.principalPaise, interestPaise: sheet.interestPaise, loanEventId: ob.id,
     }));
     await recordAudit(tx, {
       actorStaffId: actor?.staffId ?? null, action: 'ledger.opening_balance_posted', entityType: 'loan', entityId: l.id,
-      after: { subHead: l.subHead, principalPaise: l.principalPaise, interestPaise: l.interestPaise, transactionId: posted.transactionId, txnNo: posted.txnNo },
+      after: { subHead: l.subHead, principalPaise: sheet.principalPaise, interestPaise: sheet.interestPaise, transactionId: posted.transactionId, txnNo: posted.txnNo },
       ip: actor?.ip ?? null,
     });
     return posted;

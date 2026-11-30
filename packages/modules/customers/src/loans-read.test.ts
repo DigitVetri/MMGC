@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createTestDb, type TestDb } from '@mmgc/db/testing';
-import { complaints, loanEvents } from '@mmgc/db';
+import { TEST_SCHEME_CONFIG_V2, createTestDb, insertTestScheme, type TestDb } from '@mmgc/db/testing';
+import { complaints, loanEvents, loans } from '@mmgc/db';
+import { addDays, loanBalance, parseStoredSchemeConfig, todayIST } from '@mmgc/domain';
 import { NotFoundError } from '@mmgc/platform';
 import { makeStaff, type TestStaff } from '@mmgc/platform/testing';
 import { getCustomer360Header } from './customer360';
@@ -90,10 +91,52 @@ describe('one source of loan figures (customers list = Customer 360)', () => {
     for (const id of ids) {
       const o = await getCustomerOverview(t.db, ops.actor, id);
       const rows = await listCustomerLoans(t.db, ops.actor, id);
-      const s = summaries.get(id) ?? { loans: 0, openLoans: 0, outstandingPaise: 0n };
-      expect(s).toEqual({ loans: rows.length, openLoans: o.openLoans, outstandingPaise: o.outstandingPaise + o.interestDuePaise });
+      const s = summaries.get(id) ?? { loans: 0, openLoans: 0, outstandingPaise: 0n, unreadableLoans: 0 };
+      expect(s).toEqual({
+        loans: rows.length, openLoans: o.openLoans, outstandingPaise: o.outstandingPaise + o.interestDuePaise, unreadableLoans: o.unreadableLoans,
+      });
     }
     expect(summaries.get(custId)!.outstandingPaise).toBe(15_620_149n);
+  });
+});
+
+describe('I3: a booked native loan reads the same everywhere (accrued with its scheme, as of today)', () => {
+  it('list, 360 overview and loan rows show the interest engine’s figures; an imported loan without a scheme keeps the sheet’s, marked', async () => {
+    const grc = await seedConcernRow(t.db, 'GRC');
+    const c = await insertCustomer(t.db, { branchId: ops.actor.branchId, name: 'Native Borrower' });
+    const scheme = await insertTestScheme(t.db, grc.id);
+    const loanDate = addDays(todayIST(), -45);
+    const [l] = await t.db.insert(loans).values({
+      customerId: c.id, concernId: grc.id, type: 'GOLD', subHead: 'GRC 7001', principalPaise: 5_000_000n, source: 'NATIVE', loanDate, ...scheme,
+    }).returning();
+    const disbursal = { seq: 1, kind: 'DISBURSAL' as const, eventDate: loanDate, principalPaise: 5_000_000n, interestPaise: 0n, payload: {} };
+    await t.db.insert(loanEvents).values({ loanId: l!.id, ...disbursal });
+    await insertLoan(t.db, { customerId: c.id, concernId: grc.id, type: 'GOLD', subHead: 'GRC 7002', principal: 100n, pendingPrincipal: 100n, pendingInterest: 7n });
+    const expected = loanBalance({
+      source: 'NATIVE', loanDate, openingAnchor: null, scheme: parseStoredSchemeConfig(TEST_SCHEME_CONFIG_V2), events: [disbursal],
+    }, todayIST());
+    if (expected.kind !== 'ACCRUED') throw new Error('the test scheme must accrue');
+    expect(expected.balance.interestPaise).toBeGreaterThan(0n);
+
+    const rows = await listCustomerLoans(t.db, ops.actor, c.id);
+    const native = rows.find((r) => r.id === l!.id)!;
+    expect(native).toMatchObject({ balanceUnreadable: false, balanceKind: 'ACCRUED', balancePending: null });
+    expect(native.balance).toEqual(expected.balance);
+    expect(rows.find((r) => r.subHead === 'GRC 7002')).toMatchObject({ balanceKind: 'IMPORTED', balancePending: 'SCHEME_NOT_ASSIGNED', balanceUnreadable: false });
+
+    const o = await getCustomerOverview(t.db, ops.actor, c.id);
+    expect(o.outstandingPaise).toBe(expected.balance.principalPaise + 100n);
+    expect(o.interestDuePaise).toBe(expected.balance.interestPaise + expected.balance.penalPaise + 7n);
+    const s = (await customerLoanSummaries(t.db, ops.actor, [c.id])).get(c.id)!;
+    expect(s).toEqual({ loans: 2, openLoans: 2, outstandingPaise: expected.balance.totalPaise + 107n, unreadableLoans: 0 });
+  });
+  it('an unreadable loan is left out of the list total and counted, never added as ₹0', async () => {
+    const grc = await seedConcernRow(t.db, 'GRC');
+    const c = await insertCustomer(t.db, { branchId: ops.actor.branchId });
+    await insertLoan(t.db, { customerId: c.id, concernId: grc.id, type: 'GOLD', subHead: 'GRC 7101', principal: 300n, pendingPrincipal: 300n, pendingInterest: 3n });
+    const bad = await insertLoan(t.db, { customerId: c.id, concernId: grc.id, type: 'GOLD', subHead: 'GRC 7102', principal: 200n, pendingPrincipal: 200n, pendingInterest: 2n });
+    await t.db.insert(loanEvents).values({ loanId: bad.id, seq: 2, kind: 'PAYMENT', eventDate: '2026-11-10', principalPaise: 0n, interestPaise: 0n });
+    expect((await customerLoanSummaries(t.db, ops.actor, [c.id])).get(c.id)).toEqual({ loans: 2, openLoans: 2, outstandingPaise: 303n, unreadableLoans: 1 });
   });
 });
 

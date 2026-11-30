@@ -76,7 +76,7 @@ describe('goldLoan messages', () => {
 
   it('has a message for every value the screens turn into a key', () => {
     const rate: Record<JourneyRateCheck['state'], true> = { OK: true, LAST_DAY: true, TOO_OLD: true, NOT_SET: true, REVISED: true };
-    const problem: Record<AccrualProblem, true> = { NOT_BOOKABLE: true, IMPORT_ANCHOR: true, EVENTS: true, UNAVAILABLE: true };
+    const problem: Record<AccrualProblem, true> = { NOT_BOOKABLE: true, SCHEME_NOT_ASSIGNED: true, IMPORT_ANCHOR: true, EVENTS: true, UNAVAILABLE: true };
     const families: Record<string, readonly string[]> = {
       rate: Object.keys(rate),
       'loan.problems': Object.keys(problem),
