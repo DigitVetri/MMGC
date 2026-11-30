@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DRAFT_MAX_AGE_MS, clearDraft, draftKey, loadDraft, purgeOtherStaffDrafts, saveDraft, type DraftStorage } from './draft';
 import {
-  amountLtvBps, amountPaise, carryChoice, checklistPayload, draftScope, fieldsChangedBy, initialChoice, offerUsable, schemeKey, stepForField, stepProblems, type ChecklistItem, type SchemeOffer,
+  amountLtvBps, amountPaise, carryChoice, checklistPayload, resubmitSections, resubmitTarget, draftScope, fieldsChangedBy, initialChoice, offerUsable, schemeKey, stepForField, stepProblems, type ChecklistItem, type SchemeOffer,
 } from './journey-model';
 
 const offer = (id: string, over: Partial<SchemeOffer> = {}): SchemeOffer => ({
@@ -138,5 +138,20 @@ describe('draft scope and server errors', () => {
     expect(fieldsChangedBy({ amount: '1' })).toEqual(['amountPaise']);
     expect(fieldsChangedBy({ reason: 'x' })).toEqual(['schemeChoiceReason']);
     expect(fieldsChangedBy({ schemeKey: 'a:1' })).toEqual(['schemeId', 'schemeVersion', 'schemeChoiceReason', 'amountPaise']);
+  });
+});
+
+describe('sending a returned request again', () => {
+  it('uses another appraisal only when it is one of the offered others (a forged ?use= keeps the own one)', () => {
+    expect(resubmitTarget('own', ['a2', 'a3'], 'a3')).toEqual({ id: 'a3', switched: true });
+    expect(resubmitTarget('own', ['a2'], 'forged')).toEqual({ id: 'own', switched: false });
+    expect(resubmitTarget('own', ['a2'], null)).toEqual({ id: 'own', switched: false });
+    expect(resubmitTarget(null, [], null)).toEqual({ id: null, switched: false });
+  });
+  it('offers the other appraisals even when the request’s own appraisal cannot be read (that is when staff need them)', () => {
+    expect(resubmitSections(['a2'], { id: 'own', switched: false }, false)).toEqual({ picker: true, steps: false, ownUnusable: true });
+    expect(resubmitSections(['a2'], { id: 'a2', switched: true }, true)).toEqual({ picker: true, steps: true, ownUnusable: false });
+    expect(resubmitSections([], { id: 'own', switched: false }, true)).toEqual({ picker: false, steps: true, ownUnusable: false });
+    expect(resubmitSections([], { id: 'own', switched: false }, false)).toEqual({ picker: false, steps: false, ownUnusable: true });
   });
 });

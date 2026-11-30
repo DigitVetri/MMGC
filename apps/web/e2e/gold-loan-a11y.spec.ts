@@ -49,8 +49,10 @@ for (const theme of ['light', 'dark'] as const) {
         await page.goto(`/loans/new?appraisal=${seed.appraisalId}`);
         await page.evaluate(() => { try { localStorage.clear(); } catch { /* blocked */ } });
         await page.reload();
-        for (const heading of ['Choose a scheme', 'How much does the customer need?', 'Documents', 'Check and submit']) {
+        const steps = { 'Choose a scheme': 'Scheme', 'How much does the customer need?': 'Amount', Documents: 'Documents', 'Check and submit': 'Review' };
+        for (const [heading, step] of Object.entries(steps)) {
           await expect(page.getByRole('heading', { name: heading })).toBeVisible();
+          await expect(page.getByRole('navigation', { name: 'Gold loan steps' }).locator('[aria-current="step"]')).toHaveText(new RegExp(step));
           if (heading === 'How much does the customer need?') await page.getByLabel('Loan amount (₹)').fill('50,000');
           // The one step indicator marks the live step.
           await expect(page.getByRole('navigation', { name: 'Gold loan steps' }).locator('[aria-current="step"]')).toHaveCount(1);

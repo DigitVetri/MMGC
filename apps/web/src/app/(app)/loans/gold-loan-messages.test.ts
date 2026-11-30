@@ -75,7 +75,7 @@ describe('goldLoan messages', () => {
   });
 
   it('has a message for every value the screens turn into a key', () => {
-    const rate: Record<JourneyRateCheck['state'], true> = { OK: true, LAST_DAY: true, TOO_OLD: true, NOT_SET: true };
+    const rate: Record<JourneyRateCheck['state'], true> = { OK: true, LAST_DAY: true, TOO_OLD: true, NOT_SET: true, REVISED: true };
     const problem: Record<AccrualProblem, true> = { NOT_BOOKABLE: true, IMPORT_ANCHOR: true, EVENTS: true, UNAVAILABLE: true };
     const families: Record<string, readonly string[]> = {
       rate: Object.keys(rate),
@@ -109,6 +109,7 @@ describe('goldLoan messages', () => {
     const t = createTranslator({ locale: 'en', messages, namespace: 'goldLoan', onError: (e) => { throw e; } });
     expect(t('rate.OK', { date: '30 Nov 2026', lastDay: '1 Dec 2026' })).toBe('Valued at the gold rate of 30 Nov 2026. A loan can be booked on this rate until 1 Dec 2026.');
     expect(t('rate.TOO_OLD', { date: '27 Nov 2026', days: 1 })).toMatch(/more than 1 day ago: too old/);
+    expect(t('rate.REVISED', { date: '30 Nov 2026', purities: '916' })).toMatch(/later approval changed that day’s 916 rate: a loan cannot be booked/);
     expect(t('files.failed', { ref: 'AB12CD34' })).toMatch(/quote reference AB12CD34\.$/);
   });
 });

@@ -15,7 +15,7 @@ import { getDb } from '@/server/db';
 import type { CurrentUser } from '@/server/session';
 import { ChoiceSteps, type ChoiceAppraisal } from './choice-steps';
 import { CancelRequestForm, CheckAgainButton, CustomerLookupForm, RequestAppraisalForm } from './journey-forms';
-import { carryChoice, schemeKey, type ChecklistItem, type ChoiceState, type SchemeOffer } from './journey-model';
+import { carryChoice, initialChoice, resubmitSections, resubmitTarget, schemeKey, type ChecklistItem, type ChoiceState, type SchemeOffer } from './journey-model';
 import { JourneyStepper } from './journey-stepper';
 
 // ---------- "What does the customer want?" ----------
@@ -217,13 +217,14 @@ async function choiceData(user: CurrentUser, a: JourneyAppraisal) {
 
 /**
  * The appraisal's gold rate against setting appraisal.maxRateAgeDays (the same limit booking applies): a note while it is
- * fine, a warning on its last usable day, and an error once it is too old or while no MD has set the limit (submit is refused).
+ * fine, a warning on its last usable day, and an error once it is too old, revised by a later approval of the same day, or
+ * while no MD has set the limit (submit is refused in those three cases).
  */
-async function RateWarning({ rateDate }: { rateDate: string | null }) {
+async function RateWarning({ rateDate, appraisalId }: { rateDate: string | null; appraisalId: string }) {
   if (!rateDate) return null;
-  const [t, format, c] = await Promise.all([getTranslations('goldLoan'), getFormatter(), journeyRateCheck(getDb(), rateDate)]);
+  const [t, format, c] = await Promise.all([getTranslations('goldLoan'), getFormatter(), journeyRateCheck(getDb(), rateDate, undefined, appraisalId)]);
   const day = (d: string) => format.dateTime(new Date(`${d}T00:00:00+05:30`), { dateStyle: 'medium', timeZone: 'Asia/Kolkata' });
-  const values = { date: day(rateDate), days: c.maxRateAgeDays ?? 0, lastDay: c.lastDay ? day(c.lastDay) : '' };
+  const values = { date: day(rateDate), days: c.maxRateAgeDays ?? 0, lastDay: c.lastDay ? day(c.lastDay) : '', purities: c.revisedPurities.join(', ') };
   if (c.state === 'OK') return <p className="text-sm text-muted">{t('rate.OK', values)}</p>;
   return <Alert tone={c.state === 'LAST_DAY' ? 'warn' : 'danger'}>{t(`rate.${c.state}`, values)}</Alert>;
 }
@@ -247,11 +248,25 @@ export async function ChoiceView({ user, appraisalId }: { user: CurrentUser; app
       </div>
     );
   }
+  if (a.openRequest) {
+    // Freed while its request is sent back: that request still holds it — continue there.
+    return (
+      <div className="space-y-4">
+        <JourneyStepper current="appraisal" />
+        <CustomerCard customer={customer} />
+        <Alert tone="warn">{t('appraisal.openRequestHint', { ref: a.openRequest.ref })}</Alert>
+        <div className="flex flex-wrap gap-2">
+          <Link href={goldLoanRequestHref(a.openRequest.id)} className={buttonClass()}>{t('appraisal.openRequest', { ref: a.openRequest.ref })}</Link>
+          <Link href={newLoanHref(customer.id)} className={buttonClass('secondary')}>{t('appraisal.backToCustomer')}</Link>
+        </div>
+      </div>
+    );
+  }
   const data = await choiceData(user, a);
   return (
     <div className="space-y-4">
       <CustomerCard customer={customer} />
-      <RateWarning rateDate={a.valuation?.rateDate ?? null} />
+      <RateWarning rateDate={a.valuation?.rateDate ?? null} appraisalId={a.id} />
       <ChoiceSteps
         mode={{ kind: 'submit', appraisalId: a.id, appraisalVersion: a.version }}
         staffId={user.actor.staffId}
@@ -316,26 +331,33 @@ export async function RequestStatusView({ user, requestId, useAppraisalId = null
   const mine = r.raisedBy === user.actor.staffId;
 
   // Sent back: correct it on its own appraisal, or on another COMPLETED appraisal of the customer that no request uses
-  // (product owner, 30 Nov). The server checks the chosen one again exactly as on submit.
-  let resubmit: { appraisal: JourneyAppraisal; switched: boolean; initial: ChoiceState; others: JourneyAppraisalRow[]; data: Awaited<ReturnType<typeof choiceData>> } | null = null;
-  if (r.status === 'RETURNED' && r.can.resubmit && data.success && can(user.actor, 'requests.raise', { branchId: r.branchId })) {
+  // (product owner, 30 Nov). The server checks the chosen one again exactly as on submit. The picker shows even when the
+  // own appraisal cannot be read — that is when staff need another one.
+  let resubmit: {
+    sections: ReturnType<typeof resubmitSections>; others: JourneyAppraisalRow[]; switched: boolean;
+    steps: { appraisal: JourneyAppraisal; initial: ChoiceState; data: Awaited<ReturnType<typeof choiceData>> } | null;
+  } | null = null;
+  if (r.status === 'RETURNED' && r.can.resubmit && can(user.actor, 'requests.raise', { branchId: r.branchId })) {
+    const ownId = data.success ? data.data.appraisalId : r.appraisalId;
     const others = (await listJourneyAppraisals(db, user.actor, r.customerId))
-      .filter((x) => x.status === 'COMPLETED' && !x.openRequest && x.id !== data.data.appraisalId);
-    const switchTo = useAppraisalId && others.some((x) => x.id === useAppraisalId) ? useAppraisalId : null;
-    const a = await loadOrNull(() => getJourneyAppraisal(db, user.actor, switchTo ?? data.data.appraisalId));
-    if (a?.eligibility) {
-      const sent: ChoiceState = {
+      .filter((x) => x.status === 'COMPLETED' && !x.openRequest && x.id !== ownId);
+    const target = resubmitTarget(ownId, others.map((x) => x.id), useAppraisalId);
+    const a = target.id ? await loadOrNull(() => getJourneyAppraisal(db, user.actor, target.id!)) : null;
+    const usable = !!a?.eligibility && (target.switched || data.success);
+    let steps = null;
+    if (a && usable) {
+      const cd = await choiceData(user, a);
+      const sent: ChoiceState | null = data.success ? {
         schemeKey: schemeKey(data.data.schemeId, data.data.schemeVersion),
         reason: data.data.schemeChoiceReason ?? '',
         amount: formatINR(BigInt(data.data.amountPaise), { symbol: false }),
         checklist: Object.fromEntries(data.data.checklist.map((c) => [c.itemCode, { status: c.status, note: c.note ?? '' }])),
-      };
-      const cd = await choiceData(user, a);
-      resubmit = {
-        appraisal: a, switched: switchTo !== null, others, data: cd,
-        initial: switchTo ? carryChoice(sent, cd.offers, cd.checklist?.items ?? []) : sent,
-      };
+      } : null;
+      const items = cd.checklist?.items ?? [];
+      const initial = sent === null ? initialChoice(cd.offers, items) : target.switched ? carryChoice(sent, cd.offers, items) : sent;
+      steps = { appraisal: a, initial, data: cd };
     }
+    resubmit = { sections: resubmitSections(others.map((x) => x.id), target, usable), others, switched: target.switched, steps };
   }
 
   return (
@@ -395,19 +417,31 @@ export async function RequestStatusView({ user, requestId, useAppraisalId = null
         </CardBody>
       </Card>
 
-      {resubmit && (
+      {resubmit && (resubmit.sections.picker || resubmit.sections.steps || resubmit.sections.ownUnusable) && (
         <section aria-labelledby="resubmit-title" className="space-y-3">
           <h2 id="resubmit-title" className="font-serif text-xl text-ink">{t('status.fixAndResubmit')}</h2>
-          <ResubmitAppraisalPicker requestId={r.id} current={resubmit.switched ? resubmit.appraisal.id : null} others={resubmit.others} />
-          <RateWarning rateDate={resubmit.appraisal.valuation?.rateDate ?? null} />
-          <ChoiceSteps
-            key={resubmit.appraisal.id}
-            mode={{ kind: 'resubmit', requestId: r.id, expectedVersion: r.version, initial: resubmit.initial, ...(resubmit.switched ? { appraisalId: resubmit.appraisal.id } : {}) }}
-            headingLevel={3}
-            staffId={user.actor.staffId}
-            customer={{ name: r.customerName, cid: r.customerCid }}
-            {...resubmit.data}
-          />
+          {resubmit.sections.picker && (
+            <ResubmitAppraisalPicker requestId={r.id} current={resubmit.switched ? resubmit.steps?.appraisal.id ?? null : null} others={resubmit.others} />
+          )}
+          {resubmit.sections.ownUnusable && (
+            <Alert tone="warn">{t(resubmit.sections.picker ? 'resubmitOn.ownUnusable' : 'resubmitOn.ownUnusableNoOther')}</Alert>
+          )}
+          {resubmit.steps && (
+            <>
+              <RateWarning rateDate={resubmit.steps.appraisal.valuation?.rateDate ?? null} appraisalId={resubmit.steps.appraisal.id} />
+              <ChoiceSteps
+                key={resubmit.steps.appraisal.id}
+                mode={{
+                  kind: 'resubmit', requestId: r.id, expectedVersion: r.version, initial: resubmit.steps.initial,
+                  ...(resubmit.switched ? { appraisalId: resubmit.steps.appraisal.id } : {}),
+                }}
+                headingLevel={3}
+                staffId={user.actor.staffId}
+                customer={{ name: r.customerName, cid: r.customerCid }}
+                {...resubmit.steps.data}
+              />
+            </>
+          )}
         </section>
       )}
       {r.can.cancel && mine && (r.status === 'PENDING' || r.status === 'RETURNED') && <CancelRequestForm requestId={r.id} expectedVersion={r.version} />}

@@ -12,7 +12,8 @@
     "OK": "Valued at the gold rate of {date}. A loan can be booked on this rate until {lastDay}.",
     "LAST_DAY": "Valued at the gold rate of {date}: today is the last day a loan can be booked on it. If the approvals take longer, the gold must be appraised again at a newer rate.",
     "TOO_OLD": "Valued at the gold rate of {date}, more than {days, plural, one {# day} other {# days}} ago: too old to book a loan on. Ask for a new appraisal at today’s rate.",
-    "NOT_SET": "Valued at the gold rate of {date}. An MD has not yet set how old a gold rate a loan may use (Appraisals → Settings), so the request cannot be submitted until they do."
+    "NOT_SET": "Valued at the gold rate of {date}. An MD has not yet set how old a gold rate a loan may use (Appraisals → Settings), so the request cannot be submitted until they do.",
+    "REVISED": "Valued at the gold rate of {date}, but a later approval changed that day’s {purities} rate: a loan cannot be booked on the old rate. Ask for a new appraisal at the approved rate."
   },
   "startOver": "Start again",
   "startAnother": "Start another",
@@ -430,6 +431,8 @@
     "keepOwn": "Use this one",
     "use": "Use this appraisal instead",
     "chosen": "Chosen",
+    "ownUnusable": "The appraisal this request was raised on can no longer be used. Choose another appraisal above, or cancel the request.",
+    "ownUnusableNoOther": "The appraisal this request was raised on can no longer be used, and this customer has no other completed appraisal. Ask for a new appraisal, or cancel the request.",
     "appraisal": "Appraised {when} · {count, plural, one {# jewel} other {# jewels}} · {weight} net · {value}"
   },
   "files": {

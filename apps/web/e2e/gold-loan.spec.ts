@@ -3,6 +3,7 @@
 import { expect, test } from '@playwright/test';
 import { E2E } from './fixtures';
 import { retireGoldLoanSeed, seedGoldLoan, type GoldLoanSeed } from './gold-loan-seed';
+import { goldLoanRequestHref } from '../src/lib/loan-links';
 import { loginAs } from './helpers';
 
 let seed: GoldLoanSeed;
@@ -72,6 +73,40 @@ test('Operations starts a gold loan: customer by CID (never in the URL), complet
   await expect(page.getByRole('button', { name: 'Yes, submit for ₹72,000' })).toBeVisible();
   await page.getByRole('button', { name: 'Cancel' }).click();
   await expect(page.getByRole('button', { name: 'Submit for approval' })).toBeVisible();
+});
+
+test('opening the choice screen and reloading without a change leaves no draft behind', async ({ page }) => {
+  await loginAs(page, E2E.operations);
+  await page.goto(`/loans/new?appraisal=${seed.appraisalId}`);
+  await expect(page.getByRole('heading', { name: 'Choose a scheme' })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Choose a scheme' })).toBeVisible();
+  await expect(page.getByText('Your unfinished choices for this appraisal were restored.')).toHaveCount(0);
+  expect(await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('mmgc.goldLoanDraft')))).toEqual([]);
+});
+
+test('with no scheme chosen, Continue puts focus on the first scheme that can be chosen, never a disabled one', async ({ page }) => {
+  await loginAs(page, E2E.operations);
+  await page.goto(`/loans/new?appraisal=${seed.second.noBestAppraisalId}`);
+  const saver = page.getByRole('radio', { name: new RegExp(`Gold Saver ${seed.run}`) });
+  const plus = page.getByRole('radio', { name: new RegExp(`Gold Plus ${seed.run}`) });
+  await expect(saver).toBeDisabled(); // listed first
+  await expect(plus).not.toBeChecked();
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await expect(plus).toBeFocused();
+  await expect(page.locator('fieldset[aria-describedby="scheme-error"]')).toHaveCount(1);
+  await expect(page.locator('#scheme-error')).toBeVisible();
+});
+
+test('an appraisal still held by a sent-back request links to that request instead of being used again', async ({ page }) => {
+  await loginAs(page, E2E.operations);
+  await page.goto(`/loans/new?customer=${seed.second.customerId}`);
+  const openRequest = page.getByRole('link', { name: `Open request ${seed.second.heldRequestRef}` });
+  await expect(openRequest).toHaveAttribute('href', goldLoanRequestHref(seed.second.heldRequestId));
+  await expect(page.getByRole('link', { name: 'Use this appraisal' })).toHaveCount(1); // only the free one
+  await page.goto(`/loans/new?appraisal=${seed.second.heldAppraisalId}`);
+  await expect(page.getByRole('link', { name: `Open request ${seed.second.heldRequestRef}` })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Choose a scheme' })).toHaveCount(0);
 });
 
 test('the loans list searches by POST and opens the loan page with its gold, scheme rules and documents', async ({ page }) => {

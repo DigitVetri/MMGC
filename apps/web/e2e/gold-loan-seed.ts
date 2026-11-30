@@ -5,8 +5,8 @@
 // other specs never see them as candidates.
 import { createHash, randomInt, randomUUID } from 'node:crypto';
 import {
-  appraisals, branches, concerns, createDb, customers, documentTemplateVersions, documents, eq, generatedDocuments, goldLots, inArray, jewels,
-  loanEvents, loans, schemeVersions, schemes, staff,
+  appraisals, approvalChainVersions, branches, concerns, createDb, customers, documentTemplateVersions, documents, eq, generatedDocuments, goldLots, inArray, jewels,
+  loanEvents, loans, max, requests, schemeVersions, schemes, staff,
 } from '@mmgc/db';
 import { TEST_SCHEME_CONFIG_V2 } from '@mmgc/db/testing';
 import { todayIST } from '@mmgc/domain';
@@ -27,6 +27,8 @@ export interface GoldLoanSeed {
   loanId: string;
   subHead: string;
   otherLoanDocumentId: string;
+  /** A second customer: an appraisal with no recommendation whose first scheme cannot be chosen, and one still held by a returned request. */
+  second: { customerId: string; noBestAppraisalId: string; heldAppraisalId: string; heldRequestId: string; heldRequestRef: string };
 }
 
 // A tiny PNG (1×1) and PDF for the file routes.
@@ -66,20 +68,34 @@ export async function seedGoldLoan(): Promise<GoldLoanSeed> {
       bestFit: { schemeId: schemeA, schemeVersion: 1, reason: { code: 'HIGHEST_ELIGIBLE_AMOUNT', params: {} } },
     };
     const rateDate = todayIST();
-    const appraisal = async (status: 'COMPLETED' | 'USED') => {
-      const [a] = await db.insert(appraisals).values({ customerId: c!.id, branchId: ho!.id, appraiserStaffId: appraiser!.id, requestedBy: ops!.id }).returning();
+    const appraisal = async (status: 'COMPLETED' | 'USED', customerId: string = c!.id, elig: object = eligibility) => {
+      const [a] = await db.insert(appraisals).values({ customerId, branchId: ho!.id, appraiserStaffId: appraiser!.id, requestedBy: ops!.id }).returning();
       const js = await db.insert(jewels).values([
         { appraisalId: a!.id, lineNo: 1, description: 'Rope chain', category: 'CHAIN', grossMg: 12_500, stoneMg: 500, netMg: 12_000, testedPurityPpt: 916, purityPpt: 916, testMethod: 'XRF', createdBy: appraiser!.id, photoKeys: [`vault/appraisals/${a!.id}/jewels/j1/1.png`] },
         { appraisalId: a!.id, lineNo: 2, description: 'Stud earrings', category: 'EARRING', grossMg: 8_000, stoneMg: 0, netMg: 8_000, testedPurityPpt: 916, purityPpt: 916, testMethod: 'TOUCHSTONE', createdBy: appraiser!.id, huid: 'AB12CD' },
       ]).returning();
       await db.update(appraisals).set({
-        status: 'COMPLETED', completedAt: new Date(), rateDate, totalNetMg: 20_000, metalValuePaise: 14_400_000n, eligibility,
+        status: 'COMPLETED', completedAt: new Date(), rateDate, totalNetMg: 20_000, metalValuePaise: 14_400_000n, eligibility: elig,
         valuation: { rateDate, byPurity: [{ purityPpt: 916, netMg: 20_000, goldRateId: randomUUID(), ratePaisePerGram: '720000', valuePaise: '14400000' }], totalNetMg: 20_000, metalValuePaise: '14400000' },
       }).where(eq(appraisals.id, a!.id));
       if (status === 'USED') await db.update(appraisals).set({ status: 'USED' }).where(eq(appraisals.id, a!.id));
       return { id: a!.id, jewels: js };
     };
     const open = await appraisal('COMPLETED');
+
+    // Second customer. No recommendation (MD rule unset) with the ineligible scheme listed first: the scheme step's error
+    // focus must skip its disabled radio. And an appraisal freed while its request is sent back (still held by it).
+    const name2 = `Selvi Arumugam ${run}`;
+    const [c2] = await db.insert(customers).values({
+      cid: `CID${randomInt(10_000_000, 99_999_999)}`, branchId: ho!.id, fullName: name2, nameNormalised: name2.toLowerCase(),
+    }).returning();
+    const noBest = await appraisal('COMPLETED', c2!.id, { schemes: [...eligibility.schemes].reverse(), bestFitRule: null, bestFit: null });
+    const held = await appraisal('COMPLETED', c2!.id);
+    const [chain] = await db.select({ v: max(approvalChainVersions.version) }).from(approvalChainVersions).where(eq(approvalChainVersions.requestType, 'GOLD_LOAN'));
+    const [heldRequest] = await db.insert(requests).values({
+      ref: `REQ9${randomInt(10_000_000, 99_999_999)}`, type: 'GOLD_LOAN', chainVersion: chain!.v!, customerId: c2!.id, branchId: ho!.id,
+      status: 'RETURNED', appraisalId: held.id, amountPaise: 7_200_000n, raisedBy: ops!.id, data: {},
+    }).returning();
 
     // A booked-looking loan on a second (used) appraisal: gold lot, jewels, DISBURSAL event, agreement PDF.
     const used = await appraisal('USED');
@@ -124,6 +140,7 @@ export async function seedGoldLoan(): Promise<GoldLoanSeed> {
 
     return {
       run, customerId: c!.id, cid, customerName, appraisalId: open.id, schemeA, schemeB, loanId: loan!.id, subHead, otherLoanDocumentId: otherDoc!.id,
+      second: { customerId: c2!.id, noBestAppraisalId: noBest.id, heldAppraisalId: held.id, heldRequestId: heldRequest!.id, heldRequestRef: heldRequest!.ref },
     };
   } finally {
     await pool.end();

@@ -162,3 +162,17 @@ export function fieldsChangedBy(patch: Partial<ChoiceState>): string[] {
   if ('amount' in patch) out.push('amountPaise');
   return out;
 }
+
+/** The appraisal a returned request is corrected on: one of the offered others when `use` names it, else its own. */
+export function resubmitTarget(ownId: string | null, otherIds: readonly string[], use: string | null): { id: string | null; switched: boolean } {
+  return use !== null && otherIds.includes(use) ? { id: use, switched: true } : { id: ownId, switched: false };
+}
+
+/**
+ * What the "correct and send again" section shows: the appraisal picker whenever other appraisals can be chosen (also,
+ * and especially, when the request's own appraisal cannot be read), the steps only for a usable chosen appraisal, and a
+ * note when the own one is unusable.
+ */
+export function resubmitSections(otherIds: readonly string[], target: { id: string | null; switched: boolean }, chosenUsable: boolean) {
+  return { picker: otherIds.length > 0, steps: chosenUsable, ownUnusable: !target.switched && !chosenUsable };
+}
