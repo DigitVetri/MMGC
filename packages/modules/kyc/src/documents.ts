@@ -271,8 +271,8 @@ const VIEW_AUDIT_WINDOW = sql`interval '10 minutes'`;
 export const DOCUMENT_REVEAL_MINUTES = 10;
 const REVEAL_WINDOW = sql`interval '10 minutes'`;
 
-/** Shown to anyone without kyc.reveal who asks for an image that shows a full ID number (C1). */
-export const RESTRICTED_DOCUMENT_MESSAGE = 'This document shows a full ID number. Only Compliance can open it, after giving a reason.';
+/** Shown to anyone without kyc.reveal who asks for a restricted image (C1 + m4: identity and bank documents, OTHER). */
+export const RESTRICTED_DOCUMENT_MESSAGE = 'This document shows identity or bank details. Only Compliance can open it, after giving a reason.';
 const NOT_REVEALED_MESSAGE = 'Give a reason to open this document first (Show document). It then stays open for 10 minutes.';
 
 const revealReasonSchema = z.object({
@@ -295,8 +295,8 @@ async function assertDocumentRevealed(db: DbOrTx, actor: Actor, doc: { id: strin
 export const VERIFY_REVEAL_REASON = 'Opened to verify the document';
 
 /**
- * C1 (PDF §8.1 "everyone except Compliance sees a masked copy"; §17 "every reveal is recorded"): kyc.reveal opens an image
- * that shows a full ID number (RESTRICTED_DOCUMENT_TYPES) for DOCUMENT_REVEAL_MINUTES. Audited 'document.revealed'
+ * C1 (PDF §8.1 "everyone except Compliance sees a masked copy"; §17 "every reveal is recorded"): kyc.reveal opens a
+ * restricted image (RESTRICTED_DOCUMENT_TYPES: identity and bank documents, OTHER) for DOCUMENT_REVEAL_MINUTES. Audited 'document.revealed'
  * (reason scrubbed, never a number, with its purpose). Returns when the reveal ends.
  * - purpose VIEW (default): a typed reason, counted in the same daily limit as number reveals (assertRevealBudget).
  * - purpose VERIFY (D1, decision 30 Nov): from the verify flow, only for a document still PENDING verification and only

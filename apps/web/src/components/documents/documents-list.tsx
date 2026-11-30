@@ -462,7 +462,7 @@ export function DocumentsList({ customerId, current, history, perms, aiOn, aadha
         {perms.auditPack && (
           <form method="post" action="/api/documents/audit-pack" className="flex flex-wrap items-end gap-2">
             <input type="hidden" name="customerId" value={customerId} />
-            {/* C1: Compliance's pack includes the images that show full ID numbers, so it needs a reason (one reveal). */}
+            {/* C1: Compliance's pack includes the restricted images, so it needs a reason (one reveal). */}
             {perms.revealIds && (
               <Field label={ta('reason')} htmlFor="audit-pack-reason" hint={ta('reasonHint')}>
                 <Input id="audit-pack-reason" name="reason" required minLength={5} maxLength={300} />

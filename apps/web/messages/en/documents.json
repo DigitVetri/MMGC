@@ -80,7 +80,7 @@
     "previewAlt": "{type}, version {version}",
     "pdfPreview": "This is a PDF. Use View to open it.",
     "restricted": "Restricted — Compliance only",
-    "restrictedHint": "This image shows a full ID number. Compliance can open it after giving a reason."
+    "restrictedHint": "This image shows identity or bank details. Compliance can open it after giving a reason."
   },
   "upload": {
     "open": "Upload a document",
@@ -171,7 +171,7 @@
     "button": "Download audit pack",
     "hint": "A zip of every document and version, with an index. Your download is recorded.",
     "reason": "Why do you need the ID documents in the pack?",
-    "reasonHint": "The pack includes images that show full ID numbers. Your reason is recorded and counts as one reveal."
+    "reasonHint": "The pack includes identity and bank document images. Your reason is recorded and counts as one reveal."
   },
   "errors": {
     "sessionEnded": "Your session has ended. Sign in again.",

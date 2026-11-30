@@ -56,7 +56,7 @@ export interface RevealDocumentResult {
 }
 
 /**
- * C1: Compliance opens an image that shows a full ID number, with a typed reason (audited, counted in the daily reveal
+ * C1: Compliance opens a restricted image (identity, bank or OTHER document), with a typed reason (audited, counted in the daily reveal
  * limit). Like the number reveal, no idempotency storage (`idempotency: false`; gatedAction refuses it for kyc.reveal):
  * a double tap is two audited reveals. The result only says until when the file links work; it holds no personal data.
  */

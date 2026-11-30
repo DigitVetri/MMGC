@@ -19,13 +19,13 @@ const { ForbiddenError } = await import('@mmgc/platform');
 const get = () => GET(new Request('http://localhost:3200/api/documents/d1/file?t=x'), { params: Promise.resolve({ id: 'd1' }) });
 
 describe('GET /api/documents/[id]/file (C1)', () => {
-  it('refuses an image that shows a full ID number with 403 and the plain message, never the bytes', async () => {
-    getDocumentFile.mockRejectedValueOnce(new ForbiddenError('This document shows a full ID number. Only Compliance can open it, after giving a reason.'));
+  it('refuses a restricted image with 403 and the plain message, never the bytes', async () => {
+    getDocumentFile.mockRejectedValueOnce(new ForbiddenError('This document shows identity or bank details. Only Compliance can open it, after giving a reason.'));
     const res = await get();
     expect(res.status).toBe(403);
     expect(res.headers.get('content-type')).toMatch(/^text\/plain/);
     expect(res.headers.get('cache-control')).toBe('no-store');
-    expect(await res.text()).toBe('This document shows a full ID number. Only Compliance can open it, after giving a reason.');
+    expect(await res.text()).toBe('This document shows identity or bank details. Only Compliance can open it, after giving a reason.');
   });
   it('serves an allowed file privately', async () => {
     getDocumentFile.mockResolvedValueOnce({ bytes: new Uint8Array([1, 2]), mime: 'image/jpeg', name: 'photo.jpg' });

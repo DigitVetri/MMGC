@@ -25,7 +25,7 @@ export interface DocView {
   /** Short-lived signed links (see server/documents.ts). Null when the image is restricted and the viewer cannot reveal it. */
   viewUrl: string | null;
   downloadUrl: string | null;
-  /** C1: the image shows a full Aadhaar, PAN or account number (Compliance only, with a reason). */
+  /** C1 + m4: an identity, bank or OTHER document image (Compliance only, with a reason); not the face photo. */
   restricted: boolean;
   /** Fields a person can confirm for this type (empty = none). */
   fieldNames: string[];
@@ -58,7 +58,7 @@ export interface DocumentsPermissions {
   auditPack: boolean;
   /** May confirm full PAN / account numbers and run the AI reader (customers.edit or customers.create). */
   idNumbers: boolean;
-  /** May open images that show full ID numbers, with a reason (kyc.reveal: Compliance). */
+  /** May open restricted images, with a reason (kyc.reveal: Compliance). */
   revealIds: boolean;
   /** The MD allows the uploader to verify their own upload (documents.uploaderMayVerify; audited as a self-verify). */
   selfVerify: boolean;

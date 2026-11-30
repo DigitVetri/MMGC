@@ -64,9 +64,21 @@ export const DOCUMENT_TYPE_ID_NUMBER: Record<DocumentType, KycKind | null> = {
   VOTER_ID: null, DRIVING_LICENCE: null, PASSPORT: null, OTHER: null,
 };
 
-/** Document types whose image is shown only to Compliance (kyc.reveal), with a typed reason, audited and counted. */
-export const RESTRICTED_DOCUMENT_TYPES: readonly DocumentType[] = DOCUMENT_TYPES.filter((t) => DOCUMENT_TYPE_ID_NUMBER[t] !== null);
-export const isRestrictedDocumentType = (t: DocumentType): boolean => DOCUMENT_TYPE_ID_NUMBER[t] !== null;
+/**
+ * C1 + m4 (product decision 30 Nov): whether each document type's image is restricted — shown only to Compliance
+ * (kyc.reveal), with a reason, audited and counted (D1: except opening a pending one to verify it). Every identity
+ * document (Aadhaar front/back and e-Aadhaar, PAN, voter ID, driving licence, passport), the passbook and cancelled
+ * cheque, and OTHER (an ID card is sometimes uploaded under it) are restricted; only the customer's face photo is not.
+ * Every type must be listed (Record), so a new type has to decide.
+ */
+export const DOCUMENT_TYPE_RESTRICTED: Record<DocumentType, boolean> = {
+  AADHAAR: true, PAN: true, VOTER_ID: true, DRIVING_LICENCE: true, PASSPORT: true, PASSBOOK: true, CHEQUE: true, OTHER: true,
+  PHOTO: false,
+};
+
+/** Document types whose image is shown only to Compliance (DOCUMENT_TYPE_RESTRICTED). */
+export const RESTRICTED_DOCUMENT_TYPES: readonly DocumentType[] = DOCUMENT_TYPES.filter((t) => DOCUMENT_TYPE_RESTRICTED[t]);
+export const isRestrictedDocumentType = (t: DocumentType): boolean => DOCUMENT_TYPE_RESTRICTED[t];
 
 /** Where a document's extracted fields came from. */
 export const DOCUMENT_SOURCES = ['MANUAL', 'QR', 'AI'] as const;

@@ -43,7 +43,7 @@ beforeAll(async () => {
 afterAll(async () => { await t.drop(); });
 
 describe('restricted document images (C1)', () => {
-  it('no one but Compliance can open an Aadhaar, PAN, passbook or cheque image; a face photo stays open to customer readers', async () => {
+  it('no one but Compliance can open an identity document, passbook, cheque or OTHER image (C1 + m4); a face photo stays open to customer readers', async () => {
     const c = await newCustomer();
     for (const type of RESTRICTED_DOCUMENT_TYPES) {
       const d = await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type, file: jpeg() });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  CID_PATTERN, DOCUMENT_TYPES, DOCUMENT_TYPE_ID_NUMBER, RESTRICTED_DOCUMENT_TYPES, formatCid, isRestrictedDocumentType, parseCid,
+  CID_PATTERN, DOCUMENT_TYPES, DOCUMENT_TYPE_ID_NUMBER, DOCUMENT_TYPE_RESTRICTED, RESTRICTED_DOCUMENT_TYPES, formatCid, isRestrictedDocumentType, parseCid,
 } from './customer';
 
 describe('CID', () => {
@@ -26,19 +26,23 @@ describe('CID', () => {
   });
 });
 
-describe('restricted document types (C1: images that show a full Aadhaar, PAN or account number)', () => {
+describe('restricted document types (C1 + m4, decision 30 Nov: every identity document, bank papers and OTHER)', () => {
   it('every document type declares which vault number its image shows (or none)', () => {
     expect(Object.keys(DOCUMENT_TYPE_ID_NUMBER).sort()).toEqual([...DOCUMENT_TYPES].sort());
-  });
-  it('Aadhaar (front/back, e-Aadhaar), PAN, passbook and cancelled cheque are restricted; a face photo is not', () => {
-    expect([...RESTRICTED_DOCUMENT_TYPES].sort()).toEqual(['AADHAAR', 'CHEQUE', 'PAN', 'PASSBOOK']);
     expect(DOCUMENT_TYPE_ID_NUMBER.PASSBOOK).toBe('BANK_ACCOUNT');
     expect(DOCUMENT_TYPE_ID_NUMBER.CHEQUE).toBe('BANK_ACCOUNT');
-    expect(isRestrictedDocumentType('AADHAAR')).toBe(true);
-    expect(isRestrictedDocumentType('PHOTO')).toBe(false);
-    expect(isRestrictedDocumentType('VOTER_ID')).toBe(false);
+  });
+  it('every document type declares whether its image is restricted (a new type has to decide)', () => {
+    expect(Object.keys(DOCUMENT_TYPE_RESTRICTED).sort()).toEqual([...DOCUMENT_TYPES].sort());
+  });
+  it('Aadhaar (front/back, e-Aadhaar), PAN, voter ID, driving licence, passport, passbook, cancelled cheque and OTHER are restricted; only the face photo is not', () => {
+    expect([...RESTRICTED_DOCUMENT_TYPES].sort()).toEqual(['AADHAAR', 'CHEQUE', 'DRIVING_LICENCE', 'OTHER', 'PAN', 'PASSBOOK', 'PASSPORT', 'VOTER_ID']);
+    expect(DOCUMENT_TYPES.filter((t) => !isRestrictedDocumentType(t))).toEqual(['PHOTO']);
+  });
+  it('every type whose image shows a vault number is restricted', () => {
+    for (const t of DOCUMENT_TYPES) if (DOCUMENT_TYPE_ID_NUMBER[t] !== null) expect(isRestrictedDocumentType(t)).toBe(true);
   });
   it('the set is derived from the per-type map (one source of truth)', () => {
-    expect(RESTRICTED_DOCUMENT_TYPES).toEqual(DOCUMENT_TYPES.filter((t) => DOCUMENT_TYPE_ID_NUMBER[t] !== null));
+    expect(RESTRICTED_DOCUMENT_TYPES).toEqual(DOCUMENT_TYPES.filter((t) => DOCUMENT_TYPE_RESTRICTED[t]));
   });
 });

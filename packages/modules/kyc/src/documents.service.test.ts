@@ -166,12 +166,12 @@ describe('uploadCustomerDocument', () => {
 describe('getDocumentFile', () => {
   it('returns the bytes within scope and audits views of identity documents', async () => {
     const c = await newCustomer();
-    const file = jpeg('voter.jpg');
-    const r = await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type: 'VOTER_ID', file });
+    const file = jpeg('face.jpg');
+    const r = await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type: 'PHOTO', file });
     const got = await getDocumentFile(t.db, s3, ops.actor, r.documentId);
     expect([...got.bytes]).toEqual([...file.bytes]);
     expect(got.mime).toBe('image/jpeg');
-    expect(got.name).toBe('voter.jpg');
+    expect(got.name).toBe('face.jpg');
     const views = await t.db.select().from(auditLog).where(and(eq(auditLog.action, 'document.viewed'), eq(auditLog.entityId, r.documentId)));
     expect(views).toHaveLength(1);
     const b2Ops = await makeStaff(t.db, { roles: ['OPERATIONS'] });
