@@ -237,6 +237,24 @@ describe('AI reader is not a way to unmask stored numbers (N2) and returns only 
     expect(a.fields.accountNumber?.value).toMatch(/9012$/);
   });
 
+  it('m-b: numbers wrapped in other text are found before the on-file check; what cannot be parsed is masked', async () => {
+    const c = await newCustomer();
+    await storeKycSecret(t.db, ops.actor, { customerId: c.id, kind: 'PAN', value: 'EFGPE7654K' });
+    await storeKycSecret(t.db, ops.actor, { customerId: c.id, kind: 'BANK_ACCOUNT', value: '123456789012' });
+    const panDoc = await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type: 'PAN', file: jpeg() });
+    const read = async (docId: string, schema: 'PAN_CARD' | 'PASSBOOK', field: string, value: string) =>
+      (await readDocumentWithAi(t.db, s3, new FakeAiProvider({ db: t.db, documents: { [schema]: { [field]: { value, confidence: 0.9 } } } }), ops.actor, docId)).fields[field]?.value;
+    expect(await read(panDoc.documentId, 'PAN_CARD', 'pan', 'PAN: EFGPE7654K')).toBe('XXXXXX654K');
+    // A new PAN in extra text: the PAN itself, for the person to confirm.
+    expect(await read(panDoc.documentId, 'PAN_CARD', 'pan', 'PAN No. FGHPE8765L')).toBe('FGHPE8765L');
+    // Nothing parsable: long digit runs masked.
+    expect(await read(panDoc.documentId, 'PAN_CARD', 'pan', 'unclear 2341 2341 2346')).not.toMatch(/2341 2341 2346/);
+    const book = await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type: 'PASSBOOK', file: jpeg() });
+    expect(await read(book.documentId, 'PASSBOOK', 'accountNumber', 'A/c No. 1234 5678 9012')).toBe('XXXX9012');
+    expect(await read(book.documentId, 'PASSBOOK', 'accountNumber', 'A/c No. 5555-6666-7777')).toBe('555566667777');
+    expect(await read(book.documentId, 'PASSBOOK', 'accountNumber', 'see page 2')).toBe('see page 2');
+  });
+
   it('m2: the Aadhaar last 4 is cut to exactly 4 digits and other values have ID numbers scrubbed', async () => {
     const c = await newCustomer();
     const d = await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type: 'AADHAAR', file: jpeg() });

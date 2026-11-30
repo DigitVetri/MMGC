@@ -23,7 +23,7 @@ import {
 import { z } from 'zod';
 import { markChecklistForUpload } from './checklist';
 import { prepareImageForAi } from './ai-image';
-import { findMismatches, maskExtractedForStorage, prepareConfirmedFields, safeFileName, sniffDocumentMime } from './document-fields';
+import { findMismatches, maskExtractedForStorage, maskNumbersInText, prepareConfirmedFields, safeFileName, sniffDocumentMime } from './document-fields';
 import { setCustomerRiskFlag, syncAllDocumentExpiredFlags, syncDocumentExpiredFlag } from './risk-flags';
 
 /** Files accepted for documents (≤ 10 MB each). */
@@ -377,9 +377,10 @@ const mayStoreIdNumbers = (actor: Actor, branchId: string) =>
  */
 /**
  * What the AI reader may show for one field. m2: the Aadhaar last 4 is cut to exactly 4 digits (never more, whatever
- * the model returned), and free-text values have Aadhaar / PAN numbers scrubbed. N2: a PAN or account number that this
- * customer already has in the vault comes back masked (showing it again in full would be a reveal); a new one is shown
- * in full to the person who will confirm it.
+ * the model returned), and free-text values have Aadhaar / PAN numbers scrubbed. N2 + m-b: the PAN / account number is
+ * parsed out of the text the model returned; one this customer already has in the vault comes back masked (showing it
+ * again in full would be a reveal), a new one is shown in full to the person who will confirm it, and a value with no
+ * parsable number has its long numbers masked.
  */
 async function aiFieldValue(db: DbOrTx, customerId: string, field: string, raw: string): Promise<string | null> {
   const onFile = async (kind: 'PAN' | 'BANK_ACCOUNT', value: string) => (await db
@@ -390,13 +391,19 @@ async function aiFieldValue(db: DbOrTx, customerId: string, field: string, raw: 
     const digits = raw.replace(/\D/g, '');
     return digits.length >= 4 ? digits.slice(-4) : null;
   }
+  // m-b: the number is parsed out of whatever text came with it ("PAN: …", "A/c No. …") before the on-file check;
+  // a value with no parsable number is returned with any long number in it masked.
   if (field === 'pan') {
-    const pan = raw.replace(/[^A-Za-z0-9]/g, '');
-    return isValidPan(pan) && await onFile('PAN', normalisePan(pan)) ? maskPan(pan) : raw;
+    const whole = raw.replace(/[^A-Za-z0-9]/g, '');
+    const pan = isValidPan(whole) ? whole : raw.match(/(?<![A-Za-z0-9])[A-Za-z]{5}\d{4}[A-Za-z](?![A-Za-z0-9])/)?.[0] ?? null;
+    if (!pan || !isValidPan(pan)) return maskNumbersInText(raw);
+    return await onFile('PAN', normalisePan(pan)) ? maskPan(pan) : normalisePan(pan);
   }
   if (field === 'accountNumber') {
-    const account = raw.replace(/[\s-]+/g, '');
-    return isValidBankAccount(account) && await onFile('BANK_ACCOUNT', account) ? maskAccount(account) : raw;
+    const runs = (raw.match(/\d(?:[\s-]?\d)*/g) ?? []).map((r) => r.replace(/[\s-]+/g, '')).filter((r) => isValidBankAccount(r));
+    const account = runs.sort((a, b) => b.length - a.length)[0];
+    if (!account) return maskNumbersInText(raw);
+    return await onFile('BANK_ACCOUNT', account) ? maskAccount(account) : account;
   }
   return scrubText(raw);
 }
