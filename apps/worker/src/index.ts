@@ -12,6 +12,7 @@ import { runImportRowPurgeJob } from './jobs/import-row-purge';
 import { s3BackupStore } from './s3-store';
 import { WORKFLOW_ESCALATE_CRON, WORKFLOW_ESCALATE_JOB, runWorkflowEscalation } from './jobs/workflow-escalate';
 import { LOAN_DOCUMENTS_CRON, LOAN_DOCUMENTS_JOB, runLoanDocumentsJob } from './jobs/loan-documents';
+import { LEDGER_OPENING_BALANCES_CRON, LEDGER_OPENING_BALANCES_JOB, runLedgerOpeningBalancesJob } from './jobs/ledger-opening-balances';
 
 const url = process.env.DATABASE_URL;
 if (!url) throw new Error('DATABASE_URL is not set');
@@ -44,6 +45,11 @@ const jobs: { name: string; cron: string; queue: Omit<PgBoss.Queue, 'name'>; run
   { name: WORKFLOW_ESCALATE_JOB, cron: WORKFLOW_ESCALATE_CRON, queue: { retryLimit: 0, expireInSeconds: 120 }, run: () => runWorkflowEscalation(db) },
   // Stage 3a D-7: booked loans' PDFs from their outbox rows (retries with backoff; Accounts are told after repeated failures).
   { name: LOAN_DOCUMENTS_JOB, cron: LOAN_DOCUMENTS_CRON, queue: { retryLimit: 0, expireInSeconds: 600 }, run: () => runLoanDocumentsJob(db) },
+  // Stage 3a I-3: a queued "Post opening balances" run, ~50 s per tick, one short transaction per loan (progress on the ledger page).
+  {
+    name: LEDGER_OPENING_BALANCES_JOB, cron: LEDGER_OPENING_BALANCES_CRON, queue: { retryLimit: 0, expireInSeconds: 300 },
+    run: () => runLedgerOpeningBalancesJob(db),
+  },
 ];
 
 // D10: in production the worker must not run as a superuser or the table owner (it could switch off the guards).

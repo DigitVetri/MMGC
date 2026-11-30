@@ -366,6 +366,9 @@ importers:
       '@mmgc/kyc':
         specifier: workspace:*
         version: link:../../packages/modules/kyc
+      '@mmgc/ledger':
+        specifier: workspace:*
+        version: link:../../packages/modules/ledger
       '@mmgc/lending':
         specifier: workspace:*
         version: link:../../packages/modules/lending
@@ -385,9 +388,6 @@ importers:
         specifier: ^4.23.15
         version: 4.23.15
     devDependencies:
-      '@mmgc/ledger':
-        specifier: workspace:*
-        version: link:../../packages/modules/ledger
       '@types/pg':
         specifier: ^8.23.1
         version: 8.23.1

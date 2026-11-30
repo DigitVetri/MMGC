@@ -18,6 +18,7 @@
     "@mmgc/domain": "workspace:*",
     "@mmgc/imports": "workspace:*",
     "@mmgc/kyc": "workspace:*",
+    "@mmgc/ledger": "workspace:*",
     "@mmgc/lending": "workspace:*",
     "@mmgc/platform": "workspace:*",
     "@mmgc/workflow": "workspace:*",
@@ -26,7 +27,6 @@
     "tsx": "^4.23.15"
   },
   "devDependencies": {
-    "@types/pg": "^8.23.1",
-    "@mmgc/ledger": "workspace:*"
+    "@types/pg": "^8.23.1"
   }
 }
