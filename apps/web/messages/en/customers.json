@@ -132,7 +132,7 @@
     },
     "unreadable": "This is not an Aadhaar Secure QR code. Scan the large QR code on the Aadhaar card or e-Aadhaar.",
     "needsReview": {
-      "NAME_ONLY": "Not verified yet: this QR matches this customer by name only (no date of birth or last 4 digits on file, and no saved mobile number matches the QR). Compliance has been asked to confirm the person's identity.",
+      "NAME_ONLY": "Not verified yet: this QR matches this customer by name only. No date of birth, last 4 digits or mobile number that came with the customer's record matches it (details typed in later do not count). Compliance has been asked to confirm the person's identity.",
       "POSSIBLE_DUPLICATE": "Not verified yet: the date of birth and Aadhaar digits on this QR match another customer. Compliance has been asked to check."
     },
     "confirmReason": "What did you check?",
