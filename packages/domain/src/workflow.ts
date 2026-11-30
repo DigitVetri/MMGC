@@ -1,3 +1,4 @@
+import { FLAGGED_LOAN_RISK_FLAGS } from './customer';
 import { z } from 'zod';
 import { ROLES } from './org';
 import { paiseString, positivePaiseString } from './validators';
@@ -172,6 +173,8 @@ export const goldLoanRequestDataSchema = z
     checklist: z.array(
       z.object({ itemCode: z.string().regex(/^[A-Z][A-Z0-9_]{0,39}$/), status: z.enum(['NOT_MARKED', 'WITH_US', 'WITH_CUSTOMER']), note: z.string().max(200).nullable() }).strict(),
     ),
+    /** Integration (decision 30 Nov): the customer's flags staff were warned about under the MD's WARN policy. */
+    riskFlagsWarned: z.array(z.enum(FLAGGED_LOAN_RISK_FLAGS)).min(1).optional(),
   })
   .strict();
 export type GoldLoanRequestData = z.infer<typeof goldLoanRequestDataSchema>;

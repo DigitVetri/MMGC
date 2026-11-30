@@ -1,0 +1,149 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createTestDb, insertTestScheme, type TestDb } from '@mmgc/db/testing';
+import { and, appraisals, auditLog, customers, eq, requests, type Db } from '@mmgc/db';
+import { ForbiddenError, ValidationError, updateSetting } from '@mmgc/platform';
+import { makeStaff, seedBranch, seedConcern } from '@mmgc/platform/testing';
+import { decideStep, getRequest } from '@mmgc/workflow';
+import { cancelGoldLoanRequest, resubmitGoldLoanRequest, submitGoldLoanRequest } from './index';
+import { offer, seedCompletedAppraisal, seedCustomer } from './journey-test-seed';
+
+// Stage 3a integration (g-integration-notes G-3 + "Flagged customers", decision 30 Nov): the journey (track F) against
+// the REAL workflow engine (track C) and the real freeAppraisal (track B) — no fakes.
+let t: TestDb;
+let db: Db;
+let md: Awaited<ReturnType<typeof makeStaff>>;
+let ops: Awaited<ReturnType<typeof makeStaff>>;
+let ops2: Awaited<ReturnType<typeof makeStaff>>;
+let appraiser: Awaited<ReturnType<typeof makeStaff>>;
+let checker: Awaited<ReturnType<typeof makeStaff>>;
+let hoId: string;
+let scheme: { schemeId: string; schemeVersion: number };
+
+beforeAll(async () => {
+  t = await createTestDb();
+  db = t.db;
+  md = await makeStaff(db, { roles: ['MD'] });
+  ops = await makeStaff(db, { roles: ['OPERATIONS'] });
+  ops2 = await makeStaff(db, { roles: ['OPERATIONS'] });
+  appraiser = await makeStaff(db, { roles: ['APPRAISER'] });
+  checker = await makeStaff(db, { roles: ['APPRAISER'] });
+  hoId = (await seedBranch(db, 'HO')).id;
+  scheme = await insertTestScheme(db, (await seedConcern(db, 'GRC')).id);
+  // Required settings, set explicitly (test values): rate age, OH approval limit.
+  await updateSetting(db, md.actor, 'appraisal.maxRateAgeDays', 1);
+  await updateSetting(db, md.actor, 'approval.limits', { ohMaxPaise: '20000000' });
+});
+afterAll(async () => { await t.drop(); });
+
+const appraised = async (customerId: string) => (await seedCompletedAppraisal(db, {
+  customerId, branchId: hoId, appraiserId: appraiser.id,
+  eligibility: { schemes: [offer(scheme.schemeId, { code: 'S' })], bestFitRule: null, bestFit: null },
+})).id;
+const choice = () => ({ ...scheme, amountPaise: '9000000', checklist: [] });
+const statusOf = async (id: string) => (await db.select({ s: appraisals.status }).from(appraisals).where(eq(appraisals.id, id)))[0]!.s;
+const versionOf = async (id: string) => (await db.select({ v: requests.version }).from(requests).where(eq(requests.id, id)))[0]!.v;
+const sendBack = async (requestId: string) =>
+  decideStep(db, checker.actor, { requestId, expectedVersion: await versionOf(requestId), decision: 'RETURN', reason: 'Recheck the weights' });
+
+describe('the journey on the real workflow (G-3)', () => {
+  it('submit marks the appraisal USED before raising; C’s DB trigger accepts it; one audit row for the take', async () => {
+    const c = await seedCustomer(db, hoId, 'Real C One');
+    const a = await appraised(c.id);
+    const r = await submitGoldLoanRequest(db, ops.actor, { appraisalId: a, ...choice() });
+    expect(await statusOf(a)).toBe('USED');
+    expect((await getRequest(db, ops.actor, r.requestId))).toMatchObject({ status: 'PENDING', currentStep: 'APPRAISER_CHECK', appraisalId: a });
+    const used = await db.select().from(auditLog).where(and(eq(auditLog.action, 'appraisal.used_by_request'), eq(auditLog.entityId, a)));
+    expect(used).toHaveLength(1); // F's submit only; C's raiseRequest does not touch the appraisal
+  });
+
+  it('resubmit on another appraisal: the old one is freed and the new one used, both audited, in one go', async () => {
+    const c = await seedCustomer(db, hoId, 'Real C Two');
+    const a1 = await appraised(c.id);
+    const a2 = await appraised(c.id);
+    const r = await submitGoldLoanRequest(db, ops.actor, { appraisalId: a1, ...choice() });
+    await sendBack(r.requestId);
+    await resubmitGoldLoanRequest(db, ops.actor, { requestId: r.requestId, expectedVersion: await versionOf(r.requestId), appraisalId: a2, ...choice() });
+    expect([await statusOf(a1), await statusOf(a2)]).toEqual(['COMPLETED', 'USED']);
+    const freed = await db.select().from(auditLog).where(and(eq(auditLog.action, 'appraisal.freed_by_request'), eq(auditLog.entityId, a1)));
+    const used = await db.select().from(auditLog).where(and(eq(auditLog.action, 'appraisal.used_by_request'), eq(auditLog.entityId, a2)));
+    expect([freed.length, used.length]).toEqual([1, 1]);
+    // The freed appraisal can be used by a new request of the same customer.
+    const again = await submitGoldLoanRequest(db, ops.actor, { appraisalId: a1, ...choice() });
+    expect(again.requestId).not.toBe(r.requestId);
+  });
+
+  it('only the raiser resubmits; two resubmits at once — one goes through, the appraisals swap once', async () => {
+    const c = await seedCustomer(db, hoId, 'Real C Three');
+    const a1 = await appraised(c.id);
+    const a2 = await appraised(c.id);
+    const r = await submitGoldLoanRequest(db, ops.actor, { appraisalId: a1, ...choice() });
+    await sendBack(r.requestId);
+    const v = await versionOf(r.requestId);
+    await expect(resubmitGoldLoanRequest(db, ops2.actor, { requestId: r.requestId, expectedVersion: v, ...choice() })).rejects.toBeInstanceOf(ForbiddenError);
+    const results = await Promise.allSettled([
+      resubmitGoldLoanRequest(db, ops.actor, { requestId: r.requestId, expectedVersion: v, appraisalId: a2, ...choice() }),
+      resubmitGoldLoanRequest(db, ops.actor, { requestId: r.requestId, expectedVersion: v, appraisalId: a2, ...choice() }),
+    ]);
+    expect(results.filter((x) => x.status === 'fulfilled')).toHaveLength(1);
+    expect([await statusOf(a1), await statusOf(a2)]).toEqual(['COMPLETED', 'USED']);
+    expect((await db.select().from(auditLog).where(and(eq(auditLog.action, 'appraisal.used_by_request'), eq(auditLog.entityId, a2))))).toHaveLength(1);
+  });
+
+  it('cancel and freeing the appraisal happen in ONE transaction (no cancelled request with a USED appraisal)', async () => {
+    const c = await seedCustomer(db, hoId, 'Real C Four');
+    const a = await appraised(c.id);
+    const r = await submitGoldLoanRequest(db, ops.actor, { appraisalId: a, ...choice() });
+    await expect(db.transaction(async (tx) => {
+      await cancelGoldLoanRequest(tx, ops.actor, { requestId: r.requestId, expectedVersion: await versionOf(r.requestId), reason: 'Customer left' });
+      throw new Error('fails after the cancel');
+    })).rejects.toThrow('fails after');
+    expect([(await getRequest(db, ops.actor, r.requestId)).status, await statusOf(a)]).toEqual(['PENDING', 'USED']);
+    await cancelGoldLoanRequest(db, ops.actor, { requestId: r.requestId, expectedVersion: await versionOf(r.requestId), reason: 'Customer left' });
+    expect([(await getRequest(db, ops.actor, r.requestId)).status, await statusOf(a)]).toEqual(['CANCELLED', 'COMPLETED']);
+  });
+});
+
+describe('flagged customers (decision 30 Nov: customers.flaggedLoanPolicy, no default)', () => {
+  const flagged = async (name: string, flags: string[]) => {
+    const c = await seedCustomer(db, hoId, name);
+    await db.update(customers).set({ riskFlags: flags }).where(eq(customers.id, c.id));
+    return c;
+  };
+  // Order matters: settings are append-only, so the unset case runs first.
+  it('while the MD has not chosen: a flagged customer’s loan is refused in plain words; an unflagged one goes ahead', async () => {
+    const c = await flagged('Flag Unset', ['AADHAAR_UNVERIFIED']);
+    const a = await appraised(c.id);
+    const e = await submitGoldLoanRequest(db, ops.actor, { appraisalId: a, ...choice() }).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(ValidationError);
+    expect((e as Error).message).toMatch(/The MD must choose how to treat flagged customers/);
+    expect(await statusOf(a)).toBe('COMPLETED');
+    // A flag that is not about identity (e.g. an expired document) does not stop the loan.
+    const other = await flagged('Flag Other', ['DOCUMENT_EXPIRED']);
+    await submitGoldLoanRequest(db, ops.actor, { appraisalId: await appraised(other.id), ...choice() });
+  });
+  it('BLOCK: refused while Aadhaar is unverified or the imported record is unchecked', async () => {
+    await updateSetting(db, md.actor, 'customers.flaggedLoanPolicy', 'BLOCK');
+    for (const flag of ['AADHAAR_UNVERIFIED', 'IMPORTED_UNCHECKED']) {
+      const c = await flagged(`Flag Block ${flag}`, [flag]);
+      const e = await submitGoldLoanRequest(db, ops.actor, { appraisalId: await appraised(c.id), ...choice() }).catch((x: unknown) => x);
+      expect(e).toBeInstanceOf(ValidationError);
+      expect((e as Error).message).toMatch(/blocks loans/);
+    }
+  });
+  it('WARN: allowed, and the flags are recorded on the request for the approvers', async () => {
+    await updateSetting(db, md.actor, 'customers.flaggedLoanPolicy', 'WARN');
+    const c = await flagged('Flag Warn', ['AADHAAR_UNVERIFIED', 'IMPORTED_UNCHECKED', 'NAME_MISMATCH']);
+    const r = await submitGoldLoanRequest(db, ops.actor, { appraisalId: await appraised(c.id), ...choice() });
+    const [row] = await db.select({ data: requests.data }).from(requests).where(eq(requests.id, r.requestId));
+    expect((row!.data as { riskFlagsWarned?: string[] }).riskFlagsWarned).toEqual(['AADHAAR_UNVERIFIED', 'IMPORTED_UNCHECKED']);
+  });
+  it('BLOCK again: a resubmit is refused too (the policy is checked again on every submit)', async () => {
+    await updateSetting(db, md.actor, 'customers.flaggedLoanPolicy', 'WARN');
+    const c = await flagged('Flag Resubmit', ['IMPORTED_UNCHECKED']);
+    const r = await submitGoldLoanRequest(db, ops.actor, { appraisalId: await appraised(c.id), ...choice() });
+    await sendBack(r.requestId);
+    await updateSetting(db, md.actor, 'customers.flaggedLoanPolicy', 'BLOCK');
+    const e = await resubmitGoldLoanRequest(db, ops.actor, { requestId: r.requestId, expectedVersion: await versionOf(r.requestId), ...choice() }).catch((x: unknown) => x);
+    expect((e as Error).message).toMatch(/blocks loans/);
+  });
+});

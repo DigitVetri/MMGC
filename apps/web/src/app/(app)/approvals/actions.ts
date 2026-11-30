@@ -1,7 +1,9 @@
 'use server';
 import { revalidatePath } from 'next/cache';
 import { getTranslations } from 'next-intl/server';
-import { cancelRequest, decideStep, reassignRequest, resubmitRequest } from '@mmgc/workflow';
+import { goldLoanRequestDataSchema } from '@mmgc/domain';
+import { resubmitGoldLoanRequest } from '@mmgc/lending';
+import { cancelRequest, decideStep, getRequest, reassignRequest, resubmitRequest } from '@mmgc/workflow';
 import type { ActionState } from '@/lib/action-state';
 import { gatedAction, int, str } from '@/server/action';
 
@@ -43,7 +45,20 @@ export async function cancelAction(_p: ActionState, fd: FormData): Promise<Actio
 export async function resubmitAction(_p: ActionState, fd: FormData): Promise<ActionState> {
   return gatedAction({ permission: 'requests.raise', idempotency: { form: fd, action: 'requests.resubmit' } }, async (user, db) => {
     const t = await getTranslations('workflow.resubmit');
-    await resubmitRequest(db, user.actor, { requestId: str(fd, 'requestId'), expectedVersion: int(fd, 'expectedVersion') });
+    const requestId = str(fd, 'requestId');
+    const expectedVersion = int(fd, 'expectedVersion');
+    const r = await getRequest(db, user.actor, requestId);
+    if (r.type === 'GOLD_LOAN') {
+      // Integration: a gold-loan request goes through the journey's resubmit, so every submit-time check runs again
+      // (gold rate age and approval, latest scheme version, eligibility, checklist, the flagged-customer policy).
+      const d = goldLoanRequestDataSchema.parse(r.data);
+      await resubmitGoldLoanRequest(db, user.actor, {
+        requestId, expectedVersion, schemeId: d.schemeId, schemeVersion: d.schemeVersion, schemeChoiceReason: d.schemeChoiceReason,
+        amountPaise: d.amountPaise, checklist: d.checklist,
+      });
+    } else {
+      await resubmitRequest(db, user.actor, { requestId, expectedVersion });
+    }
     revalidatePath('/approvals');
     return { message: t('done') };
   });

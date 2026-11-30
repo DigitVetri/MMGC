@@ -4,7 +4,7 @@ import { getFormatter, getTranslations } from 'next-intl/server';
 import { Banknote, Gem, type LucideIcon, Bike, ArrowLeftRight, RefreshCw, Scale, ShoppingBag, Unlock, Wallet } from 'lucide-react';
 import { formatGrams, formatINR, goldLoanRequestDataSchema } from '@mmgc/domain';
 import {
-  findJourneyCustomer, getJourneyAppraisal, goldLoanChecklist, journeyDocumentsOnFile, journeyRateCheck, journeySchemeTerms, listJourneyAppraisals,
+  findJourneyCustomer, flaggedLoanCheck, getJourneyAppraisal, goldLoanChecklist, journeyDocumentsOnFile, journeyRateCheck, journeySchemeTerms, listJourneyAppraisals,
   type JourneyAppraisal, type JourneyAppraisalRow,
 } from '@mmgc/lending';
 import { NotFoundError, can } from '@mmgc/platform';
@@ -271,6 +271,7 @@ export async function ChoiceView({ user, appraisalId }: { user: CurrentUser; app
         mode={{ kind: 'submit', appraisalId: a.id, appraisalVersion: a.version }}
         staffId={user.actor.staffId}
         customer={{ name: customer.fullName, cid: customer.cid }}
+        flagged={await flaggedLoanCheck(db, customer.id)}
         {...data}
       />
     </div>
@@ -438,6 +439,7 @@ export async function RequestStatusView({ user, requestId, useAppraisalId = null
                 headingLevel={3}
                 staffId={user.actor.staffId}
                 customer={{ name: r.customerName, cid: r.customerCid }}
+                flagged={await flaggedLoanCheck(getDb(), r.customerId)}
                 {...resubmit.steps.data}
               />
             </>

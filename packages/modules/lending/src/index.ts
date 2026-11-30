@@ -10,3 +10,4 @@ export * from './booking';
 export * from './gold-loan';
 export * from './loans';
 export * from './loan-documents';
+export * from './flagged';

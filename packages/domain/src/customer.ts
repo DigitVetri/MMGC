@@ -35,6 +35,12 @@ export type CustomerSource = (typeof CUSTOMER_SOURCES)[number];
 /** Risk flags shown on the customer. Stored as text[]; add new ones here. */
 export const RISK_FLAGS = ['AADHAAR_UNVERIFIED', 'DUPLICATE_OVERRIDDEN', 'NAME_MISMATCH', 'DOCUMENT_EXPIRED', 'IMPORTED_UNCHECKED'] as const;
 export type RiskFlag = (typeof RISK_FLAGS)[number];
+/**
+ * Decision 30 Nov: the flags the MD's customers.flaggedLoanPolicy is about (identity not established) — BLOCK refuses a
+ * loan while any is set, WARN shows them and records them on the request; unset refuses until the MD chooses.
+ */
+export const FLAGGED_LOAN_RISK_FLAGS = ['AADHAAR_UNVERIFIED', 'IMPORTED_UNCHECKED'] as const satisfies readonly RiskFlag[];
+export type FlaggedLoanRiskFlag = (typeof FLAGGED_LOAN_RISK_FLAGS)[number];
 
 /** Kinds of value kept encrypted in the KYC vault. */
 export const KYC_KINDS = ['AADHAAR', 'PAN', 'BANK_ACCOUNT'] as const;

@@ -424,9 +424,11 @@ describe('resubmit and cancel', () => {
     const r = await returnedRequest(id);
     await expect(cancelGoldLoanRequest(db, ops.actor, { requestId: r.id, expectedVersion: 1, reason: 'x' })).rejects.toThrow(ValidationError);
     await cancelGoldLoanRequest(db, ops.actor, { requestId: r.id, expectedVersion: 1, reason: 'Customer changed mind' });
-    expect(wf.cancelRequest).toHaveBeenCalledWith(db, ops.actor, { requestId: r.id, expectedVersion: 1, reason: 'Customer changed mind' });
+    // Both run in ONE transaction (integration), so they get the transaction, not the pool (real-C test: gold-loan-real-c).
+    expect(wf.cancelRequest.mock.calls[0]!.slice(1)).toEqual([ops.actor, { requestId: r.id, expectedVersion: 1, reason: 'Customer changed mind' }]);
     const [{ version }] = await db.select({ version: appraisals.version }).from(appraisals).where(eq(appraisals.id, id)) as [{ version: number }];
-    expect(freeAppraisalMock).toHaveBeenCalledWith(db, ops.actor, { appraisalId: id, expectedVersion: version, to: 'COMPLETED' });
+    expect(freeAppraisalMock.mock.calls[0]!.slice(1)).toEqual([ops.actor, { appraisalId: id, expectedVersion: version, to: 'COMPLETED' }]);
+    expect(freeAppraisalMock.mock.calls[0]![0]).toBe(wf.cancelRequest.mock.calls[0]![0]); // the same transaction
   });
 });
 

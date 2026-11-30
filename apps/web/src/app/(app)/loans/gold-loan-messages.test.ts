@@ -9,7 +9,7 @@ import {
   DOCUMENT_TYPES, FIRST_STUB_CYCLES, GOLD_LOT_LOCATIONS, GOLD_LOT_STATUSES, INELIGIBLE_REASONS, INTEREST_BASES, INTEREST_DUE_CYCLE_KINDS,
   LOAN_EVENT_KINDS, LOAN_STATUSES, MONTH_COUNTING_RULES, MONTHLY_TO_DAILY, PART_MONTH_APPLIES_ON, PART_MONTH_CHARGES, PENAL_BASES,
   PENAL_FROM, PENAL_START_RULES, PURITY_TEST_METHODS, ROUNDING_MODES, ROUNDING_SCOPES, ROUNDING_TIE_BREAKS,
-} from '@mmgc/domain';
+ FLAGGED_LOAN_RISK_FLAGS } from '@mmgc/domain';
 import type { AccrualProblem, JourneyRateCheck } from '@mmgc/lending';
 import { messages } from '@/i18n/messages';
 import { CHOICE_STEPS, JOURNEY_STEPS } from './new/journey-model';
@@ -80,6 +80,8 @@ describe('goldLoan messages', () => {
     const families: Record<string, readonly string[]> = {
       rate: Object.keys(rate),
       'loan.problems': Object.keys(problem),
+      flagged: ['WARN', 'BLOCK', 'UNSET'],
+      'flagged.flags': FLAGGED_LOAN_RISK_FLAGS,
       'loan.lineKinds': ACCRUAL_LINE_KINDS,
       steps: JOURNEY_STEPS,
       'choice.steps': CHOICE_STEPS,

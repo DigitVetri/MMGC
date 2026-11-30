@@ -1,7 +1,10 @@
 import Link from 'next/link';
 import { getTranslations } from 'next-intl/server';
+import { asc, eq, jewels } from '@mmgc/db';
 import { goldLoanRequestDataSchema } from '@mmgc/domain';
-import { Money } from '@mmgc/ui';
+import { jewelsValuedAboveTest } from '@mmgc/lending';
+import { Alert, Money } from '@mmgc/ui';
+import { getDb } from '@/server/db';
 
 /**
  * One-screen summary of what a request asks for, per request type (the slot on the Approvals panel). Stage 3b adds its
@@ -18,6 +21,11 @@ async function GoldLoanSummary({ data, appraisalId }: { data: unknown; appraisal
   if (!parsed.success) return null;
   const d = parsed.data;
   const withUs = d.checklist.filter((c) => c.status === 'WITH_US').length;
+  // B (integration): jewels valued above their tested purity are highlighted for the check and approval steps.
+  const above = appraisalId
+    ? jewelsValuedAboveTest(await getDb().select({ lineNo: jewels.lineNo, description: jewels.description, purityPpt: jewels.purityPpt, testedPurityPpt: jewels.testedPurityPpt })
+      .from(jewels).where(eq(jewels.appraisalId, appraisalId)).orderBy(asc(jewels.lineNo)))
+    : [];
   const row = (label: string, value: React.ReactNode) => (
     <div className="flex items-baseline justify-between gap-3 py-1.5">
       <dt className="text-sm text-muted">{label}</dt>
@@ -25,6 +33,15 @@ async function GoldLoanSummary({ data, appraisalId }: { data: unknown; appraisal
     </div>
   );
   return (
+    <div className="space-y-2">
+    {d.riskFlagsWarned && (
+      <Alert tone="warn">{t('flaggedWarned', { flags: d.riskFlagsWarned.map((f) => t(`flags.${f}`)).join(', ') })}</Alert>
+    )}
+    {above.length > 0 && (
+      <Alert tone="warn">
+        {t('valuedAboveTest', { lines: above.map((j) => t('valuedAboveTestLine', { line: j.lineNo, description: j.description, valued: j.purityPpt, tested: j.testedPurityPpt })).join('; ') })}
+      </Alert>
+    )}
     <dl className="divide-y divide-line">
       {row(t('amount'), <Money paise={d.amountPaise} />)}
       {row(t('eligible'), <Money paise={d.eligiblePaise} />)}
@@ -37,5 +54,6 @@ async function GoldLoanSummary({ data, appraisalId }: { data: unknown; appraisal
         </Link>
       ))}
     </dl>
+    </div>
   );
 }

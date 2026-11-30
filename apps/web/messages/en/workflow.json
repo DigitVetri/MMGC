@@ -127,7 +127,14 @@
     "checklistValue": "{withUs} of {total}",
     "appraisal": "Appraisal",
     "openAppraisal": "Open the appraisal",
-    "none": "—"
+    "none": "—",
+    "flaggedWarned": "Flagged customer ({flags}): raised under the MD’s “warn” policy for flagged customers.",
+    "flags": {
+      "AADHAAR_UNVERIFIED": "Aadhaar not verified",
+      "IMPORTED_UNCHECKED": "imported record not yet checked by Compliance"
+    },
+    "valuedAboveTest": "Valued above the tested purity — check these jewels: {lines}.",
+    "valuedAboveTestLine": "line {line} ({description}) valued at {valued}, tested {tested}"
   },
   "decide": {
     "title": "Your decision",

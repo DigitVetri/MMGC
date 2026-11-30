@@ -12,6 +12,7 @@ import {
   ConflictError, NotFoundError, ValidationError, assertCan, getRequiredSetting, recordAudit, toAuditJson, type Actor,
 } from '@mmgc/platform';
 import { approvedGoldRatesOn } from './appraisal';
+import { assertFlaggedLoanPolicy } from './flagged';
 import { nextGoldLotNo, nextLoanSubHead } from './loan-series';
 import type { BookedLoan, BookGoldLoanInput } from './types-3a';
 
@@ -41,6 +42,8 @@ export async function bookGoldLoan(tx: Tx, actor: Actor, input: BookGoldLoanInpu
   const data = goldLoanRequestDataSchema.safeParse(r.data);
   if (!data.success) throw new ValidationError('This request’s details could not be read. Ask the person who raised it to check it.');
   const d = data.data;
+  // Decision 30 Nov: the MD's flagged-customer policy is checked again at booking (a flag may have appeared since).
+  await assertFlaggedLoanPolicy(tx, r.customerId);
 
   const [p] = await tx.select().from(payouts).where(eq(payouts.id, input.payoutId)).for('update');
   if (!p || p.requestId !== r.id) throw new NotFoundError('This payout was not found for the request.');

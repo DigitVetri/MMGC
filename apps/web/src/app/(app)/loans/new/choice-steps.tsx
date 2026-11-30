@@ -35,7 +35,7 @@ const STATUSES: ChecklistStatus[] = ['WITH_US', 'WITH_CUSTOMER', 'NOT_MARKED'];
 const rupees = (paise: string | bigint) => formatINR(typeof paise === 'bigint' ? paise : BigInt(paise));
 
 export function ChoiceSteps({
-  mode, staffId, customer, appraisal, offers, checklist, headingLevel = 2,
+  mode, staffId, customer, appraisal, offers, checklist, headingLevel = 2, flagged = null,
 }: {
   mode: ChoiceMode;
   staffId: string;
@@ -45,6 +45,8 @@ export function ChoiceSteps({
   checklist: { label: string; items: ChecklistItem[] } | null;
   /** 3 when the steps sit under the page's own section heading (resubmit). */
   headingLevel?: 2 | 3;
+  /** Decision 30 Nov: the MD's flagged-customer policy and the customer's flags (shown on the review step). */
+  flagged?: { policy: 'BLOCK' | 'WARN' | 'UNSET'; flags: string[] } | null;
 }) {
   const t = useTranslations('goldLoan');
   const tc = useTranslations('common');
@@ -303,6 +305,11 @@ export function ChoiceSteps({
               <input type="hidden" name="amount" value={choice.amount} />
               <input type="hidden" name="checklist" value={JSON.stringify(checklistPayload(choice, items))} />
 
+              {flagged && flagged.flags.length > 0 && (
+                <Alert tone={flagged.policy === 'WARN' ? 'warn' : 'danger'}>
+                  {t(`flagged.${flagged.policy}`, { flags: flagged.flags.map((f) => t(`flagged.flags.${f}`)).join(', ') })}
+                </Alert>
+              )}
               <dl className="divide-y divide-line rounded-lg border border-line">
                 <Row label={t('review.customer')}>{customer.name} · <span className="tabular-nums">{customer.cid}</span></Row>
                 <Row label={t('review.gold')}>

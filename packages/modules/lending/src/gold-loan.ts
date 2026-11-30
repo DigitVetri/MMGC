@@ -12,6 +12,7 @@ import {
 import {
   NotFoundError, SettingNotSetError, StaleEditError, ValidationError, assertCan, branchScope, getRequiredSetting, getSetting, parseInput, recordAudit, type Actor,
 } from '@mmgc/platform';
+import { assertFlaggedLoanPolicy } from './flagged';
 import { cancelRequest, raiseRequest, resubmitRequest } from '@mmgc/workflow';
 import { freeAppraisal } from './appraisal';
 import { currentGoldRates } from './gold-rates';
@@ -297,7 +298,8 @@ export async function submitGoldLoanRequest(db: DbOrTx, actor: Actor, input: unk
     const held = await openRequestOn(tx, a.id);
     if (held) throw new ValidationError(`This appraisal is still on request ${held.ref}. Open that request to send it again, or cancel it first.`);
     await assertRatesCurrent(tx, a, todayIST());
-    const data = await buildRequestData(tx, a, v);
+    const warned = await assertFlaggedLoanPolicy(tx, a.customerId);
+    const data = { ...(await buildRequestData(tx, a, v)), ...(warned.length ? { riskFlagsWarned: warned } : {}) };
     await tx.update(appraisals).set({ status: 'USED', version: sql`${appraisals.version} + 1` }).where(eq(appraisals.id, a.id));
     const r = await raiseRequest(tx, actor, {
       type: 'GOLD_LOAN', customerId: a.customerId, amountPaise: data.amountPaise, appraisalId: a.id, loanId: null, data,
@@ -361,7 +363,8 @@ export async function resubmitGoldLoanRequest(db: DbOrTx, actor: Actor, input: u
     }
   }
   await assertRatesCurrent(db, a, todayIST());
-  const data = await buildRequestData(db, a, v);
+  const warned = await assertFlaggedLoanPolicy(db, r.customerId);
+  const data = { ...(await buildRequestData(db, a, v)), ...(warned.length ? { riskFlagsWarned: warned } : {}) };
   await resubmitRequest(db, actor, {
     requestId: r.id, expectedVersion: v.expectedVersion, data, amountPaise: data.amountPaise, ...(switching ? { appraisalId: a.id } : {}),
   });
@@ -381,10 +384,13 @@ export async function cancelGoldLoanRequest(db: DbOrTx, actor: Actor, input: unk
     .from(requests)
     .where(and(eq(requests.id, v.requestId), scope ? eq(requests.branchId, scope) : undefined));
   if (!r || r.type !== 'GOLD_LOAN') throw new NotFoundError('This request was not found.');
-  await cancelRequest(db, actor, { requestId: r.id, expectedVersion: v.expectedVersion, reason: v.reason });
-  if (!r.appraisalId) return;
-  const [a] = await db.select({ status: appraisals.status, version: appraisals.version }).from(appraisals).where(eq(appraisals.id, r.appraisalId));
-  if (a?.status === 'USED') await freeAppraisal(db, actor, { appraisalId: r.appraisalId, expectedVersion: a.version, to: 'COMPLETED' });
+  // Integration: C's cancel and B's freeAppraisal in ONE transaction — never a cancelled request on a USED appraisal.
+  await db.transaction(async (tx) => {
+    await cancelRequest(tx, actor, { requestId: r.id, expectedVersion: v.expectedVersion, reason: v.reason });
+    if (!r.appraisalId) return;
+    const [a] = await tx.select({ status: appraisals.status, version: appraisals.version }).from(appraisals).where(eq(appraisals.id, r.appraisalId)).for('update');
+    if (a?.status === 'USED') await freeAppraisal(tx, actor, { appraisalId: r.appraisalId, expectedVersion: a.version, to: 'COMPLETED' });
+  });
 }
 
 // ---------- Reads for the journey screens (requests.raise, branch-scoped) ----------
