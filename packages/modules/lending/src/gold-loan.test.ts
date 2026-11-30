@@ -95,7 +95,7 @@ describe('gold rate checks at submit (same rules as booking)', () => {
       expect(e).toBeInstanceOf(ValidationError);
       expect((e as Error).message).toMatch(/oldest gold rate/);
       expect((await d2.select({ s: appraisals.status }).from(appraisals).where(eq(appraisals.id, id)))[0]!.s).toBe('COMPLETED');
-      expect(await journeyRateCheck(d2, todayIST(), todayIST())).toEqual({ state: 'NOT_SET', maxRateAgeDays: null, lastDay: null });
+      expect(await journeyRateCheck(d2, todayIST(), todayIST())).toEqual({ state: 'NOT_SET', maxRateAgeDays: null, lastDay: null, revisedPurities: [] });
       expect(wf.raiseRequest).not.toHaveBeenCalled();
     } finally {
       await t2.drop();
@@ -107,16 +107,22 @@ describe('gold rate checks at submit (same rules as booking)', () => {
     expect((await errorOf(submit(old))).message).toMatch(/Appraise the gold again/);
     const { id: ok } = await completed({}, customer.id, addDays(today, -1));
     await submit(ok);
-    expect(await journeyRateCheck(db, addDays(today, -1), today)).toEqual({ state: 'LAST_DAY', maxRateAgeDays: 1, lastDay: today });
+    expect(await journeyRateCheck(db, addDays(today, -1), today)).toEqual({ state: 'LAST_DAY', maxRateAgeDays: 1, lastDay: today, revisedPurities: [] });
     expect(await journeyRateCheck(db, today, today)).toMatchObject({ state: 'OK', lastDay: addDays(today, 1) });
     expect(await journeyRateCheck(db, addDays(today, -2), today)).toMatchObject({ state: 'TOO_OLD' });
   });
   it('refuses when the pinned rate is no longer the approved rate of its date (a later approval revised it)', async () => {
     const day = addDays(todayIST(), -1);
     const { id } = await completed({}, customer.id, day);
+    expect(await journeyRateCheck(db, day, todayIST(), id)).toMatchObject({ state: 'LAST_DAY', revisedPurities: [] });
     await seedApprovedRate(db, day, md.id, { fresh: true, ratePaisePerGram: 730_000n });
     expect((await errorOf(submit(id))).message).toMatch(/no longer the approved rate/);
     expect(await statusOf(id)).toBe('COMPLETED');
+    // The screen's note says so too (never "can be booked until …" on a revised rate).
+    expect(await journeyRateCheck(db, day, todayIST(), id)).toMatchObject({ state: 'REVISED', revisedPurities: [916] });
+    // Without the appraisal only the age is checked; too old is reported before a revision.
+    expect(await journeyRateCheck(db, day, todayIST())).toMatchObject({ state: 'LAST_DAY', revisedPurities: [] });
+    expect(await journeyRateCheck(db, day, addDays(todayIST(), 1), id)).toMatchObject({ state: 'TOO_OLD', revisedPurities: [] });
   });
   it('refuses a scheme version that is not the scheme’s latest (controller decision)', async () => {
     const s = await insertTestScheme(db, concernId);
@@ -134,6 +140,18 @@ describe('submitGoldLoanRequest', () => {
     const rejected = results.find((r) => r.status === 'rejected') as PromiseRejectedResult;
     expect(String(rejected.reason)).toMatch(/already used/);
     expect(wf.raiseRequest).toHaveBeenCalledTimes(1);
+  });
+  it('refuses an appraisal still held by an open request (freed while its request was sent back), naming the request', async () => {
+    const { id } = await completed();
+    const [held] = await db.insert(requests).values({
+      ref: `REQ${String(Math.floor(Math.random() * 900_000) + 100_000)}`, type: 'GOLD_LOAN', chainVersion: 2, customerId: customer.id, branchId: hoId,
+      status: 'RETURNED', appraisalId: id, amountPaise: 9_000_000n, raisedBy: ops.id, data: {},
+    }).returning();
+    const e = await errorOf(submit(id));
+    expect(e.message).toBe(`This appraisal is still on request ${held!.ref}. Open that request to send it again, or cancel it first.`);
+    expect(wf.raiseRequest).not.toHaveBeenCalled();
+    expect(await statusOf(id)).toBe('COMPLETED');
+    expect((await getJourneyAppraisal(db, ops.actor, id)).openRequest).toEqual({ id: held!.id, ref: held!.ref });
   });
   it('audits the appraisal being taken by the request (COMPLETED → USED)', async () => {
     const { id } = await completed();
@@ -447,6 +465,7 @@ describe('journey reads', () => {
     const a = await getJourneyAppraisal(db, ops.actor, id);
     expect(a).toMatchObject({ status: 'COMPLETED', jewelCount: 2, valuation: { totalNetMg: 20_000, metalValuePaise: '14400000' } });
     expect(a.eligibility?.bestFit?.schemeId).toBe(schemeA.schemeId);
+    expect(a.openRequest).toBeNull();
     await expect(getJourneyAppraisal(db, opsB2.actor, id)).rejects.toThrow(NotFoundError);
     await expect(getJourneyAppraisal(db, ops.actor, 'nope')).rejects.toThrow(NotFoundError);
   });

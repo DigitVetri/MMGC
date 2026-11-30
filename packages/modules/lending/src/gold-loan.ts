@@ -73,37 +73,68 @@ const choiceColumns = {
   rateDate: appraisals.rateDate, eligibility: appraisals.eligibility,
 };
 
-/** Where an appraisal's gold rate stands against setting appraisal.maxRateAgeDays (for the journey's warning). */
+/** Where an appraisal's gold rate stands for booking (the journey's note / warning, and the refusals at submit). */
 export interface JourneyRateCheck {
-  /** NOT_SET = no MD has set the setting (submit is refused); LAST_DAY = today is the last day it can be used. */
-  state: 'OK' | 'LAST_DAY' | 'TOO_OLD' | 'NOT_SET';
+  /**
+   * NOT_SET = no MD has set appraisal.maxRateAgeDays; TOO_OLD = older than it; REVISED = a later approval replaced a
+   * pinned rate of that date (only with an appraisal); LAST_DAY = today is the last usable day; OK. Submit is refused for
+   * NOT_SET, TOO_OLD and REVISED.
+   */
+  state: 'OK' | 'LAST_DAY' | 'TOO_OLD' | 'NOT_SET' | 'REVISED';
   maxRateAgeDays: number | null;
   /** The last business date a loan may be booked on this rate (null while the setting is not set). */
   lastDay: string | null;
+  /** Purities whose pinned rate is no longer the approved rate of the rate date (empty without an appraisal). */
+  revisedPurities: number[];
 }
 
-/** appraisal.maxRateAgeDays (required, no default) against the appraisal's rate date, as booking (track D) reads it. */
-export async function journeyRateCheck(db: DbOrTx, rateDate: string, today: string = todayIST()): Promise<JourneyRateCheck> {
+/**
+ * The purities of the appraisal's jewels whose pinned rate is not (or no longer) the approved rate of `rateDate`: same
+ * order as currentGoldRates — decided, then proposed, then id — restricted to that date (booking, track D, checks the same).
+ */
+async function revisedPurities(db: DbOrTx, appraisalId: string, rateDate: string): Promise<number[]> {
+  const [pinned, purities, current] = await Promise.all([
+    db.select({ purity: appraisalGoldRates.purity, goldRateId: appraisalGoldRates.goldRateId, status: goldRates.status, rateDate: goldRates.rateDate })
+      .from(appraisalGoldRates).innerJoin(goldRates, eq(goldRates.id, appraisalGoldRates.goldRateId))
+      .where(eq(appraisalGoldRates.appraisalId, appraisalId)),
+    db.selectDistinct({ purity: jewels.purityPpt }).from(jewels).where(eq(jewels.appraisalId, appraisalId)),
+    // TODO(G): swap to approvedGoldRatesOn(db, rateDate, purities) (track B's shared helper, same ordering) at integration.
+    currentGoldRates(db, rateDate),
+  ]);
+  return purities.map((p) => p.purity).sort((x, y) => x - y).filter((purity) => {
+    const pin = pinned.find((p) => p.purity === purity);
+    const approved = current.find((c) => c.purity === purity);
+    return !pin || pin.status !== 'APPROVED' || pin.rateDate !== rateDate || !approved || approved.rateDate !== rateDate || approved.id !== pin.goldRateId;
+  });
+}
+
+/**
+ * appraisal.maxRateAgeDays (required, no default) against the rate date, as booking (track D) reads it; with
+ * `appraisalId`, also whether its pinned rates are still the approved rates of that date.
+ */
+export async function journeyRateCheck(db: DbOrTx, rateDate: string, today: string = todayIST(), appraisalId?: string): Promise<JourneyRateCheck> {
   let maxAge: number;
   try {
     maxAge = await getRequiredSetting(db, 'appraisal.maxRateAgeDays');
   } catch (e) {
-    if (e instanceof SettingNotSetError) return { state: 'NOT_SET', maxRateAgeDays: null, lastDay: null };
+    if (e instanceof SettingNotSetError) return { state: 'NOT_SET', maxRateAgeDays: null, lastDay: null, revisedPurities: [] };
     throw e;
   }
   const lastDay = addDays(rateDate, maxAge);
-  return { state: lastDay < today ? 'TOO_OLD' : lastDay === today ? 'LAST_DAY' : 'OK', maxRateAgeDays: maxAge, lastDay };
+  if (lastDay < today) return { state: 'TOO_OLD', maxRateAgeDays: maxAge, lastDay, revisedPurities: [] };
+  const revised = appraisalId ? await revisedPurities(db, appraisalId, rateDate) : [];
+  const state = revised.length > 0 ? 'REVISED' : lastDay === today ? 'LAST_DAY' : 'OK';
+  return { state, maxRateAgeDays: maxAge, lastDay, revisedPurities: revised };
 }
 
 /**
  * The same gold-rate refusals as booking (bookGoldLoan, track D), caught before the request goes for approval:
  * the appraisal's rate date must be within appraisal.maxRateAgeDays of today (refused while the setting is not set),
- * and every purity's pinned rate must still be the approved rate of that date (a later approval of the same day
- * replaces it — same order as currentGoldRates: decided, then proposed, then id).
+ * and every purity's pinned rate must still be the approved rate of that date (a later approval of the same day replaces it).
  */
 async function assertRatesCurrent(db: DbOrTx, a: AppraisalForChoice, today: string): Promise<void> {
   if (!a.rateDate) throw new ValidationError('This appraisal has no gold rate. Ask the appraiser to complete it again.');
-  const check = await journeyRateCheck(db, a.rateDate, today);
+  const check = await journeyRateCheck(db, a.rateDate, today, a.id);
   if (check.state === 'NOT_SET') {
     throw new ValidationError('An MD must first set the oldest gold rate a loan may use (Appraisals → Settings → Age of the gold rate at booking).');
   }
@@ -112,23 +143,18 @@ async function assertRatesCurrent(db: DbOrTx, a: AppraisalForChoice, today: stri
       `The appraisal used the gold rate of ${a.rateDate}, more than ${check.maxRateAgeDays} day(s) ago. Appraise the gold again at today's rate.`,
     );
   }
-  const [pinned, purities, current] = await Promise.all([
-    db.select({ purity: appraisalGoldRates.purity, goldRateId: appraisalGoldRates.goldRateId, status: goldRates.status, rateDate: goldRates.rateDate })
-      .from(appraisalGoldRates).innerJoin(goldRates, eq(goldRates.id, appraisalGoldRates.goldRateId))
-      .where(eq(appraisalGoldRates.appraisalId, a.id)),
-    db.selectDistinct({ purity: jewels.purityPpt }).from(jewels).where(eq(jewels.appraisalId, a.id)),
-    // TODO(G): swap to approvedGoldRatesOn(db, a.rateDate, purities) (track B's shared helper, same ordering) at integration.
-    currentGoldRates(db, a.rateDate),
-  ]);
-  for (const { purity } of purities) {
-    const pin = pinned.find((p) => p.purity === purity);
-    const approved = current.find((c) => c.purity === purity);
-    if (!pin || pin.status !== 'APPROVED' || pin.rateDate !== a.rateDate || !approved || approved.rateDate !== a.rateDate || approved.id !== pin.goldRateId) {
-      throw new ValidationError(
-        `The ${purity} gold rate the appraisal used is no longer the approved rate of ${a.rateDate}. Appraise the gold again at the approved rate.`,
-      );
-    }
+  if (check.state === 'REVISED') {
+    throw new ValidationError(
+      `The ${check.revisedPurities.join(', ')} gold rate the appraisal used is no longer the approved rate of ${a.rateDate}. Appraise the gold again at the approved rate.`,
+    );
   }
+}
+
+/** A PENDING / RETURNED request that still holds the appraisal (one open request per appraisal). */
+async function openRequestOn(db: DbOrTx, appraisalId: string): Promise<{ id: string; ref: string } | null> {
+  const [r] = await db.select({ id: requests.id, ref: requests.ref }).from(requests)
+    .where(and(eq(requests.appraisalId, appraisalId), inArray(requests.status, ['PENDING', 'RETURNED'])));
+  return r ?? null;
 }
 
 /**
@@ -267,6 +293,9 @@ export async function submitGoldLoanRequest(db: Db, actor: Actor, input: unknown
     if (!a) throw new NotFoundError('This appraisal was not found.');
     assertCan(actor, 'requests.raise', { branchId: a.branchId });
     if (a.status !== 'COMPLETED') throw new ValidationError(STATUS_MESSAGE[a.status]);
+    // Freed back to COMPLETED while its own request is sent back: that request still holds it.
+    const held = await openRequestOn(tx, a.id);
+    if (held) throw new ValidationError(`This appraisal is still on request ${held.ref}. Open that request to send it again, or cancel it first.`);
     await assertRatesCurrent(tx, a, todayIST());
     const data = await buildRequestData(tx, a, v);
     await tx.update(appraisals).set({ status: 'USED', version: sql`${appraisals.version} + 1` }).where(eq(appraisals.id, a.id));
@@ -318,8 +347,7 @@ export async function resubmitGoldLoanRequest(db: Db, actor: Actor, input: unkno
       throw new ValidationError('This appraisal is not completed, or another request already uses it. Choose another.', { appraisalId: 'Choose a completed appraisal' });
     }
     // Freed back to COMPLETED while its own request is sent back: that request still holds it (one open request per appraisal).
-    const [busy] = await db.select({ ref: requests.ref }).from(requests)
-      .where(and(eq(requests.appraisalId, a.id), inArray(requests.status, ['PENDING', 'RETURNED'])));
+    const busy = await openRequestOn(db, a.id);
     if (busy) {
       throw new ValidationError(`This appraisal is still on request ${busy.ref}. Cancel that request first, or choose another appraisal.`, {
         appraisalId: 'Choose an appraisal no other request uses',
@@ -452,6 +480,8 @@ export interface JourneyAppraisal {
   eligibility: AppraisalEligibilitySnapshot | null;
   jewelCount: number;
   version: number;
+  /** A PENDING / RETURNED request still holding it (then the journey links to that request instead of the steps). */
+  openRequest: { id: string; ref: string } | null;
 }
 
 /** One appraisal with its frozen valuation and per-scheme eligibility, for the scheme and amount steps. */
@@ -468,7 +498,10 @@ export async function getJourneyAppraisal(db: DbOrTx, actor: Actor, appraisalId:
     .leftJoin(staff, eq(staff.id, appraisals.appraiserStaffId))
     .where(and(eq(appraisals.id, appraisalId), scope ? eq(appraisals.branchId, scope) : undefined));
   if (!a) throw new NotFoundError('This appraisal was not found.');
-  const [{ n } = { n: 0 }] = await db.select({ n: count() }).from(jewels).where(eq(jewels.appraisalId, a.id));
+  const [[{ n } = { n: 0 }], openRequest] = await Promise.all([
+    db.select({ n: count() }).from(jewels).where(eq(jewels.appraisalId, a.id)),
+    openRequestOn(db, a.id),
+  ]);
   const valuation = appraisalValuationSchema.safeParse(a.valuation);
   const eligibility = appraisalEligibilitySchema.safeParse(a.eligibility);
   return {
@@ -477,6 +510,7 @@ export async function getJourneyAppraisal(db: DbOrTx, actor: Actor, appraisalId:
     eligibility: eligibility.success ? eligibility.data : null,
     jewelCount: Number(n),
     version: a.version,
+    openRequest,
   };
 }
 
