@@ -11,3 +11,4 @@ export * from './gold-loan';
 export * from './loans';
 export * from './loan-documents';
 export * from './flagged';
+export * from './approval-summary';

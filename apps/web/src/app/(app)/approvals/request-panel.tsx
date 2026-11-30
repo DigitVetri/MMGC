@@ -1,16 +1,17 @@
 import Link from 'next/link';
 import { goldLoanRequestHref } from '@/lib/loan-links';
 import { getFormatter, getTranslations } from 'next-intl/server';
+import type { Actor } from '@mmgc/platform';
 import type { RequestDetail } from '@mmgc/workflow';
 import { Alert, Badge, Money, buttonClass, type BadgeTone } from '@mmgc/ui';
 import { humanStep } from '../admin/workflow/chain-preview';
-import { CancelForm, DecideForm, ReassignForm, ResubmitForm, type ReassignOption } from './request-forms';
+import { CancelForm, CloseForm, DecideForm, ReassignForm, ResubmitForm, type ReassignOption } from './request-forms';
 import { RequestTypeSummary } from './request-summaries';
 
 const STATE_TONE: Record<RequestDetail['plannedSteps'][number]['state'], BadgeTone> = { DONE: 'ok', CURRENT: 'gold', WAITING: 'neutral', SKIPPED: 'neutral' };
 
 /** The detail of one request in the Approvals side panel (server-rendered; forms are client components). */
-export async function RequestPanel({ r, people, roles }: { r: RequestDetail; people: ReassignOption[]; roles: ReassignOption[] }) {
+export async function RequestPanel({ r, people, roles, actor }: { r: RequestDetail; people: ReassignOption[]; roles: ReassignOption[]; actor: Actor }) {
   const t = await getTranslations('workflow');
   const tAll = await getTranslations();
   const format = await getFormatter();
@@ -46,7 +47,7 @@ export async function RequestPanel({ r, people, roles }: { r: RequestDetail; peo
       {section(t('panel.summary'), (
         <>
           {r.amountPaise !== null && r.type !== 'GOLD_LOAN' && <p className="text-lg font-semibold"><Money paise={r.amountPaise} /></p>}
-          <RequestTypeSummary type={r.type} data={r.data} appraisalId={r.appraisalId} />
+          <RequestTypeSummary type={r.type} data={r.data} appraisalId={r.appraisalId} actor={actor} />
         </>
       ), `sum-${r.id}`)}
 
@@ -119,6 +120,7 @@ export async function RequestPanel({ r, people, roles }: { r: RequestDetail; peo
       ), `hist-${r.id}`)}
 
       {r.can.cancel && section(t('cancel.title'), <CancelForm {...target} />, `can-${r.id}`)}
+      {r.can.close && section(t('close.title'), <CloseForm {...target} />, `close-${r.id}`)}
     </div>
   );
 }

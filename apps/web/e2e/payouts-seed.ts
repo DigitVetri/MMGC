@@ -45,7 +45,15 @@ export async function seedWorld(db: Db): Promise<SeedWorld> {
   const appraiser = await staffId(db, E2E.appraiser.mobile);
   const accounts1 = await staffId(db, E2E.accounts1.mobile);
   const [concern] = await db.execute<{ id: string }>(sql`SELECT id FROM concerns WHERE code = 'GRC'`).then((r) => r.rows);
-  await ensureSetting(db, 'loan.series', [{ concernCode: 'GRC', loanType: 'GOLD', prefix: 'GRC', nextNumber: 1, padding: 4 }], md.id);
+  // GRC's series, added to whatever other specs saved (the gold-loan specs add and remove their own concern's series).
+  const [series] = await db.select().from(settings).where(eq(settings.key, 'loan.series')).orderBy(desc(settings.version)).limit(1);
+  const list = (series?.value ?? []) as { concernCode: string; loanType: string }[];
+  if (!list.some((x) => x.concernCode === 'GRC' && x.loanType === 'GOLD')) {
+    await db.insert(settings).values({
+      key: 'loan.series', version: (series?.version ?? 0) + 1, createdBy: md.id,
+      value: [...list, { concernCode: 'GRC', loanType: 'GOLD', prefix: 'GRC', nextNumber: 1, padding: 4 }],
+    });
+  }
   await ensureSetting(db, 'appraisal.maxRateAgeDays', 3, md.id);
   await ensureFinalAgreement(db, md.id);
   let [c] = await db.select({ id: customers.id }).from(customers).where(eq(customers.cid, 'CID00090001'));

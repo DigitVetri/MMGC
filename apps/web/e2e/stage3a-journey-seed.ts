@@ -47,7 +47,12 @@ export async function seedJourney(): Promise<JourneySeed> {
     const [ho] = await db.select().from(branches).where(eq(branches.code, 'HO'));
     // Required settings with no default — an MD's choices; test values (not MMGC rules).
     await ensureSetting(db, 'appraisal.maxRateAgeDays', 3, md.id);
-    await ensureSetting(db, 'appraisal.bestFitRule', 'HIGHEST_ELIGIBLE_AMOUNT', md.id);
+    // Final review M7: the scheme-choice reason step must run every time, so the rule is pinned (a new version when
+    // another spec saved a different one; appraisal.spec reads whatever rule is current).
+    const [rule] = await db.select().from(settings).where(eq(settings.key, 'appraisal.bestFitRule')).orderBy(desc(settings.version)).limit(1);
+    if (rule?.value !== 'HIGHEST_ELIGIBLE_AMOUNT') {
+      await db.insert(settings).values({ key: 'appraisal.bestFitRule', version: (rule?.version ?? 0) + 1, value: 'HIGHEST_ELIGIBLE_AMOUNT', createdBy: md.id });
+    }
     await ensureFinalAgreement(db, md.id); // decision Q4: booking needs a FINAL agreement
     await ensureSetting(db, 'loan.series', [{ concernCode: CONCERN.code, loanType: 'GOLD', prefix: 'EJ', nextNumber: 1, padding: 5 }], md.id);
     const [series] = await db.select().from(settings).where(eq(settings.key, 'loan.series')).orderBy(desc(settings.version)).limit(1);

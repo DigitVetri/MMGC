@@ -33,6 +33,8 @@ const EXPECTED: Record<Permission, readonly Role[]> = {
   'requests.check': ['OH', 'APPRAISER'],
   'requests.approve.oh': ['MD', 'OH'],
   'requests.approve.md': ['MD'],
+  // Product owner, 30 Nov (Q1): an OH or MD (not the raiser) closes an approved request before its payout.
+  'requests.close': ['MD', 'OH'],
   'payout.prepare': ['ACCOUNTS'],
   'payout.check': ['OH', 'ACCOUNTS'],
   'loans.book': ['OH', 'ACCOUNTS'],

@@ -1,21 +1,23 @@
 // Owner: 3a track F. Direct database seeding for the gold-loan journey and loan-page specs (the full journey through
 // the other tracks' screens is the integration spec's). Every run uses fresh codes, CIDs and loan numbers.
-// Isolation from the other specs on the shared E2E database: everything sits under a concern of its own (E2EF). It is
+// Isolation from the other specs on the shared E2E database: everything sits under a concern of its own (EGLF). It is
 // switched on while a spec runs (G-1: no lending under an inactive concern) and switched off again, with the run's
 // schemes, after use (retireGoldLoanSeed), so appraisals in other specs never see them as candidates. The appraisals
 // are pinned to the approved 916 rate of today (G-2), so a submit on them passes the gold-rate checks.
 import { createHash, randomInt, randomUUID } from 'node:crypto';
 import {
   and, appraisalGoldRates, appraisals, approvalChainVersions, branches, concerns, createDb, desc, goldRates, customers, documentTemplateVersions, documents, eq, generatedDocuments, goldLots, inArray, jewels,
-  loanEvents, loans, max, requests, schemeVersions, schemes, staff,
+  loanEvents, loans, max, requests, schemeVersions, schemes, settings, staff,
 } from '@mmgc/db';
 import { TEST_SCHEME_CONFIG_V2 } from '@mmgc/db/testing';
 import { todayIST } from '@mmgc/domain';
 import { E2E_DATABASE_URL } from './env';
+import { ensureFinalAgreement } from './agreement-seed';
 import { E2E } from './fixtures';
 
 /** The concern the gold-loan specs seed under (never one the other specs use). */
-const CONCERN = { code: 'E2EF', name: 'E2E gold-loan specs' };
+// Letters only: loan.series names concerns by a 2–6 letter code (a submit needs the concern's series, final review I2).
+const CONCERN = { code: 'EGLF', name: 'E2E gold-loan specs' };
 
 export interface GoldLoanSeed {
   run: string;
@@ -45,6 +47,16 @@ export async function seedGoldLoan(): Promise<GoldLoanSeed> {
     await db.update(concerns).set({ active: true }).where(eq(concerns.code, CONCERN.code));
     const [concern] = await db.select().from(concerns).where(eq(concerns.code, CONCERN.code));
     const [md] = await db.select().from(staff).where(eq(staff.mobile, E2E.md1.mobile));
+    await ensureFinalAgreement(db, md!.id); // decision Q4: submit and booking need a FINAL agreement
+    // Booking set-up checked at submit (final review I2): this concern's loan number series (test values), appended.
+    const [series] = await db.select().from(settings).where(eq(settings.key, 'loan.series')).orderBy(desc(settings.version)).limit(1);
+    const list = (series?.value ?? []) as { concernCode: string }[];
+    if (!list.some((x) => x.concernCode === CONCERN.code)) {
+      await db.insert(settings).values({
+        key: 'loan.series', version: (series?.version ?? 0) + 1, createdBy: md!.id,
+        value: [...list, { concernCode: CONCERN.code, loanType: 'GOLD', prefix: 'EGLF', nextNumber: 1, padding: 5 }],
+      });
+    }
     const [appraiser] = await db.select().from(staff).where(eq(staff.mobile, E2E.appraiser.mobile));
     const [ops] = await db.select().from(staff).where(eq(staff.mobile, E2E.operations.mobile));
     const scheme = async (code: string, name: string) => {
@@ -165,6 +177,16 @@ export async function retireGoldLoanSeed(seed: GoldLoanSeed | undefined): Promis
   try {
     await db.update(schemes).set({ active: false }).where(inArray(schemes.id, [seed.schemeA, seed.schemeB]));
     await db.update(concerns).set({ active: false }).where(eq(concerns.code, CONCERN.code));
+    // Its loan series goes too: the settings screen offers only active concerns, so a series of a switched-off concern
+    // would break the next save there (settings.spec).
+    const [series] = await db.select().from(settings).where(eq(settings.key, 'loan.series')).orderBy(desc(settings.version)).limit(1);
+    const list = (series?.value ?? []) as { concernCode: string }[];
+    if (series && list.some((x) => x.concernCode === CONCERN.code)) {
+      const [md] = await db.select().from(staff).where(eq(staff.mobile, E2E.md1.mobile));
+      await db.insert(settings).values({
+        key: 'loan.series', version: series.version + 1, createdBy: md!.id, value: list.filter((x) => x.concernCode !== CONCERN.code),
+      });
+    }
   } finally {
     await pool.end();
   }

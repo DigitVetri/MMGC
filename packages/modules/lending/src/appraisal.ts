@@ -27,10 +27,12 @@ import type { AppraisalDetail, AppraisalQueueRow, DuplicateJewelHit, JewelRow } 
 export const MAX_JEWEL_PHOTOS = 8;
 
 const waitingKey = (id: string) => `appraisal.waiting:${id}`;
-const completedKey = (id: string) => `appraisal.completed:${id}`;
+/** The appraiser's hand-back to Operations ("appraisal done — continue the gold loan"); the workflow closes it by this key too. */
+export const appraisalCompletedItemKey = (id: string) => `appraisal.completed:${id}`;
+const completedKey = appraisalCompletedItemKey;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-/** '2026-11-27' → '27 Nov 2026' (plain-English error messages). */
-const dayLabel = (iso: string) => `${Number(iso.slice(8, 10))} ${MONTHS[Number(iso.slice(5, 7)) - 1]} ${iso.slice(0, 4)}`;
+/** '2026-11-27' → '27 Nov 2026' (plain-English error messages; shared with the journey and booking refusals). */
+export const dayLabel = (iso: string) => `${Number(iso.slice(8, 10))} ${MONTHS[Number(iso.slice(5, 7)) - 1]} ${iso.slice(0, 4)}`;
 
 interface CustomerHead { id: string; cid: string; branchId: string; fullName: string }
 
@@ -337,17 +339,28 @@ export async function deleteJewelPhotos(photoKeys: readonly string[]): Promise<v
   }
 }
 
+/** A checked, stored jewel photo waiting to be recorded (prepareJewelPhoto → recordJewelPhoto). */
+export interface PreparedJewelPhoto {
+  jewelId: string;
+  appraisalId: string;
+  key: string;
+  sha256: string;
+  mime: string;
+  bytes: number;
+}
 /**
- * Stores a jewel photo (jpeg/png/webp ≤ 10 MB) at jewelPhotoS3Key and appends it to photo_keys; the first photo sets
- * photo_sha256 (duplicate hook). Returns the key and hash. A first photo matching another customer's jewel raises a
- * Compliance action item `appraisal.duplicatePhoto` (no personal data in it beyond the CIDs).
+ * Step 1 of adding a jewel photo, run BEFORE any transaction (an action's gate.prepare; final review M2): checks the
+ * file (jpeg/png/webp ≤ 10 MB, readable, not too many pixels), that the jewel is inside the actor's scope and that the
+ * actor is the appraiser doing its appraisal — and only then strips the camera metadata and stores the photo under a
+ * key of its own (named by its content hash, so a replay writes the same object and two uploads at once never collide).
+ * Whether the appraisal is still a draft is checked again when the photo is recorded.
  */
-export async function addJewelPhoto(
+export async function prepareJewelPhoto(
   db: DbOrTx,
   actor: Actor,
   jewelId: string,
   file: { bytes: Uint8Array; mime: string },
-): Promise<{ key: string; sha256: string }> {
+): Promise<PreparedJewelPhoto> {
   assertCan(actor, 'appraisal.create');
   if (!GOLD_PHOTO_MIME_TYPES.includes(file.mime)) throw new ValidationError('Use a JPEG, PNG or WebP photo.', { photo: 'Use a JPEG, PNG or WebP photo' });
   if (file.bytes.byteLength === 0) throw new ValidationError('The photo is empty. Take it again.', { photo: 'The photo is empty' });
@@ -359,31 +372,47 @@ export async function addJewelPhoto(
     const msg = `This photo is too large (more than ${PHOTO_MAX_PIXELS / 1_000_000} megapixels or ${PHOTO_MAX_SIDE.toLocaleString('en-IN')} pixels a side). Take it again at a lower resolution.`;
     throw new ValidationError(msg, { photo: 'This photo is too large' });
   }
+  // M2(a): authorise (read only, no lock) before anything is written to storage.
+  if (!isUuid(jewelId)) throw new NotFoundError('This jewel was not found.');
+  const [cur] = await db
+    .select({ appraisalId: jewels.appraisalId, branchId: appraisals.branchId, appraiserStaffId: appraisals.appraiserStaffId })
+    .from(jewels)
+    .innerJoin(appraisals, eq(appraisals.id, jewels.appraisalId))
+    .where(eq(jewels.id, jewelId));
+  const scope = branchScope(actor, 'appraisal.create');
+  if (!cur || (scope && cur.branchId !== scope)) throw new NotFoundError('This jewel was not found.');
+  if (cur.appraiserStaffId === null) throw new ConflictError('Take this appraisal from the queue before working on it.');
+  if (cur.appraiserStaffId !== actor.staffId) throw new ForbiddenError('Only the appraiser doing this appraisal can change it.');
   // Never store the camera's metadata (GPS location, device, time); a JPEG keeps only its orientation.
   const bytes = stripPhotoMetadata(file.bytes, file.mime);
   const sha256 = createHash('sha256').update(bytes).digest('hex');
-  // I6: write the photo to storage BEFORE any row lock (and long before the audit row's chain lock). The key is the
-  // next number for this jewel, read without a lock; the transaction below re-checks it and refuses a race.
-  if (!isUuid(jewelId)) throw new NotFoundError('This jewel was not found.');
-  const [cur] = await db.select({ appraisalId: jewels.appraisalId, photoKeys: jewels.photoKeys }).from(jewels).where(eq(jewels.id, jewelId));
-  if (!cur) throw new NotFoundError('This jewel was not found.');
-  if (cur.photoKeys.length >= MAX_JEWEL_PHOTOS) throw new ValidationError(`A jewel can have up to ${MAX_JEWEL_PHOTOS} photos.`, { photo: 'Too many photos' });
-  const key = jewelPhotoS3Key(cur.appraisalId, jewelId, cur.photoKeys.length + 1, file.mime);
-  const s3 = await filesS3();
+  const key = jewelPhotoS3Key(cur.appraisalId, jewelId, sha256, file.mime);
+  const s3 = await filesS3(); // the one files client (bucket ensured once per process)
   const bucket = filesBucket();
   await putObject(s3, bucket, key, bytes, file.mime);
+  return { jewelId, appraisalId: cur.appraisalId, key, sha256, mime: file.mime, bytes: bytes.byteLength };
+}
+
+/**
+ * Step 2, database work only (inside the action's keyed transaction): appends the prepared photo to photo_keys under
+ * the jewel lock (draft, appraiser, count and "not already on this jewel" checked again); the first photo sets
+ * photo_sha256 (duplicate hook). A first photo matching another customer's jewel raises a Compliance action item
+ * `appraisal.duplicatePhoto` (no personal data in it beyond the CIDs).
+ */
+export async function recordJewelPhoto(db: DbOrTx, actor: Actor, p: PreparedJewelPhoto): Promise<{ key: string; sha256: string }> {
+  assertCan(actor, 'appraisal.create');
   return db.transaction(async (tx) => {
-    const { a, j } = await lockJewel(tx, actor, jewelId);
-    if (j.photoKeys.length !== cur.photoKeys.length || a.id !== cur.appraisalId) {
-      throw new ConflictError('Another photo was added to this jewel at the same time. Reload and try again.');
-    }
+    const { a, j } = await lockJewel(tx, actor, p.jewelId);
+    if (a.id !== p.appraisalId || !p.key.startsWith(`vault/appraisals/${a.id}/jewels/${j.id}/`)) throw new NotFoundError('This jewel was not found.');
+    if (j.photoKeys.includes(p.key)) throw new ConflictError('This photo is already on this jewel.');
+    if (j.photoKeys.length >= MAX_JEWEL_PHOTOS) throw new ValidationError(`A jewel can have up to ${MAX_JEWEL_PHOTOS} photos.`, { photo: 'Too many photos' });
     const first = j.photoSha256 === null;
     await tx.update(jewels)
-      .set({ photoKeys: [...j.photoKeys, key], photoSha256: first ? sha256 : j.photoSha256, version: j.version + 1 })
+      .set({ photoKeys: [...j.photoKeys, p.key], photoSha256: first ? p.sha256 : j.photoSha256, version: j.version + 1 })
       .where(eq(jewels.id, j.id));
     await bumpAppraisal(tx, a.id);
     if (first) {
-      const hits = await duplicateHits(tx, sha256, a.customerId);
+      const hits = await duplicateHits(tx, p.sha256, a.customerId);
       if (hits.length) {
         const [c] = await tx.select({ cid: customers.cid }).from(customers).where(eq(customers.id, a.customerId));
         await createActionItem(tx, {
@@ -394,10 +423,20 @@ export async function addJewelPhoto(
     }
     await recordAudit(tx, {
       actorStaffId: actor.staffId, action: 'appraisal.jewelPhotoAdded', entityType: 'jewel', entityId: j.id,
-      after: { key, sha256, mime: file.mime, bytes: bytes.byteLength }, ip: actor.ip,
+      after: { key: p.key, sha256: p.sha256, mime: p.mime, bytes: p.bytes }, ip: actor.ip,
     });
-    return { key, sha256 };
+    return { key: p.key, sha256: p.sha256 };
   });
+}
+
+/** prepareJewelPhoto then recordJewelPhoto (callers outside a keyed action; an action splits them, prepare first). */
+export async function addJewelPhoto(
+  db: DbOrTx,
+  actor: Actor,
+  jewelId: string,
+  file: { bytes: Uint8Array; mime: string },
+): Promise<{ key: string; sha256: string }> {
+  return recordJewelPhoto(db, actor, await prepareJewelPhoto(db, actor, jewelId, file));
 }
 
 // ---------- complete / reopen / cancel / free ----------
@@ -541,7 +580,7 @@ export async function cancelAppraisal(db: DbOrTx, actor: Actor, appraisalId: str
   await db.transaction(async (tx) => {
     const a = await lockAppraisal(tx, actor, appraisalId, 'appraisal.create');
     if (a.status === 'CANCELLED') throw new ConflictError('This appraisal is already cancelled.');
-    if (a.status === 'USED') throw new ConflictError('A gold-loan request uses this appraisal. Return or reject the request first.');
+    if (a.status === 'USED') throw new ConflictError(await usedByMessage(tx, a.id));
     const mine = a.appraiserStaffId === null || a.appraiserStaffId === actor.staffId || actor.roles.includes('OH');
     if (!mine) throw new ForbiddenError('Only the appraiser doing this appraisal, or the OH, can cancel it.');
     await setCancelled(tx, a, why);
@@ -551,6 +590,21 @@ export async function cancelAppraisal(db: DbOrTx, actor: Actor, appraisalId: str
       actorStaffId: actor.staffId, action: 'appraisal.cancelled', entityType: 'appraisal', entityId: a.id, before: { status: a.status }, reason: why, ip: actor.ip,
     });
   });
+}
+
+/**
+ * Why a USED appraisal cannot be cancelled, naming the real way out: a booked loan keeps it for good; an open request
+ * is cancelled by the person who raised it (Approvals or the gold-loan screen), which frees the appraisal.
+ */
+async function usedByMessage(tx: DbOrTx, appraisalId: string): Promise<string> {
+  const [loan] = await tx.select({ id: loans.id }).from(loans).where(eq(loans.appraisalId, appraisalId)).limit(1);
+  if (loan) return 'A loan was booked on this appraisal, so it cannot be cancelled.';
+  const [r] = await tx.select({ ref: requests.ref }).from(requests)
+    .where(and(eq(requests.appraisalId, appraisalId), inArray(requests.status, ['PENDING', 'RETURNED']))).limit(1);
+  if (r) {
+    return `Request ${r.ref} uses this appraisal. The person who raised it can cancel the request (Approvals screen or the gold-loan screen), or, once a step is approved, an OH or MD can close it on the Approvals screen; the appraisal is then free to use again or to cancel.`;
+  }
+  return 'A gold-loan request used this appraisal. Ask an OH to check the request on the Approvals screen.';
 }
 
 const freeSchema = z
@@ -565,13 +619,15 @@ const freeSchema = z
   });
 
 /**
- * USED → COMPLETED (reuse) or CANCELLED (FreeAppraisalInput; appraisal.create or requests.raise). Allowed only while no
+ * USED → COMPLETED (reuse) or CANCELLED (FreeAppraisalInput; appraisal.create, requests.raise or requests.close). Allowed only while no
  * loan references it and every request on it is RETURNED / REJECTED / CANCELLED (DB guard appraisals_guard repeats
  * it). A RETURNED request can then be resubmitted with this appraisal (after it is USED again) or a new one
  * (ResubmitInput.appraisalId). Inside the caller's transaction when given a Tx.
  */
 export async function freeAppraisal(db: DbOrTx, actor: Actor, input: unknown): Promise<void> {
-  const p: Permission | null = can(actor, 'appraisal.create') ? 'appraisal.create' : can(actor, 'requests.raise') ? 'requests.raise' : null;
+  // requests.close (product owner, 30 Nov, Q1): an OH / MD closing a request before its payout frees its appraisal too.
+  const p: Permission | null = can(actor, 'appraisal.create') ? 'appraisal.create' : can(actor, 'requests.raise') ? 'requests.raise'
+    : can(actor, 'requests.close') ? 'requests.close' : null;
   if (!p) throw new ForbiddenError();
   const v = parseInput(freeSchema, input);
   await db.transaction(async (tx) => {

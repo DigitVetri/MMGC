@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { actionItems, and, asc, eq, isNull, requestHistory, requests, settings, staff } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { updateSetting } from '@mmgc/platform';
@@ -6,6 +6,22 @@ import { makeStaff, type TestStaff } from '@mmgc/platform/testing';
 import { escalateOverdue } from './escalation';
 import { decideStep, raiseRequest, reassignRequest } from './requests';
 import { goldLoanInput, makeAppraisal, makeCustomer, setApprovalLimit } from './test-helpers';
+
+// Final review M4: one request that fails must not stop the run — `control.failNext` makes the next getChain calls throw.
+const control = vi.hoisted(() => ({ failNext: 0 }));
+vi.mock('./chains', async (orig) => {
+  const real = await orig<typeof import('./chains')>();
+  return {
+    ...real,
+    getChain: async (...a: Parameters<typeof real.getChain>) => {
+      if (control.failNext > 0) {
+        control.failNext--;
+        throw new Error('broken chain row');
+      }
+      return real.getChain(...a);
+    },
+  };
+});
 
 // Fake clock: escalateOverdue takes `now`; each request's deadline is read back from the row.
 let t: TestDb;
@@ -141,5 +157,40 @@ describe('escalateOverdue with org.roleDepartments', () => {
     const list = await items(r.requestId);
     expect(list.find((i) => i.kind === 'workflow.stepOverdue')).toMatchObject({ assigneeStaffId: checker.id });
     expect(list.find((i) => i.kind === 'workflow.escalated')).toMatchObject({ assigneeStaffId: head.id });
+  });
+});
+
+describe('one failing request does not stop the run (final review M4)', () => {
+  it('the failing request is skipped and logged without personal data; the others are escalated', async () => {
+    const bad = await raise();
+    const appraisalId = await makeAppraisal(t.db, customer, valuer.id);
+    const good = await raiseRequest(t.db, ops.actor, goldLoanInput(customer.id, appraisalId, '10000000'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    control.failNext = 1; // the first overdue request (the earliest deadline) fails
+    try {
+      const r = await escalateOverdue(t.db, at(bad.due, 0.5));
+      expect(r.reminded).toBe(1);
+    } finally {
+      control.failNext = 0;
+    }
+    expect(await level(good.requestId)).toBe(1);
+    expect(await level(bad.requestId)).toBe(0);
+    expect(warn).toHaveBeenCalledWith('[workflow.escalate] request skipped', { requestId: bad.requestId, error: 'Error' });
+    warn.mockRestore();
+  });
+});
+
+describe('reassigning an overdue step (final review M3)', () => {
+  it('the deadline stays the step’s; the new person gets the overdue reminder at once', async () => {
+    const r = await raise();
+    await escalateOverdue(t.db, at(r.due, 0.5)); // level 1: the appraisers who can act were reminded
+    const [before] = await t.db.select().from(requests).where(eq(requests.id, r.requestId));
+    await reassignRequest(t.db, oh.actor, { requestId: r.requestId, expectedVersion: before!.version, toStaffId: head.id, reason: 'Checker on leave' });
+    const [after] = await t.db.select().from(requests).where(eq(requests.id, r.requestId));
+    expect(after!.slaDueAt).toEqual(before!.slaDueAt);
+    expect(after!.escalationLevel).toBe(1);
+    const open = await items(r.requestId);
+    expect(open.filter((i) => i.kind === 'workflow.stepOverdue').map((i) => i.assigneeStaffId)).toEqual([head.id]);
+    expect(open.filter((i) => i.kind === 'workflow.stepPending').map((i) => i.assigneeStaffId)).toEqual([head.id]);
   });
 });

@@ -1,10 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { publishFinalAgreementForTests } from './test-support/final-agreement';
 import { createTestDb, insertTestScheme, type TestDb } from '@mmgc/db/testing';
-import { and, appraisals, auditLog, concerns, customers, eq, requests, type Db } from '@mmgc/db';
-import { ForbiddenError, ValidationError, updateSetting } from '@mmgc/platform';
+import { actionItems, and, appraisals, auditLog, concerns, customers, eq, isNull, requests, type Db } from '@mmgc/db';
+import { ForbiddenError, ValidationError, createActionItem, updateSetting } from '@mmgc/platform';
 import { makeStaff, seedBranch, seedConcern } from '@mmgc/platform/testing';
 import { decideStep, getRequest } from '@mmgc/workflow';
-import { cancelGoldLoanRequest, resubmitGoldLoanRequest, submitGoldLoanRequest } from './index';
+import { addDays, goldLoanRequestDataSchema, todayIST } from '@mmgc/domain';
+import { cancelGoldLoanRequest, goldLoanApprovalSummary, resubmitGoldLoanRequest, submitGoldLoanRequest } from './index';
 import { offer, seedCompletedAppraisal, seedCustomer } from './journey-test-seed';
 
 // Stage 3a integration (g-integration-notes G-3 + "Flagged customers", decision 30 Nov): the journey (track F) against
@@ -32,6 +34,9 @@ beforeAll(async () => {
   // Required settings, set explicitly (test values): rate age, OH approval limit.
   await updateSetting(db, md.actor, 'appraisal.maxRateAgeDays', 1);
   await updateSetting(db, md.actor, 'approval.limits', { ohMaxPaise: '20000000' });
+  // I2: booking needs a loan number series for the concern (checked at submit); test value.
+  await updateSetting(db, md.actor, 'loan.series', [{ concernCode: 'GRC', loanType: 'GOLD', prefix: 'GRC', nextNumber: 1, padding: 4 }]);
+  await publishFinalAgreementForTests(db, md.actor); // decision Q4: submit and booking need a FINAL agreement
 });
 afterAll(async () => { await t.drop(); });
 
@@ -39,6 +44,13 @@ const appraised = async (customerId: string) => (await seedCompletedAppraisal(db
   customerId, branchId: hoId, appraiserId: appraiser.id,
   eligibility: { schemes: [offer(scheme.schemeId, { code: 'S' })], bestFitRule: null, bestFit: null },
 })).id;
+/** The appraiser's hand-back to Operations, as completeAppraisal raises it. */
+const handBack = (appraisalId: string) => createActionItem(db, {
+  kind: 'appraisal.completed', assigneeStaffId: ops.id, entityType: 'appraisal', entityId: appraisalId, href: `/loans/new?appraisal=${appraisalId}`,
+  dedupeKey: `appraisal.completed:${appraisalId}`, params: { customer: 'x', cid: 'CID0000' },
+});
+const handBackOpen = async (appraisalId: string) =>
+  (await db.select().from(actionItems).where(and(eq(actionItems.dedupeKey, `appraisal.completed:${appraisalId}`), isNull(actionItems.doneAt)))).length > 0;
 const choice = () => ({ ...scheme, amountPaise: '9000000', checklist: [] });
 const statusOf = async (id: string) => (await db.select({ s: appraisals.status }).from(appraisals).where(eq(appraisals.id, id)))[0]!.s;
 const versionOf = async (id: string) => (await db.select({ v: requests.version }).from(requests).where(eq(requests.id, id)))[0]!.v;
@@ -49,11 +61,24 @@ describe('the journey on the real workflow (G-3)', () => {
   it('submit marks the appraisal USED before raising; C’s DB trigger accepts it; one audit row for the take', async () => {
     const c = await seedCustomer(db, hoId, 'Real C One');
     const a = await appraised(c.id);
+    await handBack(a);
     const r = await submitGoldLoanRequest(db, ops.actor, { appraisalId: a, ...choice() });
     expect(await statusOf(a)).toBe('USED');
+    // M1: the "appraisal done — continue the gold loan" item closes once the appraisal is used.
+    expect(await handBackOpen(a)).toBe(false);
     expect((await getRequest(db, ops.actor, r.requestId))).toMatchObject({ status: 'PENDING', currentStep: 'APPRAISER_CHECK', appraisalId: a });
     const used = await db.select().from(auditLog).where(and(eq(auditLog.action, 'appraisal.used_by_request'), eq(auditLog.entityId, a)));
     expect(used).toHaveLength(1); // F's submit only; C's raiseRequest does not touch the appraisal
+    // I3: the approver's one-screen summary reads the appraisal's frozen figures (scheme, gold, LTV at the amount).
+    const d = goldLoanRequestDataSchema.parse((await getRequest(db, md.actor, r.requestId)).data);
+    expect(await goldLoanApprovalSummary(db, md.actor, a, d)).toEqual({
+      scheme: { code: 'S', name: 'Scheme', version: 1, rateBps: 200, interestBasis: 'MONTHLY_RATE', maxLtvBps: 7500 },
+      recommended: 'NONE', netMg: 20_000, metalValuePaise: '14400000', rateDate: expect.any(String), ltvBps: 6250, // ₹90,000 ÷ ₹1,44,000
+    });
+    // Outside the actor's branch the appraisal's figures are not read.
+    const b9 = (await seedBranch(db, 'B9')).id;
+    const away = await makeStaff(db, { roles: ['OPERATIONS'] });
+    expect(await goldLoanApprovalSummary(db, { ...away.actor, branchId: b9 }, a, d)).toMatchObject({ scheme: null, netMg: null, ltvBps: null });
   });
 
   it('resubmit on another appraisal: the old one is freed and the new one used, both audited, in one go', async () => {
@@ -62,8 +87,10 @@ describe('the journey on the real workflow (G-3)', () => {
     const a2 = await appraised(c.id);
     const r = await submitGoldLoanRequest(db, ops.actor, { appraisalId: a1, ...choice() });
     await sendBack(r.requestId);
+    await handBack(a2);
     await resubmitGoldLoanRequest(db, ops.actor, { requestId: r.requestId, expectedVersion: await versionOf(r.requestId), appraisalId: a2, ...choice() });
     expect([await statusOf(a1), await statusOf(a2)]).toEqual(['COMPLETED', 'USED']);
+    expect(await handBackOpen(a2)).toBe(false); // M1: closed when the swap uses it
     const freed = await db.select().from(auditLog).where(and(eq(auditLog.action, 'appraisal.freed_by_request'), eq(auditLog.entityId, a1)));
     const used = await db.select().from(auditLog).where(and(eq(auditLog.action, 'appraisal.used_by_request'), eq(auditLog.entityId, a2)));
     expect([freed.length, used.length]).toEqual([1, 1]);
@@ -102,6 +129,34 @@ describe('the journey on the real workflow (G-3)', () => {
     expect([(await getRequest(db, ops.actor, r.requestId)).status, await statusOf(a)]).toEqual(['CANCELLED', 'COMPLETED']);
     // One way to free per case: a cancel frees through B's freeAppraisal (audited), a resubmit swap through C (audited).
     expect(await db.select().from(auditLog).where(and(eq(auditLog.action, 'appraisal.freed'), eq(auditLog.entityId, a)))).toHaveLength(1);
+  });
+});
+
+describe('product owner 30 Nov (Q2): a rejected request frees its appraisal for reuse', () => {
+  const reject = async (requestId: string) =>
+    decideStep(db, checker.actor, { requestId, expectedVersion: await versionOf(requestId), decision: 'REJECT', reason: 'Amount too high' });
+  it('reject frees it at once (audited); a new request reuses it while the gold rate is young enough', async () => {
+    const c = await seedCustomer(db, hoId, 'Reject Reuse');
+    const a = await appraised(c.id);
+    const r = await submitGoldLoanRequest(db, ops.actor, { appraisalId: a, ...choice() });
+    await reject(r.requestId);
+    expect([(await getRequest(db, ops.actor, r.requestId)).status, await statusOf(a)]).toEqual(['REJECTED', 'COMPLETED']);
+    expect(await db.select().from(auditLog).where(and(eq(auditLog.action, 'appraisal.freed_by_request'), eq(auditLog.entityId, a)))).toHaveLength(1);
+    const again = await submitGoldLoanRequest(db, ops.actor, { appraisalId: a, ...choice(), amountPaise: '8000000' });
+    expect(again.requestId).not.toBe(r.requestId);
+    expect(await statusOf(a)).toBe('USED');
+  });
+  it('the reuse is refused once the gold rate is older than appraisal.maxRateAgeDays (the submit check)', async () => {
+    const c = await seedCustomer(db, hoId, 'Reject Too Old');
+    const a = await appraised(c.id);
+    const r = await submitGoldLoanRequest(db, ops.actor, { appraisalId: a, ...choice() });
+    await reject(r.requestId);
+    // Time passes: the appraisal's rate is now 5 days old (maxRateAgeDays is 1 here).
+    await db.update(appraisals).set({ rateDate: addDays(todayIST(), -5) }).where(eq(appraisals.id, a));
+    const e = await submitGoldLoanRequest(db, ops.actor, { appraisalId: a, ...choice() }).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(ValidationError);
+    expect((e as Error).message).toMatch(/more than 1 day\(s\) ago\. Appraise the gold again/);
+    expect(await statusOf(a)).toBe('COMPLETED');
   });
 });
 

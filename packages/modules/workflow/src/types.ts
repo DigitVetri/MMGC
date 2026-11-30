@@ -54,6 +54,8 @@ export interface ResubmitInput {
   amountPaise?: string | null;
   /** GOLD_LOAN: a new (COMPLETED) appraisal replaces the old one; re-checked by the service and the DB. */
   appraisalId?: string | null;
+  /** The new appraisal's version the caller checked the choice against; refused when it changed since. */
+  appraisalVersion?: number;
 }
 
 export interface ReassignInput {
@@ -152,7 +154,7 @@ export interface RequestDetail extends RequestSummary {
   history: RequestHistoryRow[];
   approvals: ApprovalRow[];
   /** What the actor may do now (for buttons). */
-  can: { decide: boolean; resubmit: boolean; reassign: boolean; cancel: boolean };
+  can: { decide: boolean; resubmit: boolean; reassign: boolean; cancel: boolean; close: boolean };
 }
 
 export type RequestSortId = 'raisedAt' | 'slaDueAt' | 'ref';

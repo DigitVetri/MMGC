@@ -212,8 +212,9 @@ describe('jewels', () => {
     const jpg = jpgOf(640, 480);
     const p1 = await addJewelPhoto(db, appraiser.actor, j!.id, { bytes: png, mime: 'image/png' });
     const p2 = await addJewelPhoto(db, appraiser.actor, j!.id, { bytes: jpg, mime: 'image/jpeg' });
-    expect(p1.key).toBe(`vault/appraisals/${id}/jewels/${j!.id}/1.png`);
-    expect(p2.key).toBe(`vault/appraisals/${id}/jewels/${j!.id}/2.jpg`);
+    // M2: a key of its own per photo (named by its content hash), never "the next number".
+    expect(p1.key).toBe(`vault/appraisals/${id}/jewels/${j!.id}/${p1.sha256}.png`);
+    expect(p2.key).toBe(`vault/appraisals/${id}/jewels/${j!.id}/${p2.sha256}.jpg`);
     expect(p1.sha256).toMatch(/^[0-9a-f]{64}$/);
     const [after] = await db.select().from(jewels).where(eq(jewels.id, j!.id));
     expect(after!.photoKeys).toEqual([p1.key, p2.key]);
@@ -406,12 +407,17 @@ describe('complete, reopen, cancel, free', () => {
       currentStep: 'APPRAISER_CHECK', assigneeRole: 'APPRAISER', stepStartedAt: new Date(), amountPaise: 1_000_000n, raisedBy: ops.id, appraisalId: id,
     }).returning();
     await expect(freeAppraisal(db, ops.actor, { appraisalId: id, expectedVersion: await version(id), to: 'COMPLETED' })).rejects.toThrow('still in progress');
-    await expect(cancelAppraisal(db, appraiser.actor, id, 'no longer needed')).rejects.toThrow('Return or reject the request first');
+    // The refusal names the real way out (final review I1): the raiser cancels the request, which frees the appraisal.
+    await expect(cancelAppraisal(db, appraiser.actor, id, 'no longer needed')).rejects.toThrow(
+      'Request REQ000001 uses this appraisal. The person who raised it can cancel the request (Approvals screen or the gold-loan screen)',
+    );
     await expect(reopenAppraisal(db, appraiser.actor, id, await version(id))).rejects.toThrow('cannot be reopened');
     await db.update(requests).set({ status: 'RETURNED', currentStep: null }).where(eq(requests.id, req!.id));
     await expect(freeAppraisal(db, ops.actor, { appraisalId: id, expectedVersion: 1, to: 'COMPLETED' })).rejects.toThrow(StaleEditError);
     await expect(freeAppraisal(db, ops.actor, { appraisalId: id, expectedVersion: await version(id), to: 'CANCELLED' })).rejects.toThrow(ValidationError);
-    await expect(freeAppraisal(db, md.actor, { appraisalId: id, expectedVersion: await version(id), to: 'COMPLETED' })).rejects.toThrow(ForbiddenError);
+    // Q1 (30 Nov): an MD may free one as part of closing its request (requests.close); Accounts may not.
+    const accounts = await makeStaff(db, { roles: ['ACCOUNTS'] });
+    await expect(freeAppraisal(db, accounts.actor, { appraisalId: id, expectedVersion: await version(id), to: 'COMPLETED' })).rejects.toThrow(ForbiddenError);
     await expect(freeAppraisal(db, opsB2, { appraisalId: id, expectedVersion: await version(id), to: 'COMPLETED' })).rejects.toThrow(NotFoundError);
     await freeAppraisal(db, ops.actor, { appraisalId: id, expectedVersion: await version(id), to: 'COMPLETED' });
     expect((await getAppraisal(db, ops.actor, id)).status).toBe('COMPLETED');

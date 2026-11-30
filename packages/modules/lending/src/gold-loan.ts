@@ -10,11 +10,13 @@ import {
   type ChecklistStatus, type DocumentType, type GoldLoanRequestData,
 } from '@mmgc/domain';
 import {
-  NotFoundError, SettingNotSetError, StaleEditError, ValidationError, assertCan, branchScope, getRequiredSetting, getSetting, parseInput, recordAudit, type Actor,
+  NotFoundError, SettingNotSetError, StaleEditError, ValidationError, assertCan, branchScope, completeActionItemsByDedupeKey, getRequiredSetting, getSetting, getSettingStrict,
+  parseInput, recordAudit, type Actor,
 } from '@mmgc/platform';
+import { NO_FINAL_AGREEMENT_MESSAGE, agreementForBooking } from '@mmgc/pdf';
 import { assertFlaggedLoanPolicy } from './flagged';
-import { cancelRequest, raiseRequest, resubmitRequest } from '@mmgc/workflow';
-import { approvedGoldRatesOn, freeAppraisal } from './appraisal';
+import { cancelRequest, closeRequest, raiseRequest, resubmitRequest } from '@mmgc/workflow';
+import { appraisalCompletedItemKey, approvedGoldRatesOn, dayLabel, freeAppraisal } from './appraisal';
 
 /** The settings `documents.checklists` entry the journey uses. */
 export const GOLD_LOAN_CHECKLIST_TYPE = 'GOLD_LOAN';
@@ -65,12 +67,13 @@ interface AppraisalForChoice {
   branchId: string;
   status: AppraisalStatus;
   rateDate: string | null;
+  version: number;
   eligibility: unknown;
 }
 
 const choiceColumns = {
   id: appraisals.id, customerId: appraisals.customerId, branchId: appraisals.branchId, status: appraisals.status,
-  rateDate: appraisals.rateDate, eligibility: appraisals.eligibility,
+  rateDate: appraisals.rateDate, eligibility: appraisals.eligibility, version: appraisals.version,
 };
 
 /** Where an appraisal's gold rate stands for booking (the journey's note / warning, and the refusals at submit). */
@@ -141,14 +144,30 @@ async function assertRatesCurrent(db: DbOrTx, a: AppraisalForChoice, today: stri
   }
   if (check.state === 'TOO_OLD') {
     throw new ValidationError(
-      `The appraisal used the gold rate of ${a.rateDate}, more than ${check.maxRateAgeDays} day(s) ago. Appraise the gold again at today's rate.`,
+      `The appraisal used the gold rate of ${dayLabel(a.rateDate)}, more than ${check.maxRateAgeDays} day(s) ago. Appraise the gold again at today's rate.`,
     );
   }
   if (check.state === 'REVISED') {
     throw new ValidationError(
-      `The ${check.revisedPurities.join(', ')} gold rate the appraisal used is no longer the approved rate of ${a.rateDate}. Appraise the gold again at the approved rate.`,
+      `The ${check.revisedPurities.join(', ')} gold rate the appraisal used is no longer the approved rate of ${dayLabel(a.rateDate)}. Appraise the gold again at the approved rate.`,
     );
   }
+}
+
+/**
+ * Final review I2: what booking will need, checked before the request goes for approval (booking is the wrong place
+ * to find out): a loan number series for the concern (setting loan.series) and a loan agreement template in the
+ * a FINAL loan agreement in the customer's language or English — the same lookup booking uses (@mmgc/pdf
+ * agreementForBooking; decision Q4: never a draft).
+ */
+async function assertBookingSetUp(db: DbOrTx, concernId: string, customerId: string): Promise<void> {
+  const [c] = await db.select({ code: concerns.code }).from(concerns).where(eq(concerns.id, concernId));
+  const series = (await getSettingStrict(db, 'loan.series')).find((x) => x.concernCode === c?.code && x.loanType === 'GOLD');
+  if (!c || !series) {
+    throw new ValidationError(`There is no loan number series for ${c?.code ?? 'this concern'} gold loans, so this loan could not be booked. Ask an MD to add one in Settings before you submit.`);
+  }
+  const [cust] = await db.select({ language: customers.preferredLanguage }).from(customers).where(eq(customers.id, customerId));
+  if (!(await agreementForBooking(db, cust?.language ?? 'en'))) throw new ValidationError(NO_FINAL_AGREEMENT_MESSAGE);
 }
 
 /** A PENDING / RETURNED request that still holds the appraisal (one open request per appraisal). */
@@ -307,10 +326,13 @@ export async function submitGoldLoanRequest(db: DbOrTx, actor: Actor, input: unk
     await assertRatesCurrent(tx, a, todayIST());
     const warned = await assertFlaggedLoanPolicy(tx, a.customerId);
     const data = { ...(await buildRequestData(tx, a, v)), ...(warned.length ? { riskFlagsWarned: warned } : {}) };
+    await assertBookingSetUp(tx, data.concernId, a.customerId);
     await tx.update(appraisals).set({ status: 'USED', version: sql`${appraisals.version} + 1` }).where(eq(appraisals.id, a.id));
     const r = await raiseRequest(tx, actor, {
       type: 'GOLD_LOAN', customerId: a.customerId, amountPaise: data.amountPaise, appraisalId: a.id, loanId: null, data,
     });
+    // Final review M1: the appraiser's hand-back ("continue the gold loan") is done once the appraisal is used.
+    await completeActionItemsByDedupeKey(tx, appraisalCompletedItemKey(a.id), actor.staffId);
     // Last in the transaction (audit chain lock).
     await recordAudit(tx, {
       actorStaffId: actor.staffId, action: 'appraisal.used_by_request', entityType: 'appraisal', entityId: a.id,
@@ -372,8 +394,11 @@ export async function resubmitGoldLoanRequest(db: DbOrTx, actor: Actor, input: u
   await assertRatesCurrent(db, a, todayIST());
   const warned = await assertFlaggedLoanPolicy(db, r.customerId);
   const data = { ...(await buildRequestData(db, a, v)), ...(warned.length ? { riskFlagsWarned: warned } : {}) };
+  await assertBookingSetUp(db, data.concernId, r.customerId);
   await resubmitRequest(db, actor, {
-    requestId: r.id, expectedVersion: v.expectedVersion, data, amountPaise: data.amountPaise, ...(switching ? { appraisalId: a.id } : {}),
+    requestId: r.id, expectedVersion: v.expectedVersion, data, amountPaise: data.amountPaise,
+    // M9: the workflow re-checks, under its lock, that the appraisal is still the version this choice was checked against.
+    ...(switching ? { appraisalId: a.id, appraisalVersion: a.version } : {}),
   });
   return { requestId: r.id, ref: r.ref };
 }
@@ -394,6 +419,29 @@ export async function cancelGoldLoanRequest(db: DbOrTx, actor: Actor, input: unk
   // Integration: C's cancel and B's freeAppraisal in ONE transaction — never a cancelled request on a USED appraisal.
   await db.transaction(async (tx) => {
     await cancelRequest(tx, actor, { requestId: r.id, expectedVersion: v.expectedVersion, reason: v.reason });
+    if (!r.appraisalId) return;
+    const [a] = await tx.select({ status: appraisals.status, version: appraisals.version }).from(appraisals).where(eq(appraisals.id, r.appraisalId)).for('update');
+    if (a?.status === 'USED') await freeAppraisal(tx, actor, { appraisalId: r.appraisalId, expectedVersion: a.version, to: 'COMPLETED' });
+  });
+}
+
+/**
+ * requests.close (product owner, 30 Nov, Q1): an OH or MD who did not raise it closes a gold-loan request that has an
+ * approved step but is not paid out (workflow closeRequest: reason, history, customer event, items, audit; refused while
+ * a payout is prepared), and its appraisal goes back to COMPLETED in the SAME transaction (B's freeAppraisal, audited) —
+ * one way per case, as the raiser's cancel.
+ */
+export async function closeGoldLoanRequest(db: DbOrTx, actor: Actor, input: unknown): Promise<void> {
+  assertCan(actor, 'requests.close');
+  const v = parseInput(cancelInput, input);
+  const scope = branchScope(actor, 'requests.close');
+  const [r] = await db
+    .select({ id: requests.id, type: requests.type, appraisalId: requests.appraisalId })
+    .from(requests)
+    .where(and(eq(requests.id, v.requestId), scope ? eq(requests.branchId, scope) : undefined));
+  if (!r || r.type !== 'GOLD_LOAN') throw new NotFoundError('This request was not found.');
+  await db.transaction(async (tx) => {
+    await closeRequest(tx, actor, { requestId: r.id, expectedVersion: v.expectedVersion, reason: v.reason });
     if (!r.appraisalId) return;
     const [a] = await tx.select({ status: appraisals.status, version: appraisals.version }).from(appraisals).where(eq(appraisals.id, r.appraisalId)).for('update');
     if (a?.status === 'USED') await freeAppraisal(tx, actor, { appraisalId: r.appraisalId, expectedVersion: a.version, to: 'COMPLETED' });

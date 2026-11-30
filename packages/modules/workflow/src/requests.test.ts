@@ -1,12 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { actionItems, and, appraisals, approvals, asc, customerEvents, eq, isNull, requestHistory, requests, settings } from '@mmgc/db';
+import { actionItems, and, appraisals, approvals, asc, auditLog, customerEvents, eq, isNull, requestHistory, requests, settings } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import {
   ConflictError, ForbiddenError, NotFoundError, SettingNotSetError, SettingUnreadableError, StaleEditError, TwoPersonViolation, ValidationError, listAudit,
 } from '@mmgc/platform';
 import { makeStaff, type TestStaff } from '@mmgc/platform/testing';
 import {
-  cancelRequest, completePayoutStep, decideStep, getRequest, listRequests, raiseRequest, reassignRequest, resubmitRequest,
+  cancelRequest, closeRequest, completePayoutStep, decideStep, getRequest, listRequests, raiseRequest, reassignRequest, resubmitRequest,
 } from './requests';
 import { goldLoanInput, makeAppraisal, makeCustomer, makeStaffIn, setApprovalLimit } from './test-helpers';
 
@@ -195,7 +195,11 @@ describe('return, resubmit and cancel', () => {
     const fresh = await makeAppraisal(t.db, customer, valuer.id, 'COMPLETED');
     const input = goldLoanInput(customer.id, fresh, '12000000');
     await expect(resubmitRequest(t.db, ops.actor, { requestId: r.requestId, expectedVersion: 2, appraisalId: fresh })).rejects.toBeInstanceOf(ValidationError);
-    const s = await resubmitRequest(t.db, ops.actor, { requestId: r.requestId, expectedVersion: 2, appraisalId: fresh, amountPaise: '12000000', data: input.data });
+    // M9: the appraisal version the choice was checked against must still be current (a reopen-and-complete in between).
+    const [cur] = await t.db.select({ v: appraisals.version }).from(appraisals).where(eq(appraisals.id, fresh));
+    await expect(resubmitRequest(t.db, ops.actor, { requestId: r.requestId, expectedVersion: 2, appraisalId: fresh, appraisalVersion: cur!.v + 1, amountPaise: '12000000', data: input.data }))
+      .rejects.toThrow('The appraisal changed while you were choosing');
+    const s = await resubmitRequest(t.db, ops.actor, { requestId: r.requestId, expectedVersion: 2, appraisalId: fresh, appraisalVersion: cur!.v, amountPaise: '12000000', data: input.data });
     expect(s.status).toBe('PENDING');
     const status = async (id: string) => (await t.db.select().from(appraisals).where(eq(appraisals.id, id)))[0]!.status;
     expect(await status(r.appraisalId)).toBe('COMPLETED');
@@ -210,7 +214,62 @@ describe('return, resubmit and cancel', () => {
     expect(await openItems(r.requestId)).toEqual([]);
     const r2 = await raise();
     await approve(r2.requestId, 1, checker);
-    await expect(cancelRequest(t.db, ops.actor, { requestId: r2.requestId, expectedVersion: 2, reason: 'Customer left' })).rejects.toBeInstanceOf(ConflictError);
+    // Final review I2: the refusal names what staff can really do at the step the request waits at.
+    const atApproval = cancelRequest(t.db, ops.actor, { requestId: r2.requestId, expectedVersion: 2, reason: 'Customer left' });
+    await expect(atApproval).rejects.toBeInstanceOf(ConflictError);
+    await expect(atApproval).rejects.toThrow('Ask the person at the OH approval step to reject it on the Approvals screen.');
+    await approve(r2.requestId, 2, oh);
+    await payout(r2.requestId, 3, acc1, 'PAYOUT_PREPARE');
+    await expect(cancelRequest(t.db, ops.actor, { requestId: r2.requestId, expectedVersion: 4, reason: 'Customer left' }))
+      .rejects.toThrow('Its payout is prepared: ask Accounts to cancel the payout first, then cancel the request.');
+  });
+});
+
+describe('product owner 30 Nov: a rejected request frees its appraisal (Q2)', () => {
+  it('REJECT sets the appraisal back to COMPLETED in the same transaction, audited', async () => {
+    const r = await raise();
+    await approve(r.requestId, 1, checker);
+    await decideStep(t.db, oh.actor, { requestId: r.requestId, expectedVersion: 2, decision: 'REJECT', reason: 'Amount too high for this customer' });
+    const [a] = await t.db.select().from(appraisals).where(eq(appraisals.id, r.appraisalId));
+    expect(a!.status).toBe('COMPLETED');
+    const [audit] = await t.db.select().from(auditLog).where(and(eq(auditLog.action, 'appraisal.freed_by_request'), eq(auditLog.entityId, r.appraisalId)));
+    expect(audit).toMatchObject({ actorStaffId: oh.id, reason: 'Request rejected' });
+    // A RETURN keeps it on the request (the raiser may send it again).
+    const r2 = await raise();
+    await decideStep(t.db, checker.actor, { requestId: r2.requestId, expectedVersion: 1, decision: 'RETURN', reason: 'Weigh again' });
+    expect((await t.db.select().from(appraisals).where(eq(appraisals.id, r2.appraisalId)))[0]!.status).toBe('USED');
+    await cancelRequest(t.db, ops.actor, { requestId: r2.requestId, expectedVersion: 2, reason: 'Tidy up' }); // nothing left waiting on ops
+  });
+});
+
+describe('product owner 30 Nov: closing an approved request before its payout (Q1)', () => {
+  const close = (id: string, v: number, who: TestStaff, reason = 'Customer walked away') => closeRequest(t.db, who.actor, { requestId: id, expectedVersion: v, reason });
+  it('an OH or MD who did not raise it closes it, with a reason; history, event, items and audit', async () => {
+    const r = await raise();
+    await approve(r.requestId, 1, checker);
+    await approve(r.requestId, 2, oh); // waiting at PAYOUT_PREPARE
+    await expect(close(r.requestId, 3, ops)).rejects.toBeInstanceOf(ForbiddenError); // Operations may not
+    await expect(close(r.requestId, 3, oh2, ' ')).rejects.toBeInstanceOf(ValidationError);
+    await expect(close(r.requestId, 2, oh2)).rejects.toBeInstanceOf(StaleEditError);
+    expect((await getRequest(t.db, oh2.actor, r.requestId)).can.close).toBe(true);
+    expect((await getRequest(t.db, ops.actor, r.requestId)).can.close).toBe(false);
+    await expect(close(r.requestId, 3, oh2)).resolves.toMatchObject({ status: 'CANCELLED', currentStep: null });
+    expect(await historyOf(r.requestId)).toEqual(['SUBMITTED', 'APPROVED', 'APPROVED', 'STEP_SKIPPED', 'CANCELLED']);
+    const [h] = await t.db.select().from(requestHistory).where(and(eq(requestHistory.requestId, r.requestId), eq(requestHistory.action, 'CANCELLED')));
+    expect(h).toMatchObject({ actorStaffId: oh2.id, reason: 'Customer walked away', fromStep: 'PAYOUT_PREPARE', details: { closedBeforePayout: true } });
+    expect(await openItems(r.requestId)).toEqual([]);
+    const events = await t.db.select().from(customerEvents).where(eq(customerEvents.customerId, customer.id));
+    expect(events.some((e) => e.entityId === r.requestId && (e.summary as { decision?: string }).decision === 'CLOSE')).toBe(true);
+    const [audit] = await listAudit(t.db, { entityType: 'request', entityId: r.requestId }).then((x) => x.filter((a) => a.action === 'request.closed'));
+    expect(audit).toMatchObject({ reason: 'Customer walked away' });
+  });
+  it('never the raiser; never before any step is approved', async () => {
+    const mine = await raise('10000000', oh);
+    await approve(mine.requestId, 1, checker);
+    await expect(close(mine.requestId, 2, oh)).rejects.toBeInstanceOf(TwoPersonViolation);
+    const fresh = await raise();
+    await expect(close(fresh.requestId, 1, oh)).rejects.toThrow(/No step of this request is approved yet/);
+    // A prepared payout: the lending tests (payout world) prove that refusal with a real preparePayout.
   });
 });
 
@@ -244,10 +303,11 @@ describe('reads', () => {
       ['APPRAISER_CHECK', 'DONE'], ['OH_APPROVAL', 'CURRENT'], ['MD_APPROVAL', 'SKIPPED'], ['PAYOUT_PREPARE', 'WAITING'], ['PAYOUT_CHECK', 'WAITING'],
     ]);
     expect(d).toMatchObject({ currentStepKind: 'APPROVE', customerCid: customer.cid, raisedByName: 'Arun Ops', chainVersion: 2 });
-    expect(d.can).toEqual({ decide: true, resubmit: false, reassign: true, cancel: false });
+    // Q1: an OH who did not raise it may also close it now a step is approved.
+    expect(d.can).toEqual({ decide: true, resubmit: false, reassign: true, cancel: false, close: true });
     expect(d.history.map((h) => h.action)).toEqual(['SUBMITTED', 'APPROVED']);
     expect(d.approvals[0]).toMatchObject({ stepCode: 'APPRAISER_CHECK', decision: 'APPROVED', decidedByName: 'Checker' });
-    expect((await getRequest(t.db, ops.actor, r.requestId)).can).toEqual({ decide: false, resubmit: false, reassign: false, cancel: false });
+    expect((await getRequest(t.db, ops.actor, r.requestId)).can).toEqual({ decide: false, resubmit: false, reassign: false, cancel: false, close: false });
     expect((await getRequest(t.db, checker.actor, r.requestId)).can.decide).toBe(false);
     await expect(getRequest(t.db, opsB2.actor, r.requestId)).rejects.toBeInstanceOf(NotFoundError);
     await expect(getRequest(t.db, oh.actor, 'not-a-uuid')).rejects.toBeInstanceOf(NotFoundError);

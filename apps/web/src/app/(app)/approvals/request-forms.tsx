@@ -5,7 +5,7 @@ import { ConfirmButton } from '@/components/confirm-button';
 import { SubmitButton } from '@/components/submit-button';
 import { useFormAction } from '@/components/use-form-action';
 import { IDLE, type ActionState } from '@/lib/action-state';
-import { cancelAction, decideAction, reassignAction, resubmitAction } from './actions';
+import { cancelAction, closeAction, decideAction, reassignAction, resubmitAction } from './actions';
 
 interface Target { requestId: string; version: number }
 
@@ -94,6 +94,25 @@ export function CancelForm({ requestId, version }: Target) {
   return (
     <form method="post" onSubmit={onSubmit} className="space-y-3">
       <Hidden requestId={requestId} version={version} />
+      <Field label={t('reason')} htmlFor={id}>
+        <Textarea id={id} name="reason" rows={2} maxLength={500} required />
+      </Field>
+      <Result state={state} />
+      <ConfirmButton label={t('submit')} confirmLabel={t('confirm')} cancelLabel={tc('cancel')} resetKey={`${requestId}:${version}`} pending={pending} />
+    </form>
+  );
+}
+
+/** An OH / MD (not the raiser) closes an approved request before its payout, with a reason (product owner, 30 Nov). */
+export function CloseForm({ requestId, version }: Target) {
+  const t = useTranslations('workflow.close');
+  const tc = useTranslations('common');
+  const { state, pending, onSubmit } = useFormAction(closeAction, IDLE as ActionState);
+  const id = `close-reason-${requestId}`;
+  return (
+    <form method="post" onSubmit={onSubmit} className="space-y-3">
+      <Hidden requestId={requestId} version={version} />
+      <p className="text-sm text-muted">{t('body')}</p>
       <Field label={t('reason')} htmlFor={id}>
         <Textarea id={id} name="reason" rows={2} maxLength={500} required />
       </Field>

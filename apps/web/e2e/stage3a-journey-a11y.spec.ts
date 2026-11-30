@@ -19,12 +19,29 @@ test.afterAll(async () => {
   await pool.end();
 });
 
-async function screenCheck(page: Page, screen: string) {
+/** Screens also checked in dark mode, filled with the journey's real data (final review M7). */
+const DARK_SCREENS = new Set(['journey: review', 'approvals panel', 'payout to check', 'loan page: explain this amount']);
+
+async function axeSerious(page: Page, screen: string) {
   const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
   const serious = r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${v.id}: ${v.help} (${v.nodes.length})`);
   expect(serious, screen).toEqual([]);
+}
+
+async function screenCheck(page: Page, screen: string) {
+  await axeSerious(page, screen);
   const sideways = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(sideways, `${screen}: no sideways scrolling`).toBeLessThanOrEqual(1);
+  if (DARK_SCREENS.has(screen)) {
+    // The same filled screen in dark mode (the theme is the html class the layout sets from the theme cookie).
+    await page.evaluate(() => document.documentElement.classList.replace('light', 'dark'));
+    try {
+      await expect(page.locator('html')).toHaveClass(/\bdark\b/);
+      await axeSerious(page, `${screen} (dark)`);
+    } finally {
+      await page.evaluate(() => document.documentElement.classList.replace('dark', 'light'));
+    }
+  }
 }
 
 test('the gold-loan journey: every screen passes axe and fits the screen', async ({ page }) => {

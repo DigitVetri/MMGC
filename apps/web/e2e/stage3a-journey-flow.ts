@@ -95,9 +95,12 @@ export async function goldLoanJourney(page: Page, db: Db, seed: JourneySeed, che
   await page.goto(`/loans/new?customer=${seed.customerId}`);
   await page.getByRole('link', { name: 'Use this appraisal' }).first().click();
   await page.waitForURL('**/loans/new?appraisal=*');
+  // Deterministic (seedJourney pins appraisal.bestFitRule): the larger scheme is recommended, so the other needs a reason.
+  await expect(page.getByText('Recommended because it gives the largest eligible amount.')).toBeVisible();
   await page.getByRole('radio', { name: new RegExp(seed.schemeLow.name) }).check();
   const reason = page.getByLabel('Why this scheme and not the recommended one?');
-  if (await reason.isVisible()) await reason.fill('The customer wants the smaller amount of this scheme');
+  await expect(reason).toBeVisible();
+  await reason.fill('The customer wants the smaller amount of this scheme');
   await page.getByRole('button', { name: 'Continue' }).click();
   const amount = page.getByLabel('Loan amount (₹)');
   await amount.fill('90,000'); // more than the ₹80,000 this scheme lends on 20 g
@@ -126,6 +129,12 @@ export async function goldLoanJourney(page: Page, db: Db, seed: JourneySeed, che
   await expect(own.getByText(/You cannot decide this step/)).toBeVisible();
   await logout(page);
   await loginAs(page, E2E.oh);
+  // I3: the one-screen summary names the scheme, marks the override, and shows the gold and the LTV at the amount.
+  const summary = await openRequestPanel(page, req.id, req.ref);
+  await expect(summary.getByText(new RegExp(`${seed.schemeLow.name} \\(version 1\\)`))).toBeVisible();
+  await expect(summary.getByText('Not the recommended scheme')).toBeVisible();
+  await expect(summary.getByText('LTV at this amount')).toBeVisible();
+  await expect(summary.getByText(/^\d+(\.\d+)?% \(scheme maximum 75%\)$/)).toBeVisible(); // ₹60,000 on the gold's metal value
   await decide(req.id, req.ref, /OH approval · Waiting for/);
   const ohAgain = await openRequestPanel(page, req.id, req.ref);
   await expect(ohAgain.getByText(/You cannot decide this step/)).toBeVisible(); // checked it, so may not also approve
@@ -172,7 +181,9 @@ export async function goldLoanJourney(page: Page, db: Db, seed: JourneySeed, che
   expect(docs.map((d) => d.type).sort()).toEqual(['APPRAISAL_SLIP', 'LOAN_AGREEMENT', 'PAYOUT_RECEIPT']);
   await page.goto(`/loans/${loan!.id}`);
   await expect(page.getByRole('heading', { name: 'Amount due today' })).toBeVisible();
-  await expect(page.getByText('₹60,000').first()).toBeVisible();
+  // M7: the "Total due" figure itself (not just any ₹60,000 on the page, which the principal alone would match).
+  const totalDue = page.locator('dt', { hasText: /^Total due$/ }).locator('xpath=following-sibling::dd[1]');
+  await expect(totalDue).toHaveText(/^₹6\d,\d{3}(\.\d{2})?$/); // principal + the interest charged so far (scheme minimum days)
   for (const name of ['Loan agreement', 'Appraisal slip', 'Payout receipt']) await expect(page.getByRole('link', { name: `Download ${name}` })).toBeVisible();
   await page.getByRole('button', { name: 'Explain this amount' }).click();
   const drawer = page.getByRole('dialog');

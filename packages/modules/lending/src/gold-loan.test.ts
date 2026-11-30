@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { publishFinalAgreementForTests } from './test-support/final-agreement';
 import { createTestDb, insertTestScheme, TEST_SCHEME_CONFIG_V2, type TestDb } from '@mmgc/db/testing';
 import { and, appraisals, auditLog, documents, eq, requests, schemeVersions, schemes, staff, type Db } from '@mmgc/db';
 import { addDays, todayIST, type AppraisalEligibilitySnapshot } from '@mmgc/domain';
@@ -8,6 +9,7 @@ import {
   cancelGoldLoanRequest, findJourneyCustomer, journeyRateCheck, getJourneyAppraisal, goldLoanChecklist, journeyDocumentsOnFile, journeySchemeTerms, listJourneyAppraisals, normaliseCidInput,
   resubmitGoldLoanRequest, submitGoldLoanRequest,
 } from './index';
+import { dayLabel } from './appraisal';
 import { offer, seedApprovedRate, seedCompletedAppraisal, seedCustomer } from './journey-test-seed';
 
 // Workflow (track C) and freeAppraisal (track B) are stubs on this branch: the journey is tested against their
@@ -46,6 +48,9 @@ beforeAll(async () => {
   customer = await seedCustomer(db, hoId, 'Kumaravel Ramasamy');
   // Required, no default: an MD sets it (1 day here). The NOT_SET case has a database of its own.
   await updateSetting(db, md.actor, 'appraisal.maxRateAgeDays', 1);
+  // I2: booking needs a loan number series for the concern (checked at submit); test value.
+  await updateSetting(db, md.actor, 'loan.series', [{ concernCode: 'GRC', loanType: 'GOLD', prefix: 'GRC', nextNumber: 1, padding: 4 }]);
+  await publishFinalAgreementForTests(db, md.actor); // decision Q4: submit and booking need a FINAL agreement
 });
 afterAll(async () => { await t.drop(); });
 beforeEach(() => {
@@ -76,6 +81,21 @@ async function errorOf(p: Promise<unknown>): Promise<ValidationError> {
   return e as ValidationError;
 }
 
+describe('booking set-up checked at submit (final review I2)', () => {
+  it('a concern with no loan number series is refused before the request goes for approval; nothing is used', async () => {
+    const other = await seedConcern(db, 'NOSR');
+    const s = await insertTestScheme(db, other.id);
+    const { id } = await seedCompletedAppraisal(db, {
+      customerId: customer.id, branchId: hoId, appraiserId: appraiser.id,
+      eligibility: { schemes: [offer(s.schemeId, { code: 'N' })], bestFitRule: null, bestFit: null },
+    });
+    const e = await errorOf(submitGoldLoanRequest(db, ops.actor, { appraisalId: id, ...s, amountPaise: '9000000', checklist: [] }));
+    expect(e.message).toMatch(/no loan number series for NOSR gold loans/);
+    expect(await statusOf(id)).toBe('COMPLETED');
+    expect(wf.raiseRequest).not.toHaveBeenCalled();
+  });
+});
+
 describe('gold rate checks at submit (same rules as booking)', () => {
   it('refuses while the MD has not set appraisal.maxRateAgeDays (required, no default)', async () => {
     // A database of its own: settings are append-only, and the rest of this file runs with the setting set.
@@ -104,7 +124,10 @@ describe('gold rate checks at submit (same rules as booking)', () => {
   it('refuses an appraisal valued at a rate older than appraisal.maxRateAgeDays', async () => {
     const today = todayIST();
     const { id: old } = await completed({}, customer.id, addDays(today, -2));
-    expect((await errorOf(submit(old))).message).toMatch(/Appraise the gold again/);
+    const tooOld = (await errorOf(submit(old))).message;
+    expect(tooOld).toMatch(/Appraise the gold again/);
+    // M8: the day in words, as everywhere else ("27 Nov 2026"), never an ISO date.
+    expect(tooOld).toContain(`the gold rate of ${dayLabel(addDays(today, -2))}`);
     const { id: ok } = await completed({}, customer.id, addDays(today, -1));
     await submit(ok);
     expect(await journeyRateCheck(db, addDays(today, -1), today)).toEqual({ state: 'LAST_DAY', maxRateAgeDays: 1, lastDay: today, revisedPurities: [] });

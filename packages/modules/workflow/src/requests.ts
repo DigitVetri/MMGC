@@ -1,20 +1,20 @@
 // Owner: 3a track C (Workflow engine). Replace the bodies, keep the signatures.
 import {
   actionItems, alias, and, appraisals, approvals, asc, count, customerEvents, customers, desc, eq, inArray, isNull, isUniqueViolation, ne,
-  or, requestHistory, requests, sql, staff, staffRoles, type DbOrTx, type Tx,
+  or, payouts, requestHistory, requests, sql, staff, staffRoles, type DbOrTx, type Tx,
 } from '@mmgc/db';
 import { isUuid } from '@mmgc/domain';
 import {
   REQUEST_STATUSES, REQUEST_TYPES, ROLES, goldLoanRequestDataSchema, positivePaiseString,
-  type ChainDefinition, type ChainStep, type CustomerEventKind, type RequestAction, type RequestStatus, type StepKind,
+  type ChainDefinition, type ChainStep, type CustomerEventKind, type RequestAction, type RequestStatus, type Role, type StepKind,
 } from '@mmgc/domain';
 import {
   ALL_BRANCH_ROLES, ConflictError, ForbiddenError, NotFoundError, StaleEditError, TwoPersonViolation, ValidationError, assertCan,
-  branchScope, can, createActionItem, getRequiredSetting, getSetting, parseInput, recordAudit, rolesWith, toAuditJson, type Actor,
+  branchScope, can, completeActionItemsByDedupeKey, createActionItem, getRequiredSetting, getSetting, parseInput, recordAudit, rolesWith, toAuditJson, type Actor,
 } from '@mmgc/platform';
 import { z } from 'zod';
 import { getChain } from './chains';
-import { chainLimitSettings, nextApplicableStep, slaDueAt, stepApplies, stepParams, stepPendingKey, type StepContext } from './engine';
+import { chainLimitSettings, nextApplicableStep, slaDueAt, stepApplies, stepLabel, stepParams, stepPendingKey, type StepContext } from './engine';
 import { evaluatePolicies } from './policies';
 import { appraiserOfRecord, roundDeciders, stepAudience, twoPersonConflict } from './two-person';
 import { nextRequestRef } from './ref';
@@ -65,6 +65,8 @@ const resubmitSchema = z
     data: z.unknown().optional(),
     amountPaise: positivePaiseString.nullable().optional(),
     appraisalId: uuid.nullable().optional(),
+    /** The new appraisal's version the caller checked the choice against (final review M9). */
+    appraisalVersion: z.number().int().min(1).optional(),
   })
   .strict();
 
@@ -244,15 +246,21 @@ const returnedHref = (r: RequestRow) => (r.type === 'GOLD_LOAN' ? `/loans/new?re
  * (stepAudience: not the raiser, the appraiser of record or an excluded earlier decider), key `<that>:to:<staffId>`;
  * when nobody can act yet it falls back to one role item with the plain key, so it is never lost.
  */
-async function raiseStepItem(tx: DbOrTx, r: RequestRow, s: StateUpdate, round: number, chain: ChainDefinition): Promise<void> {
+async function raiseStepItem(tx: DbOrTx, r: RequestRow, s: StateUpdate, round: number, chain: ChainDefinition, overdue = false): Promise<void> {
   if (s.status !== 'PENDING' || !s.currentStep) return;
   const key = stepPendingKey(r.id, round, s.currentStep);
   const base = {
     kind: 'workflow.stepPending', branchId: r.branchId, entityType: 'request', entityId: r.id, href: requestHref(r.id),
     params: stepParams(r.ref, s.currentStep, await customerName(tx, r.customerId)), dueAt: s.slaDueAt,
   };
+  // Final review M3: a step reassigned after its deadline passed also gives the new people the level-1 reminder (the
+  // deadline belongs to the step, so it is not restarted; escalation will not send level 1 again).
+  const remind = async (to: { assigneeStaffId: string } | { assigneeRole: Role }, suffix: string) => {
+    if (overdue) await createActionItem(tx, { ...base, ...to, kind: 'workflow.stepOverdue', dedupeKey: `${key}:L1${suffix}` });
+  };
   if (s.assigneeStaffId) {
     await createActionItem(tx, { ...base, assigneeStaffId: s.assigneeStaffId, dedupeKey: key });
+    await remind({ assigneeStaffId: s.assigneeStaffId }, '');
     return;
   }
   const step = chain.steps.find((x) => x.code === s.currentStep)!;
@@ -260,9 +268,13 @@ async function raiseStepItem(tx: DbOrTx, r: RequestRow, s: StateUpdate, round: n
   const people = await stepAudience(tx, { ...r, ...s, round }, step, role);
   if (people.length === 0) {
     await createActionItem(tx, { ...base, assigneeRole: role, dedupeKey: key });
+    await remind({ assigneeRole: role }, '');
     return;
   }
-  for (const id of people) await createActionItem(tx, { ...base, assigneeStaffId: id, dedupeKey: `${key}:to:${id}` });
+  for (const id of people) {
+    await createActionItem(tx, { ...base, assigneeStaffId: id, dedupeKey: `${key}:to:${id}` });
+    await remind({ assigneeStaffId: id }, `:${id}`);
+  }
 }
 
 async function customerEvent(tx: DbOrTx, r: RequestRow, kind: CustomerEventKind, actorStaffId: string | null, summary: Record<string, unknown>) {
@@ -417,6 +429,9 @@ export async function decideStep(db: DbOrTx, actor: Actor, input: unknown): Prom
       history.add({ action: decision, actorStaffId: actor.staffId, round: r.round, fromStep: step.code, toStep: null, fromStatus: 'PENDING', toStatus: decision, reason });
       await history.write(tx, r.id);
       await closeItems(tx, stepPendingKey(r.id, r.round, step.code), actor.staffId);
+      // Product owner, 30 Nov (Q2): a rejected gold-loan request frees its appraisal in the same transaction (audited), so
+      // a new request can reuse it while its gold rate is still young enough (the submit checks run again).
+      if (decision === 'REJECTED' && r.appraisalId) await freeRequestAppraisal(tx, actor, u, r.appraisalId, 'Request rejected');
       if (decision === 'RETURNED') {
         await createActionItem(tx, {
           kind: 'workflow.returned', assigneeStaffId: r.raisedBy, branchId: r.branchId, entityType: 'request', entityId: r.id,
@@ -514,7 +529,7 @@ export async function resubmitRequest(db: DbOrTx, actor: Actor, input: unknown):
       const data = inp.data === undefined ? r.data : parseRequestData(r.type, inp.data);
       assertDataMatches(r.type, data, amountText, appraisalId);
       if (r.type === 'GOLD_LOAN' && !appraisalId) throw new ValidationError('A gold loan request needs its appraisal.');
-      if (appraisalId !== r.appraisalId) await switchAppraisal(tx, actor, r, appraisalId);
+      if (appraisalId !== r.appraisalId) await switchAppraisal(tx, actor, r, appraisalId, inp.appraisalVersion);
       else if (appraisalId) await reuseAppraisal(tx, actor, r, appraisalId);
       const chain = (await getChain(tx, r.type, r.chainVersion)).definition;
       const amount = amountText === null ? null : BigInt(amountText);
@@ -554,23 +569,38 @@ async function reuseAppraisal(tx: DbOrTx, actor: Actor, r: RequestRow, appraisal
   await setAppraisalStatus(tx, actor, r, a, 'USED');
 }
 
-/** USED ↔ COMPLETED for a request's appraisal, audited (appraisal.used_by_request / appraisal.freed_by_request). */
+/** A closed request's USED appraisal back to COMPLETED (locked; audited appraisal.freed_by_request with `reason`). */
+async function freeRequestAppraisal(tx: DbOrTx, actor: Actor, r: RequestRow, appraisalId: string, reason: string): Promise<void> {
+  const [a] = await tx.select().from(appraisals).where(eq(appraisals.id, appraisalId)).for('update');
+  if (a?.status === 'USED') await setAppraisalStatus(tx, actor, r, a, 'COMPLETED', reason);
+}
+
+/**
+ * USED ↔ COMPLETED for a request's appraisal, audited (appraisal.used_by_request / appraisal.freed_by_request). Once
+ * used, the appraiser's hand-back item to Operations is done (final review M1; key = lending's appraisalCompletedItemKey,
+ * which this package cannot import).
+ */
 async function setAppraisalStatus(
-  tx: DbOrTx, actor: Actor, r: RequestRow, a: typeof appraisals.$inferSelect, to: 'USED' | 'COMPLETED',
+  tx: DbOrTx, actor: Actor, r: RequestRow, a: typeof appraisals.$inferSelect, to: 'USED' | 'COMPLETED', reason = 'Request sent again',
 ): Promise<void> {
   await tx.update(appraisals).set({ status: to, version: a.version + 1 }).where(eq(appraisals.id, a.id));
+  if (to === 'USED') await completeActionItemsByDedupeKey(tx, `appraisal.completed:${a.id}`, actor.staffId);
   await recordAudit(tx, {
     actorStaffId: actor.staffId, action: to === 'USED' ? 'appraisal.used_by_request' : 'appraisal.freed_by_request', entityType: 'appraisal',
-    entityId: a.id, before: { status: a.status }, after: { status: to, requestId: r.id, ref: r.ref }, reason: 'Request sent again', ip: actor.ip,
+    entityId: a.id, before: { status: a.status }, after: { status: to, requestId: r.id, ref: r.ref }, reason, ip: actor.ip,
   });
 }
 
 /** A new appraisal for a returned GOLD_LOAN: the old one goes back to COMPLETED (freed), the new one becomes USED. */
-async function switchAppraisal(tx: DbOrTx, actor: Actor, r: RequestRow, appraisalId: string | null): Promise<void> {
+async function switchAppraisal(tx: DbOrTx, actor: Actor, r: RequestRow, appraisalId: string | null, checkedVersion?: number): Promise<void> {
   if (!appraisalId) throw new ValidationError('A request on an appraisal keeps an appraisal.');
   const [a] = await tx.select().from(appraisals).where(eq(appraisals.id, appraisalId)).for('update');
   if (!a || a.customerId !== r.customerId) throw new ValidationError('Choose a completed appraisal of the same customer.', { appraisalId: 'Choose a completed appraisal of the same customer' });
   if (a.status !== 'COMPLETED') throw new ValidationError('Choose a completed appraisal that is not used by another loan.', { appraisalId: 'Choose a completed appraisal' });
+  // M9: the choice was checked against this version; a reopen-and-complete since then changed its figures.
+  if (checkedVersion !== undefined && a.version !== checkedVersion) {
+    throw new ConflictError('The appraisal changed while you were choosing. Reload the page and check the choice again.');
+  }
   if (r.appraisalId) {
     const [old] = await tx.select().from(appraisals).where(eq(appraisals.id, r.appraisalId)).for('update');
     if (old?.status === 'USED') await setAppraisalStatus(tx, actor, r, old, 'COMPLETED');
@@ -578,7 +608,11 @@ async function switchAppraisal(tx: DbOrTx, actor: Actor, r: RequestRow, appraisa
   await setAppraisalStatus(tx, actor, r, a, 'USED');
 }
 
-/** Moves the current step to another person or role (requests.approve.oh; reason required, history REASSIGNED). ReassignInput. */
+/**
+ * Moves the current step to another person or role (requests.approve.oh; reason required, history REASSIGNED). ReassignInput.
+ * The step's deadline and escalation level stay (they belong to the step, not the person); a step already overdue gives
+ * the new people the overdue reminder at once (final review M3).
+ */
 export async function reassignRequest(db: DbOrTx, actor: Actor, input: unknown): Promise<StepTransition> {
   const inp = parseInput(reassignSchema, input);
   return db.transaction(async (tx) => {
@@ -616,7 +650,7 @@ export async function reassignRequest(db: DbOrTx, actor: Actor, input: unknown):
     await history.write(tx, r.id);
     // The old assignee's items (pending and their overdue reminder) go; department-head / OH escalations stay open.
     await closeAssigneeItems(tx, stepPendingKey(r.id, r.round, step.code), actor.staffId);
-    await raiseStepItem(tx, u, { ...u }, r.round, chain);
+    await raiseStepItem(tx, u, { ...u }, r.round, chain, r.escalationLevel >= 1);
     await recordAudit(tx, {
       actorStaffId: actor.staffId, action: 'request.reassigned', entityType: 'request', entityId: r.id,
       before: { assigneeStaffId: r.assigneeStaffId, assigneeRole: r.assigneeRole },
@@ -624,6 +658,20 @@ export async function reassignRequest(db: DbOrTx, actor: Actor, input: unknown):
     });
     return transition(u);
   });
+}
+
+/**
+ * Why the raiser can no longer cancel (a step was approved this round), naming what staff can really do at the step the
+ * request waits at (final review I2): a CHECK / APPROVE step can reject it; a prepared payout must be cancelled first
+ * (a new round starts, in which the raiser may cancel).
+ */
+async function noCancelMessage(tx: DbOrTx, r: RequestRow): Promise<string> {
+  const head = 'A step of this request was already approved, so you can no longer cancel it.';
+  const chain = (await getChain(tx, r.type, r.chainVersion)).definition;
+  const step = chain.steps.find((s) => s.code === r.currentStep);
+  if (step?.kind === 'PAYOUT_CHECK') return `${head} Its payout is prepared: ask Accounts to cancel the payout first, then cancel the request.`;
+  if (step?.kind === 'PAYOUT_PREPARE') return `${head} Ask an OH or MD to close it on the Approvals screen.`;
+  return `${head} Ask the person at the ${step ? stepLabel(step.code) : 'current'} step to reject it on the Approvals screen.`;
 }
 
 /** The raiser cancels before any step was approved in this round (CancelInput; reason required). */
@@ -637,7 +685,7 @@ export async function cancelRequest(db: DbOrTx, actor: Actor, input: unknown): P
     if (r.version !== inp.expectedVersion) throw new StaleEditError();
     if (r.status !== 'PENDING' && r.status !== 'RETURNED') throw new ConflictError('This request is already closed.');
     const approved = [...(await roundDeciders(tx, r.id, r.round)).values()].some((a) => a.decision === 'APPROVED');
-    if (r.status === 'PENDING' && approved) throw new ConflictError('A step of this request was already approved, so it can no longer be cancelled. Ask the next approver to reject it instead.');
+    if (r.status === 'PENDING' && approved) throw new ConflictError(await noCancelMessage(tx, r));
     const now = new Date();
     const u = await writeState(tx, r, finished('CANCELLED', now));
     const history = new History();
@@ -649,6 +697,48 @@ export async function cancelRequest(db: DbOrTx, actor: Actor, input: unknown): P
     await recordAudit(tx, {
       actorStaffId: actor.staffId, action: 'request.cancelled', entityType: 'request', entityId: r.id,
       before: { status: r.status, step: r.currentStep }, after: { status: 'CANCELLED' }, reason: inp.reason, ip: actor.ip,
+    });
+    return transition(u);
+  });
+}
+
+/**
+ * Product owner, 30 Nov (Q1): an OH or MD (requests.close) who did NOT raise the request closes a PENDING request that
+ * has an approved step but is not paid out — the customer walked away, the gold rate expired, a BLOCK flag appeared, the
+ * concern was switched off. Reason required. Refused while a payout is PREPARED (it must be cancelled first, on the
+ * Payouts screen). The request becomes CANCELLED (history CANCELLED with details.closedBeforePayout, open items closed,
+ * customer event REQUEST_DECIDED decision CLOSE, audit request.closed). A GOLD_LOAN goes through lending's
+ * closeGoldLoanRequest, which also frees its appraisal in the same transaction.
+ */
+export async function closeRequest(db: DbOrTx, actor: Actor, input: unknown): Promise<StepTransition> {
+  const inp = parseInput(cancelSchema, input);
+  return db.transaction(async (tx) => {
+    const r = await lockRequest(tx, inp.requestId);
+    if (!can(actor, 'requests.view', { branchId: r.branchId })) throw new NotFoundError('This request was not found.');
+    assertCan(actor, 'requests.close', { branchId: r.branchId });
+    if (r.raisedBy === actor.staffId) throw new TwoPersonViolation('raise a request and also close it');
+    if (r.version !== inp.expectedVersion) throw new StaleEditError();
+    if (r.status !== 'PENDING') throw new ConflictError('This request is no longer open.');
+    const [approved] = await tx.select({ id: approvals.id }).from(approvals)
+      .where(and(eq(approvals.requestId, r.id), eq(approvals.decision, 'APPROVED'))).limit(1);
+    if (!approved) {
+      throw new ConflictError('No step of this request is approved yet: the person who raised it can cancel it, or the person at the current step can reject it.');
+    }
+    const [prepared] = await tx.select({ id: payouts.id }).from(payouts).where(and(eq(payouts.requestId, r.id), eq(payouts.status, 'PREPARED'))).limit(1);
+    if (prepared) throw new ConflictError('Cancel the prepared payout on the Payouts screen first.');
+    const u = await writeState(tx, r, finished('CANCELLED', new Date()));
+    const history = new History();
+    history.add({
+      action: 'CANCELLED', actorStaffId: actor.staffId, round: r.round, fromStep: r.currentStep, toStep: null, fromStatus: 'PENDING', toStatus: 'CANCELLED',
+      reason: inp.reason, details: { closedBeforePayout: true },
+    });
+    await history.write(tx, r.id);
+    await closeItems(tx, `workflow.step:${r.id}`, actor.staffId);
+    await closeItems(tx, `workflow.returned:${r.id}`, actor.staffId);
+    await customerEvent(tx, u, 'REQUEST_DECIDED', actor.staffId, { decision: 'CLOSE', status: 'CANCELLED', step: r.currentStep });
+    await recordAudit(tx, {
+      actorStaffId: actor.staffId, action: 'request.closed', entityType: 'request', entityId: r.id,
+      before: { status: r.status, step: r.currentStep, round: r.round }, after: { status: 'CANCELLED' }, reason: inp.reason, ip: actor.ip,
     });
     return transition(u);
   });
@@ -811,6 +901,9 @@ export async function getRequest(db: DbOrTx, actor: Actor, requestId: string): P
       reassign: row.status === 'PENDING' && can(actor, 'requests.approve.oh', { branchId: row.branchId }) && row.raisedBy !== actor.staffId
         && (await appraiserOfRecord(db, r)) !== actor.staffId,
       cancel: isRaiser && (row.status === 'RETURNED' || (row.status === 'PENDING' && !approvedThisRound)),
+      // Q1: an OH / MD who did not raise it, once a step is approved (a prepared payout is refused with its own message).
+      close: row.status === 'PENDING' && row.raisedBy !== actor.staffId && can(actor, 'requests.close', { branchId: row.branchId })
+        && approvalRows.some((a) => a.decision === 'APPROVED'),
     },
   };
 }

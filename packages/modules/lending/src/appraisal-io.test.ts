@@ -3,7 +3,8 @@ import { customers, eq, jewels, sql } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { filesBucket, getObjectBytes, s3FromEnv } from '@mmgc/platform';
 import { makeStaff, type TestStaff } from '@mmgc/platform/testing';
-import { addJewel, addJewelPhoto, deleteJewelPhotos, removeJewel, startAppraisal } from './appraisal';
+import { ForbiddenError } from '@mmgc/platform';
+import { addJewel, addJewelPhoto, deleteJewelPhotos, prepareJewelPhoto, recordJewelPhoto, removeJewel, startAppraisal } from './appraisal';
 
 // I6 rule (Stage 2 re-review, wired at the 3a integration): a keyed action body runs in one transaction; after its
 // first row lock or audit row it does database work only. The jewel photo is written to storage BEFORE the jewel is
@@ -41,10 +42,12 @@ const png = new Uint8Array([
 
 let t: TestDb;
 let appraiser: TestStaff;
+let other: TestStaff;
 let customerId: string;
 beforeAll(async () => {
   t = await createTestDb();
   appraiser = await makeStaff(t.db, { roles: ['APPRAISER'] });
+  other = await makeStaff(t.db, { roles: ['APPRAISER'] });
   customerId = (await t.db.insert(customers).values({ cid: 'CID0001', branchId: appraiser.actor.branchId, fullName: 'Kumar', nameNormalised: 'kumar' }).returning())[0]!.id;
 });
 afterAll(async () => { await t.drop(); });
@@ -70,6 +73,33 @@ describe.skipIf(!process.env.S3_ENDPOINT)('appraisal photos and the action trans
     expect(probe.puts).toBe(1);
     expect(probe.lockedDuringPut).toBe(0);
     expect((await t.db.select().from(jewels).where(eq(jewels.id, jewelId)))[0]!.photoKeys).toHaveLength(1);
+  });
+  it('M2: the photo is stored only after the scope and appraiser checks (another appraiser stores nothing)', async () => {
+    const jewelId = await newJewel();
+    const before = probe.puts;
+    probe.url = t.url;
+    probe.jewelId = jewelId;
+    try {
+      await expect(prepareJewelPhoto(t.db, other.actor, jewelId, { bytes: png, mime: 'image/png' })).rejects.toBeInstanceOf(ForbiddenError);
+    } finally {
+      probe.url = '';
+    }
+    expect(probe.puts).toBe(before);
+  });
+  it('M2: prepare stores outside any transaction; record does database work only; two photos at once both stay', async () => {
+    const jewelId = await newJewel();
+    const second = new Uint8Array([...png.slice(0, 33), 0, 0, 0, 0, 0x74, 0x45, 0x58, 0x74, ...png.slice(33)]);
+    const [p1, p2] = await Promise.all([
+      prepareJewelPhoto(t.db, appraiser.actor, jewelId, { bytes: png, mime: 'image/png' }),
+      prepareJewelPhoto(t.db, appraiser.actor, jewelId, { bytes: second, mime: 'image/png' }),
+    ]);
+    // A key of its own per photo (never "the next number", which two uploads at once would share).
+    expect(p1.key).not.toBe(p2.key);
+    await Promise.all([recordJewelPhoto(t.db, appraiser.actor, p1), recordJewelPhoto(t.db, appraiser.actor, p2)]);
+    const [j] = await t.db.select().from(jewels).where(eq(jewels.id, jewelId));
+    expect(new Set(j!.photoKeys)).toEqual(new Set([p1.key, p2.key]));
+    // The same photo again is refused (it is already on the jewel).
+    await expect(recordJewelPhoto(t.db, appraiser.actor, p1)).rejects.toThrow('already on this jewel');
   });
   it('removing a jewel inside a transaction that rolls back deletes nothing; the caller deletes after its commit', async () => {
     const jewelId = await newJewel();
