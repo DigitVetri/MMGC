@@ -89,7 +89,12 @@ export const ISSUE_CODES = {
   CONFLICTING_AADHAAR: customer('BLOCKER', 'Correct the Aadhaar numbers so the rows agree. Accept to import the customer without an Aadhaar number.', 'Rows of the same CID give different Aadhaar numbers.', { canAccept: true }),
   TOO_MANY_PHONES: customer('WARNING', 'Keep the customer\'s main numbers in the sheet, or add the others later on the customer page.', 'A customer has more than 5 different mobile numbers; only the first 5 are saved.', { canExclude: false }),
   DUPLICATE_AADHAAR: customer('WARNING', 'Check whether these CIDs are the same person.', 'The same Aadhaar number appears under two different CIDs.'),
-  AADHAAR_ALREADY_REGISTERED: customer('WARNING', 'Check whether this customer is already registered under another CID.', 'An Aadhaar number in the sheet already belongs to a customer in the system.'),
+  // I2: never a silent second record. Accept = a separate customer, flagged as an overridden duplicate with the reason.
+  AADHAAR_ALREADY_REGISTERED: customer('BLOCKER', 'If it is the same person, leave this customer out. If it is a different person, accept with the reason; the customer is then marked "possible duplicate".', 'An Aadhaar number in the sheet already belongs to a customer in the system.', { canAccept: true }),
+  DUPLICATE_PAN: customer('WARNING', 'Check whether these CIDs are the same person.', 'The same PAN appears under two different CIDs.'),
+  PAN_ALREADY_REGISTERED: customer('BLOCKER', 'If it is the same person, leave this customer out. If it is a different person, accept with the reason; the customer is then marked "possible duplicate".', 'A PAN in the sheet already belongs to a customer in the system.', { canAccept: true }),
+  DUPLICATE_PHONE: customer('INFO', 'Nothing to do if they are family or share a shop phone.', 'Two CIDs in the sheet have a mobile number in common.', { canExclude: false }),
+  PHONE_ALREADY_REGISTERED: customer('INFO', 'Nothing to do if they are family or share a shop phone; otherwise check whether this customer is already registered.', 'A mobile number in the sheet is already saved for a customer in the system.', { canExclude: false }),
   CUSTOMER_ALREADY_EXISTS: customer('BLOCKER', 'This CID already exists. Leave its rows out, or import into a fresh database.', 'A CID in the sheet already exists in the database.'),
   // Staff
   UNKNOWN_STAFF: { severity: 'WARNING', scope: 'STAFF', canAccept: true, canExclude: false, fix: 'Choose the staff member this name means (it is saved as an alias), or accept to import the loans without that staff link.', about: 'A follow-by or support name in the sheet does not match any staff member or saved alias.' },

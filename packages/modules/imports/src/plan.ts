@@ -29,6 +29,8 @@ export interface PlannedCustomer {
   aadhaar: { enc: string; rowIndex: number } | null;
   aadhaarLast4: string | null;
   pan: { enc: string; rowIndex: number } | null;
+  /** Reason given when a person accepted that this customer's Aadhaar / PAN is already registered (a different person). */
+  duplicateOverrideReason: string | null;
   firstSheet: string;
   firstRow: number;
   loans: PlannedLoan[];
@@ -76,10 +78,19 @@ export class UnimportableRowError extends Error {
 
 const big = (s: string | null) => (s === null ? null : BigInt(s));
 
-export function buildCommitPlan(input: { rows: PlanRow[]; issues: PlanIssue[]; staffByNorm: Map<string, string> }): CommitPlan {
+/** Accepting one of these says "a different person": the customer is imported flagged DUPLICATE_OVERRIDDEN (I2). */
+const ALREADY_REGISTERED_CODES: ReadonlySet<string> = new Set(['AADHAAR_ALREADY_REGISTERED', 'PAN_ALREADY_REGISTERED']);
+
+export function buildCommitPlan(input: {
+  rows: PlanRow[]; issues: PlanIssue[]; staffByNorm: Map<string, string>;
+  /** Mobiles kept per customer (MD setting customers.limits.phonesPerCustomer); 5 when not given. */
+  maxPhones?: number;
+}): CommitPlan {
+  const maxPhones = input.maxPhones ?? 5;
   const excludedRows = new Set<string>();
   const excludedCids = new Set<string>();
   const noAadhaar = new Set<string>();
+  const duplicateOverride = new Map<string, string>();
   const staffByNorm = new Map(input.staffByNorm);
   const aliases: CommitPlan['aliases'] = [];
   for (const i of input.issues) {
@@ -90,6 +101,9 @@ export function buildCommitPlan(input: { rows: PlanRow[]; issues: PlanIssue[]; s
       else if (i.sheet && i.rowNumber) excludedRows.add(`${i.sheet}|${i.rowNumber}`);
     }
     if (r.action === 'ACCEPT' && i.code === 'CONFLICTING_AADHAAR' && i.suggestion?.cid) noAadhaar.add(i.suggestion.cid);
+    if (r.action === 'ACCEPT' && ALREADY_REGISTERED_CODES.has(i.code) && i.suggestion?.cid && !duplicateOverride.has(i.suggestion.cid)) {
+      duplicateOverride.set(i.suggestion.cid, r.reason);
+    }
     if (r.action === 'MAP_ALIAS' && i.suggestion?.staffName) {
       const norm = i.suggestion.staffNameNormalised ?? normaliseName(i.suggestion.staffName);
       staffByNorm.set(norm, r.staffId);
@@ -117,7 +131,8 @@ export function buildCommitPlan(input: { rows: PlanRow[]; issues: PlanIssue[]; s
     if (!c) {
       c = {
         cid: n.cid, legacySno: n.sno, branchCode: n.branchCode, fullName: '', nickname: null, aadhaarName: null, dob: null, address: '',
-        phones: [], aadhaar: null, aadhaarLast4: null, pan: null, firstSheet: row.sheet, firstRow: row.rowNumber, loans: [],
+        phones: [], aadhaar: null, aadhaarLast4: null, pan: null, duplicateOverrideReason: duplicateOverride.get(n.cid) ?? null,
+        firstSheet: row.sheet, firstRow: row.rowNumber, loans: [],
       };
       customers.set(n.cid, c);
     }
@@ -126,7 +141,7 @@ export function buildCommitPlan(input: { rows: PlanRow[]; issues: PlanIssue[]; s
     c.aadhaarName ??= n.aadhaarName;
     c.dob ??= n.dob;
     if (!c.address && n.address) c.address = n.address;
-    for (const p of n.phones) if (!c.phones.includes(p) && c.phones.length < 5) c.phones.push(p);
+    for (const p of n.phones) if (!c.phones.includes(p) && c.phones.length < maxPhones) c.phones.push(p);
     if (!c.aadhaar && n.aadhaarEnc && !noAadhaar.has(n.cid)) {
       c.aadhaar = { enc: n.aadhaarEnc, rowIndex: n.rowIndex };
       c.aadhaarLast4 = n.aadhaarLast4;

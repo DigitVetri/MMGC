@@ -14,7 +14,7 @@ import {
 } from '@mmgc/domain';
 import {
   ConflictError, NotFoundError, StaleEditError, ValidationError, assertCan, decryptSecret, encryptSecret, ensureBucket, filesBucket,
-  createActionItem, getObjectBytes, lookupHash, parseInput, putObject, recordAudit, type Actor,
+  createActionItem, getObjectBytes, getSetting, lookupHash, parseInput, putObject, recordAudit, scrubText, type Actor,
 } from '@mmgc/platform';
 import { z } from 'zod';
 import { loanKey, runChecks, type CheckOutput, type IssueSuggestion, type MappingOptions, type NormalisedLoan, type StoredMapping, type SubtotalCheck } from './checks';
@@ -440,7 +440,7 @@ const resolutionKey = (i: { code: string; sheet: string | null; rowNumber: numbe
 };
 
 async function checkContext(db: DbOrTx, batchId: string) {
-  const [concernRows, branchRows, staffRows, aliasRows, cidRows, loanRows, aadhaarRows] = await Promise.all([
+  const [concernRows, branchRows, staffRows, aliasRows, cidRows, loanRows, aadhaarRows, panRows, phoneRows, limits] = await Promise.all([
     db.select({ code: concerns.code, name: concerns.name }).from(concerns).where(eq(concerns.active, true)),
     db.select({ code: branches.code, name: branches.name }).from(branches).where(eq(branches.active, true)),
     db.select({ id: staff.id, name: staff.name }).from(staff),
@@ -449,6 +449,10 @@ async function checkContext(db: DbOrTx, batchId: string) {
     db.select({ code: concerns.code, subHead: loans.subHead }).from(loans).innerJoin(concerns, eq(concerns.id, loans.concernId)),
     db.select({ hash: kycSecrets.lookupHash, cid: customers.cid }).from(kycSecrets).innerJoin(customers, eq(customers.id, kycSecrets.customerId))
       .where(and(eq(kycSecrets.kind, 'AADHAAR'), isNull(kycSecrets.supersededAt))),
+    db.select({ hash: kycSecrets.lookupHash, cid: customers.cid }).from(kycSecrets).innerJoin(customers, eq(customers.id, kycSecrets.customerId))
+      .where(and(eq(kycSecrets.kind, 'PAN'), isNull(kycSecrets.supersededAt))),
+    db.select({ hash: customerPhones.phoneHash, cid: customers.cid }).from(customerPhones).innerJoin(customers, eq(customers.id, customerPhones.customerId)),
+    getSetting(db, 'customers.limits'),
   ]);
   return {
     batchId,
@@ -460,7 +464,12 @@ async function checkContext(db: DbOrTx, batchId: string) {
     existingCids: new Set(cidRows.map((r) => r.cid)),
     existingLoanKeys: new Set(loanRows.map((r) => loanKey(r.code, r.subHead))),
     existingAadhaarHashes: new Map(aadhaarRows.map((r) => [r.hash, r.cid])),
+    existingPanHashes: new Map(panRows.map((r) => [r.hash, r.cid])),
+    existingPhoneHashes: new Map(phoneRows.map((r) => [r.hash, r.cid])),
     hashAadhaar: (v: string) => lookupHash('AADHAAR', v),
+    hashPan: (v: string) => lookupHash('PAN', v),
+    hashPhone: (v: string) => lookupHash('PHONE', v),
+    maxPhones: limits.phonesPerCustomer,
     encryptCell: (value: string, rowIndex: number, field: ImportTargetField) => encryptSecret(value, importCellAad(batchId, rowIndex, field)),
   };
 }
@@ -860,6 +869,7 @@ async function applyCommit(tx: Tx, actor: Actor, b: BatchRow): Promise<Applied> 
     rows: rows.map((r) => ({ id: r.id, sheet: r.sheet, rowNumber: r.rowNumber, normalised: r.normalised as NormalisedLoan })),
     issues: issues.map((i) => ({ ...i, suggestion: i.suggestion as IssueSuggestion, resolution: i.resolution as IssueResolution })),
     staffByNorm,
+    maxPhones: ctx.maxPhones,
   });
   if (plan.customers.length === 0) throw new ValidationError('Every row was left out; there is nothing to import.');
 
@@ -878,6 +888,33 @@ async function applyCommit(tx: Tx, actor: Actor, b: BatchRow): Promise<Applied> 
   const loanClash = plan.customers.flatMap((c) => c.loans).find((l) => ctx.existingLoanKeys.has(loanKey(l.concernCode, l.subHead)));
   if (loanClash) throw new ConflictError(`Loan ${loanClash.subHead} was added after the checks ran. Run the checks again.`);
 
+  // I2: an Aadhaar or PAN registered since the checks ran is never imported as a silent second record. Registrations
+  // wait for the counter lock held above, so the vault cannot change under this check. A decided customer (accepted as
+  // a different person) goes ahead; any other match fails the commit, and the re-run checks ask for a decision.
+  const identity = new Map(plan.customers.map((c) => {
+    const values: { kind: 'AADHAAR' | 'PAN'; value: string; hash: string }[] = [];
+    for (const [kind, cell, field] of [['AADHAAR', c.aadhaar, 'aadhaar'], ['PAN', c.pan, 'pan']] as const) {
+      if (!cell) continue;
+      const value = decryptSecret(cell.enc, importCellAad(b.id, cell.rowIndex, field));
+      values.push({ kind, value, hash: lookupHash(kind, value) });
+    }
+    return [c.cid, values] as const;
+  }));
+  const owners = new Map<string, string>();
+  for (const part of chunks([...identity.values()].flat().map((v) => v.hash), 1000)) {
+    const found = await tx.select({ hash: kycSecrets.lookupHash, cid: customers.cid }).from(kycSecrets)
+      .innerJoin(customers, eq(customers.id, kycSecrets.customerId))
+      .where(and(inArray(kycSecrets.lookupHash, part), isNull(kycSecrets.supersededAt)));
+    for (const r of found) owners.set(r.hash, r.cid);
+  }
+  for (const c of plan.customers) {
+    if (c.duplicateOverrideReason) continue;
+    const hit = identity.get(c.cid)!.find((v) => owners.has(v.hash));
+    if (hit) {
+      throw new ConflictError(`The ${hit.kind === 'AADHAAR' ? 'Aadhaar' : 'PAN'} of ${c.cid} was registered for ${owners.get(hit.hash)} after the checks ran. Run the checks again and decide that customer.`);
+    }
+  }
+
   const [concernRows, branchRows] = await Promise.all([
     tx.select({ id: concerns.id, code: concerns.code }).from(concerns),
     tx.select({ id: branches.id, code: branches.code }).from(branches),
@@ -886,6 +923,7 @@ async function applyCommit(tx: Tx, actor: Actor, b: BatchRow): Promise<Applied> 
   const branchId = new Map(branchRows.map((c) => [c.code, c.id]));
   const options = storedMapping(b)?.options;
   const defaultBranch = (options?.defaultBranchCode && branchId.get(options.defaultBranchCode)) || actor.branchId;
+  const preferredLanguage = await getSetting(tx, 'customers.defaultLanguage');
 
   // Customers
   const idByCid = new Map<string, string>();
@@ -895,7 +933,10 @@ async function applyCommit(tx: Tx, actor: Actor, b: BatchRow): Promise<Applied> 
       nameNormalised: normaliseName(c.fullName), nickname: c.nickname, aadhaarName: c.aadhaarName, dob: c.dob, address: c.address,
       aadhaarLast4: c.aadhaarLast4,
       // A sheet is not a verified Aadhaar QR: same rule as registration (AADHAAR_UNVERIFIED until a QR is verified).
-      riskFlags: ['IMPORTED_UNCHECKED', 'AADHAAR_UNVERIFIED'], aadhaarQrStatus: 'NOT_SCANNED' as const, source: 'IMPORT' as const, importBatchId: b.id, createdBy: actor.staffId,
+      riskFlags: ['IMPORTED_UNCHECKED', 'AADHAAR_UNVERIFIED', ...(c.duplicateOverrideReason ? ['DUPLICATE_OVERRIDDEN'] : [])],
+      duplicateOverrideReason: c.duplicateOverrideReason ? scrubText(c.duplicateOverrideReason) : null,
+      preferredLanguage,
+      aadhaarQrStatus: 'NOT_SCANNED' as const, source: 'IMPORT' as const, importBatchId: b.id, createdBy: actor.staffId,
     }))).returning({ id: customers.id, cid: customers.cid });
     for (const r of inserted) idByCid.set(r.cid, r.id);
   }
@@ -908,16 +949,10 @@ async function applyCommit(tx: Tx, actor: Actor, b: BatchRow): Promise<Applied> 
   // Vault (new customers have no current secret, so nothing is superseded)
   const secretRows = plan.customers.flatMap((c) => {
     const customerId = idByCid.get(c.cid)!;
-    const out: (typeof kycSecrets.$inferInsert)[] = [];
-    if (c.aadhaar) {
-      const value = decryptSecret(c.aadhaar.enc, importCellAad(b.id, c.aadhaar.rowIndex, 'aadhaar'));
-      out.push({ customerId, kind: 'AADHAAR', ciphertext: encryptSecret(value, vaultAad(customerId, 'AADHAAR')), last4: value.slice(-4), lookupHash: lookupHash('AADHAAR', value), createdBy: actor.staffId });
-    }
-    if (c.pan) {
-      const value = decryptSecret(c.pan.enc, importCellAad(b.id, c.pan.rowIndex, 'pan'));
-      out.push({ customerId, kind: 'PAN', ciphertext: encryptSecret(value, vaultAad(customerId, 'PAN')), last4: value.slice(-4), lookupHash: lookupHash('PAN', value), createdBy: actor.staffId });
-    }
-    return out;
+    return identity.get(c.cid)!.map((v): typeof kycSecrets.$inferInsert => ({
+      customerId, kind: v.kind, ciphertext: encryptSecret(v.value, vaultAad(customerId, v.kind)), last4: v.value.slice(-4), lookupHash: v.hash,
+      createdBy: actor.staffId,
+    }));
   });
   for (const part of chunks(secretRows, 500)) await tx.insert(kycSecrets).values(part);
 

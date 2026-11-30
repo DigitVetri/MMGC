@@ -1,0 +1,145 @@
+// Stage 2 final review I1/I2: one duplicate-check budget and audit for every path that shows candidates, the same gate
+// for every way a PAN, bank account or phone enters, and the decision-30-Nov settings that replace constants.
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createTestDb, type TestDb } from '@mmgc/db/testing';
+import { and, auditLog, customerPhones, customers, eq, sql } from '@mmgc/db';
+import { ConflictError, ValidationError, updateSetting } from '@mmgc/platform';
+import { makeStaff, type TestStaff } from '@mmgc/platform/testing';
+import { DuplicateCustomerError, addCustomerPhone, findDuplicateCandidates, registerCustomer, updateCustomer, updateCustomerPhone } from './customers';
+
+const LETTERS = 'abcdefghijklmnopqrstuvwxyz';
+const word = () => Array.from({ length: 7 }, () => LETTERS[Math.floor(Math.random() * 26)]).join('');
+let seq = 0;
+const mobile = () => `96${String(20_000_000 + ++seq).padStart(8, '0')}`;
+const base = (over: Record<string, unknown> = {}) => ({
+  fullName: `${word()} ${word()}`, dob: '1979-04-05', address: '3 Mill Road', phones: [{ phone: mobile(), isPrimary: true, whatsapp: false }], ...over,
+});
+const LIMITS = { revealsPerDay: 20, dedupeChecksPerHour: 60, phonesPerCustomer: 5, aiReadsPerHour: 30 };
+
+let t: TestDb;
+let ops: TestStaff;
+let md: TestStaff;
+const lookups = async (staffId: string) =>
+  t.db.select().from(auditLog).where(and(eq(auditLog.actorStaffId, staffId), eq(auditLog.action, 'customers.dedupe_lookup')));
+async function withLimits(over: Partial<typeof LIMITS>, run: () => Promise<void>) {
+  await updateSetting(t.db, md.actor, 'customers.limits', { ...LIMITS, ...over });
+  try { await run(); } finally { await updateSetting(t.db, md.actor, 'customers.limits', LIMITS); }
+}
+
+beforeAll(async () => {
+  t = await createTestDb();
+  ops = await makeStaff(t.db, { roles: ['OPERATIONS'] });
+  md = await makeStaff(t.db, { roles: ['MD'] });
+});
+afterAll(async () => { await t.drop(); });
+
+describe('one duplicate-check budget for every path that shows candidates (I1)', () => {
+  it('a save that stops at the duplicate gate is audited like a lookup (path + count only), even though the save rolled back', async () => {
+    const staff = await makeStaff(t.db, { roles: ['OPERATIONS'] });
+    const phone = mobile();
+    await registerCustomer(t.db, ops.actor, base({ phones: [{ phone, isPrimary: true, whatsapp: false }] }));
+    const err = await registerCustomer(t.db, staff.actor, base({ phones: [{ phone, isPrimary: true, whatsapp: false }] })).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(DuplicateCustomerError);
+    const [row] = await lookups(staff.id);
+    expect(row!.after).toEqual({ via: 'REGISTER', candidates: 1 });
+    expect(JSON.stringify(row!.after)).not.toContain(phone);
+  });
+
+  it('registration, edits and phone changes share the hourly limit with the duplicate check; past it no candidates are shown', async () => {
+    const staff = await makeStaff(t.db, { roles: ['OPERATIONS'] });
+    const phone = mobile();
+    const owner = await registerCustomer(t.db, ops.actor, base({ phones: [{ phone, isPrimary: true, whatsapp: false }] }));
+    const mine = await registerCustomer(t.db, staff.actor, base());
+    await withLimits({ dedupeChecksPerHour: 3 }, async () => {
+      await findDuplicateCandidates(t.db, staff.actor, { fullName: 'x' });
+      await expect(registerCustomer(t.db, staff.actor, base({ phones: [{ phone, isPrimary: true, whatsapp: false }] }))).rejects.toThrow(DuplicateCustomerError);
+      await expect(addCustomerPhone(t.db, staff.actor, mine.customerId, { phone, isPrimary: false, whatsapp: false })).rejects.toThrow(DuplicateCustomerError);
+      // The budget is spent: the next probe is refused without naming anyone, whatever the path.
+      for (const probe of [
+        () => registerCustomer(t.db, staff.actor, base({ phones: [{ phone, isPrimary: true, whatsapp: false }] })),
+        () => addCustomerPhone(t.db, staff.actor, mine.customerId, { phone, isPrimary: false, whatsapp: false }),
+        () => findDuplicateCandidates(t.db, staff.actor, { fullName: 'x' }),
+      ]) {
+        const e = await probe().catch((x: unknown) => x);
+        expect(e).toBeInstanceOf(ConflictError);
+        expect(e).not.toBeInstanceOf(DuplicateCustomerError);
+        expect((e as Error).message).toMatch(/3 times in the last hour/);
+      }
+    });
+    expect((await lookups(staff.id)).map((r) => (r.after as { via: string }).via).sort()).toEqual(['CHECK', 'PHONE', 'REGISTER']);
+    expect(owner.cid).toMatch(/^CID/);
+  });
+
+  it('an edit (details or a changed phone) that meets a duplicate is audited with its path', async () => {
+    const staff = await makeStaff(t.db, { roles: ['OPERATIONS'] });
+    const phone = mobile();
+    await registerCustomer(t.db, ops.actor, base({ phones: [{ phone, isPrimary: true, whatsapp: false }], pan: 'JJJPK1234L' }));
+    const mine = await registerCustomer(t.db, staff.actor, base());
+    await expect(updateCustomer(t.db, staff.actor, mine.customerId, { pan: 'JJJPK1234L' }, 1)).rejects.toThrow(DuplicateCustomerError);
+    const [p] = await t.db.select().from(customers).where(eq(customers.id, mine.customerId));
+    const [own] = await t.db.select().from(customerPhones).where(eq(customerPhones.customerId, mine.customerId));
+    await expect(updateCustomerPhone(t.db, staff.actor, own!.id, { phone }, p!.version)).rejects.toThrow(DuplicateCustomerError);
+    expect((await lookups(staff.id)).map((r) => (r.after as { via: string }).via).sort()).toEqual(['EDIT', 'PHONE']);
+  });
+});
+
+describe('the same gate for a bank account on every path (I2)', () => {
+  it('a bank account already on file for another customer needs the "different person" override', async () => {
+    const account = { accountNumber: `5500${String(1_000_000 + ++seq)}`, ifsc: 'SBIN0001234' };
+    const first = await registerCustomer(t.db, ops.actor, base({ bankAccount: account }));
+    const err = await registerCustomer(t.db, ops.actor, base({ bankAccount: account })).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(DuplicateCustomerError);
+    expect((err as DuplicateCustomerError).candidates).toEqual([expect.objectContaining({ customerId: first.customerId, reasons: ['SAME_BANK_ACCOUNT'] })]);
+    const ok = await registerCustomer(t.db, ops.actor, base({ bankAccount: account, duplicateOverride: { reason: 'Joint account with his wife', candidateIds: [first.customerId] } }));
+    const [c] = await t.db.select().from(customers).where(eq(customers.id, ok.customerId));
+    expect(c!.riskFlags).toContain('DUPLICATE_OVERRIDDEN');
+    const other = await registerCustomer(t.db, ops.actor, base());
+    await expect(updateCustomer(t.db, ops.actor, other.customerId, { bankAccount: account }, 1)).rejects.toThrow(DuplicateCustomerError);
+  });
+});
+
+describe('settings that replaced constants (decision 30 Nov)', () => {
+  it('numbers per customer follow customers.limits.phonesPerCustomer', async () => {
+    await withLimits({ phonesPerCustomer: 2 }, async () => {
+      const three = [mobile(), mobile(), mobile()].map((phone, i) => ({ phone, isPrimary: i === 0, whatsapp: false }));
+      await expect(registerCustomer(t.db, ops.actor, base({ phones: three }))).rejects.toThrow(ValidationError);
+      const r = await registerCustomer(t.db, ops.actor, base({ phones: three.slice(0, 2) }));
+      await expect(addCustomerPhone(t.db, ops.actor, r.customerId, { phone: mobile(), isPrimary: false, whatsapp: false })).rejects.toThrow(/at most 2 numbers/);
+    });
+  });
+  it('a new customer gets the MD\'s default language when none is chosen', async () => {
+    await updateSetting(t.db, md.actor, 'customers.defaultLanguage', 'en');
+    try {
+      const r = await registerCustomer(t.db, ops.actor, base());
+      const [c] = await t.db.select().from(customers).where(eq(customers.id, r.customerId));
+      expect(c!.preferredLanguage).toBe('en');
+      const chosen = await registerCustomer(t.db, ops.actor, base({ preferredLanguage: 'ta' }));
+      const [d] = await t.db.select().from(customers).where(eq(customers.id, chosen.customerId));
+      expect(d!.preferredLanguage).toBe('ta');
+    } finally {
+      await updateSetting(t.db, md.actor, 'customers.defaultLanguage', 'ta');
+    }
+  });
+});
+
+describe('a risk flag set while details are being edited is never lost (minor 1)', () => {
+  it('the edit waits for the concurrent flag change and keeps it', async () => {
+    const r = await registerCustomer(t.db, ops.actor, base({ aadhaarLast4: '1313', aadhaarName: 'QR NAME', aadhaarQr: { status: 'VERIFIED', scannedAt: new Date() } }));
+    let release!: () => void;
+    let flagged = false;
+    const other = t.db.transaction(async (tx) => {
+      await tx.execute(sql`update customers set risk_flags = array_append(risk_flags, 'NAME_MISMATCH') where id = ${r.customerId}`);
+      flagged = true;
+      await new Promise<void>((res) => { release = res; });
+    });
+    while (!flagged) await new Promise((res) => setTimeout(res, 5));
+    // Changing the DOB of a QR-verified record adds AADHAAR_UNVERIFIED (the whole array is written).
+    const edit = updateCustomer(t.db, ops.actor, r.customerId, { dob: '1979-04-06' }, 1);
+    await new Promise((res) => setTimeout(res, 100));
+    release();
+    await other;
+    await edit;
+    const [c] = await t.db.select().from(customers).where(eq(customers.id, r.customerId));
+    expect([...c!.riskFlags].sort()).toEqual(['AADHAAR_UNVERIFIED', 'NAME_MISMATCH']);
+  });
+});

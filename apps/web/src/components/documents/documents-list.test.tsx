@@ -189,3 +189,25 @@ describe('ID images are Compliance-only (C1)', () => {
     expect(screen.getByText(/Front desk or Compliance reads documents with AI/)).toBeTruthy();
   });
 });
+
+describe('a PAN or account number already on file for another customer (I2)', () => {
+  it('lists the possible matches and sends the "different person" confirmation with its reason', async () => {
+    confirmFieldsAction.mockResolvedValueOnce({
+      status: 'ok', data: { duplicates: [{ customerId: 'other-1', cid: 'CID0042', initials: 'R. K.', reasons: ['SAME_PAN'] }] },
+    } as never);
+    show(false, { doc: { ...pan, extracted: { name: 'KUMAR', pan: null } } });
+    open();
+    fireEvent.change(screen.getByLabelText('PAN'), { target: { value: 'ABCPE1234F' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Confirm details' })); });
+    expect(screen.getByText('CID0042')).toBeTruthy();
+    expect(screen.getByText('Same PAN')).toBeTruthy();
+    expect(screen.queryByText('Details saved.')).toBeNull();
+    fireEvent.click(screen.getByLabelText('This is a different person'));
+    fireEvent.change(screen.getByLabelText(/Why is this a different person/), { target: { value: 'Brothers share the shop PAN copy' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Confirm details' })); });
+    const fd = (confirmFieldsAction.mock.calls.at(-1) as unknown as [unknown, FormData])[1];
+    expect(fd.get('overrideConfirmed')).toBe('on');
+    expect(JSON.parse(String(fd.get('candidateIds')))).toEqual(['other-1']);
+    expect(fd.get('overrideReason')).toBe('Brothers share the shop PAN copy');
+  });
+});

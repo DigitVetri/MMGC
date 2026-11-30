@@ -266,7 +266,11 @@
     "FORMULA_NOT_CALCULATED": "Formula never calculated",
     "AADHAAR_MASKED": "Only last 4 Aadhaar digits",
     "HIDDEN_SHEET": "Hidden sheet",
-    "TOO_MANY_PHONES": "More than 5 mobiles"
+    "TOO_MANY_PHONES": "More mobiles than allowed",
+    "DUPLICATE_PAN": "Same PAN, two CIDs",
+    "PAN_ALREADY_REGISTERED": "PAN already registered",
+    "DUPLICATE_PHONE": "Mobile shared by two CIDs",
+    "PHONE_ALREADY_REGISTERED": "Mobile already on a customer"
   },
   "fields": {
     "cid": "CID",

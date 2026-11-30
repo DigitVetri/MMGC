@@ -335,6 +335,38 @@ describe('issues gate the commit; decisions are honoured', () => {
   });
 });
 
+describe('identity numbers registered meanwhile (I2: never a silent second record)', () => {
+  it('an Aadhaar registered after the checks fails the commit; the re-run checks need a decision; "different person" imports it flagged', async () => {
+    const aadhaar = fakeAadhaar(61);
+    const custs: FakeCustomer[] = [{ cid: 'CID0611', name: 'Late Match', aadhaar, loans: [{ subHead: 'GRC 6111', pendingPrincipal: 10 }], subtotal: false }];
+    const { batchId } = await upload(await sheetFile(custs));
+    await mapAll(batchId);
+    await runImportChecks(db, s3, it_.actor, batchId);
+    await acceptImport(db, md.actor, batchId, await version(batchId));
+    // Meanwhile the front desk registers someone with the same Aadhaar.
+    const ho = await seedBranch(db, 'HO');
+    const [walkIn] = await db.insert(customers).values({ cid: await nextCid(db), branchId: ho.id, fullName: 'Walk In', nameNormalised: 'walk in' }).returning();
+    await db.insert(kycSecrets).values({
+      customerId: walkIn!.id, kind: 'AADHAAR', ciphertext: `v2.${'x'.repeat(10)}`, last4: aadhaar.slice(-4), lookupHash: lookupHash('AADHAAR', aadhaar), createdBy: ops.id,
+    });
+    await expect(commitImport(db, md.actor, batchId)).rejects.toThrow(new RegExp(`Aadhaar of CID0611 was registered for ${walkIn!.cid} after the checks ran`));
+    const [b] = await db.select().from(importBatches).where(eq(importBatches.id, batchId));
+    expect(b!.status).toBe('FAILED');
+    expect(await db.select().from(customers).where(eq(customers.cid, 'CID0611'))).toEqual([]);
+    // Checks again: now a blocker that a person must decide.
+    await runImportChecks(db, s3, it_.actor, batchId);
+    const issue = (await queryImportIssues(db, it_.actor, batchId, { code: 'AADHAAR_ALREADY_REGISTERED' })).rows[0]!;
+    expect(issue.severity).toBe('BLOCKER');
+    await expect(acceptImport(db, md.actor, batchId, await version(batchId))).rejects.toThrow(/blocking issue/);
+    await resolveImportIssue(db, it_.actor, issue.id, { action: 'ACCEPT', reason: 'Father and son; the sheet has the son' });
+    await acceptImport(db, md.actor, batchId, await version(batchId));
+    await commitImport(db, md.actor, batchId);
+    const [imported] = await db.select().from(customers).where(eq(customers.cid, 'CID0611'));
+    expect(imported!.riskFlags).toEqual(['IMPORTED_UNCHECKED', 'AADHAAR_UNVERIFIED', 'DUPLICATE_OVERRIDDEN']);
+    expect(imported!.duplicateOverrideReason).toBe('Father and son; the sheet has the son');
+  });
+});
+
 describe('commit edge cases', () => {
   it('an alias spelling already linked to someone else is reported, not overwritten', async () => {
     const custs: FakeCustomer[] = [{ cid: 'CID0951', name: 'Alias Case', loans: [{ subHead: 'GRC 9511', pendingPrincipal: 10, followBy: 'RAJAVEL' }], subtotal: false }];

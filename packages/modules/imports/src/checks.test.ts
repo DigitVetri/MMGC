@@ -21,7 +21,12 @@ function ctx(over: Partial<CheckContext> = {}): CheckContext {
     existingCids: new Set(),
     existingLoanKeys: new Set(),
     existingAadhaarHashes: new Map(),
+    existingPanHashes: new Map(),
+    existingPhoneHashes: new Map(),
     hashAadhaar: (v) => `hash-of-${v.length}-${v.slice(0, 2) === '99' ? 'x' : [...v].reverse().join('')}`,
+    hashPan: (v) => `pan-${v}`,
+    hashPhone: (v) => `phone-${v}`,
+    maxPhones: 5,
     encryptCell: () => `v2.sealed${++n}`,
     ...over,
   };
@@ -162,7 +167,8 @@ describe('runChecks: every issue kind is reported with sheet / row / column', ()
     expect(byCode('CUSTOMER_ALREADY_EXISTS')[0]!.suggestion).toMatchObject({ cid: 'CID0007' });
     expect(byCode('MISSING_CUSTOMER_NAME')[0]!.suggestion).toMatchObject({ cid: 'CID0009' });
     expect(byCode('DUPLICATE_AADHAAR')[0]!.message).toMatch(/CID0010.*CID0011|CID0011.*CID0010/);
-    expect(byCode('AADHAAR_ALREADY_REGISTERED')[0]!.suggestion).toMatchObject({ cid: 'CID0012' });
+    // Never a silent second record: an Aadhaar already in the system needs a decision (I2).
+    expect(byCode('AADHAAR_ALREADY_REGISTERED')[0]).toMatchObject({ severity: 'BLOCKER', suggestion: { cid: 'CID0012', canAccept: true, canExclude: true } });
     expect(byCode('SHEET_NOT_IMPORTED')[0]).toMatchObject({ sheet: 'FOLLOW BY' });
     expect(byCode('SHEET_UNREADABLE')[0]).toMatchObject({ sheet: 'NOTES' });
     // Every row issue names its sheet and row; messages never carry a customer's name, phone or Aadhaar.
@@ -366,6 +372,41 @@ describe('runChecks: review minor items', () => {
     expect(out.issues.find((i) => i.code === 'TOO_MANY_PHONES')).toMatchObject({ severity: 'WARNING', suggestion: { cid: 'CID1101' } });
     // 43000 in the 1904 system is 2021-09-23 (1462 days later than in the 1900 system).
     expect(out.rows.find((r) => r.rowNumber === 2)!.normalised!.loanDate).toBe('2021-09-23');
+  });
+});
+
+describe('runChecks: PAN and phone duplicates, like Aadhaar (I2)', () => {
+  const sheet = (rows: (string | number | null)[][]) => [['CID', 'Name', 'Sub head', 'Pending principal', 'Pending int', 'PAN', 'Contact'], ...rows];
+  it('a PAN under two CIDs is a warning; a PAN already registered needs a decision; nothing names the PAN', async () => {
+    const out = await check([{ name: 'S', rows: sheet([
+      ['CID1201', 'A', 'GRC 1', 100, 1, 'ABCPE1234F', null],
+      ['CID1202', 'B', 'GRC 2', 100, 1, 'ABCPE1234F', null],
+      ['CID1203', 'C', 'GRC 3', 100, 1, 'QQQPR1234S', null],
+    ]) }], { options: { defaultLoanType: 'GOLD' }, ctx: { existingPanHashes: new Map([['pan-QQQPR1234S', 'CID0900']]) } });
+    const dup = out.issues.find((i) => i.code === 'DUPLICATE_PAN')!;
+    expect(dup).toMatchObject({ severity: 'WARNING', suggestion: { cid: 'CID1202', scope: 'CUSTOMER' } });
+    expect(dup.message).toMatch(/CID1201 and CID1202 have the same PAN/);
+    const known = out.issues.find((i) => i.code === 'PAN_ALREADY_REGISTERED')!;
+    expect(known).toMatchObject({ severity: 'BLOCKER', suggestion: { cid: 'CID1203', canAccept: true, canExclude: true } });
+    expect(known.message).toContain('CID0900');
+    for (const i of out.issues) expect(i.message).not.toMatch(/ABCPE1234F|QQQPR1234S/);
+  });
+  it('a mobile under two CIDs or already on a customer is reported for information (families share phones)', async () => {
+    const out = await check([{ name: 'S', rows: sheet([
+      ['CID1301', 'A', 'GRC 1', 100, 1, null, '9800011111'],
+      ['CID1302', 'B', 'GRC 2', 100, 1, null, '9800011111'],
+      ['CID1303', 'C', 'GRC 3', 100, 1, null, '9800022222'],
+    ]) }], { options: { defaultLoanType: 'GOLD' }, ctx: { existingPhoneHashes: new Map([['phone-9800022222', 'CID0901']]) } });
+    expect(out.issues.find((i) => i.code === 'DUPLICATE_PHONE')).toMatchObject({ severity: 'INFO', suggestion: { cid: 'CID1302' } });
+    expect(out.issues.find((i) => i.code === 'PHONE_ALREADY_REGISTERED')).toMatchObject({ severity: 'INFO', suggestion: { cid: 'CID1303' } });
+    for (const i of out.issues) expect(i.message).not.toMatch(/98000/);
+  });
+  it('the number of mobiles kept per customer follows the MD setting', async () => {
+    const out = await check([{ name: 'S', rows: [
+      ['CID', 'Name', 'Sub head', 'Pending principal', 'Pending int', 'Contact'],
+      ['CID1401', 'A', 'GRC 1', 100, 1, '9800000101 / 9800000102 / 9800000103'],
+    ] }], { options: { defaultLoanType: 'GOLD' }, ctx: { maxPhones: 2 } });
+    expect(out.issues.find((i) => i.code === 'TOO_MANY_PHONES')!.message).toMatch(/3 different mobile numbers; the first 2 are saved/);
   });
 });
 

@@ -155,7 +155,7 @@ export interface RevealKycInput {
 
 // ---------- Duplicates (T2) ----------
 
-export type DuplicateReason = 'SAME_PHONE' | 'SAME_PAN' | 'SAME_AADHAAR_LAST4_DOB' | 'SIMILAR_NAME_DOB' | 'SAME_AADHAAR';
+export type DuplicateReason = 'SAME_PHONE' | 'SAME_PAN' | 'SAME_AADHAAR_LAST4_DOB' | 'SIMILAR_NAME_DOB' | 'SAME_AADHAAR' | 'SAME_BANK_ACCOUNT';
 
 export interface DedupeInput {
   fullName: string;

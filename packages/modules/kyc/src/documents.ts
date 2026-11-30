@@ -16,7 +16,9 @@ import {
   ConflictError, DomainError, ForbiddenError, NotFoundError, TwoPersonViolation, ValidationError, assertCan, can, completeActionItemsByDedupeKey,
   createActionItem, deleteObjects, filesBucket, getObjectBytes, getSetting, lookupHash, parseInput, putObject, recordAudit, scrubText, type Actor,
 } from '@mmgc/platform';
-import { assertRevealBudget, getCustomerRef, recordCustomerEvent, scrubPhones, storeKycSecret } from '@mmgc/customers';
+import {
+  assertRevealBudget, duplicateGateForCustomer, getCustomerRef, guardDuplicateDisclosure, recordCustomerEvent, scrubPhones, storeKycSecret,
+} from '@mmgc/customers';
 import { z } from 'zod';
 import { markChecklistForUpload } from './checklist';
 import { prepareImageForAi } from './ai-image';
@@ -402,28 +404,48 @@ export async function readDocumentWithAi(
   return { fields };
 }
 
+/** "This is a different person" for a PAN / account number that is on file for other customers (I2). */
+export interface DuplicateOverrideInput { reason: string; candidateIds: string[] }
+
 /**
  * Saves person-confirmed fields (source stays as read: AI/QR/MANUAL) and records who confirmed. Full PAN / account
  * numbers go to the vault (storeKycSecret); the document keeps masked values only.
+ * I2: a PAN or bank account that is new for this customer goes through the same duplicate gate as registration and
+ * edit: if another customer has it, DuplicateCustomerError (nothing saved) unless `opts.duplicateOverride` names every
+ * candidate with a reason; then the customer is flagged DUPLICATE_OVERRIDDEN and the override is on the timeline.
+ * Candidates shown count toward the person's hourly duplicate-check budget (I1).
  */
-export async function confirmDocumentFields(db: DbOrTx, actor: Actor, documentId: string, fields: Record<string, string | null>): Promise<void> {
+export async function confirmDocumentFields(
+  db: DbOrTx, actor: Actor, documentId: string, fields: Record<string, string | null>,
+  opts: { duplicateOverride?: DuplicateOverrideInput | null } = {},
+): Promise<void> {
   const { doc, ref } = await loadDocument(db, actor, documentId, 'documents.upload');
   if (doc.supersededAt) throw new ConflictError('A newer version of this document was uploaded. Open the latest version.');
   const parsed = parseInput(fieldMap, fields);
   const { stored, vault } = prepareConfirmedFields(doc.type, parsed);
   // Full ID numbers go to the KYC vault, which only staff who may edit customer details can write.
-  if (vault.length && !can(actor, 'customers.edit', { branchId: ref.branchId }) && !can(actor, 'customers.create', { branchId: ref.branchId })) {
+  if (vault.length && !mayStoreIdNumbers(actor, ref.branchId)) {
     const msg = 'Front desk or Compliance confirms ID numbers.';
     throw new ValidationError(msg, Object.fromEntries(vault.map((v) => [v.kind === 'PAN' ? 'pan' : 'accountNumber', msg])));
   }
-  await db.transaction(async (tx) => {
+  await guardDuplicateDisclosure(db, actor, 'DOCUMENT_FIELDS', () => db.transaction(async (tx) => {
+    const fresh: (typeof vault)[number][] = [];
     for (const v of vault) {
-      const hash = lookupHash(v.kind, v.value);
       const [same] = await tx
         .select({ id: kycSecrets.id })
         .from(kycSecrets)
-        .where(and(eq(kycSecrets.customerId, ref.id), eq(kycSecrets.kind, v.kind), eq(kycSecrets.lookupHash, hash), isNull(kycSecrets.supersededAt)));
-      if (same) continue;
+        .where(and(eq(kycSecrets.customerId, ref.id), eq(kycSecrets.kind, v.kind), eq(kycSecrets.lookupHash, lookupHash(v.kind, v.value)), isNull(kycSecrets.supersededAt)));
+      if (!same) fresh.push(v);
+    }
+    const pan = fresh.find((v) => v.kind === 'PAN');
+    const account = fresh.find((v) => v.kind === 'BANK_ACCOUNT');
+    if (pan || account) {
+      await duplicateGateForCustomer(tx, actor, ref.id, {
+        panHash: pan ? lookupHash('PAN', pan.value) : null,
+        bankAccountHash: account ? lookupHash('BANK_ACCOUNT', account.value) : null,
+      }, opts.duplicateOverride);
+    }
+    for (const v of fresh) {
       const s = await storeKycSecret(tx, actor, { customerId: ref.id, kind: v.kind, value: v.value, ifsc: v.ifsc, bankName: v.bankName });
       await recordCustomerEvent(tx, {
         customerId: ref.id, kind: 'KYC_STORED', actorStaffId: actor.staffId, entityType: 'document', entityId: doc.id,
@@ -435,8 +457,9 @@ export async function confirmDocumentFields(db: DbOrTx, actor: Actor, documentId
     await recordAudit(tx, {
       actorStaffId: actor.staffId, action: 'document.fieldsConfirmed', entityType: 'document', entityId: doc.id,
       before: { fields: doc.extracted }, after: { fields: stored, source: doc.source, vaultKinds: vault.map((v) => v.kind) }, ip: actor.ip,
+      reason: opts.duplicateOverride?.reason ?? null,
     });
-  });
+  }));
 }
 
 const verifySchema = z.discriminatedUnion('decision', [

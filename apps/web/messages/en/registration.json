@@ -111,7 +111,8 @@
       "SAME_PAN": "Same PAN",
       "SAME_AADHAAR": "Same Aadhaar",
       "SAME_AADHAAR_LAST4_DOB": "Same Aadhaar last 4 and date of birth",
-      "SIMILAR_NAME_DOB": "Similar name, same date of birth"
+      "SIMILAR_NAME_DOB": "Similar name, same date of birth",
+      "SAME_BANK_ACCOUNT": "Same bank account"
     },
     "nameScore": "Name match {score}%",
     "otherBranch": "Another branch",

@@ -10,8 +10,8 @@ import {
   normaliseName, normalisePan, normalizeMobile, todayIST, type AadhaarQrStatus, type KycKind, type RiskFlag,
 } from '@mmgc/domain';
 import {
-  ConflictError, NotFoundError, StaleEditError, ValidationError, assertCan, branchScope, decryptSecret, getSetting, lookupHash, parseInput,
-  recordAudit, type Actor,
+  ConflictError, MAX_PHONES_HARD_CAP, NotFoundError, StaleEditError, ValidationError, assertCan, branchScope, decryptSecret, getSetting, lookupHash,
+  parseInput, recordAudit, scrubText, type Actor,
 } from '@mmgc/platform';
 import { getCustomerRef } from './access';
 import { nextCid } from './cid';
@@ -48,11 +48,7 @@ export async function assertRevealBudget(tx: DbOrTx, actor: Actor): Promise<void
     throw new ConflictError(`You have reached today's limit of ${revealsPerDay} reveals. The limit resets tomorrow.`);
   }
 }
-/** Most numbers one customer can have. */
-export const MAX_CUSTOMER_PHONES = 5;
 export const CUSTOMER_SORT_IDS: readonly CustomerSortId[] = ['cid', 'name', 'createdAt'];
-/** Duplicate look-ups (findDuplicateCandidates) per staff member per rolling hour — stops using the check to probe for people. */
-export const DEDUPE_LOOKUPS_PER_HOUR = 60;
 /** How many duplicate candidates a screen lists; the override must still name every candidate (all are returned). */
 export const DUPLICATE_DISPLAY_LIMIT = 20;
 /** Version of the consent wording shown ("May MMGC send offers on WhatsApp?"); recorded with every consent change. */
@@ -112,7 +108,8 @@ const detailFields = {
 };
 
 const overrideSchema = z.object({
-  reason: z.string().trim().min(5, 'Say why this is a different person').max(300, 'Keep the reason under 300 characters').transform(scrubPhones),
+  reason: z.string().trim().min(5, 'Say why this is a different person').max(300, 'Keep the reason under 300 characters')
+    .transform((r) => scrubPhones(scrubText(r))),
   candidateIds: z.array(z.uuid()).max(500),
 });
 
@@ -140,7 +137,8 @@ const registerSchema = z
     /** "May MMGC send offers on WhatsApp?" — consent recorded with source REGISTRATION (T0 amendment, migration 0014). */
     marketingOptIn: z.boolean().optional(),
     aadhaarQr: z.object({ status: z.enum(['VERIFIED', 'UNVERIFIED']), scannedAt: z.coerce.date() }).nullish(),
-    phones: z.array(phoneSchema).min(1, 'Add at least one mobile number').max(MAX_CUSTOMER_PHONES, `Add at most ${MAX_CUSTOMER_PHONES} numbers`),
+    // The MD's limit (customers.limits.phonesPerCustomer) is checked by the service; this is only the hard cap.
+    phones: z.array(phoneSchema).min(1, 'Add at least one mobile number').max(MAX_PHONES_HARD_CAP, `Add at most ${MAX_PHONES_HARD_CAP} numbers`),
     duplicateOverride: overrideSchema.nullish(),
   })
   .superRefine((d, ctx) => {
@@ -222,6 +220,8 @@ interface DedupeKeys {
   aadhaarLast4: string | null;
   aadhaarHash: string | null;
   panHash: string | null;
+  /** Bank account lookup hash (a joint account is a reason to override, not to skip the warning). */
+  bankAccountHash?: string | null;
   excludeCustomerId: string | null;
 }
 
@@ -237,7 +237,9 @@ async function collectCandidates(db: DbOrTx, actor: Actor, k: DedupeKeys): Promi
     const rows = await db.selectDistinct({ id: customerPhones.customerId }).from(customerPhones).where(inArray(customerPhones.phoneHash, k.phoneHashes));
     rows.forEach((r) => add(r.id, 'SAME_PHONE'));
   }
-  for (const [kind, hash, reason] of [['PAN', k.panHash, 'SAME_PAN'], ['AADHAAR', k.aadhaarHash, 'SAME_AADHAAR']] as const) {
+  for (const [kind, hash, reason] of [
+    ['PAN', k.panHash, 'SAME_PAN'], ['AADHAAR', k.aadhaarHash, 'SAME_AADHAAR'], ['BANK_ACCOUNT', k.bankAccountHash ?? null, 'SAME_BANK_ACCOUNT'],
+  ] as const) {
     if (!hash) continue;
     const rows = await db
       .selectDistinct({ id: kycSecrets.customerId })
@@ -302,18 +304,78 @@ async function addRiskFlags(db: DbOrTx, actor: Actor, customerId: string, curren
   return next;
 }
 
-/** Duplicate warning before save (spec §2.1.7). Looks across all branches. customers.create. */
-export async function findDuplicateCandidates(db: DbOrTx, actor: Actor, input: DedupeInput): Promise<DuplicateCandidate[]> {
-  assertCan(actor, 'customers.create');
-  const d = parseInput(dedupeSchema, input);
+/** Every path that can show duplicate candidates; recorded (never the values looked up) on each customers.dedupe_lookup row. */
+export type DedupePath = 'CHECK' | 'REGISTER' | 'EDIT' | 'PHONE' | 'DOCUMENT_FIELDS';
+
+/**
+ * I1: one budget for showing duplicate candidates, whatever the path (customers.limits.dedupeChecksPerHour per staff
+ * member per rolling hour), so the check cannot be used to probe for people. Counted from the audit log.
+ */
+async function assertDedupeBudget(db: DbOrTx, actor: Actor): Promise<void> {
+  const { dedupeChecksPerHour } = await getSetting(db, 'customers.limits');
   const since = new Date(Date.now() - 3600_000);
   const [{ n } = { n: 0 }] = await db
     .select({ n: count() })
     .from(auditLog)
     .where(and(eq(auditLog.actorStaffId, actor.staffId), eq(auditLog.action, 'customers.dedupe_lookup'), gte(auditLog.at, since)));
-  if (n >= DEDUPE_LOOKUPS_PER_HOUR) {
-    throw new ConflictError(`You have run the duplicate check ${DEDUPE_LOOKUPS_PER_HOUR} times in the last hour. Wait a while, then try again.`);
+  if (n >= dedupeChecksPerHour) {
+    throw new ConflictError(`You have run the duplicate check ${dedupeChecksPerHour} times in the last hour. Wait a while, then try again.`);
   }
+}
+
+/**
+ * I1: runs a save that may stop at the duplicate gate. When it does (DuplicateCustomerError: the candidates are about to
+ * be shown), the same hourly budget and audit as findDuplicateCandidates apply: over the budget the save is refused
+ * without naming anyone; otherwise a customers.dedupe_lookup row (path + count) is written on `db`, after the save's own
+ * transaction rolled back. Inside an idempotent action `db` is the action transaction, which commits because the action
+ * returns the candidates as its result.
+ */
+export async function guardDuplicateDisclosure<T>(db: DbOrTx, actor: Actor, via: DedupePath, run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (e) {
+    if (!(e instanceof DuplicateCustomerError)) throw e;
+    await assertDedupeBudget(db, actor);
+    await recordAudit(db, {
+      actorStaffId: actor.staffId, action: 'customers.dedupe_lookup', entityType: 'customer', entityId: null,
+      after: { via, candidates: e.candidates.length }, ip: actor.ip,
+    });
+    throw e;
+  }
+}
+
+/**
+ * The duplicate gate for one customer's new values (edits, phones, ID numbers confirmed from a document): no candidates
+ * → nothing; candidates → the override must name every one (DuplicateCustomerError otherwise). On an override the
+ * customer is flagged DUPLICATE_OVERRIDDEN (row locked first, so a concurrent flag change is never lost) with the reason,
+ * and DEDUPE_OVERRIDDEN goes on the timeline. Run inside the caller's transaction.
+ */
+export async function duplicateGateForCustomer(
+  tx: DbOrTx, actor: Actor, customerId: string,
+  keys: { phoneHashes?: string[]; panHash?: string | null; bankAccountHash?: string | null; aadhaarHash?: string | null },
+  override: { reason: string; candidateIds: string[] } | null | undefined,
+): Promise<DuplicateCandidate[]> {
+  const overridden = await requireDuplicateOverride(tx, actor, {
+    ...NO_KEYS, phoneHashes: keys.phoneHashes ?? [], panHash: keys.panHash ?? null, bankAccountHash: keys.bankAccountHash ?? null,
+    aadhaarHash: keys.aadhaarHash ?? null, excludeCustomerId: customerId,
+  }, override ? { reason: scrubPhones(scrubText(override.reason.trim())), candidateIds: override.candidateIds } : override);
+  if (overridden.length === 0) return [];
+  const reason = scrubPhones(scrubText(override!.reason.trim()));
+  if (reason.length < 5) throw new ValidationError('Say why this is a different person.', { overrideReason: 'Say why this is a different person' });
+  const [cur] = await tx.select({ riskFlags: customers.riskFlags }).from(customers).where(eq(customers.id, customerId)).for('update');
+  await tx.update(customers).set({ duplicateOverrideReason: reason }).where(eq(customers.id, customerId));
+  await addRiskFlags(tx, actor, customerId, cur?.riskFlags ?? [], ['DUPLICATE_OVERRIDDEN'], 'duplicate warning overridden');
+  await recordCustomerEvent(tx, {
+    customerId, kind: 'DEDUPE_OVERRIDDEN', actorStaffId: actor.staffId, summary: { candidateCids: overridden.map((c) => c.cid), reason },
+  });
+  return overridden;
+}
+
+/** Duplicate warning before save (spec §2.1.7). Looks across all branches. customers.create. */
+export async function findDuplicateCandidates(db: DbOrTx, actor: Actor, input: DedupeInput): Promise<DuplicateCandidate[]> {
+  assertCan(actor, 'customers.create');
+  const d = parseInput(dedupeSchema, input);
+  await assertDedupeBudget(db, actor);
   // Advisory check: values that are not valid yet are simply not matched (registration validates them strictly).
   const phones = [...new Set((d.phones ?? []).map(normalizeMobile).filter((p): p is string => p !== null))];
   const aadhaarNo = d.aadhaarNumber && isValidAadhaar(d.aadhaarNumber) ? normaliseAadhaar(d.aadhaarNumber) : null;
@@ -330,7 +392,10 @@ export async function findDuplicateCandidates(db: DbOrTx, actor: Actor, input: D
   // Light audit trail of who looked (never the values looked up), also the counter for the hourly limit.
   await recordAudit(db, {
     actorStaffId: actor.staffId, action: 'customers.dedupe_lookup', entityType: 'customer', entityId: null,
-    after: { byName: !!d.fullName.trim(), byDob: !!d.dob, byPhones: phones.length, byIdNumber: !!aadhaarNo || !!last4, byTaxId: !!d.pan, candidates: candidates.length },
+    after: {
+      via: 'CHECK', byName: !!d.fullName.trim(), byDob: !!d.dob, byPhones: phones.length, byIdNumber: !!aadhaarNo || !!last4, byTaxId: !!d.pan,
+      candidates: candidates.length,
+    },
     ip: actor.ip,
   });
   return candidates;
@@ -366,8 +431,13 @@ export async function registerCustomer(db: DbOrTx, actor: Actor, input: unknown)
   }));
   const qrStatus: AadhaarQrStatus = data.aadhaarQr?.status ?? 'NOT_SCANNED';
   const riskFlags: RiskFlag[] = qrStatus === 'VERIFIED' ? [] : ['AADHAAR_UNVERIFIED'];
+  const { phonesPerCustomer } = await getSetting(db, 'customers.limits');
+  if (phones.length > phonesPerCustomer) {
+    throw new ValidationError(`Add at most ${phonesPerCustomer} numbers.`, { phones: `Add at most ${phonesPerCustomer} numbers` });
+  }
+  const preferredLanguage = data.preferredLanguage ?? await getSetting(db, 'customers.defaultLanguage');
 
-  return db.transaction(async (tx) => {
+  return guardDuplicateDisclosure(db, actor, 'REGISTER', () => db.transaction(async (tx) => {
     // The CID counter row is locked until commit, so registrations run one at a time from here on and the duplicate
     // check below sees every customer committed before it (two people saving the same phone at once cannot both pass).
     const cid = await nextCid(tx);
@@ -378,6 +448,7 @@ export async function registerCustomer(db: DbOrTx, actor: Actor, input: unknown)
       aadhaarLast4,
       aadhaarHash: data.aadhaarNumber ? lookupHash('AADHAAR', data.aadhaarNumber) : null,
       panHash: data.pan ? lookupHash('PAN', data.pan) : null,
+      bankAccountHash: data.bankAccount ? lookupHash('BANK_ACCOUNT', data.bankAccount.accountNumber) : null,
       excludeCustomerId: null,
     }, data.duplicateOverride);
     const override = candidates.length ? data.duplicateOverride! : null;
@@ -400,7 +471,7 @@ export async function registerCustomer(db: DbOrTx, actor: Actor, input: unknown)
         aadhaarLast4,
         aadhaarQrStatus: qrStatus,
         aadhaarQrScannedAt: data.aadhaarQr?.scannedAt ?? null,
-        preferredLanguage: data.preferredLanguage ?? 'ta',
+        preferredLanguage,
         referralPartnerId: data.referralPartnerId ?? null,
         riskFlags,
         duplicateOverrideReason: override?.reason ?? null,
@@ -458,7 +529,7 @@ export async function registerCustomer(db: DbOrTx, actor: Actor, input: unknown)
       ip: actor.ip,
     });
     return { customerId: customer.id, cid };
-  });
+  }));
 }
 
 // ---------- update ----------
@@ -472,8 +543,9 @@ export async function updateCustomer(db: DbOrTx, actor: Actor, customerId: strin
   if (!Number.isSafeInteger(expectedVersion)) throw new ValidationError('The form could not be read. Reload the page and try again.');
   await assertReferralPartner(db, data.referralPartnerId);
 
-  await db.transaction(async (tx) => {
-    const [cur] = await tx.select().from(customers).where(eq(customers.id, ref.id));
+  await guardDuplicateDisclosure(db, actor, 'EDIT', () => db.transaction(async (tx) => {
+    // FOR UPDATE: the whole risk_flags array is written below, so a flag set meanwhile (setCustomerRiskFlag) must wait.
+    const [cur] = await tx.select().from(customers).where(eq(customers.id, ref.id)).for('update');
     if (!cur || cur.version !== expectedVersion) throw new StaleEditError();
     const current = await currentKyc(tx, ref.id);
     const currentAadhaar = current.find((k) => k.kind === 'AADHAAR');
@@ -517,6 +589,16 @@ export async function updateCustomer(db: DbOrTx, actor: Actor, customerId: strin
     };
     const aadhaarHash = await newHash('AADHAAR', data.aadhaarNumber);
     const panHash = await newHash('PAN', data.pan);
+    // A bank account already on file for this customer is not new (accounts accumulate; see below).
+    let bankAccountHash: string | null = null;
+    if (data.bankAccount) {
+      const h = lookupHash('BANK_ACCOUNT', data.bankAccount.accountNumber);
+      const [same] = await tx
+        .select({ id: kycSecrets.id })
+        .from(kycSecrets)
+        .where(and(eq(kycSecrets.customerId, ref.id), eq(kycSecrets.kind, 'BANK_ACCOUNT'), eq(kycSecrets.lookupHash, h), isNull(kycSecrets.supersededAt)));
+      if (!same) bankAccountHash = h;
+    }
 
     // Duplicate warning for what changed only (an unrelated edit never re-warns): a confirmed override is required.
     const nameOrDob = 'fullName' in patch || 'dob' in patch;
@@ -528,6 +610,7 @@ export async function updateCustomer(db: DbOrTx, actor: Actor, customerId: strin
       aadhaarLast4: last4OrDob ? (('aadhaarLast4' in patch ? patch.aadhaarLast4 : cur.aadhaarLast4) ?? null) : null,
       aadhaarHash,
       panHash,
+      bankAccountHash,
       excludeCustomerId: ref.id,
     }, data.duplicateOverride);
 
@@ -556,18 +639,11 @@ export async function updateCustomer(db: DbOrTx, actor: Actor, customerId: strin
       const s = await storeKycSecret(tx, actor, { customerId: ref.id, kind, value });
       kyc.push({ kind, last4: s.last4 });
     }
-    if (data.bankAccount) {
-      const h = lookupHash('BANK_ACCOUNT', data.bankAccount.accountNumber);
-      const [same] = await tx
-        .select({ id: kycSecrets.id })
-        .from(kycSecrets)
-        .where(and(eq(kycSecrets.customerId, ref.id), eq(kycSecrets.kind, 'BANK_ACCOUNT'), eq(kycSecrets.lookupHash, h), isNull(kycSecrets.supersededAt)));
-      if (!same) {
-        const s = await storeKycSecret(tx, actor, {
-          customerId: ref.id, kind: 'BANK_ACCOUNT', value: data.bankAccount.accountNumber, ifsc: data.bankAccount.ifsc, bankName: data.bankAccount.bankName ?? null,
-        });
-        kyc.push({ kind: 'BANK_ACCOUNT', last4: s.last4 });
-      }
+    if (data.bankAccount && bankAccountHash) {
+      const s = await storeKycSecret(tx, actor, {
+        customerId: ref.id, kind: 'BANK_ACCOUNT', value: data.bankAccount.accountNumber, ifsc: data.bankAccount.ifsc, bankName: data.bankAccount.bankName ?? null,
+      });
+      kyc.push({ kind: 'BANK_ACCOUNT', last4: s.last4 });
     }
 
     const fields = Object.keys(before);
@@ -610,7 +686,7 @@ export async function updateCustomer(db: DbOrTx, actor: Actor, customerId: strin
       reason: overridden.length ? data.duplicateOverride!.reason : null,
       ip: actor.ip,
     });
-  });
+  }));
 }
 
 // ---------- reads ----------
@@ -777,16 +853,8 @@ async function lockCustomerForPhones(tx: DbOrTx, customerId: string, expectedVer
 type OverrideInput = { reason: string; candidateIds: string[] } | null | undefined;
 
 /** Duplicate gate for a number that may belong to another customer; on override flags this customer and logs it. */
-async function phoneDuplicateGate(tx: DbOrTx, actor: Actor, customerId: string, riskFlags: readonly string[], phone: string, override: OverrideInput) {
-  const overridden = await requireDuplicateOverride(tx, actor, {
-    ...NO_KEYS, phoneHashes: [lookupHash('PHONE', phone)], excludeCustomerId: customerId,
-  }, override);
-  if (overridden.length === 0) return;
-  await tx.update(customers).set({ duplicateOverrideReason: override!.reason }).where(eq(customers.id, customerId));
-  await addRiskFlags(tx, actor, customerId, riskFlags, ['DUPLICATE_OVERRIDDEN'], 'duplicate warning overridden');
-  await recordCustomerEvent(tx, {
-    customerId, kind: 'DEDUPE_OVERRIDDEN', actorStaffId: actor.staffId, summary: { candidateCids: overridden.map((c) => c.cid), reason: override!.reason },
-  });
+async function phoneDuplicateGate(tx: DbOrTx, actor: Actor, customerId: string, phone: string, override: OverrideInput) {
+  await duplicateGateForCustomer(tx, actor, customerId, { phoneHashes: [lookupHash('PHONE', phone)] }, override);
 }
 
 /**
@@ -799,15 +867,16 @@ export async function addCustomerPhone(
 ): Promise<{ id: string }> {
   const ref = await getCustomerRef(db, actor, customerId, 'customers.edit');
   const p = parseInput(phoneAddSchema, phone);
+  const { phonesPerCustomer } = await getSetting(db, 'customers.limits');
   try {
-    return await db.transaction(async (tx) => {
-      const locked = await lockCustomerForPhones(tx, ref.id, expectedVersion);
+    return await guardDuplicateDisclosure(db, actor, 'PHONE', () => db.transaction(async (tx) => {
+      await lockCustomerForPhones(tx, ref.id, expectedVersion);
       const existing = await listPhones(tx, ref.id);
       if (existing.some((e) => e.phone === p.phone)) throw duplicatePhone();
-      if (existing.length >= MAX_CUSTOMER_PHONES) {
-        throw new ValidationError(`A customer can have at most ${MAX_CUSTOMER_PHONES} numbers.`, { phone: `At most ${MAX_CUSTOMER_PHONES} numbers` });
+      if (existing.length >= phonesPerCustomer) {
+        throw new ValidationError(`A customer can have at most ${phonesPerCustomer} numbers.`, { phone: `At most ${phonesPerCustomer} numbers` });
       }
-      await phoneDuplicateGate(tx, actor, ref.id, locked.riskFlags, p.phone, p.duplicateOverride);
+      await phoneDuplicateGate(tx, actor, ref.id, p.phone, p.duplicateOverride);
       const isPrimary = !!p.isPrimary || !existing.some((e) => e.isPrimary);
       if (isPrimary) await tx.update(customerPhones).set({ isPrimary: false }).where(eq(customerPhones.customerId, ref.id));
       const [row] = await tx
@@ -824,7 +893,7 @@ export async function addCustomerPhone(
         reason: p.duplicateOverride?.reason ?? null, ip: actor.ip,
       });
       return { id: row!.id };
-    });
+    }));
   } catch (e) {
     throw phoneConflict(e);
   }
@@ -857,8 +926,8 @@ export async function updateCustomerPhone(
   });
   const next = { ...cur, ...set };
   try {
-    await db.transaction(async (tx) => {
-      const locked = await lockCustomerForPhones(tx, cur.customerId, expectedVersion);
+    await guardDuplicateDisclosure(db, actor, 'PHONE', () => db.transaction(async (tx) => {
+      await lockCustomerForPhones(tx, cur.customerId, expectedVersion);
       const [still] = await tx.select({ phone: customerPhones.phone }).from(customerPhones).where(eq(customerPhones.id, cur.id));
       if (!still || still.phone !== cur.phone) throw new StaleEditError();
       if (set.phone) {
@@ -867,7 +936,7 @@ export async function updateCustomerPhone(
           .from(customerPhones)
           .where(and(eq(customerPhones.customerId, cur.customerId), eq(customerPhones.phone, set.phone), ne(customerPhones.id, cur.id)));
         if (clash) throw duplicatePhone();
-        await phoneDuplicateGate(tx, actor, cur.customerId, locked.riskFlags, set.phone, p.duplicateOverride);
+        await phoneDuplicateGate(tx, actor, cur.customerId, set.phone, p.duplicateOverride);
       }
       if (set.isPrimary) await tx.update(customerPhones).set({ isPrimary: false }).where(eq(customerPhones.customerId, cur.customerId));
       await tx.update(customerPhones).set(set).where(eq(customerPhones.id, cur.id));
@@ -879,7 +948,7 @@ export async function updateCustomerPhone(
         actorStaffId: actor.staffId, action: 'customer.phoneChanged', entityType: 'customer', entityId: cur.customerId,
         before: view(cur), after: view(next), reason: p.duplicateOverride?.reason ?? null, ip: actor.ip,
       });
-    });
+    }));
   } catch (e) {
     throw phoneConflict(e);
   }

@@ -45,7 +45,15 @@ export interface CheckContext {
   existingLoanKeys: Set<string>;
   /** lookup hash -> CID of Aadhaar numbers already in the vault. */
   existingAadhaarHashes: Map<string, string>;
+  /** lookup hash -> CID of PAN numbers already in the vault (I2). */
+  existingPanHashes: Map<string, string>;
+  /** lookup hash -> CID of mobile numbers already on a customer (I2). */
+  existingPhoneHashes: Map<string, string>;
   hashAadhaar: (value: string) => string;
+  hashPan: (value: string) => string;
+  hashPhone: (tenDigitMobile: string) => string;
+  /** Mobiles kept per customer (MD setting customers.limits.phonesPerCustomer). */
+  maxPhones: number;
   /** Seals one sensitive cell for import_rows (bound to the batch, row and field). */
   /** rowIndex is batch-global (unique across every sheet of the batch), never the sheet row number. */
   encryptCell: (value: string, rowIndex: number, field: ImportTargetField) => string;
@@ -171,7 +179,6 @@ const SUM_FORMULA_RE = /^\s*=?\s*(SUM|SUBTOTAL)\s*\(/i;
 /** 6% a month: above this the figure looks like a yearly rate. */
 const ROI_HIGH_BPS = 600;
 /** Phones saved per customer (the rest are announced). */
-export const MAX_PHONES = 5;
 const EARLIEST_PLAUSIBLE = '1950-01-01';
 const ageOn = (dob: string, today: string) => {
   const [y, m, d] = dob.split('-').map(Number) as [number, number, number];
@@ -763,7 +770,7 @@ class Engine {
     if (nameText) c.names.push({ v: nameText, row: r.rowNumber });
     for (const p of phones) if (!c.phones.includes(p)) c.phones.push(p);
     if (aadhaarHash) c.aadhaars.push({ hash: aadhaarHash, row: r.rowNumber });
-    if (panLast4 && pan.status === 'ok') c.pans.push({ v: this.ctx.hashAadhaar(`PAN:${pan.value}`), row: r.rowNumber });
+    if (panLast4 && pan.status === 'ok') c.pans.push({ v: this.ctx.hashPan(pan.value), row: r.rowNumber });
     if (dob) c.dobs.push({ v: dob, row: r.rowNumber });
     if (branchText && branchCode) c.branches.push({ v: branchCode, row: r.rowNumber });
     if (loanType && typeof pendingPrincipal === 'bigint') {
@@ -782,6 +789,8 @@ class Engine {
       this.issue('MISSING_AS_OF_DATE', {}, `${this.missingAsOf} loan row(s) have no balance as-of date. Enter "balances as of" on the mapping step, or map an as-of date column.`);
     }
     const aadhaarOwner = new Map<string, string>();
+    const panOwner = new Map<string, string>();
+    const phoneOwner = new Map<string, string>();
     for (const c of this.customers.values()) {
       const at = { sheet: c.sheet, row: c.firstRow, cid: c.cid };
       if (this.ctx.existingCids.has(c.cid)) this.issue('CUSTOMER_ALREADY_EXISTS', { ...at, column: c.headers.customerName ?? null }, `${c.cid} already exists in the system.`);
@@ -804,8 +813,29 @@ class Engine {
         const existing = this.ctx.existingAadhaarHashes.get(hashes[0]!);
         if (existing && existing !== c.cid) this.issue('AADHAAR_ALREADY_REGISTERED', { ...at, column: c.headers.aadhaar ?? null }, `The Aadhaar number of ${c.cid} already belongs to customer ${existing}.`);
       }
-      if (c.phones.length > MAX_PHONES) {
-        this.issue('TOO_MANY_PHONES', { ...at, column: null }, `${c.cid} has ${c.phones.length} different mobile numbers; the first ${MAX_PHONES} are saved and the rest are not.`);
+      const panHashes = [...new Set(c.pans.map((x) => x.v))];
+      if (panHashes.length === 1) {
+        const other = panOwner.get(panHashes[0]!);
+        if (other) this.issue('DUPLICATE_PAN', { ...at, column: c.headers.pan ?? null }, `${other} and ${c.cid} have the same PAN.`);
+        else panOwner.set(panHashes[0]!, c.cid);
+        const existing = this.ctx.existingPanHashes.get(panHashes[0]!);
+        if (existing && existing !== c.cid) this.issue('PAN_ALREADY_REGISTERED', { ...at, column: c.headers.pan ?? null }, `The PAN of ${c.cid} already belongs to customer ${existing}.`);
+      }
+      // Phones are only reported (families and shops share numbers): once per customer, never the number itself.
+      let sharedInBatch: string | null = null;
+      let sharedWithExisting: string | null = null;
+      for (const p of c.phones) {
+        const h = this.ctx.hashPhone(p);
+        const other = phoneOwner.get(h);
+        if (other && other !== c.cid) sharedInBatch ??= other;
+        else if (!other) phoneOwner.set(h, c.cid);
+        const existing = this.ctx.existingPhoneHashes.get(h);
+        if (existing && existing !== c.cid) sharedWithExisting ??= existing;
+      }
+      if (sharedInBatch) this.issue('DUPLICATE_PHONE', { ...at, column: null }, `${sharedInBatch} and ${c.cid} have a mobile number in common.`);
+      if (sharedWithExisting) this.issue('PHONE_ALREADY_REGISTERED', { ...at, column: null }, `A mobile number of ${c.cid} is already saved for customer ${sharedWithExisting}.`);
+      if (c.phones.length > this.ctx.maxPhones) {
+        this.issue('TOO_MANY_PHONES', { ...at, column: null }, `${c.cid} has ${c.phones.length} different mobile numbers; the first ${this.ctx.maxPhones} are saved and the rest are not.`);
       }
       const uncovered = c.loans.filter((l) => !l.covered).reduce((a, l) => a + (l.money.pendingPrincipal ?? 0n) + (l.money.pendingInterest ?? 0n), 0n);
       this.totals.perCustomerPaise[c.cid] = c.statedPaise + uncovered;

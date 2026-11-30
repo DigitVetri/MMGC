@@ -9,7 +9,10 @@ import { ConfirmButton } from '@/components/confirm-button';
 import { useFormAction } from '@/components/use-form-action';
 import { IDLE, type ActionState } from '@/lib/action-state';
 import { IDEMPOTENCY_FIELD, newIdempotencyKey } from '@/lib/idempotency';
-import { confirmFieldsAction, readWithAiAction, revealDocumentAction, verifyDocumentAction, type AiReadResult, type RevealDocumentResult } from './actions';
+import {
+  confirmFieldsAction, readWithAiAction, revealDocumentAction, verifyDocumentAction, type AiReadResult, type ConfirmFieldsResult, type RevealDocumentResult,
+} from './actions';
+import { DuplicateConfirm } from '@/components/duplicate-confirm';
 import type { DocView, DocumentsPermissions } from './types';
 import { DocHeading } from './heading';
 
@@ -132,7 +135,7 @@ function FieldsForm({ doc, canEdit, canIdNumbers, aiOn, aadhaarQrVerified }: {
   const ai = read.state.status === 'ok' && read.state.data?.documentId === doc.id ? read.state.data : null;
   // Fields the person must tick "I checked this" for (AI confidence under LOW_CONFIDENCE), M-4.
   const lowFields = new Set<string>();
-  const confirm = useFormAction(confirmFieldsAction, IDLE as ActionState, {
+  const confirm = useFormAction(confirmFieldsAction, IDLE as ActionState<ConfirmFieldsResult>, {
     prepare: (fd) => {
       for (const f of lowFields) if (fd.get(`checked-${f}`) !== 'on') throw new Error(t('read.checkLowFirst'));
       fd.set('fields', JSON.stringify(Object.fromEntries(doc.fieldNames.map((f) => [f, String(fd.get(`f-${f}`) ?? '')]))));
@@ -141,6 +144,7 @@ function FieldsForm({ doc, canEdit, canIdNumbers, aiOn, aadhaarQrVerified }: {
   });
   if (doc.fieldNames.length === 0) return null;
   const errors = confirm.state.status === 'error' ? confirm.state.fieldErrors ?? {} : {};
+  const duplicates = confirm.state.status === 'ok' ? confirm.state.data?.duplicates : undefined;
   const isAadhaar = doc.type === 'AADHAAR';
   // C1: the AI result can show full ID numbers, so only staff who may store them (front desk, Compliance) run it.
   const canAi = aiOn && doc.aiReadable && canEdit && canIdNumbers && !(isAadhaar && aadhaarQrVerified);
@@ -213,8 +217,10 @@ function FieldsForm({ doc, canEdit, canIdNumbers, aiOn, aadhaarQrVerified }: {
             );
           })}
         </div>
+        {/* I2: the PAN / account number is on file for other customers: "different person" with a reason, then confirm again. */}
+        {duplicates && <DuplicateConfirm idPrefix={`${doc.id}-dup`} duplicates={duplicates} />}
         {(confirm.clientError || confirm.state.status === 'error') && <Alert tone="danger">{confirm.clientError ?? (confirm.state as { message: string }).message}</Alert>}
-        {confirm.state.status === 'ok' && <Alert tone="ok">{confirm.state.message}</Alert>}
+        {confirm.state.status === 'ok' && !duplicates && confirm.state.message && <Alert tone="ok">{confirm.state.message}</Alert>}
         {canEdit && (
           <Button type="submit" disabled={confirm.pending} aria-busy={confirm.pending}>
             {confirm.pending ? t('read.confirming') : t('read.confirm')}

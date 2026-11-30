@@ -2,11 +2,11 @@
 import { useState } from 'react';
 import { useTranslations } from 'next-intl';
 import type { AadhaarQrStatus, CustomerLanguage, Gender } from '@mmgc/domain';
-import { Alert, Badge, Button, Field, Input, Select, Textarea } from '@mmgc/ui';
+import { Alert, Button, Field, Input, Select, Textarea } from '@mmgc/ui';
 import { SubmitButton } from '@/components/submit-button';
 import { useFormAction } from '@/components/use-form-action';
 import { IDLE, type ActionState } from '@/lib/action-state';
-import type { DuplicateNotice } from '../new/register-input';
+import { DuplicateConfirm } from '@/components/duplicate-confirm';
 import { saveCustomerPhoneAction, updateCustomerDetailsAction, type EditResult } from './actions';
 
 /** Fields the 360 lets staff edit (identity numbers go through the vault / documents, not this form). */
@@ -35,40 +35,6 @@ export interface EditablePhone {
 const MAX_PHONES = 5;
 const GENDERS: Gender[] = ['MALE', 'FEMALE', 'OTHER'];
 const LANGUAGES: CustomerLanguage[] = ['ta', 'en'];
-
-/**
- * The save found customers who may be the same person (T2 DuplicateCustomerError): list them and ask for the
- * "different person" confirmation + reason. The candidate ids go back with the form; the service checks they cover
- * every match it finds at save time.
- */
-function DuplicateConfirm({ idPrefix, duplicates }: { idPrefix: string; duplicates: DuplicateNotice[] }) {
-  const t = useTranslations('registration.dup');
-  const [confirmed, setConfirmed] = useState(false);
-  return (
-    <div className="space-y-3 rounded-lg border border-line p-3">
-      <Alert tone="warn">{t('found', { count: duplicates.length })}</Alert>
-      <ul className="space-y-1 text-sm">
-        {duplicates.map((d) => (
-          <li key={d.customerId} className="flex flex-wrap items-center gap-2">
-            <span className="font-medium tabular-nums">{d.cid}</span>
-            <span>{d.initials}</span>
-            {d.reasons.map((r) => <Badge key={r} tone="warn">{t(`reasons.${r}`)}</Badge>)}
-          </li>
-        ))}
-      </ul>
-      <input type="hidden" name="candidateIds" value={JSON.stringify(duplicates.map((d) => d.customerId))} />
-      <label className="flex min-h-11 items-center gap-2 text-sm">
-        <input type="checkbox" name="overrideConfirmed" className="size-4" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
-        {t('confirm')}
-      </label>
-      {confirmed && (
-        <Field label={t('reason')} htmlFor={`${idPrefix}-overrideReason`} hint={t('reasonHint')}>
-          <Textarea id={`${idPrefix}-overrideReason`} name="overrideReason" maxLength={300} required minLength={5} />
-        </Field>
-      )}
-    </div>
-  );
-}
 
 function useEditForm(action: typeof updateCustomerDetailsAction) {
   return useFormAction<ActionState<EditResult>>(action, IDLE as ActionState<EditResult>);

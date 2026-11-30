@@ -6,6 +6,9 @@ import { getAiProvider, type ExtractedField } from '@mmgc/ai';
 import { CHECKLIST_STATUSES, type ChecklistStatus } from '@mmgc/domain';
 import { confirmDocumentFields, markChecklistItem, readDocumentWithAi, recordDocumentsRequested, revealDocument, verifyDocument } from '@mmgc/kyc';
 import { ValidationError, updateSetting } from '@mmgc/platform';
+import { DuplicateCustomerError } from '@mmgc/customers';
+import { toDuplicateNotice, type DuplicateNotice } from '@/app/(app)/customers/new/register-input';
+import { overrideFromForm } from '@/app/(app)/customers/edit/form-data';
 import type { ActionState } from '@/lib/action-state';
 import { gatedAction, int, json, str } from '@/server/action';
 import { getFilesS3 } from '@/server/documents';
@@ -65,12 +68,25 @@ export async function revealDocumentAction(_p: ActionState<RevealDocumentResult>
   });
 }
 
-export async function confirmFieldsAction(_p: ActionState, fd: FormData): Promise<ActionState> {
-  return gatedAction({ permission: 'documents.upload', idempotency: { form: fd, action: 'documents.confirmFields' } }, async (user, db) => {
+/** A confirmation that met a PAN / account number on file for other customers returns them (I2), never full names. */
+export interface ConfirmFieldsResult {
+  duplicates?: DuplicateNotice[];
+}
+
+export async function confirmFieldsAction(_p: ActionState<ConfirmFieldsResult>, fd: FormData): Promise<ActionState<ConfirmFieldsResult>> {
+  return gatedAction<ConfirmFieldsResult>({ permission: 'documents.upload', idempotency: { form: fd, action: 'documents.confirmFields' } }, async (user, db) => {
     const t = await getTranslations('documents.read');
     const fields = json(fd, 'fields');
     if (typeof fields !== 'object' || fields === null || Array.isArray(fields)) throw new ValidationError(t('noFields'));
-    await confirmDocumentFields(db, user.actor, str(fd, 'documentId'), fields as Record<string, string | null>);
+    try {
+      await confirmDocumentFields(db, user.actor, str(fd, 'documentId'), fields as Record<string, string | null>, {
+        duplicateOverride: overrideFromForm(fd) ?? null,
+      });
+    } catch (e) {
+      // Stored by idempotency: ids, CIDs, initials and reasons only (as the registration and edit forms).
+      if (e instanceof DuplicateCustomerError) return { data: { duplicates: toDuplicateNotice(e.candidates) } };
+      throw e;
+    }
     refresh();
     return { message: t('confirmed') };
   });

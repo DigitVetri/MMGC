@@ -3,10 +3,10 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { and, auditLog, customerEvents, customerPhones, customers, eq, kycSecrets } from '@mmgc/db';
-import { ConflictError, NotFoundError, StaleEditError, lookupHash, type Actor } from '@mmgc/platform';
+import { ConflictError, NotFoundError, StaleEditError, getSetting, lookupHash, type Actor } from '@mmgc/platform';
 import { makeStaff, type TestStaff } from '@mmgc/platform/testing';
 import {
-  DEDUPE_LOOKUPS_PER_HOUR, DuplicateCustomerError, MARKETING_CONSENT_VERSION, addCustomerPhone, findDuplicateCandidates, getCustomer,
+  DuplicateCustomerError, MARKETING_CONSENT_VERSION, addCustomerPhone, findDuplicateCandidates, getCustomer,
   listKycMasked, registerCustomer, revealKycSecret, scrubPhones, setMarketingConsent, updateCustomer, updateCustomerPhone,
 } from './customers';
 import { nextCid } from './cid';
@@ -95,7 +95,9 @@ describe('dedupe lookups', () => {
     expect(rows).toHaveLength(1);
     const dump = dumpJson(rows);
     for (const v of [phone, 'GGGPH1234W', 'Someone']) expect(dump).not.toContain(v);
-    for (let i = 1; i < DEDUPE_LOOKUPS_PER_HOUR; i++) await findDuplicateCandidates(t.db, staff.actor, { fullName: 'x' });
+    const { dedupeChecksPerHour } = await getSetting(t.db, 'customers.limits');
+    expect(dedupeChecksPerHour).toBe(60);
+    for (let i = 1; i < dedupeChecksPerHour; i++) await findDuplicateCandidates(t.db, staff.actor, { fullName: 'x' });
     await expect(findDuplicateCandidates(t.db, staff.actor, { fullName: 'x' })).rejects.toThrow(/hour/);
   });
 });
