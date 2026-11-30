@@ -1,0 +1,218 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createTestDb, insertTestScheme, type TestDb } from '@mmgc/db/testing';
+import {
+  documentTemplateVersions, documents, eq, generatedDocuments, loans, staff, type Db,
+} from '@mmgc/db';
+import { LoanEventError, type Accrual } from '@mmgc/domain';
+import { ForbiddenError, NotFoundError } from '@mmgc/platform';
+import { makeStaff, seedBranch, seedConcern } from '@mmgc/platform/testing';
+import { getLoanDetail, getLoanFile, getLoanPage, listLoans } from './index';
+import { seedCustomer, seedImportedLoan, seedNativeLoan } from './journey-test-seed';
+
+// The interest engine is track A's (a stub on this branch): the loan page is tested against a controlled accrue().
+const accrueMock = vi.hoisted(() => vi.fn());
+vi.mock('@mmgc/domain', async (orig) => ({ ...(await orig<typeof import('@mmgc/domain')>()), accrue: accrueMock }));
+
+const ACCRUAL: Accrual = {
+  asOf: '2026-11-28', principalPaise: 9_000_000n, interestPaise: 162_000n, penalPaise: 0n, unroundedPaise: '162000',
+  roundingAdjustmentPaise: 0n, totalPaise: 9_162_000n,
+  breakdown: [{
+    kind: 'INTEREST', from: '2026-11-01', to: '2026-11-28', days: 27, basePaise: 9_000_000n, rateBps: 200, basis: 'MONTHLY_RATE',
+    conversion: 'DIV_30', months: 0, unroundedPaise: '162000', amountPaise: 162_000n, formula: '₹90,000 × 2% ÷ 30 × 27 days = ₹1,620',
+  }],
+};
+
+let t: TestDb;
+let db: Db;
+let md: Awaited<ReturnType<typeof makeStaff>>;
+let ops: Awaited<ReturnType<typeof makeStaff>>;
+let opsB2: Awaited<ReturnType<typeof makeStaff>>;
+let ids: { native: string; imported: string; b2: string; closed: string; lot: string; jewels: string[]; doc: string; otherDoc: string };
+
+beforeAll(async () => {
+  t = await createTestDb();
+  db = t.db;
+  md = await makeStaff(db, { roles: ['MD'] });
+  ops = await makeStaff(db, { roles: ['OPERATIONS'] });
+  opsB2 = await makeStaff(db, { roles: ['OPERATIONS'] });
+  const ho = await seedBranch(db, 'HO');
+  const b2 = await seedBranch(db, 'B2');
+  await db.update(staff).set({ branchId: b2.id }).where(eq(staff.id, opsB2.id));
+  opsB2.actor = { ...opsB2.actor, branchId: b2.id };
+  const grc = await seedConcern(db, 'GRC');
+  const scheme = await insertTestScheme(db, grc.id);
+  const kumar = await seedCustomer(db, ho.id, 'Kumaravel Ramasamy');
+  const devi = await seedCustomer(db, ho.id, 'Devi Shanmugam');
+  const far = await seedCustomer(db, b2.id, 'Bala Tiruppur');
+  const n = await seedNativeLoan(db, { customerId: kumar.id, branchId: ho.id, concernId: grc.id, scheme, staffId: md.id, subHead: 'GRC 5970', loanDate: '2026-11-01' });
+  const imp = await seedImportedLoan(db, { customerId: devi.id, concernId: grc.id, staffId: md.id, subHead: 'GRC 4100', loanDate: '2025-01-15' });
+  const b2Loan = await seedImportedLoan(db, { customerId: far.id, concernId: grc.id, staffId: md.id, subHead: 'GRC 4200', loanDate: null });
+  const closed = await seedImportedLoan(db, { customerId: devi.id, concernId: grc.id, staffId: md.id, subHead: 'GRC 3000', loanDate: '2024-03-01', status: 'CLOSED' });
+  const [tpl] = await db.select().from(documentTemplateVersions).where(eq(documentTemplateVersions.kind, 'LOAN_AGREEMENT')).limit(1);
+  const docRow = (customerId: string, loanId: string, key: string) => ({
+    customerId, loanId, type: 'LOAN_AGREEMENT' as const, category: 'LOAN_AGREEMENT' as const, s3Key: key, sha256: 'a'.repeat(64),
+    mime: 'application/pdf', sizeBytes: 100, uploadedBy: md.id,
+  });
+  const [doc] = await db.insert(documents).values(docRow(kumar.id, n.loanId, `vault/customers/${kumar.id}/generated/1.pdf`)).returning();
+  const [other] = await db.insert(documents).values(docRow(devi.id, imp.loanId, `vault/customers/${devi.id}/generated/2.pdf`)).returning();
+  await db.insert(generatedDocuments).values({ documentId: doc!.id, kind: 'LOAN_AGREEMENT', templateVersionId: tpl!.id, isDraft: true, dataSha256: 'b'.repeat(64) });
+  ids = { native: n.loanId, imported: imp.loanId, b2: b2Loan.loanId, closed: closed.loanId, lot: n.lotId, jewels: n.jewelIds, doc: doc!.id, otherDoc: other!.id };
+});
+afterAll(async () => { await t.drop(); });
+beforeEach(() => { accrueMock.mockReset(); accrueMock.mockReturnValue(ACCRUAL); });
+
+describe('listLoans', () => {
+  it('needs loans.view', async () => {
+    const it = await makeStaff(db, { roles: ['IT_ADMIN'] });
+    await expect(listLoans(db, it.actor, {})).rejects.toThrow(ForbiddenError);
+  });
+  it('lists every branch for an all-branch role, newest loan date first, undated last', async () => {
+    const r = await listLoans(db, md.actor, {});
+    expect(r.total).toBe(4);
+    expect(r.rows.map((x) => x.subHead)).toEqual(['GRC 5970', 'GRC 4100', 'GRC 3000', 'GRC 4200']);
+    expect(r.rows[0]).toMatchObject({ customerName: 'Kumaravel Ramasamy', concernCode: 'GRC', type: 'GOLD', status: 'OPEN', source: 'NATIVE', principalPaise: 9_000_000n });
+    expect(r).toMatchObject({ page: 1, pageSize: 50 });
+  });
+  it('a branch role sees only its branch', async () => {
+    expect((await listLoans(db, ops.actor, {})).rows.map((x) => x.subHead).sort()).toEqual(['GRC 3000', 'GRC 4100', 'GRC 5970']);
+    expect((await listLoans(db, opsB2.actor, {})).rows.map((x) => x.subHead)).toEqual(['GRC 4200']);
+  });
+  it('searches by CID, loan number or name; filters by status', async () => {
+    const [first] = (await listLoans(db, md.actor, { q: 'GRC 59' })).rows;
+    expect(first?.subHead).toBe('GRC 5970');
+    const byCid = await listLoans(db, md.actor, { q: first!.customerCid.toLowerCase() });
+    expect(byCid.rows.map((x) => x.subHead)).toEqual(['GRC 5970']);
+    expect((await listLoans(db, md.actor, { q: 'devi' })).total).toBe(2);
+    expect((await listLoans(db, md.actor, { q: 'devi', status: 'OPEN' })).rows.map((x) => x.subHead)).toEqual(['GRC 4100']);
+    expect((await listLoans(db, md.actor, { q: '100%' })).total).toBe(0);
+    expect((await listLoans(db, ops.actor, { q: 'Bala' })).total).toBe(0);
+  });
+  it('pages and sorts on the server', async () => {
+    const p1 = await listLoans(db, md.actor, { pageSize: 2, sort: { id: 'subHead', desc: false } });
+    const p2 = await listLoans(db, md.actor, { pageSize: 2, page: 2, sort: { id: 'subHead', desc: false } });
+    expect([...p1.rows, ...p2.rows].map((x) => x.subHead)).toEqual(['GRC 3000', 'GRC 4100', 'GRC 4200', 'GRC 5970']);
+    expect(p2).toMatchObject({ total: 4, page: 2, pageSize: 2 });
+    expect((await listLoans(db, md.actor, { pageSize: 5000 })).pageSize).toBe(200);
+  });
+});
+
+describe('getLoanDetail', () => {
+  it('a native loan: scheme pin, gold lot, template, documents and the balance from accrue() as of today', async () => {
+    const d = await getLoanDetail(db, ops.actor, ids.native);
+    expect(d.scheme).toMatchObject({ version: 1, config: expect.objectContaining({ schemaVersion: 2, rateBps: 300 }) });
+    expect(d.goldLot).toMatchObject({ id: ids.lot, status: 'UNDER_LOAN', location: 'COUNTER', referenceNetMg: 20_000, frozen: false });
+    expect(d.documents.map((x) => x.id)).toEqual([ids.doc]);
+    expect(d.balance).toEqual({ principalPaise: 9_000_000n, interestPaise: 162_000n, penalPaise: 0n, totalPaise: 9_162_000n, asOf: '2026-11-28' });
+    const [events, stored, asOf] = accrueMock.mock.calls[0]!;
+    expect(events).toEqual([expect.objectContaining({ seq: 1, kind: 'DISBURSAL', principalPaise: 9_000_000n })]);
+    expect(stored).toMatchObject({ upgradedFrom: null, assumed: [] });
+    expect(asOf).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
+  it('an imported loan without a scheme has no balance (no accrual)', async () => {
+    const d = await getLoanDetail(db, md.actor, ids.imported);
+    expect(d).toMatchObject({ source: 'IMPORT', scheme: null, goldLot: null, balance: null });
+    expect(accrueMock).not.toHaveBeenCalled();
+  });
+  it('another branch’s loan, a missing loan and a non-uuid are all NotFound', async () => {
+    await expect(getLoanDetail(db, opsB2.actor, ids.native)).rejects.toThrow(NotFoundError);
+    await expect(getLoanDetail(db, md.actor, '00000000-0000-4000-8000-000000000000')).rejects.toThrow(NotFoundError);
+    await expect(getLoanDetail(db, md.actor, 'GRC 5970')).rejects.toThrow(NotFoundError);
+  });
+});
+
+describe('getLoanPage', () => {
+  it('gathers the gold lot’s jewels, events, generated documents and the originating request', async () => {
+    const p = await getLoanPage(db, ops.actor, ids.native, '2026-11-28');
+    expect(p.accrual).toBe(ACCRUAL);
+    expect(p.loan.balance?.totalPaise).toBe(9_162_000n);
+    expect(p.accrualProblem).toBeNull();
+    expect(p.jewels.map((j) => [j.lineNo, j.description, j.netMg, j.photoCount, j.huid])).toEqual([[1, 'Chain', 12_000, 2, null], [2, 'Ring', 8_000, 0, 'AB12CD']]);
+    expect(p.lotReferencePhotoCount).toBe(1);
+    expect(p.events).toEqual([expect.objectContaining({ seq: 1, kind: 'DISBURSAL', eventDate: '2026-11-01' })]);
+    expect(p.events[0]).not.toHaveProperty('payload');
+    expect(p.generated).toEqual([expect.objectContaining({ documentId: ids.doc, kind: 'LOAN_AGREEMENT', isDraft: true })]);
+    expect(p.request).toBeNull();
+    expect(p.branchName).toBe('HO branch');
+  });
+  it('a balance that cannot be worked out does not fail the page', async () => {
+    accrueMock.mockImplementation(() => { throw new LoanEventError('Loan event TOP_UP is not supported yet (Stage 3).'); });
+    expect(await getLoanPage(db, ops.actor, ids.native)).toMatchObject({ accrual: null, accrualProblem: 'EVENTS', accrualRef: null, loan: { balance: null } });
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    accrueMock.mockImplementation(() => { throw new Error('boom with CID0101 inside'); });
+    const p = await getLoanPage(db, ops.actor, ids.native);
+    expect(p).toMatchObject({ accrualProblem: 'UNAVAILABLE', accrualRef: expect.stringMatching(/^[0-9A-F]{8}$/) });
+    expect(JSON.stringify(spy.mock.calls)).not.toContain('CID0101');
+    spy.mockRestore();
+  });
+  it('an imported loan shows the opening balance from the sheet', async () => {
+    const p = await getLoanPage(db, md.actor, ids.imported);
+    expect(p.importedBalance).toEqual({ principalPaise: 5_000_000n, interestPaise: 120_000n, totalPaise: 5_120_000n, asOf: '2026-10-31' });
+    expect(p).toMatchObject({ accrual: null, accrualProblem: null, roiBpsPerMonth: 200, jewels: [], lotReferencePhotoCount: 0 });
+  });
+  it('a scheme version with assumed rules (v1, never re-saved) is reported, not crashed on', async () => {
+    const real = await vi.importActual<typeof import('@mmgc/domain')>('@mmgc/domain');
+    accrueMock.mockImplementation(real.accrue);
+    const grc = await seedConcern(db, 'GRC');
+    const v1 = {
+      interestMethod: 'MONTHLY', rateBps: 300, monthCounting: 'DAYS_30', partMonth: 'PRO_RATA', minimumDays: 15, graceDays: 7, penalRateBps: 200,
+      penalBasis: 'OVERDUE_INTEREST', rounding: 'PAISA', tenureMonths: 12, maxLtvBps: 7500, loanPerGramPaise: { '916': '500000' }, emiMethod: null,
+    };
+    const scheme = await insertTestScheme(db, grc.id, v1);
+    const c = await seedCustomer(db, (await seedBranch(db, 'HO')).id, 'Old Scheme Customer');
+    const { loanId } = await seedImportedLoan(db, { customerId: c.id, concernId: grc.id, staffId: md.id, subHead: 'GRC 1000' });
+    // An MD assigned the (old) scheme to the imported loan.
+    await db.update(loans).set(scheme).where(eq(loans.id, loanId));
+    const p = await getLoanPage(db, md.actor, loanId);
+    expect(p).toMatchObject({ accrual: null, accrualProblem: 'NOT_BOOKABLE', loan: { balance: null, scheme: { version: 1 } } });
+    expect(p.schemeAssumed.length).toBeGreaterThan(0);
+  });
+});
+
+describe('imported loans and unreadable schemes', () => {
+  it('an imported loan with a bookable scheme has no balance until its opening anchor is chosen (assign-scheme screen)', async () => {
+    const grc = await seedConcern(db, 'GRC');
+    const scheme = await insertTestScheme(db, grc.id);
+    const c = await seedCustomer(db, (await seedBranch(db, 'HO')).id, 'Anchor Customer');
+    const { loanId } = await seedImportedLoan(db, { customerId: c.id, concernId: grc.id, staffId: md.id, subHead: 'GRC 1100' });
+    await db.update(loans).set(scheme).where(eq(loans.id, loanId));
+    expect((await getLoanDetail(db, md.actor, loanId)).balance).toBeNull();
+    const p = await getLoanPage(db, md.actor, loanId);
+    expect(p).toMatchObject({ accrual: null, accrualProblem: 'IMPORT_ANCHOR', importedBalance: { totalPaise: 5_120_000n } });
+    expect(accrueMock).not.toHaveBeenCalled();
+  });
+  it('a stored config that cannot be read at all does not crash the page', async () => {
+    const grc = await seedConcern(db, 'GRC');
+    const scheme = await insertTestScheme(db, grc.id, { schemaVersion: 7 });
+    const c = await seedCustomer(db, (await seedBranch(db, 'HO')).id, 'Broken Scheme Customer');
+    const { loanId } = await seedImportedLoan(db, { customerId: c.id, concernId: grc.id, staffId: md.id, subHead: 'GRC 1200' });
+    await db.update(loans).set(scheme).where(eq(loans.id, loanId));
+    expect(await getLoanPage(db, md.actor, loanId)).toMatchObject({ accrual: null, accrualProblem: 'NOT_BOOKABLE', loan: { scheme: null } });
+  });
+});
+
+describe('getLoanFile', () => {
+  it('names files from the document’s mime type and the photo key’s last segment', async () => {
+    const [d] = await db.insert(documents).values({
+      customerId: (await db.select({ c: loans.customerId }).from(loans).where(eq(loans.id, ids.native)))[0]!.c, loanId: ids.native,
+      type: 'PAYOUT_RECEIPT', category: 'PAYMENT', s3Key: 'vault/customers/x.y/generated/no-extension', sha256: 'd'.repeat(64), mime: 'application/pdf',
+      sizeBytes: 5, uploadedBy: md.id,
+    }).returning();
+    expect((await getLoanFile(db, ops.actor, ids.native, { kind: 'document', documentId: d!.id })).fileName).toBe('GRC_5970-payout_receipt.pdf');
+  });
+  it('serves a document linked to the loan, and refuses one of another loan', async () => {
+    expect(await getLoanFile(db, ops.actor, ids.native, { kind: 'document', documentId: ids.doc })).toEqual({
+      s3Key: expect.stringMatching(/^vault\/customers\/.+\/generated\/1\.pdf$/), mime: 'application/pdf', fileName: 'GRC_5970-loan_agreement.pdf',
+    });
+    await expect(getLoanFile(db, ops.actor, ids.native, { kind: 'document', documentId: ids.otherDoc })).rejects.toThrow(NotFoundError);
+  });
+  it('serves the photos of jewels in the loan’s gold lot and the lot reference photos (1-based)', async () => {
+    expect(await getLoanFile(db, ops.actor, ids.native, { kind: 'jewelPhoto', jewelId: ids.jewels[0]!, index: 2 })).toMatchObject({ mime: 'image/png', fileName: 'GRC_5970-jewel-1-2.png' });
+    await expect(getLoanFile(db, ops.actor, ids.native, { kind: 'jewelPhoto', jewelId: ids.jewels[0]!, index: 3 })).rejects.toThrow(NotFoundError);
+    await expect(getLoanFile(db, ops.actor, ids.native, { kind: 'jewelPhoto', jewelId: ids.jewels[1]!, index: 1 })).rejects.toThrow(NotFoundError);
+    expect(await getLoanFile(db, ops.actor, ids.native, { kind: 'lotPhoto', index: 1 })).toMatchObject({ mime: 'image/webp', s3Key: 'vault/gold-lots/l/reference/1.webp' });
+    await expect(getLoanFile(db, ops.actor, ids.imported, { kind: 'lotPhoto', index: 1 })).rejects.toThrow(NotFoundError);
+  });
+  it('is branch-scoped through the loan', async () => {
+    await expect(getLoanFile(db, opsB2.actor, ids.native, { kind: 'document', documentId: ids.doc })).rejects.toThrow(NotFoundError);
+  });
+});

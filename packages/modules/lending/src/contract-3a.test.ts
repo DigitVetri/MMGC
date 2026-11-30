@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { makeStaff } from '@mmgc/platform/testing';
 import {
-  generateLoanDocuments, getLoanDetail, goldLotPhotoS3Key, jewelPhotoS3Key, listLoans, noFundingCheck, submitGoldLoanRequest,
+  generateLoanDocuments, goldLotPhotoS3Key, jewelPhotoS3Key, noFundingCheck,
 } from './index';
 
 let t: TestDb;
@@ -18,13 +18,9 @@ describe('lending 3a contract', () => {
   it('the Stage 7 funding hook allows everything for now', async () => {
     expect(await noFundingCheck({ branchId: 'b', concernId: 'c', amountPaise: 1n, mode: 'CASH' })).toEqual({ ok: true });
   });
-  it('track stubs throw "not implemented: 3a-<track>"', async () => {
+  it('every 3a lending stub is implemented (no "not implemented" left); E refuses a role without loans.book', async () => {
+    // B appraisal.test.ts, D payout.test.ts, E loan-documents.test.ts, F gold-loan.test.ts / loans.test.ts cover the bodies.
     const { actor } = await makeStaff(t.db, { roles: ['MD'] });
-    const cases: Array<[string, () => Promise<unknown>]> = [
-      // 3a-B (appraisal) and 3a-D (payout, booking) are implemented: see appraisal.test.ts and payout.test.ts.
-      ['F', () => submitGoldLoanRequest(t.db, actor, {})], ['F', () => getLoanDetail(t.db, actor, 'l')], ['F', () => listLoans(t.db, actor, {})],
-    ];
-    for (const [track, c] of cases) await expect(c()).rejects.toThrow(`not implemented: 3a-${track}`);
-    await expect(generateLoanDocuments(t.db, actor, 'l')).rejects.toThrow(/permission/); // E: implemented (MD cannot book loans)
+    await expect(generateLoanDocuments(t.db, actor, 'l')).rejects.toThrow(/permission/);
   });
 });
