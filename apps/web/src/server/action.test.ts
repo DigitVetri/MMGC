@@ -285,6 +285,20 @@ describe('gatedAction prepare + afterCommit (N3: no slow work while the action t
     } finally { spy.mockRestore(); }
   });
 
+  it('m-c: a failed task can correct what the person is told (the live result), never what was stored', async () => {
+    requireUser.mockResolvedValueOnce(user);
+    txLog();
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const r = await gatedAction<{ photoStored: boolean }>({ idempotency: keyed() }, async (_u, _db, ctx) => {
+        ctx.afterCommit({ name: 'p', run: async () => { throw new Error('S3 down'); }, failedResult: (res) => ({ ...res, data: { photoStored: false } }) });
+        ctx.afterCommit({ name: 'q', run: async () => {}, failedResult: () => ({ message: 'never applied: this task succeeded' }) });
+        return { data: { photoStored: true } };
+      });
+      expect(r).toEqual({ status: 'ok', data: { photoStored: false } });
+    } finally { spy.mockRestore(); }
+  });
+
   it('without idempotency, tasks run after the body returns', async () => {
     requireUser.mockResolvedValueOnce(user);
     const log: string[] = [];

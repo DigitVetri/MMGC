@@ -74,7 +74,8 @@ function verifyQr(fd: FormData, permission: 'customers.edit' | 'customers.review
     const r = await verifyCustomerAadhaarQr(db, user.actor, customerId, str(fd, 'qrText'), confirmReason === undefined ? {} : { confirmReason });
     revalidatePath('/customers', 'layout');
     if (r.status !== 'VERIFIED' || !photo) return { data: r };
-    afterCommit(qrPhotoTask(user.actor, customerId, photo));
+    // m-c: if storing fails after the commit, the person is told it was not stored (they also get a task to upload it).
+    afterCommit({ ...qrPhotoTask(user.actor, customerId, photo), failedResult: (res) => ({ ...res, data: { status: 'VERIFIED', photoStored: false } }) });
     return { data: { ...r, photoStored: true } };
   });
 }

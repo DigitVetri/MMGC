@@ -13,7 +13,8 @@ vi.mock('@/server/db', () => ({ getDb: () => pool, inActionTransaction: <T,>(f: 
 
 const log = vi.hoisted(() => ({ events: [] as string[], open: false }));
 const withIdempotency = vi.hoisted(() => vi.fn());
-vi.mock('@mmgc/platform', async (orig) => ({ ...(await orig<typeof import('@mmgc/platform')>()), withIdempotency }));
+const createActionItem = vi.hoisted(() => vi.fn());
+vi.mock('@mmgc/platform', async (orig) => ({ ...(await orig<typeof import('@mmgc/platform')>()), withIdempotency, createActionItem }));
 const verifyCustomerAadhaarQr = vi.hoisted(() => vi.fn());
 const prepareVerifiedQrPhoto = vi.hoisted(() => vi.fn());
 const storeQrPhoto = vi.hoisted(() => vi.fn());
@@ -61,6 +62,15 @@ describe('Verify with Aadhaar QR (N3)', () => {
     expect(log.events).toEqual(['sandbox:outside', 'begin:IN_TX', 'verify:IN_TX', 'commit:IN_TX', 's3client:outside', 's3put:outside']);
     expect(storeQrPhoto).toHaveBeenCalledWith(pool, s3, user.actor, 'c1', photo);
     expect(verifyCustomerAadhaarQr).toHaveBeenCalledWith({ fake: 'tx' }, user.actor, 'c1', '1234567890', {});
+  });
+
+  it('m-c: when storing the photo fails after the commit, the person is not told it was stored', async () => {
+    verifyCustomerAadhaarQr.mockResolvedValueOnce({ status: 'VERIFIED' });
+    storeQrPhoto.mockRejectedValueOnce(new Error('S3 down'));
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect(await verifyAadhaarQrAction({ status: 'idle' }, form())).toEqual({ status: 'ok', data: { status: 'VERIFIED', photoStored: false } });
+    } finally { spy.mockRestore(); }
   });
 
   it.each([

@@ -105,34 +105,50 @@ function formFields(fd: FormData): [string, string][] {
  * The body of a server action. `db` is the database to use: for an idempotent action it is the transaction the
  * idempotency key commits in (I6); otherwise the pool.
  */
-export type ActionBody<T, P = undefined> = (user: CurrentUser, db: DbOrTx, ctx: ActionContext<P>) => Promise<ActionResult<T>>;
+export type ActionBody<T, P = undefined> = (user: CurrentUser, db: DbOrTx, ctx: ActionContext<P, T>) => Promise<ActionResult<T>>;
 
 /**
  * N3: work that must not run while the action transaction is open — after the first audit row it holds the company-wide
  * audit-chain lock (and any row locks) until commit, so S3 puts, AI calls and sandbox work wait until after it.
+ *
+ * m-d: BEST EFFORT. The task runs in this process right after the commit. If the process stops between the commit and
+ * the task (crash, deploy, restart), the task is lost: no action item is raised, and a replay returns the stored result
+ * (which may say the work was queued). Use it only for optional work a person can redo (the QR photo, a PDF that can be
+ * regenerated), always with a failureItem. Anything that MUST happen (a customer notice, a payment or bank call, a
+ * ledger follow-up) goes to an outbox row or a pg-boss job written inside the action transaction instead.
  */
-export interface AfterCommitTask {
+export interface AfterCommitTask<T = unknown> {
   /** Stable name for the log line ('customers.qrPhoto'). */
   name: string;
   /** Runs on the pool after a successful commit (never on a replay, never when the body or the commit failed). */
   run: (db: Db) => Promise<void>;
   /** Raised when `run` fails (the failure reference is added as params.ref), so a person can finish the work by hand. */
   failureItem?: ActionItemInput;
+  /**
+   * m-c: when `run` fails, corrects what this person is told (the live result returned now). The stored idempotency
+   * result was committed before the task ran and is not changed.
+   */
+  failedResult?: (result: ActionResult<T>) => ActionResult<T>;
 }
 
-export interface ActionContext<P> {
+export interface ActionContext<P, T = unknown> {
   /** What gate.prepare returned (undefined without one). */
   prepared: P;
   /** Queues a task for after the commit. A failing task is logged (task, error name, reference) and never fails the action. */
-  afterCommit(task: AfterCommitTask): void;
+  afterCommit(task: AfterCommitTask<T>): void;
 }
 
-/** Runs queued after-commit tasks one by one; a failure is logged by name + reference and raises its action item. */
-async function runAfterCommit(tasks: AfterCommitTask[]): Promise<void> {
+/**
+ * Runs queued after-commit tasks one by one; a failure is logged by name + reference and raises its action item.
+ * Returns the tasks that failed.
+ */
+async function runAfterCommit<T>(tasks: AfterCommitTask<T>[]): Promise<AfterCommitTask<T>[]> {
+  const failed: AfterCommitTask<T>[] = [];
   for (const task of tasks) {
     try {
       await task.run(getDb());
     } catch (e) {
+      failed.push(task);
       const ref = newRef();
       console.error('[action] after-commit task failed', { task: task.name, name: e instanceof Error ? e.name : typeof e, ref });
       if (!task.failureItem) continue;
@@ -143,19 +159,23 @@ async function runAfterCommit(tasks: AfterCommitTask[]): Promise<void> {
       }
     }
   }
+  return failed;
 }
+
+/** m-c: what the person is told after failed after-commit tasks (each task's failedResult, in order). */
+const afterFailures = <T>(result: ActionResult<T>, failed: AfterCommitTask<T>[]): ActionResult<T> =>
+  failed.reduce((r, task) => (task.failedResult ? task.failedResult(r) : r), result);
 
 export async function gatedAction<T = unknown, P = undefined>(gate: ActionGate<P>, fn: ActionBody<T, P>): Promise<ActionState<T>> {
   const { idempotency, prepare, ...auth } = gate;
   return runAction<T>(async () => {
     const user = await requireUser({ ...auth, forAction: true });
     const prepared = (prepare ? await prepare(user) : undefined) as P;
-    const tasks: AfterCommitTask[] = [];
-    const ctx: ActionContext<P> = { prepared, afterCommit: (task) => { tasks.push(task); } };
+    const tasks: AfterCommitTask<T>[] = [];
+    const ctx: ActionContext<P, T> = { prepared, afterCommit: (task) => { tasks.push(task); } };
     if (!idempotency) {
       const r = await fn(user, getDb(), ctx);
-      await runAfterCommit(tasks);
-      return r;
+      return afterFailures(r, await runAfterCommit(tasks));
     }
     if (auth.permission && NEVER_STORED.has(auth.permission)) {
       throw new Error(`${auth.permission} actions must use idempotency: false (their result is a secret)`);
@@ -180,13 +200,13 @@ export async function gatedAction<T = unknown, P = undefined>(gate: ActionGate<P
       { payloadHash: idempotencyPayloadHash(formFields(idempotency.form)) },
     );
     // Committed (a replay never queued anything): now the work that must not hold the transaction's locks.
-    await runAfterCommit(tasks);
+    const failed = await runAfterCommit(tasks);
     if (isStoredRedirect(result)) {
       const { url, type, status } = result.redirect;
       if (status === 308) permanentRedirect(url, type);
       redirect(url, type);
     }
-    return result;
+    return afterFailures(result, failed);
   });
 }
 
