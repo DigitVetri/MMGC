@@ -25,7 +25,6 @@ export interface MappingFormProps {
   fields: ImportTargetField[];
   branches: { code: string; name: string }[];
   concerns: { code: string; name: string }[];
-  defaultBranchCode: string | null;
   aiOn: boolean;
 }
 
@@ -184,8 +183,13 @@ export function MappingForm(props: MappingFormProps) {
           <Field label={t('mapping.asOfDate')} htmlFor="map-asof" hint={t('mapping.asOfHint')}>
             <Input id="map-asof" name="asOfDate" type="date" defaultValue={opts?.asOfDate ?? ''} />
           </Field>
-          <Field label={t('mapping.defaultBranch')} htmlFor="map-branch">
-            <Select id="map-branch" name="defaultBranchCode" defaultValue={opts?.defaultBranchCode ?? props.defaultBranchCode ?? ''}>
+          {/* Minor 8: never preselected — required when no column gives the branch (the server checks too). */}
+          <Field
+            label={t('mapping.defaultBranch')} htmlFor="map-branch" hint={t('mapping.defaultBranchHint')}
+            error={state.status === 'error' ? state.fieldErrors?.defaultBranchCode : undefined}
+          >
+            <Select id="map-branch" name="defaultBranchCode" defaultValue={opts?.defaultBranchCode ?? ''}>
+              <option value="">{t('mapping.defaultBranchChoose')}</option>
               {props.branches.map((b) => <option key={b.code} value={b.code}>{b.code} — {b.name}</option>)}
             </Select>
           </Field>

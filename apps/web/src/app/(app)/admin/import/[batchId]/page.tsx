@@ -108,7 +108,6 @@ export default async function ImportBatchPage({ params, searchParams }: { params
       pp: a.pp + report.totals!.byType[k].pendingPrincipalPaise, pi: a.pi + report.totals!.byType[k].pendingInterestPaise,
     }), { loans: 0, principal: 0n, pp: 0n, pi: 0n })
     : null;
-  const defaultBranch = mapping?.[2].branches.find((b) => b.code === 'HO')?.code ?? mapping?.[2].branches[0]?.code ?? null;
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
@@ -164,7 +163,7 @@ export default async function ImportBatchPage({ params, searchParams }: { params
               <MappingForm
                 batchId={batchId} version={report.batch.version} sheets={details.layouts} suggestions={mapping[0]} saved={details.mapping}
                 samples={mapping[1]} fields={IMPORT_TARGET_FIELDS.map((f) => f.field)} branches={mapping[2].branches} concerns={mapping[2].concerns}
-                defaultBranchCode={defaultBranch} aiOn={aiOn}
+                aiOn={aiOn}
               />
             ) : (
               <details>
@@ -173,7 +172,7 @@ export default async function ImportBatchPage({ params, searchParams }: { params
                   <MappingForm
                     batchId={batchId} version={report.batch.version} sheets={details.layouts} suggestions={mapping[0]} saved={details.mapping}
                     samples={mapping[1]} fields={IMPORT_TARGET_FIELDS.map((f) => f.field)} branches={mapping[2].branches} concerns={mapping[2].concerns}
-                    defaultBranchCode={defaultBranch} aiOn={aiOn}
+                    aiOn={aiOn}
                   />
                 </div>
               </details>

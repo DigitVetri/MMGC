@@ -146,6 +146,8 @@ test('MD imports a sheet; the Customer 360 matches it to the paisa and exports i
 
   // Map, check, resolve the unknown staff name, accept, commit.
   await page.getByLabel('Balances as of').fill('2026-11-27');
+  // Minor 8: the sheet has no branch column, so the branch is chosen (never assumed).
+  await page.getByLabel('Branch for customers without a branch').selectOption('HO');
   await page.getByRole('button', { name: 'Confirm mapping' }).click();
   await expect(page.getByText('Mapping confirmed. Run the checks next.')).toBeVisible();
   await page.getByRole('button', { name: 'Run the checks' }).click();

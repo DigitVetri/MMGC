@@ -85,7 +85,9 @@
     "submit": "Confirm mapping",
     "saved": "Mapping confirmed. Run the checks next.",
     "noSheet": "Tick at least one sheet to import.",
-    "change": "Change the column mapping"
+    "change": "Change the column mapping",
+    "defaultBranchChoose": "Choose a branch",
+    "defaultBranchHint": "For customers whose rows give no branch. Required when no column of the sheet gives the branch."
   },
   "actions": {
     "title": "Next steps",

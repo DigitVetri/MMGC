@@ -14,6 +14,8 @@ export async function ensureImport(page: Page, baseURL: string, tag: string, opt
     await page.goto(`/admin/import/${id}`);
     if (await page.getByRole('button', { name: 'Confirm mapping' }).isVisible()) {
       await page.getByLabel('Balances as of').fill('2026-11-27');
+      // Minor 8: the sheet has no branch column, so the branch is chosen (never assumed).
+      await page.getByLabel('Branch for customers without a branch').selectOption('HO');
       await page.getByRole('button', { name: 'Confirm mapping' }).click();
       await expect(page.getByRole('button', { name: 'Run the checks' })).toBeVisible();
     }

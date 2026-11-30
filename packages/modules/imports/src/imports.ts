@@ -354,6 +354,10 @@ const confirmSchema = z.object({
   }).default({ asOfDate: null, defaultBranchCode: null, defaultConcernCode: null, defaultLoanType: null }),
 });
 
+/** The sheets of a confirmed mapping that are imported (at least one column mapped to a field). */
+const columns_ = (all: Record<string, Record<string, ImportTargetField | null>>) =>
+  Object.fromEntries(Object.entries(all).filter(([, m]) => Object.values(m).some((f) => f)));
+
 /** A person confirms the mapping -> MAPPED. Optionally saves it as a named template. */
 export async function saveImportMapping(
   db: DbOrTx, actor: Actor, batchId: string, mapping: ColumnMapping, expectedVersion: number, opts?: { templateName?: string },
@@ -399,6 +403,13 @@ export async function confirmImportMapping(db: DbOrTx, actor: Actor, input: unkn
     if (included === 0) throw new ValidationError('Map the columns of at least one sheet to import.');
     if (Object.keys(errors).length) throw new ValidationError(Object.values(errors)[0]!, errors);
     if (options.asOfDate && options.asOfDate > todayIST()) throw new ValidationError('The balances-as-of date cannot be in the future.', { asOfDate: 'Cannot be in the future' });
+    // Minor 8: customers are never placed in the importing person's branch by default; with no branch column the
+    // person chooses the branch (with D1 scoping, a wrong branch would hide the customers from their real branch).
+    const branchMapped = Object.values(columns_(v.columns)).some((m) => Object.values(m).includes('branch'));
+    if (!branchMapped && !options.defaultBranchCode) {
+      const msg = 'Choose the branch for these customers: no column of the sheet gives a branch.';
+      throw new ValidationError(msg, { defaultBranchCode: msg });
+    }
     if (options.defaultBranchCode) {
       const [br] = await tx.select({ id: branches.id }).from(branches).where(eq(branches.code, options.defaultBranchCode));
       if (!br) throw new ValidationError('Choose a branch that is set up.', { defaultBranchCode: 'Unknown branch' });
@@ -923,14 +934,21 @@ async function applyCommit(tx: Tx, actor: Actor, b: BatchRow): Promise<Applied> 
   const concernId = new Map(concernRows.map((c) => [c.code, c.id]));
   const branchId = new Map(branchRows.map((c) => [c.code, c.id]));
   const options = storedMapping(b)?.options;
-  const defaultBranch = (options?.defaultBranchCode && branchId.get(options.defaultBranchCode)) || actor.branchId;
+  const defaultBranch = options?.defaultBranchCode ? branchId.get(options.defaultBranchCode) : undefined;
   const preferredLanguage = await getSetting(tx, 'customers.defaultLanguage');
+
+  // Minor 8: a customer whose rows give no known branch goes to the branch chosen at mapping, never the importer's own.
+  const branchOf = (c: PlannedCustomer): string => {
+    const id = (c.branchCode && branchId.get(c.branchCode)) || defaultBranch;
+    if (!id) throw new ValidationError(`${c.cid} has no branch in the sheet. Choose the branch for such customers on the mapping step, then run the checks again.`);
+    return id;
+  };
 
   // Customers
   const idByCid = new Map<string, string>();
   for (const part of chunks(plan.customers, 500)) {
     const inserted = await tx.insert(customers).values(part.map((c: PlannedCustomer) => ({
-      cid: c.cid, legacySno: c.legacySno, branchId: (c.branchCode && branchId.get(c.branchCode)) || defaultBranch, fullName: c.fullName,
+      cid: c.cid, legacySno: c.legacySno, branchId: branchOf(c), fullName: c.fullName,
       nameNormalised: normaliseName(c.fullName), nickname: c.nickname, aadhaarName: c.aadhaarName, dob: c.dob, address: c.address,
       aadhaarLast4: c.aadhaarLast4,
       // A sheet is not a verified Aadhaar QR: same rule as registration (AADHAAR_UNVERIFIED until a QR is verified).

@@ -153,6 +153,11 @@ describe('mapping', () => {
       .rejects.toThrow(/both mapped/);
     await expect(confirmImportMapping(db, it_.actor, { batchId, expectedVersion: v + 5, columns, options: OPTIONS })).rejects.toThrow(StaleEditError);
     await expect(confirmImportMapping(db, it_.actor, { batchId, expectedVersion: v, columns, options: { ...OPTIONS, defaultBranchCode: 'NOPE' } })).rejects.toThrow(/branch/);
+    // Minor 8: no branch column is mapped, so the branch for these customers must be chosen (never the importer's own).
+    expect(Object.values(columns.MASTER!)).not.toContain('branch');
+    const noBranch = await confirmImportMapping(db, it_.actor, { batchId, expectedVersion: v, columns, options: { ...OPTIONS, defaultBranchCode: null } }).catch((e: unknown) => e);
+    expect(noBranch).toBeInstanceOf(ValidationError);
+    expect((noBranch as ValidationError).fieldErrors).toEqual({ defaultBranchCode: expect.stringMatching(/Choose the branch/) });
     await confirmImportMapping(db, it_.actor, { batchId, expectedVersion: v, columns, templateName: 'MMGC master', options: OPTIONS });
     const [b] = await db.select().from(importBatches).where(eq(importBatches.id, batchId));
     expect(b!.status).toBe('MAPPED');

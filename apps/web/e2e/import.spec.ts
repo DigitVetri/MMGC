@@ -25,6 +25,10 @@ test('MD imports a synthetic sheet end to end: map, check, decide, accept, commi
   await expect(page.getByText('The AI helper is switched off', { exact: false })).toBeVisible();
 
   await page.getByLabel('Balances as of').fill('2026-11-27');
+
+  // Minor 8: the sheet has no branch column, so the branch is chosen (never assumed).
+
+  await page.getByLabel('Branch for customers without a branch').selectOption('HO');
   await page.getByRole('button', { name: 'Confirm mapping' }).click();
   await expect(page.getByText('Mapping confirmed. Run the checks next.')).toBeVisible();
 
@@ -69,6 +73,8 @@ test('blocking issues stop the accept until a person decides', async ({ page }) 
   await loginAs(page, E2E.md1);
   await uploadThroughForm(page, await importSheet('blockers', { messy: true }), 'messy.xlsx');
   await page.getByLabel('Balances as of').fill('2026-11-27');
+  // Minor 8: the sheet has no branch column, so the branch is chosen (never assumed).
+  await page.getByLabel('Branch for customers without a branch').selectOption('HO');
   await page.getByRole('button', { name: 'Confirm mapping' }).click();
   await expect(page.getByText('Mapping confirmed. Run the checks next.')).toBeVisible();
   await page.getByRole('button', { name: 'Run the checks' }).click();
