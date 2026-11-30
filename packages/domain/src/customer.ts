@@ -45,6 +45,8 @@ export type DocumentCategory = (typeof DOCUMENT_CATEGORIES)[number];
 
 export const DOCUMENT_TYPES = [
   'AADHAAR', 'PAN', 'PASSBOOK', 'CHEQUE', 'PHOTO', 'VOTER_ID', 'DRIVING_LICENCE', 'PASSPORT', 'OTHER',
+  // Stage 3a: generated loan PDFs and the payout proof upload (always linked to a loan or payout; never "one current").
+  'LOAN_AGREEMENT', 'APPRAISAL_SLIP', 'PAYOUT_RECEIPT', 'PAYMENT_PROOF',
 ] as const;
 export type DocumentType = (typeof DOCUMENT_TYPES)[number];
 
@@ -52,6 +54,7 @@ export type DocumentType = (typeof DOCUMENT_TYPES)[number];
 export const DOCUMENT_TYPE_CATEGORY: Record<DocumentType, DocumentCategory> = {
   AADHAAR: 'IDENTITY', PAN: 'IDENTITY', PASSBOOK: 'FINANCIAL', CHEQUE: 'FINANCIAL', PHOTO: 'IDENTITY',
   VOTER_ID: 'IDENTITY', DRIVING_LICENCE: 'IDENTITY', PASSPORT: 'IDENTITY', OTHER: 'IDENTITY',
+  LOAN_AGREEMENT: 'LOAN_AGREEMENT', APPRAISAL_SLIP: 'GOLD', PAYOUT_RECEIPT: 'PAYMENT', PAYMENT_PROOF: 'PAYMENT',
 };
 
 /**
@@ -62,23 +65,37 @@ export const DOCUMENT_TYPE_CATEGORY: Record<DocumentType, DocumentCategory> = {
 export const DOCUMENT_TYPE_ID_NUMBER: Record<DocumentType, KycKind | null> = {
   AADHAAR: 'AADHAAR', PAN: 'PAN', PASSBOOK: 'BANK_ACCOUNT', CHEQUE: 'BANK_ACCOUNT', PHOTO: null,
   VOTER_ID: null, DRIVING_LICENCE: null, PASSPORT: null, OTHER: null,
+  // Stage 3a: the generated PDFs print no ID or account number; a payment proof (bank transfer screen) shows the
+  // beneficiary's account number.
+  LOAN_AGREEMENT: null, APPRAISAL_SLIP: null, PAYOUT_RECEIPT: null, PAYMENT_PROOF: 'BANK_ACCOUNT',
 };
 
 /**
  * C1 + m4 (product decision 30 Nov): whether each document type's image is restricted — shown only to Compliance
  * (kyc.reveal), with a reason, audited and counted (D1: except opening a pending one to verify it). Every identity
  * document (Aadhaar front/back and e-Aadhaar, PAN, voter ID, driving licence, passport), the passbook and cancelled
- * cheque, and OTHER (an ID card is sometimes uploaded under it) are restricted; only the customer's face photo is not.
+ * cheque, and OTHER (an ID card is sometimes uploaded under it) are restricted, and so is a payout's PAYMENT_PROOF (it shows
+ * the beneficiary's account number); the customer's face photo and the generated loan PDFs are not.
  * Every type must be listed (Record), so a new type has to decide.
  */
 export const DOCUMENT_TYPE_RESTRICTED: Record<DocumentType, boolean> = {
   AADHAAR: true, PAN: true, VOTER_ID: true, DRIVING_LICENCE: true, PASSPORT: true, PASSBOOK: true, CHEQUE: true, OTHER: true,
   PHOTO: false,
+  // Stage 3a (integration): generated loan PDFs carry no ID number; a payment proof shows a bank account number, so it
+  // is restricted like the passbook (Accounts see it for the payout they check through the payout screen).
+  LOAN_AGREEMENT: false, APPRAISAL_SLIP: false, PAYOUT_RECEIPT: false, PAYMENT_PROOF: true,
 };
 
 /** Document types whose image is shown only to Compliance (DOCUMENT_TYPE_RESTRICTED). */
 export const RESTRICTED_DOCUMENT_TYPES: readonly DocumentType[] = DOCUMENT_TYPES.filter((t) => DOCUMENT_TYPE_RESTRICTED[t]);
 export const isRestrictedDocumentType = (t: DocumentType): boolean => DOCUMENT_TYPE_RESTRICTED[t];
+
+/** Stage 3a document types the system creates (PDFs) or attaches to a payout — not offered in the customer upload picker. */
+export const LOAN_DOCUMENT_TYPES = ['LOAN_AGREEMENT', 'APPRAISAL_SLIP', 'PAYOUT_RECEIPT', 'PAYMENT_PROOF'] as const satisfies readonly DocumentType[];
+/** Types a person may upload on the customer's Documents tab (Stage 2 picker). */
+export const CUSTOMER_UPLOAD_DOCUMENT_TYPES = DOCUMENT_TYPES.filter(
+  (t): t is Exclude<DocumentType, (typeof LOAN_DOCUMENT_TYPES)[number]> => !(LOAN_DOCUMENT_TYPES as readonly string[]).includes(t),
+);
 
 /** Where a document's extracted fields came from. */
 export const DOCUMENT_SOURCES = ['MANUAL', 'QR', 'AI'] as const;
@@ -108,5 +125,7 @@ export const CUSTOMER_EVENT_KINDS = [
   // Added by the T0 review (appended: Postgres enums only grow at the end).
   'DOCUMENT_SUPERSEDED', 'PHONE_REMOVED', 'DOCUMENTS_REQUESTED', 'RISK_FLAGS_CHANGED', 'COMPLAINT_RAISED', 'COMPLAINT_RESOLVED',
   'CHECKLIST_UPDATED', 'DEDUPE_OVERRIDDEN',
+  // Stage 3a (appended after the T0 review values: migration 0015 adds them after 0014's).
+  'APPRAISAL_COMPLETED', 'REQUEST_RAISED', 'REQUEST_DECIDED', 'LOAN_BOOKED', 'LOAN_DOCUMENT_GENERATED',
 ] as const;
 export type CustomerEventKind = (typeof CUSTOMER_EVENT_KINDS)[number];

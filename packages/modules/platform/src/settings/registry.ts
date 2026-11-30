@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { parseInput } from '../errors';
-import { CUSTOMER_LANGUAGES, DOCUMENT_TYPES, LOAN_TYPES, ltvBandsSchema, positivePaiseString as positivePaise } from '@mmgc/domain';
+import {
+  BEST_FIT_RULES, CUSTOMER_LANGUAGES, DEPARTMENTS, DOCUMENT_TYPES, LOAN_TYPES, ROLES, ltvBandsSchema, positivePaiseString as positivePaise,
+} from '@mmgc/domain';
 
 export const TEMPLATE_PLACEHOLDERS = ['name', 'staff', 'company', 'type', 'loan', 'due', 'months'] as const;
 
@@ -23,7 +25,16 @@ const template = z
 export const MAX_PHONES_HARD_CAP = 10;
 
 function def<S extends z.ZodType>(schema: S, defaultValue: z.output<S>) {
-  return { schema, default: defaultValue };
+  return { schema, default: defaultValue, required: false as const };
+}
+
+/**
+ * A business rule MMGC must choose (policy: a money-changing choice the PDF does not state has no default). It reads
+ * as null until an MD saves it; services read it with getRequiredSetting (SettingNotSetError while unset) and the
+ * screen that depends on it shows "an MD must choose … in Settings" instead of guessing. Null can never be saved.
+ */
+function required<S extends z.ZodType>(schema: S) {
+  return { schema, default: null, required: true as const };
 }
 
 /** Every business rule MMGC's admin can change. Add new keys here. */
@@ -90,8 +101,68 @@ export const SETTINGS = {
       approvalMd: z.number().int().min(1).max(720),
       takeoverOpen: z.number().int().min(1).max(720),
       goldInTransit: z.number().int().min(1).max(72),
+      // Stage 3a chain steps (approval chain steps name these keys as `slaKey`). Defaulted so older saved values read;
+      // placeholders until MMGC sets them.
+      appraisalCheck: z.number().int().min(1).max(720).default(4),
+      payoutPrepare: z.number().int().min(1).max(720).default(4),
+      payoutCheck: z.number().int().min(1).max(720).default(2),
     }),
-    { approvalOh: 24, approvalMd: 24, takeoverOpen: 48, goldInTransit: 4 },
+    { approvalOh: 24, approvalMd: 24, takeoverOpen: 48, goldInTransit: 4, appraisalCheck: 4, payoutPrepare: 4, payoutCheck: 2 },
+  ),
+  /**
+   * Stage 3a SLA escalation ladder: when a step passes its deadline the assignee is reminded; this many hours after the
+   * deadline it goes to the department head, then to the OH. Placeholders until MMGC sets them.
+   */
+  'workflow.escalation': def(
+    z
+      .object({
+        /** Level 1 (remind the assignee): hours after sla_due_at. Defaulted so older saved values still read. */
+        personAfterHours: z.number().int().min(0).max(168).default(0),
+        /** Level 2 (the department head of the assignee role's department, via org.roleDepartments): hours after sla_due_at. */
+        departmentHeadAfterHours: z.number().int().min(0).max(168),
+        /** Level 3 (the OH of the branch): hours after sla_due_at. */
+        ohAfterHours: z.number().int().min(0).max(168),
+      })
+      .refine((v) => v.departmentHeadAfterHours >= v.personAfterHours, { message: 'Escalate to the department head after the reminder', path: ['departmentHeadAfterHours'] })
+      .refine((v) => v.ohAfterHours >= v.departmentHeadAfterHours, { message: 'Escalate to the OH after the department head', path: ['ohAfterHours'] }),
+    { personAfterHours: 0, departmentHeadAfterHours: 2, ohAfterHours: 4 },
+  ),
+  /**
+   * Stage 3a: which department each role belongs to, for escalation level 2 (the department head). Required, no
+   * default: until an MD sets it, escalation reminds (level 1) and goes to the OH (level 3) but cannot reach a
+   * department head (escalateOverdue raises `workflow.escalationBlocked` for MDs instead of guessing).
+   */
+  'org.roleDepartments': required(
+    z.partialRecord(z.enum(ROLES), z.enum(DEPARTMENTS)).refine((m) => Object.keys(m).length > 0, { message: 'Give at least one role its department' }),
+  ),
+  /**
+   * Stage 3a: how the recommended scheme is chosen on a completed appraisal (BEST_FIT_RULES). Required, no default —
+   * until an MD sets it, appraisals store no recommendation and the journey shows none.
+   */
+  'appraisal.bestFitRule': required(z.enum(BEST_FIT_RULES, 'Choose how the recommended scheme is picked')),
+  /**
+   * Stage 3a: the oldest gold rate a loan may be booked on, in days before the booking date (0 = the booking day's
+   * rate only). Required, no default — booking refuses until an MD sets it.
+   */
+  'appraisal.maxRateAgeDays': required(z.number().int('Enter whole days').min(0, 'Enter 0 or more days').max(30, 'At most 30 days')),
+  /** Stage 3a: jewel categories offered on the appraisal screen (jewels.category stores the code). */
+  'appraisal.jewelCategories': def(
+    z
+      .array(z.object({ code: z.string().regex(/^[A-Z][A-Z0-9_]{1,29}$/, 'Code like CHAIN'), label: z.string().trim().min(1).max(40) }))
+      .min(1, 'Keep at least one category')
+      .refine((l) => new Set(l.map((c) => c.code)).size === l.length, { message: 'Each category code can appear only once' }),
+    [
+      { code: 'CHAIN', label: 'Chain' },
+      { code: 'NECKLACE', label: 'Necklace' },
+      { code: 'BANGLE', label: 'Bangle' },
+      { code: 'BRACELET', label: 'Bracelet' },
+      { code: 'RING', label: 'Ring' },
+      { code: 'EARRING', label: 'Earring' },
+      { code: 'PENDANT', label: 'Pendant' },
+      { code: 'ANKLET', label: 'Anklet' },
+      { code: 'COIN', label: 'Coin' },
+      { code: 'OTHER', label: 'Other' },
+    ],
   ),
   /** Document checklist templates per request type (Stage 2: REGISTRATION; later stages add theirs). */
   'documents.checklists': def(
@@ -158,8 +229,12 @@ export const SETTINGS = {
 } as const;
 
 export type SettingKey = keyof typeof SETTINGS;
-export type SettingValue<K extends SettingKey> = z.output<(typeof SETTINGS)[K]['schema']>;
+/** The saved value; `null` only for a required setting an MD has not saved yet. */
+export type SettingValue<K extends SettingKey> = z.output<(typeof SETTINGS)[K]['schema']> | (typeof SETTINGS)[K]['default'];
 export const SETTING_KEYS = Object.keys(SETTINGS) as SettingKey[];
+export type RequiredSettingKey = { [K in SettingKey]: (typeof SETTINGS)[K]['required'] extends true ? K : never }[SettingKey];
+/** Settings with no default (see `required`). */
+export const REQUIRED_SETTING_KEYS = SETTING_KEYS.filter((k) => SETTINGS[k].required) as RequiredSettingKey[];
 
 export function isSettingKey(key: unknown): key is SettingKey {
   return typeof key === 'string' && Object.hasOwn(SETTINGS, key);

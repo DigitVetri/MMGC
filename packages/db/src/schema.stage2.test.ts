@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
-import { createTestDb, type TestDb } from './testing';
+import { createTestDb, insertTestScheme, type TestDb } from './testing';
 import {
   aiCalls, auditLog, branches, concerns, counters, customerEvents, customerPhones, customers, documents, idempotencyKeys, importBatches,
   importIssues, kycSecrets, loanEvents, loans, staff,
@@ -30,8 +30,11 @@ afterAll(async () => { await t.drop(); });
 const customer = (over: Partial<typeof customers.$inferInsert> = {}) =>
   t.db.insert(customers).values({ cid: `CID${Math.floor(Math.random() * 1e8)}`, branchId, fullName: 'A', nameNormalised: 'a', ...over });
 
-const loan = (over: Partial<typeof loans.$inferInsert> = {}) =>
-  t.db.insert(loans).values({ customerId, concernId, type: 'GOLD', subHead: `GRC ${Math.floor(Math.random() * 1e8)}`, principalPaise: 100n, source: 'NATIVE', ...over }).returning();
+const loan = async (over: Partial<typeof loans.$inferInsert> = {}) => {
+  scheme ??= await insertTestScheme(t.db, concernId);
+  return t.db.insert(loans).values({ customerId, concernId, type: 'GOLD', subHead: `GRC ${Math.floor(Math.random() * 1e8)}`, principalPaise: 100n, source: 'NATIVE', ...scheme, ...over }).returning();
+};
+let scheme: { schemeId: string; schemeVersion: number } | undefined;
 
 describe('customers', () => {
   it('enforces the CID format and uniqueness', async () => {

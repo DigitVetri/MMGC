@@ -236,15 +236,24 @@ importers:
       '@mmgc/kyc':
         specifier: workspace:*
         version: link:../../packages/modules/kyc
+      '@mmgc/ledger':
+        specifier: workspace:*
+        version: link:../../packages/modules/ledger
       '@mmgc/lending':
         specifier: workspace:*
         version: link:../../packages/modules/lending
+      '@mmgc/pdf':
+        specifier: workspace:*
+        version: link:../../packages/modules/pdf
       '@mmgc/platform':
         specifier: workspace:*
         version: link:../../packages/modules/platform
       '@mmgc/ui':
         specifier: workspace:*
         version: link:../../packages/ui
+      '@mmgc/workflow':
+        specifier: workspace:*
+        version: link:../../packages/modules/workflow
       '@napi-rs/canvas':
         specifier: ^1.2.1
         version: 1.2.1
@@ -357,9 +366,15 @@ importers:
       '@mmgc/kyc':
         specifier: workspace:*
         version: link:../../packages/modules/kyc
+      '@mmgc/lending':
+        specifier: workspace:*
+        version: link:../../packages/modules/lending
       '@mmgc/platform':
         specifier: workspace:*
         version: link:../../packages/modules/platform
+      '@mmgc/workflow':
+        specifier: workspace:*
+        version: link:../../packages/modules/workflow
       pg:
         specifier: ^8.23.1
         version: 8.23.1
@@ -544,7 +559,54 @@ importers:
         specifier: ^1.5.4
         version: 1.5.4
 
+  packages/modules/ledger:
+    dependencies:
+      '@mmgc/db':
+        specifier: workspace:*
+        version: link:../../db
+      '@mmgc/domain':
+        specifier: workspace:*
+        version: link:../../domain
+      '@mmgc/platform':
+        specifier: workspace:*
+        version: link:../platform
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
+
   packages/modules/lending:
+    dependencies:
+      '@mmgc/db':
+        specifier: workspace:*
+        version: link:../../db
+      '@mmgc/domain':
+        specifier: workspace:*
+        version: link:../../domain
+      '@mmgc/ledger':
+        specifier: workspace:*
+        version: link:../ledger
+      '@mmgc/pdf':
+        specifier: workspace:*
+        version: link:../pdf
+      '@mmgc/platform':
+        specifier: workspace:*
+        version: link:../platform
+      '@mmgc/workflow':
+        specifier: workspace:*
+        version: link:../workflow
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
+
+  packages/modules/pdf:
     dependencies:
       '@mmgc/db':
         specifier: workspace:*
@@ -596,6 +658,25 @@ importers:
       tsx:
         specifier: ^4.23.15
         version: 4.23.15
+
+  packages/modules/workflow:
+    dependencies:
+      '@mmgc/db':
+        specifier: workspace:*
+        version: link:../../db
+      '@mmgc/domain':
+        specifier: workspace:*
+        version: link:../../domain
+      '@mmgc/platform':
+        specifier: workspace:*
+        version: link:../platform
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
 
   packages/ui:
     dependencies:

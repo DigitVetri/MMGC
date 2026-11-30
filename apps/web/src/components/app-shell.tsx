@@ -4,8 +4,8 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
-  Building2, Coins, Contact, Handshake, Inbox, Menu, MessageSquareWarning, Percent, ScrollText, Search, Settings, Upload, UserRound,
-  Users, X,
+  BookOpenText, Building2, ClipboardCheck, Coins, Contact, FileText, Gem, HandCoins, Handshake, Inbox, Menu, MessageSquareWarning,
+  Percent, ScrollText, Search, Settings, Upload, UserRound, Users, Wallet, Workflow, X,
 } from 'lucide-react';
 import { cn } from '@mmgc/ui';
 import { GLOBAL_SEARCH_EVENT, stashGlobalSearch } from '@/lib/global-search';
@@ -17,6 +17,7 @@ const ICONS = {
   inbox: Inbox, search: Search, coins: Coins, users: Users, building: Building2,
   percent: Percent, settings: Settings, scroll: ScrollText,
   contact: Contact, complaint: MessageSquareWarning, handshake: Handshake, upload: Upload,
+  loan: HandCoins, approval: ClipboardCheck, wallet: Wallet, ledger: BookOpenText, workflow: Workflow, template: FileText, gem: Gem,
 } satisfies Record<IconName, unknown>;
 
 export interface ShellNavItem {

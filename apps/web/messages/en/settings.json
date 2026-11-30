@@ -77,7 +77,10 @@
     "approvalOh": "OH approval (hours)",
     "approvalMd": "MD approval (hours)",
     "takeoverOpen": "Takeover money at risk (hours)",
-    "goldInTransit": "Gold in transit (hours)"
+    "goldInTransit": "Gold in transit (hours)",
+    "appraisalCheck": "Appraiser check (hours)",
+    "payoutPrepare": "Prepare payout (hours)",
+    "payoutCheck": "Check payout (hours)"
   },
   "limits": {
     "title": "Customer and KYC limits",

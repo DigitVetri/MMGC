@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ROLES, type Role } from '@mmgc/domain';
+import { ROLES, STEP_PERMISSIONS, type Role } from '@mmgc/domain';
 import { ALL_BRANCH_ROLES, ForbiddenError, PERMISSIONS, assertCan, branchScope, can, type Actor, type Permission } from './index';
 
 /** The whole matrix, written out. Any change to who can do what must change this table. */
@@ -26,9 +26,28 @@ const EXPECTED: Record<Permission, readonly Role[]> = {
   'import.run': ['MD', 'IT_ADMIN'],
   'import.commit': ['MD'],
   'loans.view': ['MD', 'OH', 'OPERATIONS', 'APPRAISER', 'LOCKER', 'ACCOUNTS', 'COMPLIANCE', 'COLLECTION'],
+  // Stage 3a
+  'appraisal.create': ['OH', 'APPRAISER'],
+  'requests.view': ['MD', 'OH', 'OPERATIONS', 'APPRAISER', 'ACCOUNTS', 'COMPLIANCE'],
+  'requests.raise': ['OH', 'OPERATIONS'],
+  'requests.check': ['OH', 'APPRAISER'],
+  'requests.approve.oh': ['MD', 'OH'],
+  'requests.approve.md': ['MD'],
+  'payout.prepare': ['ACCOUNTS'],
+  'payout.check': ['OH', 'ACCOUNTS'],
+  'loans.book': ['OH', 'ACCOUNTS'],
+  'ledger.view': ['MD', 'OH', 'ACCOUNTS', 'COMPLIANCE'],
+  'workflow.manage': ['MD'],
+  'templates.manage': ['MD'],
 };
 
 describe('permission matrix', () => {
+  it('every permission a chain step can require exists', () => {
+    for (const p of STEP_PERMISSIONS) expect(PERMISSIONS).toContain(p);
+  });
+  it('booking needs exactly the people who check payouts (the system books on check)', () => {
+    expect([...EXPECTED['loans.book']].sort()).toEqual([...EXPECTED['payout.check']].sort());
+  });
   it('lists every permission exactly once', () => {
     expect([...PERMISSIONS].sort()).toEqual(Object.keys(EXPECTED).sort());
   });

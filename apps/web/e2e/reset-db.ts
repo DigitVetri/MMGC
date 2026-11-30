@@ -26,8 +26,8 @@ const { db, pool } = createDb(E2E_DATABASE_URL, { max: 2 });
 const [ho] = await db.insert(branches).values({ code: 'HO', name: 'Head Office', address: 'Coimbatore' }).returning();
 const [b2] = await db.insert(branches).values({ code: 'B2', name: 'Tiruppur', address: 'Tiruppur' }).returning();
 await db.insert(concerns).values([{ code: 'AP', name: 'AP' }, { code: 'GRC', name: 'GRC' }, { code: 'MAX', name: 'MAX' }]);
-const DEPARTMENT: Record<string, 'LEADERSHIP' | 'IT' | 'COMPLIANCE' | 'OPERATIONS' | 'COLLECTION'> = {
-  MD: 'LEADERSHIP', IT_ADMIN: 'IT', COMPLIANCE: 'COMPLIANCE', OPERATIONS: 'OPERATIONS',
+const DEPARTMENT: Record<string, 'LEADERSHIP' | 'IT' | 'COMPLIANCE' | 'OPERATIONS' | 'COLLECTION' | 'APPRAISAL' | 'ACCOUNTS'> = {
+  MD: 'LEADERSHIP', OH: 'LEADERSHIP', IT_ADMIN: 'IT', COMPLIANCE: 'COMPLIANCE', OPERATIONS: 'OPERATIONS', APPRAISER: 'APPRAISAL', ACCOUNTS: 'ACCOUNTS',
 };
 for (const u of Object.values(E2E) as E2EUser[]) {
   const roles: readonly string[] = u.roles;

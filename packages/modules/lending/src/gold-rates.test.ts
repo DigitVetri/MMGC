@@ -161,8 +161,9 @@ describe('gold rates', () => {
       expect((r.rows[0] as { cfg: string | null }).cfg).toBe('search_path=public, pg_temp');
     });
     it('forbids TRUNCATE', async () => {
+      // CASCADE: appraisal_gold_rates / loan_gold_rates reference gold_rates (Stage 3a), so a plain TRUNCATE fails on the FK first.
       const before = (await t.db.select().from(goldRates)).length;
-      await expect(t.db.execute(sql`TRUNCATE gold_rates`)).rejects.toSatisfy(isRaisedException);
+      await expect(t.db.execute(sql`TRUNCATE gold_rates CASCADE`)).rejects.toSatisfy(isRaisedException);
       expect((await t.db.select().from(goldRates)).length).toBe(before);
     });
     it('forbids changing a decided rate', async () => {

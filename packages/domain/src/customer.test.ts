@@ -35,9 +35,12 @@ describe('restricted document types (C1 + m4, decision 30 Nov: every identity do
   it('every document type declares whether its image is restricted (a new type has to decide)', () => {
     expect(Object.keys(DOCUMENT_TYPE_RESTRICTED).sort()).toEqual([...DOCUMENT_TYPES].sort());
   });
-  it('Aadhaar (front/back, e-Aadhaar), PAN, voter ID, driving licence, passport, passbook, cancelled cheque and OTHER are restricted; only the face photo is not', () => {
-    expect([...RESTRICTED_DOCUMENT_TYPES].sort()).toEqual(['AADHAAR', 'CHEQUE', 'DRIVING_LICENCE', 'OTHER', 'PAN', 'PASSBOOK', 'PASSPORT', 'VOTER_ID']);
-    expect(DOCUMENT_TYPES.filter((t) => !isRestrictedDocumentType(t))).toEqual(['PHOTO']);
+  it('Aadhaar (front/back, e-Aadhaar), PAN, voter ID, driving licence, passport, passbook, cancelled cheque, OTHER and a payment proof are restricted; only the face photo and the generated loan PDFs are not', () => {
+    expect([...RESTRICTED_DOCUMENT_TYPES].sort()).toEqual(
+      ['AADHAAR', 'CHEQUE', 'DRIVING_LICENCE', 'OTHER', 'PAN', 'PASSBOOK', 'PASSPORT', 'PAYMENT_PROOF', 'VOTER_ID'],
+    );
+    expect(DOCUMENT_TYPES.filter((t) => !isRestrictedDocumentType(t)).sort()).toEqual(['APPRAISAL_SLIP', 'LOAN_AGREEMENT', 'PAYOUT_RECEIPT', 'PHOTO']);
+    expect(DOCUMENT_TYPE_ID_NUMBER.PAYMENT_PROOF).toBe('BANK_ACCOUNT');
   });
   it('every type whose image shows a vault number is restricted', () => {
     for (const t of DOCUMENT_TYPES) if (DOCUMENT_TYPE_ID_NUMBER[t] !== null) expect(isRestrictedDocumentType(t)).toBe(true);

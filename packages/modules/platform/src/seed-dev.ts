@@ -5,7 +5,8 @@
  *
  * Dev only (Stage 2): also SEED_DEV_USERS=1 adds a second branch (B2) with an OPERATIONS user, and a COMPLIANCE user
  * at Head Office, each with a printed starter PIN — for trying branch scope and KYC reveal locally. Idempotent by mobile.
- * Mobiles: SEED_OPS_MOBILE (default 9000000201), SEED_COMPLIANCE_MOBILE (default 9000000202). Never use in production.
+ * Mobiles: SEED_OPS_MOBILE (default 9000000201), SEED_COMPLIANCE_MOBILE (default 9000000202); Stage 3a: SEED_APPRAISER_MOBILE (…203),
+ * SEED_ACCOUNTS1_MOBILE (…204), SEED_ACCOUNTS2_MOBILE (…205). Never use in production.
  */
 import { branches, concerns, count, createDb, eq, staff, staffRoles, type Db } from '@mmgc/db';
 import { normalizeMobile, type Department, type Role } from '@mmgc/domain';
@@ -56,6 +57,10 @@ async function seedDevUsers(d: Db): Promise<void> {
   const users: { mobile: string; name: string; role: Role; department: Department; branch: 'HO' | 'B2' }[] = [
     { mobile: process.env.SEED_OPS_MOBILE ?? '9000000201', name: 'Dev Operations (B2)', role: 'OPERATIONS', department: 'OPERATIONS', branch: 'B2' },
     { mobile: process.env.SEED_COMPLIANCE_MOBILE ?? '9000000202', name: 'Dev Compliance', role: 'COMPLIANCE', department: 'COMPLIANCE', branch: 'HO' },
+    // Stage 3a: the gold-loan chain needs an appraiser and two Accounts people (prepare / check).
+    { mobile: process.env.SEED_APPRAISER_MOBILE ?? '9000000203', name: 'Dev Appraiser', role: 'APPRAISER', department: 'APPRAISAL', branch: 'HO' },
+    { mobile: process.env.SEED_ACCOUNTS1_MOBILE ?? '9000000204', name: 'Dev Accounts 1', role: 'ACCOUNTS', department: 'ACCOUNTS', branch: 'HO' },
+    { mobile: process.env.SEED_ACCOUNTS2_MOBILE ?? '9000000205', name: 'Dev Accounts 2', role: 'ACCOUNTS', department: 'ACCOUNTS', branch: 'HO' },
   ];
   await d.insert(branches).values({ code: 'B2', name: 'Branch 2 (dev)', address: '' }).onConflictDoNothing();
   for (const u of users) {

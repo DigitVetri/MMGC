@@ -79,6 +79,8 @@ export function documentFieldNames(type: DocumentType): readonly string[] {
     case 'CHEQUE': return DOCUMENT_SCHEMAS.CHEQUE.fields;
     case 'VOTER_ID': case 'DRIVING_LICENCE': case 'PASSPORT': return ['name', 'dob'];
     case 'PHOTO': case 'OTHER': return [];
+    // Stage 3a: generated loan PDFs and payout proofs carry no fields a person confirms.
+    case 'LOAN_AGREEMENT': case 'APPRAISAL_SLIP': case 'PAYOUT_RECEIPT': case 'PAYMENT_PROOF': return [];
   }
 }
 

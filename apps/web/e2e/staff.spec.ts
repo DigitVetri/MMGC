@@ -14,10 +14,10 @@ test('IT Admin adds a collector; the starter PIN works once', async ({ page }, t
   await panel.getByRole('checkbox', { name: 'Collection' }).check();
   await expect(panel.getByRole('checkbox', { name: 'Managing Director' })).toBeDisabled();
   // Every role that needs 2-step (and IT Admin) is MD-only to give.
-  for (const name of ['Operational Head', 'Accounts', 'Compliance', 'IT Admin']) {
+  for (const name of ['Operational Head', 'Appraiser', 'Accounts', 'Compliance', 'IT Admin']) {
     await expect(panel.getByRole('checkbox', { name, exact: true })).toBeDisabled();
   }
-  await expect(panel.getByText('Only an MD can give or change the MD, OH, Accounts, Compliance, IT Admin or HR Admin roles.')).toBeVisible();
+  await expect(panel.getByText('Only an MD can give or change the MD, OH, Appraiser, Accounts, Compliance, IT Admin or HR Admin roles.')).toBeVisible();
   await panel.getByRole('button', { name: 'Create staff member' }).click();
   const notice = panel.getByText(/Give this starter PIN to Anand Kumar in person: \d{6}/);
   await expect(notice).toBeVisible();

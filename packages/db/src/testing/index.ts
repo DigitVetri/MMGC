@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { createDb, type Db } from '../client';
+import { schemeVersions, schemes } from '../schema';
 import { TEMPLATE_DB, adminUrl, urlFor } from './global-setup';
 
 export interface TestDb {
@@ -55,4 +56,24 @@ export async function createTestDb(): Promise<TestDb> {
       await withAdmin((c) => c.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`));
     },
   };
+}
+
+/**
+ * A complete scheme config v2 (every money rule chosen) — for tests that insert NATIVE loans, which the DB only allows
+ * under a stored v2 version (trigger loans_native_scheme). Tested against the domain schema in schema.stage3a-review.test.ts.
+ */
+export const TEST_SCHEME_CONFIG_V2 = {
+  schemaVersion: 2, interestBasis: 'MONTHLY_RATE', rateBps: 300, monthlyToDaily: 'DIV_30', annualToDaily: null, minimumDays: 15,
+  graceDays: 7, penalRateBps: 200, penalBasis: 'OVERDUE_INTEREST', penalStart: 'AFTER_INTEREST_DUE', penalFrom: 'GRACE_END',
+  partMonthAsFull: null, monthCounting: 'CALENDAR_FROM_LOAN_DATE', interestDueCycle: { kind: 'MONTHLY_ON_LOAN_DAY' }, roundingMode: 'PAISA',
+  roundingTieBreak: 'HALF_UP', roundingApplies: 'PER_BREAKDOWN_LINE', allocationOrder: ['INTEREST', 'PENAL', 'PRINCIPAL'],
+  loanPerGramPaise: { '916': '500000' }, maxLtvBps: 7500, tenure: { unit: 'MONTHS', count: 12 }, minAmountPaise: null, maxAmountPaise: null,
+  emiMethod: null,
+} as const;
+
+/** Inserts a GOLD scheme with version 1 = `config` (default TEST_SCHEME_CONFIG_V2). */
+export async function insertTestScheme(db: Db, concernId: string, config: unknown = TEST_SCHEME_CONFIG_V2): Promise<{ schemeId: string; schemeVersion: number }> {
+  const [s] = await db.insert(schemes).values({ code: `T${randomUUID().slice(0, 8).toUpperCase()}`, name: 'Test scheme', concernId, loanType: 'GOLD' }).returning();
+  await db.insert(schemeVersions).values({ schemeId: s!.id, version: 1, config });
+  return { schemeId: s!.id, schemeVersion: 1 };
 }
