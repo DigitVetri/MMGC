@@ -10,7 +10,7 @@ import { ConflictError, ForbiddenError, NotFoundError, TwoPersonViolation, Valid
 import { makeStaff, type TestStaff } from '@mmgc/platform/testing';
 import { vaultAad } from '@mmgc/customers';
 import {
-  buildAuditPack, checkDocumentMismatches, confirmDocumentFields, getDocumentFile, listCustomerDocuments, listDocumentMismatches, raiseDocumentExpiryAlerts,
+  buildAuditPack, checkDocumentMismatches, confirmDocumentFields, getDocumentFile, listCustomerDocuments, listCustomerLoanDocuments, listDocumentMismatches, raiseDocumentExpiryAlerts,
   readDocumentWithAi, uploadCustomerDocument, verifyDocument,
 } from './documents';
 import { memoryS3, SAMPLE } from './testing/memory-s3';
@@ -266,6 +266,10 @@ describe('verifyDocument', () => {
     for (const type of ['LOAN_AGREEMENT', 'APPRAISAL_SLIP', 'PAYOUT_RECEIPT', 'PAYMENT_PROOF']) {
       await expect(uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type, file: jpeg() } as never)).rejects.toThrow(ValidationError);
     }
+    // Generated loan PDFs show on the Documents tab in their own list; a payout proof stays in the documents on file
+    // (restricted, revealed by Compliance).
+    expect((await listCustomerDocuments(t.db, ops.actor, c.id)).some((x) => x.id === d!.id)).toBe(false);
+    expect(await listCustomerLoanDocuments(t.db, ops.actor, c.id)).toEqual([expect.objectContaining({ id: d!.id, type: 'LOAN_AGREEMENT', loanId: null })]);
   });
   it('Compliance verifies or rejects with a reason; the uploader is told about a rejection', async () => {
     const c = await newCustomer();

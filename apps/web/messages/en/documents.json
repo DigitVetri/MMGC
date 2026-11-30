@@ -214,5 +214,10 @@
     "cancel": "Cancel",
     "hide": "Hide",
     "openUntil": "Open until {time}. Every view is recorded."
+  },
+  "loanDocs": {
+    "title": "Loan documents",
+    "download": "Download {name}",
+    "downloadShort": "Download"
   }
 }

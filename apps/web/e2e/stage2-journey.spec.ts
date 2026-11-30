@@ -189,7 +189,8 @@ async function check360(page: Page, c: SheetCustomer) {
   await expect(page.getByText('Aadhaar not verified').first()).toBeVisible();
   await expect(page.getByText(rupees(principal(c.loans))).first()).toBeVisible();
 
-  await page.getByRole('link', { name: 'Loans', exact: true }).click();
+  // 3a added a main-menu "Loans" link: the Customer 360's own tab is meant here.
+  await page.getByRole('navigation', { name: 'Customer sections' }).getByRole('link', { name: 'Loans', exact: true }).click();
   const split = page.getByRole('table', { name: /Loans by type/ });
   await expect(split.getByRole('row', { name: /^Gold/ })).toContainText(rupees(due(gold)));
   await expect(split.getByRole('row', { name: /^Unsecured/ })).toContainText(rupees(due(unsecured)));

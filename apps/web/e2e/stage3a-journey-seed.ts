@@ -11,7 +11,8 @@ import { todayIST } from '@mmgc/domain';
 import { E2E_DATABASE_URL, E2E_ENCRYPTION_KEY, E2E_LOOKUP_KEY } from './env';
 import { E2E } from './fixtures';
 
-const CONCERN = { code: 'E2EJ', name: 'E2E journey' };
+// Letters only: loan.series names concerns by a 2–6 letter code.
+const CONCERN = { code: 'JRNY', name: 'E2E journey' };
 
 export interface JourneySeed {
   run: string;
@@ -73,7 +74,7 @@ export async function seedJourney(): Promise<JourneySeed> {
       .where(and(eq(goldRates.rateDate, today), eq(goldRates.purity, 916), eq(goldRates.status, 'APPROVED'))).limit(1);
     if (!rate) {
       await db.insert(goldRates).values({
-        rateDate: today, purity: 916, ratePaisePerGram: 720_000n, status: 'APPROVED', proposedBy: md.id, decidedBy: md.id, decidedAt: new Date(),
+        rateDate: today, purity: 916, ratePaisePerGram: 720_000n, status: 'APPROVED', decidedBy: md.id, decidedAt: new Date(), // proposer ≠ decider
       });
     }
 

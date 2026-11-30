@@ -31,7 +31,9 @@ export function buildCsp(o: { nonce: string; dev: boolean; secure: boolean }): s
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
     "font-src 'self' data:",
-    "connect-src 'self'",
+    // blob: — the PDF a page makes itself (Stage 3a template preview: shown in a frame, readable by the page).
+    "connect-src 'self' blob:",
+    "frame-src 'self' blob:",
     "media-src 'self' blob:",
     "worker-src 'self' blob:",
     "manifest-src 'self'",

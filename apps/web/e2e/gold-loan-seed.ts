@@ -76,7 +76,7 @@ export async function seedGoldLoan(): Promise<GoldLoanSeed> {
       .where(and(eq(goldRates.rateDate, rateDate), eq(goldRates.purity, 916), eq(goldRates.status, 'APPROVED')))
       .orderBy(desc(goldRates.decidedAt), desc(goldRates.proposedAt), desc(goldRates.id)).limit(1);
     const goldRateId = current?.id ?? (await db.insert(goldRates).values({
-      rateDate, purity: 916, ratePaisePerGram: 720_000n, status: 'APPROVED', proposedBy: md!.id, decidedBy: md!.id, decidedAt: new Date(),
+      rateDate, purity: 916, ratePaisePerGram: 720_000n, status: 'APPROVED', decidedBy: md!.id, decidedAt: new Date(), // proposer ≠ decider: no proposer row
     }).returning())[0]!.id;
     const appraisal = async (status: 'COMPLETED' | 'USED', customerId: string = c!.id, elig: object = eligibility) => {
       const [a] = await db.insert(appraisals).values({ customerId, branchId: ho!.id, appraiserStaffId: appraiser!.id, requestedBy: ops!.id }).returning();

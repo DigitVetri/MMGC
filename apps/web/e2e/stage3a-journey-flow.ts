@@ -38,7 +38,7 @@ export async function goldLoanJourney(page: Page, db: Db, seed: JourneySeed, che
   await page.waitForURL(`**/loans/new?customer=${seed.customerId}`);
   await check(page, 'journey: appraisal step');
   await page.getByRole('button', { name: 'Send to the appraiser' }).click();
-  await expect(page.getByText(/^Sent\. The appraisers can see it in their queue/)).toBeVisible();
+  await expect(page.getByText(/Waiting for an appraiser to take it/)).toBeVisible();
   await logout(page);
 
   // 2. The appraiser takes it, weighs the jewels (tested purity), adds photos and completes at today's approved rate.
@@ -118,7 +118,7 @@ export async function goldLoanJourney(page: Page, db: Db, seed: JourneySeed, che
   await prep.getByLabel('Bank transfer', { exact: true }).check();
   const source = prep.getByLabel('Paid from');
   await source.selectOption((await source.locator('option', { hasText: 'Journey current account' }).getAttribute('value'))!);
-  await prep.getByLabel('Customer\'s bank account').selectOption({ index: 1 });
+  await expect(prep.getByLabel('Customer\'s bank account')).toHaveValue(/.+/); // the customer's vault account (last 4 only)
   await prep.getByLabel('UTR / UPI reference').fill(`UTR${seed.run}0001`);
   await prep.getByLabel('Payment proof').setInputFiles({ name: 'utr.png', mimeType: 'image/png', buffer: PNG });
   await expect(prep.getByText('✓ utr.png')).toBeVisible();
@@ -147,7 +147,7 @@ export async function goldLoanJourney(page: Page, db: Db, seed: JourneySeed, che
   await page.goto(`/loans/${loan!.id}`);
   await expect(page.getByRole('heading', { name: 'Amount due today' })).toBeVisible();
   await expect(page.getByText('₹60,000').first()).toBeVisible();
-  for (const name of ['Loan agreement', 'Appraisal slip', 'Payout receipt']) await expect(page.getByText(name, { exact: true }).first()).toBeVisible();
+  for (const name of ['Loan agreement', 'Appraisal slip', 'Payout receipt']) await expect(page.getByRole('link', { name: `Download ${name}` })).toBeVisible();
   await page.getByRole('button', { name: 'Explain this amount' }).click();
   const drawer = page.getByRole('dialog');
   await expect(drawer.getByRole('heading', { name: 'How this amount was worked out' })).toBeVisible();

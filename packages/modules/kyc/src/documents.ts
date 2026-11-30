@@ -5,7 +5,8 @@ import { Zip, ZipDeflate, ZipPassThrough, strToU8 } from 'fflate';
 import { GetObjectCommand } from '@aws-sdk/client-s3';
 import { AiError, DOCUMENT_SCHEMAS, type AiProvider, type DocumentSchemaName, type ExtractedField } from '@mmgc/ai';
 import {
-  actionItems, alias, and, asc, auditLog, count, customers, desc, documents, eq, gt, gte, isNull, isUniqueViolation, kycSecrets, lte, isNotNull, sql, staff,
+  actionItems, alias, and, asc, auditLog, count, customers, desc, documents, eq, gt, gte, inArray, isNull, isUniqueViolation, kycSecrets, loans, lte,
+  isNotNull, not, sql, staff,
   type DbOrTx,
 } from '@mmgc/db';
 import {
@@ -233,7 +234,10 @@ export async function listCustomerDocuments(
     .from(documents)
     .innerJoin(uploader, eq(uploader.id, documents.uploadedBy))
     .leftJoin(verifier, eq(verifier.id, documents.verifiedBy))
-    .where(and(eq(documents.customerId, ref.id), isNull(documents.loanId), opts.includeSuperseded ? undefined : isNull(documents.supersededAt)))
+    .where(and(
+      eq(documents.customerId, ref.id), isNull(documents.loanId), not(inArray(documents.type, [...GENERATED_LOAN_DOCUMENT_TYPES])),
+      opts.includeSuperseded ? undefined : isNull(documents.supersededAt),
+    ))
     .orderBy(asc(documents.type), desc(documents.version), desc(documents.uploadedAt));
   return rows.map(({ fieldsConfirmedAt, ...r }) => ({
     ...r,
@@ -241,6 +245,34 @@ export async function listCustomerDocuments(
     confidence: (r.confidence as Record<string, number> | null) ?? null,
     fieldsConfirmed: fieldsConfirmedAt !== null,
   }));
+}
+
+/** The PDFs generated for a booked loan (a payout proof stays with the customer's documents: restricted, revealable). */
+const GENERATED_LOAN_DOCUMENT_TYPES = LOAN_DOCUMENT_TYPES.filter((t) => t !== 'PAYMENT_PROOF');
+
+export interface LoanDocumentRow {
+  id: string;
+  type: DocumentType;
+  loanId: string | null;
+  loanSubHead: string | null;
+  mime: string;
+  uploadedAt: Date;
+  restricted: boolean;
+}
+
+/**
+ * Stage 3a (integration): the PDFs generated for the customer's booked loans (agreement, appraisal slip, receipt), for
+ * the Documents tab's own list (customers.view, branch-scoped). Filed by the system: never verified or replaced there.
+ */
+export async function listCustomerLoanDocuments(db: DbOrTx, actor: Actor, customerId: string): Promise<LoanDocumentRow[]> {
+  const ref = await getCustomerRef(db, actor, customerId, 'customers.view');
+  const rows = await db
+    .select({ id: documents.id, type: documents.type, loanId: documents.loanId, loanSubHead: loans.subHead, mime: documents.mime, uploadedAt: documents.uploadedAt })
+    .from(documents)
+    .leftJoin(loans, eq(loans.id, documents.loanId))
+    .where(and(eq(documents.customerId, ref.id), inArray(documents.type, [...GENERATED_LOAN_DOCUMENT_TYPES]), isNull(documents.supersededAt)))
+    .orderBy(desc(documents.uploadedAt), asc(documents.type));
+  return rows.map((r) => ({ ...r, type: r.type as DocumentType, restricted: isRestrictedDocumentType(r.type as DocumentType) }));
 }
 
 /** The document row if it exists and its customer is in the actor's scope for `perm` (NotFound otherwise). */

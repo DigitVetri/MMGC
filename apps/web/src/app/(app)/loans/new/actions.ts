@@ -9,6 +9,7 @@ import {
 } from '@mmgc/lending';
 import { ValidationError } from '@mmgc/platform';
 import type { ActionState } from '@/lib/action-state';
+import { goldLoanRequestHref } from '@/lib/loan-links';
 import { newLoanHref } from '@/lib/loan-links';
 import { gatedAction, int, json, str } from '@/server/action';
 
@@ -65,7 +66,10 @@ export async function submitGoldLoanAction(_p: ActionState, fd: FormData): Promi
   return gatedAction({ permission: 'requests.raise', idempotency: { form: fd, action: 'goldLoan.submit' } }, async (u, db) => {
     const r = await submitGoldLoanRequest(db, u.actor, { appraisalId: str(fd, 'appraisalId'), ...choiceFrom(fd) });
     revalidatePath('/loans/new');
-    return { data: r };
+    // Integration: go to the request's status from the server. Revalidating re-renders the choice page (its appraisal is
+    // now used), which unmounted the steps before the client could navigate. (A draft left behind is tied to the old
+    // appraisal version, so it is never restored.)
+    redirect(goldLoanRequestHref(r.requestId));
   });
 }
 
@@ -77,7 +81,7 @@ export async function resubmitGoldLoanAction(_p: ActionState, fd: FormData): Pro
       requestId: str(fd, 'requestId'), expectedVersion: int(fd, 'expectedVersion'), ...choiceFrom(fd), ...(appraisalId ? { appraisalId } : {}),
     });
     revalidatePath('/loans/new');
-    return { data: r };
+    redirect(goldLoanRequestHref(r.requestId));
   });
 }
 

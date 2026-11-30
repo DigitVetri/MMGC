@@ -21,7 +21,8 @@ test('Customer 360: header, F3 type split, F4 grouped loans with subtotals, expa
   await expect(page.getByText('₹1,55,000').first()).toBeVisible();
   await expect(page.getByText('₹1,500.50').first()).toBeVisible();
 
-  await page.getByRole('link', { name: 'Loans', exact: true }).click();
+  // 3a added a main-menu "Loans" link: the Customer 360's own tab is meant here.
+  await page.getByRole('navigation', { name: 'Customer sections' }).getByRole('link', { name: 'Loans', exact: true }).click();
   await expect(page).toHaveURL(/tab=loans/);
   const split = page.getByRole('table', { name: /Loans by type/ });
   await expect(split.getByRole('row', { name: /^Gold/ })).toContainText('2');
