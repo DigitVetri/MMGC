@@ -2,7 +2,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { S3Client } from '@aws-sdk/client-s3';
 import { AiError, maskIssueExample, maskSample, maskSamples, type AiProvider } from '@mmgc/ai';
-import { CID_COUNTER, ensureCidCounterAbove, lockIdentityVault, vaultAad } from '@mmgc/customers';
+import { CID_COUNTER, assertDedupeBudget, ensureCidCounterAbove, lockIdentityVault, vaultAad } from '@mmgc/customers';
 import {
   alias, and, asc, branches, concerns, count, customerEvents, customerPhones, customers, desc, eq, importBatches, importIssues,
   importMappingTemplates, importRows, inArray, isNotNull, isNull, isUniqueViolation, kycSecrets, loanEvents, loans, sql, staff,
@@ -495,6 +495,9 @@ async function checkContext(db: DbOrTx, batchId: string) {
   };
 }
 
+/** Issues that name a customer already holding one of the sheet's numbers (m10: counted as duplicate lookups). */
+const ALREADY_REGISTERED_ISSUES: ReadonlySet<string> = new Set(['AADHAAR_ALREADY_REGISTERED', 'PAN_ALREADY_REGISTERED', 'PHONE_ALREADY_REGISTERED']);
+
 /** Parses every row, runs every local rule check, writes import_rows + import_issues + totals -> CHECKED. */
 export async function runImportChecks(db: DbOrTx, s3: S3Client, actor: Actor, batchId: string): Promise<ImportReport> {
   assertCan(actor, 'import.run');
@@ -505,6 +508,9 @@ export async function runImportChecks(db: DbOrTx, s3: S3Client, actor: Actor, ba
   }
   const mapping = storedMapping(b)!;
   const stored = storedSheets(b);
+  // m10: a check run says which customers already hold the sheet's numbers, so a crafted sheet could probe for people:
+  // each run uses the same hourly duplicate-check budget as registration and is audited like a lookup (below).
+  await assertDedupeBudget(db, actor);
   const bytes = await fileBytes(s3, b);
   const ctx = await checkContext(db, b.id);
   let out: CheckOutput;
@@ -557,6 +563,10 @@ export async function runImportChecks(db: DbOrTx, s3: S3Client, actor: Actor, ba
     await recordAudit(tx, {
       actorStaffId: actor.staffId, action: 'import.checked', entityType: ENTITY, entityId: b.id, ip: actor.ip,
       after: { rows: rowsByKind, issues: bySeverity, customers: out.totals.customers, loans: out.totals.loans },
+    });
+    await recordAudit(tx, {
+      actorStaffId: actor.staffId, action: 'customers.dedupe_lookup', entityType: ENTITY, entityId: b.id, ip: actor.ip,
+      after: { via: 'IMPORT_CHECK', candidates: out.issues.filter((i) => ALREADY_REGISTERED_ISSUES.has(i.code)).length },
     });
   });
   return getImportReport(db, actor, b.id);

@@ -8,7 +8,7 @@ import {
 } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { deriveLoanBalance, type LoanEventLike } from '@mmgc/domain';
-import { ConflictError, ForbiddenError, StaleEditError, ValidationError, decryptSecret, lookupHash } from '@mmgc/platform';
+import { ConflictError, ForbiddenError, StaleEditError, ValidationError, decryptSecret, lookupHash, updateSetting } from '@mmgc/platform';
 import { makeStaff, seedBranch, seedConcern, type TestStaff } from '@mmgc/platform/testing';
 import type { MappingOptions } from './checks';
 import {
@@ -423,6 +423,30 @@ describe('m5: the commit re-check covers decided customers and numbers saved whi
     release();
     await edit;
     await expect(commit).rejects.toThrow(new RegExp(`Aadhaar of CID0631 was registered for ${editing!.cid} after the checks ran`));
+  });
+});
+
+describe('m10: import checks show who holds a number, so they use the duplicate-check budget', () => {
+  it('each check run is audited as a duplicate lookup (with how many registered numbers it named) and counted per hour', async () => {
+    const probe = await makeStaff(db, { roles: ['IT_ADMIN'] });
+    const aadhaar = fakeAadhaar(66);
+    const [holder] = await db.insert(customers).values({ cid: await nextCid(db), branchId: ops.actor.branchId, fullName: 'Probed Person', nameNormalised: 'probed person' }).returning();
+    await db.insert(kycSecrets).values({
+      customerId: holder!.id, kind: 'AADHAAR', ciphertext: `v2.${'x'.repeat(10)}`, last4: aadhaar.slice(-4), lookupHash: lookupHash('AADHAAR', aadhaar), createdBy: ops.id,
+    });
+    const { batchId } = await upload(await sheetFile([{ cid: 'CID0661', name: 'Probe Row', aadhaar, loans: [{ subHead: 'GRC 6611', pendingPrincipal: 10 }], subtotal: false }]), probe);
+    await mapAll(batchId, probe);
+    await updateSetting(db, md.actor, 'customers.limits', { revealsPerDay: 20, dedupeChecksPerHour: 2, phonesPerCustomer: 5, aiReadsPerHour: 30 });
+    try {
+      await runImportChecks(db, s3, probe.actor, batchId);
+      await runImportChecks(db, s3, probe.actor, batchId);
+      await expect(runImportChecks(db, s3, probe.actor, batchId)).rejects.toThrow(/duplicate check 2 times in the last hour/);
+    } finally {
+      await updateSetting(db, md.actor, 'customers.limits', { revealsPerDay: 20, dedupeChecksPerHour: 60, phonesPerCustomer: 5, aiReadsPerHour: 30 });
+    }
+    const lookups = await db.select().from(auditLog).where(and(eq(auditLog.actorStaffId, probe.id), eq(auditLog.action, 'customers.dedupe_lookup')));
+    expect(lookups.map((a) => a.after)).toEqual([{ via: 'IMPORT_CHECK', candidates: 1 }, { via: 'IMPORT_CHECK', candidates: 1 }]);
+    expect(lookups.every((a) => a.entityType === 'import_batch' && a.entityId === batchId)).toBe(true);
   });
 });
 

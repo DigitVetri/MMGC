@@ -307,14 +307,17 @@ async function addRiskFlags(db: DbOrTx, actor: Actor, customerId: string, curren
   return next;
 }
 
-/** Every path that can show duplicate candidates; recorded (never the values looked up) on each customers.dedupe_lookup row. */
-export type DedupePath = 'CHECK' | 'REGISTER' | 'EDIT' | 'PHONE' | 'DOCUMENT_FIELDS';
+/**
+ * Every path that can show duplicate candidates; recorded (never the values looked up) on each customers.dedupe_lookup
+ * row. IMPORT_CHECK (m10): an import check run names the customers who already hold a sheet's Aadhaar / PAN / phone.
+ */
+export type DedupePath = 'CHECK' | 'REGISTER' | 'EDIT' | 'PHONE' | 'DOCUMENT_FIELDS' | 'IMPORT_CHECK';
 
 /**
  * I1: one budget for showing duplicate candidates, whatever the path (customers.limits.dedupeChecksPerHour per staff
  * member per rolling hour), so the check cannot be used to probe for people. Counted from the audit log.
  */
-async function assertDedupeBudget(db: DbOrTx, actor: Actor): Promise<void> {
+export async function assertDedupeBudget(db: DbOrTx, actor: Actor): Promise<void> {
   const { dedupeChecksPerHour } = await getSetting(db, 'customers.limits');
   const since = new Date(Date.now() - 3600_000);
   const [{ n } = { n: 0 }] = await db
