@@ -100,6 +100,8 @@ describe('the journey on the real workflow (G-3)', () => {
     expect([(await getRequest(db, ops.actor, r.requestId)).status, await statusOf(a)]).toEqual(['PENDING', 'USED']);
     await cancelGoldLoanRequest(db, ops.actor, { requestId: r.requestId, expectedVersion: await versionOf(r.requestId), reason: 'Customer left' });
     expect([(await getRequest(db, ops.actor, r.requestId)).status, await statusOf(a)]).toEqual(['CANCELLED', 'COMPLETED']);
+    // One way to free per case: a cancel frees through B's freeAppraisal (audited), a resubmit swap through C (audited).
+    expect(await db.select().from(auditLog).where(and(eq(auditLog.action, 'appraisal.freed'), eq(auditLog.entityId, a)))).toHaveLength(1);
   });
 });
 

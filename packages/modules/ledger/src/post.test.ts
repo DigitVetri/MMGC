@@ -3,8 +3,8 @@ import fc from 'fast-check';
 import {
   actionItems, and, auditLog, concerns, count, customers, eq, importBatches, ledgerAccounts, ledgerEntries, ledgerTransactions, loanEvents, loans, sql,
 } from '@mmgc/db';
-import { createTestDb, type TestDb } from '@mmgc/db/testing';
-import type { LedgerTransactionDraft } from '@mmgc/domain';
+import { TEST_SCHEME_CONFIG_V2, createTestDb, type TestDb } from '@mmgc/db/testing';
+import { accrue, parseStoredSchemeConfig, type LedgerTransactionDraft } from '@mmgc/domain';
 import { ConflictError, ForbiddenError, NotFoundError, TwoPersonViolation, ValidationError } from '@mmgc/platform';
 import { makeStaff, seedBranch, seedConcern, type TestStaff } from '@mmgc/platform/testing';
 import {
@@ -346,6 +346,22 @@ describe('imported loans: opening balances', () => {
     expect(await countPendingOpeningBalances(t.db, md.actor)).toBe(0);
     const [eqAcc] = await t.db.select().from(ledgerAccounts).where(eq(ledgerAccounts.code, 'OPENING_EQUITY:GRC'));
     expect(eqAcc).toMatchObject({ kind: 'OTHER', type: 'EQUITY', concernId });
+  });
+  it('A (PER_STATEMENT): the ledger interest equals the engine interest exactly — the rounding is in it, never added again', async () => {
+    // The loan above, under a PER_STATEMENT scheme anchored at its as-of date: on that day the engine's interest is the
+    // imported pending interest (no ROUNDING line on top), and that is exactly what the opening posting carries.
+    const perStatement = parseStoredSchemeConfig({ ...TEST_SCHEME_CONFIG_V2, roundingApplies: 'PER_STATEMENT' });
+    const events = await t.db.select().from(loanEvents).where(eq(loanEvents.loanId, loanId));
+    const a = accrue(events, perStatement, '2026-04-01', { openingAnchor: { kind: 'AS_OF_DATE' } });
+    const [txn] = await t.db.select({ id: ledgerTransactions.id }).from(ledgerTransactions)
+      .where(and(eq(ledgerTransactions.kind, 'OPENING_BALANCE'), eq(ledgerTransactions.loanId, loanId)));
+    const d = await getTransaction(t.db, md.actor, txn!.id);
+    const interestLine = d.lines.find((l) => l.accountCode.startsWith('INTEREST_RECEIVABLE:'))!;
+    expect(interestLine.amountPaise).toBe(a.interestPaise);
+    expect(a.interestPaise + a.penalPaise + a.principalPaise).toBe(a.totalPaise);
+    // No posting ever names a rounding account: 3a posts principal and opening figures only (3b's interest postings
+    // must post accrual.interestPaise, which already includes the rounding adjustment).
+    expect(d.lines.some((l) => l.accountCode.startsWith('ROUNDING'))).toBe(false);
   });
   it('each posting is audited in its own transaction', async () => {
     const audits = await t.db.select().from(auditLog).where(and(eq(auditLog.action, 'ledger.opening_balance_posted'), eq(auditLog.entityId, loanId)));
