@@ -1,6 +1,6 @@
 import PgBoss from 'pg-boss';
 import { createDb } from '@mmgc/db';
-import { dbRoleProblem, errorSummary } from '@mmgc/platform';
+import { dbRoleProblem, errorSummary, s3FromEnv } from '@mmgc/platform';
 import { runAuditVerify } from './jobs/audit-verify';
 import { cleanupAuth } from './jobs/cleanup';
 import { runComplaintOverdue } from './jobs/complaint-overdue';
@@ -29,8 +29,8 @@ const jobs: { name: string; cron: string; queue: Omit<PgBoss.Queue, 'name'>; run
   { name: 'document-expiry', cron: '15 6 * * *', queue: { retryLimit: 2, retryDelay: 300, expireInSeconds: 900 }, run: () => runDocumentExpiryJob(db) },
   // T4: overdue complaints -> My actions (owner + OH), every morning IST.
   { name: 'complaint-overdue', cron: '15 7 * * *', queue: { retryLimit: 2, retryDelay: 300, expireInSeconds: 900 }, run: () => runComplaintOverdue(db) },
-  // Minor 9: committed imports' row copies (personal data) are emptied after the MD's retention period.
-  { name: 'import-row-purge', cron: '45 3 * * *', queue: { retryLimit: 1, retryDelay: 600, expireInSeconds: 3600 }, run: () => runImportRowPurgeJob(db) },
+  // Minor 9 + m7: imports' row copies and sealed files (personal data) are deleted after the MD's retention period.
+  { name: 'import-row-purge', cron: '45 3 * * *', queue: { retryLimit: 1, retryDelay: 600, expireInSeconds: 3600 }, run: () => runImportRowPurgeJob(db, s3FromEnv()) },
   {
     name: 'nightly-backup',
     cron: '0 1 * * *',

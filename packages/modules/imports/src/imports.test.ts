@@ -464,25 +464,30 @@ describe('m6: two CIDs with the same Aadhaar in one sheet never import silently'
   });
 });
 
-describe('row copies are purged after the retention period (minor 9)', () => {
-  it('keeps issues and totals; only committed batches older than the MD setting lose their row details', async () => {
-    const { purgeCommittedImportRows } = await import('./imports');
+describe('import data is deleted after the retention period (minor 9 + m7)', () => {
+  it('a committed batch keeps issues and totals; its row copies and its sealed file go once, audited once', async () => {
+    const { purgeOldImportData } = await import('./imports');
     const custs = cleanCustomers(1, { firstCid: 711 });
     const { batchId } = await upload(await sheetFile(custs));
     await mapAll(batchId);
     await runImportChecks(db, s3, it_.actor, batchId);
     await acceptImport(db, md.actor, batchId, await version(batchId));
     await commitImport(db, md.actor, batchId);
+    const [batch] = await db.select().from(importBatches).where(eq(importBatches.id, batchId));
+    const fileKey = `mmgc-files-test/${batch!.s3Key}`;
+    expect(s3.objects.has(fileKey)).toBe(true);
     const issuesBefore = await db.select().from(importIssues).where(eq(importIssues.batchId, batchId));
     const rowsOf = () => db.select().from(importRows).where(eq(importRows.batchId, batchId));
     expect((await rowsOf()).some((r) => JSON.stringify(r.raw).includes('Customer'))).toBe(true);
     // Within the retention period nothing changes.
-    expect((await purgeCommittedImportRows(db)).rows).toBe(0);
-    // 90 days later (the default) the row copies are emptied; issues, totals and the rows' positions stay.
+    expect(await purgeOldImportData(db, s3)).toEqual({ batches: 0, rows: 0 });
+    expect(s3.objects.has(fileKey)).toBe(true);
+    // 90 days later (the default) the row copies are emptied and the file deleted; issues, totals and positions stay.
     const later = new Date(Date.now() + 91 * 86_400_000);
-    const r = await purgeCommittedImportRows(db, later);
-    // (other batches committed by earlier tests in this file are purged too)
+    const r = await purgeOldImportData(db, s3, later);
+    // (other batches of earlier tests in this file, committed or not, are purged too)
     expect(r.rows).toBeGreaterThanOrEqual((await rowsOf()).length);
+    expect(s3.objects.has(fileKey)).toBe(false);
     for (const row of await rowsOf()) {
       expect(row.raw).toEqual({ purged: true });
       expect(row.normalised).toBeNull();
@@ -490,10 +495,30 @@ describe('row copies are purged after the retention period (minor 9)', () => {
     expect(await db.select().from(importIssues).where(eq(importIssues.batchId, batchId))).toHaveLength(issuesBefore.length);
     const [b] = await db.select().from(importBatches).where(eq(importBatches.id, batchId));
     expect(b!.committedTotals).not.toBeNull();
+    const audits = await db.select().from(auditLog).where(and(eq(auditLog.action, 'import.rowsPurged'), eq(auditLog.entityId, batchId)));
+    expect(audits.map((a) => a.after)).toEqual([{ rows: (await rowsOf()).length, retentionDays: 90, fileDeleted: true, committed: true }]);
+    // Run again: nothing left to do, no second audit row.
+    expect(await purgeOldImportData(db, s3, later)).toEqual({ batches: 0, rows: 0 });
+  });
+
+  it('a batch never committed goes the same way, counted from its upload, and can no longer be checked or committed', async () => {
+    const { purgeOldImportData } = await import('./imports');
+    const { batchId } = await upload(await sheetFile(cleanCustomers(1, { firstCid: 721 })));
+    await mapAll(batchId);
+    await runImportChecks(db, s3, it_.actor, batchId);
+    await acceptImport(db, md.actor, batchId, await version(batchId));
+    const [batch] = await db.select().from(importBatches).where(eq(importBatches.id, batchId));
+    // Still inside the retention period (counted from the upload): kept.
+    await purgeOldImportData(db, s3, new Date(Date.now() + 89 * 86_400_000));
+    expect(s3.objects.has(`mmgc-files-test/${batch!.s3Key}`)).toBe(true);
+    const r = await purgeOldImportData(db, s3, new Date(Date.now() + 91 * 86_400_000));
+    expect(r.batches).toBeGreaterThanOrEqual(1);
+    expect(s3.objects.has(`mmgc-files-test/${batch!.s3Key}`)).toBe(false);
     const [audit] = await db.select().from(auditLog).where(and(eq(auditLog.action, 'import.rowsPurged'), eq(auditLog.entityId, batchId)));
-    expect(audit!.after).toEqual({ rows: (await rowsOf()).length, retentionDays: 90 });
-    // Run again: nothing left to purge.
-    expect((await purgeCommittedImportRows(db, later)).rows).toBe(0);
+    expect(audit!.after).toMatchObject({ fileDeleted: true, committed: false, retentionDays: 90 });
+    for (const row of await db.select().from(importRows).where(eq(importRows.batchId, batchId))) expect(row.raw).toEqual({ purged: true });
+    await expect(commitImport(db, md.actor, batchId)).rejects.toThrow('This import was cleared after the retention period. Upload the file again.');
+    await expect(runImportChecks(db, s3, it_.actor, batchId)).rejects.toThrow('This import was cleared after the retention period. Upload the file again.');
   });
 });
 

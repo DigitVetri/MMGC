@@ -118,7 +118,7 @@
   },
   "importRetention": {
     "title": "Imported sheet details",
-    "desc": "After an import is committed, the copy of each sheet row (names, phones, addresses, dates of birth) is kept this many days and then deleted. The issues, decisions and totals stay.",
+    "desc": "An uploaded sheet file and the copy of each of its rows (names, phones, addresses, dates of birth) are kept this many days after the import is committed — or after the upload, for an import that was never committed — and then deleted. The issues, decisions and totals stay.",
     "label": "Keep imported row details for (days)"
   }
 }

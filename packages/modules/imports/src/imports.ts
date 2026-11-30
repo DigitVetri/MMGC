@@ -14,7 +14,7 @@ import {
 } from '@mmgc/domain';
 import {
   ConflictError, NotFoundError, StaleEditError, ValidationError, assertCan, decryptSecret, encryptSecret, ensureBucket, filesBucket,
-  createActionItem, getObjectBytes, getSetting, lookupHash, parseInput, putObject, recordAudit, scrubText, type Actor,
+  createActionItem, deleteObjects, getObjectBytes, getSetting, lookupHash, parseInput, putObject, recordAudit, scrubText, type Actor,
 } from '@mmgc/platform';
 import { z } from 'zod';
 import { loanKey, runChecks, type CheckOutput, type IssueSuggestion, type MappingOptions, type NormalisedLoan, type StoredMapping, type SubtotalCheck } from './checks';
@@ -119,8 +119,18 @@ const storedSheets = (b: BatchRow): StoredSheets => {
 const storedMapping = (b: BatchRow): StoredMapping | null => (b.mapping as StoredMapping | null) ?? null;
 const storedTotals = (b: BatchRow): StoredTotals | null => (b.totals as StoredTotals | null) ?? null;
 
+/** m7: what a batch whose file and rows were cleared after the retention period says when someone opens it again. */
+const PURGED_MESSAGE = 'This import was cleared after the retention period. Upload the file again.';
+
 async function fileBytes(s3: S3Client, b: BatchRow): Promise<Uint8Array> {
-  return openImportFile(await getObjectBytes(s3, filesBucket(), b.s3Key), b.id);
+  let stored: Uint8Array;
+  try {
+    stored = await getObjectBytes(s3, filesBucket(), b.s3Key);
+  } catch (e) {
+    if (e instanceof Error && e.name === 'NoSuchKey') throw new ConflictError(PURGED_MESSAGE);
+    throw e;
+  }
+  return openImportFile(stored, b.id);
 }
 
 function scanOf(s: StoredSheets): WorkbookScan {
@@ -870,6 +880,7 @@ interface Applied { result: CommitResult; customerIds: string[]; byType: Record<
 async function applyCommit(tx: Tx, actor: Actor, b: BatchRow): Promise<Applied> {
   const rows = await tx.select({ id: importRows.id, sheet: importRows.sheet, rowNumber: importRows.rowNumber, normalised: importRows.normalised })
     .from(importRows).where(and(eq(importRows.batchId, b.id), eq(importRows.kind, 'DATA')));
+  if (rows.some((r) => r.normalised === null)) throw new ConflictError(PURGED_MESSAGE);
   const issues = await tx.select({
     code: importIssues.code, sheet: importIssues.sheet, rowNumber: importIssues.rowNumber, suggestion: importIssues.suggestion, resolution: importIssues.resolution,
   }).from(importIssues).where(and(eq(importIssues.batchId, b.id), isNotNull(importIssues.resolution)));
@@ -1238,31 +1249,41 @@ export async function getImportChoices(db: DbOrTx, actor: Actor): Promise<{ bran
 const PURGED_ROW = { purged: true } as const;
 
 /**
- * Minor 9 (worker, nightly): the row copies of a committed import (raw cells and normalised values: names, phones,
- * addresses, dates of birth) are emptied once the batch was committed longer ago than the MD setting
- * imports.rowDataRetentionDays. Issues (with their decisions), totals and each row's sheet / row number stay, so the
- * report remains readable. One audit row per batch. Returns how many batches and rows were purged.
+ * Minor 9 + m7 (worker, nightly): personal data an import keeps outside the customer records is deleted after the MD
+ * setting imports.rowDataRetentionDays — for a committed batch counted from the commit, for one never committed
+ * (abandoned at any step, or failed) from its upload:
+ * - the row copies (raw cells and normalised values: names, phones, addresses, dates of birth) are emptied;
+ * - the sealed copy of the uploaded file in S3 (the whole sheet) is deleted — first, so a failed delete is retried the
+ *   next night before anything is marked done.
+ * Issues (with their decisions), totals and each row's sheet / row number stay, so the report remains readable.
+ * Exactly one audit row per batch ('import.rowsPurged': rows, retention, file deleted, committed or not), which also
+ * marks the batch as done. A cleared batch that was never committed can no longer be checked or committed (plain message).
  */
-export async function purgeCommittedImportRows(db: DbOrTx, now = new Date()): Promise<{ batches: number; rows: number }> {
+export async function purgeOldImportData(db: DbOrTx, s3: S3Client, now = new Date()): Promise<{ batches: number; rows: number }> {
   const days = await getSetting(db, 'imports.rowDataRetentionDays');
   const before = new Date(now.getTime() - days * 86_400_000);
-  const due = await db.select({ id: importBatches.id }).from(importBatches)
-    .where(and(eq(importBatches.status, 'COMMITTED'), sql`${importBatches.committedAt} < ${before}`));
+  const done = sql`exists (select 1 from audit_log a where a.action = 'import.rowsPurged' and a.entity_type = ${ENTITY} and a.entity_id = ${importBatches.id}::text)`;
+  const due = await db.select({ id: importBatches.id, s3Key: importBatches.s3Key, status: importBatches.status }).from(importBatches)
+    .where(and(
+      sql`((${importBatches.status} = 'COMMITTED' and ${importBatches.committedAt} < ${before})
+        or (${importBatches.status} <> 'COMMITTED' and ${importBatches.uploadedAt} < ${before}))`,
+      sql`not ${done}`,
+    ));
   let batches = 0;
   let rows = 0;
   for (const b of due) {
-    const purged = await db.transaction(async (tx) => {
+    await deleteObjects(s3, filesBucket(), [b.s3Key]);
+    rows += await db.transaction(async (tx) => {
       const r = await tx.update(importRows).set({ raw: PURGED_ROW, normalised: null })
         .where(and(eq(importRows.batchId, b.id), sql`${importRows.raw} <> ${JSON.stringify(PURGED_ROW)}::jsonb`))
         .returning({ id: importRows.id });
-      if (r.length) {
-        await recordAudit(tx, {
-          actorStaffId: null, action: 'import.rowsPurged', entityType: ENTITY, entityId: b.id, after: { rows: r.length, retentionDays: days },
-        });
-      }
+      await recordAudit(tx, {
+        actorStaffId: null, action: 'import.rowsPurged', entityType: ENTITY, entityId: b.id,
+        after: { rows: r.length, retentionDays: days, fileDeleted: true, committed: b.status === 'COMMITTED' },
+      });
       return r.length;
     });
-    if (purged) { batches += 1; rows += purged; }
+    batches += 1;
   }
   return { batches, rows };
 }
