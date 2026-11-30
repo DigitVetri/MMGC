@@ -6,7 +6,7 @@ import {
 import { isUuid } from '@mmgc/domain';
 import {
   REQUEST_STATUSES, REQUEST_TYPES, ROLES, goldLoanRequestDataSchema, positivePaiseString,
-  type ChainDefinition, type ChainStep, type CustomerEventKind, type RequestAction, type RequestStatus, type StepKind,
+  type ChainDefinition, type ChainStep, type CustomerEventKind, type RequestAction, type RequestStatus, type Role, type StepKind,
 } from '@mmgc/domain';
 import {
   ALL_BRANCH_ROLES, ConflictError, ForbiddenError, NotFoundError, StaleEditError, TwoPersonViolation, ValidationError, assertCan,
@@ -244,15 +244,21 @@ const returnedHref = (r: RequestRow) => (r.type === 'GOLD_LOAN' ? `/loans/new?re
  * (stepAudience: not the raiser, the appraiser of record or an excluded earlier decider), key `<that>:to:<staffId>`;
  * when nobody can act yet it falls back to one role item with the plain key, so it is never lost.
  */
-async function raiseStepItem(tx: DbOrTx, r: RequestRow, s: StateUpdate, round: number, chain: ChainDefinition): Promise<void> {
+async function raiseStepItem(tx: DbOrTx, r: RequestRow, s: StateUpdate, round: number, chain: ChainDefinition, overdue = false): Promise<void> {
   if (s.status !== 'PENDING' || !s.currentStep) return;
   const key = stepPendingKey(r.id, round, s.currentStep);
   const base = {
     kind: 'workflow.stepPending', branchId: r.branchId, entityType: 'request', entityId: r.id, href: requestHref(r.id),
     params: stepParams(r.ref, s.currentStep, await customerName(tx, r.customerId)), dueAt: s.slaDueAt,
   };
+  // Final review M3: a step reassigned after its deadline passed also gives the new people the level-1 reminder (the
+  // deadline belongs to the step, so it is not restarted; escalation will not send level 1 again).
+  const remind = async (to: { assigneeStaffId: string } | { assigneeRole: Role }, suffix: string) => {
+    if (overdue) await createActionItem(tx, { ...base, ...to, kind: 'workflow.stepOverdue', dedupeKey: `${key}:L1${suffix}` });
+  };
   if (s.assigneeStaffId) {
     await createActionItem(tx, { ...base, assigneeStaffId: s.assigneeStaffId, dedupeKey: key });
+    await remind({ assigneeStaffId: s.assigneeStaffId }, '');
     return;
   }
   const step = chain.steps.find((x) => x.code === s.currentStep)!;
@@ -260,9 +266,13 @@ async function raiseStepItem(tx: DbOrTx, r: RequestRow, s: StateUpdate, round: n
   const people = await stepAudience(tx, { ...r, ...s, round }, step, role);
   if (people.length === 0) {
     await createActionItem(tx, { ...base, assigneeRole: role, dedupeKey: key });
+    await remind({ assigneeRole: role }, '');
     return;
   }
-  for (const id of people) await createActionItem(tx, { ...base, assigneeStaffId: id, dedupeKey: `${key}:to:${id}` });
+  for (const id of people) {
+    await createActionItem(tx, { ...base, assigneeStaffId: id, dedupeKey: `${key}:to:${id}` });
+    await remind({ assigneeStaffId: id }, `:${id}`);
+  }
 }
 
 async function customerEvent(tx: DbOrTx, r: RequestRow, kind: CustomerEventKind, actorStaffId: string | null, summary: Record<string, unknown>) {
@@ -592,7 +602,11 @@ async function switchAppraisal(tx: DbOrTx, actor: Actor, r: RequestRow, appraisa
   await setAppraisalStatus(tx, actor, r, a, 'USED');
 }
 
-/** Moves the current step to another person or role (requests.approve.oh; reason required, history REASSIGNED). ReassignInput. */
+/**
+ * Moves the current step to another person or role (requests.approve.oh; reason required, history REASSIGNED). ReassignInput.
+ * The step's deadline and escalation level stay (they belong to the step, not the person); a step already overdue gives
+ * the new people the overdue reminder at once (final review M3).
+ */
 export async function reassignRequest(db: DbOrTx, actor: Actor, input: unknown): Promise<StepTransition> {
   const inp = parseInput(reassignSchema, input);
   return db.transaction(async (tx) => {
@@ -630,7 +644,7 @@ export async function reassignRequest(db: DbOrTx, actor: Actor, input: unknown):
     await history.write(tx, r.id);
     // The old assignee's items (pending and their overdue reminder) go; department-head / OH escalations stay open.
     await closeAssigneeItems(tx, stepPendingKey(r.id, r.round, step.code), actor.staffId);
-    await raiseStepItem(tx, u, { ...u }, r.round, chain);
+    await raiseStepItem(tx, u, { ...u }, r.round, chain, r.escalationLevel >= 1);
     await recordAudit(tx, {
       actorStaffId: actor.staffId, action: 'request.reassigned', entityType: 'request', entityId: r.id,
       before: { assigneeStaffId: r.assigneeStaffId, assigneeRole: r.assigneeRole },

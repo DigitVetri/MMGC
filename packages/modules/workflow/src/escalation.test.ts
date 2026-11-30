@@ -179,3 +179,18 @@ describe('one failing request does not stop the run (final review M4)', () => {
     warn.mockRestore();
   });
 });
+
+describe('reassigning an overdue step (final review M3)', () => {
+  it('the deadline stays the step’s; the new person gets the overdue reminder at once', async () => {
+    const r = await raise();
+    await escalateOverdue(t.db, at(r.due, 0.5)); // level 1: the appraisers who can act were reminded
+    const [before] = await t.db.select().from(requests).where(eq(requests.id, r.requestId));
+    await reassignRequest(t.db, oh.actor, { requestId: r.requestId, expectedVersion: before!.version, toStaffId: head.id, reason: 'Checker on leave' });
+    const [after] = await t.db.select().from(requests).where(eq(requests.id, r.requestId));
+    expect(after!.slaDueAt).toEqual(before!.slaDueAt);
+    expect(after!.escalationLevel).toBe(1);
+    const open = await items(r.requestId);
+    expect(open.filter((i) => i.kind === 'workflow.stepOverdue').map((i) => i.assigneeStaffId)).toEqual([head.id]);
+    expect(open.filter((i) => i.kind === 'workflow.stepPending').map((i) => i.assigneeStaffId)).toEqual([head.id]);
+  });
+});
