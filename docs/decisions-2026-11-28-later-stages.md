@@ -21,6 +21,14 @@
 - Scheme choice reason: required only when a best-fit recommendation exists and staff choose a different scheme.
 - Stage 2 may be merged to main once its final review fixes are re-checked and CI is fully green.
 
+## Decisions 30 Nov 2026 (Stage 3a review)
+Product-owner answers to the Stage 3a final review's questions.
+- **Q1 — closing an approved request before payout:** an OH or MD who is not the raiser may close an approved gold-loan request before its payout, with a reason. It is audited and the request's appraisal is freed.
+- **Q2 — a rejected request's appraisal:** it is freed and may be reused for a new request while its gold rate is within `appraisal.maxRateAgeDays`.
+- **Q3 — "both days charged" with a 1-day part-month rule:** closing on the monthly date counts as one month with no extra part month (15 Jan → 15 Feb = one month). This holds at every monthly boundary (15 Jan → 15 Mar = two months).
+- **Q4 — agreement version for new loans:** a loan pins the latest FINAL agreement in the customer's language, else the latest FINAL in English. When there is no FINAL version, booking is refused ("The MD must publish a final loan agreement first."). A loan is never booked with a draft.
+- **Q5 — UPI payouts:** a UPI payout may only go to the customer's own UPI id. UPI ids are saved on the customer record like bank accounts (in the KYC vault, masked in lists, changes audited with a customer event, the same duplicate rules). A UPI payout picks a saved id, and the payout check verifies again that it is still the customer's current id.
+
 ## Open questions for MMGC
 
 Each is a required setting or scheme field with **no default**: the feature waits until an MD chooses (policy: a money-changing rule the PDF does not state is never assumed).
@@ -59,6 +67,7 @@ setting or scheme field with **no default** (the feature waits for an MD), or it
 **Imported loans (track A, F, integration)**
 - No minimum-days charge on an imported loan (its real start is unknown) — confirm.
 - Interest already pending at import draws no penal (its due dates are unknown) — confirm.
+- Under "both days charged": is the import (as-of) date already included in the sheet's pending interest? If it is, charging after the import starts the next day; if not, it starts on the import date (built). This will be a required choice on the assign-scheme screen.
 - Each imported loan needs its scheme and opening anchor (import date or original loan date) assigned by an MD before interest after the import date is worked out; until then it shows the sheet's balance "as of the import" — confirm this is acceptable for the first months.
 
 **Appraisal and eligibility (track B)**
@@ -80,7 +89,7 @@ setting or scheme field with **no default** (the feature waits for an MD), or it
 
 **Loan documents and wording (track E)**
 - The receipt's acknowledgement sentence and the signature captions on the agreement, slip and receipt were written by the developers; every page prints "DRAFT wording" until MMGC confirms or replaces them.
-- Loans booked while the agreement template is a DRAFT get a DRAFT agreement: once the lawyer's final wording is saved, should earlier loans be reissued a final agreement, or keep the one they were booked with?
+- (Answered 30 Nov, Q4: no loan is booked with a DRAFT agreement any more. Loans booked earlier keep the version they pinned.)
 - Must the lawyer's agreement contain more required placeholders than `{{schemeTerms}}` (e.g. customer name, loan number, principal, jewel table)?
 - System-generated sentences (scheme terms, slip and receipt labels, amount in words) are English; Tamil comes only from MD-written Tamil templates. Does MMGC want Tamil translations of the generated sentences (supplied by MMGC)?
 
