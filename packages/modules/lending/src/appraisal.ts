@@ -13,8 +13,8 @@ import {
 } from '@mmgc/domain';
 import {
   ConflictError, ForbiddenError, NotFoundError, StaleEditError, ValidationError, assertCan, branchScope, can,
-  completeActionItemsByDedupeKey, createActionItem, deleteObjects, ensureBucket, filesBucket, getSetting, parseInput, putObject, recordAudit,
-  s3FromEnv,
+  completeActionItemsByDedupeKey, createActionItem, deleteObjects, filesBucket, filesS3, getSetting, parseInput, putObject, recordAudit,
+  sniffDocumentMime as sniffMime,
   type Actor, type Permission,
 } from '@mmgc/platform';
 import { GOLD_PHOTO_MAX_BYTES, GOLD_PHOTO_MIME_TYPES, jewelPhotoS3Key } from './files-3a';
@@ -331,22 +331,11 @@ export async function removeJewel(db: DbOrTx, actor: Actor, jewelId: string): Pr
 export async function deleteJewelPhotos(photoKeys: readonly string[]): Promise<void> {
   if (photoKeys.length === 0) return;
   try {
-    await deleteObjects(s3FromEnv(), filesBucket(), [...photoKeys]);
+    await deleteObjects(await filesS3(), filesBucket(), [...photoKeys]);
   } catch (e) {
     console.warn('[appraisal] could not delete the photos of a removed jewel', { count: photoKeys.length, error: e instanceof Error ? e.name : typeof e });
   }
 }
-
-/** First bytes of each accepted photo type (the declared type must match the file). */
-function sniffMime(b: Uint8Array): string | null {
-  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
-  if (b.length >= 8 && [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a].every((v, i) => b[i] === v)) return 'image/png';
-  if (b.length >= 12 && String.fromCharCode(...b.slice(0, 4)) === 'RIFF' && String.fromCharCode(...b.slice(8, 12)) === 'WEBP') return 'image/webp';
-  return null;
-}
-
-/** ensureBucket once per bucket per process (a failure is retried on the next upload). */
-const bucketsReady = new Map<string, Promise<void>>();
 
 /**
  * Stores a jewel photo (jpeg/png/webp ≤ 10 MB) at jewelPhotoS3Key and appends it to photo_keys; the first photo sets
@@ -380,10 +369,8 @@ export async function addJewelPhoto(
   if (!cur) throw new NotFoundError('This jewel was not found.');
   if (cur.photoKeys.length >= MAX_JEWEL_PHOTOS) throw new ValidationError(`A jewel can have up to ${MAX_JEWEL_PHOTOS} photos.`, { photo: 'Too many photos' });
   const key = jewelPhotoS3Key(cur.appraisalId, jewelId, cur.photoKeys.length + 1, file.mime);
-  const s3 = s3FromEnv();
+  const s3 = await filesS3();
   const bucket = filesBucket();
-  if (!bucketsReady.has(bucket)) bucketsReady.set(bucket, ensureBucket(s3, bucket).catch((e: unknown) => { bucketsReady.delete(bucket); throw e; }));
-  await bucketsReady.get(bucket);
   await putObject(s3, bucket, key, bytes, file.mime);
   return db.transaction(async (tx) => {
     const { a, j } = await lockJewel(tx, actor, jewelId);

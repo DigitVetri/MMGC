@@ -15,6 +15,8 @@ import {
   completeActionItemsByDedupeKey, createActionItem, deleteObjects, filesBucket, getObjectBytes, getSetting, getSettingStrict, parseInput, putObject, recordAudit,
   type Actor,
 } from '@mmgc/platform';
+// Minor 1: the one byte sniffer (platform), shared with customer documents and jewel photos.
+import { sniffDocumentMime as sniffProofMime } from '@mmgc/platform';
 import { completePayoutStep } from '@mmgc/workflow';
 import { bookGoldLoan } from './booking';
 import { checkPhotoSize, stripPhotoMetadata } from './photo-image';
@@ -382,17 +384,6 @@ export async function cancelPayout(db: DbOrTx, actor: Actor, input: unknown): Pr
 /** Files accepted as payment proof (same allowlist as customer documents). */
 export const PAYMENT_PROOF_MIME_TYPES: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'application/pdf': 'pdf' };
 export const PAYMENT_PROOF_MAX_BYTES = 10 * 1024 * 1024;
-
-const startsWith = (b: Uint8Array, sig: number[], at = 0) => b.byteLength >= at + sig.length && sig.every((x, i) => b[at + i] === x);
-
-/** The file's real type from its first bytes (JPEG, PNG, WebP, PDF), or null. The browser's claimed type is never trusted. */
-export function sniffProofMime(b: Uint8Array): keyof typeof PAYMENT_PROOF_MIME_TYPES | null {
-  if (startsWith(b, [0xff, 0xd8, 0xff])) return 'image/jpeg';
-  if (startsWith(b, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return 'image/png';
-  if (startsWith(b, [0x52, 0x49, 0x46, 0x46]) && startsWith(b, [0x57, 0x45, 0x42, 0x50], 8)) return 'image/webp';
-  if (startsWith(b, [0x25, 0x50, 0x44, 0x46, 0x2d])) return 'application/pdf';
-  return null;
-}
 
 /** A file name safe to keep and to send back in Content-Disposition (letters, digits, . _ - only; ≤ 100 chars). */
 export function safeFileName(name: string | null | undefined, fallback: string): string {

@@ -72,6 +72,30 @@ export function filesBucket(): string {
   return b;
 }
 
+const g = globalThis as unknown as { __mmgcFilesS3?: Promise<S3Client> };
+
+/**
+ * The one S3 client for the files bucket in this process (web routes, services, the worker's PDF jobs). The bucket is
+ * created on first use (local SeaweedFS; pre-provisioned on AWS); a failure is retried on the next call.
+ */
+export function filesS3(): Promise<S3Client> {
+  g.__mmgcFilesS3 ??= (async () => {
+    const s3 = s3FromEnv();
+    await ensureBucket(s3, filesBucket());
+    return s3;
+  })().catch((e: unknown) => {
+    g.__mmgcFilesS3 = undefined;
+    throw e;
+  });
+  return g.__mmgcFilesS3;
+}
+
+/** The object asked for does not exist (a GET of a missing key). Callers answer 404 / "not found", never 500. */
+export function isNoSuchKey(e: unknown): boolean {
+  const err = e as { name?: string; Code?: string } | null;
+  return err?.name === 'NoSuchKey' || err?.Code === 'NoSuchKey' || err?.name === 'NotFound';
+}
+
 /** Stores bytes; server-side encryption (AES256) on AWS. Use keys under vault/ or imports/ for personal data. */
 export async function putObject(s3: S3Client, bucket: string, key: string, body: Uint8Array, contentType: string): Promise<void> {
   await s3.send(new PutObjectCommand({
