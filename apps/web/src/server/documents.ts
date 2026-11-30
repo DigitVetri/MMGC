@@ -28,7 +28,7 @@ export function getFilesS3(): Promise<S3Client> {
 }
 
 /** Messages for route handlers (no request locale there): the app's one locale, explicitly. */
-export const routeTranslations = (namespace: 'common' | 'documents') => getTranslations({ locale: 'en', namespace });
+export const routeTranslations = (namespace: 'common' | 'documents' | 'import') => getTranslations({ locale: 'en', namespace });
 
 export type RouteAuth = { ok: true; user: CurrentUser } | { ok: false; status: 401 | 403; message: string };
 
@@ -101,7 +101,7 @@ export async function routeError(e: unknown): Promise<{ status: number; body: Ro
   }
   const ref = randomBytes(5).toString('hex').toUpperCase().slice(0, 8);
   const code = (e as { code?: unknown } | null)?.code;
-  console.error('[documents] unexpected error', { name: e instanceof Error ? e.name : typeof e, code: typeof code === 'string' ? code : null, ref });
+  console.error('[route] unexpected error', { name: e instanceof Error ? e.name : typeof e, code: typeof code === 'string' ? code : null, ref });
   return { status: 500, body: { ok: false, message: tc('unexpectedErrorRef', { ref }) } };
 }
 

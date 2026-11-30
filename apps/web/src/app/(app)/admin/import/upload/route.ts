@@ -8,34 +8,37 @@
  */
 
 const BODY_CAP = IMPORT_MAX_BYTES + 64 * 1024;
-const TOO_LARGE = 'The file is larger than 20 MB. Remove sheets you do not need, or split it, and upload again.';
 import { IMPORT_MAX_BYTES } from '@mmgc/imports';
 import { ValidationError } from '@mmgc/platform';
 import { runAction } from '@/server/action';
 import { requireUser } from '@/server/session';
 import { runInWorker } from '../_lib/jobs';
+import { routeTranslations } from '@/server/documents';
 import { isMultipart, isSameOrigin, readCappedBody } from '@/server/route-guards';
 
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: Request): Promise<Response> {
-  if (!isSameOrigin(req)) return Response.json({ status: 'error', message: 'This upload did not come from this app.' }, { status: 403 });
+  // Minor 11: every message from messages/en/import.json; unexpected errors are logged by runAction as name + code +
+  // a reference, and the person is shown the reference to quote.
+  const t = await routeTranslations('import');
+  if (!isSameOrigin(req)) return Response.json({ status: 'error', message: t('route.notThisApp') }, { status: 403 });
   const contentType = req.headers.get('content-type');
-  if (!isMultipart(contentType)) return Response.json({ status: 'error', message: 'Send the file as a form upload.' }, { status: 415 });
+  if (!isMultipart(contentType)) return Response.json({ status: 'error', message: t('route.notMultipart') }, { status: 415 });
   // Only a declared size is checked before signing in is verified; the body itself is read after requireUser.
   const length = Number(req.headers.get('content-length') ?? '0');
-  if (length > BODY_CAP) return Response.json({ status: 'error', message: TOO_LARGE }, { status: 413 });
+  if (length > BODY_CAP) return Response.json({ status: 'error', message: t('route.tooLarge') }, { status: 413 });
   let tooLarge = false;
   const state = await runAction(async () => {
     const user = await requireUser({ permission: 'import.run', forAction: true });
     const body = await readCappedBody(req.body, BODY_CAP);
     if (body === null) {
       tooLarge = true;
-      throw new ValidationError(TOO_LARGE, { file: TOO_LARGE });
+      throw new ValidationError(t('route.tooLarge'), { file: t('route.tooLarge') });
     }
     const fd = await new Response(body, { headers: { 'content-type': contentType! } }).formData();
     const file = fd.get('file');
-    if (!(file instanceof File) || file.size === 0) throw new ValidationError('Choose a file first.', { file: 'Choose a file' });
+    if (!(file instanceof File) || file.size === 0) throw new ValidationError(t('route.noFile'), { file: t('route.noFileField') });
     const bytes = new Uint8Array(await file.arrayBuffer());
     const r = await runInWorker<{ batchId: string; existing: boolean }>({ kind: 'upload', actor: user.actor, file: { bytes, name: file.name, mime: file.type } });
     return { data: r };

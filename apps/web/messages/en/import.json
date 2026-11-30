@@ -333,5 +333,13 @@
   },
   "actionItems": {
     "postCommitDifferences": "An import was committed with differences from the sheet ({customers} customer totals, {aliases} staff-alias conflicts). Review the commit result."
+  },
+  "route": {
+    "notThisApp": "This upload did not come from this app. Reload the page and try again.",
+    "notMultipart": "Send the file as a form upload.",
+    "tooLarge": "The file is larger than 20 MB. Remove sheets you do not need, or split it, and upload again.",
+    "noFile": "Choose a file first.",
+    "noFileField": "Choose a file",
+    "reportNotFound": "This import was not found. Go back to the imports list."
   }
 }
