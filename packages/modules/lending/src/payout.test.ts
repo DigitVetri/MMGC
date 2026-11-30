@@ -615,6 +615,12 @@ describe('queues and proof files', () => {
     // A key that is not this payout's lot upload is refused at the check; nothing is booked.
     await expect(checkPayout(t.db, w.acc2.actor, { payoutId: p.payoutId, expectedVersion: p.payout.version, referencePhotoKeys: ['vault/appraisals/x/1.jpg'] }))
       .rejects.toBeInstanceOf(ValidationError);
+    // Security m2: the prefix alone is not enough (path tricks, other names, other extensions).
+    for (const bad of [`vault/payouts/${p.payoutId}/lot/../../customers/${w.customerId}/x.png`, `vault/payouts/${p.payoutId}/lot/a.png`,
+      `vault/payouts/${p.payoutId}/lot/${crypto.randomUUID()}.pdf`, `${key}x`]) {
+      await expect(checkPayout(t.db, w.acc2.actor, { payoutId: p.payoutId, expectedVersion: p.payout.version, referencePhotoKeys: [bad] }))
+        .rejects.toBeInstanceOf(ValidationError);
+    }
     const booked = await checkPayout(t.db, w.acc2.actor, { payoutId: p.payoutId, expectedVersion: p.payout.version, referencePhotoKeys: [key] });
     const [lot] = await t.db.select().from(goldLots).where(eq(goldLots.id, booked.goldLotId));
     expect(lot!.referencePhotoKeys).toEqual([key]);

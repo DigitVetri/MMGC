@@ -291,7 +291,7 @@ export async function checkPayout(db: DbOrTx, actor: Actor, input: unknown): Pro
     // Whole-lot reference photos: those taken at the counter for this payout (D-4, optional), else the jewels' appraisal
     // photos (Stage 4 adds hand-over photos of the lot).
     const counter = v.referencePhotoKeys ?? [];
-    if (counter.some((k) => !k.startsWith(payoutLotPhotoPrefix(p.id)))) {
+    if (counter.some((k) => !isPayoutLotPhotoKey(p.id, k))) {
       throw new ValidationError('Those lot photos do not belong to this payout. Take them again.', { referencePhotoKeys: 'Take the lot photos again' });
     }
     const photos = counter.length
@@ -317,6 +317,12 @@ export async function checkPayout(db: DbOrTx, actor: Actor, input: unknown): Pro
 
 /** D-4: where the counter photos of a payout's whole lot are kept until the lot exists (the key is the link). */
 export const payoutLotPhotoPrefix = (payoutId: string) => `vault/payouts/${payoutId}/lot/`;
+/**
+ * Security m2: exactly a key uploadPayoutLotPhoto makes for THIS payout (prefix + a fresh uuid + its extension) — never
+ * just a prefix, so `…/lot/../../customers/…` or any other object can never become a lot's reference photo.
+ */
+export const isPayoutLotPhotoKey = (payoutId: string, key: string): boolean =>
+  new RegExp(`^vault/payouts/${payoutId}/lot/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.(jpg|png|webp)$`).test(key) && z.uuid().safeParse(payoutId).success;
 export const LOT_PHOTO_MAX_BYTES = 10 * 1024 * 1024;
 const LOT_PHOTO_EXT: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 
