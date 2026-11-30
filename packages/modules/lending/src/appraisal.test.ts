@@ -406,7 +406,10 @@ describe('complete, reopen, cancel, free', () => {
       currentStep: 'APPRAISER_CHECK', assigneeRole: 'APPRAISER', stepStartedAt: new Date(), amountPaise: 1_000_000n, raisedBy: ops.id, appraisalId: id,
     }).returning();
     await expect(freeAppraisal(db, ops.actor, { appraisalId: id, expectedVersion: await version(id), to: 'COMPLETED' })).rejects.toThrow('still in progress');
-    await expect(cancelAppraisal(db, appraiser.actor, id, 'no longer needed')).rejects.toThrow('Return or reject the request first');
+    // The refusal names the real way out (final review I1): the raiser cancels the request, which frees the appraisal.
+    await expect(cancelAppraisal(db, appraiser.actor, id, 'no longer needed')).rejects.toThrow(
+      'Request REQ000001 uses this appraisal. The person who raised it can cancel the request (Approvals screen or the gold-loan screen)',
+    );
     await expect(reopenAppraisal(db, appraiser.actor, id, await version(id))).rejects.toThrow('cannot be reopened');
     await db.update(requests).set({ status: 'RETURNED', currentStep: null }).where(eq(requests.id, req!.id));
     await expect(freeAppraisal(db, ops.actor, { appraisalId: id, expectedVersion: 1, to: 'COMPLETED' })).rejects.toThrow(StaleEditError);

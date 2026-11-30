@@ -8,6 +8,7 @@ import {
   cancelGoldLoanRequest, findJourneyCustomer, journeyRateCheck, getJourneyAppraisal, goldLoanChecklist, journeyDocumentsOnFile, journeySchemeTerms, listJourneyAppraisals, normaliseCidInput,
   resubmitGoldLoanRequest, submitGoldLoanRequest,
 } from './index';
+import { dayLabel } from './appraisal';
 import { offer, seedApprovedRate, seedCompletedAppraisal, seedCustomer } from './journey-test-seed';
 
 // Workflow (track C) and freeAppraisal (track B) are stubs on this branch: the journey is tested against their
@@ -104,7 +105,10 @@ describe('gold rate checks at submit (same rules as booking)', () => {
   it('refuses an appraisal valued at a rate older than appraisal.maxRateAgeDays', async () => {
     const today = todayIST();
     const { id: old } = await completed({}, customer.id, addDays(today, -2));
-    expect((await errorOf(submit(old))).message).toMatch(/Appraise the gold again/);
+    const tooOld = (await errorOf(submit(old))).message;
+    expect(tooOld).toMatch(/Appraise the gold again/);
+    // M8: the day in words, as everywhere else ("27 Nov 2026"), never an ISO date.
+    expect(tooOld).toContain(`the gold rate of ${dayLabel(addDays(today, -2))}`);
     const { id: ok } = await completed({}, customer.id, addDays(today, -1));
     await submit(ok);
     expect(await journeyRateCheck(db, addDays(today, -1), today)).toEqual({ state: 'LAST_DAY', maxRateAgeDays: 1, lastDay: today, revisedPurities: [] });

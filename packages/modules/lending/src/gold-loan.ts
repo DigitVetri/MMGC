@@ -14,7 +14,7 @@ import {
 } from '@mmgc/platform';
 import { assertFlaggedLoanPolicy } from './flagged';
 import { cancelRequest, raiseRequest, resubmitRequest } from '@mmgc/workflow';
-import { approvedGoldRatesOn, freeAppraisal } from './appraisal';
+import { approvedGoldRatesOn, dayLabel, freeAppraisal } from './appraisal';
 
 /** The settings `documents.checklists` entry the journey uses. */
 export const GOLD_LOAN_CHECKLIST_TYPE = 'GOLD_LOAN';
@@ -141,12 +141,12 @@ async function assertRatesCurrent(db: DbOrTx, a: AppraisalForChoice, today: stri
   }
   if (check.state === 'TOO_OLD') {
     throw new ValidationError(
-      `The appraisal used the gold rate of ${a.rateDate}, more than ${check.maxRateAgeDays} day(s) ago. Appraise the gold again at today's rate.`,
+      `The appraisal used the gold rate of ${dayLabel(a.rateDate)}, more than ${check.maxRateAgeDays} day(s) ago. Appraise the gold again at today's rate.`,
     );
   }
   if (check.state === 'REVISED') {
     throw new ValidationError(
-      `The ${check.revisedPurities.join(', ')} gold rate the appraisal used is no longer the approved rate of ${a.rateDate}. Appraise the gold again at the approved rate.`,
+      `The ${check.revisedPurities.join(', ')} gold rate the appraisal used is no longer the approved rate of ${dayLabel(a.rateDate)}. Appraise the gold again at the approved rate.`,
     );
   }
 }

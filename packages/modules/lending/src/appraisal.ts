@@ -29,8 +29,8 @@ export const MAX_JEWEL_PHOTOS = 8;
 const waitingKey = (id: string) => `appraisal.waiting:${id}`;
 const completedKey = (id: string) => `appraisal.completed:${id}`;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-/** '2026-11-27' → '27 Nov 2026' (plain-English error messages). */
-const dayLabel = (iso: string) => `${Number(iso.slice(8, 10))} ${MONTHS[Number(iso.slice(5, 7)) - 1]} ${iso.slice(0, 4)}`;
+/** '2026-11-27' → '27 Nov 2026' (plain-English error messages; shared with the journey and booking refusals). */
+export const dayLabel = (iso: string) => `${Number(iso.slice(8, 10))} ${MONTHS[Number(iso.slice(5, 7)) - 1]} ${iso.slice(0, 4)}`;
 
 interface CustomerHead { id: string; cid: string; branchId: string; fullName: string }
 
@@ -554,7 +554,7 @@ export async function cancelAppraisal(db: DbOrTx, actor: Actor, appraisalId: str
   await db.transaction(async (tx) => {
     const a = await lockAppraisal(tx, actor, appraisalId, 'appraisal.create');
     if (a.status === 'CANCELLED') throw new ConflictError('This appraisal is already cancelled.');
-    if (a.status === 'USED') throw new ConflictError('A gold-loan request uses this appraisal. Return or reject the request first.');
+    if (a.status === 'USED') throw new ConflictError(await usedByMessage(tx, a.id));
     const mine = a.appraiserStaffId === null || a.appraiserStaffId === actor.staffId || actor.roles.includes('OH');
     if (!mine) throw new ForbiddenError('Only the appraiser doing this appraisal, or the OH, can cancel it.');
     await setCancelled(tx, a, why);
@@ -564,6 +564,21 @@ export async function cancelAppraisal(db: DbOrTx, actor: Actor, appraisalId: str
       actorStaffId: actor.staffId, action: 'appraisal.cancelled', entityType: 'appraisal', entityId: a.id, before: { status: a.status }, reason: why, ip: actor.ip,
     });
   });
+}
+
+/**
+ * Why a USED appraisal cannot be cancelled, naming the real way out: a booked loan keeps it for good; an open request
+ * is cancelled by the person who raised it (Approvals or the gold-loan screen), which frees the appraisal.
+ */
+async function usedByMessage(tx: DbOrTx, appraisalId: string): Promise<string> {
+  const [loan] = await tx.select({ id: loans.id }).from(loans).where(eq(loans.appraisalId, appraisalId)).limit(1);
+  if (loan) return 'A loan was booked on this appraisal, so it cannot be cancelled.';
+  const [r] = await tx.select({ ref: requests.ref }).from(requests)
+    .where(and(eq(requests.appraisalId, appraisalId), inArray(requests.status, ['PENDING', 'RETURNED']))).limit(1);
+  if (r) {
+    return `Request ${r.ref} uses this appraisal. The person who raised it can cancel the request (Approvals screen or the gold-loan screen); the appraisal is then free to use again or to cancel.`;
+  }
+  return 'A gold-loan request used this appraisal. Ask an OH to check the request on the Approvals screen.';
 }
 
 const freeSchema = z

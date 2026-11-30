@@ -11,10 +11,18 @@ import { ensureLoanAccounts, post, postDisbursal } from '@mmgc/ledger';
 import {
   ConflictError, NotFoundError, ValidationError, assertCan, getRequiredSetting, recordAudit, toAuditJson, type Actor,
 } from '@mmgc/platform';
-import { approvedGoldRatesOn } from './appraisal';
+import { approvedGoldRatesOn, dayLabel } from './appraisal';
 import { assertFlaggedLoanPolicy } from './flagged';
 import { nextGoldLotNo, nextLoanSubHead } from './loan-series';
 import type { BookedLoan, BookGoldLoanInput } from './types-3a';
+
+/**
+ * What staff can do when a request can no longer be booked (final review I2): no one can send a request back at a
+ * payout step, but a cancelled payout starts a new round in which the raiser may cancel the request (freeing its
+ * appraisal) and raise a new one.
+ */
+const CANNOT_BOOK_WAY_OUT =
+  'Cancel this payout; the person who raised the request can then cancel it on the Approvals screen and raise a new one (on a fresh appraisal if the gold rate is the problem).';
 
 /**
  * Books a gold loan inside checkPayout's transaction (loans.book). In order: nextLoanSubHead (D8) → gold lot
@@ -62,7 +70,7 @@ export async function bookGoldLoan(tx: Tx, actor: Actor, input: BookGoldLoanInpu
   const maxAge = await getRequiredSetting(tx, 'appraisal.maxRateAgeDays');
   if (addDays(a.rateDate, maxAge) < input.businessDate) {
     throw new ValidationError(
-      `The appraisal used the gold rate of ${a.rateDate}, more than ${maxAge} day(s) before ${input.businessDate}. Appraise the gold again at today's rate.`,
+      `The appraisal used the gold rate of ${dayLabel(a.rateDate)}, more than ${maxAge} day(s) before ${dayLabel(input.businessDate)}, so this loan cannot be booked. ${CANNOT_BOOK_WAY_OUT}`,
     );
   }
   const pinned = await tx
@@ -82,7 +90,7 @@ export async function bookGoldLoan(tx: Tx, actor: Actor, input: BookGoldLoanInpu
     const approved = current.find((c) => c.purity === purity);
     if (!pin || pin.status !== 'APPROVED' || pin.rateDate !== a.rateDate || !approved || approved.id !== pin.goldRateId) {
       throw new ValidationError(
-        `The ${purity} gold rate the appraisal used is no longer the approved rate of ${a.rateDate}. Appraise the gold again at the approved rate.`,
+        `The ${purity} gold rate the appraisal used is no longer the approved rate of ${dayLabel(a.rateDate)}, so this loan cannot be booked. ${CANNOT_BOOK_WAY_OUT}`,
       );
     }
   }
@@ -104,7 +112,7 @@ export async function bookGoldLoan(tx: Tx, actor: Actor, input: BookGoldLoanInpu
   const [concern] = await tx.select({ id: concerns.id, code: concerns.code, active: concerns.active }).from(concerns).where(eq(concerns.id, d.concernId));
   if (!concern) throw new ValidationError('The concern of this request was not found.');
   // G-1 (controller rule): no lending under an inactive concern — checked again at booking.
-  if (!concern.active) throw new ValidationError('This loan’s concern has been switched off, so it cannot be booked. Send the request back to choose another scheme.');
+  if (!concern.active) throw new ValidationError(`This loan’s concern has been switched off, so it cannot be booked. ${CANNOT_BOOK_WAY_OUT}`);
   const [cust] = await tx.select({ language: customers.preferredLanguage }).from(customers).where(eq(customers.id, r.customerId));
   // E: the agreement version the loan pins, by E's rule (the customer's language, else English), inside this transaction.
   const template = await currentTemplate(tx, 'LOAN_AGREEMENT', cust?.language ?? 'en');
