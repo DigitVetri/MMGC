@@ -130,7 +130,8 @@ export default async function PayoutsPage({ searchParams }: { searchParams: SP }
                   amountText={formatINR(chk.amountPaise)}
                   blockedReason={!canCheck ? t('checkNoPermission') : chk.preparedBy === me ? t('youPrepared') : chk.raisedBy === me ? t('youRaised') : null}
                 />
-                {canPrepare && chk.mode !== 'CASH' && (
+                {/* I-1: only the preparer supplies (or replaces) the payment proof; the checker only checks it. */}
+                {canPrepare && chk.mode !== 'CASH' && chk.preparedBy === me && (
                   <section className="space-y-2 border-t border-line pt-4">
                     <h3 className="font-medium text-ink">{t('attachTitle')}</h3>
                     <AttachProofForm payoutId={chk.id} version={chk.version} requestId={chk.requestId} />

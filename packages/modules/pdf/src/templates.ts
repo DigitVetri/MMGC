@@ -40,6 +40,27 @@ export async function currentTemplate(db: DbOrTx, kind: TemplateKind, language: 
   return null;
 }
 
+/**
+ * The agreement version a NEW loan pins (booking, and the fallback for an older loan without a pinned version) —
+ * security I-1: an MD's work-in-progress DRAFT never replaces approved wording.
+ *   1. the latest FINAL version in the customer's language;
+ *   2. else the latest FINAL version in English.
+ * Drafts stay usable through Preview.
+ */
+export async function agreementForBooking(db: DbOrTx, language: CustomerLanguage): Promise<TemplateVersionRow | null> {
+  for (const lang of language === 'en' ? (['en'] as const) : ([language, 'en'] as const)) {
+    const [row] = await selectRows(db)
+      .where(and(eq(documentTemplateVersions.kind, 'LOAN_AGREEMENT'), eq(documentTemplateVersions.language, lang), eq(documentTemplateVersions.isDraft, false)))
+      .orderBy(desc(documentTemplateVersions.version))
+      .limit(1);
+    if (row) return row;
+  }
+  // ---- PENDING product-owner decision Q4: which agreement applies when no FINAL version exists (in the customer's
+  // language or English). Until it is answered, today's behaviour is kept: the newest version, drafts included, in the
+  // customer's language, else English (it prints with the DRAFT watermark). Replace this line with the decided rule. ----
+  return currentTemplate(db, 'LOAN_AGREEMENT', language);
+}
+
 /** One version by id (a loan's pinned agreement version); null when there is none. */
 export async function templateVersionById(db: DbOrTx, id: string): Promise<TemplateVersionRow | null> {
   if (!isUuid(id)) return null;

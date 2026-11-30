@@ -7,6 +7,15 @@ function pgCode(e: unknown): string | undefined {
 }
 
 export const isUniqueViolation = (e: unknown) => pgCode(e) === '23505';
+/** The constraint (or unique index) a violation names, from the error or its cause chain; undefined when none. */
+export function violatedConstraint(e: unknown): string | undefined {
+  for (let cur: unknown = e, depth = 0; depth < 5 && typeof cur === 'object' && cur !== null; depth++) {
+    const c = (cur as { constraint?: unknown }).constraint;
+    if (typeof c === 'string') return c;
+    cur = (cur as { cause?: unknown }).cause;
+  }
+  return undefined;
+}
 export const isCheckViolation = (e: unknown) => pgCode(e) === '23514';
 export const isRaisedException = (e: unknown) => pgCode(e) === 'P0001';
 export const isForeignKeyViolation = (e: unknown) => pgCode(e) === '23503';

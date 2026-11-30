@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   and, approvals, auditLog, count, customerChecklistItems, customerEvents, customers, desc, documents, eq, goldLots, jewels, ledgerAccounts, ledgerEntries,
@@ -10,11 +11,11 @@ import {
   ConflictError, ForbiddenError, NotFoundError, SettingNotSetError, SettingUnreadableError, StaleEditError, TwoPersonViolation, ValidationError, updateSetting,
   withIdempotency,
 } from '@mmgc/platform';
-import { currentTemplate } from '@mmgc/pdf';
+import { addTemplateVersion, agreementForBooking, currentTemplate } from '@mmgc/pdf';
 import { makeStaff } from '@mmgc/platform/testing';
 import {
   assertCashAllowed, attachPayoutProof, cancelPayout, checkPayout, ensurePayoutCashAccount, getPayoutProofFile, listPayouts, listPayoutsToCheck, listPayoutsToPrepare,
-  preparePayout, uploadPayoutLotPhoto, uploadPayoutProof,
+  discardUncommittedProof, preparePayout, uploadPayoutLotPhoto, uploadPayoutProof,
 } from './index';
 import { BOOK_DATE, RATE_DATE, goldLoanAtPayout, setupPayoutWorld, type PayoutWorld } from './test-support/payout-world';
 
@@ -45,10 +46,11 @@ const cash = (requestId: string, version: number, over: Record<string, unknown> 
   requestId, expectedVersion: version, purpose: 'LOAN_DISBURSAL', mode: 'CASH', sourceAccountId: w.cashAccountId, ...over,
 });
 /** A proof document as uploadPayoutProof stores it: linked to its request by the key prefix. */
-const proofDoc = async (requestId: string, customerId = w.customerId) =>
+const randomHex = () => [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, '0')).join('');
+const proofDoc = async (requestId: string, customerId = w.customerId, uploadedBy = w.acc1.id, sha256?: string) =>
   (await t.db.insert(documents).values({
-    customerId, type: 'PAYMENT_PROOF', category: 'PAYMENT', s3Key: `vault/customers/${customerId}/payout-proofs/${requestId}/${crypto.randomUUID()}.png`, sha256: 'a'.repeat(64),
-    mime: 'image/png', sizeBytes: 10, uploadedBy: w.acc1.id,
+    customerId, type: 'PAYMENT_PROOF', category: 'PAYMENT', s3Key: `vault/customers/${customerId}/payout-proofs/${requestId}/${crypto.randomUUID()}.png`, sha256: sha256 ?? randomHex(),
+    mime: 'image/png', sizeBytes: 10, uploadedBy,
   }).returning())[0]!.id;
 const payoutOf = async (requestId: string) => (await t.db.select().from(payouts).where(eq(payouts.requestId, requestId)).orderBy(desc(payouts.createdAt)))[0]!;
 const requestOf = async (id: string) => (await t.db.select().from(requests).where(eq(requests.id, id)))[0]!;
@@ -209,9 +211,9 @@ describe('checkPayout = booking (one transaction)', () => {
     expect(ce!.summary).toMatchObject({ subHead: booked.subHead, lotNo: booked.lotNo });
     const audits = await t.db.select({ action: auditLog.action }).from(auditLog).where(sql`${auditLog.entityId} IN (${booked.loanId}, ${p.payoutId})`).orderBy(auditLog.seq);
     expect(audits.map((a) => a.action)).toEqual(['payout.prepared', 'loan.booked', 'payout.checked']);
-    // E: the loan pins the agreement version E's currentTemplate gives for the customer's language, in the booking.
+    // The loan pins the agreement version agreementForBooking gives for the customer's language, in the booking.
     const [cust] = await t.db.select({ lang: customers.preferredLanguage }).from(customers).where(eq(customers.id, w.customerId));
-    expect(loan!.agreementTemplateId).toBe((await currentTemplate(t.db, 'LOAN_AGREEMENT', cust!.lang))!.id);
+    expect(loan!.agreementTemplateId).toBe((await agreementForBooking(t.db, cust!.lang))!.id);
     // D-7: the documents are not generated inside the check (no PDF / storage work in the money transaction); the
     // booking writes their outbox row and the worker (or the action's after-commit run) generates them.
     expect(await t.db.select().from(documents).where(eq(documents.loanId, booked.loanId))).toHaveLength(0);
@@ -320,9 +322,95 @@ describe('checkPayout = booking (one transaction)', () => {
     await expect(checkPayout(t.db, w.acc2.actor, { payoutId: p.id, expectedVersion: p.version })).rejects.toThrow(/bank account/);
     expect(await tableCounts()).toEqual(before);
   });
+  it('security I-1: booking pins the latest FINAL agreement (customer’s language, else English), never a newer DRAFT', async () => {
+    const body = '## Agreement\n\nLoan {{loanNo}} for {{customerName}}.\n\n{{schemeTerms}}';
+    const latest = async (language: 'en' | 'ta') => (await currentTemplate(t.db, 'LOAN_AGREEMENT', language))?.language === language
+      ? (await currentTemplate(t.db, 'LOAN_AGREEMENT', language))!.version : 0;
+    const final = await addTemplateVersion(t.db, w.md.actor, { kind: 'LOAN_AGREEMENT', language: 'en', body, isDraft: false, expectedVersion: await latest('en') });
+    await addTemplateVersion(t.db, w.md.actor, { kind: 'LOAN_AGREEMENT', language: 'en', body, isDraft: true, expectedVersion: await latest('en') });
+    await addTemplateVersion(t.db, w.md.actor, { kind: 'LOAN_AGREEMENT', language: 'ta', body, isDraft: true, expectedVersion: await latest('ta') });
+    for (const lang of ['en', 'ta'] as const) {
+      await t.db.update(customers).set({ preferredLanguage: lang }).where(eq(customers.id, w.customerId));
+      const p = await prepared();
+      const booked = await checkPayout(t.db, w.acc2.actor, { payoutId: p.payoutId, expectedVersion: p.payout.version });
+      const [loan] = await t.db.select({ tpl: loans.agreementTemplateId }).from(loans).where(eq(loans.id, booked.loanId));
+      expect(loan!.tpl).toBe(final.id);
+    }
+  });
   it('a stale screen is refused', async () => {
     const p = await prepared();
     await expect(checkPayout(t.db, w.acc2.actor, { payoutId: p.payoutId, expectedVersion: p.payout.version + 1 })).rejects.toBeInstanceOf(StaleEditError);
+  });
+});
+
+describe('I-1 two-person rule on the payment proof (the checker never supplies the evidence they check)', () => {
+  const upi = (requestId: string, version: number, over: Record<string, unknown> = {}) => ({
+    ...cash(requestId, version), mode: 'UPI', reference: `UPI${Math.floor(Math.random() * 1e8)}`, sourceAccountId: w.bankAccountId, beneficiaryUpi: 'kumar@okaxis', ...over,
+  });
+  it('only the preparer attaches or replaces the proof; the checker cannot attach a proof and then check', async () => {
+    const r = await goldLoanAtPayout(t.db, w, { amountPaise: 5_000_000n });
+    await preparePayout(t.db, w.acc1.actor, upi(r.requestId, r.version));
+    const p = await payoutOf(r.requestId);
+    // The checker uploads a screenshot of their own choosing and tries to attach it: refused (service).
+    const checkersProof = await proofDoc(r.requestId, w.customerId, w.acc2.id);
+    await expect(attachPayoutProof(t.db, w.acc2.actor, { payoutId: p.id, expectedVersion: p.version, proofDocumentId: checkersProof }))
+      .rejects.toBeInstanceOf(ForbiddenError);
+    // Another Accounts person (not the preparer) cannot replace it either.
+    const acc3 = await makeStaff(t.db, { roles: ['ACCOUNTS'] });
+    await expect(attachPayoutProof(t.db, acc3.actor, { payoutId: p.id, expectedVersion: p.version, proofDocumentId: await proofDoc(r.requestId, w.customerId, acc3.id) }))
+      .rejects.toBeInstanceOf(ForbiddenError);
+    // The preparer cannot attach a proof someone else uploaded (the evidence is the preparer's own).
+    await expect(attachPayoutProof(t.db, w.acc1.actor, { payoutId: p.id, expectedVersion: p.version, proofDocumentId: checkersProof }))
+      .rejects.toBeInstanceOf(ValidationError);
+    // DB backstop: the proof on a payout is always one the preparer uploaded.
+    await expect(t.db.update(payouts).set({ proofDocumentId: checkersProof }).where(eq(payouts.id, p.id))).rejects.toSatisfy(isRaisedException);
+    expect((await payoutOf(r.requestId)).proofDocumentId).toBeNull();
+    // The preparer attaches their own proof; the other person checks.
+    await attachPayoutProof(t.db, w.acc1.actor, { payoutId: p.id, expectedVersion: p.version, proofDocumentId: await proofDoc(r.requestId) });
+    const q = await payoutOf(r.requestId);
+    await checkPayout(t.db, w.acc2.actor, { payoutId: q.id, expectedVersion: q.version });
+  });
+  it('preparePayout refuses a proof uploaded by someone else', async () => {
+    const r = await goldLoanAtPayout(t.db, w, { amountPaise: 5_000_000n });
+    await expect(preparePayout(t.db, w.acc1.actor, upi(r.requestId, r.version, { proofDocumentId: await proofDoc(r.requestId, w.customerId, w.acc2.id) })))
+      .rejects.toBeInstanceOf(ValidationError);
+    expect(await t.db.select().from(payouts).where(eq(payouts.requestId, r.requestId))).toEqual([]);
+  });
+  it('checkPayout refuses when the checker uploaded the proof (service), and the DB refuses PAID in that case', async () => {
+    const r = await goldLoanAtPayout(t.db, w, { amountPaise: 5_000_000n });
+    await preparePayout(t.db, w.acc1.actor, upi(r.requestId, r.version, { proofDocumentId: await proofDoc(r.requestId) }));
+    const p = await payoutOf(r.requestId);
+    // Simulate a proof whose uploader is the checker (e.g. data written before this rule).
+    await t.db.update(documents).set({ uploadedBy: w.acc2.id }).where(eq(documents.id, p.proofDocumentId!));
+    const before = await tableCounts();
+    await expect(checkPayout(t.db, w.acc2.actor, { payoutId: p.id, expectedVersion: p.version })).rejects.toBeInstanceOf(TwoPersonViolation);
+    expect(await tableCounts()).toEqual(before);
+    // Even with the service bypassed, the database refuses to mark it PAID by the uploader of its proof.
+    const [txn] = await t.db.select({ id: ledgerTransactions.id }).from(ledgerTransactions).limit(1);
+    await expect(t.db.update(payouts).set({ status: 'PAID', checkedBy: w.acc2.id, checkedAt: new Date(), ledgerTransactionId: txn!.id })
+      .where(eq(payouts.id, p.id))).rejects.toSatisfy(isRaisedException);
+  });
+  it('M-3: the same UTR / UPI reference or the same proof file never evidences two live payouts', async () => {
+    const a = await goldLoanAtPayout(t.db, w, { amountPaise: 5_000_000n });
+    const hash = randomHex();
+    await preparePayout(t.db, w.acc1.actor, upi(a.requestId, a.version, { reference: 'UTRSAME01', proofDocumentId: await proofDoc(a.requestId, w.customerId, w.acc1.id, hash) }));
+    const b = await goldLoanAtPayout(t.db, w, { amountPaise: 5_000_000n });
+    const e = await preparePayout(t.db, w.acc1.actor, upi(b.requestId, b.version, { reference: 'utrsame01' })).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(ValidationError);
+    expect(Object.keys((e as ValidationError).fieldErrors)).toEqual(['reference']);
+    // The same screenshot re-uploaded for another request (same content hash) is refused too.
+    await expect(preparePayout(t.db, w.acc1.actor, upi(b.requestId, b.version, { proofDocumentId: await proofDoc(b.requestId, w.customerId, w.acc1.id, hash) })))
+      .rejects.toThrow(/already attached to another payout/);
+    await preparePayout(t.db, w.acc1.actor, upi(b.requestId, b.version, { proofDocumentId: await proofDoc(b.requestId) }));
+  });
+  it('a proof upload while the payout waits for its check is the preparer’s only', async () => {
+    const s3 = { send: vi.fn(async () => ({})) } as unknown as Parameters<typeof uploadPayoutProof>[1];
+    const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
+    const r = await goldLoanAtPayout(t.db, w, { amountPaise: 5_000_000n });
+    await preparePayout(t.db, w.acc1.actor, upi(r.requestId, r.version));
+    await expect(uploadPayoutProof(t.db, s3, w.acc2.actor, { requestId: r.requestId, file: { bytes: PNG, mime: 'image/png' } })).rejects.toBeInstanceOf(ForbiddenError);
+    const { documentId } = await uploadPayoutProof(t.db, s3, w.acc1.actor, { requestId: r.requestId, file: { bytes: PNG, mime: 'image/png' } });
+    expect(documentId).toMatch(/^[0-9a-f-]{36}$/);
   });
 });
 
@@ -466,7 +554,7 @@ describe('queues and proof files', () => {
         return { Body: { transformToByteArray: async () => stored.get(cmd.input.Key)! } };
       }),
     } as unknown as Parameters<typeof uploadPayoutProof>[1];
-    const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
+    const PNG = new Uint8Array(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'));
     const r = await goldLoanAtPayout(t.db, w);
     await expect(uploadPayoutProof(t.db, s3, w.acc1.actor, { requestId: r.requestId, file: { bytes: new Uint8Array([1]), mime: 'text/plain' } })).rejects.toBeInstanceOf(ValidationError);
     // Bytes that are not an image or PDF are refused whatever the browser claimed.
@@ -486,13 +574,13 @@ describe('queues and proof files', () => {
     // on — while it waits for its check — and every view is audited (Stage 2 re-check: a free view needs a per-item bound).
     const views = await t.db.select().from(auditLog).where(and(eq(auditLog.action, 'payout.proof_viewed'), eq(auditLog.entityId, p.id)));
     expect(views).toEqual([expect.objectContaining({ actorStaffId: w.acc2.id })]);
-    await t.db.update(payouts).set({ status: 'CANCELLED', cancelledBy: w.acc2.id, cancelledAt: new Date(), cancelReason: 'test' }).where(eq(payouts.id, p.id));
-    await expect(getPayoutProofFile(t.db, s3, w.acc2.actor, p.id)).rejects.toBeInstanceOf(NotFoundError);
     // A storage failure leaves no document row behind.
     failPut = true;
     const before = (await t.db.select().from(documents).where(eq(documents.customerId, w.customerId))).length;
     await expect(uploadPayoutProof(t.db, s3, w.acc1.actor, { requestId: r.requestId, file: { bytes: PNG, mime: 'image/png' } })).rejects.toThrow('S3 down');
     expect((await t.db.select().from(documents).where(eq(documents.customerId, w.customerId))).length).toBe(before);
+    await t.db.update(payouts).set({ status: 'CANCELLED', cancelledBy: w.acc2.id, cancelledAt: new Date(), cancelReason: 'test' }).where(eq(payouts.id, p.id));
+    await expect(getPayoutProofFile(t.db, s3, w.acc2.actor, p.id)).rejects.toBeInstanceOf(NotFoundError);
   });
   it('D-4: optional whole-lot photos taken at the counter become the lot’s reference photos; only this payout’s own uploads', async () => {
     const puts: string[] = [];
@@ -512,6 +600,41 @@ describe('queues and proof files', () => {
     const booked = await checkPayout(t.db, w.acc2.actor, { payoutId: p.payoutId, expectedVersion: p.payout.version, referencePhotoKeys: [key] });
     const [lot] = await t.db.select().from(goldLots).where(eq(goldLots.id, booked.goldLotId));
     expect(lot!.referencePhotoKeys).toEqual([key]);
+  });
+  it('security m3: a photo proof is stored without its camera metadata (GPS); the hash and size are of the stored file', async () => {
+    const puts = new Map<string, Uint8Array>();
+    const s3 = { send: vi.fn(async (cmd: { input: { Key: string; Body?: Uint8Array } }) => { if (cmd.input.Body) puts.set(cmd.input.Key, cmd.input.Body); return {}; }) } as unknown as Parameters<typeof uploadPayoutProof>[1];
+    const exif = [...Buffer.from('Exif\0\0GPS-LAT-11.0168-LON-76.9558')];
+    const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe1, 0x00, exif.length + 2, ...exif, 0xff, 0xda, 0x00, 0x02, 0x11, 0x22, 0xff, 0xd9]);
+    const r = await goldLoanAtPayout(t.db, w);
+    const { documentId } = await uploadPayoutProof(t.db, s3, w.acc1.actor, { requestId: r.requestId, file: { bytes: JPEG, mime: 'image/jpeg' } });
+    const [doc] = await t.db.select().from(documents).where(eq(documents.id, documentId));
+    const stored = puts.get(doc!.s3Key)!;
+    expect(Buffer.from(stored).includes('GPS-LAT')).toBe(false);
+    expect(stored.byteLength).toBeLessThan(JPEG.byteLength);
+    expect(doc!.sizeBytes).toBe(stored.byteLength);
+    expect(doc!.sha256).toBe(createHash('sha256').update(stored).digest('hex'));
+  });
+  it('M-5 / security m12: an object whose row never committed (the caller’s transaction failed) is removed; a committed one is kept', async () => {
+    const deleted: string[] = [];
+    const s3 = { send: vi.fn(async (cmd: { constructor: { name: string }; input: { Delete?: { Objects: { Key: string }[] } } }) => {
+      if (cmd.constructor.name === 'DeleteObjectsCommand') deleted.push(...cmd.input.Delete!.Objects.map((o) => o.Key));
+      return {};
+    }) } as unknown as Parameters<typeof uploadPayoutProof>[1];
+    const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
+    const r = await goldLoanAtPayout(t.db, w);
+    let key: string | undefined;
+    await expect(t.db.transaction(async (tx) => {
+      await uploadPayoutProof(tx, s3, w.acc1.actor, { requestId: r.requestId, file: { bytes: PNG, mime: 'image/png' } }, { onStored: (k) => { key = k; } });
+      throw new Error('commit failed');
+    })).rejects.toThrow('commit failed');
+    expect(key).toBeDefined();
+    await discardUncommittedProof(t.db, s3, key!);
+    expect(deleted).toEqual([key]);
+    let kept: string | undefined;
+    await uploadPayoutProof(t.db, s3, w.acc1.actor, { requestId: r.requestId, file: { bytes: PNG, mime: 'image/png' } }, { onStored: (k) => { kept = k; } });
+    await discardUncommittedProof(t.db, s3, kept!);
+    expect(deleted).toEqual([key]);
   });
   it('refuses a proof upload for a request that is not waiting for its payout', async () => {
     const s3 = { send: vi.fn(async () => ({})) } as unknown as Parameters<typeof uploadPayoutProof>[1];

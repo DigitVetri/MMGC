@@ -8,7 +8,7 @@ import {
   appraisalEligibilitySchema, assertBookableSchemeConfig, isUuid, parseStoredSchemeConfig, type CustomerLanguage, type TemplateKind,
 } from '@mmgc/domain';
 import {
-  NONE, currentTemplate, interestRateText, loadBranding, putGeneratedPdf, recordGeneratedPdf, renderAgreement, renderAppraisalSlip, renderDataSha256,
+  NONE, agreementForBooking, interestRateText, loadBranding, putGeneratedPdf, recordGeneratedPdf, renderAgreement, renderAppraisalSlip, renderDataSha256,
   renderReceipt, templateVersionById, type StoreGeneratedPdfInput, tenureEndDate, tenureText, type AgreementData, type AppraisalSlipData, type PdfJewelLine, type ReceiptData,
 } from '@mmgc/pdf';
 import { randomBytes } from 'node:crypto';
@@ -93,7 +93,7 @@ async function gather(db: DbOrTx, loanId: string) {
   if (!sv) throw new ValidationError('This loan’s scheme version was not found.');
   const terms = assertBookableSchemeConfig(parseStoredSchemeConfig(sv.config));
   const language = customer.preferredLanguage as CustomerLanguage;
-  // The loan pins the agreement version it was booked with; an older booking without one uses the current version
+  // The loan pins the agreement version it was booked with; an older booking without one uses agreementForBooking
   // (recorded on generated_documents.template_version_id either way).
   let template;
   if (loan.agreementTemplateId) {
@@ -102,7 +102,7 @@ async function gather(db: DbOrTx, loanId: string) {
       throw new ValidationError('The agreement version this loan was booked with is not a loan agreement. Ask IT to check the loan.');
     }
   } else {
-    template = await currentTemplate(db, 'LOAN_AGREEMENT', language);
+    template = await agreementForBooking(db, language);
     if (!template) throw new ValidationError('There is no loan agreement template. Ask an MD to add one in Document templates.');
   }
 

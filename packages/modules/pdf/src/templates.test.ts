@@ -5,7 +5,7 @@ import { ConflictError, ForbiddenError, StaleEditError, ValidationError } from '
 import { makeStaff } from '@mmgc/platform/testing';
 import { pdfText } from './pdf-text.test-util';
 import {
-  addTemplateVersion, currentTemplate, listTemplateVersions, loadBranding, previewTemplate, templateVersionById, validateTemplateBody,
+  addTemplateVersion, agreementForBooking, currentTemplate, listTemplateVersions, loadBranding, previewTemplate, templateVersionById, validateTemplateBody,
 } from './templates';
 
 let t: TestDb;
@@ -105,6 +105,33 @@ describe('template versions', () => {
 
   it('versions are append-only at the database', async () => {
     await expect(t.db.update(documentTemplateVersions).set({ body: 'x'.repeat(30) }).where(eq(documentTemplateVersions.version, 1))).rejects.toThrow();
+  });
+});
+
+describe('agreementForBooking: the version a new loan pins (security I-1)', () => {
+  it('a newer DRAFT never replaces an approved FINAL: FINAL v3 + DRAFT v4 pins v3; a Tamil draft + English final pins the English final', async () => {
+    const own = await createTestDb();
+    try {
+      const md2 = await makeStaff(own.db, { roles: ['MD'] });
+      const add = (language: 'en' | 'ta', isDraft: boolean, expectedVersion: number) =>
+        addTemplateVersion(own.db, md2.actor, { kind: 'LOAN_AGREEMENT', language, body: BODY, isDraft, expectedVersion });
+      // Seeded: DRAFT v1, v2 (English). No FINAL yet → PENDING Q4: today's behaviour (the newest version, drafts included).
+      expect((await agreementForBooking(own.db, 'en'))!.id).toBe((await currentTemplate(own.db, 'LOAN_AGREEMENT', 'en'))!.id);
+      const v3 = await add('en', false, 2);
+      const v4 = await add('en', true, 3);
+      expect((await currentTemplate(own.db, 'LOAN_AGREEMENT', 'en'))!.id).toBe(v4.id); // the editor's newest version
+      expect((await agreementForBooking(own.db, 'en'))).toMatchObject({ id: v3.id, version: 3, isDraft: false });
+      // Tamil: a first DRAFT while translating → the English FINAL, not the Tamil draft.
+      await add('ta', true, 0);
+      expect((await agreementForBooking(own.db, 'ta'))!.id).toBe(v3.id);
+      // A Tamil FINAL is preferred for a Tamil customer, even with a newer Tamil draft after it.
+      const ta2 = await add('ta', false, 1);
+      await add('ta', true, 2);
+      expect((await agreementForBooking(own.db, 'ta'))).toMatchObject({ id: ta2.id, language: 'ta', isDraft: false });
+      expect((await agreementForBooking(own.db, 'en'))!.id).toBe(v3.id);
+    } finally {
+      await own.drop();
+    }
   });
 });
 

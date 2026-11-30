@@ -6,7 +6,7 @@ import {
 import {
   addDays, assertBookableSchemeConfig, disbursalPayloadSchema, goldLoanRequestDataSchema, isIsoDate, parseStoredSchemeConfig, SchemeConfigError,
 } from '@mmgc/domain';
-import { currentTemplate } from '@mmgc/pdf';
+import { agreementForBooking } from '@mmgc/pdf';
 import { ensureLoanAccounts, post, postDisbursal } from '@mmgc/ledger';
 import {
   ConflictError, NotFoundError, ValidationError, assertCan, getRequiredSetting, recordAudit, toAuditJson, type Actor,
@@ -106,8 +106,8 @@ export async function bookGoldLoan(tx: Tx, actor: Actor, input: BookGoldLoanInpu
   // G-1 (controller rule): no lending under an inactive concern — checked again at booking.
   if (!concern.active) throw new ValidationError('This loan’s concern has been switched off, so it cannot be booked. Send the request back to choose another scheme.');
   const [cust] = await tx.select({ language: customers.preferredLanguage }).from(customers).where(eq(customers.id, r.customerId));
-  // E: the agreement version the loan pins, by E's rule (the customer's language, else English), inside this transaction.
-  const template = await currentTemplate(tx, 'LOAN_AGREEMENT', cust?.language ?? 'en');
+  // The agreement version the loan pins: the latest FINAL (customer's language, else English) — agreementForBooking.
+  const template = await agreementForBooking(tx, cust?.language ?? 'en');
   if (!template) throw new ValidationError('There is no loan agreement template. Ask an MD to add one before booking.');
 
   // Numbers, gold lot, loan.

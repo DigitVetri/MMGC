@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
   alias, and, approvalChainVersions, asc, customers, desc, documents, eq, inArray, isNull, isUniqueViolation, jewels, kycSecrets,
-  ledgerAccounts, ne, payouts, requestHistory, requests, staff, max, type DbOrTx, type Tx,
+  ledgerAccounts, ne, payouts, requestHistory, requests, sql, staff, max, violatedConstraint, type DbOrTx, type Tx,
 } from '@mmgc/db';
 import {
   PAYOUT_MODES, PAYOUT_PURPOSES, UPI_ID_PATTERN, chainDefinitionSchema, formatINR, goldLoanRequestDataSchema, todayIST,
@@ -100,18 +100,20 @@ export const payoutProofPrefix = (customerId: string, requestId: string) => `vau
 
 /**
  * Checks a proof can be attached to this request's payout: a PAYMENT_PROOF of this customer uploaded for THIS request
- * (its key prefix, set by uploadPayoutProof), not a loan document, and not the proof of another live payout.
+ * (its key prefix, set by uploadPayoutProof) by the payout's PREPARER (I-1: the evidence is the preparer's; the second
+ * person only checks it — DB trigger payouts_proof_by_preparer repeats this), not a loan document, and not the proof of
+ * another live payout. Returns who uploaded it.
  */
 async function assertProof(
   db: DbOrTx,
   documentId: string,
-  link: { customerId: string | null; requestId: string; payoutId?: string },
-): Promise<void> {
-  const refuse = () => {
+  link: { customerId: string | null; requestId: string; preparedBy: string; payoutId?: string },
+): Promise<{ uploadedBy: string }> {
+  const refuse = (): never => {
     throw new ValidationError('The payment proof was not uploaded for this payout. Upload it again.', { proofDocumentId: 'Upload the payment proof again' });
   };
   const [doc] = await db
-    .select({ type: documents.type, customerId: documents.customerId, loanId: documents.loanId, s3Key: documents.s3Key })
+    .select({ type: documents.type, customerId: documents.customerId, loanId: documents.loanId, s3Key: documents.s3Key, uploadedBy: documents.uploadedBy, sha256: documents.sha256 })
     .from(documents)
     .where(eq(documents.id, documentId));
   if (!doc || !link.customerId || doc.type !== 'PAYMENT_PROOF' || doc.customerId !== link.customerId || doc.loanId) return refuse();
@@ -121,6 +123,31 @@ async function assertProof(
     .from(payouts)
     .where(and(eq(payouts.proofDocumentId, documentId), ne(payouts.status, 'CANCELLED'), link.payoutId ? ne(payouts.id, link.payoutId) : undefined));
   if (others.length > 0) return refuse();
+  // Money M-3: the same file (by its content hash) never evidences two live payouts.
+  const sameFile = await db
+    .select({ id: payouts.id })
+    .from(payouts)
+    .innerJoin(documents, eq(documents.id, payouts.proofDocumentId))
+    .where(and(eq(documents.sha256, doc.sha256), ne(documents.id, documentId), ne(payouts.status, 'CANCELLED'), link.payoutId ? ne(payouts.id, link.payoutId) : undefined));
+  if (sameFile.length > 0) {
+    throw new ValidationError('This payment proof is already attached to another payout. Upload the proof of this transfer.', { proofDocumentId: 'Upload the proof of this transfer' });
+  }
+  return { uploadedBy: doc.uploadedBy };
+}
+
+const referenceUsed = () => {
+  const message = 'This UTR / UPI reference is already used by another payout. Check the reference of this transfer.';
+  return new ValidationError(message, { reference: message });
+};
+
+/** Money M-3: one bank / UPI transfer (its reference, case-insensitive) evidences one live payout (DB: payouts_reference_once). */
+async function assertReferenceUnused(db: DbOrTx, reference: string): Promise<void> {
+  const [used] = await db
+    .select({ id: payouts.id })
+    .from(payouts)
+    .where(and(sql`upper(${payouts.reference}) = upper(${reference})`, ne(payouts.mode, 'CASH'), ne(payouts.status, 'CANCELLED')))
+    .limit(1);
+  if (used) throw referenceUsed();
 }
 
 /** A customer's current bank account in the vault (BANK payouts); refuses a replaced or someone else's account. */
@@ -161,7 +188,13 @@ export async function preparePayout(db: DbOrTx, actor: Actor, input: unknown, fu
       throw new ValidationError(message, { sourceAccountId: message });
     }
     if (v.beneficiaryKycSecretId) await assertBeneficiaryBank(tx, v.beneficiaryKycSecretId, r.customerId, 'Choose a current bank account of this customer.');
-    if (v.proofDocumentId) await assertProof(tx, v.proofDocumentId, { customerId: r.customerId, requestId: r.id });
+    if (v.proofDocumentId) {
+      const { uploadedBy } = await assertProof(tx, v.proofDocumentId, { customerId: r.customerId, requestId: r.id, preparedBy: actor.staffId });
+      if (uploadedBy !== actor.staffId) {
+        throw new ValidationError('Attach a payment proof you uploaded yourself.', { proofDocumentId: 'Upload the payment proof yourself' });
+      }
+    }
+    if (v.mode !== 'CASH' && v.reference) await assertReferenceUnused(tx, v.reference);
     await assertCashAllowed(tx, amountPaise, v.mode);
     const f = await funding({ branchId: r.branchId, concernId: data.data.concernId, amountPaise, mode: v.mode });
     if (!f.ok) throw new ValidationError(f.message);
@@ -178,6 +211,7 @@ export async function preparePayout(db: DbOrTx, actor: Actor, input: unknown, fu
         .returning({ id: payouts.id });
       payoutId = p!.id;
     } catch (e) {
+      if (isUniqueViolation(e) && violatedConstraint(e) === 'payouts_reference_once') throw referenceUsed();
       if (isUniqueViolation(e)) throw new ConflictError('A payout for this request has already been prepared.');
       throw e;
     }
@@ -242,7 +276,11 @@ export async function checkPayout(db: DbOrTx, actor: Actor, input: unknown): Pro
     if (p.mode !== 'CASH' && !p.proofDocumentId) {
       throw new ValidationError('Attach the bank or UPI payment proof before checking this payout.', { proofDocumentId: 'Attach the payment proof' });
     }
-    if (p.proofDocumentId) await assertProof(tx, p.proofDocumentId, { customerId: p.customerId, requestId: r.id, payoutId: p.id });
+    if (p.proofDocumentId) {
+      // I-1: the checker never supplied the evidence they check (DB trigger payouts_proof_by_preparer repeats it at PAID).
+      const { uploadedBy } = await assertProof(tx, p.proofDocumentId, { customerId: p.customerId, requestId: r.id, preparedBy: p.preparedBy, payoutId: p.id });
+      assertDifferentPeople(uploadedBy, actor.staffId, 'upload a payment proof and check it');
+    }
     // The beneficiary account may have been replaced or removed since the payout was prepared.
     if (p.beneficiaryKycSecretId) {
       await assertBeneficiaryBank(tx, p.beneficiaryKycSecretId, p.customerId,
@@ -403,14 +441,18 @@ export function safeFileName(name: string | null | undefined, fallback: string):
 /**
  * payout.prepare: stores a bank / UPI payment proof (screenshot or PDF ≤ 10 MB) as the customer's PAYMENT_PROOF
  * document under payoutProofPrefix(customer, request) — the link to its request — for a GOLD_LOAN request waiting
- * at its payout steps. The type is sniffed from the bytes (stored as sniffed). The object is written first; if the
- * database write fails it is deleted again, so no row ever points at a missing file and no orphan file is kept.
+ * at its payout steps. The type is sniffed from the bytes (stored as sniffed); a photo's camera metadata (EXIF incl.
+ * GPS, XMP, text chunks) is removed before it is stored, as for jewel and lot photos. The object is written first; if
+ * the database write fails it is deleted again, so no row ever points at a missing file. When the caller's own
+ * transaction may still fail at commit (the route's idempotency transaction), `onStored` hands it the key so it can
+ * remove the object then (discardUncommittedProof).
  */
 export async function uploadPayoutProof(
   db: DbOrTx,
   s3: S3,
   actor: Actor,
   input: { requestId: string; file: { bytes: Uint8Array; mime: string; name?: string | null } },
+  hooks: { onStored?: (s3Key: string) => void } = {},
 ): Promise<{ documentId: string }> {
   assertCan(actor, 'payout.prepare');
   if (!z.uuid().safeParse(input.requestId).success) throw new NotFoundError('This request was not found.');
@@ -428,21 +470,29 @@ export async function uploadPayoutProof(
   if (r.type !== 'GOLD_LOAN' || r.status !== 'PENDING' || (step?.kind !== 'PAYOUT_PREPARE' && step?.kind !== 'PAYOUT_CHECK')) {
     throw new ConflictError('This request is not waiting for a payout.');
   }
+  if (step?.kind === 'PAYOUT_CHECK') {
+    // I-1: once prepared, only the preparer supplies the proof (the checker never supplies the evidence they check).
+    const [live] = await db.select({ preparedBy: payouts.preparedBy }).from(payouts).where(and(eq(payouts.requestId, r.id), eq(payouts.status, 'PREPARED')));
+    if (!live || live.preparedBy !== actor.staffId) throw new ForbiddenError('Only the person who prepared this payout can upload its payment proof.');
+  }
   const documentId = randomUUID();
   const ext = PAYMENT_PROOF_MIME_TYPES[mime]!;
   const s3Key = `${payoutProofPrefix(r.customerId, r.id)}${documentId}.${ext}`;
-  const sha256 = createHash('sha256').update(input.file.bytes).digest('hex');
-  await putObject(s3, filesBucket(), s3Key, input.file.bytes, mime);
+  // Security m3: a phone photo of a bank slip keeps no GPS / camera metadata (a PDF is stored as uploaded).
+  const bytes = mime === 'application/pdf' ? input.file.bytes : stripPhotoMetadata(input.file.bytes, mime);
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  await putObject(s3, filesBucket(), s3Key, bytes, mime);
+  hooks.onStored?.(s3Key);
   try {
     await db.transaction(async (tx) => {
       await tx.insert(documents).values({
         id: documentId, customerId: r.customerId, type: 'PAYMENT_PROOF', category: 'PAYMENT', s3Key, sha256, mime,
-        sizeBytes: input.file.bytes.byteLength, originalName: input.file.name ? safeFileName(input.file.name, `payment-proof.${ext}`) : null,
+        sizeBytes: bytes.byteLength, originalName: input.file.name ? safeFileName(input.file.name, `payment-proof.${ext}`) : null,
         uploadedBy: actor.staffId,
       });
       await recordAudit(tx, {
         actorStaffId: actor.staffId, action: 'payout.proof_uploaded', entityType: 'document', entityId: documentId,
-        after: { requestId: r.id, ref: r.ref, mime, sizeBytes: input.file.bytes.byteLength }, ip: actor.ip,
+        after: { requestId: r.id, ref: r.ref, mime, sizeBytes: bytes.byteLength }, ip: actor.ip,
       });
     });
   } catch (e) {
@@ -454,9 +504,27 @@ export async function uploadPayoutProof(
   return { documentId };
 }
 
+/**
+ * Money M-5 / security m12: removes a proof object whose document row never committed (the caller's transaction failed
+ * after uploadPayoutProof wrote the object). The row is looked up first on the pool, so an object a committed row points
+ * at is never removed. Best effort: a failure is logged (key-free) and the object waits for the Stage 10 orphan sweep.
+ */
+export async function discardUncommittedProof(db: DbOrTx, s3: S3, s3Key: string): Promise<void> {
+  try {
+    const [row] = await db.select({ id: documents.id }).from(documents).where(eq(documents.s3Key, s3Key));
+    if (!row) await deleteObjects(s3, filesBucket(), [s3Key]);
+  } catch (e) {
+    console.error('[payout] uncommitted proof object could not be removed', { name: e instanceof Error ? e.name : typeof e });
+  }
+}
+
 const attachSchema = z.object({ payoutId: uuid('Pick a payout'), expectedVersion: version, proofDocumentId: uuid('Upload the payment proof') });
 
-/** payout.prepare: attaches (or replaces) the proof of a PREPARED payout before it is checked. Audit 'payout.proof_attached'. */
+/**
+ * payout.prepare, and only the payout's PREPARER (I-1, PDF §13.1: one person prepares, another checks — the proof is the
+ * preparer's evidence): attaches (or replaces) the proof of a PREPARED payout before it is checked, with a proof the
+ * preparer uploaded. Audit 'payout.proof_attached'.
+ */
 export async function attachPayoutProof(db: DbOrTx, actor: Actor, input: unknown): Promise<void> {
   assertCan(actor, 'payout.prepare');
   const v = parseInput(attachSchema, input);
@@ -464,9 +532,13 @@ export async function attachPayoutProof(db: DbOrTx, actor: Actor, input: unknown
     const p = await lockPayout(tx, v.payoutId);
     if (!p) throw new NotFoundError('This payout was not found.');
     assertCan(actor, 'payout.prepare', { branchId: p.branchId });
+    if (p.preparedBy !== actor.staffId) throw new ForbiddenError('Only the person who prepared this payout can attach its payment proof.');
     if (p.status !== 'PREPARED') throw new ConflictError('The proof can only be changed before the payout is checked.');
     if (p.version !== v.expectedVersion) throw new StaleEditError();
-    await assertProof(tx, v.proofDocumentId, { customerId: p.customerId, requestId: p.requestId, payoutId: p.id });
+    const { uploadedBy } = await assertProof(tx, v.proofDocumentId, { customerId: p.customerId, requestId: p.requestId, preparedBy: p.preparedBy, payoutId: p.id });
+    if (uploadedBy !== actor.staffId) {
+      throw new ValidationError('Attach a payment proof you uploaded yourself.', { proofDocumentId: 'Upload the payment proof yourself' });
+    }
     await tx.update(payouts).set({ proofDocumentId: v.proofDocumentId, version: p.version + 1 }).where(eq(payouts.id, p.id));
     await recordAudit(tx, {
       actorStaffId: actor.staffId, action: 'payout.proof_attached', entityType: 'payout', entityId: p.id,

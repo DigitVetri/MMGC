@@ -92,6 +92,8 @@ export const payouts = pgTable(
       AND (${t.beneficiaryUpi} IS NULL OR ${t.beneficiaryUpi} ~ '^[A-Za-z0-9._-]{2,64}@[A-Za-z][A-Za-z0-9]{1,63}$')`),
     // One live payout per request (a cancelled one can be prepared again).
     uniqueIndex('payouts_one_live_per_request').on(t.requestId).where(sql`${t.status} <> 'CANCELLED'`),
+    // Money review M-3: one bank / UPI transfer (its UTR / UPI reference) evidences at most one live payout.
+    uniqueIndex('payouts_reference_once').on(sql`upper(${t.reference})`).where(sql`${t.mode} <> 'CASH' AND ${t.status} <> 'CANCELLED'`),
     index('payouts_status_idx').on(t.status, t.branchId),
   ],
 );

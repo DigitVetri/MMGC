@@ -1,10 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
 import { DEFAULT_GOLD_LOAN_CHAIN_VERSION } from '@mmgc/domain';
-import { createTestDb, insertTestScheme, type TestDb } from './testing';
+import { TEST_SCHEME_CONFIG_V2, createTestDb, insertTestScheme, type TestDb } from './testing';
 import {
-  appraisals, branches, concerns, customers, importBatches, ledgerAccounts, ledgerEntries, ledgerTransactions, loanDocumentJobs, loans,
-  payouts, requests, staff,
+  appraisals, branches, concerns, customers, documents, importBatches, ledgerAccounts, ledgerEntries, ledgerTransactions, loanDocumentJobs, loanEvents,
+  loans, payouts, requests, staff,
 } from './schema';
 import { isCheckViolation, isRaisedException, isUniqueViolation } from './errors';
 
@@ -134,5 +134,68 @@ describe('money rows carry a unique business reference', () => {
     });
     await post();
     await expect(post()).rejects.toSatisfy(isUniqueViolation);
+  });
+});
+
+describe('Stage 3a final fixes (migration 0019)', () => {
+  const proof = async (requestId: string, uploadedBy: string) =>
+    (await t.db.insert(documents).values({
+      customerId, type: 'PAYMENT_PROOF', category: 'PAYMENT', s3Key: `vault/customers/${customerId}/payout-proofs/${requestId}/${crypto.randomUUID()}.png`,
+      sha256: 'b'.repeat(64), mime: 'image/png', sizeBytes: 1, uploadedBy,
+    }).returning())[0]!.id;
+  let bank: string;
+  beforeAll(async () => {
+    bank = (await t.db.insert(ledgerAccounts).values({ code: 'BANK:F', name: 'Bank', type: 'ASSET', kind: 'BANK' }).returning())[0]!.id;
+  });
+  const upi = (requestId: string, over: Partial<typeof payouts.$inferInsert> = {}) =>
+    payout(requestId, { mode: 'UPI', sourceAccountId: bank, beneficiaryUpi: 'kumar@okaxis', reference: `UPI${Math.floor(Math.random() * 1e9)}`, ...over });
+
+  it('I-1: a payout’s proof is one its preparer uploaded, never its checker (insert, attach and PAID)', async () => {
+    const acc2 = await mkStaff('9000000391');
+    const r = await request();
+    await expect(upi(r.id, { proofDocumentId: await proof(r.id, acc2) })).rejects.toSatisfy(isRaisedException);
+    const [p] = await upi(r.id, { proofDocumentId: await proof(r.id, acc1) });
+    await expect(t.db.update(payouts).set({ proofDocumentId: await proof(r.id, acc2) }).where(eq(payouts.id, p!.id))).rejects.toSatisfy(isRaisedException);
+  });
+  it('M-3: one UTR / UPI reference per live payout (case-insensitive); a cancelled payout frees it; cash is not checked', async () => {
+    const [a] = await upi((await request()).id, { reference: 'UTR42ABC' });
+    await expect(upi((await request()).id, { reference: 'utr42abc' })).rejects.toSatisfy(isUniqueViolation);
+    await t.db.update(payouts).set({ status: 'CANCELLED', cancelledBy: acc1, cancelledAt: new Date(), cancelReason: 'Wrong' }).where(eq(payouts.id, a!.id));
+    await upi((await request()).id, { reference: 'UTR42ABC' });
+    await payout((await request()).id, { reference: 'RCPT1' });
+    await payout((await request()).id, { reference: 'RCPT1' });
+  });
+  it('M-4: a cash payout comes from the cash account of its own branch', async () => {
+    const other = (await t.db.insert(branches).values({ code: 'B2F', name: 'Branch 2' }).returning())[0]!.id;
+    const otherCash = (await t.db.insert(ledgerAccounts).values({ code: 'CASH:B2F', name: 'Cash B2', type: 'ASSET', kind: 'CASH', branchId: other }).returning())[0]!.id;
+    await expect(payout((await request()).id, { sourceAccountId: otherCash })).rejects.toSatisfy(isRaisedException);
+    const [p] = await payout((await request()).id);
+    await expect(t.db.update(payouts).set({ branchId: other }).where(eq(payouts.id, p!.id))).rejects.toSatisfy(isRaisedException);
+  });
+  it('M-2: a native loan is refused under an "early v2" scheme row (a rule the reader would have to assume)', async () => {
+    const { dayCount: _d, ...early } = TEST_SCHEME_CONFIG_V2 as Record<string, unknown>;
+    const s = await insertTestScheme(t.db, concernId, early);
+    await expect(nativeLoan('GRC E1', s)).rejects.toSatisfy(isRaisedException);
+    await importedLoan('GRC E2', s);
+  });
+  it('M-2: once its DISBURSAL exists, a native loan’s scheme, principal, date and agreement version never change', async () => {
+    const l = await nativeLoan('GRC F1', { loanDate: '2026-11-28' });
+    await t.db.update(loans).set({ principalPaise: 200n }).where(eq(loans.id, l.id)); // not booked yet
+    await t.db.insert(loanEvents).values({ loanId: l.id, seq: 1, kind: 'DISBURSAL', eventDate: '2026-11-28', principalPaise: 200n, createdBy: acc1, payload: {} });
+    const other = await insertTestScheme(t.db, concernId); // a bookable scheme: only the freeze can refuse it
+    for (const change of [{ principalPaise: 300n }, { loanDate: '2026-11-29' }, other, { appraisalId: (await usedAppraisal()).id }]) {
+      await expect(t.db.update(loans).set(change).where(eq(loans.id, l.id)))
+        .rejects.toSatisfy((e: unknown) => isRaisedException(e) && /booked loan/.test(String((e as { cause?: Error }).cause?.message)));
+    }
+    await t.db.update(loans).set({ status: 'CLOSED' }).where(eq(loans.id, l.id)); // other columns still change (3b/4 lifecycle)
+  });
+  it('m5: one current generated document per loan and kind', async () => {
+    const l = await nativeLoan('GRC G1');
+    const doc = () => t.db.insert(documents).values({
+      customerId, loanId: l.id, type: 'LOAN_AGREEMENT', category: 'LOAN_AGREEMENT', s3Key: `vault/customers/${customerId}/generated/${crypto.randomUUID()}.pdf`,
+      sha256: 'c'.repeat(64), mime: 'application/pdf', sizeBytes: 1, uploadedBy: acc1,
+    });
+    await doc();
+    await expect(doc()).rejects.toSatisfy(isUniqueViolation);
   });
 });
