@@ -2,9 +2,9 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 
 /**
- * Stage 3a screens (placeholders from the contracts task until each track lands). Runs on all 6 viewports, light and
- * dark. Each page is opened by a user who may see it: the viewing MD (project default) or a Stage 3a viewer whose
- * session stage3a-auth.setup.ts saved.
+ * Stage 3a screens as an empty or not-found state (no data). Runs on all 6 viewports, light and dark. The filled
+ * screens are checked by stage3a-journey-a11y.spec.ts (light, and dark on the main screens). Each page is opened by a
+ * user who may see it: the viewing MD (project default) or a Stage 3a viewer whose session stage3a-auth.setup.ts saved.
  */
 const ID = '00000000-0000-4000-8000-000000000000';
 const GROUPS: { storageState?: string; pages: string[] }[] = [
