@@ -205,3 +205,28 @@ describe('free text never keeps an Aadhaar or PAN number (minor 2)', () => {
     expect(s!.duplicateOverrideReason).toBe('Brother; his PAN is ***');
   });
 });
+
+describe('a long import commit does not hold registrations for minutes (minor 6)', () => {
+  it('a registration waiting on the CID counter gives up after 5 seconds with a plain message', async () => {
+    const { counters } = await import('@mmgc/db');
+    const { CID_COUNTER } = await import('./cid');
+    let release!: () => void;
+    let locked = false;
+    const commit = t.db.transaction(async (tx) => {
+      await tx.select().from(counters).where(eq(counters.name, CID_COUNTER)).for('update');
+      locked = true;
+      await new Promise<void>((r) => { release = r; });
+    });
+    while (!locked) await new Promise((r) => setTimeout(r, 5));
+    const started = Date.now();
+    try {
+      await expect(registerCustomer(t.db, ops.actor, base())).rejects.toThrow(/An import is being committed/);
+      expect(Date.now() - started).toBeLessThan(9000);
+    } finally {
+      release();
+      await commit;
+    }
+    // Afterwards registration works again (the timeout was only for that wait).
+    await expect(registerCustomer(t.db, ops.actor, base())).resolves.toMatchObject({ cid: expect.stringMatching(/^CID/) });
+  }, 20_000);
+});

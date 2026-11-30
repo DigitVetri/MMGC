@@ -1,7 +1,7 @@
 // Owner: T2 (Customers & registration).
 import { z } from 'zod';
 import {
-  and, asc, auditLog, branches, count, customerPhones, customers, desc, eq, gte, ilike, inArray, isNull, isUniqueViolation, kycSecrets,
+  and, asc, auditLog, branches, count, customerPhones, customers, desc, eq, gte, ilike, inArray, isLockNotAvailable, isNull, isUniqueViolation, kycSecrets,
   ne, or, referralPartners, sql, type DbOrTx,
 } from '@mmgc/db';
 import {
@@ -440,7 +440,16 @@ export async function registerCustomer(db: DbOrTx, actor: Actor, input: unknown)
   return guardDuplicateDisclosure(db, actor, 'REGISTER', () => db.transaction(async (tx) => {
     // The CID counter row is locked until commit, so registrations run one at a time from here on and the duplicate
     // check below sees every customer committed before it (two people saving the same phone at once cannot both pass).
-    const cid = await nextCid(tx);
+    // Minor 6: an import commit holds this row for its whole run; wait at most 5 seconds for it, then say so.
+    await tx.execute(sql`SET LOCAL lock_timeout = '5s'`);
+    let cid: string;
+    try {
+      cid = await nextCid(tx);
+    } catch (e) {
+      if (isLockNotAvailable(e)) throw new ConflictError('An import is being committed right now. Try again in a minute.');
+      throw e;
+    }
+    await tx.execute(sql`SET LOCAL lock_timeout TO DEFAULT`);
     const candidates = await requireDuplicateOverride(tx, actor, {
       fullName: data.fullName,
       dob: data.dob ?? null,
