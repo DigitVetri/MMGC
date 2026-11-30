@@ -6,6 +6,7 @@
 // Limits not covered by resourceLimits — wasm and native (sharp, canvas) memory — are bounded by the input caps in the
 // worker (sharp limitInputPixels, pdf.js maxImageSize, canvas sides ≤ 3,600 px, photo SIZ ≤ 2,000 px).
 import { existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { QrUploadError } from './aadhaar-qr';
@@ -50,8 +51,14 @@ function dependencies(): Record<string, string> {
   return deps;
 }
 
+/**
+ * The worker script, by file path — never `new URL('./workers/…', import.meta.url)`, which the bundler would also publish
+ * as a public file under /_next/static/media (minor 5). From source (dev, tests) it sits next to this module; in the
+ * built server it is resolved through the package export, which next.config's outputFileTracingIncludes copies into
+ * the standalone output.
+ */
 function workerFile(): string {
-  const local = fileURLToPath(new URL('./workers/decode-worker.mjs', import.meta.url));
+  const local = join(dirname(fileURLToPath(import.meta.url)), 'workers', 'decode-worker.mjs');
   return existsSync(local) ? local : resolveDependency('@mmgc/kyc/decode-worker');
 }
 

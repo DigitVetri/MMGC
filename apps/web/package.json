@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "next dev --port 3200",
-    "build": "next build",
+    "build": "next build && node scripts/strip-public-server-sources.mjs",
     "start": "next start --port 3200",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test:e2e": "tsx e2e/reset-db.ts && playwright test"

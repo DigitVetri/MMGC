@@ -23,6 +23,10 @@ const nextConfig: NextConfig = {
       // pdf.js loads @napi-rs/canvas itself (its optional dependency, linked next to it by pnpm)
       '../../node_modules/.pnpm/pdfjs-dist@*/node_modules/@napi-rs/canvas/**',
       './node_modules/@cornerstonejs/codec-openjpeg/package.json', './node_modules/@cornerstonejs/codec-openjpeg/dist/openjpegjs_decode.js',
+      // Minor 5: the sandbox's worker script is started by file path (not bundled, and so never published under
+      // /_next/static/media); the standalone server resolves it through the package export. One standalone tree serves
+      // every route, so listing it here also covers the photo conversion and AI image preparation in server actions.
+      './node_modules/@mmgc/kyc/package.json', './node_modules/@mmgc/kyc/src/workers/decode-worker.mjs',
     ],
   },
   poweredByHeader: false,

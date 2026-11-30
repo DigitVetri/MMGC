@@ -30,6 +30,8 @@ export function runInWorker<T>(job: WorkerJob): Promise<T> {
   const release = slots().tryAcquire();
   if (!release) return Promise.reject(new DomainError('BUSY', 'The importer is busy with other files right now. Try again in a minute.'));
   return new Promise<T>((resolve, reject) => {
+    // The bundler turns this into a worker chunk (.next/server/chunks/…) and also drops a copy of the source into the
+    // public .next/static/media; `pnpm build` deletes that copy (scripts/strip-public-server-sources.mjs, minor 5).
     const w = new Worker(new URL('./import-worker.ts', import.meta.url), { workerData: job, resourceLimits: WORKER_LIMITS });
     let replied = false;
     const timer = setTimeout(() => {
