@@ -29,7 +29,7 @@ export { maskNameToInitials, maskPhone, maskPhonePartial, scrubPhones } from './
 /**
  * Audit actions that count toward a Compliance officer's daily reveal limit (setting customers.limits.revealsPerDay,
  * spec §2.2: every reveal is audited; a cap stops bulk harvesting): a vault number shown, or an ID-document image opened
- * — except an image opened from the verify flow while the document was pending (D1: purpose VERIFY, not counted).
+ * — except an officer's first opening of a pending document from the verify flow that day (D1 + m-a: purpose VERIFY).
  */
 export const REVEAL_AUDIT_ACTIONS = ['kyc.revealed', 'document.revealed'] as const;
 
@@ -46,7 +46,13 @@ export async function assertRevealBudget(tx: DbOrTx, actor: Actor): Promise<void
     .from(auditLog)
     .where(and(
       eq(auditLog.actorStaffId, actor.staffId), inArray(auditLog.action, [...REVEAL_AUDIT_ACTIONS]), gte(auditLog.at, since),
-      sql`not (${auditLog.action} = 'document.revealed' and coalesce(${auditLog.after}->>'purpose', '') = 'VERIFY')`,
+      // D1 + m-a: an officer's FIRST opening of a pending document to verify it, per document version per day, is free;
+      // opening the same document again to verify counts like any other reveal.
+      sql`not (${auditLog.action} = 'document.revealed' and coalesce(${auditLog.after}->>'purpose', '') = 'VERIFY' and not exists (
+        select 1 from audit_log earlier
+        where earlier.actor_staff_id = ${auditLog.actorStaffId} and earlier.action = 'document.revealed'
+          and earlier.entity_id = ${auditLog.entityId} and earlier.after->>'purpose' = 'VERIFY'
+          and earlier.at >= ${since} and earlier.seq < ${auditLog.seq}))`,
     ));
   if (n >= revealsPerDay) {
     throw new ConflictError(`You have reached today's limit of ${revealsPerDay} reveals. The limit resets tomorrow.`);

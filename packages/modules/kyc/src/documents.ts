@@ -300,8 +300,9 @@ export const VERIFY_REVEAL_REASON = 'Opened to verify the document';
  * (reason scrubbed, never a number, with its purpose). Returns when the reveal ends.
  * - purpose VIEW (default): a typed reason, counted in the same daily limit as number reveals (assertRevealBudget).
  * - purpose VERIFY (D1, decision 30 Nov): from the verify flow, only for a document still PENDING verification and only
- *   for someone who may verify it (documents.verify, two-person rule as verifyDocument). Not counted toward the daily
- *   limit; the reason is recorded automatically (VERIFY_REVEAL_REASON). A document no longer pending always counts.
+ *   for someone who may verify it (documents.verify, two-person rule as verifyDocument). The officer's first such opening
+ *   of this document today is not counted toward the daily limit (m-a: a repeat counts); the reason is recorded
+ *   automatically (VERIFY_REVEAL_REASON). A document no longer pending always counts.
  */
 export async function revealDocument(
   db: DbOrTx, actor: Actor, documentId: string, input: { reason?: string; purpose?: 'VIEW' | 'VERIFY' },
@@ -321,7 +322,12 @@ export async function revealDocument(
     }
   }
   await db.transaction(async (tx) => {
-    if (!verify) await assertRevealBudget(tx, actor);
+    // m-a: only the first verify-opening of this document by this officer today is free; a repeat counts.
+    const [again] = verify ? await tx.select({ seq: auditLog.seq }).from(auditLog).where(and(
+      eq(auditLog.actorStaffId, actor.staffId), eq(auditLog.action, 'document.revealed'), eq(auditLog.entityType, 'document'),
+      eq(auditLog.entityId, doc.id), sql`${auditLog.after}->>'purpose' = 'VERIFY'`, gte(auditLog.at, new Date(`${todayIST()}T00:00:00+05:30`)),
+    )).limit(1) : [];
+    if (!verify || again) await assertRevealBudget(tx, actor);
     await recordAudit(tx, {
       actorStaffId: actor.staffId, action: 'document.revealed', entityType: 'document', entityId: doc.id,
       after: { customerId: ref.id, cid: ref.cid, type: doc.type, version: doc.version, purpose: verify ? 'VERIFY' : 'VIEW' }, reason, ip: actor.ip,

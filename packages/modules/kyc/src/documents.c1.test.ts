@@ -101,8 +101,8 @@ describe('restricted document images (C1)', () => {
       const c = await newCustomer();
       const pending = await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type: 'PAN', file: jpeg() });
       const other = await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type: 'PASSBOOK', file: jpeg() });
-      // Several verify-openings, none counted: the one counted reveal of the day is still available afterwards.
-      for (const doc of [pending, other, pending]) await revealDocument(t.db, officer.actor, doc.documentId, { purpose: 'VERIFY' });
+      // The first verify-opening of each pending document is not counted: the one counted reveal of the day is still free.
+      for (const doc of [pending, other]) await revealDocument(t.db, officer.actor, doc.documentId, { purpose: 'VERIFY' });
       await expect(getDocumentFile(t.db, s3, officer.actor, pending.documentId)).resolves.toMatchObject({ mime: 'image/jpeg' });
       const [audit] = await t.db.select().from(auditLog).where(and(eq(auditLog.action, 'document.revealed'), eq(auditLog.entityId, pending.documentId), eq(auditLog.actorStaffId, officer.id)));
       expect(audit!.reason).toBe(VERIFY_REVEAL_REASON);
@@ -114,6 +114,24 @@ describe('restricted document images (C1)', () => {
       await verifyDocument(t.db, officer.actor, pending.documentId, { decision: 'VERIFIED' });
       await expect(revealDocument(t.db, officer.actor, pending.documentId, { purpose: 'VERIFY' })).rejects.toThrow(/not waiting for verification/);
       await expect(revealDocument(t.db, officer.actor, pending.documentId, { reason: REASON })).rejects.toThrow(/limit of 1 reveals/);
+    } finally {
+      await updateSetting(t.db, md.actor, 'customers.limits', { revealsPerDay: 20, dedupeChecksPerHour: 60, phonesPerCustomer: 5, aiReadsPerHour: 30 });
+    }
+  });
+
+  it('m-a: only the first verify-opening of a document per officer per day is free; opening it again counts', async () => {
+    const officer = await makeStaff(t.db, { roles: ['COMPLIANCE'] });
+    await updateSetting(t.db, md.actor, 'customers.limits', { revealsPerDay: 1, dedupeChecksPerHour: 60, phonesPerCustomer: 5, aiReadsPerHour: 30 });
+    try {
+      const c = await newCustomer();
+      const d = await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type: 'AADHAAR', file: jpeg() });
+      await revealDocument(t.db, officer.actor, d.documentId, { purpose: 'VERIFY' }); // free
+      await revealDocument(t.db, officer.actor, d.documentId, { purpose: 'VERIFY' }); // counted: uses the 1 of the day
+      await expect(revealDocument(t.db, officer.actor, d.documentId, { purpose: 'VERIFY' })).rejects.toThrow(/limit of 1 reveals/);
+      // Another officer's first opening of the same document is still free.
+      const second = await makeStaff(t.db, { roles: ['COMPLIANCE'] });
+      await revealDocument(t.db, second.actor, d.documentId, { purpose: 'VERIFY' });
+      await revealDocument(t.db, second.actor, d.documentId, { reason: REASON });
     } finally {
       await updateSetting(t.db, md.actor, 'customers.limits', { revealsPerDay: 20, dedupeChecksPerHour: 60, phonesPerCustomer: 5, aiReadsPerHour: 30 });
     }
