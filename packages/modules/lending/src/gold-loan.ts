@@ -14,8 +14,7 @@ import {
 } from '@mmgc/platform';
 import { assertFlaggedLoanPolicy } from './flagged';
 import { cancelRequest, raiseRequest, resubmitRequest } from '@mmgc/workflow';
-import { freeAppraisal } from './appraisal';
-import { currentGoldRates } from './gold-rates';
+import { approvedGoldRatesOn, freeAppraisal } from './appraisal';
 
 /** The settings `documents.checklists` entry the journey uses. */
 export const GOLD_LOAN_CHECKLIST_TYPE = 'GOLD_LOAN';
@@ -91,21 +90,22 @@ export interface JourneyRateCheck {
 
 /**
  * The purities of the appraisal's jewels whose pinned rate is not (or no longer) the approved rate of `rateDate`: same
- * order as currentGoldRates — decided, then proposed, then id — restricted to that date (booking, track D, checks the same).
+ * order as approvedGoldRatesOn (B) — decided, then proposed, then id — restricted to that date (booking, track D, checks the same).
  */
 async function revisedPurities(db: DbOrTx, appraisalId: string, rateDate: string): Promise<number[]> {
-  const [pinned, purities, current] = await Promise.all([
+  const [pinned, purities] = await Promise.all([
     db.select({ purity: appraisalGoldRates.purity, goldRateId: appraisalGoldRates.goldRateId, status: goldRates.status, rateDate: goldRates.rateDate })
       .from(appraisalGoldRates).innerJoin(goldRates, eq(goldRates.id, appraisalGoldRates.goldRateId))
       .where(eq(appraisalGoldRates.appraisalId, appraisalId)),
     db.selectDistinct({ purity: jewels.purityPpt }).from(jewels).where(eq(jewels.appraisalId, appraisalId)),
-    // TODO(G): swap to approvedGoldRatesOn(db, rateDate, purities) (track B's shared helper, same ordering) at integration.
-    currentGoldRates(db, rateDate),
   ]);
-  return purities.map((p) => p.purity).sort((x, y) => x - y).filter((purity) => {
+  const ps = purities.map((p) => p.purity).sort((x, y) => x - y);
+  // Track B's shared helper (integration): approved rates of exactly that date, latest decision first — as booking.
+  const current = await approvedGoldRatesOn(db, rateDate, ps);
+  return ps.filter((purity) => {
     const pin = pinned.find((p) => p.purity === purity);
     const approved = current.find((c) => c.purity === purity);
-    return !pin || pin.status !== 'APPROVED' || pin.rateDate !== rateDate || !approved || approved.rateDate !== rateDate || approved.id !== pin.goldRateId;
+    return !pin || pin.status !== 'APPROVED' || pin.rateDate !== rateDate || !approved || approved.id !== pin.goldRateId;
   });
 }
 

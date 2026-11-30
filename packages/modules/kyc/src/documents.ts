@@ -9,7 +9,7 @@ import {
   type DbOrTx,
 } from '@mmgc/db';
 import {
-  DOCUMENT_CATEGORIES, DOCUMENT_SOURCES, DOCUMENT_TYPES, DOCUMENT_TYPE_CATEGORY, addDays, isIsoDate, isRestrictedDocumentType, isUuid, isValidBankAccount,
+  CUSTOMER_UPLOAD_DOCUMENT_TYPES, DOCUMENT_CATEGORIES, DOCUMENT_SOURCES, DOCUMENT_TYPE_CATEGORY, LOAN_DOCUMENT_TYPES, addDays, isIsoDate, isRestrictedDocumentType, isUuid, isValidBankAccount,
   isValidPan, maskAccount, maskPan, normalisePan, todayIST,
   type DocumentCategory, type DocumentSource, type DocumentType, type VerificationStatus,
 } from '@mmgc/domain';
@@ -98,7 +98,8 @@ const fieldMap = z.record(z.string().regex(/^[a-zA-Z][a-zA-Z0-9]{0,39}$/), z.str
 
 const uploadSchema = z.object({
   customerId: z.string().min(1),
-  type: z.enum(DOCUMENT_TYPES, { message: 'Choose the document type.' }),
+  // Stage 3a: loan PDFs and payout proofs are filed by the system, never uploaded here.
+  type: z.enum(CUSTOMER_UPLOAD_DOCUMENT_TYPES, { message: 'Choose the document type.' }),
   category: z.enum(DOCUMENT_CATEGORIES).optional(),
   file: z.object({
     bytes: z.instanceof(Uint8Array, { message: 'Choose a file to upload.' }),
@@ -544,6 +545,10 @@ export async function verifyDocument(
   db: DbOrTx, actor: Actor, documentId: string, input: { decision: 'VERIFIED' | 'REJECTED'; reason?: string },
 ): Promise<void> {
   const { doc: seen, ref } = await loadDocument(db, actor, documentId, 'documents.verify');
+  // Stage 3a (integration): generated loan PDFs and payout proofs are not identity documents to verify.
+  if ((LOAN_DOCUMENT_TYPES as readonly string[]).includes(seen.type)) {
+    throw new ValidationError('Loan documents and payment proofs are not checked here: they come from the loan and its payout.');
+  }
   const p = parseInput(verifySchema, input);
   const selfVerified = seen.uploadedBy === actor.staffId;
   if (selfVerified && (await getSetting(db, 'documents.uploaderMayVerify')) !== true) throw new TwoPersonViolation('upload and verify the same document');

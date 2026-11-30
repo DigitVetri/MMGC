@@ -255,6 +255,18 @@ describe('confirmDocumentFields', () => {
 });
 
 describe('verifyDocument', () => {
+  it('E (integration): a generated loan document or a payout proof is not a KYC document — it is never verified', async () => {
+    const c = await newCustomer();
+    const [d] = await t.db.insert(documents).values({
+      customerId: c.id, type: 'LOAN_AGREEMENT', category: 'LOAN_AGREEMENT', s3Key: `vault/customers/${c.id}/generated/x.pdf`, sha256: 'e'.repeat(64),
+      mime: 'application/pdf', sizeBytes: 10, uploadedBy: ops.id,
+    }).returning();
+    await expect(verifyDocument(t.db, compliance.actor, d!.id, { decision: 'VERIFIED' })).rejects.toThrow(/not checked here/);
+    // Nor can anyone upload one on the Documents tab (the system files them).
+    for (const type of ['LOAN_AGREEMENT', 'APPRAISAL_SLIP', 'PAYOUT_RECEIPT', 'PAYMENT_PROOF']) {
+      await expect(uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type, file: jpeg() } as never)).rejects.toThrow(ValidationError);
+    }
+  });
   it('Compliance verifies or rejects with a reason; the uploader is told about a rejection', async () => {
     const c = await newCustomer();
     const r = await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type: 'AADHAAR', file: jpeg() });

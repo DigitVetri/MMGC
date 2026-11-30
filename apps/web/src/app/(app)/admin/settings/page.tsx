@@ -47,6 +47,13 @@ export default async function SettingsPage() {
       {section(t('language.title'), t('language.desc'), <DefaultLanguageForm {...get('customers.defaultLanguage')} />)}
       {section(t('importRetention.title'), t('importRetention.desc'), <ImportRetentionForm {...get('imports.rowDataRetentionDays')} />)}
       {section(t('company.title'), t('company.desc'), <CompanyForm {...get('company')} />)}
+      {/* Stage 3a: settings that live with their screens (each required with no default until an MD chooses). */}
+      {section(t('lending.appraisalTitle'), t('lending.appraisalDesc'), (
+        <Link href="/appraisals/settings" className={buttonClass('secondary')}>{t('lending.appraisalLink')}</Link>
+      ))}
+      {section(t('lending.escalationTitle'), t('lending.escalationDesc'), (
+        <Link href="/admin/workflow#escalation" className={buttonClass('secondary')}>{t('lending.escalationLink')}</Link>
+      ))}
       {/* Checklists have their own editor (one card per request type), owned by the documents module. */}
       {section(td('title'), td('subtitle'), (
         <Link href="/admin/document-checklists" className={buttonClass('secondary')}>{td('link')}</Link>

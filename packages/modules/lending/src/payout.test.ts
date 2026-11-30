@@ -7,7 +7,7 @@ import {
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { addDays, todayIST } from '@mmgc/domain';
 import {
-  ConflictError, ForbiddenError, SettingNotSetError, SettingUnreadableError, StaleEditError, TwoPersonViolation, ValidationError, updateSetting,
+  ConflictError, ForbiddenError, NotFoundError, SettingNotSetError, SettingUnreadableError, StaleEditError, TwoPersonViolation, ValidationError, updateSetting,
   withIdempotency,
 } from '@mmgc/platform';
 import { currentTemplate } from '@mmgc/pdf';
@@ -482,6 +482,12 @@ describe('queues and proof files', () => {
     const file = await getPayoutProofFile(t.db, s3, w.acc2.actor, p.id);
     expect([...file.bytes]).toEqual([...PNG]);
     await expect(getPayoutProofFile(t.db, s3, w.ops.actor, p.id)).rejects.toBeInstanceOf(ForbiddenError);
+    // The proof shows the customer's account number (a restricted image): Accounts open it only for the payout they act
+    // on — while it waits for its check — and every view is audited (Stage 2 re-check: a free view needs a per-item bound).
+    const views = await t.db.select().from(auditLog).where(and(eq(auditLog.action, 'payout.proof_viewed'), eq(auditLog.entityId, p.id)));
+    expect(views).toEqual([expect.objectContaining({ actorStaffId: w.acc2.id })]);
+    await t.db.update(payouts).set({ status: 'CANCELLED', cancelledBy: w.acc2.id, cancelledAt: new Date(), cancelReason: 'test' }).where(eq(payouts.id, p.id));
+    await expect(getPayoutProofFile(t.db, s3, w.acc2.actor, p.id)).rejects.toBeInstanceOf(NotFoundError);
     // A storage failure leaves no document row behind.
     failPut = true;
     const before = (await t.db.select().from(documents).where(eq(documents.customerId, w.customerId))).length;

@@ -16,7 +16,11 @@
     "VOTER_ID": "Voter ID",
     "DRIVING_LICENCE": "Driving licence",
     "PASSPORT": "Passport",
-    "OTHER": "Other document"
+    "OTHER": "Other document",
+    "LOAN_AGREEMENT": "Loan agreement",
+    "APPRAISAL_SLIP": "Appraisal slip",
+    "PAYOUT_RECEIPT": "Payout receipt",
+    "PAYMENT_PROOF": "Payment proof"
   },
   "categories": {
     "IDENTITY": "Identity",

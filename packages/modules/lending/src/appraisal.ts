@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import {
-  alias, and, appraisalGoldRates, appraisals, asc, customerEvents, customers, desc, eq, goldRates, inArray, isNull,
+  alias, and, appraisalGoldRates, appraisals, asc, concerns, customerEvents, customers, desc, eq, goldRates, inArray, isNull,
   jewels, loans, lte, ne, not, requests, schemeVersions, schemes, sql, staff, type DbOrTx,
 } from '@mmgc/db';
 import {
@@ -668,6 +668,8 @@ export async function schemeCandidates(db: DbOrTx, concernId?: string): Promise<
     .selectDistinctOn([schemes.id], { s: schemes, version: schemeVersions.version, config: schemeVersions.config })
     .from(schemes)
     .innerJoin(schemeVersions, eq(schemeVersions.schemeId, schemes.id))
+    // G-1 (controller rule): no lending under an inactive concern — its schemes are not offered.
+    .innerJoin(concerns, and(eq(concerns.id, schemes.concernId), eq(concerns.active, true)))
     .where(and(eq(schemes.loanType, 'GOLD'), eq(schemes.active, true), concernId ? eq(schemes.concernId, concernId) : undefined))
     .orderBy(schemes.id, desc(schemeVersions.version));
   const out: SchemeCandidate[] = [];

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { useFormatter, useTranslations } from 'next-intl';
-import { DOCUMENT_TYPES, addDays, type DocumentType } from '@mmgc/domain';
+import { CUSTOMER_UPLOAD_DOCUMENT_TYPES, LOAN_DOCUMENT_TYPES, addDays, type DocumentType } from '@mmgc/domain';
 import { Alert, Badge, Button, Card, EmptyState, Field, Input, Select, Textarea, buttonClass, cn, type BadgeTone } from '@mmgc/ui';
 import { ConfirmButton } from '@/components/confirm-button';
 import { useFormAction } from '@/components/use-form-action';
@@ -99,7 +99,7 @@ function UploadForm({ customerId, currentTypes, onUploaded }: { customerId: stri
         <Field label={t('upload.type')} htmlFor="doc-type" error={err.type} hint={type && currentTypes.has(type as DocumentType) && type !== 'OTHER' ? t('upload.replaces', { type: t(`types.${type as DocumentType}`) }) : undefined}>
           <Select id="doc-type" name="type" value={type} onChange={(e) => setType(e.target.value)} required>
             <option value="">{t('upload.chooseType')}</option>
-            {DOCUMENT_TYPES.map((d) => <option key={d} value={d}>{t(`types.${d}`)}</option>)}
+            {CUSTOMER_UPLOAD_DOCUMENT_TYPES.map((d) => <option key={d} value={d}>{t(`types.${d}`)}</option>)}
           </Select>
         </Field>
         <Field label={t('upload.expiry')} htmlFor="doc-expiry" hint={t('upload.expiryHint')} error={err.expiryDate}>
@@ -403,7 +403,7 @@ function DocumentItem({ doc, perms, aiOn, aadhaarQrVerified, currentStaffId, tod
           <div className="space-y-6">
             <FieldsForm doc={doc} canEdit={perms.upload} canIdNumbers={perms.idNumbers} aiOn={aiOn} aadhaarQrVerified={aadhaarQrVerified} />
             {/* Two-person rule: the uploader gets no verify form for their own upload unless the MD allows it (the server checks too). */}
-            {perms.verify && (doc.uploadedById !== currentStaffId || perms.selfVerify) && (
+            {perms.verify && !(LOAN_DOCUMENT_TYPES as readonly string[]).includes(doc.type) && (doc.uploadedById !== currentStaffId || perms.selfVerify) && (
               <>
                 {doc.restricted && perms.revealIds && doc.verificationStatus === 'PENDING' && !reveal.open && (
                   <OpenToVerify doc={doc} onRevealed={reveal.onRevealed} />

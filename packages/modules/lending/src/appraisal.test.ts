@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
-  actionItems, and, appraisalGoldRates, appraisals, auditLog, customerEvents, customers, eq, goldRates, isNull, jewels, requests, schemeVersions,
+  actionItems, and, appraisalGoldRates, appraisals, auditLog, concerns, customerEvents, customers, eq, goldRates, isNull, jewels, requests, schemeVersions,
   settings, type Db,
 } from '@mmgc/db';
 import { DEFAULT_GOLD_LOAN_CHAIN_VERSION } from '@mmgc/domain';
@@ -277,6 +277,14 @@ describe('schemeCandidates', () => {
     expect(byId.has(broken.schemeId)).toBe(false);
     expect(byId.get(goldSchemeId)).toMatchObject({ bookable: true, active: true });
     expect((await schemeCandidates(db, concern.id)).some((c) => c.schemeId === goldSchemeId)).toBe(false);
+  });
+  it('G-1: a scheme under an inactive concern is not offered (no lending under an inactive concern)', async () => {
+    const off = await seedConcern(db, 'OFF');
+    const s = await insertTestScheme(db, off.id);
+    expect((await schemeCandidates(db)).some((c) => c.schemeId === s.schemeId)).toBe(true);
+    await db.update(concerns).set({ active: false }).where(eq(concerns.id, off.id));
+    expect((await schemeCandidates(db)).some((c) => c.schemeId === s.schemeId)).toBe(false);
+    expect(await schemeCandidates(db, off.id)).toEqual([]);
   });
 });
 

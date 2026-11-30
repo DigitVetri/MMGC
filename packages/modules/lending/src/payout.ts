@@ -480,12 +480,16 @@ export async function getPayoutProofFile(db: DbOrTx, s3: S3, actor: Actor, payou
   if (!can(actor, 'payout.prepare') && !can(actor, 'payout.check')) throw new ForbiddenError();
   if (!z.uuid().safeParse(payoutId).success) throw new NotFoundError('This payout was not found.');
   const [row] = await db
-    .select({ branchId: payouts.branchId, s3Key: documents.s3Key, mime: documents.mime, name: documents.originalName })
+    .select({ branchId: payouts.branchId, status: payouts.status, documentId: documents.id, s3Key: documents.s3Key, mime: documents.mime, name: documents.originalName })
     .from(payouts)
     .innerJoin(documents, eq(documents.id, payouts.proofDocumentId))
     .where(eq(payouts.id, payoutId));
   if (!row) throw new NotFoundError('This payout has no proof attached.');
   if (!can(actor, 'payout.prepare', { branchId: row.branchId }) && !can(actor, 'payout.check', { branchId: row.branchId })) throw new NotFoundError();
+  // The proof shows the customer's account number (a restricted image, Compliance-only on the Documents tab). Here it
+  // is a per-item exemption: only this payout's proof, only while the payout waits for its check, every view audited.
+  if (row.status !== 'PREPARED') throw new NotFoundError('This payout is no longer waiting for its check. Compliance can open the proof from the customer’s documents.');
+  await recordAudit(db, { actorStaffId: actor.staffId, action: 'payout.proof_viewed', entityType: 'payout', entityId: payoutId, after: { documentId: row.documentId }, ip: actor.ip });
   const ext = PAYMENT_PROOF_MIME_TYPES[row.mime] ?? 'bin';
   return { bytes: await getObjectBytes(s3, filesBucket(), row.s3Key), mime: row.mime, name: safeFileName(row.name, `payment-proof.${ext}`) };
 }
