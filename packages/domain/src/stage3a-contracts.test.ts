@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DEFAULT_GOLD_LOAN_CHAIN, RAISER, accountCode, accrue, appraisalEligibilitySchema, appraisalValuationSchema, bestFit, chainDefinitionSchema,
-  CUSTOMER_UPLOAD_DOCUMENT_TYPES, DOCUMENT_TYPE_CATEGORY, DOCUMENT_TYPES, eligibilityForSchemes, formatGoldLotNo, goldLoanRequestDataSchema,
-  hasOnlyKnownPlaceholders, isBalanced, isValidHuid, netWeightMg, normaliseHuid, templateBodySchema, templatePlaceholders, valueGold,
+  DEFAULT_GOLD_LOAN_CHAIN, RAISER, accountCode, accrue, appraisalEligibilitySchema, appraisalValuationSchema, chainDefinitionSchema,
+  CUSTOMER_UPLOAD_DOCUMENT_TYPES, DOCUMENT_TYPE_CATEGORY, DOCUMENT_TYPES, formatGoldLotNo, goldLoanRequestDataSchema,
+  hasOnlyKnownPlaceholders, isBalanced, isValidHuid, netWeightMg, normaliseHuid, templateBodySchema, templatePlaceholders,
   ACCOUNT_CODE_PATTERN, ACCOUNT_KINDS, ACCOUNT_KIND_TYPES, APPRAISER_OF_RECORD, LEDGER_TXN_KINDS, LOAN_PAYOUT_PURPOSES, PAYOUT_PURPOSES,
   SchemeNotBookableError, TEMPLATE_PLACEHOLDERS_3A, UPI_ID_PATTERN, isAllowedAccountType, parseStoredSchemeConfig, type ChainDefinition,
 } from './index';
@@ -146,12 +146,8 @@ describe('templates', () => {
   });
 });
 
-describe('3a stubs', () => {
-  it('throw "not implemented" naming their track', () => {
-    expect(() => valueGold([], [])).toThrow('not implemented: 3a-B (valueGold)');
-    expect(() => eligibilityForSchemes({ rateDate: '', byPurity: [], totalNetMg: 0, metalValuePaise: 0n }, [], [])).toThrow('3a-B');
-    expect(() => bestFit([], 'HIGHEST_ELIGIBLE_AMOUNT', { safeBelowBps: 9000 })).toThrow('3a-B');
-  });
+describe('3a domain functions', () => {
+  // Every 3a domain stub is implemented (A: interest.*.test.ts, B: appraisal.test.ts) — no "not implemented" lines remain.
   it('accrue refuses a scheme version whose rules were assumed (upgraded v1), before anything else', () => {
     const v1 = {
       interestMethod: 'MONTHLY', rateBps: 300, monthCounting: 'DAYS_30', partMonth: 'PRO_RATA', minimumDays: 15, graceDays: 7, penalRateBps: 0,

@@ -1,0 +1,158 @@
+'use server';
+// Owner: 3a track B. Server actions for the appraisal queue and workbench.
+import { revalidatePath } from 'next/cache';
+import { redirect } from 'next/navigation';
+import { getTranslations } from 'next-intl/server';
+import { WeightParseError, parseGramsStrict } from '@mmgc/domain';
+import {
+  GOLD_PHOTO_MAX_BYTES, addJewel, addJewelPhoto, cancelAppraisal, completeAppraisal, findDuplicateJewels, getAppraisal, removeJewel,
+  reopenAppraisal, startAppraisal, takeAppraisal, updateJewel, withdrawAppraisalRequest,
+} from '@mmgc/lending';
+import { ValidationError } from '@mmgc/platform';
+import type { ActionState } from '@/lib/action-state';
+import { gatedAction, int, str } from '@/server/action';
+import { getDb } from '@/server/db';
+
+const P = 'appraisal.create' as const;
+
+function version(fd: FormData): number {
+  const v = int(fd, 'expectedVersion');
+  if (v === undefined) throw new ValidationError('The form could not be read. Reload the page and try again.');
+  return v;
+}
+
+const refresh = (id: string) => {
+  revalidatePath('/appraisals');
+  revalidatePath(`/appraisals/${id}`);
+};
+
+export async function startAppraisalAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: P, idempotency: { form: fd, action: 'appraisal.start' } }, async (u) => {
+    const { appraisalId } = await startAppraisal(getDb(), u.actor, { customerId: str(fd, 'customer') });
+    revalidatePath('/appraisals');
+    redirect(`/appraisals/${appraisalId}`);
+  });
+}
+
+export async function takeAppraisalAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: P, idempotency: { form: fd, action: 'appraisal.take' } }, async (u) => {
+    const id = str(fd, 'appraisalId');
+    await takeAppraisal(getDb(), u.actor, id, version(fd));
+    refresh(id);
+    redirect(`/appraisals/${id}`);
+  });
+}
+
+/** Grams typed by staff → mg, strictly ("12,345" is refused, never guessed), as a field error. */
+function grams(fd: FormData, name: string, field: string, optional = false): number {
+  const raw = str(fd, name);
+  if (optional && raw.trim() === '') return 0;
+  try {
+    return parseGramsStrict(raw);
+  } catch (e) {
+    if (e instanceof WeightParseError) throw new ValidationError('Please correct the highlighted fields.', { [field]: e.message });
+    throw e;
+  }
+}
+
+const num = (fd: FormData, name: string): number | null => {
+  const v = str(fd, name).trim();
+  return v === '' ? null : /^\d{1,3}$/.test(v) ? Number(v) : Number.NaN;
+};
+
+function jewelInput(fd: FormData) {
+  const errors: Record<string, string> = {};
+  let grossMg = 0;
+  let stoneMg = 0;
+  try { grossMg = grams(fd, 'gross', 'grossMg'); } catch (e) { if (e instanceof ValidationError) Object.assign(errors, e.fieldErrors); else throw e; }
+  try { stoneMg = grams(fd, 'stone', 'stoneMg', true); } catch (e) { if (e instanceof ValidationError) Object.assign(errors, e.fieldErrors); else throw e; }
+  if (Object.keys(errors).length) throw new ValidationError('Please correct the highlighted fields.', errors);
+  return {
+    description: str(fd, 'description'), category: str(fd, 'category'), grossMg, stoneMg,
+    declaredPurityPpt: num(fd, 'declared'), testedPurityPpt: num(fd, 'tested'), purityPpt: num(fd, 'valuedAt'),
+    testMethod: str(fd, 'testMethod'), purityOverrideReason: str(fd, 'overrideReason') || null, huid: str(fd, 'huid') || null,
+  };
+}
+
+export async function addJewelAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: P, idempotency: { form: fd, action: 'appraisal.addJewel' } }, async (u) => {
+    const id = str(fd, 'appraisalId');
+    await addJewel(getDb(), u.actor, id, jewelInput(fd));
+    refresh(id);
+    return { message: (await getTranslations('appraisal'))('jewels.added') };
+  });
+}
+
+export async function updateJewelAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: P, idempotency: { form: fd, action: 'appraisal.updateJewel' } }, async (u) => {
+    const id = str(fd, 'appraisalId');
+    await updateJewel(getDb(), u.actor, str(fd, 'jewelId'), jewelInput(fd), version(fd));
+    refresh(id);
+    return { message: (await getTranslations('appraisal'))('jewels.saved') };
+  });
+}
+
+export async function removeJewelAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: P, idempotency: { form: fd, action: 'appraisal.removeJewel' } }, async (u) => {
+    const id = str(fd, 'appraisalId');
+    await removeJewel(getDb(), u.actor, str(fd, 'jewelId'));
+    refresh(id);
+    return { message: (await getTranslations('appraisal'))('jewels.removed') };
+  });
+}
+
+/**
+ * Returns only HOW MANY other customers have a jewel with the same photo (duplicate hook): the appraiser is told to
+ * expect a check; who they are goes to Compliance (action item appraisal.duplicatePhoto).
+ */
+export async function addPhotoAction(_p: ActionState<{ duplicates: number }>, fd: FormData): Promise<ActionState<{ duplicates: number }>> {
+  return gatedAction({ permission: P, idempotency: { form: fd, action: 'appraisal.addPhoto' } }, async (u) => {
+    const id = str(fd, 'appraisalId');
+    const file = fd.get('photo');
+    if (!(file instanceof File)) throw new ValidationError('Choose a photo.', { photo: 'Choose a photo' });
+    // Refuse an oversized upload before reading it into memory.
+    if (file.size > GOLD_PHOTO_MAX_BYTES) throw new ValidationError('The photo is larger than 10 MB.', { photo: 'The photo is larger than 10 MB' });
+    const db = getDb();
+    const r = await addJewelPhoto(db, u.actor, str(fd, 'jewelId'), { bytes: new Uint8Array(await file.arrayBuffer()), mime: file.type });
+    const a = await getAppraisal(db, u.actor, id);
+    const hits = await findDuplicateJewels(db, u.actor, r.sha256, a.customerId);
+    refresh(id);
+    return { message: (await getTranslations('appraisal'))('jewels.photoAdded'), data: { duplicates: new Set(hits.map((h) => h.customerId)).size } };
+  });
+}
+
+export async function completeAppraisalAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: P, idempotency: { form: fd, action: 'appraisal.complete' } }, async (u) => {
+    const id = str(fd, 'appraisalId');
+    await completeAppraisal(getDb(), u.actor, id, version(fd));
+    refresh(id);
+    return { message: (await getTranslations('appraisal'))('complete.done') };
+  });
+}
+
+export async function reopenAppraisalAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: P, idempotency: { form: fd, action: 'appraisal.reopen' } }, async (u) => {
+    const id = str(fd, 'appraisalId');
+    await reopenAppraisal(getDb(), u.actor, id, version(fd));
+    refresh(id);
+    return { message: (await getTranslations('appraisal'))('complete.reopened') };
+  });
+}
+
+export async function cancelAppraisalAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: P, idempotency: { form: fd, action: 'appraisal.cancel' } }, async (u) => {
+    const id = str(fd, 'appraisalId');
+    await cancelAppraisal(getDb(), u.actor, id, str(fd, 'reason'));
+    refresh(id);
+    return { message: (await getTranslations('appraisal'))('cancel.done') };
+  });
+}
+
+export async function withdrawRequestAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: 'requests.raise', idempotency: { form: fd, action: 'appraisal.withdraw' } }, async (u) => {
+    const id = str(fd, 'appraisalId');
+    await withdrawAppraisalRequest(getDb(), u.actor, id, str(fd, 'reason'));
+    refresh(id);
+    return { message: (await getTranslations('appraisal'))('withdraw.done') };
+  });
+}
