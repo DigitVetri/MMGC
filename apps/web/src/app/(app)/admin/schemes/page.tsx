@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { getFormatter, getTranslations } from 'next-intl/server';
 import { NotFoundError, getSetting, listConcerns } from '@mmgc/platform';
 import { getScheme, listSchemes } from '@mmgc/lending';
-import { formatBps, isUuid, type SchemeConfig } from '@mmgc/domain';
+import { formatBps, isBookableSchemeConfig, isUuid, todayIST } from '@mmgc/domain';
 import { Alert, PageHeader, buttonClass } from '@mmgc/ui';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
@@ -31,6 +31,7 @@ export default async function SchemesPage({ searchParams }: { searchParams: SP }
     }
   }
   const concernOptions = concerns.map((c) => ({ id: c.id, code: c.code }));
+  const today = todayIST();
   return (
     <div className="space-y-4">
       <PageHeader
@@ -42,12 +43,14 @@ export default async function SchemesPage({ searchParams }: { searchParams: SP }
         <SchemeList
           rows={schemes.map((s) => ({
             id: s.id, code: s.code, name: s.name, concernCode: s.concernCode, loanType: s.loanType,
-            interestMethod: s.config.interestMethod, rateBps: s.config.rateBps, maxLtvBps: s.config.maxLtvBps, version: s.version, active: s.active,
+            interestBasis: s.config?.config.interestBasis ?? null, rateBps: s.config?.config.rateBps ?? null,
+            maxLtvBps: s.config?.config.maxLtvBps ?? null, version: s.version, active: s.active,
+            needsUpgrade: s.config !== null && !isBookableSchemeConfig(s.config), unreadable: s.config === null,
           }))}
           panelTitle={sp.open === 'new' ? t('add') : selected?.name ?? (missing ? t('notFoundTitle') : '')}
         >
           {sp.open === 'new' ? (
-            <SchemeForm mode="create" concerns={concernOptions} purities={purities} />
+            <SchemeForm mode="create" concerns={concernOptions} purities={purities} today={today} />
           ) : selected ? (
             <div className="space-y-8">
               <section className="space-y-3">
@@ -56,7 +59,7 @@ export default async function SchemesPage({ searchParams }: { searchParams: SP }
                   key={selected.id}
                   formKey={selected.version}
                   mode="version" schemeId={selected.id} nextVersion={selected.version + 1} loanType={selected.loanType}
-                  config={selected.config} concerns={concernOptions} purities={purities}
+                  config={selected.config} configError={selected.configError} concerns={concernOptions} purities={purities} today={today}
                 />
               </section>
               <section className="space-y-2">
@@ -66,7 +69,10 @@ export default async function SchemesPage({ searchParams }: { searchParams: SP }
                     <li key={v.version} className="text-muted">
                       {t('versionLine', { version: v.version, name: v.createdByName ?? '—', date: format.dateTime(v.createdAt, { dateStyle: 'medium', timeStyle: 'short' }) })}
                       {' · '}
-                      {t((v.config as SchemeConfig).interestMethod === 'MONTHLY' ? 'perMonth' : 'perYear', { rate: formatBps((v.config as SchemeConfig).rateBps) })}
+                      {v.config
+                        ? t(v.config.config.interestBasis === 'MONTHLY_RATE' ? 'perMonth' : 'perYear', { rate: formatBps(v.config.config.rateBps) })
+                        : t('unreadableBadge')}
+                      {v.config && !isBookableSchemeConfig(v.config) && ` · ${t('upgradeBadge')}`}
                     </li>
                   ))}
                 </ul>
