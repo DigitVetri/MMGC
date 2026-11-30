@@ -10,7 +10,7 @@ import {
 } from '@mmgc/domain';
 import {
   ALL_BRANCH_ROLES, ConflictError, ForbiddenError, NotFoundError, StaleEditError, TwoPersonViolation, ValidationError, assertCan,
-  branchScope, can, createActionItem, getSetting, getSettingStrict, parseInput, recordAudit, rolesWith, toAuditJson, type Actor,
+  branchScope, can, createActionItem, getRequiredSetting, getSetting, parseInput, recordAudit, rolesWith, toAuditJson, type Actor,
 } from '@mmgc/platform';
 import { z } from 'zod';
 import { getChain } from './chains';
@@ -144,8 +144,9 @@ async function lockRequest(tx: DbOrTx, id: string): Promise<RequestRow> {
 async function stepContext(tx: DbOrTx, chain: ChainDefinition, amountPaise: bigint | null, fromIndex = 0): Promise<StepContext> {
   const limits: StepContext['limits'] = {};
   for (const key of chainLimitSettings({ ...chain, steps: chain.steps.slice(fromIndex) })) {
-    // Money limits fail closed (D6): an unreadable stored value throws instead of falling back to the default.
-    if (key === 'approval.limits.ohMaxPaise') limits[key] = BigInt((await getSettingStrict(tx, 'approval.limits')).ohMaxPaise);
+    // Money limits fail closed (D6): an unreadable stored value throws SettingUnreadableError; approval.limits is required
+    // with no default (integration), so while no MD has set it SettingNotSetError refuses in plain words.
+    if (key === 'approval.limits.ohMaxPaise') limits[key] = BigInt((await getRequiredSetting(tx, 'approval.limits')).ohMaxPaise);
   }
   return { amountPaise, limits };
 }
@@ -299,7 +300,7 @@ async function assertMayDecide(tx: DbOrTx, actor: Actor, r: RequestRow, step: Ch
  * Raises and submits a request (requests.raise; branch = the customer's). Validates `input` (RaiseRequestInput) and its
  * data per type, pins the current chain version (frozen for the request's life — DB guard), asks evaluatePolicies
  * (null in 3a), moves to the first step whose `when` holds (writing STEP_SKIPPED for the others; `when` limits such as
- * approval.limits are read with getSettingStrict — fail closed), sets step_started_at = now and sla_due_at from
+ * approval.limits is read with getRequiredSetting — fail closed, refused while unset), sets step_started_at = now and sla_due_at from
  * sla.hours[step.slaKey], creates the
  * My-actions item `workflow.stepPending` (dedupeKey `workflow.step:<requestId>:<round>:<step>`), history SUBMITTED,
  * customer event REQUEST_RAISED, audit 'request.raised'. Ref from nextRequestRef. May run inside a caller's transaction.

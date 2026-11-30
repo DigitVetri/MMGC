@@ -28,7 +28,8 @@
   "approval": {
     "title": "Approval limits",
     "desc": "Loans up to this amount can be approved by the OH. Larger ones need an MD.",
-    "ohMax": "OH can approve up to (₹)"
+    "ohMax": "OH can approve up to (₹)",
+    "notSet": "Not set yet. Loan requests cannot be raised until an MD sets the OH approval limit."
   },
   "cash": {
     "title": "Cash limits",

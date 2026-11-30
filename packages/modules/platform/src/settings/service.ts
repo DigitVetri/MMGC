@@ -57,7 +57,7 @@ export async function getSettingStrict<K extends SettingKey>(db: DbOrTx, key: K)
 /** A required setting (no default) has not been saved by an MD yet; the feature that needs it waits for it. */
 export class SettingNotSetError extends DomainError {
   constructor(public readonly key: SettingKey) {
-    super('SETTING_NOT_SET', `An MD must choose the "${key}" setting in Settings before this can be used.`);
+    super('SETTING_NOT_SET', SETTINGS[key].notSetMessage ?? `An MD must choose the "${key}" setting in Settings before this can be used.`);
   }
 }
 

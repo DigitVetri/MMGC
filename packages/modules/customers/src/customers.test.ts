@@ -9,6 +9,7 @@ import {
   DuplicateCustomerError, addCustomerPhone, customerLoanSummaries, findDuplicateCandidates, getCustomer,
   listCustomers, listKycMasked, maskNameToInitials, maskPhone, registerCustomer, revealKycSecret, updateCustomer, updateCustomerPhone,
 } from './customers';
+import { testImportBatch } from './test-fixtures';
 
 // Verhoeff check digit so tests can make as many valid (synthetic) Aadhaar numbers as they need.
 const D = [
@@ -405,8 +406,10 @@ describe('customerLoanSummaries', () => {
     const r = await registerCustomer(t.db, ops.actor, base());
     const [concern] = await t.db.insert(concerns).values({ code: 'GRC', name: 'GRC' }).onConflictDoNothing().returning();
     const concernId = concern?.id ?? (await t.db.select().from(concerns))[0]!.id;
-    const [l1] = await t.db.insert(loans).values({ customerId: r.customerId, concernId, type: 'GOLD', subHead: 'GRC 1', principalPaise: 100_000_00n, source: 'NATIVE' }).returning();
-    const [l2] = await t.db.insert(loans).values({ customerId: r.customerId, concernId, type: 'BIKE', subHead: 'GRC 2', principalPaise: 50_000_00n, source: 'NATIVE', status: 'CLOSED' }).returning();
+    // Imported loans (an OPENING_BALANCE event); native loans are booked by the payout check since Stage 3a.
+    const importBatchId = await testImportBatch(t.db);
+    const [l1] = await t.db.insert(loans).values({ customerId: r.customerId, concernId, type: 'GOLD', subHead: 'GRC 1', principalPaise: 100_000_00n, source: 'IMPORT', importBatchId }).returning();
+    const [l2] = await t.db.insert(loans).values({ customerId: r.customerId, concernId, type: 'BIKE', subHead: 'GRC 2', principalPaise: 50_000_00n, source: 'IMPORT', importBatchId, status: 'CLOSED' }).returning();
     await t.db.insert(loanEvents).values([
       { loanId: l1!.id, seq: 1, kind: 'OPENING_BALANCE', eventDate: '2026-11-01', principalPaise: 80_000_00n, interestPaise: 1_234_56n, payload: { monthsDue: 1, lastPaidDate: null, lastPaidPaise: null } },
       { loanId: l2!.id, seq: 1, kind: 'OPENING_BALANCE', eventDate: '2026-11-01', principalPaise: 0n, interestPaise: 0n, payload: { monthsDue: 0, lastPaidDate: null, lastPaidPaise: null } },

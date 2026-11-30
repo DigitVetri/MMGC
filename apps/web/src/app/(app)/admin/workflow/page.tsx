@@ -20,8 +20,10 @@ export default async function WorkflowAdminPage() {
   const format = await getFormatter();
   const db = getDb();
   // The preview shows the limit the engine will use: read strictly (an unreadable stored limit puts approvals on hold).
+  // approval.limits is required with no default: null (not set yet) is told apart from an unreadable stored value.
+  let limitsUnreadable = false;
   const limits = await getSettingStrict(db, 'approval.limits').catch((e: unknown) => {
-    if (e instanceof SettingUnreadableError) return null;
+    if (e instanceof SettingUnreadableError) { limitsUnreadable = true; return null; }
     throw e;
   });
   const [sla, settingRows] = await Promise.all([getSetting(db, 'sla.hours'), listSettings(db)]);
@@ -55,8 +57,10 @@ export default async function WorkflowAdminPage() {
               </div>
             ))}
           </div>
-        ) : (
+        ) : limitsUnreadable ? (
           <Alert tone="danger">{ta('limitsUnreadable')}</Alert>
+        ) : (
+          <Alert tone="warn">{ta('limitsNotSet')}</Alert>
         )}
         <p className="text-xs text-muted">{ta('previewHint')} {ta('slaPlaceholder')}</p>
         <div className="overflow-x-auto rounded-xl border border-line focus-visible:outline-2 focus-visible:outline-accent" tabIndex={0} role="region" aria-label={ta('previewTitle')}>

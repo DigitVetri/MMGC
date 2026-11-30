@@ -25,7 +25,7 @@ const template = z
 export const MAX_PHONES_HARD_CAP = 10;
 
 function def<S extends z.ZodType>(schema: S, defaultValue: z.output<S>) {
-  return { schema, default: defaultValue, required: false as const };
+  return { schema, default: defaultValue, required: false as const, notSetMessage: undefined };
 }
 
 /**
@@ -33,8 +33,8 @@ function def<S extends z.ZodType>(schema: S, defaultValue: z.output<S>) {
  * as null until an MD saves it; services read it with getRequiredSetting (SettingNotSetError while unset) and the
  * screen that depends on it shows "an MD must choose … in Settings" instead of guessing. Null can never be saved.
  */
-function required<S extends z.ZodType>(schema: S) {
-  return { schema, default: null, required: true as const };
+function required<S extends z.ZodType>(schema: S, notSetMessage?: string) {
+  return { schema, default: null, required: true as const, notSetMessage };
 }
 
 /** Every business rule MMGC's admin can change. Add new keys here. */
@@ -50,9 +50,13 @@ export const SETTINGS = {
     { name: 'MMGC', legalName: 'Max O Max Gold Consulting Pvt. Ltd.', address: 'Coimbatore, Tamil Nadu', phone: '', gstin: '' },
   ),
   'ltv.bands': def(ltvBandsSchema, { safeBelowBps: 9000, watchBelowBps: 10000, highBelowBps: 12000 }),
-  'approval.limits': def(
+  /**
+   * The OH approves loan requests up to ohMaxPaise; above it the MD approves. Required, no default (Stage 3a
+   * integration: the Stage 1 ₹2,00,000 was an assumed MMGC number) — raising a request is refused until an MD sets it.
+   */
+  'approval.limits': required(
     z.object({ ohMaxPaise: positivePaise }),
-    { ohMaxPaise: '20000000' }, // OH approves up to ₹2,00,000; above that the MD approves.
+    'An MD must set the OH approval limit in Settings before loan requests can be raised.',
   ),
   'cash.limits': def(
     z.object({ receiptBlockAtPaise: positivePaise, loanCashBlockAtPaise: positivePaise }),
@@ -144,7 +148,7 @@ export const SETTINGS = {
    * Stage 3a: the oldest gold rate a loan may be booked on, in days before the booking date (0 = the booking day's
    * rate only). Required, no default — booking refuses until an MD sets it.
    */
-  'appraisal.maxRateAgeDays': required(z.number().int('Enter whole days').min(0, 'Enter 0 or more days').max(30, 'At most 30 days')),
+  'appraisal.maxRateAgeDays': required(z.number().int('Enter whole days').min(0, 'Enter 0 or more days').max(365, 'At most 365 days')),
   /** Stage 3a: jewel categories offered on the appraisal screen (jewels.category stores the code). */
   'appraisal.jewelCategories': def(
     z

@@ -46,7 +46,7 @@ describe('listCustomerLoans', () => {
     expect(rows.map((r) => r.subHead)).toEqual(['GRC 5970', 'GRC 5971', 'MAX590', 'MAX578']);
     const first = rows[0]!;
     expect(first).toMatchObject({
-      concernCode: 'GRC', type: 'GOLD', legacySno: '12', status: 'OPEN', source: 'NATIVE', principalPaise: 10_000_000n,
+      concernCode: 'GRC', type: 'GOLD', legacySno: '12', status: 'OPEN', source: 'IMPORT', principalPaise: 10_000_000n,
       roiBpsPerMonth: 200, loanDate: '2025-04-01', followByName: 'Dheepak', supportName: null,
     });
     expect(first.balance).toMatchObject({ principalPaise: 8_000_000n, interestPaise: 120_050n, totalPaise: 8_120_050n, asOf: '2026-11-01', monthsDue: 2, lastPaidPaise: 150_000n });

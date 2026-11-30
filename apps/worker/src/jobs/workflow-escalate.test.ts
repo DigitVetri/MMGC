@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import { appraisals, customers, eq, requests } from '@mmgc/db';
+import { appraisals, customers, eq, requests, settings } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { makeStaff, seedBranch } from '@mmgc/platform/testing';
 import { raiseRequest } from '@mmgc/workflow';
@@ -14,6 +14,9 @@ it('is the every-minute workflow.escalate job and escalates an overdue step (fak
   expect(WORKFLOW_ESCALATE_CRON).toBe('* * * * *');
   const ops = await makeStaff(t.db, { roles: ['OPERATIONS'] });
   const valuer = await makeStaff(t.db, { roles: ['APPRAISER'] });
+  const md = await makeStaff(t.db, { roles: ['MD'] });
+  // approval.limits is required with no default: the test world sets it (test value).
+  await t.db.insert(settings).values({ key: 'approval.limits', version: 1, value: { ohMaxPaise: '20000000' }, createdBy: md.id });
   const branch = await seedBranch(t.db);
   const [c] = await t.db.insert(customers).values({ cid: 'CID0001', branchId: branch.id, fullName: 'Kumar', nameNormalised: 'kumar' }).returning();
   const [a] = await t.db.insert(appraisals).values({ customerId: c!.id, branchId: branch.id, appraiserStaffId: valuer.id }).returning();

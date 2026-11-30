@@ -10,7 +10,7 @@ import { escalateOverdue } from './escalation';
 import {
   completePayoutStep, decideStep, getRequest, listRequests, payoutStepEligibility, raiseRequest, reassignRequest, resubmitRequest,
 } from './requests';
-import { goldLoanData, goldLoanInput, makeAppraisal, makeCustomer } from './test-helpers';
+import { goldLoanData, goldLoanInput, makeAppraisal, makeCustomer, setApprovalLimit } from './test-helpers';
 
 // Track C review fixes (c-review-fixes.md items 2–4, 7–9, 11, 13).
 let t: TestDb;
@@ -34,6 +34,7 @@ beforeAll(async () => {
   oh = await makeStaff(t.db, { roles: ['OH'] });
   oh2 = await makeStaff(t.db, { roles: ['OH'] });
   md = await makeStaff(t.db, { roles: ['MD'] });
+  await setApprovalLimit(t.db, md.id); // required, no default (test value)
   acc1 = await makeStaff(t.db, { roles: ['ACCOUNTS'] });
   acc2 = await makeStaff(t.db, { roles: ['ACCOUNTS'] });
   customer = await makeCustomer(t.db);

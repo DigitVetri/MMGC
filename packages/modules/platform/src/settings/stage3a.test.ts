@@ -13,14 +13,22 @@ describe('Stage 3a setting keys', () => {
     expect(() => parseSettingValue('workflow.escalation', { personAfterHours: 0, departmentHeadAfterHours: 5, ohAfterHours: 4 })).toThrow(ValidationError);
     expect(() => parseSettingValue('workflow.escalation', { personAfterHours: 3, departmentHeadAfterHours: 2, ohAfterHours: 4 })).toThrow(ValidationError);
   });
-  it('required settings have no default: best-fit rule, gold-rate age, role departments', () => {
-    expect([...REQUIRED_SETTING_KEYS].sort()).toEqual(['appraisal.bestFitRule', 'appraisal.maxRateAgeDays', 'org.roleDepartments']);
+  it('required settings have no default: approval limit, best-fit rule, gold-rate age, role departments', () => {
+    // approval.limits (integration): the Stage 1 ₹2,00,000 OH limit was an assumed MMGC number, so it has no default.
+    expect([...REQUIRED_SETTING_KEYS].sort()).toEqual(['appraisal.bestFitRule', 'appraisal.maxRateAgeDays', 'approval.limits', 'org.roleDepartments']);
     for (const k of REQUIRED_SETTING_KEYS) expect(SETTINGS[k].default).toBeNull();
     expect(parseSettingValue('appraisal.bestFitRule', 'LOWEST_RATE')).toBe('LOWEST_RATE');
     expect(() => parseSettingValue('appraisal.bestFitRule', null)).toThrow(ValidationError);
     expect(() => parseSettingValue('appraisal.bestFitRule', 'HIGHEST')).toThrow(ValidationError);
     expect(parseSettingValue('appraisal.maxRateAgeDays', 0)).toBe(0);
     expect(() => parseSettingValue('appraisal.maxRateAgeDays', -1)).toThrow(ValidationError);
+    // Bound 0–365 (integration: the 30-day cap was an assumption).
+    expect(parseSettingValue('appraisal.maxRateAgeDays', 365)).toBe(365);
+    expect(() => parseSettingValue('appraisal.maxRateAgeDays', 366)).toThrow(ValidationError);
+    expect(() => parseSettingValue('appraisal.maxRateAgeDays', 1.5)).toThrow(ValidationError);
+    expect(parseSettingValue('approval.limits', { ohMaxPaise: '5000000' })).toEqual({ ohMaxPaise: '5000000' });
+    expect(() => parseSettingValue('approval.limits', null)).toThrow(ValidationError);
+    expect(() => parseSettingValue('approval.limits', { ohMaxPaise: '0' })).toThrow(ValidationError);
     expect(parseSettingValue('org.roleDepartments', { APPRAISER: 'APPRAISAL', ACCOUNTS: 'ACCOUNTS' })).toEqual({ APPRAISER: 'APPRAISAL', ACCOUNTS: 'ACCOUNTS' });
     expect(() => parseSettingValue('org.roleDepartments', {})).toThrow(ValidationError);
     expect(() => parseSettingValue('org.roleDepartments', { NOBODY: 'APPRAISAL' })).toThrow(ValidationError);
@@ -46,7 +54,8 @@ describe('getSettingStrict (D6: limits fail closed)', () => {
   afterAll(async () => { await t.drop(); });
 
   it('returns the default when never saved, and the stored value when valid', async () => {
-    expect(await getSettingStrict(t.db, 'approval.limits')).toEqual({ ohMaxPaise: '20000000' });
+    expect(await getSettingStrict(t.db, 'cash.limits')).toEqual({ receiptBlockAtPaise: '20000000', loanCashBlockAtPaise: '2000000' });
+    expect(await getSettingStrict(t.db, 'approval.limits')).toBeNull(); // required: no default
     await t.db.insert(settings).values({ key: 'approval.limits', version: 1, value: { ohMaxPaise: '5000000' } });
     expect(await getSettingStrict(t.db, 'approval.limits')).toEqual({ ohMaxPaise: '5000000' });
   });
@@ -69,6 +78,11 @@ describe('getRequiredSetting (no default until an MD chooses)', () => {
     expect(err).toBeInstanceOf(SettingNotSetError);
     expect((err as SettingNotSetError).code).toBe('SETTING_NOT_SET');
     expect((err as Error).message).toMatch(/MD/);
+  });
+  it('names what waits in plain words (approval limit)', async () => {
+    const err = await getRequiredSetting(t.db, 'approval.limits').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SettingNotSetError);
+    expect((err as Error).message).toBe('An MD must set the OH approval limit in Settings before loan requests can be raised.');
   });
   it('returns the saved value, and fails closed on an unreadable one', async () => {
     await t.db.insert(settings).values({ key: 'appraisal.maxRateAgeDays', version: 1, value: 1 });

@@ -58,6 +58,20 @@ export const ACTION_ITEM_KINDS = {
   'security.repeatedLocks': { manualDone: false },
   'security.unknownIpThrottled': { manualDone: false },
   'security.noAadhaarCertificate': { manualDone: false },
+  // Stage 3a. Waiting appraisals close when taken / withdrawn / cancelled; the hand-back (completed) also closes when the
+  // appraisal is used, reopened or cancelled, but the person may dismiss it (a customer who walks away clears nothing).
+  'appraisal.waiting': { manualDone: false },
+  'appraisal.completed': { manualDone: true },
+  // Compliance reviews a photo seen on another customer's jewel; no system condition clears it (the close is audited).
+  'appraisal.duplicatePhoto': { manualDone: true },
+  // Approval steps: closed by the decision, the reassignment, the resubmit / cancel, or a run with nothing blocked.
+  'workflow.stepPending': { manualDone: false },
+  'workflow.stepOverdue': { manualDone: false },
+  'workflow.escalated': { manualDone: false },
+  'workflow.escalationBlocked': { manualDone: false },
+  'workflow.returned': { manualDone: false },
+  // Closed when the MD approves or rejects the reversal.
+  'ledger.reversalRequested': { manualDone: false },
 } as const satisfies Record<string, { manualDone: boolean }>;
 export type ActionItemKind = keyof typeof ACTION_ITEM_KINDS;
 

@@ -225,7 +225,8 @@
     "noAudit": "No changes yet.",
     "placeholderNotice": "The approval chain, step deadlines and escalation hours are placeholders until MMGC confirms them.",
     "limitsUnreadable": "The OH approval limit in Settings cannot be read, so approvals above and below it are on hold. Ask an MD to open Settings and save it again.",
-    "slaPlaceholder": "Step deadlines come from Settings (SLA hours) — placeholders until MMGC confirms them."
+    "slaPlaceholder": "Step deadlines come from Settings (SLA hours) — placeholders until MMGC confirms them.",
+    "limitsNotSet": "The OH approval limit is not set yet, so loan requests cannot be raised. An MD sets it in Settings → Approval limits."
   },
   "escalationSettings": {
     "title": "Overdue steps",

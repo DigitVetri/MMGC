@@ -2,13 +2,13 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { actionItems, and, appraisals, approvals, asc, customerEvents, eq, isNull, requestHistory, requests, settings } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import {
-  ConflictError, ForbiddenError, NotFoundError, SettingUnreadableError, StaleEditError, TwoPersonViolation, ValidationError, listAudit,
+  ConflictError, ForbiddenError, NotFoundError, SettingNotSetError, SettingUnreadableError, StaleEditError, TwoPersonViolation, ValidationError, listAudit,
 } from '@mmgc/platform';
 import { makeStaff, type TestStaff } from '@mmgc/platform/testing';
 import {
   cancelRequest, completePayoutStep, decideStep, getRequest, listRequests, raiseRequest, reassignRequest, resubmitRequest,
 } from './requests';
-import { goldLoanInput, makeAppraisal, makeCustomer, makeStaffIn } from './test-helpers';
+import { goldLoanInput, makeAppraisal, makeCustomer, makeStaffIn, setApprovalLimit } from './test-helpers';
 
 let t: TestDb;
 let ops: TestStaff;
@@ -36,6 +36,7 @@ beforeAll(async () => {
   acc1 = await makeStaff(t.db, { roles: ['ACCOUNTS'], name: 'Lakshmi' });
   acc2 = await makeStaff(t.db, { roles: ['ACCOUNTS'], name: 'Ravi' });
   customer = await makeCustomer(t.db);
+  await setApprovalLimit(t.db, md.id); // required, no default: every test world sets it explicitly
 });
 afterAll(async () => { await t.drop(); });
 
@@ -272,8 +273,23 @@ describe('reads', () => {
 });
 
 describe('approval limits fail closed', () => {
+  it('raising is refused in plain words while no MD has set approval.limits (required, no default); nothing is written', async () => {
+    const fresh = await createTestDb();
+    try {
+      const o = await makeStaff(fresh.db, { roles: ['OPERATIONS'] });
+      const v = await makeStaff(fresh.db, { roles: ['APPRAISER'] });
+      const c = await makeCustomer(fresh.db);
+      const appraisalId = await makeAppraisal(fresh.db, c, v.id);
+      const err = await raiseRequest(fresh.db, o.actor, goldLoanInput(c.id, appraisalId, '100000')).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(SettingNotSetError);
+      expect((err as Error).message).toBe('An MD must set the OH approval limit in Settings before loan requests can be raised.');
+      expect(await fresh.db.select().from(requests)).toHaveLength(0);
+    } finally {
+      await fresh.drop();
+    }
+  });
   it('an unreadable approval.limits setting stops raising', async () => {
-    await t.db.insert(settings).values({ key: 'approval.limits', version: 1, value: { ohMaxPaise: 'lots' }, createdBy: md.id });
+    await t.db.insert(settings).values({ key: 'approval.limits', version: 99, value: { ohMaxPaise: 'lots' }, createdBy: md.id });
     const appraisalId = await makeAppraisal(t.db, customer, valuer.id);
     await expect(raiseRequest(t.db, ops.actor, goldLoanInput(customer.id, appraisalId, '100000'))).rejects.toBeInstanceOf(SettingUnreadableError);
   });

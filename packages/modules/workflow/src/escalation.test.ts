@@ -5,7 +5,7 @@ import { updateSetting } from '@mmgc/platform';
 import { makeStaff, type TestStaff } from '@mmgc/platform/testing';
 import { escalateOverdue } from './escalation';
 import { decideStep, raiseRequest, reassignRequest } from './requests';
-import { goldLoanInput, makeAppraisal, makeCustomer } from './test-helpers';
+import { goldLoanInput, makeAppraisal, makeCustomer, setApprovalLimit } from './test-helpers';
 
 // Fake clock: escalateOverdue takes `now`; each request's deadline is read back from the row.
 let t: TestDb;
@@ -25,6 +25,7 @@ beforeAll(async () => {
   checker = await makeStaff(t.db, { roles: ['APPRAISER'] });
   oh = await makeStaff(t.db, { roles: ['OH'] });
   md = await makeStaff(t.db, { roles: ['MD'] });
+  await setApprovalLimit(t.db, md.id); // required, no default (test value)
   head = await makeStaff(t.db, { roles: ['APPRAISER'], name: 'Head Appraiser' });
   await t.db.update(staff).set({ department: 'APPRAISAL', isDepartmentHead: true }).where(eq(staff.id, head.id));
   customer = await makeCustomer(t.db);

@@ -106,11 +106,13 @@ export function LtvBandsForm({ value, meta }: { value: { safeBelowBps: number; w
   );
 }
 
-export function ApprovalLimitsForm({ value, meta }: { value: { ohMaxPaise: string }; meta: SettingMeta }) {
+/** Required, no default (Stage 3a): empty with a warning until an MD sets it; loan requests are refused meanwhile. */
+export function ApprovalLimitsForm({ value, meta }: { value: { ohMaxPaise: string } | null; meta: SettingMeta }) {
   const t = useTranslations('settings.approval');
   return (
     <Shell settingKey="approval.limits" meta={meta} build={(fd) => ({ ohMaxPaise: paise(fd, 'ohMax') })}>
-      <Field label={t('ohMax')} htmlFor="ap-oh"><Input id="ap-oh" name="ohMax" inputMode="decimal" defaultValue={rupees(value.ohMaxPaise)} className="max-w-xs" /></Field>
+      {value === null && <Alert tone="warn">{t('notSet')}</Alert>}
+      <Field label={t('ohMax')} htmlFor="ap-oh"><Input id="ap-oh" name="ohMax" inputMode="decimal" defaultValue={value ? rupees(value.ohMaxPaise) : ''} className="max-w-xs" /></Field>
     </Shell>
   );
 }

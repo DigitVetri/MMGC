@@ -4,7 +4,7 @@ import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { ConflictError, SettingUnreadableError, updateSetting } from '@mmgc/platform';
 import { makeStaff, type TestStaff } from '@mmgc/platform/testing';
 import { completePayoutStep, decideStep, raiseRequest } from './requests';
-import { goldLoanInput, makeAppraisal, makeCustomer } from './test-helpers';
+import { goldLoanInput, makeAppraisal, makeCustomer, setApprovalLimit } from './test-helpers';
 
 // Review fixes 5 and 6: limits are read only for the steps still ahead, and re-checked when a step is approved.
 let t: TestDb;
@@ -22,6 +22,7 @@ beforeAll(async () => {
   checker = await makeStaff(t.db, { roles: ['APPRAISER'] });
   oh = await makeStaff(t.db, { roles: ['OH'] });
   md = await makeStaff(t.db, { roles: ['MD'] });
+  await setApprovalLimit(t.db, md.id); // required, no default (test value)
   acc1 = await makeStaff(t.db, { roles: ['ACCOUNTS'] });
   customer = await makeCustomer(t.db);
 });

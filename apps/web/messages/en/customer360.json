@@ -198,7 +198,12 @@
       "COMPLAINT_RAISED": "Complaint raised",
       "COMPLAINT_RESOLVED": "Complaint resolved",
       "CHECKLIST_UPDATED": "Checklist updated",
-      "DEDUPE_OVERRIDDEN": "Duplicate warning overridden"
+      "DEDUPE_OVERRIDDEN": "Duplicate warning overridden",
+      "APPRAISAL_COMPLETED": "Gold appraised",
+      "REQUEST_RAISED": "Loan request raised",
+      "REQUEST_DECIDED": "Loan request decided",
+      "LOAN_BOOKED": "Loan booked",
+      "LOAN_DOCUMENT_GENERATED": "Loan document generated"
     },
     "fields": {
       "fullName": "name",

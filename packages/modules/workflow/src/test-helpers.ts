@@ -1,6 +1,6 @@
 // Test-only fixtures for the workflow tests (not exported from the package).
 import { randomUUID } from 'node:crypto';
-import { appraisals, customers, eq, staff, type Db } from '@mmgc/db';
+import { appraisals, customers, desc, eq, settings, staff, type Db } from '@mmgc/db';
 import type { Role } from '@mmgc/domain';
 import { makeStaff, seedBranch, type TestStaff } from '@mmgc/platform/testing';
 
@@ -38,4 +38,13 @@ export async function makeStaffIn(db: Db, branchCode: string, roles: Role[], nam
   const branch = await seedBranch(db, branchCode);
   await db.update(staff).set({ branchId: branch.id }).where(eq(staff.id, s.id));
   return { ...s, actor: { ...s.actor, branchId: branch.id } };
+}
+
+/**
+ * approval.limits is required with no default (an MD sets it): test worlds set it explicitly. ₹2,00,000 here is a test
+ * value only, not an MMGC rule. Saves a new version (settings are append-only).
+ */
+export async function setApprovalLimit(db: Db, mdStaffId: string, ohMaxPaise = '20000000'): Promise<void> {
+  const [cur] = await db.select({ version: settings.version }).from(settings).where(eq(settings.key, 'approval.limits')).orderBy(desc(settings.version)).limit(1);
+  await db.insert(settings).values({ key: 'approval.limits', version: (cur?.version ?? 0) + 1, value: { ohMaxPaise }, createdBy: mdStaffId });
 }
