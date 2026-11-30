@@ -5,13 +5,11 @@
 import { NextResponse } from 'next/server';
 import { getTranslations } from 'next-intl/server';
 import { LOT_PHOTO_MAX_BYTES, uploadPayoutLotPhoto } from '@mmgc/lending';
-import { DomainError, ValidationError, can, idempotencyPayloadHash, withIdempotency } from '@mmgc/platform';
+import { DomainError, ValidationError, idempotencyPayloadHash, withIdempotency } from '@mmgc/platform';
 import { IDEMPOTENCY_FIELD } from '@/lib/idempotency';
 import { getDb } from '@/server/db';
-import { env } from '@/server/env';
-import { isMultipart, readCappedBody } from '../../proof-http';
-import { routeActor } from '../../route-auth';
-import { payoutS3 } from '../../s3';
+import { authenticateRoute, getFilesS3 } from '@/server/documents';
+import { isMultipart, isSameOrigin, readCappedBody } from '@/server/route-guards';
 
 export const dynamic = 'force-dynamic';
 
@@ -20,16 +18,16 @@ const BODY_CAP = LOT_PHOTO_MAX_BYTES + 256 * 1024;
 export async function POST(req: Request) {
   const t = await getTranslations('payout');
   const fail = (status: number, message: string) => NextResponse.json({ ok: false, message }, { status });
-  const origin = req.headers.get('origin');
-  if (!origin || origin !== new URL(env('APP_ORIGIN')).origin) return fail(403, t('lotPhotoFailed'));
-  const actor = await routeActor();
-  if (!actor) return fail(401, t('lotPhotoFailed'));
-  if (!can(actor, 'payout.check')) return fail(403, t('lotPhotoFailed'));
+  // Minor 1: Stage 2's route guards (the Origin rule accepts APP_ORIGIN or the request's own host name).
+  if (!isSameOrigin(req)) return fail(403, t('lotPhotoFailed'));
+  const auth = await authenticateRoute('payout.check');
+  if (!auth.ok) return fail(auth.status, auth.message);
+  const { actor } = auth.user;
   const contentType = req.headers.get('content-type');
   if (!isMultipart(contentType)) return fail(415, t('lotPhotoFailed'));
   if (Number(req.headers.get('content-length') ?? '0') > BODY_CAP) return fail(413, t('lotPhotoTooLarge'));
   try {
-    const raw = await readCappedBody(req, BODY_CAP);
+    const raw = await readCappedBody(req.body, BODY_CAP);
     if (raw === null) return fail(413, t('lotPhotoTooLarge'));
     let fd: FormData;
     try {
@@ -43,7 +41,7 @@ export async function POST(req: Request) {
     if (!(file instanceof File) || file.size === 0 || typeof payoutId !== 'string' || typeof key !== 'string') throw new ValidationError(t('lotPhotoFailed'));
     if (file.size > LOT_PHOTO_MAX_BYTES) throw new ValidationError(t('lotPhotoTooLarge'));
     const bytes = new Uint8Array(await file.arrayBuffer());
-    const s3 = await payoutS3();
+    const s3 = await getFilesS3();
     const payloadHash = idempotencyPayloadHash(
       [...fd.entries()].map(([name, v]) => [name, typeof v === 'string' ? v : `file:${v.name}:${v.size}:${v.type}`] as const),
     );

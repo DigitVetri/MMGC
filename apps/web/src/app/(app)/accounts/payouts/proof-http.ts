@@ -1,30 +1,6 @@
-// Owner: 3a track D. Minimal HTTP helpers for the payment-proof routes. Stage 2's shared upload helpers
-// (@/server/documents) replace these at integration (T7).
+// Owner: 3a track D. Response headers for a stored payment proof. The upload guards (capped body, multipart, Origin),
+// the session check and the S3 client are Stage 2's (@/server/route-guards, @/server/documents; Minor 1).
 import { safeFileName } from '@mmgc/lending';
-
-export const isMultipart = (contentType: string | null) => /^multipart\/form-data;\s*boundary=/i.test(contentType ?? '');
-
-/** Reads the request body, counting bytes as they arrive (also chunked bodies); null once it passes `cap`. */
-export async function readCappedBody(req: Request, cap: number): Promise<Uint8Array | null> {
-  if (!req.body) return new Uint8Array();
-  const reader = req.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > cap) {
-      await reader.cancel().catch(() => undefined);
-      return null;
-    }
-    chunks.push(value);
-  }
-  const out = new Uint8Array(total);
-  let at = 0;
-  for (const c of chunks) { out.set(c, at); at += c.byteLength; }
-  return out;
-}
 
 /**
  * Response headers for a stored proof: images are shown inline; PDFs download unless `inline` is asked for; the file is

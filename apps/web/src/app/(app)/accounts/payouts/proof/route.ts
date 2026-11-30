@@ -4,13 +4,11 @@
 import { NextResponse } from 'next/server';
 import { getTranslations } from 'next-intl/server';
 import { PAYMENT_PROOF_MAX_BYTES, uploadPayoutProof } from '@mmgc/lending';
-import { DomainError, ValidationError, can, idempotencyPayloadHash, withIdempotency } from '@mmgc/platform';
+import { DomainError, ValidationError, idempotencyPayloadHash, withIdempotency } from '@mmgc/platform';
 import { IDEMPOTENCY_FIELD } from '@/lib/idempotency';
 import { getDb } from '@/server/db';
-import { env } from '@/server/env';
-import { isMultipart, readCappedBody } from '../proof-http';
-import { routeActor } from '../route-auth';
-import { payoutS3 } from '../s3';
+import { authenticateRoute, getFilesS3 } from '@/server/documents';
+import { isMultipart, isSameOrigin, readCappedBody } from '@/server/route-guards';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,19 +17,18 @@ const BODY_CAP = PAYMENT_PROOF_MAX_BYTES + 256 * 1024;
 
 export async function POST(req: Request) {
   const t = await getTranslations('payout');
-  const tc = await getTranslations('common');
   const fail = (status: number, message: string, fieldErrors?: Record<string, string>) => NextResponse.json({ ok: false, message, fieldErrors }, { status });
-  const origin = req.headers.get('origin');
-  if (!origin || origin !== new URL(env('APP_ORIGIN')).origin) return fail(403, t('proofFailed'));
-  const actor = await routeActor();
-  if (!actor) return fail(401, t('proofFailed'));
-  if (!can(actor, 'payout.prepare')) return fail(403, tc('unexpectedError'));
+  // Minor 1: Stage 2's route guards (the Origin rule accepts APP_ORIGIN or the request's own host name).
+  if (!isSameOrigin(req)) return fail(403, t('proofFailed'));
+  const auth = await authenticateRoute('payout.prepare');
+  if (!auth.ok) return fail(auth.status, auth.message);
+  const { actor } = auth.user;
   const contentType = req.headers.get('content-type');
   if (!isMultipart(contentType)) return fail(415, t('proofFailed'));
   if (Number(req.headers.get('content-length') ?? '0') > BODY_CAP) return fail(413, t('proofTooLarge'), { proof: t('proofTooLarge') });
   try {
     // Counted while it is read, so a chunked body without Content-Length cannot get past the cap either.
-    const raw = await readCappedBody(req, BODY_CAP);
+    const raw = await readCappedBody(req.body, BODY_CAP);
     if (raw === null) return fail(413, t('proofTooLarge'), { proof: t('proofTooLarge') });
     let fd: FormData;
     try {
@@ -48,7 +45,7 @@ export async function POST(req: Request) {
     if (file.size > PAYMENT_PROOF_MAX_BYTES) throw new ValidationError(t('proofTooLarge'), { proof: t('proofTooLarge') });
     const bytes = new Uint8Array(await file.arrayBuffer());
     const db = getDb();
-    const s3 = await payoutS3();
+    const s3 = await getFilesS3();
     const payloadHash = idempotencyPayloadHash(
       [...fd.entries()].map(([name, v]) => [name, typeof v === 'string' ? v : `file:${v.name}:${v.size}:${v.type}`] as const),
     );
