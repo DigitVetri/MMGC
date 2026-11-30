@@ -87,11 +87,12 @@ export const ISSUE_CODES = {
   MISSING_CUSTOMER_NAME: customer('BLOCKER', 'Fill the customer name on at least one row, or map the name column.', 'A customer has no name on any row.'),
   CONFLICTING_CUSTOMER_DETAILS: customer('WARNING', 'Make the rows agree in the sheet if the first value is wrong.', 'Rows of the same CID give different customer details; the first row\'s value is used.'),
   CONFLICTING_AADHAAR: customer('BLOCKER', 'Correct the Aadhaar numbers so the rows agree. Accept to import the customer without an Aadhaar number.', 'Rows of the same CID give different Aadhaar numbers.', { canAccept: true }),
-  TOO_MANY_PHONES: customer('WARNING', 'Keep the customer\'s main numbers in the sheet, or add the others later on the customer page.', 'A customer has more than 5 different mobile numbers; only the first 5 are saved.', { canExclude: false }),
-  DUPLICATE_AADHAAR: customer('WARNING', 'Check whether these CIDs are the same person.', 'The same Aadhaar number appears under two different CIDs.'),
+  TOO_MANY_PHONES: customer('WARNING', 'Keep the customer\'s main numbers in the sheet, or add the others later on the customer page.', 'A customer has more mobile numbers than the MD\'s limit per customer; only the first ones up to the limit are saved.', { canExclude: false }),
+  // m6: if both are imported, both are marked "possible duplicate" with the other CID.
+  DUPLICATE_AADHAAR: customer('WARNING', 'Check whether these CIDs are the same person. If both are imported, both are marked "possible duplicate".', 'The same Aadhaar number appears under two different CIDs.'),
   // I2: never a silent second record. Accept = a separate customer, flagged as an overridden duplicate with the reason.
   AADHAAR_ALREADY_REGISTERED: customer('BLOCKER', 'If it is the same person, leave this customer out. If it is a different person, accept with the reason; the customer is then marked "possible duplicate".', 'An Aadhaar number in the sheet already belongs to a customer in the system.', { canAccept: true }),
-  DUPLICATE_PAN: customer('WARNING', 'Check whether these CIDs are the same person.', 'The same PAN appears under two different CIDs.'),
+  DUPLICATE_PAN: customer('WARNING', 'Check whether these CIDs are the same person. If both are imported, both are marked "possible duplicate".', 'The same PAN appears under two different CIDs.'),
   PAN_ALREADY_REGISTERED: customer('BLOCKER', 'If it is the same person, leave this customer out. If it is a different person, accept with the reason; the customer is then marked "possible duplicate".', 'A PAN in the sheet already belongs to a customer in the system.', { canAccept: true }),
   DUPLICATE_PHONE: customer('INFO', 'Nothing to do if they are family or share a shop phone.', 'Two CIDs in the sheet have a mobile number in common.', { canExclude: false }),
   PHONE_ALREADY_REGISTERED: customer('INFO', 'Nothing to do if they are family or share a shop phone; otherwise check whether this customer is already registered.', 'A mobile number in the sheet is already saved for a customer in the system.', { canExclude: false }),

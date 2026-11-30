@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FakeAiProvider, type AiProvider, type ExplainIssuesInput, type SuggestColumnMappingInput } from '@mmgc/ai';
 import { nextCid, storeKycSecret, vaultAad } from '@mmgc/customers';
 import {
-  actionItems, aiCalls, and, auditLog, customerEvents, customerPhones, customers, eq, importBatches, importIssues, importRows, kycSecrets, loanEvents, loans, sql,
+  actionItems, aiCalls, and, auditLog, inArray, customerEvents, customerPhones, customers, eq, importBatches, importIssues, importRows, kycSecrets, loanEvents, loans, sql,
   staffAliases, type Db,
 } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
@@ -423,6 +423,44 @@ describe('m5: the commit re-check covers decided customers and numbers saved whi
     release();
     await edit;
     await expect(commit).rejects.toThrow(new RegExp(`Aadhaar of CID0631 was registered for ${editing!.cid} after the checks ran`));
+  });
+});
+
+describe('m6: two CIDs with the same Aadhaar in one sheet never import silently', () => {
+  it('both are marked "possible duplicate" with the other CID; leaving one out leaves the other unmarked', async () => {
+    const aadhaar = fakeAadhaar(64);
+    const pair: FakeCustomer[] = [
+      { cid: 'CID0641', name: 'Twin One', aadhaar, loans: [{ subHead: 'GRC 6411', pendingPrincipal: 10 }], subtotal: false },
+      { cid: 'CID0642', name: 'Twin Two', aadhaar, loans: [{ subHead: 'GRC 6421', pendingPrincipal: 10 }], subtotal: false },
+    ];
+    const { batchId } = await upload(await sheetFile(pair));
+    await mapAll(batchId);
+    await runImportChecks(db, s3, it_.actor, batchId);
+    expect((await queryImportIssues(db, it_.actor, batchId, { code: 'DUPLICATE_AADHAAR' })).rows).toHaveLength(1);
+    await acceptImport(db, md.actor, batchId, await version(batchId));
+    await commitImport(db, md.actor, batchId);
+    for (const [cid, other] of [['CID0641', 'CID0642'], ['CID0642', 'CID0641']] as const) {
+      const [c] = await db.select().from(customers).where(eq(customers.cid, cid));
+      expect(c!.riskFlags).toContain('DUPLICATE_OVERRIDDEN');
+      expect(c!.duplicateOverrideReason).toBe(`Same Aadhaar as ${other} in the imported sheet`);
+      const events = await db.select().from(customerEvents).where(and(eq(customerEvents.customerId, c!.id), eq(customerEvents.kind, 'DEDUPE_OVERRIDDEN')));
+      expect(events.map((e) => e.summary)).toEqual([{ candidateCids: [other], reason: `Same Aadhaar as ${other} in the imported sheet`, importBatchId: batchId }]);
+    }
+
+    const solo = fakeAadhaar(65);
+    const second: FakeCustomer[] = [
+      { cid: 'CID0651', name: 'Kept One', aadhaar: solo, loans: [{ subHead: 'GRC 6511', pendingPrincipal: 10 }], subtotal: false },
+      { cid: 'CID0652', name: 'Left Out', aadhaar: solo, loans: [{ subHead: 'GRC 6521', pendingPrincipal: 10 }], subtotal: false },
+    ];
+    const b2 = (await upload(await sheetFile(second))).batchId;
+    await mapAll(b2);
+    await runImportChecks(db, s3, it_.actor, b2);
+    const dup = (await queryImportIssues(db, it_.actor, b2, { code: 'DUPLICATE_AADHAAR' })).rows[0]!;
+    await resolveImportIssue(db, it_.actor, dup.id, { action: 'EXCLUDE', reason: 'Same person as CID0651' });
+    await acceptImport(db, md.actor, b2, await version(b2));
+    await commitImport(db, md.actor, b2);
+    const kept = await db.select().from(customers).where(inArray(customers.cid, ['CID0651', 'CID0652']));
+    expect(kept.map((c) => [c.cid, c.riskFlags.includes('DUPLICATE_OVERRIDDEN')])).toEqual([['CID0651', false]]);
   });
 });
 

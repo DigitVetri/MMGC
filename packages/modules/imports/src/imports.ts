@@ -932,6 +932,25 @@ async function applyCommit(tx: Tx, actor: Actor, b: BatchRow): Promise<Applied> 
     }
   }
 
+  // m6: two CIDs of this import with the same Aadhaar / PAN (DUPLICATE_AADHAAR / DUPLICATE_PAN, neither left out) are
+  // never imported silently: both are marked "possible duplicate" (DUPLICATE_OVERRIDDEN, the MD accepted the import
+  // with that warning) with the other CIDs, and the timeline says so.
+  const byHash = new Map<string, { kind: 'AADHAAR' | 'PAN'; cids: string[] }>();
+  for (const [cid, values] of identity) {
+    for (const v of values) byHash.set(v.hash, { kind: v.kind, cids: [...byHash.get(v.hash)?.cids ?? [], cid] });
+  }
+  const sheetTwins = new Map<string, { candidateCids: string[]; reason: string }>();
+  for (const { kind, cids } of byHash.values()) {
+    if (cids.length < 2) continue;
+    for (const cid of cids) {
+      const others = [...new Set([...(sheetTwins.get(cid)?.candidateCids ?? []), ...cids.filter((x) => x !== cid)])].sort();
+      const label = kind === 'AADHAAR' ? 'Aadhaar' : 'PAN';
+      const reason = sheetTwins.has(cid) ? `Same Aadhaar or PAN as ${others.join(', ')} in the imported sheet` : `Same ${label} as ${others.join(', ')} in the imported sheet`;
+      sheetTwins.set(cid, { candidateCids: others, reason });
+    }
+  }
+  const overrideReason = (c: PlannedCustomer) => c.duplicateOverrideReason ?? sheetTwins.get(c.cid)?.reason ?? null;
+
   const [concernRows, branchRows] = await Promise.all([
     tx.select({ id: concerns.id, code: concerns.code }).from(concerns),
     tx.select({ id: branches.id, code: branches.code }).from(branches),
@@ -957,8 +976,8 @@ async function applyCommit(tx: Tx, actor: Actor, b: BatchRow): Promise<Applied> 
       nameNormalised: normaliseName(c.fullName), nickname: c.nickname, aadhaarName: c.aadhaarName, dob: c.dob, address: c.address,
       aadhaarLast4: c.aadhaarLast4,
       // A sheet is not a verified Aadhaar QR: same rule as registration (AADHAAR_UNVERIFIED until a QR is verified).
-      riskFlags: ['IMPORTED_UNCHECKED', 'AADHAAR_UNVERIFIED', ...(c.duplicateOverrideReason ? ['DUPLICATE_OVERRIDDEN'] : [])],
-      duplicateOverrideReason: c.duplicateOverrideReason ? scrubText(c.duplicateOverrideReason) : null,
+      riskFlags: ['IMPORTED_UNCHECKED', 'AADHAAR_UNVERIFIED', ...(overrideReason(c) ? ['DUPLICATE_OVERRIDDEN'] : [])],
+      duplicateOverrideReason: overrideReason(c) ? scrubText(overrideReason(c)!) : null,
       preferredLanguage,
       aadhaarQrStatus: 'NOT_SCANNED' as const, source: 'IMPORT' as const, importBatchId: b.id, createdBy: actor.staffId,
     }))).returning({ id: customers.id, cid: customers.cid });
@@ -1025,6 +1044,11 @@ async function applyCommit(tx: Tx, actor: Actor, b: BatchRow): Promise<Applied> 
       summary: { batchId: b.id, fileName: b.fileName, loans: c.loans.length, sheet: c.firstSheet, row: c.firstRow },
     })));
   }
+  const twinEvents = plan.customers.filter((c) => sheetTwins.has(c.cid)).map((c) => ({
+    customerId: idByCid.get(c.cid)!, kind: 'DEDUPE_OVERRIDDEN' as const, actorStaffId: actor.staffId, entityType: ENTITY, entityId: b.id,
+    summary: { candidateCids: sheetTwins.get(c.cid)!.candidateCids, reason: sheetTwins.get(c.cid)!.reason, importBatchId: b.id },
+  }));
+  for (const part of chunks(twinEvents, 1000)) await tx.insert(customerEvents).values(part);
 
   // Inside the transaction: what the database holds now must equal what was planned, to the paisa.
   const planned = new Map(plan.customers.map((c) => [c.cid, c.loans.reduce((a, l) => a + l.pendingPrincipalPaise + l.pendingInterestPaise, 0n)]));
