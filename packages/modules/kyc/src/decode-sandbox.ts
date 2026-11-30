@@ -17,6 +17,7 @@ export const DECODER_LIMITS = { memoryMb: 512, timeoutMs: 15_000, maxActive: 2, 
 export type DecoderTask =
   | { kind: 'findQr'; bytes: Uint8Array; type: 'image' | 'pdf' }
   | { kind: 'jp2ToJpeg'; codestream: Uint8Array; sycc: boolean; width: number; height: number }
+  | { kind: 'prepareForAi'; bytes: Uint8Array; mime: string; maxBytes: number; maxPx: number }
   | { kind: 'selfTest'; mode: 'ok' | 'hang' | 'crash' | 'allocate' };
 
 /** Raised for a failed photo conversion (the caller treats the photo as missing). */
@@ -24,6 +25,14 @@ export class PhotoDecodeError extends Error {
   constructor() {
     super('The photo in the Aadhaar QR could not be read.');
     this.name = 'PhotoDecodeError';
+  }
+}
+
+/** Raised when an image claims more pixels than the decoders accept (a decompression bomb is never decoded). */
+export class PixelLimitError extends Error {
+  constructor() {
+    super('The image is larger than the pixel limit.');
+    this.name = 'PixelLimitError';
   }
 }
 
@@ -109,6 +118,7 @@ export async function runDecoder<T = unknown>(task: DecoderTask, opts: { timeout
     if (reply.ok) return reply.value as T;
     if (reply.code === 'PHOTO') throw new PhotoDecodeError();
     if (reply.code === 'PDF_PASSWORD') throw new QrUploadError('PDF_PASSWORD');
+    if (reply.code === 'PIXEL_LIMIT') throw new PixelLimitError();
     throw new QrUploadError('UNREADABLE');
   } finally {
     release();

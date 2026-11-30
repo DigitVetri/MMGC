@@ -6,8 +6,9 @@
 // Tasks (workerData.task):
 //   findQr    { bytes, type: 'image' | 'pdf' }      → QR text | null
 //   jp2ToJpeg { codestream, sycc, width, height }   → JPEG bytes (size already checked from the SIZ marker)
+//   prepareForAi { bytes, mime, maxBytes, maxPx }   → { bytes, mime } small enough for the AI reader (minor 7)
 //   selfTest  { mode: 'ok' | 'hang' | 'crash' | 'allocate' } → for the sandbox's own tests
-// Failure codes posted back: UNREADABLE | PDF_PASSWORD | PHOTO (the parent maps them).
+// Failure codes posted back: UNREADABLE | PDF_PASSWORD | PHOTO | PIXEL_LIMIT (the parent maps them).
 import { Buffer } from 'node:buffer';
 import { readFileSync } from 'node:fs';
 import process from 'node:process';
@@ -198,6 +199,37 @@ async function jp2ToJpeg({ codestream, sycc, width, height }) {
   return new Uint8Array(jpeg);
 }
 
+/**
+ * Minor 7: an uploaded photo made small enough for the AI reader (at most maxPx on the long side and maxBytes), here in
+ * the sandbox like every other decode of an untrusted file. PDFs go as they are. A file the image library cannot read
+ * goes as it is when small enough (the AI may still read it).
+ */
+async function prepareForAi({ bytes, mime, maxBytes, maxPx }) {
+  if (mime === 'application/pdf') return { bytes, mime };
+  const sharp = (await load(deps.sharp)).default;
+  const open = () => sharp(bytes, { limitInputPixels: MAX_INPUT_PIXELS });
+  let meta = null;
+  try {
+    meta = await open().metadata();
+  } catch (e) {
+    if (e instanceof Error && /pixel limit/i.test(e.message)) throw new Fail('PIXEL_LIMIT');
+  }
+  if (!meta) {
+    if (bytes.byteLength <= maxBytes) return { bytes, mime };
+    throw new Fail('UNREADABLE');
+  }
+  const longSide = Math.max(meta.width ?? 0, meta.height ?? 0);
+  if (bytes.byteLength <= maxBytes && longSide <= maxPx) return { bytes, mime };
+  // Shrink step by step until both limits hold (phone photos usually fit at the first step).
+  let side = Math.min(longSide || maxPx, maxPx);
+  for (let i = 0; i < 6; i++) {
+    const out = await open().rotate().resize({ width: side, height: side, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 85 }).toBuffer();
+    if (out.byteLength <= maxBytes) return { bytes: new Uint8Array(out), mime: 'image/jpeg' };
+    side = Math.floor(side * 0.7);
+  }
+  throw new Fail('UNREADABLE');
+}
+
 async function selfTest({ mode }) {
   if (mode === 'hang') await new Promise(() => setInterval(() => {}, 1_000));
   if (mode === 'crash') process.exit(3);
@@ -212,6 +244,7 @@ async function main() {
   if (task.kind === 'findQr') return task.type === 'pdf' ? pdfPasses(task.bytes) : imagePasses(task.bytes);
   if (task.kind === 'jp2ToJpeg') return jp2ToJpeg(task);
   if (task.kind === 'selfTest') return selfTest(task);
+  if (task.kind === 'prepareForAi') return prepareForAi(task);
   throw new Fail('UNREADABLE');
 }
 
