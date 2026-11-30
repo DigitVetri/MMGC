@@ -1,17 +1,21 @@
 // Owner: 3a track E (PDFs). The signature is the 3a contract.
 import sharp from 'sharp';
 import {
-  and, appraisals, asc, branches, customers, desc, documents, eq, generatedDocuments, jewels, loans, payouts, schemeVersions, schemes, sql, staff,
-  type Db, type DbOrTx,
+  and, appraisals, asc, branches, customers, desc, documents, eq, generatedDocuments, isNull, jewels, loanDocumentJobs, loans, lte, payouts,
+  schemeVersions, schemes, sql, staff, type Db, type DbOrTx,
 } from '@mmgc/db';
 import {
   appraisalEligibilitySchema, assertBookableSchemeConfig, isUuid, parseStoredSchemeConfig, type CustomerLanguage, type TemplateKind,
 } from '@mmgc/domain';
 import {
-  NONE, currentTemplate, interestRateText, loadBranding, renderAgreement, renderAppraisalSlip, renderDataSha256, renderReceipt, storeGeneratedPdf,
-  templateVersionById, tenureEndDate, tenureText, type AgreementData, type AppraisalSlipData, type PdfJewelLine, type ReceiptData,
+  NONE, currentTemplate, interestRateText, loadBranding, putGeneratedPdf, recordGeneratedPdf, renderAgreement, renderAppraisalSlip, renderDataSha256,
+  renderReceipt, templateVersionById, type StoreGeneratedPdfInput, tenureEndDate, tenureText, type AgreementData, type AppraisalSlipData, type PdfJewelLine, type ReceiptData,
 } from '@mmgc/pdf';
-import { NotFoundError, ValidationError, assertCan, can, filesBucket, getObjectBytes, getSetting, s3FromEnv, type Actor } from '@mmgc/platform';
+import { randomBytes } from 'node:crypto';
+import {
+  NotFoundError, ValidationError, assertCan, can, completeActionItemsByDedupeKey, createActionItem, filesBucket, getObjectBytes, getSetting,
+  s3FromEnv, type Actor,
+} from '@mmgc/platform';
 
 /** No printable thumbnail although a photo key exists (renderer prints "Photo could not be printed"). See PdfJewelLine. */
 const UNPRINTABLE = new Uint8Array(0);
@@ -153,7 +157,7 @@ async function gather(db: DbOrTx, loanId: string) {
  * actor needs loans.book (OH / Accounts — the payout checker) and the loan's customer in their branch scope. One database transaction with a per-loan advisory lock, so concurrent calls never file duplicates.
  */
 export async function generateLoanDocuments(
-  db: Db,
+  db: DbOrTx,
   actor: Actor | null,
   loanId: string,
 ): Promise<{ agreementDocumentId: string; slipDocumentId: string; receiptDocumentId: string }> {
@@ -172,33 +176,89 @@ export async function generateLoanDocuments(
         .where(eq(documents.loanId, loanId))
         .orderBy(asc(generatedDocuments.generatedAt))).map((r) => [r.kind, r.documentId]),
     );
-    const done = () => ({
-      agreementDocumentId: existing.get('LOAN_AGREEMENT')!, slipDocumentId: existing.get('APPRAISAL_SLIP')!, receiptDocumentId: existing.get('PAYOUT_RECEIPT')!,
-    });
+    const done = async () => {
+      // D-7: the outbox row is done and an Accounts reminder about failed attempts closes.
+      await tx.update(loanDocumentJobs).set({ doneAt: new Date() }).where(and(eq(loanDocumentJobs.loanId, loanId), isNull(loanDocumentJobs.doneAt)));
+      await completeActionItemsByDedupeKey(tx, documentsFailedKey(loanId), actor?.staffId ?? null);
+      return {
+        agreementDocumentId: existing.get('LOAN_AGREEMENT')!, slipDocumentId: existing.get('APPRAISAL_SLIP')!, receiptDocumentId: existing.get('PAYOUT_RECEIPT')!,
+      };
+    };
     if (existing.size === 3) return done();
 
+    // I6 rule: render every missing PDF and write it to storage first; the rows (and their audit rows, which take the
+    // company-wide audit-chain lock) come last, so no PDF or storage work runs while that lock is held.
     const g = await gather(tx, loanId);
     const branding = await loadBranding(tx);
     const opts = { language: g.language, draft: false, branding };
     const base = { customerId: g.loan.customerId, loanId };
+    const inputs: StoreGeneratedPdfInput[] = [];
     if (!existing.has('LOAN_AGREEMENT')) {
-      const bytes = await renderAgreement(g.agreement, g.template, opts);
-      const r = await storeGeneratedPdf(tx, actor, {
-        ...base, kind: 'LOAN_AGREEMENT', bytes, templateVersionId: g.template.id, isDraft: g.template.isDraft,
-        dataSha256: renderDataSha256({ data: g.agreement, templateVersionId: g.template.id }),
+      inputs.push({
+        ...base, kind: 'LOAN_AGREEMENT', bytes: await renderAgreement(g.agreement, g.template, opts), templateVersionId: g.template.id,
+        isDraft: g.template.isDraft, dataSha256: renderDataSha256({ data: g.agreement, templateVersionId: g.template.id }),
       });
-      existing.set('LOAN_AGREEMENT', r.documentId);
     }
     if (!existing.has('APPRAISAL_SLIP')) {
-      const bytes = await renderAppraisalSlip(g.slip, opts);
-      const r = await storeGeneratedPdf(tx, actor, { ...base, kind: 'APPRAISAL_SLIP', bytes, isDraft: false, appraisalId: g.appraisalId, dataSha256: renderDataSha256(g.slip) });
-      existing.set('APPRAISAL_SLIP', r.documentId);
+      inputs.push({
+        ...base, kind: 'APPRAISAL_SLIP', bytes: await renderAppraisalSlip(g.slip, opts), isDraft: false, appraisalId: g.appraisalId,
+        dataSha256: renderDataSha256(g.slip),
+      });
     }
     if (!existing.has('PAYOUT_RECEIPT')) {
-      const bytes = await renderReceipt(g.receipt, opts);
-      const r = await storeGeneratedPdf(tx, actor, { ...base, kind: 'PAYOUT_RECEIPT', bytes, isDraft: false, payoutId: g.payoutId, dataSha256: renderDataSha256(g.receipt) });
-      existing.set('PAYOUT_RECEIPT', r.documentId);
+      inputs.push({
+        ...base, kind: 'PAYOUT_RECEIPT', bytes: await renderReceipt(g.receipt, opts), isDraft: false, payoutId: g.payoutId,
+        dataSha256: renderDataSha256(g.receipt),
+      });
     }
+    const objects = [];
+    for (const input of inputs) objects.push(await putGeneratedPdf(input));
+    for (const o of objects) existing.set(o.input.kind, (await recordGeneratedPdf(tx, actor, o)).documentId);
     return done();
   });
+}
+
+const documentsFailedKey = (loanId: string) => `payout.loanDocumentsFailed:${loanId}`;
+/** Failed attempts after which Accounts get a My-actions item (the worker keeps retrying). Operational, not money. */
+export const LOAN_DOCUMENTS_ATTEMPTS_BEFORE_ITEM = 3;
+/** Backoff after the n-th failure: 1, 2, 4 … minutes, at most an hour. */
+const backoffMs = (attempts: number) => Math.min(60, 2 ** Math.max(0, attempts - 1)) * 60_000;
+
+/**
+ * D-7 worker job: generates the documents of every booked loan whose outbox row (loan_document_jobs, written in the
+ * booking transaction) is due and not done. A failure is logged by name + reference only, counted, and retried with
+ * backoff; after LOAN_DOCUMENTS_ATTEMPTS_BEFORE_ITEM failures Accounts get 'payout.loanDocumentsFailed' (one per loan; it
+ * closes when the documents are generated — by the job or from the loan page's "Generate documents again").
+ */
+export async function runPendingLoanDocuments(db: Db, now: Date = new Date(), limit = 20): Promise<{ generated: number; failed: number }> {
+  const due = await db.select({ loanId: loanDocumentJobs.loanId, attempts: loanDocumentJobs.attempts }).from(loanDocumentJobs)
+    .where(and(isNull(loanDocumentJobs.doneAt), lte(loanDocumentJobs.nextAttemptAt, now)))
+    .orderBy(asc(loanDocumentJobs.nextAttemptAt)).limit(limit);
+  let generated = 0;
+  let failed = 0;
+  for (const job of due) {
+    try {
+      await generateLoanDocuments(db, null, job.loanId);
+      generated += 1;
+    } catch (e) {
+      failed += 1;
+      const ref = randomBytes(4).toString('hex').toUpperCase();
+      console.error('[loan-documents] generation failed', { name: e instanceof Error ? e.name : typeof e, ref });
+      const attempts = job.attempts + 1;
+      await db.transaction(async (tx) => {
+        await tx.update(loanDocumentJobs)
+          .set({ attempts, lastFailedAt: now, lastFailureRef: ref, nextAttemptAt: new Date(now.getTime() + backoffMs(attempts)) })
+          .where(and(eq(loanDocumentJobs.loanId, job.loanId), isNull(loanDocumentJobs.doneAt)));
+        if (attempts >= LOAN_DOCUMENTS_ATTEMPTS_BEFORE_ITEM) {
+          const [l] = await tx.select({ subHead: loans.subHead, branchId: customers.branchId }).from(loans)
+            .innerJoin(customers, eq(customers.id, loans.customerId)).where(eq(loans.id, job.loanId));
+          await createActionItem(tx, {
+            kind: 'payout.loanDocumentsFailed', assigneeRole: 'ACCOUNTS', branchId: l?.branchId ?? null, entityType: 'loan', entityId: job.loanId,
+            href: `/loans/${job.loanId}`, dedupeKey: documentsFailedKey(job.loanId), params: { loan: l?.subHead ?? '', attempts, ref },
+          });
+        }
+      });
+    }
+  }
+  return { generated, failed };
 }

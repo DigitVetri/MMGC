@@ -326,7 +326,10 @@
     "noDocuments": "No documents yet. The agreement, appraisal slip and payout receipt appear here after booking.",
     "draftDocument": "Draft wording",
     "download": "Download",
-    "downloadNamed": "Download {name}"
+    "downloadNamed": "Download {name}",
+    "documentsMissing": "Some of this loan’s documents (agreement, appraisal slip, receipt) are not ready yet. They are made automatically within a few minutes of booking.",
+    "generateAgain": "Generate documents again",
+    "documentsGenerated": "The loan’s documents are ready."
   },
   "rules": {
     "rate": "Interest rate",

@@ -1,5 +1,5 @@
 // Owner: 3a track C (Workflow engine). Replace the bodies, keep the signatures.
-import { and, approvalChainVersions, desc, eq, isUniqueViolation, requestTypes, staff, type Db, type DbOrTx } from '@mmgc/db';
+import { and, approvalChainVersions, desc, eq, isUniqueViolation, requestTypes, staff, type DbOrTx } from '@mmgc/db';
 import { chainDefinitionSchema, type ChainDefinition } from '@mmgc/domain';
 import { ConflictError, NotFoundError, StaleEditError, assertCan, parseInput, recordAudit, type Actor } from '@mmgc/platform';
 import type { ChainVersionRow } from './types';
@@ -51,7 +51,7 @@ export async function listChainVersions(db: DbOrTx, actor: Actor, requestType: s
  * the version they were raised under.
  */
 export async function addChainVersion(
-  db: Db,
+  db: DbOrTx,
   actor: Actor,
   requestType: string,
   definition: unknown,

@@ -5,13 +5,12 @@ import { redirect } from 'next/navigation';
 import { getTranslations } from 'next-intl/server';
 import { WeightParseError, parseGramsStrict } from '@mmgc/domain';
 import {
-  GOLD_PHOTO_MAX_BYTES, addJewel, addJewelPhoto, cancelAppraisal, completeAppraisal, findDuplicateJewels, getAppraisal, removeJewel,
+  GOLD_PHOTO_MAX_BYTES, addJewel, addJewelPhoto, cancelAppraisal, completeAppraisal, deleteJewelPhotos, findDuplicateJewels, getAppraisal, removeJewel,
   reopenAppraisal, startAppraisal, takeAppraisal, updateJewel, withdrawAppraisalRequest,
 } from '@mmgc/lending';
 import { ValidationError } from '@mmgc/platform';
 import type { ActionState } from '@/lib/action-state';
 import { gatedAction, int, str } from '@/server/action';
-import { getDb } from '@/server/db';
 
 const P = 'appraisal.create' as const;
 
@@ -27,17 +26,17 @@ const refresh = (id: string) => {
 };
 
 export async function startAppraisalAction(_p: ActionState, fd: FormData): Promise<ActionState> {
-  return gatedAction({ permission: P, idempotency: { form: fd, action: 'appraisal.start' } }, async (u) => {
-    const { appraisalId } = await startAppraisal(getDb(), u.actor, { customerId: str(fd, 'customer') });
+  return gatedAction({ permission: P, idempotency: { form: fd, action: 'appraisal.start' } }, async (u, db) => {
+    const { appraisalId } = await startAppraisal(db, u.actor, { customerId: str(fd, 'customer') });
     revalidatePath('/appraisals');
     redirect(`/appraisals/${appraisalId}`);
   });
 }
 
 export async function takeAppraisalAction(_p: ActionState, fd: FormData): Promise<ActionState> {
-  return gatedAction({ permission: P, idempotency: { form: fd, action: 'appraisal.take' } }, async (u) => {
+  return gatedAction({ permission: P, idempotency: { form: fd, action: 'appraisal.take' } }, async (u, db) => {
     const id = str(fd, 'appraisalId');
-    await takeAppraisal(getDb(), u.actor, id, version(fd));
+    await takeAppraisal(db, u.actor, id, version(fd));
     refresh(id);
     redirect(`/appraisals/${id}`);
   });
@@ -75,27 +74,29 @@ function jewelInput(fd: FormData) {
 }
 
 export async function addJewelAction(_p: ActionState, fd: FormData): Promise<ActionState> {
-  return gatedAction({ permission: P, idempotency: { form: fd, action: 'appraisal.addJewel' } }, async (u) => {
+  return gatedAction({ permission: P, idempotency: { form: fd, action: 'appraisal.addJewel' } }, async (u, db) => {
     const id = str(fd, 'appraisalId');
-    await addJewel(getDb(), u.actor, id, jewelInput(fd));
+    await addJewel(db, u.actor, id, jewelInput(fd));
     refresh(id);
     return { message: (await getTranslations('appraisal'))('jewels.added') };
   });
 }
 
 export async function updateJewelAction(_p: ActionState, fd: FormData): Promise<ActionState> {
-  return gatedAction({ permission: P, idempotency: { form: fd, action: 'appraisal.updateJewel' } }, async (u) => {
+  return gatedAction({ permission: P, idempotency: { form: fd, action: 'appraisal.updateJewel' } }, async (u, db) => {
     const id = str(fd, 'appraisalId');
-    await updateJewel(getDb(), u.actor, str(fd, 'jewelId'), jewelInput(fd), version(fd));
+    await updateJewel(db, u.actor, str(fd, 'jewelId'), jewelInput(fd), version(fd));
     refresh(id);
     return { message: (await getTranslations('appraisal'))('jewels.saved') };
   });
 }
 
 export async function removeJewelAction(_p: ActionState, fd: FormData): Promise<ActionState> {
-  return gatedAction({ permission: P, idempotency: { form: fd, action: 'appraisal.removeJewel' } }, async (u) => {
+  return gatedAction({ permission: P, idempotency: { form: fd, action: 'appraisal.removeJewel' } }, async (u, db, ctx) => {
     const id = str(fd, 'appraisalId');
-    await removeJewel(getDb(), u.actor, str(fd, 'jewelId'));
+    const { photoKeys } = await removeJewel(db, u.actor, str(fd, 'jewelId'));
+    // The photos go only once the removal has committed (best effort; the audit row lists the keys).
+    ctx.afterCommit({ name: 'appraisal.deleteJewelPhotos', run: () => deleteJewelPhotos(photoKeys) });
     refresh(id);
     return { message: (await getTranslations('appraisal'))('jewels.removed') };
   });
@@ -106,13 +107,12 @@ export async function removeJewelAction(_p: ActionState, fd: FormData): Promise<
  * expect a check; who they are goes to Compliance (action item appraisal.duplicatePhoto).
  */
 export async function addPhotoAction(_p: ActionState<{ duplicates: number }>, fd: FormData): Promise<ActionState<{ duplicates: number }>> {
-  return gatedAction({ permission: P, idempotency: { form: fd, action: 'appraisal.addPhoto' } }, async (u) => {
+  return gatedAction({ permission: P, idempotency: { form: fd, action: 'appraisal.addPhoto' } }, async (u, db) => {
     const id = str(fd, 'appraisalId');
     const file = fd.get('photo');
     if (!(file instanceof File)) throw new ValidationError('Choose a photo.', { photo: 'Choose a photo' });
     // Refuse an oversized upload before reading it into memory.
     if (file.size > GOLD_PHOTO_MAX_BYTES) throw new ValidationError('The photo is larger than 10 MB.', { photo: 'The photo is larger than 10 MB' });
-    const db = getDb();
     const r = await addJewelPhoto(db, u.actor, str(fd, 'jewelId'), { bytes: new Uint8Array(await file.arrayBuffer()), mime: file.type });
     const a = await getAppraisal(db, u.actor, id);
     const hits = await findDuplicateJewels(db, u.actor, r.sha256, a.customerId);
@@ -122,36 +122,36 @@ export async function addPhotoAction(_p: ActionState<{ duplicates: number }>, fd
 }
 
 export async function completeAppraisalAction(_p: ActionState, fd: FormData): Promise<ActionState> {
-  return gatedAction({ permission: P, idempotency: { form: fd, action: 'appraisal.complete' } }, async (u) => {
+  return gatedAction({ permission: P, idempotency: { form: fd, action: 'appraisal.complete' } }, async (u, db) => {
     const id = str(fd, 'appraisalId');
-    await completeAppraisal(getDb(), u.actor, id, version(fd));
+    await completeAppraisal(db, u.actor, id, version(fd));
     refresh(id);
     return { message: (await getTranslations('appraisal'))('complete.done') };
   });
 }
 
 export async function reopenAppraisalAction(_p: ActionState, fd: FormData): Promise<ActionState> {
-  return gatedAction({ permission: P, idempotency: { form: fd, action: 'appraisal.reopen' } }, async (u) => {
+  return gatedAction({ permission: P, idempotency: { form: fd, action: 'appraisal.reopen' } }, async (u, db) => {
     const id = str(fd, 'appraisalId');
-    await reopenAppraisal(getDb(), u.actor, id, version(fd));
+    await reopenAppraisal(db, u.actor, id, version(fd));
     refresh(id);
     return { message: (await getTranslations('appraisal'))('complete.reopened') };
   });
 }
 
 export async function cancelAppraisalAction(_p: ActionState, fd: FormData): Promise<ActionState> {
-  return gatedAction({ permission: P, idempotency: { form: fd, action: 'appraisal.cancel' } }, async (u) => {
+  return gatedAction({ permission: P, idempotency: { form: fd, action: 'appraisal.cancel' } }, async (u, db) => {
     const id = str(fd, 'appraisalId');
-    await cancelAppraisal(getDb(), u.actor, id, str(fd, 'reason'));
+    await cancelAppraisal(db, u.actor, id, str(fd, 'reason'));
     refresh(id);
     return { message: (await getTranslations('appraisal'))('cancel.done') };
   });
 }
 
 export async function withdrawRequestAction(_p: ActionState, fd: FormData): Promise<ActionState> {
-  return gatedAction({ permission: 'requests.raise', idempotency: { form: fd, action: 'appraisal.withdraw' } }, async (u) => {
+  return gatedAction({ permission: 'requests.raise', idempotency: { form: fd, action: 'appraisal.withdraw' } }, async (u, db) => {
     const id = str(fd, 'appraisalId');
-    await withdrawAppraisalRequest(getDb(), u.actor, id, str(fd, 'reason'));
+    await withdrawAppraisalRequest(db, u.actor, id, str(fd, 'reason'));
     refresh(id);
     return { message: (await getTranslations('appraisal'))('withdraw.done') };
   });

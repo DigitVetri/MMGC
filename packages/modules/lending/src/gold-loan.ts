@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import {
   alias, and, appraisalGoldRates, appraisals, branches, count, customers, desc, documents, eq, goldRates, inArray, isNull, jewels, max,
-  requests, schemeVersions, schemes, sql, staff, type Db, type DbOrTx,
+  requests, schemeVersions, schemes, sql, staff, type DbOrTx,
 } from '@mmgc/db';
 import {
   CHECKLIST_STATUSES, addDays, appraisalEligibilitySchema, todayIST, appraisalValuationSchema, goldLoanRequestDataSchema, isBookableSchemeConfig, isUuid,
@@ -280,7 +280,7 @@ const STATUS_MESSAGE: Record<Exclude<AppraisalStatus, 'COMPLETED'>, string> = {
  * min/max), the GOLD_LOAN checklist's required items; then, in one transaction, marks the appraisal USED and calls
  * raiseRequest({ type: 'GOLD_LOAN', amountPaise, appraisalId, data: goldLoanRequestDataSchema }).
  */
-export async function submitGoldLoanRequest(db: Db, actor: Actor, input: unknown): Promise<{ requestId: string; ref: string }> {
+export async function submitGoldLoanRequest(db: DbOrTx, actor: Actor, input: unknown): Promise<{ requestId: string; ref: string }> {
   assertCan(actor, 'requests.raise');
   const v = parseInput(submitInput, input);
   const scope = branchScope(actor, 'requests.raise');
@@ -319,7 +319,7 @@ export async function submitGoldLoanRequest(db: Db, actor: Actor, input: unknown
  * appraisal and marks the new one USED in its own transaction (it locks the request and checks expectedVersion, so of two
  * sends at the same moment only one goes through). A send on an out-of-date version is refused here before the workflow.
  */
-export async function resubmitGoldLoanRequest(db: Db, actor: Actor, input: unknown): Promise<{ requestId: string; ref: string }> {
+export async function resubmitGoldLoanRequest(db: DbOrTx, actor: Actor, input: unknown): Promise<{ requestId: string; ref: string }> {
   assertCan(actor, 'requests.raise');
   const v = parseInput(resubmitInput, input);
   const scope = branchScope(actor, 'requests.raise');
@@ -372,7 +372,7 @@ export async function resubmitGoldLoanRequest(db: Db, actor: Actor, input: unkno
  * requests.raise: the raiser cancels a gold-loan request (workflow cancelRequest, reason required); its appraisal then
  * goes back to COMPLETED so the customer's gold need not be appraised again.
  */
-export async function cancelGoldLoanRequest(db: Db, actor: Actor, input: unknown): Promise<void> {
+export async function cancelGoldLoanRequest(db: DbOrTx, actor: Actor, input: unknown): Promise<void> {
   assertCan(actor, 'requests.raise');
   const v = parseInput(cancelInput, input);
   const scope = branchScope(actor, 'requests.raise');

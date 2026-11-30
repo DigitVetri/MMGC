@@ -52,8 +52,9 @@ export async function POST(req: Request) {
     const payloadHash = idempotencyPayloadHash(
       [...fd.entries()].map(([name, v]) => [name, typeof v === 'string' ? v : `file:${v.name}:${v.size}:${v.type}`] as const),
     );
-    const r = await withIdempotency(db, actor, key, 'payout.proof', () =>
-      uploadPayoutProof(db, s3, actor, { requestId, file: { bytes, mime: file.type, name: file.name } }), { payloadHash });
+    // I6: the document row commits with its idempotency key (the storage write happens before any lock or audit row).
+    const r = await withIdempotency(db, actor, key, 'payout.proof', (tx) =>
+      uploadPayoutProof(tx, s3, actor, { requestId, file: { bytes, mime: file.type, name: file.name } }), { payloadHash });
     return NextResponse.json({ ok: true, documentId: r.documentId });
   } catch (e) {
     if (e instanceof ValidationError) return fail(400, e.message, e.fieldErrors);

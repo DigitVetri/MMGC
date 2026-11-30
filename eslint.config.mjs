@@ -41,4 +41,15 @@ export default tseslint.config(
     files: ['packages/db/**'],
     rules: { 'no-restricted-imports': 'off' },
   },
+  {
+    // I6 (Stage 2) / Stage 3a integration: a gatedAction body gets the database it must use as its second parameter
+    // (the transaction its idempotency key commits in). getDb() there throws at run time only — catch it at lint time.
+    files: ['apps/web/src/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-syntax': ['error', {
+        selector: "CallExpression[callee.name='gatedAction'] > :function:nth-child(2) CallExpression[callee.name='getDb']",
+        message: 'Use the body\'s `db` parameter: (user, db) => … — getDb() throws inside a keyed action (I6).',
+      }],
+    },
+  },
 );

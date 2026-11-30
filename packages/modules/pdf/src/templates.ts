@@ -2,7 +2,7 @@
 // listTemplateVersions and addTemplateVersion are the 3a contract; the rest are additions of this track.
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { and, asc, desc, documentTemplateVersions, eq, isUniqueViolation, staff, type Db, type DbOrTx } from '@mmgc/db';
+import { and, asc, desc, documentTemplateVersions, eq, isUniqueViolation, staff, type DbOrTx } from '@mmgc/db';
 import {
   TEMPLATE_KINDS, TEMPLATE_LANGUAGES, TEMPLATE_PLACEHOLDERS_3A, isUuid, templateBodySchema, templatePlaceholders,
   type CustomerLanguage, type TemplateKind,
@@ -102,7 +102,7 @@ const addSchema = z.object({
  * Appends a version (templates.manage, MD): { kind, language, body (templateBodySchema), isDraft, note, expectedVersion }.
  * StaleEditError on an old expectedVersion; audit 'template.version_added'. Booked loans keep the version they pinned.
  */
-export async function addTemplateVersion(db: Db, actor: Actor, input: unknown): Promise<{ id: string; version: number }> {
+export async function addTemplateVersion(db: DbOrTx, actor: Actor, input: unknown): Promise<{ id: string; version: number }> {
   assertCan(actor, 'templates.manage');
   const i = parseInput(addSchema, input);
   const body = validateTemplateBody(i.kind, i.body);

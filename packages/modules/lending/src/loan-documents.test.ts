@@ -1,8 +1,8 @@
 import sharp from 'sharp';
 import { getDocumentProxy } from 'unpdf';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
-  appraisals, concerns, customers, documentTemplateVersions, documents, eq, generatedDocuments, goldLots, jewels, ledgerAccounts, ledgerEntries, ledgerTransactions, loans,
+  actionItems, and, appraisals, isNull, loanDocumentJobs, sql, concerns, customers, documentTemplateVersions, documents, eq, generatedDocuments, goldLots, jewels, ledgerAccounts, ledgerEntries, ledgerTransactions, loans,
   payouts, requests,
 } from '@mmgc/db';
 import { createTestDb, insertTestScheme, type TestDb } from '@mmgc/db/testing';
@@ -11,7 +11,33 @@ import { currentTemplate } from '@mmgc/pdf';
 import { ALL_BRANCH_ROLES, ForbiddenError, ValidationError, filesBucket, rolesWith, getObjectBytes, putObject, s3FromEnv, ensureBucket } from '@mmgc/platform';
 import { makeStaff, seedBranch } from '@mmgc/platform/testing';
 import { jewelPhotoS3Key } from './files-3a';
-import { generateLoanDocuments } from './loan-documents';
+import { generateLoanDocuments, runPendingLoanDocuments } from './loan-documents';
+
+// I6 rule (Stage 2 re-review): PDF rendering and storage writes never run while the company-wide audit-chain lock
+// (pg_advisory_xact_lock(727360001), taken by the first audit row of a transaction) is held. Every S3 put is probed
+// from another connection: the lock must be free at that moment.
+const AUDIT_CHAIN_LOCK = 727360001;
+const lockProbe = vi.hoisted(() => ({ url: '', heldDuringPut: 0, puts: 0 }));
+vi.mock('@mmgc/platform', async (orig) => {
+  const real = await orig<typeof import('@mmgc/platform')>();
+  return {
+    ...real,
+    putObject: async (...a: Parameters<typeof real.putObject>) => {
+      if (lockProbe.url && String(a[2]).includes('/generated/')) {
+        const { db: probe, pool } = (await import('@mmgc/db')).createDb(lockProbe.url, { max: 1 });
+        try {
+          const got = await probe.execute(sql`SELECT pg_try_advisory_lock(${AUDIT_CHAIN_LOCK}) AS ok`);
+          if ((got.rows[0] as { ok: boolean }).ok) await probe.execute(sql`SELECT pg_advisory_unlock(${AUDIT_CHAIN_LOCK})`);
+          else lockProbe.heldDuringPut += 1;
+          lockProbe.puts += 1;
+        } finally {
+          await pool.end();
+        }
+      }
+      return real.putObject(...a);
+    },
+  };
+});
 
 let t: TestDb;
 let ops: Awaited<ReturnType<typeof makeStaff>>;
@@ -164,6 +190,58 @@ describe('generateLoanDocuments', () => {
     for (const s of ['₹15,000.00', 'Rupees Fifteen Thousand Only', 'Cash', 'Accounts One', 'Accounts Two', '28 Nov 2026, 14:15 IST']) expect(receiptText).toContain(s);
     const [rLink] = await t.db.select().from(generatedDocuments).where(eq(generatedDocuments.documentId, r.receiptDocumentId));
     expect(rLink).toMatchObject({ kind: 'PAYOUT_RECEIPT', payoutId: b.payoutId });
+  });
+
+  it('renders and stores every PDF before its first audit row (the audit-chain lock is free during storage writes)', async () => {
+    const b = await bookedLoan();
+    lockProbe.url = t.url;
+    try {
+      await generateLoanDocuments(t.db, acc2.actor, b.loanId);
+    } finally {
+      lockProbe.url = '';
+    }
+    expect(lockProbe.puts).toBe(3);
+    expect(lockProbe.heldDuringPut).toBe(0);
+  });
+
+  it('D-7: marks the loan’s outbox row done; the worker retries failures with backoff and tells Accounts after the third', async () => {
+    const ok = await bookedLoan();
+    await t.db.insert(loanDocumentJobs).values({ loanId: ok.loanId });
+    const failing = await bookedLoan({ eligibility: {} }); // generation refuses (no eligibility snapshot) every time
+    await t.db.insert(loanDocumentJobs).values({ loanId: failing.loanId });
+    const job = async (loanId: string) => (await t.db.select().from(loanDocumentJobs).where(eq(loanDocumentJobs.loanId, loanId)))[0]!;
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      let now = new Date();
+      const first = await runPendingLoanDocuments(t.db, now);
+      expect(first).toMatchObject({ generated: 1, failed: 1 });
+      expect((await job(ok.loanId)).doneAt).not.toBeNull();
+      expect(await t.db.select().from(documents).where(eq(documents.loanId, ok.loanId))).toHaveLength(3);
+      const f1 = await job(failing.loanId);
+      expect(f1).toMatchObject({ attempts: 1, doneAt: null, lastFailureRef: expect.stringMatching(/^[0-9A-F]{8}$/) });
+      expect(f1.nextAttemptAt.getTime()).toBeGreaterThan(now.getTime());
+      // Not due yet: nothing runs. Then two more failed attempts once each is due.
+      expect(await runPendingLoanDocuments(t.db, now)).toMatchObject({ generated: 0, failed: 0 });
+      const item = () => t.db.select().from(actionItems).where(and(eq(actionItems.dedupeKey, `payout.loanDocumentsFailed:${failing.loanId}`), isNull(actionItems.doneAt)));
+      for (const attempts of [2, 3]) {
+        expect(await item()).toHaveLength(0);
+        now = new Date((await job(failing.loanId)).nextAttemptAt.getTime() + 1000);
+        await runPendingLoanDocuments(t.db, now);
+        expect((await job(failing.loanId)).attempts).toBe(attempts);
+      }
+      const [raised] = await item();
+      expect(raised).toMatchObject({ kind: 'payout.loanDocumentsFailed', assigneeRole: 'ACCOUNTS', href: `/loans/${failing.loanId}` });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('D-7: once generation works, the job is done and the Accounts item closes', async () => {
+    const b = await bookedLoan();
+    await t.db.insert(loanDocumentJobs).values({ loanId: b.loanId, attempts: 3, nextAttemptAt: new Date(Date.now() - 1000) });
+    await t.db.insert(actionItems).values({ kind: 'payout.loanDocumentsFailed', assigneeRole: 'ACCOUNTS', dedupeKey: `payout.loanDocumentsFailed:${b.loanId}`, params: {} });
+    expect(await runPendingLoanDocuments(t.db, new Date())).toMatchObject({ generated: 1, failed: 0 });
+    expect(await t.db.select().from(actionItems).where(and(eq(actionItems.dedupeKey, `payout.loanDocumentsFailed:${b.loanId}`), isNull(actionItems.doneAt)))).toHaveLength(0);
   });
 
   it('is idempotent per loan and kind, also when called twice at once', async () => {

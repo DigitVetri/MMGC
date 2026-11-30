@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
   alias, and, approvalChainVersions, asc, customers, desc, documents, eq, inArray, isNull, isUniqueViolation, jewels, kycSecrets,
-  ledgerAccounts, ne, payouts, requestHistory, requests, staff, max, type Db, type DbOrTx, type Tx,
+  ledgerAccounts, ne, payouts, requestHistory, requests, staff, max, type DbOrTx, type Tx,
 } from '@mmgc/db';
 import {
   PAYOUT_MODES, PAYOUT_PURPOSES, UPI_ID_PATTERN, chainDefinitionSchema, formatINR, goldLoanRequestDataSchema, todayIST,
@@ -17,7 +17,6 @@ import {
 } from '@mmgc/platform';
 import { completePayoutStep } from '@mmgc/workflow';
 import { bookGoldLoan } from './booking';
-import { generateLoanDocuments } from './loan-documents';
 import type { BookedLoan, FundingCheck, PayoutRow } from './types-3a';
 
 type S3 = Parameters<typeof putObject>[0];
@@ -137,7 +136,7 @@ async function assertBeneficiaryBank(db: DbOrTx, secretId: string, customerId: s
  * funding check hook; inserts payouts (PREPARED) and completes the step (completePayoutStep — which writes its
  * approvals row) in one transaction; audit 'payout.prepared'.
  */
-export async function preparePayout(db: Db, actor: Actor, input: unknown, funding: FundingCheck = noFundingCheck): Promise<{ payoutId: string }> {
+export async function preparePayout(db: DbOrTx, actor: Actor, input: unknown, funding: FundingCheck = noFundingCheck): Promise<{ payoutId: string }> {
   assertCan(actor, 'payout.prepare');
   const v = parseInput(prepareSchema, input);
   if (v.purpose !== 'LOAN_DISBURSAL') throw new ValidationError('Only gold-loan disbursals are paid out here for now.', { purpose: 'Choose loan disbursal' });
@@ -195,7 +194,7 @@ export async function preparePayout(db: Db, actor: Actor, input: unknown, fundin
  * payout.prepare: the branch cash account of a request's branch, created on first use (CASH:<branch>). Called when a
  * cash payout is prepared, never on a page load.
  */
-export async function ensurePayoutCashAccount(db: Db, actor: Actor, requestId: string): Promise<{ id: string }> {
+export async function ensurePayoutCashAccount(db: DbOrTx, actor: Actor, requestId: string): Promise<{ id: string }> {
   assertCan(actor, 'payout.prepare');
   if (!z.uuid().safeParse(requestId).success) throw new NotFoundError('This request was not found.');
   const [r] = await db.select({ branchId: requests.branchId }).from(requests).where(eq(requests.id, requestId));
@@ -213,10 +212,11 @@ const checkSchema = z.object({ payoutId: uuid('Pick a payout'), expectedVersion:
  * payout.check + loans.book: a different person than the preparer (service + DB CHECK + approvals differentFrom).
  * One transaction: assertCashAllowed again (the limit may have changed since prepare; the DB trigger re-checks at PAID
  * too) → payout checked → bookGoldLoan → payout PAID with loan + ledger transaction (BANK / UPI need the proof
- * document — DB CHECK payouts_proof) → completePayoutStep(PAYOUT_CHECK) → audit. PDFs are generated after commit
- * (generateLoanDocuments).
+ * document — DB CHECK payouts_proof) → completePayoutStep(PAYOUT_CHECK) → audit. Database work only (I6): the booking
+ * writes the loan's documents outbox row (loan_document_jobs); the PDFs are generated after the commit (the action's
+ * after-commit run, else the worker's loan-documents job — D-7).
  */
-export async function checkPayout(db: Db, actor: Actor, input: unknown): Promise<BookedLoan> {
+export async function checkPayout(db: DbOrTx, actor: Actor, input: unknown): Promise<BookedLoan> {
   assertCan(actor, 'payout.check');
   assertCan(actor, 'loans.book');
   const v = parseInput(checkSchema, input);
@@ -261,12 +261,6 @@ export async function checkPayout(db: Db, actor: Actor, input: unknown): Promise
     });
     return booked;
   });
-  // PDFs after commit: a failure here never undoes the booking (generateLoanDocuments is idempotent; retry from the loan page).
-  try {
-    await generateLoanDocuments(db, actor, booked.loanId);
-  } catch (e) {
-    console.error(`[payout] loan documents were not generated for loan ${booked.loanId} (${e instanceof Error ? e.name : 'error'})`);
-  }
   return booked;
 }
 
@@ -279,7 +273,7 @@ const cancelSchema = z.object({
 });
 
 /** CancelPayoutInput: a PREPARED payout is cancelled (reason); the request returns to PAYOUT_PREPARE. */
-export async function cancelPayout(db: Db, actor: Actor, input: unknown): Promise<void> {
+export async function cancelPayout(db: DbOrTx, actor: Actor, input: unknown): Promise<void> {
   if (!can(actor, 'payout.prepare') && !can(actor, 'payout.check')) throw new ForbiddenError();
   const v = parseInput(cancelSchema, input);
   await db.transaction(async (tx) => {
@@ -359,7 +353,7 @@ export function safeFileName(name: string | null | undefined, fallback: string):
  * database write fails it is deleted again, so no row ever points at a missing file and no orphan file is kept.
  */
 export async function uploadPayoutProof(
-  db: Db,
+  db: DbOrTx,
   s3: S3,
   actor: Actor,
   input: { requestId: string; file: { bytes: Uint8Array; mime: string; name?: string | null } },
@@ -409,7 +403,7 @@ export async function uploadPayoutProof(
 const attachSchema = z.object({ payoutId: uuid('Pick a payout'), expectedVersion: version, proofDocumentId: uuid('Upload the payment proof') });
 
 /** payout.prepare: attaches (or replaces) the proof of a PREPARED payout before it is checked. Audit 'payout.proof_attached'. */
-export async function attachPayoutProof(db: Db, actor: Actor, input: unknown): Promise<void> {
+export async function attachPayoutProof(db: DbOrTx, actor: Actor, input: unknown): Promise<void> {
   assertCan(actor, 'payout.prepare');
   const v = parseInput(attachSchema, input);
   await db.transaction(async (tx) => {

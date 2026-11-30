@@ -9,6 +9,7 @@ import { getDb } from '@/server/db';
 import { Alert, Badge, Card, CardBody, CardHeader, Money, buttonClass } from '@mmgc/ui';
 import { goldLoanRequestHref, loanHref } from '@/lib/loan-links';
 import { ExplainDrawer } from './[id]/explain-drawer';
+import { GenerateDocumentsForm } from './[id]/generate-documents';
 import { schemeRuleRows, type GoldLoanT } from './scheme-rule-rows';
 
 const STATUS_TONE = { OPEN: 'ok', REVIEW: 'warn', CLOSED: 'neutral' } as const;
@@ -231,14 +232,22 @@ export async function LoanEvents({ page }: { page: LoanPageData }) {
   );
 }
 
-export async function LoanDocuments({ page }: { page: LoanPageData }) {
+export async function LoanDocuments({ page, canGenerate = false }: { page: LoanPageData; canGenerate?: boolean }) {
   const t = await getTranslations('goldLoan');
   const format = await getFormatter();
   const base = fileBase(page.loan.id);
   const gen = new Map(page.generated.map((g) => [g.documentId, g]));
+  // D-7: a booked (native, paid-out) loan has three generated PDFs; while any is missing, offer to generate them again.
+  const missing = page.loan.source === 'NATIVE' && page.request !== null && new Set(page.generated.map((g) => g.kind)).size < 3;
   return (
     <Card>
       <CardHeader title={t('loan.documentsTitle')} />
+      {missing && (
+        <CardBody className="space-y-2 border-b border-line">
+          <Alert tone="warn">{t('loan.documentsMissing')}</Alert>
+          {canGenerate && <GenerateDocumentsForm loanId={page.loan.id} />}
+        </CardBody>
+      )}
       {page.loan.documents.length === 0 ? (
         <CardBody><p className="text-sm text-muted">{t('loan.noDocuments')}</p></CardBody>
       ) : (

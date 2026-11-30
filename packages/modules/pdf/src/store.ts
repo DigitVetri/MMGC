@@ -57,6 +57,31 @@ const FILE_LABEL: Record<TemplateKind, string> = {
  * records the staff member who booked the loan (loans.created_by).
  */
 export async function storeGeneratedPdf(db: DbOrTx, actor: Actor | null, input: StoreGeneratedPdfInput): Promise<{ documentId: string }> {
+  await loanForPdf(db, actor, input); // refuse a wrong loan before anything is written
+  return recordGeneratedPdf(db, actor, await putGeneratedPdf(input));
+}
+
+async function loanForPdf(db: DbOrTx, actor: Actor | null, input: StoreGeneratedPdfInput) {
+  const [loan] = await db.select({ customerId: loans.customerId, subHead: loans.subHead, createdBy: loans.createdBy }).from(loans).where(eq(loans.id, input.loanId));
+  if (!loan || loan.customerId !== input.customerId) throw new ValidationError('This loan was not found for this customer.');
+  const uploadedBy = actor?.staffId ?? loan.createdBy;
+  if (!uploadedBy) throw new ValidationError('This loan has no staff member on record to file its documents under.');
+  return { subHead: loan.subHead, uploadedBy };
+}
+
+/** A generated PDF already written to storage, waiting for its rows (recordGeneratedPdf). */
+export interface StoredPdfObject {
+  input: StoreGeneratedPdfInput;
+  documentId: string;
+  s3Key: string;
+  sha256: string;
+}
+
+/**
+ * Checks the input and writes the PDF to storage under a fresh document id — no database work, so callers can write
+ * every object before their first audit row (the company-wide audit-chain lock is then never held during storage I/O).
+ */
+export async function putGeneratedPdf(input: StoreGeneratedPdfInput): Promise<StoredPdfObject> {
   if (!(TEMPLATE_KINDS as readonly string[]).includes(input.kind)) throw new ValidationError('Unknown document kind.');
   if (!/^[0-9a-f]{64}$/.test(input.dataSha256)) throw new ValidationError('The document data hash is not valid.');
   if (input.bytes.length === 0 || Buffer.from(input.bytes.slice(0, 5)).toString('latin1') !== '%PDF-') {
@@ -65,15 +90,18 @@ export async function storeGeneratedPdf(db: DbOrTx, actor: Actor | null, input: 
   if (input.kind === 'LOAN_AGREEMENT' && !input.templateVersionId) throw new ValidationError('A loan agreement records its template version.');
   if (input.kind === 'APPRAISAL_SLIP' && !input.appraisalId) throw new ValidationError('An appraisal slip records its appraisal.');
   if (input.kind === 'PAYOUT_RECEIPT' && !input.payoutId) throw new ValidationError('A payout receipt records its payout.');
-  const [loan] = await db.select({ customerId: loans.customerId, subHead: loans.subHead, createdBy: loans.createdBy }).from(loans).where(eq(loans.id, input.loanId));
-  if (!loan || loan.customerId !== input.customerId) throw new ValidationError('This loan was not found for this customer.');
-  const uploadedBy = actor?.staffId ?? loan.createdBy;
-  if (!uploadedBy) throw new ValidationError('This loan has no staff member on record to file its documents under.');
-
   const documentId = randomUUID();
   const s3Key = generatedDocumentS3Key(input.customerId, documentId);
   const sha256 = createHash('sha256').update(input.bytes).digest('hex');
   await putObject(await filesS3(), filesBucket(), s3Key, input.bytes, 'application/pdf');
+  return { input, documentId, s3Key, sha256 };
+}
+
+/** The rows of a stored PDF (documents, generated_documents, customer event), audit row last. Database work only. */
+export async function recordGeneratedPdf(db: DbOrTx, actor: Actor | null, stored: StoredPdfObject): Promise<{ documentId: string }> {
+  const { input, documentId, s3Key, sha256 } = stored;
+  const loan = await loanForPdf(db, actor, input);
+  const uploadedBy = loan.uploadedBy;
 
   await db.transaction(async (tx) => {
     await tx.insert(documents).values({

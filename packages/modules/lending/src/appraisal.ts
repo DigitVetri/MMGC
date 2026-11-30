@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import {
   alias, and, appraisalGoldRates, appraisals, asc, customerEvents, customers, desc, eq, goldRates, inArray, isNull,
-  jewels, loans, lte, ne, not, requests, schemeVersions, schemes, sql, staff, type Db, type DbOrTx, type Tx,
+  jewels, loans, lte, ne, not, requests, schemeVersions, schemes, sql, staff, type DbOrTx,
 } from '@mmgc/db';
 import {
   GoldRateMissingError, HUID_PATTERN, JEWEL_CATEGORY_PATTERN, MAX_WEIGHT_MG, PURITY_TEST_METHODS, SchemeConfigError,
@@ -140,7 +140,7 @@ async function setCancelled(tx: DbOrTx, a: AppraisalRow, reason: string): Promis
  * actor. `fromJourney: true` (the gold-loan journey at /loans/new, track F) also records requested_by = the actor when
  * they may raise requests (e.g. an OH who appraises and raises), so the `appraisal.completed` hand-back reaches them.
  */
-export async function startAppraisal(db: Db, actor: Actor, input: unknown): Promise<{ appraisalId: string }> {
+export async function startAppraisal(db: DbOrTx, actor: Actor, input: unknown): Promise<{ appraisalId: string }> {
   assertCan(actor, 'appraisal.create');
   const { customerId, fromJourney } = parseInput(
     z.object({ customerId: z.string('Enter the customer’s CID'), fromJourney: z.boolean().optional() }), input,
@@ -165,7 +165,7 @@ export async function startAppraisal(db: Db, actor: Actor, input: unknown): Prom
  * `appraisal.waiting:<appraisalId>`, params { customer: <name>, cid }). No personal data in any URL — only the id.
  * A customer already waiting (requested, not taken yet) gets the same appraisal back instead of a second one.
  */
-export async function requestAppraisal(db: Db, actor: Actor, input: unknown): Promise<{ appraisalId: string }> {
+export async function requestAppraisal(db: DbOrTx, actor: Actor, input: unknown): Promise<{ appraisalId: string }> {
   assertCan(actor, 'requests.raise');
   const { customerId } = parseInput(z.object({ customerId: z.string('Enter the customer’s CID') }), input);
   return db.transaction(async (tx) => {
@@ -191,7 +191,7 @@ export async function requestAppraisal(db: Db, actor: Actor, input: unknown): Pr
 }
 
 /** appraisal.create: an appraiser takes a WAITING appraisal (sets appraiser_staff_id = actor; closes `appraisal.waiting`). */
-export async function takeAppraisal(db: Db, actor: Actor, appraisalId: string, expectedVersion: number): Promise<void> {
+export async function takeAppraisal(db: DbOrTx, actor: Actor, appraisalId: string, expectedVersion: number): Promise<void> {
   assertCan(actor, 'appraisal.create');
   await db.transaction(async (tx) => {
     const a = await lockAppraisal(tx, actor, appraisalId, 'appraisal.create');
@@ -209,7 +209,7 @@ export async function takeAppraisal(db: Db, actor: Actor, appraisalId: string, e
  * requests.raise: Operations withdraws its OWN request while it is still waiting (no appraiser has taken it), with a
  * reason. The waiting item closes. Once taken, the appraiser (or the OH) cancels it instead.
  */
-export async function withdrawAppraisalRequest(db: Db, actor: Actor, appraisalId: string, reason: string): Promise<void> {
+export async function withdrawAppraisalRequest(db: DbOrTx, actor: Actor, appraisalId: string, reason: string): Promise<void> {
   assertCan(actor, 'requests.raise');
   const why = parseInput(z.object({ reason: reasonSchema }), { reason }).reason;
   await db.transaction(async (tx) => {
@@ -255,7 +255,7 @@ export async function listAppraisalQueue(db: DbOrTx, actor: Actor): Promise<Appr
 // ---------- jewels ----------
 
 /** Adds a jewel (JewelInput) to a DRAFT appraisal; net = gross − stone; next line number. */
-export async function addJewel(db: Db, actor: Actor, appraisalId: string, input: unknown): Promise<{ jewelId: string; lineNo: number }> {
+export async function addJewel(db: DbOrTx, actor: Actor, appraisalId: string, input: unknown): Promise<{ jewelId: string; lineNo: number }> {
   assertCan(actor, 'appraisal.create');
   const j = await parseJewel(db, input);
   return db.transaction(async (tx) => {
@@ -288,7 +288,7 @@ async function lockJewel(tx: DbOrTx, actor: Actor, jewelId: string) {
 }
 
 /** Edits a jewel of a DRAFT appraisal (StaleEditError on an old expectedVersion). */
-export async function updateJewel(db: Db, actor: Actor, jewelId: string, input: unknown, expectedVersion: number): Promise<void> {
+export async function updateJewel(db: DbOrTx, actor: Actor, jewelId: string, input: unknown, expectedVersion: number): Promise<void> {
   assertCan(actor, 'appraisal.create');
   const next = await parseJewel(db, input);
   await db.transaction(async (tx) => {
@@ -303,9 +303,9 @@ export async function updateJewel(db: Db, actor: Actor, jewelId: string, input: 
 }
 
 /** Removes a jewel from a DRAFT appraisal; the later jewels move up one line so the slip has no gaps. */
-export async function removeJewel(db: Db, actor: Actor, jewelId: string): Promise<void> {
+export async function removeJewel(db: DbOrTx, actor: Actor, jewelId: string): Promise<{ photoKeys: string[] }> {
   assertCan(actor, 'appraisal.create');
-  const keys = await db.transaction(async (tx) => {
+  const photoKeys = await db.transaction(async (tx) => {
     const { a, j } = await lockJewel(tx, actor, jewelId);
     await tx.delete(jewels).where(eq(jewels.id, j.id));
     const later = await tx.select({ id: jewels.id, lineNo: jewels.lineNo }).from(jewels)
@@ -320,14 +320,20 @@ export async function removeJewel(db: Db, actor: Actor, jewelId: string): Promis
     });
     return j.photoKeys;
   });
-  // The photos of a removed jewel are personal data with no use left: delete them after the commit. A failure only
-  // leaves orphans under vault/appraisals/<id>/ (the audit row above lists the keys for a later clean-up).
-  if (keys.length) {
-    try {
-      await deleteObjects(s3FromEnv(), filesBucket(), keys);
-    } catch (e) {
-      console.warn('[appraisal] could not delete the photos of a removed jewel', { count: keys.length, error: e instanceof Error ? e.name : typeof e });
-    }
+  return { photoKeys };
+}
+
+/**
+ * Deletes a removed jewel's photos (personal data with no use left). Call it only after the removal has committed —
+ * from an action, as an afterCommit task. Best effort: a failure leaves orphans under vault/appraisals/<id>/ (the
+ * 'appraisal.jewelRemoved' audit row lists the keys for a later clean-up).
+ */
+export async function deleteJewelPhotos(photoKeys: readonly string[]): Promise<void> {
+  if (photoKeys.length === 0) return;
+  try {
+    await deleteObjects(s3FromEnv(), filesBucket(), [...photoKeys]);
+  } catch (e) {
+    console.warn('[appraisal] could not delete the photos of a removed jewel', { count: photoKeys.length, error: e instanceof Error ? e.name : typeof e });
   }
 }
 
@@ -348,7 +354,7 @@ const bucketsReady = new Map<string, Promise<void>>();
  * Compliance action item `appraisal.duplicatePhoto` (no personal data in it beyond the CIDs).
  */
 export async function addJewelPhoto(
-  db: Db,
+  db: DbOrTx,
   actor: Actor,
   jewelId: string,
   file: { bytes: Uint8Array; mime: string },
@@ -367,15 +373,23 @@ export async function addJewelPhoto(
   // Never store the camera's metadata (GPS location, device, time); a JPEG keeps only its orientation.
   const bytes = stripPhotoMetadata(file.bytes, file.mime);
   const sha256 = createHash('sha256').update(bytes).digest('hex');
+  // I6: write the photo to storage BEFORE any row lock (and long before the audit row's chain lock). The key is the
+  // next number for this jewel, read without a lock; the transaction below re-checks it and refuses a race.
+  if (!isUuid(jewelId)) throw new NotFoundError('This jewel was not found.');
+  const [cur] = await db.select({ appraisalId: jewels.appraisalId, photoKeys: jewels.photoKeys }).from(jewels).where(eq(jewels.id, jewelId));
+  if (!cur) throw new NotFoundError('This jewel was not found.');
+  if (cur.photoKeys.length >= MAX_JEWEL_PHOTOS) throw new ValidationError(`A jewel can have up to ${MAX_JEWEL_PHOTOS} photos.`, { photo: 'Too many photos' });
+  const key = jewelPhotoS3Key(cur.appraisalId, jewelId, cur.photoKeys.length + 1, file.mime);
+  const s3 = s3FromEnv();
+  const bucket = filesBucket();
+  if (!bucketsReady.has(bucket)) bucketsReady.set(bucket, ensureBucket(s3, bucket).catch((e: unknown) => { bucketsReady.delete(bucket); throw e; }));
+  await bucketsReady.get(bucket);
+  await putObject(s3, bucket, key, bytes, file.mime);
   return db.transaction(async (tx) => {
     const { a, j } = await lockJewel(tx, actor, jewelId);
-    if (j.photoKeys.length >= MAX_JEWEL_PHOTOS) throw new ValidationError(`A jewel can have up to ${MAX_JEWEL_PHOTOS} photos.`, { photo: 'Too many photos' });
-    const key = jewelPhotoS3Key(a.id, j.id, j.photoKeys.length + 1, file.mime);
-    const s3 = s3FromEnv();
-    const bucket = filesBucket();
-    if (!bucketsReady.has(bucket)) bucketsReady.set(bucket, ensureBucket(s3, bucket).catch((e: unknown) => { bucketsReady.delete(bucket); throw e; }));
-    await bucketsReady.get(bucket);
-    await putObject(s3, bucket, key, bytes, file.mime);
+    if (j.photoKeys.length !== cur.photoKeys.length || a.id !== cur.appraisalId) {
+      throw new ConflictError('Another photo was added to this jewel at the same time. Reload and try again.');
+    }
     const first = j.photoSha256 === null;
     await tx.update(jewels)
       .set({ photoKeys: [...j.photoKeys, key], photoSha256: first ? sha256 : j.photoSha256, version: j.version + 1 })
@@ -448,7 +462,7 @@ const toValuationSnapshot = (v: ReturnType<typeof valueGold>): AppraisalValuatio
  * how Operations resumes the journey. Refuses (ValidationError naming the latest approved date) when today's rate for a
  * needed purity is not approved. `today` defaults to todayIST().
  */
-export async function completeAppraisal(db: Db, actor: Actor, appraisalId: string, expectedVersion: number, today?: string): Promise<AppraisalDetail> {
+export async function completeAppraisal(db: DbOrTx, actor: Actor, appraisalId: string, expectedVersion: number, today?: string): Promise<AppraisalDetail> {
   assertCan(actor, 'appraisal.create');
   const day = today ?? todayIST();
   return db.transaction(async (tx) => {
@@ -508,7 +522,7 @@ export async function completeAppraisal(db: Db, actor: Actor, appraisalId: strin
 }
 
 /** COMPLETED → DRAFT (to edit jewels again); clears the snapshots. Not allowed once USED. */
-export async function reopenAppraisal(db: Db, actor: Actor, appraisalId: string, expectedVersion: number): Promise<void> {
+export async function reopenAppraisal(db: DbOrTx, actor: Actor, appraisalId: string, expectedVersion: number): Promise<void> {
   assertCan(actor, 'appraisal.create');
   await db.transaction(async (tx) => {
     const a = await lockAppraisal(tx, actor, appraisalId, 'appraisal.create');
@@ -534,7 +548,7 @@ const reasonSchema = z.string('Give a reason').trim().min(3, 'Give a reason').ma
  * one still waiting in the queue (see setCancelled for the appraiser of record of a waiting one).
  * A USED appraisal is freed with freeAppraisal instead.
  */
-export async function cancelAppraisal(db: Db, actor: Actor, appraisalId: string, reason: string): Promise<void> {
+export async function cancelAppraisal(db: DbOrTx, actor: Actor, appraisalId: string, reason: string): Promise<void> {
   assertCan(actor, 'appraisal.create');
   const why = parseInput(z.object({ reason: reasonSchema }), { reason }).reason;
   await db.transaction(async (tx) => {
@@ -569,7 +583,7 @@ const freeSchema = z
  * it). A RETURNED request can then be resubmitted with this appraisal (after it is USED again) or a new one
  * (ResubmitInput.appraisalId). Inside the caller's transaction when given a Tx.
  */
-export async function freeAppraisal(db: Db | Tx, actor: Actor, input: unknown): Promise<void> {
+export async function freeAppraisal(db: DbOrTx, actor: Actor, input: unknown): Promise<void> {
   const p: Permission | null = can(actor, 'appraisal.create') ? 'appraisal.create' : can(actor, 'requests.raise') ? 'requests.raise' : null;
   if (!p) throw new ForbiddenError();
   const v = parseInput(freeSchema, input);

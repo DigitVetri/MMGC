@@ -8,7 +8,7 @@ import { TEST_SCHEME_CONFIG_V2, createTestDb, insertTestScheme, type TestDb } fr
 import { ConflictError, ForbiddenError, NotFoundError, StaleEditError, ValidationError, filesBucket, getObjectBytes, listMyActionItems, s3FromEnv } from '@mmgc/platform';
 import { makeStaff, seedBranch, seedConcern, type TestStaff } from '@mmgc/platform/testing';
 import {
-  addJewel, addJewelPhoto, cancelAppraisal, completeAppraisal, findDuplicateJewels, freeAppraisal, getAppraisal, listAppraisalQueue,
+  addJewel, addJewelPhoto, cancelAppraisal, deleteJewelPhotos, completeAppraisal, findDuplicateJewels, freeAppraisal, getAppraisal, listAppraisalQueue,
   approvedGoldRatesOn, jewelsValuedAboveTest, removeJewel, reopenAppraisal, requestAppraisal, schemeCandidates, startAppraisal, takeAppraisal,
   updateJewel, withdrawAppraisalRequest, type JewelInput,
 } from './index';
@@ -238,7 +238,8 @@ describe('jewels', () => {
     const extra = await addJewel(db, appraiser.actor, id, jewel({ description: 'Spare ring', category: 'RING' }));
     const p = await addJewelPhoto(db, appraiser.actor, extra.jewelId, { bytes: pngOf(10, 10), mime: 'image/png' });
     expect((await getObjectBytes(s3FromEnv(), filesBucket(), p.key)).length).toBeGreaterThan(0);
-    await removeJewel(db, appraiser.actor, extra.jewelId);
+    const removed = await removeJewel(db, appraiser.actor, extra.jewelId);
+    await deleteJewelPhotos(removed.photoKeys); // after the commit (an action's afterCommit task)
     await expect(getObjectBytes(s3FromEnv(), filesBucket(), p.key)).rejects.toThrow();
   });
 });

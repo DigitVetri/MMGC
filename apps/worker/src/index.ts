@@ -11,6 +11,7 @@ import { runDocumentExpiryJob } from './jobs/document-expiry';
 import { runImportRowPurgeJob } from './jobs/import-row-purge';
 import { s3BackupStore } from './s3-store';
 import { WORKFLOW_ESCALATE_CRON, WORKFLOW_ESCALATE_JOB, runWorkflowEscalation } from './jobs/workflow-escalate';
+import { LOAN_DOCUMENTS_CRON, LOAN_DOCUMENTS_JOB, runLoanDocumentsJob } from './jobs/loan-documents';
 
 const url = process.env.DATABASE_URL;
 if (!url) throw new Error('DATABASE_URL is not set');
@@ -41,6 +42,8 @@ const jobs: { name: string; cron: string; queue: Omit<PgBoss.Queue, 'name'>; run
   },
   // Stage 3a: SLA escalation of overdue approval steps (idempotent per level, so a skipped minute is caught up next run).
   { name: WORKFLOW_ESCALATE_JOB, cron: WORKFLOW_ESCALATE_CRON, queue: { retryLimit: 0, expireInSeconds: 120 }, run: () => runWorkflowEscalation(db) },
+  // Stage 3a D-7: booked loans' PDFs from their outbox rows (retries with backoff; Accounts are told after repeated failures).
+  { name: LOAN_DOCUMENTS_JOB, cron: LOAN_DOCUMENTS_CRON, queue: { retryLimit: 0, expireInSeconds: 600 }, run: () => runLoanDocumentsJob(db) },
 ];
 
 // D10: in production the worker must not run as a superuser or the table owner (it could switch off the guards).

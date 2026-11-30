@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { getTranslations } from 'next-intl/server';
 import { getLoanPage, type LoanPageData } from '@mmgc/lending';
-import { NotFoundError } from '@mmgc/platform';
+import { NotFoundError, can } from '@mmgc/platform';
 import { Alert, PageHeader, buttonClass } from '@mmgc/ui';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
@@ -45,7 +45,7 @@ export default async function LoanPage({ params }: { params: Promise<{ id: strin
       <div className="grid gap-4 lg:grid-cols-2">
         <SchemeRules page={page} />
         <div className="space-y-4">
-          <LoanDocuments page={page} />
+          <LoanDocuments page={page} canGenerate={can(user.actor, 'loans.book', { branchId: page.loan.branchId })} />
           <LoanEvents page={page} />
         </div>
       </div>

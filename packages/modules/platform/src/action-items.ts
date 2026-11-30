@@ -72,6 +72,8 @@ export const ACTION_ITEM_KINDS = {
   'workflow.returned': { manualDone: false },
   // Closed when the MD approves or rejects the reversal.
   'ledger.reversalRequested': { manualDone: false },
+  // D-7: a booked loan's documents failed repeatedly; closes when they are generated (worker or "Generate documents again").
+  'payout.loanDocumentsFailed': { manualDone: false },
 } as const satisfies Record<string, { manualDone: boolean }>;
 export type ActionItemKind = keyof typeof ACTION_ITEM_KINDS;
 

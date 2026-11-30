@@ -60,7 +60,7 @@ describe('Stage 3a item kinds (integration)', () => {
     const kinds3a = {
       'appraisal.waiting': false, 'appraisal.completed': true, 'appraisal.duplicatePhoto': true,
       'workflow.stepPending': false, 'workflow.stepOverdue': false, 'workflow.escalated': false, 'workflow.escalationBlocked': false,
-      'workflow.returned': false, 'ledger.reversalRequested': false,
+      'workflow.returned': false, 'ledger.reversalRequested': false, 'payout.loanDocumentsFailed': false,
     } as const;
     for (const [kind, manualDone] of Object.entries(kinds3a)) {
       expect(Object.hasOwn(ACTION_ITEM_KINDS, kind), kind).toBe(true);

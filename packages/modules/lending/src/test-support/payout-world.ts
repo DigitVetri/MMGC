@@ -1,64 +1,12 @@
 // Test support for track D (payout + booking). Not exported from the package index.
-import {
-  and, appraisalGoldRates, appraisals, approvalChainVersions, approvals, customers, eq, goldRates, jewels, kycSecrets, max, requestHistory,
-  requests, type Db, type DbOrTx, type Tx,
-} from '@mmgc/db';
+import { appraisalGoldRates, appraisals, customers, eq, goldRates, jewels, kycSecrets, requests, type Db, type DbOrTx } from '@mmgc/db';
 import { insertTestScheme } from '@mmgc/db/testing';
-import { DEFAULT_GOLD_LOAN_CHAIN_VERSION, addDays, chainDefinitionSchema, todayIST } from '@mmgc/domain';
+import { DEFAULT_GOLD_LOAN_CHAIN_VERSION, addDays, todayIST } from '@mmgc/domain';
 import { ensureAccount, ensureBranchCashAccount } from '@mmgc/ledger';
-import { NotFoundError, StaleEditError, ValidationError, updateSetting, type Actor } from '@mmgc/platform';
+import { updateSetting } from '@mmgc/platform';
 import { makeStaff, seedBranch, seedConcern, type TestStaff } from '@mmgc/platform/testing';
-import { nextRequestRef, type StepTransition } from '@mmgc/workflow';
+import { nextRequestRef } from '@mmgc/workflow';
 
-/**
- * Minimal stand-in for track C's completePayoutStep (same contract: inserts the step's approvals row, moves to the next
- * step or COMPLETED, history). Used only while the real one is still a stub (see withWorkflowFallback).
- */
-export async function completePayoutStepShim(
-  tx: Tx,
-  actor: Actor,
-  input: { requestId: string; expectedVersion: number; kind: 'PAYOUT_PREPARE' | 'PAYOUT_CHECK' },
-): Promise<StepTransition> {
-  const [r] = await tx.select().from(requests).where(eq(requests.id, input.requestId)).for('update');
-  if (!r) throw new NotFoundError();
-  if (r.version !== input.expectedVersion) throw new StaleEditError();
-  const [chain] = await tx.select().from(approvalChainVersions)
-    .where(and(eq(approvalChainVersions.requestType, r.type), eq(approvalChainVersions.version, r.chainVersion)));
-  const def = chainDefinitionSchema.parse(chain!.definition);
-  const i = def.steps.findIndex((s) => s.code === r.currentStep);
-  const step = def.steps[i];
-  if (r.status !== 'PENDING' || !step || step.kind !== input.kind) throw new ValidationError(`This request is not waiting for ${input.kind}.`);
-  await tx.insert(approvals).values({
-    requestId: r.id, round: r.round, stepCode: step.code, stepKind: step.kind, decision: 'APPROVED', decidedBy: actor.staffId, raiserStaffId: r.raisedBy,
-  });
-  const next = def.steps[i + 1];
-  const now = new Date();
-  const [u] = await tx
-    .update(requests)
-    .set(next
-      ? { currentStep: next.code, assigneeRole: next.assigneeRole, assigneeStaffId: null, stepStartedAt: now, slaDueAt: new Date(now.getTime() + 7_200_000), version: r.version + 1 }
-      : { status: 'COMPLETED', currentStep: null, assigneeRole: null, assigneeStaffId: null, closedAt: now, slaDueAt: null, version: r.version + 1 })
-    .where(eq(requests.id, r.id))
-    .returning();
-  const [h] = await tx.select({ n: max(requestHistory.seq) }).from(requestHistory).where(eq(requestHistory.requestId, r.id));
-  await tx.insert(requestHistory).values({
-    requestId: r.id, seq: (h?.n ?? 0) + 1, action: next ? 'APPROVED' : 'COMPLETED', actorStaffId: actor.staffId, round: r.round,
-    fromStep: step.code, toStep: next?.code ?? null, fromStatus: 'PENDING', toStatus: u!.status,
-  });
-  return { requestId: r.id, status: u!.status, currentStep: u!.currentStep, round: u!.round, version: u!.version };
-}
-
-/** Use the real workflow function, or the shim while track C's is still `not implemented`. */
-export async function withWorkflowFallback<T>(real: () => Promise<T>, shim: () => Promise<T>): Promise<T> {
-  try {
-    return await real();
-  } catch (e) {
-    if (e instanceof Error && /not implemented: 3a-C/.test(e.message)) return shim();
-    throw e;
-  }
-}
-
-/** Booking uses todayIST(); the appraisal's rate is from the day before (within maxRateAgeDays 3). */
 export const BOOK_DATE = todayIST();
 export const RATE_DATE = addDays(BOOK_DATE, -1);
 

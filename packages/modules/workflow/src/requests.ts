@@ -1,7 +1,7 @@
 // Owner: 3a track C (Workflow engine). Replace the bodies, keep the signatures.
 import {
   actionItems, alias, and, appraisals, approvals, asc, count, customerEvents, customers, desc, eq, inArray, isNull, isUniqueViolation, ne,
-  or, requestHistory, requests, sql, staff, staffRoles, type Db, type DbOrTx, type Tx,
+  or, requestHistory, requests, sql, staff, staffRoles, type DbOrTx, type Tx,
 } from '@mmgc/db';
 import { isUuid } from '@mmgc/domain';
 import {
@@ -499,7 +499,7 @@ export async function payoutStepEligibility(
  * and track B's freeAppraisal stays the way to free an appraisal in every other case; both status changes are audited).
  * The DB (requests_appraisal_guard) refuses PENDING unless the appraisal is USED and the customer's. Same chain version (frozen).
  */
-export async function resubmitRequest(db: Db, actor: Actor, input: unknown): Promise<StepTransition> {
+export async function resubmitRequest(db: DbOrTx, actor: Actor, input: unknown): Promise<StepTransition> {
   const inp = parseInput(resubmitSchema, input);
   try {
     return await db.transaction(async (tx) => {
@@ -579,7 +579,7 @@ async function switchAppraisal(tx: DbOrTx, actor: Actor, r: RequestRow, appraisa
 }
 
 /** Moves the current step to another person or role (requests.approve.oh; reason required, history REASSIGNED). ReassignInput. */
-export async function reassignRequest(db: Db, actor: Actor, input: unknown): Promise<StepTransition> {
+export async function reassignRequest(db: DbOrTx, actor: Actor, input: unknown): Promise<StepTransition> {
   const inp = parseInput(reassignSchema, input);
   return db.transaction(async (tx) => {
     const r = await lockRequest(tx, inp.requestId);
@@ -627,7 +627,7 @@ export async function reassignRequest(db: Db, actor: Actor, input: unknown): Pro
 }
 
 /** The raiser cancels before any step was approved in this round (CancelInput; reason required). */
-export async function cancelRequest(db: Db, actor: Actor, input: unknown): Promise<StepTransition> {
+export async function cancelRequest(db: DbOrTx, actor: Actor, input: unknown): Promise<StepTransition> {
   const inp = parseInput(cancelSchema, input);
   return db.transaction(async (tx) => {
     const r = await lockRequest(tx, inp.requestId);

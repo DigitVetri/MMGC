@@ -1,36 +1,19 @@
 // Owner: 3a track D. Replace the body, keep the signature.
 import {
-  and, appraisalGoldRates, appraisals, asc, concerns, customerChecklistItems, customerEvents, customers, desc, documentTemplateVersions, eq,
-  goldLots, goldRates, jewels, ledgerAccounts, loanEvents, loanGoldRates, loans, payouts, requests, schemeVersions, schemes, type DbOrTx, type Tx,
+  and, appraisalGoldRates, appraisals, asc, concerns, customerChecklistItems, customerEvents, customers, eq,
+  goldLots, goldRates, jewels, ledgerAccounts, loanDocumentJobs, loanEvents, loanGoldRates, loans, payouts, requests, schemeVersions, schemes, type Tx,
 } from '@mmgc/db';
 import {
   addDays, assertBookableSchemeConfig, disbursalPayloadSchema, goldLoanRequestDataSchema, isIsoDate, parseStoredSchemeConfig, SchemeConfigError,
-  type CustomerLanguage,
 } from '@mmgc/domain';
+import { currentTemplate } from '@mmgc/pdf';
 import { ensureLoanAccounts, post, postDisbursal } from '@mmgc/ledger';
 import {
   ConflictError, NotFoundError, ValidationError, assertCan, getRequiredSetting, recordAudit, toAuditJson, type Actor,
 } from '@mmgc/platform';
-import { currentGoldRates } from './gold-rates';
+import { approvedGoldRatesOn } from './appraisal';
 import { nextGoldLotNo, nextLoanSubHead } from './loan-series';
 import type { BookedLoan, BookGoldLoanInput } from './types-3a';
-
-/**
- * The loan agreement template a new loan pins: the highest version for the customer's language, else English
- * (same rule as @mmgc/pdf currentTemplate, read here inside the booking transaction).
- */
-async function agreementTemplateFor(tx: DbOrTx, language: CustomerLanguage): Promise<{ id: string; version: number; isDraft: boolean } | null> {
-  for (const lang of language === 'en' ? (['en'] as const) : ([language, 'en'] as const)) {
-    const [row] = await tx
-      .select({ id: documentTemplateVersions.id, version: documentTemplateVersions.version, isDraft: documentTemplateVersions.isDraft })
-      .from(documentTemplateVersions)
-      .where(and(eq(documentTemplateVersions.kind, 'LOAN_AGREEMENT'), eq(documentTemplateVersions.language, lang)))
-      .orderBy(desc(documentTemplateVersions.version))
-      .limit(1);
-    if (row) return row;
-  }
-  return null;
-}
 
 /**
  * Books a gold loan inside checkPayout's transaction (loans.book). In order: nextLoanSubHead (D8) → gold lot
@@ -88,8 +71,10 @@ export async function bookGoldLoan(tx: Tx, actor: Actor, input: BookGoldLoanInpu
   const jewelRows = await tx.select().from(jewels).where(eq(jewels.appraisalId, a.id)).orderBy(asc(jewels.lineNo));
   if (jewelRows.length === 0) throw new ValidationError('The appraisal has no jewels.');
   if (jewelRows.some((j) => j.goldLotId)) throw new ConflictError('These jewels are already in a gold lot.');
-  const current = await currentGoldRates(tx, a.rateDate);
-  for (const purity of new Set(jewelRows.map((j) => j.purityPpt))) {
+  // B's shared helper (approved rates of exactly that date, latest decision first per purity), as at submit (F).
+  const purities = [...new Set(jewelRows.map((j) => j.purityPpt))];
+  const current = await approvedGoldRatesOn(tx, a.rateDate, purities);
+  for (const purity of purities) {
     const pin = pinned.find((x) => x.purity === purity);
     const approved = current.find((c) => c.purity === purity);
     if (!pin || pin.status !== 'APPROVED' || pin.rateDate !== a.rateDate || !approved || approved.id !== pin.goldRateId) {
@@ -116,7 +101,8 @@ export async function bookGoldLoan(tx: Tx, actor: Actor, input: BookGoldLoanInpu
   const [concern] = await tx.select({ id: concerns.id, code: concerns.code }).from(concerns).where(eq(concerns.id, d.concernId));
   if (!concern) throw new ValidationError('The concern of this request was not found.');
   const [cust] = await tx.select({ language: customers.preferredLanguage }).from(customers).where(eq(customers.id, r.customerId));
-  const template = await agreementTemplateFor(tx, cust?.language ?? 'en');
+  // E: the agreement version the loan pins, by E's rule (the customer's language, else English), inside this transaction.
+  const template = await currentTemplate(tx, 'LOAN_AGREEMENT', cust?.language ?? 'en');
   if (!template) throw new ValidationError('There is no loan agreement template. Ask an MD to add one before booking.');
 
   // Numbers, gold lot, loan.
@@ -173,6 +159,9 @@ export async function bookGoldLoan(tx: Tx, actor: Actor, input: BookGoldLoanInpu
     customerId: r.customerId, kind: 'LOAN_BOOKED', actorStaffId: actor.staffId, entityType: 'loan', entityId: loanId,
     summary: toAuditJson({ subHead, lotNo, principalPaise: p.amountPaise, mode: p.mode }) as Record<string, unknown>,
   });
+  // D-7: the documents (agreement, slip, receipt) are generated after the commit from this outbox row — never lost,
+  // never inside the money transaction.
+  await tx.insert(loanDocumentJobs).values({ loanId });
   await recordAudit(tx, {
     actorStaffId: actor.staffId, action: 'loan.booked', entityType: 'loan', entityId: loanId,
     after: {

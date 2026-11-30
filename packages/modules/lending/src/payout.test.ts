@@ -1,23 +1,25 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  and, approvals, auditLog, count, customerChecklistItems, customerEvents, desc, documents, eq, goldLots, jewels, ledgerAccounts, ledgerEntries,
-  ledgerTransactions, loanEvents, loanGoldRates, loans, payouts, requestHistory, requests, schemeVersions, settings, sql, goldRates,
+  and, approvals, auditLog, count, customerChecklistItems, customerEvents, customers, desc, documents, eq, goldLots, jewels, ledgerAccounts, ledgerEntries,
+  ledgerTransactions, loanDocumentJobs, loanEvents, loanGoldRates, loans, payouts, requestHistory, requests, schemeVersions, settings, sql, goldRates,
   isCheckViolation, isRaisedException,
 } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { addDays, todayIST } from '@mmgc/domain';
 import {
   ConflictError, ForbiddenError, SettingNotSetError, SettingUnreadableError, StaleEditError, TwoPersonViolation, ValidationError, updateSetting,
+  withIdempotency,
 } from '@mmgc/platform';
+import { currentTemplate } from '@mmgc/pdf';
 import { makeStaff } from '@mmgc/platform/testing';
 import {
   assertCashAllowed, attachPayoutProof, cancelPayout, checkPayout, ensurePayoutCashAccount, getPayoutProofFile, listPayouts, listPayoutsToCheck, listPayoutsToPrepare,
   preparePayout, uploadPayoutProof,
 } from './index';
-import { BOOK_DATE, RATE_DATE, completePayoutStepShim, goldLoanAtPayout, setupPayoutWorld, withWorkflowFallback, type PayoutWorld } from './test-support/payout-world';
+import { BOOK_DATE, RATE_DATE, goldLoanAtPayout, setupPayoutWorld, type PayoutWorld } from './test-support/payout-world';
 
-// Track C's completePayoutStep is used when implemented; until then the shim (same contract) stands in.
-// `control.failCheck` makes the PAYOUT_CHECK step fail, to prove the whole booking rolls back.
+// Track C's real completePayoutStep (integration: the contract-time shim is gone). `control.failCheck` makes the
+// PAYOUT_CHECK step fail, to prove the whole booking rolls back.
 const control = vi.hoisted(() => ({ failCheck: false }));
 vi.mock('@mmgc/workflow', async (importOriginal) => {
   const real = await importOriginal<typeof import('@mmgc/workflow')>();
@@ -25,7 +27,7 @@ vi.mock('@mmgc/workflow', async (importOriginal) => {
     ...real,
     completePayoutStep: async (...args: Parameters<typeof real.completePayoutStep>) => {
       if (control.failCheck && args[2].kind === 'PAYOUT_CHECK') throw new Error('workflow step failed');
-      return withWorkflowFallback(() => real.completePayoutStep(...args), () => completePayoutStepShim(...args));
+      return real.completePayoutStep(...args);
     },
   };
 });
@@ -207,6 +209,26 @@ describe('checkPayout = booking (one transaction)', () => {
     expect(ce!.summary).toMatchObject({ subHead: booked.subHead, lotNo: booked.lotNo });
     const audits = await t.db.select({ action: auditLog.action }).from(auditLog).where(sql`${auditLog.entityId} IN (${booked.loanId}, ${p.payoutId})`).orderBy(auditLog.seq);
     expect(audits.map((a) => a.action)).toEqual(['payout.prepared', 'loan.booked', 'payout.checked']);
+    // E: the loan pins the agreement version E's currentTemplate gives for the customer's language, in the booking.
+    const [cust] = await t.db.select({ lang: customers.preferredLanguage }).from(customers).where(eq(customers.id, w.customerId));
+    expect(loan!.agreementTemplateId).toBe((await currentTemplate(t.db, 'LOAN_AGREEMENT', cust!.lang))!.id);
+    // D-7: the documents are not generated inside the check (no PDF / storage work in the money transaction); the
+    // booking writes their outbox row and the worker (or the action's after-commit run) generates them.
+    expect(await t.db.select().from(documents).where(eq(documents.loanId, booked.loanId))).toHaveLength(0);
+    expect(await t.db.select().from(loanDocumentJobs).where(eq(loanDocumentJobs.loanId, booked.loanId)))
+      .toEqual([expect.objectContaining({ loanId: booked.loanId, attempts: 0, doneAt: null })]);
+  });
+  it('I6: a replayed check (same idempotency key, in its transaction) returns the stored result and books nothing twice', async () => {
+    const p = await prepared();
+    const key = crypto.randomUUID();
+    const once = () => withIdempotency(t.db, w.acc2.actor, key, 'payout.check',
+      (tx) => checkPayout(tx, w.acc2.actor, { payoutId: p.payoutId, expectedVersion: p.payout.version }), { payloadHash: 'a'.repeat(64) });
+    const first = await once();
+    const second = await once();
+    expect(second).toEqual(first);
+    expect(await t.db.select().from(loans).where(eq(loans.appraisalId, p.appraisalId))).toHaveLength(1);
+    expect(await t.db.select().from(ledgerTransactions).where(and(eq(ledgerTransactions.kind, 'DISBURSAL'), eq(ledgerTransactions.sourceId, p.payoutId)))).toHaveLength(1);
+    expect(await t.db.select().from(loanDocumentJobs).where(eq(loanDocumentJobs.loanId, first.loanId))).toHaveLength(1);
   });
   it('OH may check (payout.check + loans.book); Operations and the raiser may not', async () => {
     const p = await prepared();

@@ -6,20 +6,19 @@ import { getTranslations } from 'next-intl/server';
 import { addTemplateVersion, previewTemplate } from '@mmgc/pdf';
 import type { ActionState } from '@/lib/action-state';
 import { bool, gatedAction, int, str } from '@/server/action';
-import { getDb } from '@/server/db';
 
 export type TemplateActionData = { previewPdfBase64?: string; savedVersion?: number };
 
 export async function templateAction(_p: ActionState<TemplateActionData>, fd: FormData): Promise<ActionState<TemplateActionData>> {
   const input = { kind: str(fd, 'kind'), language: str(fd, 'language'), body: str(fd, 'body') };
   if (str(fd, 'intent') === 'preview') {
-    return gatedAction<TemplateActionData>({ permission: 'templates.manage', idempotency: false }, async (u) => {
-      const bytes = await previewTemplate(getDb(), u.actor, input);
+    return gatedAction<TemplateActionData>({ permission: 'templates.manage', idempotency: false }, async (u, db) => {
+      const bytes = await previewTemplate(db, u.actor, input);
       return { data: { previewPdfBase64: Buffer.from(bytes).toString('base64') } };
     });
   }
-  return gatedAction<TemplateActionData>({ permission: 'templates.manage', idempotency: { form: fd, action: 'template.addVersion' } }, async (u) => {
-    const r = await addTemplateVersion(getDb(), u.actor, {
+  return gatedAction<TemplateActionData>({ permission: 'templates.manage', idempotency: { form: fd, action: 'template.addVersion' } }, async (u, db) => {
+    const r = await addTemplateVersion(db, u.actor, {
       ...input, isDraft: bool(fd, 'isDraft'), note: str(fd, 'note') || null, expectedVersion: int(fd, 'expectedVersion') ?? 0,
     });
     revalidatePath('/admin/templates');

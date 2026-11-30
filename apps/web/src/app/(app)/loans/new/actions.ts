@@ -9,20 +9,19 @@ import { ValidationError } from '@mmgc/platform';
 import type { ActionState } from '@/lib/action-state';
 import { newLoanHref } from '@/lib/loan-links';
 import { gatedAction, int, json, str } from '@/server/action';
-import { getDb } from '@/server/db';
 
 /** Customer step: a CID → the journey continues with that customer (only the opaque id goes into the URL). */
 export async function findCustomerAction(_p: ActionState, fd: FormData): Promise<ActionState> {
-  return gatedAction({ permission: 'requests.raise', idempotency: false }, async (u) => {
-    const c = await findJourneyCustomer(getDb(), u.actor, str(fd, 'cid'));
+  return gatedAction({ permission: 'requests.raise', idempotency: false }, async (u, db) => {
+    const c = await findJourneyCustomer(db, u.actor, str(fd, 'cid'));
     redirect(newLoanHref(c.id));
   });
 }
 
 /** Appraisal step: Operations hands the customer to the appraisers (B's queue + `appraisal.waiting` action item). */
 export async function requestAppraisalAction(_p: ActionState, fd: FormData): Promise<ActionState> {
-  return gatedAction({ permission: 'requests.raise', idempotency: { form: fd, action: 'goldLoan.requestAppraisal' } }, async (u) => {
-    await requestAppraisal(getDb(), u.actor, { customerId: str(fd, 'customerId') });
+  return gatedAction({ permission: 'requests.raise', idempotency: { form: fd, action: 'goldLoan.requestAppraisal' } }, async (u, db) => {
+    await requestAppraisal(db, u.actor, { customerId: str(fd, 'customerId') });
     revalidatePath('/loans/new');
     return { message: (await getTranslations('goldLoan'))('appraisal.requested') };
   });
@@ -48,8 +47,8 @@ function choiceFrom(fd: FormData) {
 
 /** Review step: submit for approval. Returns the request id; the screen clears its draft and opens the status. */
 export async function submitGoldLoanAction(_p: ActionState, fd: FormData): Promise<ActionState<{ requestId: string; ref: string }>> {
-  return gatedAction({ permission: 'requests.raise', idempotency: { form: fd, action: 'goldLoan.submit' } }, async (u) => {
-    const r = await submitGoldLoanRequest(getDb(), u.actor, { appraisalId: str(fd, 'appraisalId'), ...choiceFrom(fd) });
+  return gatedAction({ permission: 'requests.raise', idempotency: { form: fd, action: 'goldLoan.submit' } }, async (u, db) => {
+    const r = await submitGoldLoanRequest(db, u.actor, { appraisalId: str(fd, 'appraisalId'), ...choiceFrom(fd) });
     revalidatePath('/loans/new');
     return { data: r };
   });
@@ -57,9 +56,9 @@ export async function submitGoldLoanAction(_p: ActionState, fd: FormData): Promi
 
 /** A returned request goes back for approval with the corrected choice, on its own appraisal or another chosen one. */
 export async function resubmitGoldLoanAction(_p: ActionState, fd: FormData): Promise<ActionState<{ requestId: string; ref: string }>> {
-  return gatedAction({ permission: 'requests.raise', idempotency: { form: fd, action: 'goldLoan.resubmit' } }, async (u) => {
+  return gatedAction({ permission: 'requests.raise', idempotency: { form: fd, action: 'goldLoan.resubmit' } }, async (u, db) => {
     const appraisalId = str(fd, 'appraisalId');
-    const r = await resubmitGoldLoanRequest(getDb(), u.actor, {
+    const r = await resubmitGoldLoanRequest(db, u.actor, {
       requestId: str(fd, 'requestId'), expectedVersion: int(fd, 'expectedVersion'), ...choiceFrom(fd), ...(appraisalId ? { appraisalId } : {}),
     });
     revalidatePath('/loans/new');
@@ -68,8 +67,8 @@ export async function resubmitGoldLoanAction(_p: ActionState, fd: FormData): Pro
 }
 
 export async function cancelGoldLoanAction(_p: ActionState, fd: FormData): Promise<ActionState> {
-  return gatedAction({ permission: 'requests.raise', idempotency: { form: fd, action: 'goldLoan.cancel' } }, async (u) => {
-    await cancelGoldLoanRequest(getDb(), u.actor, { requestId: str(fd, 'requestId'), expectedVersion: int(fd, 'expectedVersion'), reason: str(fd, 'reason') });
+  return gatedAction({ permission: 'requests.raise', idempotency: { form: fd, action: 'goldLoan.cancel' } }, async (u, db) => {
+    await cancelGoldLoanRequest(db, u.actor, { requestId: str(fd, 'requestId'), expectedVersion: int(fd, 'expectedVersion'), reason: str(fd, 'reason') });
     revalidatePath('/loans/new');
     return { message: (await getTranslations('goldLoan'))('status.cancelled') };
   });
