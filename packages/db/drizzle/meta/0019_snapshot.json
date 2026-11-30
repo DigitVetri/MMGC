@@ -1,5 +1,5 @@
 {
-  "id": "9149ff8d-2bd5-4d93-b747-e0e74c21fa21",
+  "id": "64cf2c29-26fa-47b9-92dc-878bb48e198b",
   "prevId": "b08a623c-ccf7-4a76-bf83-4b24bee756a9",
   "version": "7",
   "dialect": "postgresql",
@@ -3069,6 +3069,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "upi_handle": {
+          "name": "upi_handle",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_by": {
           "name": "created_by",
           "type": "uuid",
@@ -3107,7 +3113,7 @@
             }
           ],
           "isUnique": true,
-          "where": "\"kyc_secrets\".\"superseded_at\" IS NULL AND \"kyc_secrets\".\"kind\" <> 'BANK_ACCOUNT'",
+          "where": "\"kyc_secrets\".\"superseded_at\" IS NULL AND \"kyc_secrets\".\"kind\" IN ('AADHAAR', 'PAN')",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -3187,7 +3193,11 @@
         },
         "kyc_secrets_last4": {
           "name": "kyc_secrets_last4",
-          "value": "(\"kyc_secrets\".\"kind\" = 'PAN' AND \"kyc_secrets\".\"last4\" ~ '^[0-9]{3}[A-Z]$') OR (\"kyc_secrets\".\"kind\" <> 'PAN' AND \"kyc_secrets\".\"last4\" ~ '^[0-9]{4}$')"
+          "value": "(\"kyc_secrets\".\"kind\"::text = 'PAN' AND \"kyc_secrets\".\"last4\" ~ '^[0-9]{3}[A-Z]$')\n      OR (\"kyc_secrets\".\"kind\"::text = 'UPI_ID' AND \"kyc_secrets\".\"last4\" ~ '^[a-z0-9._-]{1,4}$')\n      OR (\"kyc_secrets\".\"kind\"::text NOT IN ('PAN', 'UPI_ID') AND \"kyc_secrets\".\"last4\" ~ '^[0-9]{4}$')"
+        },
+        "kyc_secrets_upi_handle": {
+          "name": "kyc_secrets_upi_handle",
+          "value": "(\"kyc_secrets\".\"kind\"::text = 'UPI_ID') = (\"kyc_secrets\".\"upi_handle\" IS NOT NULL)\n      AND (\"kyc_secrets\".\"upi_handle\" IS NULL OR \"kyc_secrets\".\"upi_handle\" ~ '^[a-z][a-z0-9]{1,63}$')"
         },
         "kyc_secrets_ifsc": {
           "name": "kyc_secrets_ifsc",
@@ -7381,6 +7391,28 @@
           "method": "btree",
           "with": {}
         },
+        "ledger_transactions_one_opening_per_source": {
+          "name": "ledger_transactions_one_opening_per_source",
+          "columns": [
+            {
+              "expression": "source_type",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "source_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"ledger_transactions\".\"kind\" = 'OPENING_BALANCE'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "ledger_transactions_loan_idx": {
           "name": "ledger_transactions_loan_idx",
           "columns": [
@@ -7615,9 +7647,9 @@
           "primaryKey": false,
           "notNull": false
         },
-        "beneficiary_upi": {
-          "name": "beneficiary_upi",
-          "type": "text",
+        "beneficiary_upi_secret_id": {
+          "name": "beneficiary_upi_secret_id",
+          "type": "uuid",
           "primaryKey": false,
           "notNull": false
         },
@@ -7847,6 +7879,19 @@
           "onDelete": "no action",
           "onUpdate": "no action"
         },
+        "payouts_beneficiary_upi_secret_id_kyc_secrets_id_fk": {
+          "name": "payouts_beneficiary_upi_secret_id_kyc_secrets_id_fk",
+          "tableFrom": "payouts",
+          "tableTo": "kyc_secrets",
+          "columnsFrom": [
+            "beneficiary_upi_secret_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
         "payouts_prepared_by_staff_id_fk": {
           "name": "payouts_prepared_by_staff_id_fk",
           "tableFrom": "payouts",
@@ -7970,7 +8015,7 @@
         },
         "payouts_beneficiary_upi": {
           "name": "payouts_beneficiary_upi",
-          "value": "(\"payouts\".\"mode\" = 'UPI') = (\"payouts\".\"beneficiary_upi\" IS NOT NULL)\n      AND (\"payouts\".\"beneficiary_upi\" IS NULL OR \"payouts\".\"beneficiary_upi\" ~ '^[A-Za-z0-9._-]{2,64}@[A-Za-z][A-Za-z0-9]{1,63}$')"
+          "value": "(\"payouts\".\"mode\" = 'UPI') = (\"payouts\".\"beneficiary_upi_secret_id\" IS NOT NULL)"
         }
       },
       "isRLSEnabled": false
@@ -8451,7 +8496,8 @@
       "values": [
         "AADHAAR",
         "PAN",
-        "BANK_ACCOUNT"
+        "BANK_ACCOUNT",
+        "UPI_ID"
       ]
     },
     "public.mobile_match": {

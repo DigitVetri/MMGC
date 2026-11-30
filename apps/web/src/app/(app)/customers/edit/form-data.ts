@@ -32,10 +32,13 @@ export function overrideFromForm(fd: FormData): DuplicateOverrideInput | undefin
 }
 
 export function detailsFromForm(fd: FormData): {
-  customerId: string; version: number; patch: Partial<Record<DetailField, string>> & { duplicateOverride?: DuplicateOverrideInput };
+  customerId: string; version: number; patch: Partial<Record<DetailField, string>> & { upiId?: string; duplicateOverride?: DuplicateOverrideInput };
 } {
-  const patch: Partial<Record<DetailField, string>> & { duplicateOverride?: DuplicateOverrideInput } = {};
+  const patch: Partial<Record<DetailField, string>> & { upiId?: string; duplicateOverride?: DuplicateOverrideInput } = {};
   for (const k of DETAIL_FIELDS) if (fd.has(k)) patch[k] = text(fd, k);
+  // Decision Q5: a UPI id to save (vault; it adds to the ones on file). Blank = nothing to add.
+  const upiId = text(fd, 'upiId').trim();
+  if (upiId) patch.upiId = upiId;
   const o = overrideFromForm(fd);
   if (o) patch.duplicateOverride = o;
   return { customerId: text(fd, 'customerId'), version: version(fd), patch };

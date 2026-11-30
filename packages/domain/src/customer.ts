@@ -43,7 +43,8 @@ export const FLAGGED_LOAN_RISK_FLAGS = ['AADHAAR_UNVERIFIED', 'IMPORTED_UNCHECKE
 export type FlaggedLoanRiskFlag = (typeof FLAGGED_LOAN_RISK_FLAGS)[number];
 
 /** Kinds of value kept encrypted in the KYC vault. */
-export const KYC_KINDS = ['AADHAAR', 'PAN', 'BANK_ACCOUNT'] as const;
+/** UPI_ID (decision Q5, 30 Nov 2026): a customer's own UPI id, the only place a UPI payout may go. */
+export const KYC_KINDS = ['AADHAAR', 'PAN', 'BANK_ACCOUNT', 'UPI_ID'] as const;
 export type KycKind = (typeof KYC_KINDS)[number];
 
 export const DOCUMENT_CATEGORIES = ['IDENTITY', 'ADDRESS', 'FINANCIAL', 'LOAN_AGREEMENT', 'GOLD', 'TAKEOVER', 'PLEDGE', 'PAYMENT'] as const;

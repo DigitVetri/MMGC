@@ -1,6 +1,7 @@
 import { and, customers, eq, isLockNotAvailable, isNull, kycSecrets, sql, type DbOrTx } from '@mmgc/db';
 import {
-  isValidAadhaar, isValidBankAccount, isValidIfsc, isValidPan, normaliseAadhaar, normaliseIfsc, normalisePan, type KycKind,
+  UPI_ID_PATTERN, isValidAadhaar, isValidBankAccount, isValidIfsc, isValidPan, normaliseAadhaar, normaliseIfsc, normalisePan, normaliseUpiId, upiIdParts,
+  type KycKind,
 } from '@mmgc/domain';
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError, can, encryptSecret, lookupHash, type Actor } from '@mmgc/platform';
 
@@ -29,6 +30,9 @@ function canonical(kind: KycKind, value: string): string {
       if (!isValidBankAccount(value)) throw new ValidationError('Enter a bank account number of 9 to 18 digits.', { accountNumber: 'Enter a bank account number of 9 to 18 digits.' });
       return value.replace(/[\s-]+/g, '');
     }
+    case 'UPI_ID':
+      if (!UPI_ID_PATTERN.test(value.trim())) throw new ValidationError('Enter the UPI id, like name@bank.', { upiId: 'Enter the UPI id, like name@bank.' });
+      return normaliseUpiId(value);
   }
 }
 
@@ -65,7 +69,7 @@ export async function lockIdentityVault(db: DbOrTx, mode: 'WRITE' | 'COMMIT_CHEC
 }
 
 /**
- * Stores a full Aadhaar / PAN / account number in the vault (v2 ciphertext + last 4 + lookup hash). For AADHAAR and
+ * Stores a full Aadhaar / PAN / account number / UPI id in the vault (v2 ciphertext + last 4 + lookup hash). For AADHAAR and
  * PAN the previous current value is superseded (history kept); bank accounts accumulate. Does NOT write audit or
  * timeline rows — the calling service does (never with the value). Run inside the caller's transaction.
  * Needs customers.create or customers.edit for the customer's branch (ForbiddenError without either permission;
@@ -86,8 +90,10 @@ export async function storeKycSecret(db: DbOrTx, actor: Actor, input: StoreKycSe
     ifsc = normaliseIfsc(input.ifsc);
   }
   const hash = lookupHash(input.kind, value);
-  const last4 = value.slice(-4);
-  if (input.kind !== 'BANK_ACCOUNT') {
+  const upi = input.kind === 'UPI_ID' ? upiIdParts(value) : null;
+  const last4 = upi ? upi.last4 : value.slice(-4);
+  // Bank accounts and UPI ids accumulate (a customer may have several); Aadhaar and PAN replace the current one.
+  if (input.kind !== 'BANK_ACCOUNT' && input.kind !== 'UPI_ID') {
     await db
       .update(kycSecrets)
       .set({ supersededAt: sql`now()` })
@@ -103,6 +109,7 @@ export async function storeKycSecret(db: DbOrTx, actor: Actor, input: StoreKycSe
       lookupHash: hash,
       ifsc,
       bankName: input.kind === 'BANK_ACCOUNT' ? (input.bankName?.trim() || null) : null,
+      upiHandle: upi?.handle ?? null,
       createdBy: actor.staffId,
     })
     .returning({ id: kycSecrets.id });

@@ -57,7 +57,8 @@ export const payouts = pgTable(
     /** BANK mode (required): the customer's current bank account in the KYC vault (never stored in plain text here). */
     beneficiaryKycSecretId: uuid('beneficiary_kyc_secret_id').references(() => kycSecrets.id),
     /** UPI mode (required): the beneficiary's UPI id (UPI_ID_PATTERN). */
-    beneficiaryUpi: text('beneficiary_upi'),
+    /** UPI: the customer's own saved UPI id (kyc_secrets UPI_ID, decision Q5) — never a typed id. */
+    beneficiaryUpiSecretId: uuid('beneficiary_upi_secret_id').references(() => kycSecrets.id),
     status: payoutStatusEnum('status').notNull().default('PREPARED'),
     preparedBy: uuid('prepared_by').notNull().references(() => staff.id),
     preparedAt: ts('prepared_at').notNull().defaultNow(),
@@ -88,8 +89,8 @@ export const payouts = pgTable(
       AND length(trim(coalesce(${t.cancelReason}, ''))) > 0)`),
     check('payouts_reference', sql`${t.mode} = 'CASH' OR length(trim(coalesce(${t.reference}, ''))) > 0`),
     check('payouts_beneficiary', sql`(${t.mode} = 'BANK') = (${t.beneficiaryKycSecretId} IS NOT NULL)`),
-    check('payouts_beneficiary_upi', sql`(${t.mode} = 'UPI') = (${t.beneficiaryUpi} IS NOT NULL)
-      AND (${t.beneficiaryUpi} IS NULL OR ${t.beneficiaryUpi} ~ '^[A-Za-z0-9._-]{2,64}@[A-Za-z][A-Za-z0-9]{1,63}$')`),
+    // Decision Q5: a UPI payout goes to the customer's own saved UPI id (payouts_accounts_check checks whose it is).
+    check('payouts_beneficiary_upi', sql`(${t.mode} = 'UPI') = (${t.beneficiaryUpiSecretId} IS NOT NULL)`),
     // One live payout per request (a cancelled one can be prepared again).
     uniqueIndex('payouts_one_live_per_request').on(t.requestId).where(sql`${t.status} <> 'CANCELLED'`),
     // Money review M-3: one bank / UPI transfer (its UTR / UPI reference) evidences at most one live payout.

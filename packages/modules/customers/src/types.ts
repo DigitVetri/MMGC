@@ -68,6 +68,8 @@ export interface RegisterCustomerInput {
   phones: PhoneInput[];
   pan?: string | null;
   bankAccount?: { accountNumber: string; ifsc: string; bankName?: string | null } | null;
+  /** Decision Q5: the customer's own UPI id (vault, kind UPI_ID); a UPI payout may only go to a saved one. */
+  upiId?: string | null;
   preferredLanguage?: CustomerLanguage;
   referralPartnerId?: string | null;
   /** Required when findDuplicateCandidates returned anything: "this is a different person" + reason (audited). */
@@ -139,10 +141,12 @@ export interface KycMaskedRow {
   id: string;
   kind: KycKind;
   last4: string;
-  /** maskAadhaar / maskPan / maskAccount */
+  /** maskAadhaar / maskPan / maskAccount / maskUpiId */
   masked: string;
   ifsc: string | null;
   bankName: string | null;
+  /** UPI_ID only: the handle after '@'. */
+  upiHandle: string | null;
   createdAt: Date;
 }
 
@@ -155,7 +159,7 @@ export interface RevealKycInput {
 
 // ---------- Duplicates (T2) ----------
 
-export type DuplicateReason = 'SAME_PHONE' | 'SAME_PAN' | 'SAME_AADHAAR_LAST4_DOB' | 'SIMILAR_NAME_DOB' | 'SAME_AADHAAR' | 'SAME_BANK_ACCOUNT';
+export type DuplicateReason = 'SAME_PHONE' | 'SAME_PAN' | 'SAME_AADHAAR_LAST4_DOB' | 'SIMILAR_NAME_DOB' | 'SAME_AADHAAR' | 'SAME_BANK_ACCOUNT' | 'SAME_UPI_ID';
 
 export interface DedupeInput {
   fullName: string;

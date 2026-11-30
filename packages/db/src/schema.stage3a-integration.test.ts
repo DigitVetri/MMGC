@@ -3,7 +3,7 @@ import { eq, sql } from 'drizzle-orm';
 import { DEFAULT_GOLD_LOAN_CHAIN_VERSION } from '@mmgc/domain';
 import { TEST_SCHEME_CONFIG_V2, createTestDb, insertTestScheme, type TestDb } from './testing';
 import {
-  appraisals, branches, concerns, customers, documents, importBatches, ledgerAccounts, ledgerEntries, ledgerTransactions, loanDocumentJobs, loanEvents,
+  appraisals, branches, concerns, customers, documents, importBatches, kycSecrets, ledgerAccounts, ledgerEntries, ledgerTransactions, loanDocumentJobs, loanEvents,
   loans, payouts, requests, staff,
 } from './schema';
 import { isCheckViolation, isRaisedException, isUniqueViolation } from './errors';
@@ -144,11 +144,14 @@ describe('Stage 3a final fixes (migration 0019)', () => {
       sha256: 'b'.repeat(64), mime: 'image/png', sizeBytes: 1, uploadedBy,
     }).returning())[0]!.id;
   let bank: string;
+  let upiSecret: string;
   beforeAll(async () => {
     bank = (await t.db.insert(ledgerAccounts).values({ code: 'BANK:F', name: 'Bank', type: 'ASSET', kind: 'BANK' }).returning())[0]!.id;
+    upiSecret = (await t.db.insert(kycSecrets).values({ customerId, kind: 'UPI_ID', ciphertext: 'v2.u', last4: 'umar', upiHandle: 'okaxis', lookupHash: 'a'.repeat(64) })
+      .returning())[0]!.id;
   });
   const upi = (requestId: string, over: Partial<typeof payouts.$inferInsert> = {}) =>
-    payout(requestId, { mode: 'UPI', sourceAccountId: bank, beneficiaryUpi: 'kumar@okaxis', reference: `UPI${Math.floor(Math.random() * 1e9)}`, ...over });
+    payout(requestId, { mode: 'UPI', sourceAccountId: bank, beneficiaryUpiSecretId: upiSecret, reference: `UPI${Math.floor(Math.random() * 1e9)}`, ...over });
 
   it('I-1: a payout’s proof is one its preparer uploaded, never its checker (insert, attach and PAID)', async () => {
     const acc2 = await mkStaff('9000000391');

@@ -25,6 +25,8 @@ export interface PayoutWorld {
   cashAccountId: string;
   bankAccountId: string;
   bankSecretId: string;
+  /** Decision Q5: the customer's saved UPI id (vault). */
+  upiSecretId: string;
   rateId: string;
 }
 
@@ -40,6 +42,7 @@ export async function setupPayoutWorld(db: Db, opts: { maxRateAgeDays?: number |
   if (opts.maxRateAgeDays !== null) await updateSetting(db, md.actor, 'appraisal.maxRateAgeDays', opts.maxRateAgeDays ?? 3);
   const [c] = await db.insert(customers).values({ cid: `CID${String(Math.floor(Math.random() * 1e8)).padStart(8, '0')}`, branchId, fullName: 'Kumar S', nameNormalised: 'kumar s' }).returning();
   const [sec] = await db.insert(kycSecrets).values({ customerId: c!.id, kind: 'BANK_ACCOUNT', ciphertext: 'v2.x', last4: '4321', lookupHash: 'e'.repeat(64) }).returning();
+  const [upi] = await db.insert(kycSecrets).values({ customerId: c!.id, kind: 'UPI_ID', ciphertext: 'v2.u', last4: 'umar', upiHandle: 'okaxis', lookupHash: 'd'.repeat(64) }).returning();
   const scheme = await insertTestScheme(db, concernId);
   const [rate] = await db.insert(goldRates).values({
     rateDate: RATE_DATE, purity: 916, ratePaisePerGram: 700_000n, status: 'APPROVED', proposedBy: acc1.id, decidedBy: md.id, decidedAt: new Date(),
@@ -49,7 +52,7 @@ export async function setupPayoutWorld(db: Db, opts: { maxRateAgeDays?: number |
   const bank = await ensureAccount(db, { code: 'BANK:MAIN', name: 'Main bank', type: 'ASSET', kind: 'BANK', bankName: 'IOB', bankAccountLast4: '9876' });
   return {
     branchId, concernId, ops, appraiser, acc1, acc2, oh, md, customerId: c!.id, scheme, cashAccountId: cash.id, bankAccountId: bank.id,
-    bankSecretId: sec!.id, rateId: rate!.id,
+    bankSecretId: sec!.id, upiSecretId: upi!.id, rateId: rate!.id,
   };
 }
 

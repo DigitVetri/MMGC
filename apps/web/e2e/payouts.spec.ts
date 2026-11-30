@@ -33,6 +33,10 @@ test('Accounts prepares, a different Accounts person checks and the loan is book
   await openRow(page, r.ref);
   const panel = page.getByRole('dialog');
   await expect(panel.getByRole('heading', { name: 'Prepare the payout' })).toBeVisible();
+  // Decision Q5: a UPI payout goes only to a UPI id saved on the customer — none is saved here, so none can be typed.
+  await panel.getByLabel('UPI', { exact: true }).check();
+  await expect(panel.getByText('This customer has no UPI id on file.', { exact: false })).toBeVisible();
+  await expect(panel.getByLabel('Customer\'s UPI id')).toHaveCount(0);
   await panel.getByLabel('Cash', { exact: true }).check();
   await panel.getByLabel('Cash voucher number').fill('V-100');
   await panel.getByRole('button', { name: 'Prepare payout' }).click();

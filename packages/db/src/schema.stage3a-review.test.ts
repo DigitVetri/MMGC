@@ -24,6 +24,7 @@ let cash: string;
 let bank: string;
 let principal: string;
 let bankSecret: string;
+let upiSecret: string;
 let scheme: { schemeId: string; schemeVersion: number };
 const HASH = 'c'.repeat(64);
 
@@ -41,6 +42,7 @@ beforeAll(async () => {
   bank = (await t.db.insert(ledgerAccounts).values({ code: 'BANK:MAIN', name: 'Bank', type: 'ASSET', kind: 'BANK' }).returning())[0]!.id;
   principal = (await t.db.insert(ledgerAccounts).values({ code: 'LOAN_PRINCIPAL:GRC:GOLD', name: 'Gold loans', type: 'ASSET', kind: 'LOAN_PRINCIPAL', concernId, loanType: 'GOLD' }).returning())[0]!.id;
   bankSecret = (await t.db.insert(kycSecrets).values({ customerId, kind: 'BANK_ACCOUNT', ciphertext: 'v2.x', last4: '1234', lookupHash: HASH }).returning())[0]!.id;
+  upiSecret = (await t.db.insert(kycSecrets).values({ customerId, kind: 'UPI_ID', ciphertext: 'v2.u', last4: 'umar', upiHandle: 'okaxis', lookupHash: HASH }).returning())[0]!.id;
   scheme = await insertTestScheme(t.db, concernId);
 });
 afterAll(async () => { await t.drop(); });
@@ -280,16 +282,25 @@ describe('payouts', () => {
   });
   it('cash comes from a CASH account, bank and UPI from a BANK account', async () => {
     await expect(payout({ sourceAccountId: bank })).rejects.toSatisfy(isRaisedException);
-    await expect(payout({ mode: 'UPI', reference: 'U1', beneficiaryUpi: 'kumar@okaxis', sourceAccountId: cash })).rejects.toSatisfy(isRaisedException);
-    await payout({ mode: 'UPI', reference: 'U1', beneficiaryUpi: 'kumar@okaxis', sourceAccountId: bank });
+    await expect(payout({ mode: 'UPI', reference: 'U1', beneficiaryUpiSecretId: upiSecret, sourceAccountId: cash })).rejects.toSatisfy(isRaisedException);
+    await payout({ mode: 'UPI', reference: 'U1', beneficiaryUpiSecretId: upiSecret, sourceAccountId: bank });
   });
-  it('BANK names the customer\'s current vault account; UPI names a well-formed UPI id', async () => {
+  it('BANK names the customer\'s current vault account; UPI names the customer\'s current saved UPI id (decision Q5)', async () => {
     await expect(payout({ mode: 'BANK', reference: 'R', sourceAccountId: bank })).rejects.toSatisfy(isCheckViolation);
     await expect(payout({ mode: 'BANK', reference: 'R', sourceAccountId: bank, beneficiaryKycSecretId: bankSecret, customerId: otherCustomer }))
       .rejects.toSatisfy(isRaisedException);
     await expect(payout({ mode: 'UPI', reference: 'R', sourceAccountId: bank })).rejects.toSatisfy(isCheckViolation);
-    await expect(payout({ mode: 'UPI', reference: 'R', sourceAccountId: bank, beneficiaryUpi: 'not a upi' })).rejects.toSatisfy(isCheckViolation);
-    await expect(payout({ beneficiaryUpi: 'kumar@okaxis' })).rejects.toSatisfy(isCheckViolation);
+    // A UPI id of another customer, a bank account in its place, or a replaced UPI id: refused by payouts_accounts_check.
+    await expect(payout({ mode: 'UPI', reference: 'R2', sourceAccountId: bank, beneficiaryUpiSecretId: upiSecret, customerId: otherCustomer }))
+      .rejects.toSatisfy(isRaisedException);
+    await expect(payout({ mode: 'UPI', reference: 'R3', sourceAccountId: bank, beneficiaryUpiSecretId: bankSecret })).rejects.toSatisfy(isRaisedException);
+    const [old] = await t.db.insert(kycSecrets).values({ customerId, kind: 'UPI_ID', ciphertext: 'v2.o', last4: 'mold', upiHandle: 'ybl', lookupHash: 'f'.repeat(64), supersededAt: new Date() }).returning();
+    await expect(payout({ mode: 'UPI', reference: 'R4', sourceAccountId: bank, beneficiaryUpiSecretId: old!.id })).rejects.toSatisfy(isRaisedException);
+    await expect(payout({ beneficiaryUpiSecretId: upiSecret })).rejects.toSatisfy(isCheckViolation); // only for UPI mode
+    // The vault row: a UPI id carries its handle (and only a UPI id does).
+    await expect(t.db.insert(kycSecrets).values({ customerId, kind: 'UPI_ID', ciphertext: 'v2.n', last4: 'abcd', lookupHash: HASH })).rejects.toSatisfy(isCheckViolation);
+    await expect(t.db.insert(kycSecrets).values({ customerId, kind: 'BANK_ACCOUNT', ciphertext: 'v2.n', last4: '1111', upiHandle: 'okaxis', lookupHash: HASH }))
+      .rejects.toSatisfy(isCheckViolation);
   });
   it('purpose and beneficiary: top-ups name their loan; others name their beneficiary; loan purposes need the customer', async () => {
     await expect(payout({ purpose: 'TOPUP' })).rejects.toSatisfy(isCheckViolation);

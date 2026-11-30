@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TEST_SCHEME_CONFIG_V2, createTestDb, insertTestScheme, type TestDb } from '@mmgc/db/testing';
 import {
-  and, auditLog, documentTemplateVersions, documents, eq, generatedDocuments, goldLots, loans, staff, type Db,
+  auditLog, documentTemplateVersions, documents, eq, generatedDocuments, goldLots, loans, staff, type Db,
 } from '@mmgc/db';
 import { listCustomerLoans } from '@mmgc/customers';
 import { accrue, parseStoredSchemeConfig, todayIST, type LoanBalanceResult } from '@mmgc/domain';

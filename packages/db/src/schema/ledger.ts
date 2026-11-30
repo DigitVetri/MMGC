@@ -91,6 +91,8 @@ export const ledgerTransactions = pgTable(
     check('ledger_transactions_narration', sql`length(trim(${t.narration})) > 0`),
     // A disbursal's business reference: one DISBURSAL posting per source payout.
     uniqueIndex('ledger_transactions_one_disbursal_per_source').on(t.sourceType, t.sourceId).where(sql`${t.kind} = 'DISBURSAL'`),
+    // Money I-2: one opening-balance posting per loan event, reversed or not (a reversal is a new REVERSAL posting).
+    uniqueIndex('ledger_transactions_one_opening_per_source').on(t.sourceType, t.sourceId).where(sql`${t.kind} = 'OPENING_BALANCE'`),
     index('ledger_transactions_loan_idx').on(t.loanId),
     index('ledger_transactions_date_idx').on(t.businessDate),
   ],

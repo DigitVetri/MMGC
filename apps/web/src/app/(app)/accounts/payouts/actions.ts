@@ -26,7 +26,7 @@ export async function preparePayoutAction(_p: ActionState, fd: FormData): Promis
       reference: str(fd, 'reference') || null,
       proofDocumentId: mode === 'CASH' ? null : str(fd, 'proofDocumentId') || null,
       beneficiaryKycSecretId: mode === 'BANK' ? str(fd, 'beneficiaryKycSecretId') || null : null,
-      beneficiaryUpi: mode === 'UPI' ? str(fd, 'beneficiaryUpi') || null : null,
+      beneficiaryUpiSecretId: mode === 'UPI' ? str(fd, 'beneficiaryUpiSecretId') || null : null,
     });
     revalidatePath(PATH);
     revalidatePath('/');

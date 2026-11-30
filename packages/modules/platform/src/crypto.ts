@@ -46,7 +46,7 @@ export function decryptSecret(payload: string, aad?: string): string {
 export const sha256Hex = (s: string) => createHash('sha256').update(s).digest('hex');
 export const randomToken = (bytes = 32) => randomBytes(bytes).toString('base64url');
 
-export type LookupKind = 'AADHAAR' | 'PAN' | 'BANK_ACCOUNT' | 'PHONE';
+export type LookupKind = 'AADHAAR' | 'PAN' | 'BANK_ACCOUNT' | 'UPI_ID' | 'PHONE';
 
 function lookupKey(): Buffer {
   const raw = process.env.APP_LOOKUP_KEY;
@@ -64,6 +64,7 @@ export function normaliseLookupValue(kind: LookupKind, value: string): string {
     case 'AADHAAR': v = normaliseAadhaar(value); break;
     case 'PAN': v = normalisePan(value); break;
     case 'BANK_ACCOUNT': v = value.replace(/[\s-]+/g, '').toUpperCase(); break;
+    case 'UPI_ID': v = value.trim().toLowerCase(); break;
     case 'PHONE': {
       const m = normalizeMobile(value);
       if (!m) throw new Error('Not a 10-digit mobile number');

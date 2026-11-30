@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  and, approvals, auditLog, count, customerChecklistItems, customerEvents, customers, desc, documents, eq, goldLots, jewels, ledgerAccounts, ledgerEntries,
+  and, approvals, auditLog, count, customerChecklistItems, customerEvents, customers, desc, documents, eq, goldLots, jewels, kycSecrets, ledgerAccounts, ledgerEntries,
   ledgerTransactions, loanDocumentJobs, loanEvents, loanGoldRates, loans, payouts, requestHistory, requests, schemeVersions, settings, sql, goldRates,
   isCheckViolation, isRaisedException,
 } from '@mmgc/db';
@@ -139,10 +139,10 @@ describe('preparePayout', () => {
       return Object.keys((e as ValidationError).fieldErrors);
     };
     expect(await fieldOf({ ...base, mode: 'BANK', sourceAccountId: w.bankAccountId })).toEqual(expect.arrayContaining(['reference', 'beneficiaryKycSecretId']));
-    expect(await fieldOf({ ...base, mode: 'UPI', sourceAccountId: w.bankAccountId, reference: 'UPI12345', beneficiaryUpi: 'not-an-upi' })).toContain('beneficiaryUpi');
-    expect(await fieldOf({ ...base, mode: 'CASH', beneficiaryUpi: 'kumar@okaxis' })).toContain('beneficiaryUpi');
+    expect(await fieldOf({ ...base, mode: 'UPI', sourceAccountId: w.bankAccountId, reference: 'UPI12345' })).toContain('beneficiaryUpiSecretId');
+    expect(await fieldOf({ ...base, mode: 'CASH', beneficiaryUpiSecretId: w.upiSecretId })).toContain('beneficiaryUpiSecretId');
     expect(await fieldOf({ ...base, mode: 'CASH', sourceAccountId: w.bankAccountId })).toContain('sourceAccountId');
-    expect(await fieldOf({ ...base, mode: 'UPI', sourceAccountId: w.cashAccountId, reference: 'UPI12345', beneficiaryUpi: 'kumar@okaxis' })).toContain('sourceAccountId');
+    expect(await fieldOf({ ...base, mode: 'UPI', sourceAccountId: w.cashAccountId, reference: 'UPI12345', beneficiaryUpiSecretId: w.upiSecretId })).toContain('sourceAccountId');
     // Another customer's bank account is refused (service; the DB trigger repeats it).
     const [other] = await t.db.execute<{ id: string }>(sql`INSERT INTO customers (cid, branch_id, full_name, name_normalised) VALUES ('CID90000001', ${w.branchId}, 'Other', 'other') RETURNING id`).then((x) => x.rows);
     const [sec] = await t.db.execute<{ id: string }>(sql`INSERT INTO kyc_secrets (customer_id, kind, ciphertext, last4, lookup_hash) VALUES (${other!.id}, 'BANK_ACCOUNT', 'v2.y', '1111', ${'f'.repeat(64)}) RETURNING id`).then((x) => x.rows);
@@ -253,7 +253,7 @@ describe('checkPayout = booking (one transaction)', () => {
   it('bank / UPI: the check needs the payment proof; attach it, then check', async () => {
     const r = await goldLoanAtPayout(t.db, w, { amountPaise: 5_000_000n });
     await preparePayout(t.db, w.acc1.actor, {
-      ...cash(r.requestId, r.version), mode: 'UPI', reference: 'UPI998877', sourceAccountId: w.bankAccountId, beneficiaryUpi: 'kumar@okaxis',
+      ...cash(r.requestId, r.version), mode: 'UPI', reference: 'UPI998877', sourceAccountId: w.bankAccountId, beneficiaryUpiSecretId: w.upiSecretId,
     });
     let p = await payoutOf(r.requestId);
     const before = await tableCounts();
@@ -355,6 +355,30 @@ describe('checkPayout = booking (one transaction)', () => {
       await own.drop();
     }
   });
+  it('decision Q5: a UPI payout goes only to the customer’s own saved UPI id; a replaced id is refused at the check', async () => {
+    const r = await goldLoanAtPayout(t.db, w, { amountPaise: 3_000_000n });
+    const upiPrepare = (over: Record<string, unknown>) => preparePayout(t.db, w.acc1.actor, {
+      ...cash(r.requestId, r.version), mode: 'UPI', reference: `UPI${Math.floor(Math.random() * 1e8)}`, sourceAccountId: w.bankAccountId, ...over,
+    });
+    // A typed UPI id is not accepted any more; a bank account or another customer's UPI id is refused.
+    await expect(upiPrepare({ beneficiaryUpi: 'someone@okaxis' })).rejects.toBeInstanceOf(ValidationError);
+    await expect(upiPrepare({ beneficiaryUpiSecretId: w.bankSecretId })).rejects.toThrow(/current UPI id of this customer/);
+    const [other] = await t.db.execute<{ id: string }>(sql`INSERT INTO customers (cid, branch_id, full_name, name_normalised)
+      VALUES (${`CID9${Math.floor(Math.random() * 1e7)}`}, ${w.branchId}, 'Other', 'other') RETURNING id`).then((x) => x.rows);
+    const [othersUpi] = await t.db.insert(kycSecrets).values({ customerId: other!.id, kind: 'UPI_ID', ciphertext: 'v2.o', last4: 'ther', upiHandle: 'ybl', lookupHash: '1'.repeat(64) }).returning();
+    await expect(upiPrepare({ beneficiaryUpiSecretId: othersUpi!.id })).rejects.toThrow(/current UPI id of this customer/);
+    const [mine] = await t.db.insert(kycSecrets).values({ customerId: w.customerId, kind: 'UPI_ID', ciphertext: 'v2.m', last4: '3210', upiHandle: 'ybl', lookupHash: '2'.repeat(64) }).returning();
+    await upiPrepare({ beneficiaryUpiSecretId: mine!.id, proofDocumentId: await proofDoc(r.requestId) });
+    const p = await payoutOf(r.requestId);
+    expect(p.beneficiaryUpiSecretId).toBe(mine!.id);
+    // The prepare queue offers the saved ids masked; the check panel shows the chosen one masked.
+    expect((await listPayoutsToCheck(t.db, w.acc2.actor)).find((x) => x.id === p.id)!.beneficiaryUpi).toBe('••3210@ybl');
+    // The UPI id is replaced after prepare: the check refuses; nothing is booked.
+    await t.db.update(kycSecrets).set({ supersededAt: new Date() }).where(eq(kycSecrets.id, mine!.id));
+    const before = await tableCounts();
+    await expect(checkPayout(t.db, w.acc2.actor, { payoutId: p.id, expectedVersion: p.version })).rejects.toThrow(/UPI id changed after this payout was prepared/);
+    expect(await tableCounts()).toEqual(before);
+  });
   it('a stale screen is refused', async () => {
     const p = await prepared();
     await expect(checkPayout(t.db, w.acc2.actor, { payoutId: p.payoutId, expectedVersion: p.payout.version + 1 })).rejects.toBeInstanceOf(StaleEditError);
@@ -363,7 +387,7 @@ describe('checkPayout = booking (one transaction)', () => {
 
 describe('I-1 two-person rule on the payment proof (the checker never supplies the evidence they check)', () => {
   const upi = (requestId: string, version: number, over: Record<string, unknown> = {}) => ({
-    ...cash(requestId, version), mode: 'UPI', reference: `UPI${Math.floor(Math.random() * 1e8)}`, sourceAccountId: w.bankAccountId, beneficiaryUpi: 'kumar@okaxis', ...over,
+    ...cash(requestId, version), mode: 'UPI', reference: `UPI${Math.floor(Math.random() * 1e8)}`, sourceAccountId: w.bankAccountId, beneficiaryUpiSecretId: w.upiSecretId, ...over,
   });
   it('only the preparer attaches or replaces the proof; the checker cannot attach a proof and then check', async () => {
     const r = await goldLoanAtPayout(t.db, w, { amountPaise: 5_000_000n });
@@ -539,6 +563,7 @@ describe('queues and proof files', () => {
     const row = toPrepare.find((x) => x.requestId === r.requestId)!;
     expect(row).toMatchObject({ ref: r.ref, amountPaise: 1_500_000n, raisedBy: w.ops.id });
     expect(row.bankAccounts).toEqual([{ id: w.bankSecretId, bankName: null, last4: '4321', ifsc: null }]);
+    expect(row.upiIds).toEqual([{ id: w.upiSecretId, masked: '••umar@okaxis' }]); // decision Q5: saved ids only, masked
     expect(row.sourceAccounts.map((a) => a.code)).toEqual(expect.arrayContaining(['CASH:HO', 'BANK:MAIN']));
     await preparePayout(t.db, w.acc1.actor, cash(r.requestId, r.version));
     expect((await listPayoutsToPrepare(t.db, w.acc1.actor)).find((x) => x.requestId === r.requestId)).toBeUndefined();

@@ -144,8 +144,8 @@ export interface PreparePayoutInput {
   sourceAccountId: string;
   /** BANK (required): the customer's current bank account in the vault. */
   beneficiaryKycSecretId?: string | null;
-  /** UPI (required): the beneficiary's UPI id (UPI_ID_PATTERN). */
-  beneficiaryUpi?: string | null;
+  /** UPI (required, decision Q5): the customer's own current UPI id saved in the vault (kyc_secrets UPI_ID). */
+  beneficiaryUpiSecretId?: string | null;
 }
 
 export interface CheckPayoutInput {

@@ -98,6 +98,7 @@ export default async function PayoutsPage({ searchParams }: { searchParams: SP }
                     customerBanks={prep.bankAccounts.map((b) => ({
                       id: b.id, label: t('beneficiaryOption', { bank: b.bankName ?? t('beneficiaryUnknownBank'), last4: b.last4 }),
                     }))}
+                    customerUpiIds={prep.upiIds.map((u) => ({ id: u.id, label: u.masked }))}
                   />
                 )}
               </div>

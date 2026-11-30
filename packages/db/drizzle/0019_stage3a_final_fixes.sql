@@ -3,6 +3,8 @@
 --     under generateLoanDocuments' advisory lock.
 -- (2) payouts_reference_once — money M-3: one bank / UPI transfer (UTR / UPI reference, case-insensitive) evidences at
 --     most one live payout.
+-- (2b) ledger_transactions_one_opening_per_source — money I-2: one opening-balance posting per loan event, whether or not
+--     it was reversed (the service checks it too; a corrected figure is a new event).
 -- (3) payouts_proof_by_preparer — money I-1 (PDF §13.1 "prepared by one Accounts Executive and checked by another"): the
 --     payment proof on a payout is always one its PREPARER uploaded, and never one the checker uploaded.
 -- (4) payouts_accounts_check — money M-4: a CASH payout comes from the cash account of the payout's own branch.
@@ -10,8 +12,24 @@
 --     parseStoredSchemeConfig would have to assume), as the service does.
 -- (6) loans_booked_terms_frozen — money M-2: once a NATIVE loan's DISBURSAL exists, its concern, scheme (id + version),
 --     principal, loan date, appraisal and pinned agreement version never change (corrections are new events, 3b).
+ALTER TYPE "public"."kyc_kind" ADD VALUE 'UPI_ID';--> statement-breakpoint
+ALTER TABLE "kyc_secrets" DROP CONSTRAINT "kyc_secrets_last4";--> statement-breakpoint
+DROP INDEX "kyc_secrets_one_current";--> statement-breakpoint
+ALTER TABLE "kyc_secrets" ADD COLUMN "upi_handle" text;--> statement-breakpoint
+ALTER TABLE "payouts" ADD COLUMN "beneficiary_upi_secret_id" uuid;--> statement-breakpoint
+ALTER TABLE "payouts" ADD CONSTRAINT "payouts_beneficiary_upi_secret_id_kyc_secrets_id_fk" FOREIGN KEY ("beneficiary_upi_secret_id") REFERENCES "public"."kyc_secrets"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 CREATE UNIQUE INDEX "documents_one_generated_per_loan" ON "documents" USING btree ("loan_id","type") WHERE "documents"."superseded_at" IS NULL AND "documents"."type" IN ('LOAN_AGREEMENT', 'APPRAISAL_SLIP', 'PAYOUT_RECEIPT');--> statement-breakpoint
 CREATE UNIQUE INDEX "payouts_reference_once" ON "payouts" USING btree (upper("reference")) WHERE "payouts"."mode" <> 'CASH' AND "payouts"."status" <> 'CANCELLED';--> statement-breakpoint
+CREATE UNIQUE INDEX "kyc_secrets_one_current" ON "kyc_secrets" USING btree ("customer_id","kind") WHERE "kyc_secrets"."superseded_at" IS NULL AND "kyc_secrets"."kind" IN ('AADHAAR', 'PAN');--> statement-breakpoint
+ALTER TABLE "kyc_secrets" ADD CONSTRAINT "kyc_secrets_upi_handle" CHECK (("kyc_secrets"."kind"::text = 'UPI_ID') = ("kyc_secrets"."upi_handle" IS NOT NULL)
+      AND ("kyc_secrets"."upi_handle" IS NULL OR "kyc_secrets"."upi_handle" ~ '^[a-z][a-z0-9]{1,63}$'));--> statement-breakpoint
+ALTER TABLE "kyc_secrets" ADD CONSTRAINT "kyc_secrets_last4" CHECK (("kyc_secrets"."kind"::text = 'PAN' AND "kyc_secrets"."last4" ~ '^[0-9]{3}[A-Z]$')
+      OR ("kyc_secrets"."kind"::text = 'UPI_ID' AND "kyc_secrets"."last4" ~ '^[a-z0-9._-]{1,4}$')
+      OR ("kyc_secrets"."kind"::text NOT IN ('PAN', 'UPI_ID') AND "kyc_secrets"."last4" ~ '^[0-9]{4}$'));--> statement-breakpoint
+ALTER TABLE "payouts" DROP CONSTRAINT "payouts_beneficiary_upi";--> statement-breakpoint
+ALTER TABLE "payouts" DROP COLUMN "beneficiary_upi";--> statement-breakpoint
+ALTER TABLE "payouts" ADD CONSTRAINT "payouts_beneficiary_upi" CHECK (("payouts"."mode" = 'UPI') = ("payouts"."beneficiary_upi_secret_id" IS NOT NULL));--> statement-breakpoint
+CREATE UNIQUE INDEX "ledger_transactions_one_opening_per_source" ON "ledger_transactions" USING btree ("source_type","source_id") WHERE "ledger_transactions"."kind" = 'OPENING_BALANCE';--> statement-breakpoint
 -- (3) The proof is the preparer's evidence; the checker only checks it.
 CREATE FUNCTION payouts_proof_by_preparer() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 DECLARE
@@ -31,7 +49,8 @@ $$;
 CREATE TRIGGER payouts_proof_by_preparer BEFORE INSERT OR UPDATE OF proof_document_id, status, checked_by, prepared_by ON payouts
   FOR EACH ROW EXECUTE FUNCTION payouts_proof_by_preparer();
 --> statement-breakpoint
--- (4) As 0017, plus: a CASH payout's cash account belongs to the payout's branch.
+-- (4) As 0017, plus: a CASH payout's cash account belongs to the payout's branch; (7) a UPI payout's UPI id is a current
+-- UPI id of the payout's customer.
 CREATE OR REPLACE FUNCTION payouts_accounts_check() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 DECLARE
   acc record;
@@ -50,13 +69,19 @@ BEGIN
       RAISE EXCEPTION 'payouts: the beneficiary must be a current bank account of the payout''s customer' USING ERRCODE = 'P0001';
     END IF;
   END IF;
+  IF NEW.beneficiary_upi_secret_id IS NOT NULL THEN
+    SELECT kind, customer_id, superseded_at INTO sec FROM kyc_secrets WHERE id = NEW.beneficiary_upi_secret_id;
+    IF sec.kind::text IS DISTINCT FROM 'UPI_ID' OR sec.superseded_at IS NOT NULL OR sec.customer_id IS DISTINCT FROM NEW.customer_id THEN
+      RAISE EXCEPTION 'payouts: a UPI payout must go to a current UPI id of the payout''s customer' USING ERRCODE = 'P0001';
+    END IF;
+  END IF;
   RETURN NEW;
 END
 $$;
 --> statement-breakpoint
 DROP TRIGGER payouts_accounts_check ON payouts;
 --> statement-breakpoint
-CREATE TRIGGER payouts_accounts_check BEFORE INSERT OR UPDATE OF source_account_id, mode, beneficiary_kyc_secret_id, customer_id, branch_id ON payouts
+CREATE TRIGGER payouts_accounts_check BEFORE INSERT OR UPDATE OF source_account_id, mode, beneficiary_kyc_secret_id, beneficiary_upi_secret_id, customer_id, branch_id ON payouts
   FOR EACH ROW EXECUTE FUNCTION payouts_accounts_check();
 --> statement-breakpoint
 -- (5) As 0017, plus the "early v2" rows parseStoredSchemeConfig (scheme-v2.ts readEarlyV2) fills with assumed rules.

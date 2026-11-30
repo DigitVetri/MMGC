@@ -334,7 +334,8 @@ describe('templates and generated documents', () => {
       customerId, loanId: ln!.id, type: 'LOAN_AGREEMENT', category: 'LOAN_AGREEMENT', s3Key: `vault/x/${n}.pdf`, sha256: HASH, mime: 'application/pdf', sizeBytes: 10, uploadedBy: ops,
     }).returning();
     const [d1] = await doc(1);
-    await doc(2); // several agreements per customer are fine (one per loan / version)
+    // Several agreements per customer are fine (one per loan); a second current one for the same loan is not (security m5).
+    await expect(doc(2)).rejects.toSatisfy(isUniqueViolation);
     await expect(t.db.insert(generatedDocuments).values({ documentId: d1!.id, kind: 'LOAN_AGREEMENT', isDraft: true, dataSha256: HASH })).rejects.toSatisfy(isCheckViolation);
     const [tpl] = await t.db.select().from(documentTemplateVersions).where(and(eq(documentTemplateVersions.kind, 'LOAN_AGREEMENT'), eq(documentTemplateVersions.version, 1)));
     const [g] = await t.db.insert(generatedDocuments).values({ documentId: d1!.id, kind: 'LOAN_AGREEMENT', templateVersionId: tpl!.id, isDraft: true, dataSha256: HASH }).returning();

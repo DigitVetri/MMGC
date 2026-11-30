@@ -312,12 +312,18 @@ describe('generateLoanDocuments', () => {
     const saved = { key: process.env.S3_ACCESS_KEY, secret: process.env.S3_SECRET_KEY };
     process.env.S3_ACCESS_KEY = 'wrong-key';
     process.env.S3_SECRET_KEY = 'wrong-secret';
+    // The files client is one per process (platform filesS3): drop the cached one so the wrong credentials are used.
+    const cache = globalThis as unknown as { __mmgcFilesS3?: unknown };
+    const cached = cache.__mmgcFilesS3;
+    cache.__mmgcFilesS3 = undefined;
     try {
-      await expect(generateLoanDocuments(t.db, acc2.actor, b.loanId)).rejects.toThrow(/access key|InvalidAccessKeyId|denied/i);
+      // Any storage refusal (the client's first call ensures the bucket, so SeaweedFS may answer a generic error).
+      await expect(generateLoanDocuments(t.db, acc2.actor, b.loanId)).rejects.toThrow();
     } finally {
       // Assigning undefined would store the string "undefined".
       if (saved.key === undefined) delete process.env.S3_ACCESS_KEY; else process.env.S3_ACCESS_KEY = saved.key;
       if (saved.secret === undefined) delete process.env.S3_SECRET_KEY; else process.env.S3_SECRET_KEY = saved.secret;
+      cache.__mmgcFilesS3 = cached;
     }
     expect(await t.db.select().from(documents).where(eq(documents.loanId, b.loanId))).toHaveLength(0);
   });

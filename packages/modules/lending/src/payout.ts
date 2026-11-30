@@ -6,7 +6,7 @@ import {
   ledgerAccounts, ne, payouts, requestHistory, requests, sql, staff, max, violatedConstraint, type DbOrTx, type Tx,
 } from '@mmgc/db';
 import {
-  PAYOUT_MODES, PAYOUT_PURPOSES, UPI_ID_PATTERN, chainDefinitionSchema, formatINR, goldLoanRequestDataSchema, todayIST,
+  PAYOUT_MODES, PAYOUT_PURPOSES, chainDefinitionSchema, maskUpiId, formatINR, goldLoanRequestDataSchema, todayIST,
   type ChainStep, type PayoutMode,
 } from '@mmgc/domain';
 import { ensureBranchCashAccount, payoutSourceAccounts } from '@mmgc/ledger';
@@ -85,7 +85,7 @@ const prepareSchema = z
     proofDocumentId: z.uuid().nullish().transform((v) => v ?? null),
     sourceAccountId: uuid('Choose the account the money comes from'),
     beneficiaryKycSecretId: z.uuid().nullish().transform((v) => v ?? null),
-    beneficiaryUpi: optionalText(130),
+    beneficiaryUpiSecretId: z.uuid().nullish().transform((v) => v ?? null),
   })
   .superRefine((v, ctx) => {
     const issue = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message });
@@ -93,8 +93,8 @@ const prepareSchema = z
     if (v.reference && !/^[A-Za-z0-9/-]+$/.test(v.reference)) issue('reference', 'Use letters, digits, / or - only');
     if (v.mode === 'BANK' && !v.beneficiaryKycSecretId) issue('beneficiaryKycSecretId', 'Choose the customer’s bank account');
     if (v.mode !== 'BANK' && v.beneficiaryKycSecretId) issue('beneficiaryKycSecretId', 'A bank account is only for bank transfers');
-    if (v.mode === 'UPI' && (!v.beneficiaryUpi || !UPI_ID_PATTERN.test(v.beneficiaryUpi))) issue('beneficiaryUpi', 'Enter the UPI id, like name@bank');
-    if (v.mode !== 'UPI' && v.beneficiaryUpi) issue('beneficiaryUpi', 'A UPI id is only for UPI payouts');
+    if (v.mode === 'UPI' && !v.beneficiaryUpiSecretId) issue('beneficiaryUpiSecretId', 'Choose the customer’s UPI id');
+    if (v.mode !== 'UPI' && v.beneficiaryUpiSecretId) issue('beneficiaryUpiSecretId', 'A UPI id is only for UPI payouts');
   });
 
 /** Where a request's payment proofs are stored; the prefix is the link between a proof and its request. */
@@ -152,6 +152,17 @@ async function assertReferenceUnused(db: DbOrTx, reference: string): Promise<voi
   if (used) throw referenceUsed();
 }
 
+/**
+ * Decision Q5: a UPI payout goes only to the customer's own current UPI id saved in the vault (kind UPI_ID); refuses a
+ * replaced or someone else's id (the DB trigger payouts_accounts_check repeats it).
+ */
+async function assertBeneficiaryUpi(db: DbOrTx, secretId: string, customerId: string | null, message: string): Promise<void> {
+  const [sec] = await db.select().from(kycSecrets).where(eq(kycSecrets.id, secretId));
+  if (!sec || sec.kind !== 'UPI_ID' || !customerId || sec.customerId !== customerId || sec.supersededAt) {
+    throw new ValidationError(message, { beneficiaryUpiSecretId: message });
+  }
+}
+
 /** A customer's current bank account in the vault (BANK payouts); refuses a replaced or someone else's account. */
 async function assertBeneficiaryBank(db: DbOrTx, secretId: string, customerId: string | null, message: string): Promise<void> {
   const [sec] = await db.select().from(kycSecrets).where(eq(kycSecrets.id, secretId));
@@ -190,6 +201,7 @@ export async function preparePayout(db: DbOrTx, actor: Actor, input: unknown, fu
       throw new ValidationError(message, { sourceAccountId: message });
     }
     if (v.beneficiaryKycSecretId) await assertBeneficiaryBank(tx, v.beneficiaryKycSecretId, r.customerId, 'Choose a current bank account of this customer.');
+    if (v.beneficiaryUpiSecretId) await assertBeneficiaryUpi(tx, v.beneficiaryUpiSecretId, r.customerId, 'Choose a current UPI id of this customer.');
     if (v.proofDocumentId) {
       const { uploadedBy } = await assertProof(tx, v.proofDocumentId, { customerId: r.customerId, requestId: r.id, preparedBy: actor.staffId });
       if (uploadedBy !== actor.staffId) {
@@ -208,7 +220,7 @@ export async function preparePayout(db: DbOrTx, actor: Actor, input: unknown, fu
         .values({
           requestId: r.id, purpose: 'LOAN_DISBURSAL', beneficiaryType: 'CUSTOMER', customerId: r.customerId, branchId: r.branchId, amountPaise,
           mode: v.mode, reference: v.reference, proofDocumentId: v.proofDocumentId, sourceAccountId: acc!.id,
-          beneficiaryKycSecretId: v.beneficiaryKycSecretId, beneficiaryUpi: v.beneficiaryUpi, preparedBy: actor.staffId,
+          beneficiaryKycSecretId: v.beneficiaryKycSecretId, beneficiaryUpiSecretId: v.beneficiaryUpiSecretId, preparedBy: actor.staffId,
         })
         .returning({ id: payouts.id });
       payoutId = p!.id;
@@ -287,6 +299,11 @@ export async function checkPayout(db: DbOrTx, actor: Actor, input: unknown): Pro
     if (p.beneficiaryKycSecretId) {
       await assertBeneficiaryBank(tx, p.beneficiaryKycSecretId, p.customerId,
         'The customer’s bank account changed after this payout was prepared. Cancel the payout and prepare it again.');
+    }
+    // Decision Q5: likewise the customer's UPI id.
+    if (p.beneficiaryUpiSecretId) {
+      await assertBeneficiaryUpi(tx, p.beneficiaryUpiSecretId, p.customerId,
+        'The customer’s UPI id changed after this payout was prepared. Cancel the payout and prepare it again.');
     }
     await assertCashAllowed(tx, p.amountPaise, p.mode);
 
@@ -566,6 +583,7 @@ export async function getPayoutProofFile(db: DbOrTx, s3: S3, actor: Actor, payou
 // ---------- lists ----------
 
 const preparer = alias(staff, 'preparer');
+const upiSecret = alias(kycSecrets, 'upi_secret');
 
 const payoutRowCols = {
   id: payouts.id, requestId: payouts.requestId, requestRef: requests.ref, customerId: payouts.customerId, customerCid: customers.cid,
@@ -614,6 +632,8 @@ export interface PayoutPrepareRow {
   slaDueAt: Date | null;
   /** The customer's current bank accounts (vault; last 4 digits only) for a bank transfer. */
   bankAccounts: { id: string; bankName: string | null; last4: string; ifsc: string | null }[];
+  /** Decision Q5: the customer's current saved UPI ids (masked) — a UPI payout picks one of these. */
+  upiIds: { id: string; masked: string }[];
   /** Accounts the money may come from (branch cash; MMGC's bank accounts). */
   sourceAccounts: { id: string; code: string; name: string; kind: string; bankName: string | null; last4: string | null }[];
 }
@@ -646,16 +666,23 @@ export async function listPayoutsToPrepare(db: DbOrTx, actor: Actor): Promise<Pa
   }
   if (waiting.length === 0) return [];
   const secrets = await db
-    .select({ id: kycSecrets.id, customerId: kycSecrets.customerId, bankName: kycSecrets.bankName, last4: kycSecrets.last4, ifsc: kycSecrets.ifsc })
+    .select({
+      id: kycSecrets.id, kind: kycSecrets.kind, customerId: kycSecrets.customerId, bankName: kycSecrets.bankName, last4: kycSecrets.last4,
+      ifsc: kycSecrets.ifsc, upiHandle: kycSecrets.upiHandle,
+    })
     .from(kycSecrets)
-    .where(and(inArray(kycSecrets.customerId, waiting.map((w) => w.customerId)), eq(kycSecrets.kind, 'BANK_ACCOUNT'), isNull(kycSecrets.supersededAt)));
+    .where(and(
+      inArray(kycSecrets.customerId, waiting.map((w) => w.customerId)), inArray(kycSecrets.kind, ['BANK_ACCOUNT', 'UPI_ID']), isNull(kycSecrets.supersededAt),
+    ));
   const sources = new Map<string, PayoutPrepareRow['sourceAccounts']>();
   for (const b of new Set(waiting.map((w) => w.branchId))) sources.set(b, await payoutSourceAccounts(db, b));
   return waiting.map((w) => ({
     requestId: w.requestId, ref: w.ref, version: w.version, customerId: w.customerId, customerCid: w.customerCid, customerName: w.customerName,
     branchId: w.branchId, amountPaise: w.amountPaise ?? 0n, raisedBy: w.raisedBy, raisedByName: w.raisedByName, stepStartedAt: w.stepStartedAt,
     slaDueAt: w.slaDueAt,
-    bankAccounts: secrets.filter((s) => s.customerId === w.customerId).map(({ customerId: _c, ...s }) => s),
+    bankAccounts: secrets.filter((s) => s.customerId === w.customerId && s.kind === 'BANK_ACCOUNT')
+      .map((s) => ({ id: s.id, bankName: s.bankName, last4: s.last4, ifsc: s.ifsc })),
+    upiIds: secrets.filter((s) => s.customerId === w.customerId && s.kind === 'UPI_ID').map((s) => ({ id: s.id, masked: maskUpiId(s.last4, s.upiHandle ?? '') })),
     sourceAccounts: sources.get(w.branchId) ?? [],
   }));
 }
@@ -665,6 +692,7 @@ export interface PayoutCheckRow extends PayoutRow {
   proofDocumentId: string | null;
   sourceAccount: { code: string; name: string };
   beneficiaryBank: { bankName: string | null; last4: string } | null;
+  /** Decision Q5: the customer's saved UPI id the payout goes to, masked. */
   beneficiaryUpi: string | null;
   raisedBy: string;
 }
@@ -676,7 +704,7 @@ export async function listPayoutsToCheck(db: DbOrTx, actor: Actor): Promise<Payo
   const rows = await db
     .select({
       ...payoutRowCols, proofDocumentId: payouts.proofDocumentId, sourceCode: ledgerAccounts.code, sourceName: ledgerAccounts.name,
-      bankName: kycSecrets.bankName, bankLast4: kycSecrets.last4, beneficiaryUpi: payouts.beneficiaryUpi, raisedBy: requests.raisedBy,
+      bankName: kycSecrets.bankName, bankLast4: kycSecrets.last4, upiLast4: upiSecret.last4, upiHandle: upiSecret.upiHandle, raisedBy: requests.raisedBy,
     })
     .from(payouts)
     .innerJoin(requests, eq(requests.id, payouts.requestId))
@@ -684,11 +712,13 @@ export async function listPayoutsToCheck(db: DbOrTx, actor: Actor): Promise<Payo
     .innerJoin(preparer, eq(preparer.id, payouts.preparedBy))
     .innerJoin(ledgerAccounts, eq(ledgerAccounts.id, payouts.sourceAccountId))
     .leftJoin(kycSecrets, eq(kycSecrets.id, payouts.beneficiaryKycSecretId))
+    .leftJoin(upiSecret, eq(upiSecret.id, payouts.beneficiaryUpiSecretId))
     .where(and(eq(payouts.status, 'PREPARED'), scope === null ? undefined : eq(payouts.branchId, scope)))
     .orderBy(asc(payouts.preparedAt))
     .limit(500);
-  return rows.map(({ sourceCode, sourceName, bankName, bankLast4, ...r }) => ({
+  return rows.map(({ sourceCode, sourceName, bankName, bankLast4, upiLast4, upiHandle, ...r }) => ({
     ...r, preparedByName: r.preparedByName ?? '', sourceAccount: { code: sourceCode, name: sourceName },
     beneficiaryBank: bankLast4 ? { bankName, last4: bankLast4 } : null,
+    beneficiaryUpi: upiLast4 ? maskUpiId(upiLast4, upiHandle ?? '') : null,
   }));
 }

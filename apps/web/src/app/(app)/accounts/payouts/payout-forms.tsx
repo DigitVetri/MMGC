@@ -200,6 +200,8 @@ export interface PrepareFormProps {
   cashAccounts: { id: string; name: string }[];
   bankSources: { id: string; label: string }[];
   customerBanks: { id: string; label: string }[];
+  /** Decision Q5: the customer's saved UPI ids (masked); a UPI payout goes only to one of these. */
+  customerUpiIds: { id: string; label: string }[];
 }
 
 export function PrepareForm(p: PrepareFormProps) {
@@ -252,11 +254,15 @@ export function PrepareForm(p: PrepareFormProps) {
           </Select>
         </Field>
       ))}
-      {mode === 'UPI' && (
-        <Field label={t('upiLabel')} htmlFor={id('upi')} hint={t('upiHint')} error={fe.beneficiaryUpi}>
-          <Input id={id('upi')} name="beneficiaryUpi" autoComplete="off" spellCheck={false} required />
+      {mode === 'UPI' && (p.customerUpiIds.length === 0 ? (
+        <Alert tone="warn">{t('noCustomerUpi')}</Alert>
+      ) : (
+        <Field label={t('upiLabel')} htmlFor={id('upi')} hint={t('upiHint')} error={fe.beneficiaryUpiSecretId}>
+          <Select id={id('upi')} name="beneficiaryUpiSecretId" defaultValue={p.customerUpiIds[0]?.id}>
+            {p.customerUpiIds.map((u) => <option key={u.id} value={u.id}>{u.label}</option>)}
+          </Select>
         </Field>
-      )}
+      ))}
       <Field label={mode === 'CASH' ? t('referenceCashLabel') : t('referenceLabel')} htmlFor={id('ref')} hint={t('referenceHint')} error={fe.reference}>
         <Input id={id('ref')} name="reference" autoComplete="off" spellCheck={false} required={mode !== 'CASH'} />
       </Field>
