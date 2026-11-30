@@ -2,14 +2,19 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { getFormatter, getTranslations } from 'next-intl/server';
-import { formatBps, formatGrams, formatINR, type SchemeConfigV2 } from '@mmgc/domain';
+import { formatBps, formatGrams, formatINR } from '@mmgc/domain';
 import type { LoanPageData } from '@mmgc/lending';
+import { getSetting } from '@mmgc/platform';
+import { getDb } from '@/server/db';
 import { Alert, Badge, Card, CardBody, CardHeader, Money, buttonClass } from '@mmgc/ui';
 import { goldLoanRequestHref, loanHref } from '@/lib/loan-links';
 import { ExplainDrawer } from './[id]/explain-drawer';
+import { schemeRuleRows, type GoldLoanT } from './scheme-rule-rows';
 
 const STATUS_TONE = { OPEN: 'ok', REVIEW: 'warn', CLOSED: 'neutral' } as const;
 const fileBase = (loanId: string) => loanHref(loanId);
+/** Inline links are 44 px tap targets on phones. */
+const INLINE_LINK = 'inline-flex min-h-11 items-center text-accent underline sm:min-h-0';
 
 function Dl({ rows }: { rows: [string, ReactNode][] }) {
   return (
@@ -37,12 +42,12 @@ export async function LoanSummary({ page }: { page: LoanPageData }) {
         {loan.goldLot?.frozen && <Badge tone="danger">{t('loan.frozen')}</Badge>}
       </div>
       <Dl rows={[
-        [t('loan.customer'), <>{loan.customerName} · <Link href={`/customers/${encodeURIComponent(loan.customerCid)}`} className="text-accent underline">{loan.customerCid}</Link></>],
+        [t('loan.customer'), <>{loan.customerName} · <Link href={`/customers/${encodeURIComponent(loan.customerCid)}`} className={INLINE_LINK}>{loan.customerCid}</Link></>],
         [t('loan.concern'), `${loan.concernCode} · ${tl(loan.type)}`],
         [t('loan.branch'), page.branchName],
         [t('loan.loanDate'), loan.loanDate ?? '—'],
         [t('loan.principal'), <Money key="p" paise={loan.principalPaise} />],
-        ...(page.request ? [[t('loan.request'), <Link key="r" href={goldLoanRequestHref(page.request.id)} className="text-accent underline">{page.request.ref}</Link>] as [string, ReactNode]] : []),
+        ...(page.request ? [[t('loan.request'), <Link key="r" href={goldLoanRequestHref(page.request.id)} className={INLINE_LINK}>{page.request.ref}</Link>] as [string, ReactNode]] : []),
       ]} />
     </div>
   );
@@ -72,12 +77,11 @@ export async function AmountDue({ page }: { page: LoanPageData }) {
               [t('loan.principal'), <Money key="p" paise={accrual.principalPaise} />],
               [t('loan.interest'), <Money key="i" paise={accrual.interestPaise} />],
               [t('loan.penal'), <Money key="n" paise={accrual.penalPaise} />],
-              ...(accrual.roundingAdjustmentPaise !== 0n ? [[t('loan.rounding'), <Money key="r" paise={accrual.roundingAdjustmentPaise} />] as [string, ReactNode]] : []),
               [t('loan.totalDue'), <Money key="t" paise={accrual.totalPaise} className="text-lg font-semibold" />],
             ]} />
             <p className="text-xs text-muted">{t('loan.asOf', { date: accrual.asOf })}</p>
           </>
-        ) : page.accrualProblem ? (
+        ) : page.accrualProblem && !(page.accrualProblem === 'IMPORT_ANCHOR' && page.importedBalance) ? (
           <Alert tone="warn">{t(`loan.problems.${page.accrualProblem}`, { ref: page.accrualRef ?? '' })}</Alert>
         ) : page.importedBalance ? (
           <>
@@ -87,6 +91,7 @@ export async function AmountDue({ page }: { page: LoanPageData }) {
               [t('loan.totalDue'), <Money key="t" paise={page.importedBalance.totalPaise} className="font-semibold" />],
             ]} />
             <p className="text-xs text-muted">{t('loan.importedAsOf', { date: page.importedBalance.asOf ?? '—' })}</p>
+            {page.accrualProblem === 'IMPORT_ANCHOR' && <Alert tone="info">{t('loan.problems.IMPORT_ANCHOR')}</Alert>}
           </>
         ) : (
           <p className="text-sm text-muted">{t('loan.noScheme')}</p>
@@ -117,39 +122,17 @@ export async function SchemeRules({ page }: { page: LoanPageData }) {
       <CardHeader title={t('loan.schemeTitle')} />
       <CardBody className="space-y-3">
         <p className="font-medium text-ink">{s.name} <span className="text-sm text-muted">({s.code} · {t('choice.version', { version: s.version })})</span></p>
-        <Dl rows={schemeRuleRows(s.config, t)} />
+        <Dl rows={schemeRuleRows(s.config, t as GoldLoanT)} />
       </CardBody>
     </Card>
   );
 }
 
-type T = Awaited<ReturnType<typeof getTranslations<'goldLoan'>>>;
-export function schemeRuleRows(c: SchemeConfigV2, t: T): [string, string][] {
-  const v = (x: string | null) => (x === null ? t('rules.none') : t(`ruleValues.${x}`));
-  const money = (p: string | null) => (p === null ? t('rules.noLimit') : formatINR(BigInt(p)));
-  const due = c.interestDueCycle.kind === 'DAYS' ? t('rules.everyDays', { days: c.interestDueCycle.days }) : v(c.interestDueCycle.kind);
-  const rows: [string, string][] = [
-    [t('rules.rate'), t(c.interestBasis === 'MONTHLY_RATE' ? 'choice.ratePerMonth' : 'choice.ratePerYear', { rate: formatBps(c.rateBps) })],
-    [t('rules.toDaily'), v(c.interestBasis === 'MONTHLY_RATE' ? c.monthlyToDaily : c.annualToDaily)],
-    [t('rules.monthCounting'), v(c.monthCounting)],
-    [t('rules.partMonth'), c.partMonthAsFull ? t('rules.partMonthOn', { days: c.partMonthAsFull.thresholdDays }) : t('rules.off')],
-    [t('rules.minimumDays'), t('rules.days', { days: c.minimumDays })],
-    [t('rules.graceDays'), t('rules.days', { days: c.graceDays })],
-    [t('rules.penal'), c.penalRateBps === 0 ? t('rules.noPenal') : t('rules.penalRate', { rate: formatBps(c.penalRateBps), basis: v(c.penalBasis), start: v(c.penalStart), from: v(c.penalFrom) })],
-    [t('rules.dueCycle'), due],
-    [t('rules.rounding'), [v(c.roundingMode), c.roundingTieBreak ? v(c.roundingTieBreak) : null, v(c.roundingApplies)].filter(Boolean).join(' · ')],
-    [t('rules.allocation'), c.allocationOrder.map((b) => v(b)).join(' → ')],
-    [t('rules.perGram'), Object.entries(c.loanPerGramPaise).map(([p, a]) => `${p}: ${formatINR(BigInt(a))}`).join(', ')],
-    [t('rules.maxLtv'), c.maxLtvBps === null ? t('rules.none') : formatBps(c.maxLtvBps)],
-    [t('rules.tenure'), t(c.tenure.unit === 'MONTHS' ? 'choice.tenureMonths' : 'choice.tenureDays', { count: c.tenure.count })],
-    [t('rules.amounts'), `${money(c.minAmountPaise)} – ${money(c.maxAmountPaise)}`],
-  ];
-  return rows;
-}
-
 /** The gold lot with its jewels and photos. */
 export async function GoldLot({ page }: { page: LoanPageData }) {
   const t = await getTranslations('goldLoan');
+  const categories = await getSetting(getDb(), 'appraisal.jewelCategories');
+  const categoryLabel = (code: string) => categories.find((c) => c.code === code)?.label ?? code;
   const lot = page.loan.goldLot;
   const base = fileBase(page.loan.id);
   return (
@@ -187,7 +170,7 @@ export async function GoldLot({ page }: { page: LoanPageData }) {
                 {page.jewels.map((j) => (
                   <li key={j.id} className="rounded-lg border border-line p-3">
                     <div className="flex flex-wrap items-baseline justify-between gap-2">
-                      <p className="font-medium text-ink"><span className="tabular-nums">{j.lineNo}.</span> {j.description} <span className="text-sm text-muted">({j.category})</span></p>
+                      <p className="font-medium text-ink"><span className="tabular-nums">{j.lineNo}.</span> {j.description} <span className="text-sm text-muted">({categoryLabel(j.category)})</span></p>
                       {j.releasedAt && <Badge>{t('loan.released')}</Badge>}
                     </div>
                     <p className="text-sm tabular-nums text-muted">

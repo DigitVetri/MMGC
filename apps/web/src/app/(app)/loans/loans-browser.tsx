@@ -8,7 +8,7 @@ import { Alert, Badge, Button, DataTable, Input, Money, SidePanel, buttonClass, 
 import { useListPanel } from '@/components/use-list-panel';
 import { loanHref } from '@/lib/loan-links';
 import { searchLoansAction } from './actions';
-import type { LoanListItem, LoanPageData, LoanStatusFilter } from './list-rows';
+import type { LoanListItem, LoanListPage, LoanStatusFilter } from './list-rows';
 
 export const LOAN_STATUS_TONE: Record<LoanListItem['status'], BadgeTone> = { OPEN: 'ok', REVIEW: 'warn', CLOSED: 'neutral' };
 
@@ -16,7 +16,7 @@ export function LoansBrowser({
   initial, status, panelTitle, panelSubtitle, children,
 }: {
   /** The unsearched page for the URL's ?page=&sort=&status= (server-rendered). */
-  initial: LoanPageData;
+  initial: LoanListPage;
   status: LoanStatusFilter | null;
   panelTitle: string;
   panelSubtitle?: string;
@@ -30,7 +30,7 @@ export function LoansBrowser({
 
   const [text, setText] = useState('');
   const [search, setSearch] = useState<{ text: string; page: number } | null>(null);
-  const [result, setResult] = useState<LoanPageData | null>(null);
+  const [result, setResult] = useState<LoanListPage | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 

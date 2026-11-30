@@ -1,6 +1,7 @@
 import 'server-only';
 // Owner: 3a track F. Serves one file of a loan (a linked document, a jewel photo, a lot reference photo) to signed-in
 // staff with loans.view in the loan's branch. Never cached, never a public S3 URL; errors carry no file or customer data.
+import { getTranslations } from 'next-intl/server';
 import { getLoanFile, type LoanFileRef } from '@mmgc/lending';
 import { DomainError, ForbiddenError, NotFoundError, filesBucket, getObjectBytes, s3FromEnv } from '@mmgc/platform';
 import { getDb } from '@/server/db';
@@ -20,7 +21,8 @@ export async function loanFileResponse(loanId: string, ref: LoanFileRef, opts: {
     if (e instanceof ForbiddenError) return null;
     throw e;
   });
-  if (!user) return text('You do not have access to this file.', 403);
+  const t = await getTranslations('goldLoan');
+  if (!user) return text(t('files.forbidden'), 403);
   try {
     const f = await getLoanFile(getDb(), user.actor, loanId, ref);
     const bytes = await getObjectBytes(s3FromEnv(), filesBucket(), f.s3Key);
@@ -35,11 +37,11 @@ export async function loanFileResponse(loanId: string, ref: LoanFileRef, opts: {
     if (image) headers['Content-Security-Policy'] = "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'";
     return new Response(bytes as Uint8Array<ArrayBuffer>, { headers });
   } catch (e) {
-    if (e instanceof NotFoundError || (e as { name?: string } | null)?.name === 'NoSuchKey') return text('This file was not found.', 404);
+    if (e instanceof NotFoundError || (e as { name?: string } | null)?.name === 'NoSuchKey') return text(t('files.notFound'), 404);
     if (e instanceof DomainError) return text(e.message, 400);
     const ref = crypto.randomUUID().slice(0, 8).toUpperCase();
     console.error('[loans] file failed', { name: e instanceof Error ? e.name : typeof e, ref });
-    return text(`The file could not be opened. If it keeps happening, tell IT and quote reference ${ref}.`, 500);
+    return text(t('files.failed', { ref }), 500);
   }
 }
 

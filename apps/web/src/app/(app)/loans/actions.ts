@@ -6,7 +6,7 @@ import type { ActionState } from '@/lib/action-state';
 import { runAction } from '@/server/action';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
-import { LOAN_STATUS_FILTERS, loadLoanPage, parseLoanSort, type LoanPageData } from './list-rows';
+import { LOAN_STATUS_FILTERS, loadLoanPage, parseLoanSort, type LoanListPage } from './list-rows';
 
 const searchSchema = z.object({
   text: z.string().max(100),
@@ -15,7 +15,7 @@ const searchSchema = z.object({
   status: z.enum(LOAN_STATUS_FILTERS).nullable(),
 });
 
-export async function searchLoansAction(input: z.input<typeof searchSchema>): Promise<ActionState<LoanPageData>> {
+export async function searchLoansAction(input: z.input<typeof searchSchema>): Promise<ActionState<LoanListPage>> {
   return runAction(async () => {
     const user = await requireUser({ permission: 'loans.view', forAction: true });
     const q = searchSchema.parse(input);

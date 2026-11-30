@@ -18,7 +18,7 @@ export interface LoanListItem {
   source: 'NATIVE' | 'IMPORT';
 }
 
-export interface LoanPageData {
+export interface LoanListPage {
   rows: LoanListItem[];
   total: number;
   page: number;
@@ -37,7 +37,7 @@ export function parseLoanSort(id: string | undefined, desc: boolean): LoanListQu
 /** `text` (the search box) comes from a POST body only. */
 export async function loadLoanPage(
   db: DbOrTx, actor: Actor, opts: { text?: string; page?: number; sort?: LoanListQuery['sort']; status?: LoanStatusFilter },
-): Promise<LoanPageData> {
+): Promise<LoanListPage> {
   const r = await listLoans(db, actor, { q: opts.text, page: opts.page, pageSize: LOAN_PAGE_SIZE, sort: opts.sort, status: opts.status });
   return {
     total: r.total, page: r.page, pageSize: r.pageSize,
