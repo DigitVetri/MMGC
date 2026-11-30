@@ -351,6 +351,9 @@ importers:
       '@mmgc/domain':
         specifier: workspace:*
         version: link:../../packages/domain
+      '@mmgc/imports':
+        specifier: workspace:*
+        version: link:../../packages/modules/imports
       '@mmgc/kyc':
         specifier: workspace:*
         version: link:../../packages/modules/kyc

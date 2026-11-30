@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FakeAiProvider, type AiProvider, type ExplainIssuesInput, type SuggestColumnMappingInput } from '@mmgc/ai';
 import { nextCid, vaultAad } from '@mmgc/customers';
 import {
-  actionItems, aiCalls, auditLog, customerEvents, customerPhones, customers, eq, importBatches, importIssues, importRows, kycSecrets, loanEvents, loans, sql,
+  actionItems, aiCalls, and, auditLog, customerEvents, customerPhones, customers, eq, importBatches, importIssues, importRows, kycSecrets, loanEvents, loans, sql,
   staffAliases, type Db,
 } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
@@ -372,6 +372,39 @@ describe('identity numbers registered meanwhile (I2: never a silent second recor
     const [imported] = await db.select().from(customers).where(eq(customers.cid, 'CID0611'));
     expect(imported!.riskFlags).toEqual(['IMPORTED_UNCHECKED', 'AADHAAR_UNVERIFIED', 'DUPLICATE_OVERRIDDEN']);
     expect(imported!.duplicateOverrideReason).toBe('Father and son; the sheet has the son ***');
+  });
+});
+
+describe('row copies are purged after the retention period (minor 9)', () => {
+  it('keeps issues and totals; only committed batches older than the MD setting lose their row details', async () => {
+    const { purgeCommittedImportRows } = await import('./imports');
+    const custs = cleanCustomers(1, { firstCid: 711 });
+    const { batchId } = await upload(await sheetFile(custs));
+    await mapAll(batchId);
+    await runImportChecks(db, s3, it_.actor, batchId);
+    await acceptImport(db, md.actor, batchId, await version(batchId));
+    await commitImport(db, md.actor, batchId);
+    const issuesBefore = await db.select().from(importIssues).where(eq(importIssues.batchId, batchId));
+    const rowsOf = () => db.select().from(importRows).where(eq(importRows.batchId, batchId));
+    expect((await rowsOf()).some((r) => JSON.stringify(r.raw).includes('Customer'))).toBe(true);
+    // Within the retention period nothing changes.
+    expect((await purgeCommittedImportRows(db)).rows).toBe(0);
+    // 90 days later (the default) the row copies are emptied; issues, totals and the rows' positions stay.
+    const later = new Date(Date.now() + 91 * 86_400_000);
+    const r = await purgeCommittedImportRows(db, later);
+    // (other batches committed by earlier tests in this file are purged too)
+    expect(r.rows).toBeGreaterThanOrEqual((await rowsOf()).length);
+    for (const row of await rowsOf()) {
+      expect(row.raw).toEqual({ purged: true });
+      expect(row.normalised).toBeNull();
+    }
+    expect(await db.select().from(importIssues).where(eq(importIssues.batchId, batchId))).toHaveLength(issuesBefore.length);
+    const [b] = await db.select().from(importBatches).where(eq(importBatches.id, batchId));
+    expect(b!.committedTotals).not.toBeNull();
+    const [audit] = await db.select().from(auditLog).where(and(eq(auditLog.action, 'import.rowsPurged'), eq(auditLog.entityId, batchId)));
+    expect(audit!.after).toEqual({ rows: (await rowsOf()).length, retentionDays: 90 });
+    // Run again: nothing left to purge.
+    expect((await purgeCommittedImportRows(db, later)).rows).toBe(0);
   });
 });
 

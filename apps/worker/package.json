@@ -16,6 +16,7 @@
     "@mmgc/customers": "workspace:*",
     "@mmgc/db": "workspace:*",
     "@mmgc/domain": "workspace:*",
+    "@mmgc/imports": "workspace:*",
     "@mmgc/kyc": "workspace:*",
     "@mmgc/platform": "workspace:*",
     "pg": "^8.23.1",

@@ -8,6 +8,7 @@ import { beat } from './jobs/heartbeat';
 import { runBackup } from './jobs/backup';
 import { runAndRecordBackup } from './jobs/backup-record';
 import { runDocumentExpiryJob } from './jobs/document-expiry';
+import { runImportRowPurgeJob } from './jobs/import-row-purge';
 import { s3BackupStore } from './s3-store';
 
 const url = process.env.DATABASE_URL;
@@ -28,6 +29,8 @@ const jobs: { name: string; cron: string; queue: Omit<PgBoss.Queue, 'name'>; run
   { name: 'document-expiry', cron: '15 6 * * *', queue: { retryLimit: 2, retryDelay: 300, expireInSeconds: 900 }, run: () => runDocumentExpiryJob(db) },
   // T4: overdue complaints -> My actions (owner + OH), every morning IST.
   { name: 'complaint-overdue', cron: '15 7 * * *', queue: { retryLimit: 2, retryDelay: 300, expireInSeconds: 900 }, run: () => runComplaintOverdue(db) },
+  // Minor 9: committed imports' row copies (personal data) are emptied after the MD's retention period.
+  { name: 'import-row-purge', cron: '45 3 * * *', queue: { retryLimit: 1, retryDelay: 600, expireInSeconds: 3600 }, run: () => runImportRowPurgeJob(db) },
   {
     name: 'nightly-backup',
     cron: '0 1 * * *',

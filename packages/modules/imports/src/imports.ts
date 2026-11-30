@@ -1204,3 +1204,36 @@ export async function getImportChoices(db: DbOrTx, actor: Actor): Promise<{ bran
   ]);
   return { branches: b, concerns: c };
 }
+
+/** What a purged import row's raw copy is replaced with. */
+const PURGED_ROW = { purged: true } as const;
+
+/**
+ * Minor 9 (worker, nightly): the row copies of a committed import (raw cells and normalised values: names, phones,
+ * addresses, dates of birth) are emptied once the batch was committed longer ago than the MD setting
+ * imports.rowDataRetentionDays. Issues (with their decisions), totals and each row's sheet / row number stay, so the
+ * report remains readable. One audit row per batch. Returns how many batches and rows were purged.
+ */
+export async function purgeCommittedImportRows(db: DbOrTx, now = new Date()): Promise<{ batches: number; rows: number }> {
+  const days = await getSetting(db, 'imports.rowDataRetentionDays');
+  const before = new Date(now.getTime() - days * 86_400_000);
+  const due = await db.select({ id: importBatches.id }).from(importBatches)
+    .where(and(eq(importBatches.status, 'COMMITTED'), sql`${importBatches.committedAt} < ${before}`));
+  let batches = 0;
+  let rows = 0;
+  for (const b of due) {
+    const purged = await db.transaction(async (tx) => {
+      const r = await tx.update(importRows).set({ raw: PURGED_ROW, normalised: null })
+        .where(and(eq(importRows.batchId, b.id), sql`${importRows.raw} <> ${JSON.stringify(PURGED_ROW)}::jsonb`))
+        .returning({ id: importRows.id });
+      if (r.length) {
+        await recordAudit(tx, {
+          actorStaffId: null, action: 'import.rowsPurged', entityType: ENTITY, entityId: b.id, after: { rows: r.length, retentionDays: days },
+        });
+      }
+      return r.length;
+    });
+    if (purged) { batches += 1; rows += purged; }
+  }
+  return { batches, rows };
+}
