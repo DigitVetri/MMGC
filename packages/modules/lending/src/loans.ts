@@ -5,11 +5,11 @@ import {
 } from '@mmgc/db';
 import { deriveLoanBalances } from '@mmgc/customers';
 import {
-  LoanEventError, SchemeConfigError, isRestrictedDocumentType, isUuid, normaliseName, todayIST,
-  type Accrual, type DocumentType, type LoanEventKind, type LoanStatus, type PurityTestMethod, type SchemeConfigV2Field,
+  LoanEventError, SchemeConfigError, isUuid, normaliseName, todayIST,
+  type Accrual, type LoanEventKind, type LoanStatus, type PurityTestMethod, type SchemeConfigV2Field,
   type StoredSchemeConfig, type TemplateKind,
 } from '@mmgc/domain';
-import { NotFoundError, assertCan, branchScope, recordAudit, type Actor } from '@mmgc/platform';
+import { NotFoundError, assertCan, branchScope, type Actor } from '@mmgc/platform';
 import { normaliseCidInput } from './gold-loan';
 import { getSchemeVersionConfig } from './schemes';
 import type { LoanDetail, LoanListRow } from './types-3a';
@@ -325,70 +325,62 @@ export async function getLoanPage(db: DbOrTx, actor: Actor, loanId: string, asOf
   };
 }
 
-// ---------- Files of a loan (documents, jewel photos, lot reference photos) ----------
+// ---------- Photos of a loan (jewel photos, lot reference photos) ----------
+// I-2: the loan's PDFs are downloaded only through the documents route (kyc getDocumentFile: its rules and its
+// de-duplicated view audit). Photos of gold are not ID images: they are served without a per-view audit row.
 
 export type LoanFileRef =
-  | { kind: 'document'; documentId: string }
   | { kind: 'jewelPhoto'; jewelId: string; index: number }
   | { kind: 'lotPhoto'; index: number };
 
 const PHOTO_MIME: Record<string, string> = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp' };
-const MIME_EXT: Record<string, string> = { 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 /** The extension of the key's last path segment ('' when it has none). */
 const keyExt = (key: string): string => {
   const last = key.slice(key.lastIndexOf('/') + 1);
   const dot = last.lastIndexOf('.');
   return dot > 0 && /^[a-z0-9]{1,5}$/i.test(last.slice(dot + 1)) ? last.slice(dot + 1).toLowerCase() : '';
 };
-const photoMime = (key: string): string => PHOTO_MIME[keyExt(key)] ?? 'application/octet-stream';
+/** A stored photo's type, from its key (keys are written with the sniffed type's extension). */
+export const photoMimeOfKey = (key: string): string => PHOTO_MIME[keyExt(key)] ?? 'application/octet-stream';
 const withExt = (name: string, ext: string) => (ext ? `${name}.${ext}` : name);
 const notFound = () => new NotFoundError('This file was not found.');
 
 /**
- * Where a file of a loan is (loans.view, branch-scoped through the loan): a document linked to the loan, a photo of a
- * jewel in the loan's gold lot, or a reference photo of the lot. `index` is 1-based. NotFound for anything else, so a
- * file of another loan can never be fetched through this one.
+ * Where a photo of a loan is (loans.view, branch-scoped through the loan's customer): a photo of a jewel in the loan's
+ * gold lot, or a reference photo of the lot. `index` is 1-based. NotFound for anything else, so a photo of another loan
+ * can never be fetched through this one. A cheap scope check (one query; no scheme, events or balance), so a loan whose
+ * scheme cannot be read still shows its photos. No audit row (I-2: not an ID image).
  */
 export async function getLoanFile(db: DbOrTx, actor: Actor, loanId: string, ref: LoanFileRef): Promise<{ s3Key: string; mime: string; fileName: string }> {
-  const loaded = await loadLoan(db, actor, loanId);
-  const file = await loanFileOf(db, loaded, ref);
-  // Integration (F + T3): every loan file download is audited, like the customer documents route.
-  await recordAudit(db, {
-    actorStaffId: actor.staffId, action: 'loan.file_viewed', entityType: 'loan', entityId: loaded.detail.id, ip: actor.ip,
-    after: { kind: ref.kind, ...(ref.kind === 'document' ? { documentId: ref.documentId } : { index: ref.index }), ...(ref.kind === 'jewelPhoto' ? { jewelId: ref.jewelId } : {}) },
-  });
-  return file;
-}
-
-async function loanFileOf(db: DbOrTx, loaded: LoadedLoan, ref: LoanFileRef): Promise<{ s3Key: string; mime: string; fileName: string }> {
-  const base = loaded.detail.subHead.replace(/[^A-Za-z0-9-]+/g, '_');
-  if (ref.kind === 'document') {
-    if (!isUuid(ref.documentId)) throw notFound();
-    const [d] = await db.select({ s3Key: documents.s3Key, mime: documents.mime, type: documents.type }).from(documents)
-      .where(and(eq(documents.id, ref.documentId), eq(documents.loanId, loaded.detail.id)));
-    // A restricted image (an ID or a payment proof showing an account number) opens only through Compliance's reveal.
-    if (!d || isRestrictedDocumentType(d.type as DocumentType)) throw notFound();
-    return { s3Key: d.s3Key, mime: d.mime, fileName: withExt(`${base}-${(d.type as DocumentType).toLowerCase()}`, MIME_EXT[d.mime] ?? keyExt(d.s3Key)) };
-  }
-  const lot = loaded.detail.goldLot;
-  if (!lot || !Number.isSafeInteger(ref.index) || ref.index < 1) throw notFound();
+  assertCan(actor, 'loans.view');
+  if (!isUuid(loanId) || !Number.isSafeInteger(ref.index) || ref.index < 1) throw notFound();
+  const scope = branchScope(actor, 'loans.view');
+  const [loan] = await db
+    .select({ subHead: loans.subHead, lotId: goldLots.id, lotNo: goldLots.lotNo, lotKeys: goldLots.referencePhotoKeys })
+    .from(loans)
+    .innerJoin(customers, eq(customers.id, loans.customerId))
+    .innerJoin(goldLots, eq(goldLots.id, loans.goldLotId))
+    .where(and(eq(loans.id, loanId), scope ? eq(customers.branchId, scope) : undefined));
+  if (!loan) throw notFound();
+  const base = loan.subHead.replace(/[^A-Za-z0-9-]+/g, '_');
   let keys: string[];
   let name: string;
   if (ref.kind === 'jewelPhoto') {
     if (!isUuid(ref.jewelId)) throw notFound();
     const [j] = await db.select({ keys: jewels.photoKeys, lineNo: jewels.lineNo }).from(jewels)
-      .where(and(eq(jewels.id, ref.jewelId), eq(jewels.goldLotId, lot.id)));
+      .where(and(eq(jewels.id, ref.jewelId), eq(jewels.goldLotId, loan.lotId)));
     if (!j) throw notFound();
     keys = j.keys;
     name = `${base}-jewel-${j.lineNo}-${ref.index}`;
+  } else if (ref.kind === 'lotPhoto') {
+    keys = loan.lotKeys;
+    name = `${base}-${loan.lotNo}-${ref.index}`;
   } else {
-    const [l] = await db.select({ keys: goldLots.referencePhotoKeys }).from(goldLots).where(eq(goldLots.id, lot.id));
-    keys = l?.keys ?? [];
-    name = `${base}-${lot.lotNo}-${ref.index}`;
+    throw notFound();
   }
   const key = keys[ref.index - 1];
   if (!key) throw notFound();
-  return { s3Key: key, mime: photoMime(key), fileName: withExt(name, keyExt(key)) };
+  return { s3Key: key, mime: photoMimeOfKey(key), fileName: withExt(name, keyExt(key)) };
 }
 
 /** Status values the list filter offers (LOAN_STATUSES). */

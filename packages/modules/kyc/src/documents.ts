@@ -295,8 +295,14 @@ async function loadDocument(
 const downloadName = (d: { originalName: string | null; type: DocumentType; version: number; mime: string }) =>
   d.originalName ?? `${d.type}-v${d.version}.${DOCUMENT_MIME_TYPES[d.mime as DocumentMime] ?? 'bin'}`;
 
-/** Categories whose views are audited (identity and bank documents). */
-const AUDITED_VIEW_CATEGORIES: ReadonlySet<DocumentCategory> = new Set(['IDENTITY', 'FINANCIAL']);
+/**
+ * Categories whose views are audited: identity and bank documents, and (Stage 3a, I-2) loan agreements. The loan's
+ * generated PDFs (agreement, appraisal slip, payout receipt) are audited whatever their category: they carry the
+ * customer's details and the loan's money, and this route is the one way they are downloaded (Customer 360 and the loan page).
+ */
+const AUDITED_VIEW_CATEGORIES: ReadonlySet<DocumentCategory> = new Set(['IDENTITY', 'FINANCIAL', 'LOAN_AGREEMENT']);
+const AUDITED_VIEW_TYPES: ReadonlySet<DocumentType> = new Set(GENERATED_LOAN_DOCUMENT_TYPES);
+const viewIsAudited = (d: { category: DocumentCategory; type: DocumentType }) => AUDITED_VIEW_CATEGORIES.has(d.category) || AUDITED_VIEW_TYPES.has(d.type);
 /** Repeated views by the same person within this window are one audit row (previews, reloads). */
 const VIEW_AUDIT_WINDOW = sql`interval '10 minutes'`;
 
@@ -370,15 +376,15 @@ export async function revealDocument(
 }
 
 /**
- * Bytes for viewing (customers.view, branch-scoped); audited 'document.viewed' for identity and financial documents,
- * at most once per staff member and document every 10 minutes. An image that shows a full ID number (C1) is served
+ * Bytes for viewing (customers.view, branch-scoped); audited 'document.viewed' for identity, financial and loan documents
+ * (viewIsAudited), at most once per staff member and document every 10 minutes. An image that shows a full ID number (C1) is served
  * only to Compliance within DOCUMENT_REVEAL_MINUTES of their revealDocument (ForbiddenError with a plain message otherwise).
  */
 export async function getDocumentFile(db: DbOrTx, s3: S3Client, actor: Actor, documentId: string): Promise<{ bytes: Uint8Array; mime: string; name: string }> {
   const { doc, ref } = await loadDocument(db, actor, documentId, 'customers.view');
   if (isRestrictedDocumentType(doc.type)) await assertDocumentRevealed(db, actor, doc, ref.branchId);
   const bytes = await getObjectBytes(s3, filesBucket(), doc.s3Key);
-  const [recent] = AUDITED_VIEW_CATEGORIES.has(doc.category)
+  const [recent] = viewIsAudited(doc)
     ? await db.select({ seq: auditLog.seq }).from(auditLog).where(and(
       eq(auditLog.action, 'document.viewed'), eq(auditLog.entityType, 'document'), eq(auditLog.entityId, doc.id), eq(auditLog.actorStaffId, actor.staffId),
       gt(auditLog.at, sql`now() - ${VIEW_AUDIT_WINDOW}`),

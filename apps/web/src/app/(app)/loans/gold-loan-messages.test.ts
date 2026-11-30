@@ -21,7 +21,9 @@ const has = (tree: unknown, key: string) =>
 /** The files whose `t` is the goldLoan translator. */
 const FILES = [
   'new/journey-stepper.tsx', 'new/actions.ts', 'new/page.tsx', 'new/views.tsx', 'new/choice-steps.tsx', 'new/journey-forms.tsx',
-  'page.tsx', 'loan-sections.tsx', 'scheme-rule-rows.ts', '[id]/page.tsx', '[id]/file-response.ts', '[id]/explain-drawer.tsx',
+  'page.tsx', 'loan-sections.tsx', 'scheme-rule-rows.ts', '[id]/page.tsx', '[id]/explain-drawer.tsx',
+  // I-2: the one gold-photo helper answers with the goldLoan translator.
+  '../../../server/vault-photo.ts',
 ];
 const read = (f: string) => readFileSync(fileURLToPath(new URL(`./${f}`, import.meta.url)), 'utf8');
 
@@ -69,7 +71,7 @@ describe('goldLoan messages', () => {
   });
 
   it('the scan finds the keys (guards the scan itself)', () => {
-    expect(firstArgs(read('[id]/file-response.ts')).flatMap(literalKeys)).toEqual(['files.forbidden', 'files.notFound', 'files.failed']);
+    expect(firstArgs(read('../../../server/vault-photo.ts')).flatMap(literalKeys)).toEqual(['files.notFound']);
     expect(literalKeys(`c.interestBasis === 'MONTHLY_RATE' ? 'choice.ratePerMonth' : 'choice.ratePerYear'`)).toEqual(['choice.ratePerMonth', 'choice.ratePerYear']);
     expect(literalKeys("`checklistStatus.${s ?? 'NOT_MARKED'}`")).toEqual([]);
   });
@@ -112,6 +114,5 @@ describe('goldLoan messages', () => {
     expect(t('rate.OK', { date: '30 Nov 2026', lastDay: '1 Dec 2026' })).toBe('Valued at the gold rate of 30 Nov 2026. A loan can be booked on this rate until 1 Dec 2026.');
     expect(t('rate.TOO_OLD', { date: '27 Nov 2026', days: 1 })).toMatch(/more than 1 day ago: too old/);
     expect(t('rate.REVISED', { date: '30 Nov 2026', purities: '916' })).toMatch(/later approval changed that day’s 916 rate: a loan cannot be booked/);
-    expect(t('files.failed', { ref: 'AB12CD34' })).toMatch(/quote reference AB12CD34\.$/);
   });
 });

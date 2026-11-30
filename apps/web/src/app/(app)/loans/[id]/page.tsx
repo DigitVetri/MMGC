@@ -45,7 +45,7 @@ export default async function LoanPage({ params }: { params: Promise<{ id: strin
       <div className="grid gap-4 lg:grid-cols-2">
         <SchemeRules page={page} />
         <div className="space-y-4">
-          <LoanDocuments page={page} canGenerate={can(user.actor, 'loans.book', { branchId: page.loan.branchId })} />
+          <LoanDocuments page={page} staffId={user.actor.staffId} canGenerate={can(user.actor, 'loans.book', { branchId: page.loan.branchId })} />
           <LoanEvents page={page} />
         </div>
       </div>

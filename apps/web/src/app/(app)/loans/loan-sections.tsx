@@ -2,10 +2,12 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { getFormatter, getTranslations } from 'next-intl/server';
-import { formatBps, formatGrams, formatINR } from '@mmgc/domain';
+import { formatBps, formatGrams, formatINR, isRestrictedDocumentType, type DocumentType } from '@mmgc/domain';
+import { documentsHref } from '@mmgc/kyc';
 import type { LoanPageData } from '@mmgc/lending';
 import { getSetting } from '@mmgc/platform';
 import { getDb } from '@/server/db';
+import { documentFileUrl } from '@/server/documents';
 import { Alert, Badge, Card, CardBody, CardHeader, Money, buttonClass } from '@mmgc/ui';
 import { goldLoanRequestHref, loanHref } from '@/lib/loan-links';
 import { toAccrualWire } from '@/lib/accrual-wire';
@@ -225,10 +227,14 @@ export async function LoanEvents({ page }: { page: LoanPageData }) {
   );
 }
 
-export async function LoanDocuments({ page, canGenerate = false }: { page: LoanPageData; canGenerate?: boolean }) {
+/**
+ * I-2: the loan's PDFs open through the documents route (signed link, getDocumentFile: its scope rules and its
+ * de-duplicated view audit), the same way as on the Customer 360. A restricted image (a payment proof shows a bank
+ * account number) is opened by Compliance from the customer's documents, with a reason.
+ */
+export async function LoanDocuments({ page, staffId, canGenerate = false }: { page: LoanPageData; staffId: string; canGenerate?: boolean }) {
   const t = await getTranslations('goldLoan');
   const format = await getFormatter();
-  const base = fileBase(page.loan.id);
   const gen = new Map(page.generated.map((g) => [g.documentId, g]));
   // D-7: a booked (native, paid-out) loan has three generated PDFs; while any is missing, offer to generate them again.
   const missing = page.loan.source === 'NATIVE' && page.request !== null && new Set(page.generated.map((g) => g.kind)).size < 3;
@@ -256,9 +262,13 @@ export async function LoanDocuments({ page, canGenerate = false }: { page: LoanP
                   </p>
                   <p className="text-sm text-muted">{format.dateTime(d.uploadedAt, { dateStyle: 'medium', timeStyle: 'short' })}</p>
                 </div>
-                <a href={`${base}/documents/${d.id}`} className={buttonClass('secondary', 'sm')} aria-label={t('loan.downloadNamed', { name: t.has(`documentTypes.${d.type}`) ? t(`documentTypes.${d.type}`) : d.type })}>
-                  {t('loan.download')}
-                </a>
+                {isRestrictedDocumentType(d.type as DocumentType) ? (
+                  <Link href={documentsHref(page.loan.customerCid)} className={INLINE_LINK}>{t('loan.restrictedDocument')}</Link>
+                ) : (
+                  <a href={documentFileUrl(d.id, staffId, { download: true })} className={buttonClass('secondary', 'sm')} aria-label={t('loan.downloadNamed', { name: t.has(`documentTypes.${d.type}`) ? t(`documentTypes.${d.type}`) : d.type })}>
+                    {t('loan.download')}
+                  </a>
+                )}
               </li>
             );
           })}

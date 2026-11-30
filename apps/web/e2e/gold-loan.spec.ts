@@ -143,15 +143,20 @@ test('the loans list searches by POST and opens the loan page with its gold, sch
   await expect(page.getByText('Paid out')).toBeVisible();
   await expect(page.getByText('Draft wording')).toBeVisible();
 
-  // Files come only through their own loan.
-  const pdf = await page.request.get(`/loans/${seed.loanId}/documents/${(await page.getByRole('link', { name: 'Download Loan agreement' }).getAttribute('href'))!.split('/').pop()}`);
+  // I-2: the loan's PDFs open through the documents route only (a signed link bound to the document and this person).
+  const href = (await page.getByRole('link', { name: 'Download Loan agreement' }).getAttribute('href'))!;
+  expect(href).toMatch(/^\/api\/documents\/[0-9a-f-]{36}\/file\?t=/);
+  const pdf = await page.request.get(href);
   expect(pdf.status()).toBe(200);
   expect(pdf.headers()['content-type']).toBe('application/pdf');
   expect(pdf.headers()['cache-control']).toContain('no-store');
+  expect((await page.request.get(`/api/documents/${seed.otherLoanDocumentId}/file?t=${href.split('t=')[1]}`)).status()).toBe(403);
   expect((await page.request.get(`/loans/${seed.loanId}/documents/${seed.otherLoanDocumentId}`)).status()).toBe(404);
+  // Gold photos come only through their own loan, never cached.
   const photo = await page.request.get(`/loans/${seed.loanId}/lot-photos/1`);
   expect(photo.status()).toBe(200);
   expect(photo.headers()['content-type']).toBe('image/png');
+  expect(photo.headers()['cache-control']).toBe('private, no-store');
   expect((await page.request.get(`/loans/${seed.loanId}/lot-photos/2`)).status()).toBe(404);
 });
 

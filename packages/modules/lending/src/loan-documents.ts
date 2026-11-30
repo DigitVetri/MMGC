@@ -13,17 +13,12 @@ import {
 } from '@mmgc/pdf';
 import { randomBytes } from 'node:crypto';
 import {
-  NotFoundError, ValidationError, assertCan, can, completeActionItemsByDedupeKey, createActionItem, errorSummary, filesBucket, getObjectBytes, getSetting,
-  refreshOpenActionItemParams, s3FromEnv, type Actor,
+  NotFoundError, ValidationError, assertCan, can, completeActionItemsByDedupeKey, createActionItem, errorSummary, filesBucket, filesS3,
+  getObjectBytes, getSetting, isNoSuchKey, refreshOpenActionItemParams, type Actor,
 } from '@mmgc/platform';
 
 /** No printable thumbnail although a photo key exists (renderer prints "Photo could not be printed"). See PdfJewelLine. */
 const UNPRINTABLE = new Uint8Array(0);
-
-const isMissingObject = (e: unknown): boolean => {
-  const err = e as { name?: string; Code?: string; $metadata?: { httpStatusCode?: number } } | null;
-  return err?.name === 'NoSuchKey' || err?.Code === 'NoSuchKey' || err?.name === 'NotFound';
-};
 
 /**
  * Jewel photo → a small JPEG for the slip (any stored type, incl. WebP; EXIF rotation applied).
@@ -35,9 +30,9 @@ async function thumbnail(key: string | undefined): Promise<Uint8Array | null> {
   if (!key) return null;
   let bytes: Uint8Array;
   try {
-    bytes = await getObjectBytes(s3FromEnv(), filesBucket(), key);
+    bytes = await getObjectBytes(await filesS3(), filesBucket(), key);
   } catch (e) {
-    if (isMissingObject(e)) return UNPRINTABLE;
+    if (isNoSuchKey(e)) return UNPRINTABLE;
     throw e;
   }
   try {

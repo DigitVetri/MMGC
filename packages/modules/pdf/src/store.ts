@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { customerEvents, documents, eq, generatedDocuments, loans, type DbOrTx } from '@mmgc/db';
 import { DOCUMENT_TYPE_CATEGORY, TEMPLATE_KINDS, type TemplateKind } from '@mmgc/domain';
 import {
-  ValidationError, ensureBucket, filesBucket, putObject, recordAudit, s3FromEnv, toAuditJson, type Actor,
+  ValidationError, filesBucket, filesS3, putObject, recordAudit, toAuditJson, type Actor,
 } from '@mmgc/platform';
 import type { StoreGeneratedPdfInput } from './types';
 
@@ -27,21 +27,6 @@ export function canonicalJson(value: unknown): string {
 /** Implemented (contracts): generated_documents.data_sha256 of a render input. */
 export const renderDataSha256 = (data: unknown): string => createHash('sha256').update(canonicalJson(data)).digest('hex');
 
-type S3 = ReturnType<typeof s3FromEnv>;
-const g = globalThis as unknown as { __mmgcPdfS3?: Promise<S3> };
-
-/** One S3 client per process; the files bucket is created on first use (local SeaweedFS; pre-provisioned on AWS). */
-function filesS3(): Promise<S3> {
-  g.__mmgcPdfS3 ??= (async () => {
-    const s3 = s3FromEnv();
-    await ensureBucket(s3, filesBucket());
-    return s3;
-  })().catch((e: unknown) => {
-    g.__mmgcPdfS3 = undefined;
-    throw e;
-  });
-  return g.__mmgcPdfS3;
-}
 
 const FILE_LABEL: Record<TemplateKind, string> = {
   LOAN_AGREEMENT: 'loan-agreement', APPRAISAL_SLIP: 'appraisal-slip', PAYOUT_RECEIPT: 'payout-receipt',

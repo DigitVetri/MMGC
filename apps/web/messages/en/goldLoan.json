@@ -328,6 +328,7 @@
     "draftDocument": "Draft wording",
     "download": "Download",
     "downloadNamed": "Download {name}",
+    "restrictedDocument": "Shows bank details: Compliance opens it from the customer’s documents",
     "documentsMissing": "Some of this loan’s documents (agreement, appraisal slip, receipt) are not ready yet. They are made automatically within a few minutes of booking.",
     "generateAgain": "Generate documents again",
     "documentsGenerated": "The loan’s documents are ready."
@@ -455,9 +456,7 @@
     "appraisal": "Appraised {when} · {count, plural, one {# jewel} other {# jewels}} · {weight} net · {value}"
   },
   "files": {
-    "forbidden": "You do not have access to this file.",
-    "notFound": "This file was not found.",
-    "failed": "The file could not be opened. If it keeps happening, tell IT and quote reference {ref}."
+    "notFound": "This file was not found."
   },
   "flagged": {
     "WARN": "This customer is flagged ({flags}). The MD’s policy lets the loan go ahead with a warning: the approvers will see these flags on the request.",
