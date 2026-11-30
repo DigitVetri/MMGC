@@ -186,10 +186,10 @@
     "maxAgeTitle": "Age of the gold rate at booking",
     "maxAgeDesc": "A loan is booked only if the appraisal’s gold rate is at most this many days old on the booking day. 0 means the booking day’s rate only.",
     "maxAgeLabel": "Most days old",
-    "maxAgeHint": "Whole days, 0 to 30",
+    "maxAgeHint": "Whole days, 0 to 365",
     "maxAgeNotSet": "Not set yet — loans cannot be booked until an MD sets it.",
     "maxAgeCurrent": "Now: {days, plural, =0 {the booking day’s rate only} one {# day} other {# days}}",
-    "enterDays": "Enter whole days from 0 to 30.",
+    "enterDays": "Enter whole days from 0 to 365.",
     "saved": "Saved."
   },
   "withdraw": {

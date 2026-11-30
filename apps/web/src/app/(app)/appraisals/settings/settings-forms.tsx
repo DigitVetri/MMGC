@@ -79,7 +79,7 @@ export function MaxRateAgeForm({ value, meta }: { value: number | null; meta: Se
       meta={meta}
       build={(fd) => {
         const v = String(fd.get('days') ?? '').trim();
-        if (!/^\d{1,2}$/.test(v) || Number(v) > 30) throw new Error(t('enterDays'));
+        if (!/^\d{1,3}$/.test(v) || Number(v) > 365) throw new Error(t('enterDays'));
         return Number(v);
       }}
     >

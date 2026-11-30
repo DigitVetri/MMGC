@@ -40,12 +40,12 @@ describe('appraisal settings forms (required, no default)', () => {
     expect(r.checked).toBe(true);
   });
 
-  it('max rate age: empty while unset; only whole days 0–30 are sent', async () => {
+  it('max rate age: empty while unset; only whole days 0–365 are sent', async () => {
     wrap(<MaxRateAgeForm value={null} meta={unset} />);
     expect(screen.getByText('Not set yet — loans cannot be booked until an MD sets it.')).toBeTruthy();
     const input = screen.getByLabelText('Most days old') as HTMLInputElement;
     expect(input.value).toBe('');
-    for (const bad of ['', '1.5', '31', '-1']) {
+    for (const bad of ['', '1.5', '366', '-1', '1000']) {
       fireEvent.change(input, { target: { value: bad } });
       await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save' })); });
     }
@@ -55,5 +55,8 @@ describe('appraisal settings forms (required, no default)', () => {
     const fd = save.mock.calls[0]![1] as FormData;
     expect(fd.get('key')).toBe('appraisal.maxRateAgeDays');
     expect(JSON.parse(String(fd.get('value')))).toBe(0);
+    fireEvent.change(input, { target: { value: '365' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save' })); });
+    expect(JSON.parse(String((save.mock.calls[1]![1] as FormData).get('value')))).toBe(365);
   });
 });
