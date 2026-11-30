@@ -2,11 +2,12 @@
 // Submitting runs the workflow (track C) and paying out runs track D: the end-to-end journey is the integration spec's.
 import { expect, test } from '@playwright/test';
 import { E2E } from './fixtures';
-import { seedGoldLoan, type GoldLoanSeed } from './gold-loan-seed';
+import { retireGoldLoanSeed, seedGoldLoan, type GoldLoanSeed } from './gold-loan-seed';
 import { loginAs } from './helpers';
 
 let seed: GoldLoanSeed;
 test.beforeAll(async () => { seed = await seedGoldLoan(); });
+test.afterAll(async () => { await retireGoldLoanSeed(seed); });
 
 test('Operations starts a gold loan: customer by CID (never in the URL), completed appraisal, scheme, amount, documents, review; the draft survives a reload', async ({ page }) => {
   await loginAs(page, E2E.operations);
@@ -15,6 +16,8 @@ test('Operations starts a gold loan: customer by CID (never in the URL), complet
   await expect(page.getByText('Top-up')).toBeVisible();
   await expect(page.getByText('Stage 5')).toBeVisible();
   await page.getByRole('link', { name: /Gold loan/ }).click();
+  // Registering a new customer comes back to the journey (a same-site `next`, never personal data).
+  await expect(page.getByRole('link', { name: 'Register a new customer' })).toHaveAttribute('href', '/customers/new?next=%2Floans%2Fnew%3Fservice%3Dgold');
 
   await page.getByLabel('Customer ID (CID)').fill('CID00000001');
   await page.getByRole('button', { name: 'Continue' }).click();
@@ -27,11 +30,18 @@ test('Operations starts a gold loan: customer by CID (never in the URL), complet
 
   await page.getByRole('link', { name: 'Use this appraisal' }).click();
   await page.waitForURL(`**/loans/new?appraisal=${seed.appraisalId}`);
+  // One step indicator for the whole journey, the live step marked.
+  const steps = page.getByRole('navigation', { name: 'Gold loan steps' });
+  await expect(steps).toHaveCount(1);
+  await expect(steps.locator('[aria-current="step"]')).toHaveText(/Scheme/);
+  // The gold rate's age against the MD's limit (the same limit booking applies).
+  await expect(page.getByText(/Valued at the gold rate of/)).toBeVisible();
   // Scheme: the recommendation is pre-selected; the ineligible scheme cannot be chosen.
   await expect(page.getByRole('radio', { name: new RegExp(`Gold Plus ${seed.run}`) })).toBeChecked();
   await expect(page.getByRole('radio', { name: new RegExp(`Gold Saver ${seed.run}`) })).toBeDisabled();
   await expect(page.getByText('LTV above the scheme’s limit')).toBeVisible();
   await page.getByRole('button', { name: 'Continue' }).click();
+  await expect(steps.locator('[aria-current="step"]')).toHaveText(/Amount/);
 
   // Amount: more than eligible is refused on the screen; the LTV follows the amount.
   const amount = page.getByLabel('Loan amount (₹)');
@@ -55,6 +65,9 @@ test('Operations starts a gold loan: customer by CID (never in the URL), complet
   await expect(page.getByRole('heading', { name: 'Check and submit' })).toBeVisible();
   await expect(page.getByText('₹72,000', { exact: true })).toBeVisible();
   await expect(page.getByText(/2 jewels · 20.000 g net · ₹1,44,000/)).toBeVisible();
+  // The chosen scheme with its version, rate, tenure and eligible amount.
+  await expect(page.getByText(new RegExp(`Gold Plus ${seed.run} \\(E2EA${seed.run} · version 1\\)`))).toBeVisible();
+  await expect(page.getByText('3% a month · 12 months · Up to ₹1,00,000')).toBeVisible();
   await page.getByRole('button', { name: 'Submit for approval' }).click();
   await expect(page.getByRole('button', { name: 'Yes, submit for ₹72,000' })).toBeVisible();
   await page.getByRole('button', { name: 'Cancel' }).click();
@@ -76,10 +89,21 @@ test('the loans list searches by POST and opens the loan page with its gold, sch
 
   await expect(page.getByRole('heading', { level: 1, name: `Loan ${seed.subHead}` })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Amount due today' })).toBeVisible();
+  // Rounding is part of the interest (track A), so it is not a separate line of the amount due.
+  const due = page.locator('dl').filter({ hasText: 'Total due' }).first();
+  await expect(due).toBeVisible();
+  await expect(due.getByText('Interest', { exact: true })).toBeVisible();
+  await expect(due.getByText(/Rounding/)).toHaveCount(0);
+  await page.getByRole('button', { name: 'Explain this amount' }).click();
+  const drawer = page.getByRole('dialog', { name: 'How the amount is worked out' });
+  await expect(drawer.getByText('Interest', { exact: true }).first()).toBeVisible();
+  await drawer.getByRole('button', { name: 'Close' }).click();
   await expect(page.getByText('Rope chain')).toBeVisible();
+  await expect(page.getByText('(Chain)', { exact: true })).toBeVisible(); // the category's label from appraisal.jewelCategories, not its code
   await expect(page.getByText('HUID AB12CD')).toBeVisible();
-  await expect(page.getByText('2% a month').first()).toBeVisible();
+  await expect(page.getByText('3% a month').first()).toBeVisible();
   await expect(page.getByText('monthly rate ÷ 30 per day')).toBeVisible();
+  await expect(page.getByText('the loan day, not the closing day')).toBeVisible();
   await expect(page.getByText('Paid out')).toBeVisible();
   await expect(page.getByText('Draft wording')).toBeVisible();
 
