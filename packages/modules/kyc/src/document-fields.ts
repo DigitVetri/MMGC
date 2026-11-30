@@ -28,14 +28,15 @@ export function sniffDocumentMime(bytes: Uint8Array): 'image/jpeg' | 'image/png'
 export function safeFileName(name: string | null | undefined): string | null {
   if (!name) return null;
   const base = name.split(/[\\/]/).pop() ?? '';
-  // Minor 2: an e-Aadhaar is often saved under its number; never keep an Aadhaar or PAN in the stored name.
+  // Minor 2 + m3: an e-Aadhaar or a passbook is often saved under its number; never keep an Aadhaar, PAN or account
+  // number in the stored name (joined by _ or - too).
   // eslint-disable-next-line no-control-regex
-  const clean = scrubText(base.replace(/[\u0000-\u001f\u007f"]/g, '')).trim().slice(0, 120);
+  const clean = maskNumbersInText(scrubText(base.replace(/[\u0000-\u001f\u007f"]/g, ''))).trim().slice(0, 120);
   return clean || null;
 }
 
-const AADHAAR_RE = /\b\d{4}\s?\d{4}\s?\d{4}\b/g;
-const PAN_RE = /\b[A-Za-z]{5}\d{4}[A-Za-z]\b/g;
+const AADHAAR_RE = /(?<![0-9A-Za-z])\d{4}\s?\d{4}\s?\d{4}(?![0-9A-Za-z])/g;
+const PAN_RE = /(?<![0-9A-Za-z])[A-Za-z]{5}\d{4}[A-Za-z](?![0-9A-Za-z])/g;
 const LONG_DIGITS_RE = /\d(?:[\s-]?\d){8,17}/g;
 
 /** Masks anything that looks like a full Aadhaar, PAN or account number inside free text. */

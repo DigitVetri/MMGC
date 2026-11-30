@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MASKED, isSensitiveKey, toAuditJson } from './audit';
+import { MASKED, isSensitiveKey, scrubText, toAuditJson } from './audit';
 
 describe('isSensitiveKey (D2 denylist)', () => {
   it.each([
@@ -50,5 +50,18 @@ describe('toAuditJson', () => {
     expect(toAuditJson(undefined)).toBeNull();
     expect(toAuditJson('x')).toBe('x');
     expect(toAuditJson([1n, 'a'])).toEqual(['1', 'a']);
+  });
+});
+
+describe('scrubText (m3: numbers joined to other text by _ or -)', () => {
+  it.each([
+    ['PAN_ABCPE1234F.jpg', `PAN_${MASKED}.jpg`],
+    ['ABCPE1234F_pan.jpg', `${MASKED}_pan.jpg`],
+    ['pan-abcpe1234f-front.png', `pan-${MASKED}-front.png`],
+    ['aadhaar_234123412346.pdf', `aadhaar_${MASKED}.pdf`],
+  ])('%s', (input, out) => expect(scrubText(input)).toBe(out));
+  it('keeps a PAN-shaped part of a longer word or code', () => {
+    expect(scrubText('XABCPE1234F')).toBe('XABCPE1234F');
+    expect(scrubText('ABCPE1234F9')).toBe('ABCPE1234F9');
   });
 });

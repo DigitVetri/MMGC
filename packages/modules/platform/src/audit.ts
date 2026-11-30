@@ -49,8 +49,8 @@ export function isSensitiveKey(key: string): boolean {
 
 /** 12 digits, optionally grouped 4-4-4 by a space or hyphen, not part of a longer number. */
 const AADHAAR_IN_TEXT = /(?<![0-9A-Za-z])\d{4}[ -]?\d{4}[ -]?\d{4}(?![0-9A-Za-z])/g;
-/** PAN shape (5 letters, 4 digits, 1 letter) as a whole word. */
-const PAN_IN_TEXT = /\b[A-Za-z]{5}\d{4}[A-Za-z]\b/g;
+/** PAN shape (5 letters, 4 digits, 1 letter), not part of a longer code; `_` and `-` are separators (m3: file names). */
+const PAN_IN_TEXT = /(?<![0-9A-Za-z])[A-Za-z]{5}\d{4}[A-Za-z](?![0-9A-Za-z])/g;
 
 /**
  * Value scrub (defence in depth, D2): replaces every Verhoeff-valid 12-digit Aadhaar number and every PAN-shaped word

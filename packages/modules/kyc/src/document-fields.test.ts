@@ -39,6 +39,14 @@ describe('safeFileName', () => {
     expect(safeFileName('\u0000\n')).toBeNull();
     expect(safeFileName(null)).toBeNull();
   });
+  it('m3: masks Aadhaar, PAN and account numbers even when joined to the name by _ or -', () => {
+    expect(safeFileName('PAN_ABCPE1234F.jpg')).not.toContain('ABCPE1234F');
+    expect(safeFileName('ABCPE1234F_pan.jpg')).not.toContain('ABCPE1234F');
+    expect(safeFileName('eaadhaar-234123412346.pdf')).not.toContain('234123412346');
+    expect(safeFileName('passbook_acct_12345678901.jpg')).toBe('passbook_acct_XXXX8901.jpg');
+    expect(safeFileName('cheque-123456789012.jpg')).not.toContain('123456789012');
+    expect(safeFileName('IMG_0042.jpg')).toBe('IMG_0042.jpg');
+  });
 });
 
 describe('masking', () => {
