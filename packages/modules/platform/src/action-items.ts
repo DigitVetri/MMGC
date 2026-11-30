@@ -105,6 +105,15 @@ export async function createActionItem(db: DbOrTx, input: ActionItemInput): Prom
   return row ?? null;
 }
 
+/**
+ * Refreshes the params of the OPEN item with this dedupe key (e.g. a retry count and the newest failure reference), so
+ * the item never shows stale details while its first copy stays open. No-op when none is open.
+ */
+export async function refreshOpenActionItemParams(db: DbOrTx, dedupeKey: string, params: Record<string, unknown>): Promise<void> {
+  await db.update(actionItems).set({ params: (toAuditJson(params) as Record<string, unknown>) ?? {} })
+    .where(and(eq(actionItems.dedupeKey, dedupeKey), isNull(actionItems.doneAt)));
+}
+
 function reaches(actor: Actor) {
   const allBranch = actor.roles.filter((r) => ALL_BRANCH_ROLES.has(r));
   const branchOnly = actor.roles.filter((r) => !ALL_BRANCH_ROLES.has(r));

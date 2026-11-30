@@ -231,6 +231,18 @@ describe('generateLoanDocuments', () => {
       }
       const [raised] = await item();
       expect(raised).toMatchObject({ kind: 'payout.loanDocumentsFailed', assigneeRole: 'ACCOUNTS', href: `/loans/${failing.loanId}` });
+      // Security m4: a later failure refreshes the open item (attempts and the newest reference), and the log line
+      // carries what IT needs (name, code, stack frames) with that reference — never the error message.
+      now = new Date((await job(failing.loanId)).nextAttemptAt.getTime() + 1000);
+      spy.mockClear();
+      await runPendingLoanDocuments(t.db, now);
+      const f4 = await job(failing.loanId);
+      const [refreshed] = await item();
+      expect(refreshed!.id).toBe(raised!.id);
+      expect(refreshed!.params).toMatchObject({ attempts: 4, ref: f4.lastFailureRef });
+      const logged = spy.mock.calls.find((c) => c[0] === '[loan-documents] generation failed')![1] as Record<string, unknown>;
+      expect(logged).toMatchObject({ ref: f4.lastFailureRef, loanId: failing.loanId, attempts: 4, error: expect.objectContaining({ name: 'ValidationError' }) });
+      expect(String((logged.error as { stack: string | null }).stack)).toMatch(/^\s+at /);
     } finally {
       spy.mockRestore();
     }

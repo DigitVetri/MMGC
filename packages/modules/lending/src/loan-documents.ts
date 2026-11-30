@@ -13,8 +13,8 @@ import {
 } from '@mmgc/pdf';
 import { randomBytes } from 'node:crypto';
 import {
-  NotFoundError, ValidationError, assertCan, can, completeActionItemsByDedupeKey, createActionItem, filesBucket, getObjectBytes, getSetting,
-  s3FromEnv, type Actor,
+  NotFoundError, ValidationError, assertCan, can, completeActionItemsByDedupeKey, createActionItem, errorSummary, filesBucket, getObjectBytes, getSetting,
+  refreshOpenActionItemParams, s3FromEnv, type Actor,
 } from '@mmgc/platform';
 
 /** No printable thumbnail although a photo key exists (renderer prints "Photo could not be printed"). See PdfJewelLine. */
@@ -243,8 +243,10 @@ export async function runPendingLoanDocuments(db: Db, now: Date = new Date(), li
     } catch (e) {
       failed += 1;
       const ref = randomBytes(4).toString('hex').toUpperCase();
-      console.error('[loan-documents] generation failed', { name: e instanceof Error ? e.name : typeof e, ref });
       const attempts = job.attempts + 1;
+      // Security m4: name, code and stack frames (errorSummary — never the message, which may hold personal data), with the
+      // reference Accounts quote to IT and the loan id.
+      console.error('[loan-documents] generation failed', { ref, loanId: job.loanId, attempts, error: errorSummary(e) });
       await db.transaction(async (tx) => {
         await tx.update(loanDocumentJobs)
           .set({ attempts, lastFailedAt: now, lastFailureRef: ref, nextAttemptAt: new Date(now.getTime() + backoffMs(attempts)) })
@@ -252,10 +254,13 @@ export async function runPendingLoanDocuments(db: Db, now: Date = new Date(), li
         if (attempts >= LOAN_DOCUMENTS_ATTEMPTS_BEFORE_ITEM) {
           const [l] = await tx.select({ subHead: loans.subHead, branchId: customers.branchId }).from(loans)
             .innerJoin(customers, eq(customers.id, loans.customerId)).where(eq(loans.id, job.loanId));
-          await createActionItem(tx, {
+          const params = { loan: l?.subHead ?? '', attempts, ref };
+          const raised = await createActionItem(tx, {
             kind: 'payout.loanDocumentsFailed', assigneeRole: 'ACCOUNTS', branchId: l?.branchId ?? null, entityType: 'loan', entityId: job.loanId,
-            href: `/loans/${job.loanId}`, dedupeKey: documentsFailedKey(job.loanId), params: { loan: l?.subHead ?? '', attempts, ref },
+            href: `/loans/${job.loanId}`, dedupeKey: documentsFailedKey(job.loanId), params,
           });
+          // Already open: keep the one item, with today's attempt count and the newest reference.
+          if (!raised) await refreshOpenActionItemParams(tx, documentsFailedKey(job.loanId), params);
         }
       });
     }
