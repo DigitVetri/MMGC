@@ -1,12 +1,14 @@
 import { expect, test } from '@playwright/test';
 import { and, createDb, custodyEvents, custodyHandovers, eq, goldLots, settings, staff } from '@mmgc/db';
+import { custodyConsistencyViolations } from '@mmgc/custody/kernel';
 import { E2E_DATABASE_URL } from './env';
 import { E2E } from './fixtures';
 import { STAGE4_TEST_SETTINGS, seedBookedLotAt, seedStage4Settings } from './stage4-seed';
 
 // Stage 4 contracts: the seeds the custody tracks build on put lots where they say, with a gap-free custody trail, and
-// save every required setting. (Functional project only; no browser needed.)
-test('seedStage4Settings saves every custody setting; seedBookedLotAt places lots at the counter, a locker (HO / B2) or a person', async () => {
+// save every required setting; and every lot in the E2E database (the seeds' and any booked by other specs) is where its
+// custody trail puts it — the kernel's consistency query, run by the gate. (Functional project only; no browser needed.)
+test('seedStage4Settings saves every custody setting; seedBookedLotAt places lots at the counter, a locker (HO / B2) or a person; every lot matches its trail', async () => {
   const { db, pool } = createDb(E2E_DATABASE_URL, { max: 2 });
   try {
     await seedStage4Settings(db);
@@ -24,6 +26,7 @@ test('seedStage4Settings saves every custody setting; seedBookedLotAt places lot
     expect((await db.select().from(goldLots).where(eq(goldLots.id, carried.lotId)))[0]).toMatchObject({ location: 'STAFF', holderStaffId: runner!.id });
     expect(await db.select().from(custodyEvents).where(eq(custodyEvents.lotId, carried.lotId))).toHaveLength(2);
     expect(await db.select().from(custodyHandovers).where(and(eq(custodyHandovers.lotId, carried.lotId), eq(custodyHandovers.status, 'RECEIVED')))).toHaveLength(1);
+    expect(await custodyConsistencyViolations(db)).toEqual([]);
   } finally {
     await pool.end();
   }

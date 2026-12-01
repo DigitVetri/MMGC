@@ -6,14 +6,15 @@ import { randomBytes } from 'node:crypto';
 import pg from 'pg';
 import {
   actionItems, and, appraisals, auditLog, createDb, custodyEvents, custodyHandovers, customers, desc, eq, goldLotFreezes,
-  goldLotOpeningLines, goldLotOpenings, goldLots, importBatches, jewels, loans, sql,
+  goldLotOpeningLines, goldLotOpenings, goldLots, importBatches, jewels, loans, requests, sql,
 } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
-import { ConflictError, ValidationError } from '@mmgc/platform';
+import { HANDOVER_PURPOSES } from '@mmgc/domain';
+import { ConflictError, NotFoundError, ValidationError } from '@mmgc/platform';
 import { seedConcern } from '@mmgc/platform/testing';
 import {
-  assertLotMovable, assertLotReleasable, custodyConsistencyViolations, custodyReleaseGate, freezeLotInTx, lockLot, lotPurityBreakdown,
-  recordCustodyEventInTx, recordOpeningInTx,
+  assertLotMovable, assertLotReleasable, custodyConsistencyViolations, custodyReleaseGate, freezeLotInTx, lockLot, lockLots, lotPurityBreakdown,
+  partyAtLot, recordCustodyEventInTx, recordOpeningInTx,
 } from './core';
 import {
   atLocation, lotAtCounter, markReceived, setTolerance, setupCustodyWorld, startRawHandover, startedAuditItem, withPerson, type CustodyWorld,
@@ -54,6 +55,58 @@ async function receiveByOh(lotId: string, weighed: number) {
     return r;
   });
 }
+
+const MISSING = '00000000-0000-4000-8000-000000000000';
+/** Owner-only fixture: writes that a later stage makes (a release) while the triggers are bypassed (3b does them for real). */
+const asOwnerBypassingTriggers = (fn: (tx: Parameters<Parameters<typeof t.db.transaction>[0]>[0]) => Promise<unknown>) =>
+  t.db.transaction(async (tx) => {
+    await tx.execute(sql`SET LOCAL session_replication_role = replica`);
+    await fn(tx);
+  });
+
+describe('lockLot / lockLots', () => {
+  it('hold the rows until the transaction ends (another connection cannot take them), ascending id order, each once', async () => {
+    const a = await lotAtCounter(t.db, w);
+    const b = await lotAtCounter(t.db, w);
+    const sorted = [a.id, b.id].sort();
+    const other = new pg.Client({ connectionString: t.url });
+    await other.connect();
+    const tryLock = (id: string) => other.query('SELECT 1 FROM gold_lots WHERE id = $1 FOR UPDATE NOWAIT', [id]);
+    try {
+      await t.db.transaction(async (tx) => {
+        const rows = await lockLots(tx, [sorted[1]!, sorted[0]!, sorted[1]!]);
+        expect(rows.map((r) => r.id)).toEqual(sorted);
+        expect(rows.find((r) => r.id === a.id)).toMatchObject({ lotNo: a.lotNo, location: 'COUNTER', locationId: w.counterId, holderStaffId: w.appraiser.id, lastEventSeq: 1, frozen: false });
+        for (const id of sorted) await expect(tryLock(id)).rejects.toMatchObject({ code: '55P03' }); // lock_not_available
+        expect(await lockLot(tx, a.id)).toMatchObject({ id: a.id }); // again in the same transaction: fine
+      });
+      await expect(tryLock(a.id)).resolves.toBeDefined(); // released at commit
+      await t.db.transaction(async (tx) => {
+        await lockLot(tx, b.id);
+        await expect(tryLock(b.id)).rejects.toMatchObject({ code: '55P03' });
+        await expect(tryLock(a.id)).resolves.toBeDefined(); // only the lot asked for
+      });
+    } finally {
+      await other.end();
+    }
+  });
+  it('a missing lot → NotFoundError (alone or among others); no ids → nothing locked', async () => {
+    const a = await lotAtCounter(t.db, w);
+    await expect(t.db.transaction((tx) => lockLot(tx, MISSING))).rejects.toBeInstanceOf(NotFoundError);
+    await expect(t.db.transaction((tx) => lockLots(tx, [a.id, MISSING]))).rejects.toBeInstanceOf(NotFoundError);
+    expect(await t.db.transaction((tx) => lockLots(tx, []))).toEqual([]);
+  });
+});
+
+describe('partyAtLot (the from-side of the next event)', () => {
+  const lot = { id: 'x', lotNo: 'LOT1', branchId: 'b', customerId: null, ownerKind: 'LOAN' as const, status: 'UNDER_LOAN' as const, referenceGrossMg: 1, referenceNetMg: 1, referencePhotoKeys: [], frozen: false, lastEventSeq: 1, version: 1 };
+  it('a counter / locker with the person giving there; a person on the move; a customer', () => {
+    expect(partyAtLot({ ...lot, location: 'LOCKER', locationId: 'L', holderStaffId: 'h' }, 'g')).toEqual({ kind: 'LOCATION', locationId: 'L', staffId: 'g' });
+    expect(partyAtLot({ ...lot, location: 'COUNTER', locationId: 'C', holderStaffId: 'h' }, null)).toEqual({ kind: 'LOCATION', locationId: 'C', staffId: null });
+    expect(partyAtLot({ ...lot, location: 'STAFF', locationId: null, holderStaffId: 'h' }, 'g')).toEqual({ kind: 'STAFF', locationId: null, staffId: 'h' });
+    expect(partyAtLot({ ...lot, location: 'CUSTOMER', locationId: null, holderStaffId: null }, 'g')).toEqual({ kind: 'CUSTOMER', locationId: null, staffId: null });
+  });
+});
 
 describe('every weighing kind freezes iff |difference| > tolerance — both signs, tolerance 0 and 10 mg, same transaction', () => {
   // Reference 10.250 g gross. Tolerance 0 (unset → 0, decision 28 Nov): −1 / +1 mg freeze, 0 does not.
@@ -135,9 +188,12 @@ describe('freezeLotInTx', () => {
     expect(await t.db.transaction((tx) => freezeLotInTx(tx, w.oh.actor, { lotId: lot.id, cause: 'STAFF_FLAG', note: 'Looks different' })))
       .toEqual({ freezeId: r.freezeId, alreadyFrozen: true });
   });
-  it('a staff flag needs the person and a note', async () => {
+  it('a staff flag needs the person and a note of at least 3 characters (as the domain schemas)', async () => {
     const lot = await lotAtCounter(t.db, w);
-    await expect(t.db.transaction((tx) => freezeLotInTx(tx, null, { lotId: lot.id, cause: 'STAFF_FLAG', note: 'x' }))).rejects.toBeInstanceOf(ValidationError);
+    await expect(t.db.transaction((tx) => freezeLotInTx(tx, null, { lotId: lot.id, cause: 'STAFF_FLAG', note: 'Seal cut' }))).rejects.toBeInstanceOf(ValidationError);
+    await expect(t.db.transaction((tx) => freezeLotInTx(tx, w.locker1.actor, { lotId: lot.id, cause: 'STAFF_FLAG', note: ' ab ' }))).rejects.toThrow('at least 3 characters');
+    await expect(t.db.transaction((tx) => freezeLotInTx(tx, w.locker1.actor, { lotId: lot.id, cause: 'STAFF_FLAG', note: null }))).rejects.toThrow('at least 3 characters');
+    expect(await lotRow(lot.id)).toMatchObject({ frozen: false });
     const f = await t.db.transaction((tx) => freezeLotInTx(tx, w.locker1.actor, { lotId: lot.id, cause: 'STAFF_FLAG', note: 'Seal of the bag looks cut' }));
     expect(f.alreadyFrozen).toBe(false);
     expect(await lotRow(lot.id)).toMatchObject({ frozen: true, frozenBy: w.locker1.id });
@@ -166,7 +222,15 @@ describe('refusals', () => {
     await expect(check('TRANSFER')).resolves.toBeUndefined();
     await startRawHandover(t.db, lot.id, atLocation(w.counterId, w.appraiser.id), atLocation(w.locker1Id, w.locker1.id), w.appraiser);
     await expect(check('TRANSFER')).rejects.toThrow(/already has hand-over HO\d+ waiting/);
-    expect(await t.db.transaction((tx) => custodyReleaseGate(tx, { lotId: lot.id, purpose: 'RETURN_TO_CUSTOMER', jewelIds: null }))).toBeNull();
+    for (const purpose of HANDOVER_PURPOSES) {
+      expect(await t.db.transaction((tx) => custodyReleaseGate(tx, { lotId: lot.id, purpose, jewelIds: null })), purpose).toBeNull(); // Stage 4 authorises nothing
+    }
+  });
+  it('a released lot neither moves nor releases again', async () => {
+    const lot = await lotAtCounter(t.db, w);
+    await asOwnerBypassingTriggers((tx) => tx.update(goldLots).set({ status: 'RELEASED' }).where(eq(goldLots.id, lot.id)));
+    await expect(t.db.transaction(async (tx) => assertLotMovable(tx, await lockLot(tx, lot.id), 'TRANSFER'))).rejects.toThrow(/released/);
+    await expect(t.db.transaction((tx) => assertLotReleasable(tx, lot.id))).rejects.toThrow(/already been released/);
   });
   it('no device id on the session → sign in again; no photo → refused', async () => {
     const lot = await lotAtCounter(t.db, w);
@@ -208,7 +272,19 @@ describe('lotPurityBreakdown, recordOpeningInTx (Q14) and assertLotReleasable', 
       { purityPpt: 750, grossMg: 2_000, netMg: 2_000, jewelCount: 1 },
     ]);
     await expect(t.db.transaction((tx) => assertLotReleasable(tx, lot.id, [js[0]!.id, js[2]!.id]))).resolves.toBeUndefined();
-    await expect(t.db.transaction((tx) => assertLotReleasable(tx, lot.id, ['00000000-0000-4000-8000-000000000000']))).rejects.toBeInstanceOf(ValidationError);
+    await expect(t.db.transaction((tx) => assertLotReleasable(tx, lot.id, [MISSING]))).rejects.toBeInstanceOf(ValidationError);
+    // The ring is released (3b's part release; here as the owner): it drops out of the 916 line and cannot be released again.
+    const [req] = await t.db.insert(requests).values({
+      ref: `REQ${randomBytes(4).readUInt32BE() % 900_000 + 100_000}`, type: 'GOLD_LOAN', chainVersion: 2, customerId: c!.id, branchId: w.branchId, status: 'CANCELLED',
+      amountPaise: 1n, raisedBy: w.oh.id, closedAt: new Date(),
+    }).returning();
+    await asOwnerBypassingTriggers((tx) => tx.update(jewels).set({ releasedAt: new Date(), releasedByRequestId: req!.id }).where(eq(jewels.id, js[1]!.id)));
+    expect(await lotPurityBreakdown(t.db, lot.id)).toEqual([
+      { purityPpt: 916, grossMg: 10_250, netMg: 10_000, jewelCount: 1 },
+      { purityPpt: 750, grossMg: 2_000, netMg: 2_000, jewelCount: 1 },
+    ]);
+    await expect(t.db.transaction((tx) => assertLotReleasable(tx, lot.id, [js[0]!.id, js[1]!.id]))).rejects.toThrow(/released already/);
+    await expect(t.db.transaction((tx) => assertLotReleasable(tx, lot.id, [js[0]!.id]))).resolves.toBeUndefined();
   });
   it('an opening lot: the lot at a locker with its OPENING event (confirmer\'s device), its lines are its purities, the loan points at it', async () => {
     const grc = await seedConcern(t.db, 'GRC');
