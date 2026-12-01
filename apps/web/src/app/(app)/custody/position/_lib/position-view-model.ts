@@ -6,6 +6,10 @@ import type { GoldPosition, PositionTotalsRow } from '@mmgc/custody';
 export const SECTIONS = ['loc', 'con', 'pur', 'sta', 'frz', 'tot'] as const;
 export type Section = (typeof SECTIONS)[number];
 
+/** The goldPosition.json word of a section (its heading under `sections.`, its table caption under `captions.`). */
+const SECTION_MESSAGE = { loc: 'location', con: 'concern', pur: 'purity', sta: 'status', frz: 'other' } as const;
+export const sectionMessageKey = <S extends Exclude<Section, 'tot'>>(s: S): (typeof SECTION_MESSAGE)[S] => SECTION_MESSAGE[s];
+
 /** "1,234.567 g"; a negative part (a corrected weight) keeps its sign. */
 export const gramsText = (mg: number): string => (mg < 0 ? `−${formatGrams(-mg)}` : formatGrams(mg));
 export const rupeesText = (paise: bigint): string => formatINR(paise, { paise: 'always' });

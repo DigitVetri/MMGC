@@ -6,7 +6,7 @@ import { useTranslations } from 'next-intl';
 import type { ColumnDef } from '@tanstack/react-table';
 import { Card, CardHeader, DataTable, SidePanel } from '@mmgc/ui';
 import { useListPanel } from '@/components/use-list-panel';
-import type { LineView, PositionView } from './_lib/position-view-model';
+import { sectionMessageKey, type LineView, type PositionView } from './_lib/position-view-model';
 
 export function PositionTables({ view, panelTitle, children }: { view: PositionView; panelTitle: string; children: ReactNode }) {
   const t = useTranslations('goldPosition');
@@ -62,13 +62,13 @@ export function PositionTables({ view, panelTitle, children }: { view: PositionV
       <div className="grid gap-4 lg:grid-cols-2">
         {view.sections.map((s) => (
           <Card key={s.section}>
-            <CardHeader title={t(`sections.${s.section}`)} />
+            <CardHeader title={t(`sections.${sectionMessageKey(s.section)}`)} />
             <div className="p-2">
               <DataTable
                 columns={columns}
                 data={s.lines}
                 getRowId={(r) => r.id}
-                caption={t(`captions.${s.section}`)}
+                caption={t(`captions.${sectionMessageKey(s.section)}`)}
                 emptyText={t('empty')}
                 activeRowId={openId}
                 onRowOpen={onRowOpen}
