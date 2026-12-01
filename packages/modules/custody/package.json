@@ -11,14 +11,17 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
+    "@mmgc/customers": "workspace:*",
     "@mmgc/db": "workspace:*",
     "@mmgc/domain": "workspace:*",
     "@mmgc/lending": "workspace:*",
     "@mmgc/platform": "workspace:*",
+    "write-excel-file": "^4.1.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "fast-check": "^4.11.0",
+    "fflate": "^0.8.3",
     "pg": "^8.23.1"
   }
 }

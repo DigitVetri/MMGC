@@ -10,8 +10,7 @@ const STUBS: Record<'a' | 'b' | 'c' | 'd', string[]> = {
     'markAuditLotMissing', 'countersignAudit', 'completeAudit', 'cancelAudit', 'getAudit', 'listAudits', 'runAuditWatch', 'registerOpeningLot',
     'confirmOpeningLot', 'listImportedLoansWithoutLot'],
   c: ['recordCheckpoint', 'listInTransit', 'syncOfflineActions', 'resolveSyncConflict', 'listMyCarriedLots', 'runTransitWatch'],
-  d: ['goldPosition', 'positionLots', 'exportPosition', 'savePolicy', 'withdrawPolicy', 'listPolicies', 'uploadPolicyFile', 'policyFileLocation',
-    'runInsuranceCheck', 'checkTransitCover'],
+  d: ['exportPosition', 'runInsuranceCheck', 'checkTransitCover'],
 };
 
 describe('custody contract stubs', () => {
