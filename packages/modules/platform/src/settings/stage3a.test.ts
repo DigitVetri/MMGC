@@ -15,7 +15,7 @@ describe('Stage 3a setting keys', () => {
   });
   it('required settings have no default (one mechanism): approval limit, best-fit rule, gold-rate age, role departments, flagged-loan policy, uploader self-verify', () => {
     // approval.limits (integration): the Stage 1 ₹2,00,000 OH limit was an assumed MMGC number, so it has no default.
-    expect([...REQUIRED_SETTING_KEYS].sort()).toEqual(['appraisal.bestFitRule', 'appraisal.maxRateAgeDays', 'approval.limits', 'customers.flaggedLoanPolicy', 'documents.uploaderMayVerify', 'org.roleDepartments']);
+    expect([...REQUIRED_SETTING_KEYS].filter((k) => !k.startsWith('custody.') && !k.startsWith('insurance.')).sort()).toEqual(['appraisal.bestFitRule', 'appraisal.maxRateAgeDays', 'approval.limits', 'customers.flaggedLoanPolicy', 'documents.uploaderMayVerify', 'org.roleDepartments']);
     for (const k of REQUIRED_SETTING_KEYS) expect(SETTINGS[k].default).toBeNull();
     expect(parseSettingValue('appraisal.bestFitRule', 'LOWEST_RATE')).toBe('LOWEST_RATE');
     expect(() => parseSettingValue('appraisal.bestFitRule', null)).toThrow(ValidationError);

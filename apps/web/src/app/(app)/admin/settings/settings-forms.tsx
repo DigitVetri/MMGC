@@ -224,9 +224,11 @@ type SlaValue = { approvalOh: number; approvalMd: number; takeoverOpen: number; 
 export function SlaForm({ value, meta }: { value: SlaValue; meta: SettingMeta }) {
   const t = useTranslations('settings.sla');
   const int = useInt();
-  const keys = ['approvalOh', 'approvalMd', 'appraisalCheck', 'payoutPrepare', 'payoutCheck', 'takeoverOpen', 'goldInTransit'] as const;
+  // goldInTransit is no longer read (replaced by custody.transitAlert, Stage 4 — plan §9.4): hidden here, its saved value
+  // is sent back unchanged so the setting still validates.
+  const keys = ['approvalOh', 'approvalMd', 'appraisalCheck', 'payoutPrepare', 'payoutCheck', 'takeoverOpen'] as const;
   return (
-    <Shell settingKey="sla.hours" meta={meta} build={(fd) => Object.fromEntries(keys.map((k) => [k, int(fd, k, t(k))]))}>
+    <Shell settingKey="sla.hours" meta={meta} build={(fd) => ({ ...Object.fromEntries(keys.map((k) => [k, int(fd, k, t(k))])), goldInTransit: value.goldInTransit })}>
       <div className="grid gap-4 sm:grid-cols-2">
         {keys.map((k) => (
           <Field key={k} label={t(k)} htmlFor={`sla-${k}`}><Input id={`sla-${k}`} name={k} inputMode="numeric" defaultValue={value[k]} /></Field>

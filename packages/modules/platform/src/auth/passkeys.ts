@@ -144,7 +144,7 @@ export async function startPasskeyLogin(
 export async function finishPasskeyLogin(
   db: DbOrTx,
   cfg: WebAuthnConfig,
-  input: { challengeId: string; response: AuthenticationResponseJSON; ip?: string | null; userAgent?: string | null },
+  input: { challengeId: string; response: AuthenticationResponseJSON; ip?: string | null; userAgent?: string | null; deviceId?: string | null },
   now = new Date(),
 ): Promise<LoginResult> {
   const invalid = { ok: false as const, reason: 'INVALID' as const };
@@ -208,7 +208,7 @@ export async function finishPasskeyLogin(
   await noteCleanSignIn(db, s.id, now);
   await db.update(passkeys).set({ counter: newCounter, lastUsedAt: now }).where(eq(passkeys.id, pk.id));
   const roles = await rolesOf(db, s.id);
-  const token = await createSession(db, s.id, { mfaVerified: true, ip: input.ip, userAgent: input.userAgent }, now);
+  const token = await createSession(db, s.id, { mfaVerified: true, ip: input.ip, userAgent: input.userAgent, deviceId: input.deviceId }, now);
   await recordAudit(db, { actorStaffId: s.id, action: 'auth.login_passkey', entityType: 'staff', entityId: s.id, ip: input.ip });
   return {
     ok: true, token, staffId: s.id, mfaRequired: requiresMfa(roles), mfaEnrolled: s.totpEnabledAt !== null, mustChangePin: s.pinIsStarter,

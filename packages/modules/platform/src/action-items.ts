@@ -74,6 +74,30 @@ export const ACTION_ITEM_KINDS = {
   'ledger.reversalRequested': { manualDone: false },
   // D-7: a booked loan's documents failed repeatedly; closes when they are generated (worker or "Generate documents again").
   'payout.loanDocumentsFailed': { manualDone: false },
+  // Stage 4 (plan §3.7). Messages: custody.actionItems.* / insurance.actionItems.* (contract-owned blocks; params in the
+  // contract report). Each closes when its condition clears; only the location reminder and the audit report are manual.
+  'custody.handoverPending': { manualDone: false },
+  'custody.handoverOverdue': { manualDone: false },
+  'custody.toLocker': { manualDone: false },
+  'custody.counterOverdue': { manualDone: false },
+  /** Closes on unfreeze. */
+  'custody.lotFrozen': { manualDone: false },
+  'custody.unfreezeToDecide': { manualDone: false },
+  'custody.transitOverdue': { manualDone: false },
+  'custody.syncConflict': { manualDone: false },
+  'custody.locationUnavailable': { manualDone: true },
+  'custody.auditDue': { manualDone: false },
+  'custody.auditToCountersign': { manualDone: false },
+  'custody.auditOverdue': { manualDone: false },
+  'custody.auditReport': { manualDone: true },
+  /** Closes when the MD sets the setting. */
+  'custody.settingsMissing': { manualDone: false },
+  /** Q14: imported open gold loans whose gold is not registered yet. */
+  'custody.openingToRegister': { manualDone: false },
+  'insurance.exceedsCover': { manualDone: false },
+  'insurance.expiring': { manualDone: false },
+  'insurance.noPolicy': { manualDone: false },
+  'insurance.checkBlocked': { manualDone: false },
 } as const satisfies Record<string, { manualDone: boolean }>;
 export type ActionItemKind = keyof typeof ACTION_ITEM_KINDS;
 
@@ -176,3 +200,6 @@ export async function completeActionItemsByDedupeKey(db: DbOrTx, dedupeKey: stri
     .returning({ id: actionItems.id });
   return r.length;
 }
+
+/** Stage 4: every custody / insurance My-actions kind (registered above; messages in custody.json / insurance.json). */
+export const STAGE4_ACTION_ITEM_KINDS = (Object.keys(ACTION_ITEM_KINDS) as ActionItemKind[]).filter((k) => k.startsWith('custody.') || k.startsWith('insurance.'));

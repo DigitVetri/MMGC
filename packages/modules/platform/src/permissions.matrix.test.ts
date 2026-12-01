@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ROLES, STEP_PERMISSIONS, type Role } from '@mmgc/domain';
-import { ALL_BRANCH_ROLES, ForbiddenError, PERMISSIONS, assertCan, branchScope, can, type Actor, type Permission } from './index';
+import { ALL_BRANCH_ROLES, ForbiddenError, MFA_REQUIRED_ROLES, PERMISSIONS, assertCan, branchScope, can, type Actor, type Permission } from './index';
 
 /** The whole matrix, written out. Any change to who can do what must change this table. */
 const EXPECTED: Record<Permission, readonly Role[]> = {
@@ -46,6 +46,25 @@ const EXPECTED: Record<Permission, readonly Role[]> = {
   'ledger.openingBalances.post': ['MD'],
   'workflow.manage': ['MD'],
   'templates.manage': ['MD'],
+  // Stage 4 (plan §3.5; Q16 proposal, controller-confirmed with the contract). No role was added to MFA_REQUIRED_ROLES (Q17 open).
+  'custody.view': ['MD', 'OH', 'LOCKER', 'APPRAISER', 'OPERATIONS', 'BANKER', 'FIELD_RUNNER', 'COMPLIANCE', 'ACCOUNTS'],
+  'custody.handover.give': ['OH', 'LOCKER', 'APPRAISER', 'FIELD_RUNNER', 'BANKER'],
+  'custody.handover.receive': ['OH', 'LOCKER', 'APPRAISER', 'FIELD_RUNNER', 'BANKER', 'OPERATIONS'],
+  'custody.freeze.flag': ['MD', 'OH', 'LOCKER', 'APPRAISER', 'FIELD_RUNNER', 'BANKER', 'COMPLIANCE'],
+  'custody.verify': ['OH'],
+  'custody.unfreeze.propose': ['OH'],
+  'custody.unfreeze.confirm': ['MD'],
+  'custody.locations.manage': ['MD', 'OH'],
+  'custody.audit.run': ['LOCKER'],
+  'custody.audit.countersign': ['OH', 'COMPLIANCE'],
+  'custody.audit.schedule': ['MD'],
+  'custody.audit.view': ['MD', 'OH', 'COMPLIANCE'],
+  'custody.conflicts.resolve': ['OH'],
+  'custody.opening.register': ['LOCKER', 'OH'],
+  'custody.opening.confirm': ['OH', 'COMPLIANCE'],
+  'insurance.manage': ['MD'],
+  'insurance.view': ['MD', 'OH', 'ACCOUNTS'],
+  'goldPosition.view': ['MD', 'OH', 'ACCOUNTS', 'BANKER', 'COMPLIANCE'],
 };
 
 describe('permission matrix', () => {
@@ -59,6 +78,16 @@ describe('permission matrix', () => {
     expect([...PERMISSIONS].sort()).toEqual(Object.keys(EXPECTED).sort());
   });
   it('there are 14 roles', () => expect(ROLES).toHaveLength(14));
+  it('Stage 4 two-person splits: nobody both proposes and confirms an unfreeze; the auditor never countersigns', () => {
+    const overlap = (a: Permission, b: Permission) => EXPECTED[a].filter((r) => EXPECTED[b].includes(r));
+    expect(overlap('custody.unfreeze.propose', 'custody.unfreeze.confirm')).toEqual([]);
+    expect(overlap('custody.audit.run', 'custody.audit.countersign')).toEqual([]);
+    // Verification is the OH's (the frozen lot goes to the OH who designated it; the DB checks the role too).
+    expect(EXPECTED['custody.verify']).toEqual(EXPECTED['custody.unfreeze.propose']);
+  });
+  it('Stage 4 did not change who needs 2-step sign-in (Q17 is open)', () => {
+    expect([...MFA_REQUIRED_ROLES].sort()).toEqual(['ACCOUNTS', 'APPRAISER', 'COMPLIANCE', 'HR_ADMIN', 'IT_ADMIN', 'MD', 'OH']);
+  });
   for (const p of PERMISSIONS) {
     for (const r of ROLES) {
       const allowed = EXPECTED[p].includes(r);
