@@ -12,19 +12,19 @@
 // row last. freezeLotInTx writes its own audit row as its LAST step: after it, update only rows you already locked.
 // Never SELECT … FOR UPDATE an append-only table (the app user has no UPDATE on it: 42501).
 import {
-  and, asc, custodyEvents, custodyLocations, eq, goldLots, inArray, type DbOrTx, type Tx,
+  and, asc, custodyEvents, custodyHandovers, custodyLocations, desc, eq, goldLotFreezes, goldLotOpeningLines, goldLotOpenings, goldLots, inArray,
+  isNull, jewels, sql, type DbOrTx, type Tx,
 } from '@mmgc/db';
-import { compareWeight, type HandoverPurpose } from '@mmgc/domain';
-import { NotFoundError, ValidationError, getSettingStrict, type Actor } from '@mmgc/platform';
+import {
+  FROZEN_LOT_EVENT_KINDS, PURPOSE_STAGE, compareWeight, placeAfter, type CustodyLocationKind, type CustodyParty, type FreezeCause, type HandoverPurpose,
+} from '@mmgc/domain';
+import {
+  ConflictError, NotFoundError, ValidationError, createActionItem, getSettingStrict, isDeviceId, recordAudit, type Actor,
+} from '@mmgc/platform';
 import type {
   ConsistencyViolation, CustodyEventDraft, CustodySettings, FreezeInput, FreezeResult, LockedLot, PurityLine, RecordedCustodyEvent,
   ReleaseAuthorisation,
 } from './types';
-
-/** Part-2 bodies (contracts part 2 replaces them). */
-const notYet = (fn: string): never => {
-  throw new Error(`not implemented: s4-contracts part 2 (${fn})`);
-};
 
 const LOT_COLUMNS = {
   id: goldLots.id, lotNo: goldLots.lotNo, branchId: goldLots.branchId, customerId: goldLots.customerId, ownerKind: goldLots.ownerKind,
@@ -114,64 +114,242 @@ export async function recordIntakeInTx(
   return { eventId: e!.id, seq: 1, differenceMg: 0, toleranceMg: weightToleranceMg, withinTolerance: true, frozen: false, freezeId: null };
 }
 
-/**
- * The one weighing path (part 2). seq = last + 1; compare the weighed gross with the reference at the tolerance
- * (unset → 0); write the event; move the lot to `to`; beyond tolerance (either sign) or a photo-mismatch note →
- * freezeLotInTx in the same transaction (WEIGHT_MISMATCH / PHOTO_MISMATCH, AUDIT_MISMATCH for an audit weigh). A frozen
- * lot takes only AUDIT_WEIGH and VERIFICATION_WEIGH. Needs actor.deviceId (else ValidationError: sign in again).
- */
-export async function recordCustodyEventInTx(_tx: Tx, _actor: Actor, _draft: CustodyEventDraft): Promise<RecordedCustodyEvent> {
-  return notYet('recordCustodyEventInTx');
+/** The person's device for a custody step: the session's server-made id, else "sign in again" (never a body value). */
+function deviceOf(actor: Actor): string {
+  if (!isDeviceId(actor.deviceId)) {
+    throw new ValidationError('Sign out and sign in again on this phone before recording gold custody (this sign-in has no device id).');
+  }
+  return actor.deviceId;
+}
+
+async function locationKind(tx: DbOrTx, locationId: string): Promise<{ kind: CustodyLocationKind; branchId: string; active: boolean }> {
+  const [l] = await tx.select({ kind: custodyLocations.kind, branchId: custodyLocations.branchId, active: custodyLocations.active })
+    .from(custodyLocations).where(eq(custodyLocations.id, locationId));
+  if (!l) throw new NotFoundError('This counter or locker was not found.');
+  return l;
+}
+
+/** Plain, non-personal reason stored on gold_lots.frozen_reason (the freeze row has the details). */
+function frozenReason(cause: FreezeCause, differenceMg: number | null | undefined): string {
+  const diff = differenceMg ? ` (${differenceMg > 0 ? '+' : ''}${differenceMg} mg)` : '';
+  const what: Record<FreezeCause, string> = {
+    WEIGHT_MISMATCH: 'Weight differs from the reference', PHOTO_MISMATCH: 'Photos do not match the reference', AUDIT_MISMATCH: 'Surprise audit: weight or photos differ',
+    AUDIT_MISSING: 'Surprise audit: lot not found', SYNC_CONFLICT: 'Offline action conflicted', STAFF_FLAG: 'Flagged by staff',
+  };
+  return `${what[cause]}${diff}`;
 }
 
 /**
- * Q14 (part 2): an opening lot's first event — OPENING, at `locationId` (a counter or locker of the lot's branch) held by
- * `holderStaffId`, weighed gross = the registration's gross (weight source SCALE), recorded by the confirming person.
+ * The one weighing path. Locks the lot; seq = last + 1; compares the weighed gross with the reference at the tolerance
+ * (unset → 0); writes the event (recorded by the actor on their device); moves the lot to `to`; beyond tolerance (either
+ * sign) or with a photo-mismatch note → freezeLotInTx in the same transaction (WEIGHT_MISMATCH / PHOTO_MISMATCH, or
+ * AUDIT_MISMATCH for an audit weigh). A frozen lot takes only AUDIT_WEIGH and VERIFICATION_WEIGH (it stays frozen —
+ * only an approved unfreeze lifts it). Writes no audit row of its own except the freeze's (last): the caller updates only
+ * rows it already locked afterwards, then writes its audit row.
+ */
+export async function recordCustodyEventInTx(tx: Tx, actor: Actor, draft: CustodyEventDraft): Promise<RecordedCustodyEvent> {
+  const deviceId = deviceOf(actor);
+  const lot = await lockLot(tx, draft.lotId);
+  if (draft.photoKeys.length === 0) throw new ValidationError('Take at least one photo of the whole lot.');
+  if (lot.frozen && !(FROZEN_LOT_EVENT_KINDS as readonly string[]).includes(draft.kind)) {
+    throw new ConflictError(`Lot ${lot.lotNo} is frozen. It can only be weighed for verification or audit until an MD approves its unfreeze.`);
+  }
+  const { weightToleranceMg } = await custodySettings(tx);
+  const cmp = compareWeight(lot.referenceGrossMg, draft.weighedGrossMg, weightToleranceMg);
+  const mismatchNote = draft.photoMismatchNote?.trim() || null;
+  const seq = lot.lastEventSeq + 1;
+  const geo = draft.geo;
+  const [e] = await tx.insert(custodyEvents).values({
+    lotId: lot.id, seq, kind: draft.kind, handoverId: draft.handoverId ?? null, auditItemId: draft.auditItemId ?? null,
+    offlineActionId: draft.offlineActionId ?? null,
+    fromKind: draft.from.kind, fromLocationId: draft.from.locationId, fromStaffId: draft.from.staffId,
+    toKind: draft.to.kind, toLocationId: draft.to.locationId, toStaffId: draft.to.staffId,
+    weighedGrossMg: draft.weighedGrossMg, weightSource: 'SCALE', referenceGrossMg: lot.referenceGrossMg, referenceNetMg: lot.referenceNetMg,
+    differenceMg: cmp.differenceMg, toleranceMg: weightToleranceMg, withinTolerance: cmp.withinTolerance, photoKeys: [...draft.photoKeys],
+    photoMismatch: mismatchNote !== null, photoMismatchNote: mismatchNote,
+    geoStatus: geo.status, geoLat: geo.status === 'OK' ? geo.lat : null, geoLng: geo.status === 'OK' ? geo.lng : null,
+    geoAccuracyM: geo.status === 'OK' ? geo.accuracyM : null,
+    geoReason: geo.status === 'DENIED' || geo.status === 'UNAVAILABLE' ? geo.reason : null,
+    deviceId, deviceRecordedAt: draft.deviceRecordedAt ?? null, offline: Boolean(draft.offlineActionId), recordedBy: actor.staffId,
+  }).returning({ id: custodyEvents.id });
+  const toKind = draft.to.kind === 'LOCATION' && draft.to.locationId ? (await locationKind(tx, draft.to.locationId)).kind : null;
+  const place = placeAfter(draft.to, toKind);
+  await tx.update(goldLots).set({ ...place, lastEventSeq: seq, version: sql`${goldLots.version} + 1` }).where(eq(goldLots.id, lot.id));
+
+  const mismatch = !cmp.withinTolerance || mismatchNote !== null;
+  let freezeId: string | null = null;
+  if (mismatch && !lot.frozen) {
+    const cause: FreezeCause = draft.kind === 'AUDIT_WEIGH' ? 'AUDIT_MISMATCH' : !cmp.withinTolerance ? 'WEIGHT_MISMATCH' : 'PHOTO_MISMATCH';
+    const f = await freezeLotInTx(tx, cause === 'PHOTO_MISMATCH' ? actor : null, {
+      lotId: lot.id, cause, eventId: e!.id, handoverId: draft.handoverId ?? null, auditItemId: draft.auditItemId ?? null,
+      offlineActionId: draft.offlineActionId ?? null, differenceMg: cmp.differenceMg, note: mismatchNote,
+    });
+    freezeId = f.freezeId;
+  }
+  return {
+    eventId: e!.id, seq, differenceMg: cmp.differenceMg, toleranceMg: weightToleranceMg, withinTolerance: cmp.withinTolerance,
+    frozen: lot.frozen || mismatch, freezeId,
+  };
+}
+
+/**
+ * Q14: an opening lot's first event — OPENING, at `locationId` (a counter or locker of the lot's branch) held by
+ * `holderStaffId`, weighed gross = the lot's reference (the confirmed registration; weight source SCALE, difference 0),
+ * recorded by the confirming person on their device. The lot must have been inserted in this transaction at that place.
  */
 export async function recordOpeningInTx(
-  _tx: Tx, _actor: Actor, _input: { lotId: string; locationId: string; holderStaffId: string; photoKeys: readonly string[] },
+  tx: Tx, actor: Actor, input: { lotId: string; locationId: string; holderStaffId: string; photoKeys: readonly string[] },
 ): Promise<RecordedCustodyEvent> {
-  return notYet('recordOpeningInTx');
+  const deviceId = deviceOf(actor);
+  const lot = await lockLot(tx, input.lotId);
+  if (lot.lastEventSeq !== 0) throw new ValidationError('This gold lot already has its first custody event.');
+  if (input.photoKeys.length === 0) throw new ValidationError('Take at least one photo of the whole lot.');
+  const loc = await locationKind(tx, input.locationId);
+  if (loc.branchId !== lot.branchId || (loc.kind !== 'COUNTER' && loc.kind !== 'LOCKER') || !loc.active) {
+    throw new ValidationError('Choose an active counter or locker of the lot\'s branch.');
+  }
+  const { weightToleranceMg } = await custodySettings(tx);
+  const [e] = await tx.insert(custodyEvents).values({
+    lotId: lot.id, seq: 1, kind: 'OPENING', fromKind: 'CUSTOMER', toKind: 'LOCATION', toLocationId: input.locationId, toStaffId: input.holderStaffId,
+    weighedGrossMg: lot.referenceGrossMg, weightSource: 'SCALE', referenceGrossMg: lot.referenceGrossMg, referenceNetMg: lot.referenceNetMg,
+    differenceMg: 0, toleranceMg: weightToleranceMg, withinTolerance: true, photoKeys: [...input.photoKeys], deviceId, recordedBy: actor.staffId,
+  }).returning({ id: custodyEvents.id });
+  await tx.update(goldLots).set({ location: loc.kind, locationId: input.locationId, holderStaffId: input.holderStaffId, lastEventSeq: 1 })
+    .where(eq(goldLots.id, lot.id));
+  return { eventId: e!.id, seq: 1, differenceMg: 0, toleranceMg: weightToleranceMg, withinTolerance: true, frozen: false, freezeId: null };
 }
 
 /**
- * Freezes a lot (part 2): the freeze row + gold_lots.frozen* + custody.lotFrozen items for the branch OH and every MD
- * (deduped per freeze) + audit 'custody.lot_frozen' LAST. `actor` null = the system (a weighing beyond tolerance). A lot
- * with an open freeze is left as it is ({ alreadyFrozen: true }).
+ * Freezes a lot: the freeze row + gold_lots.frozen* + custody.lotFrozen items for the branch OH and every MD (deduped
+ * per freeze) + audit 'custody.lot_frozen' as the LAST step. `actor` null = the system (a weighing beyond tolerance);
+ * STAFF_FLAG and PHOTO_MISMATCH need the person. A lot with an open freeze is left as it is ({ alreadyFrozen: true }).
+ * Lock order: the lot (locked here if the caller has not), then the freeze rows.
  */
-export async function freezeLotInTx(_tx: Tx, _actor: Actor | null, _input: FreezeInput): Promise<FreezeResult> {
-  return notYet('freezeLotInTx');
+export async function freezeLotInTx(tx: Tx, actor: Actor | null, input: FreezeInput): Promise<FreezeResult> {
+  const lot = await lockLot(tx, input.lotId);
+  const [open] = await tx.select({ id: goldLotFreezes.id }).from(goldLotFreezes)
+    .where(and(eq(goldLotFreezes.lotId, lot.id), isNull(goldLotFreezes.unfrozenAt)));
+  if (open) return { freezeId: open.id, alreadyFrozen: true };
+  if ((input.cause === 'STAFF_FLAG' || input.cause === 'PHOTO_MISMATCH') && (!actor || !input.note?.trim())) {
+    throw new ValidationError('Say what looks wrong (at least 3 characters).');
+  }
+  const [f] = await tx.insert(goldLotFreezes).values({
+    lotId: lot.id, cause: input.cause, eventId: input.eventId ?? null, handoverId: input.handoverId ?? null, auditItemId: input.auditItemId ?? null,
+    offlineActionId: input.offlineActionId ?? null, differenceMg: input.differenceMg ?? null, raisedBy: actor?.staffId ?? null, note: input.note?.trim() || null,
+  }).returning({ id: goldLotFreezes.id, raisedAt: goldLotFreezes.raisedAt });
+  await tx.update(goldLots).set({
+    frozen: true, frozenReason: frozenReason(input.cause, input.differenceMg), frozenAt: f!.raisedAt, frozenBy: actor?.staffId ?? null,
+    version: sql`${goldLots.version} + 1`,
+  }).where(eq(goldLots.id, lot.id));
+  const item = { kind: 'custody.lotFrozen', entityType: 'gold_lot', entityId: lot.id, href: `/custody/freezes/${f!.id}`, params: { lotNo: lot.lotNo } };
+  await createActionItem(tx, { ...item, assigneeRole: 'OH', branchId: lot.branchId, dedupeKey: `custody.lotFrozen:${f!.id}:OH` });
+  await createActionItem(tx, { ...item, assigneeRole: 'MD', dedupeKey: `custody.lotFrozen:${f!.id}:MD` });
+  await recordAudit(tx, {
+    actorStaffId: actor?.staffId ?? null, action: 'custody.lot_frozen', entityType: 'gold_lot', entityId: lot.id,
+    after: { freezeId: f!.id, lotNo: lot.lotNo, cause: input.cause, eventId: input.eventId ?? null, differenceMg: input.differenceMg ?? null },
+    ip: actor?.ip ?? null,
+  });
+  return { freezeId: f!.id, alreadyFrozen: false };
 }
 
 /**
- * Refuses (part 2) a move the lot cannot make: frozen (except a VERIFICATION to its designated OH), a purpose whose
- * stage has not landed (custodyReleaseGate null → "This comes with Stage 3b / 5 / 7"), an open hand-over, a RELEASED lot.
+ * Refuses a move the lot cannot make (call it with the lot locked): RELEASED; a purpose whose stage has not landed
+ * (custodyReleaseGate null → "This comes with Stage 3b / 5 / 7"); frozen except a VERIFICATION (the DB also requires the
+ * designated OH); a VERIFICATION of a lot that is not frozen; an open hand-over already waiting.
  */
-export async function assertLotMovable(_tx: Tx, _lot: LockedLot, _purpose: HandoverPurpose): Promise<void> {
-  return notYet('assertLotMovable');
+export async function assertLotMovable(tx: Tx, lot: LockedLot, purpose: HandoverPurpose): Promise<void> {
+  if (lot.status === 'RELEASED') throw new ConflictError(`Lot ${lot.lotNo} has been released; it is no longer in custody.`);
+  const stage = PURPOSE_STAGE[purpose];
+  if (stage !== '4' && !(await custodyReleaseGate(tx, { lotId: lot.id, purpose, jewelIds: null }))) {
+    throw new ValidationError(`This comes with Stage ${stage}.`);
+  }
+  if (lot.frozen && purpose !== 'VERIFICATION') {
+    throw new ConflictError(`Lot ${lot.lotNo} is frozen. It moves only to the OH who designated its verification.`);
+  }
+  if (!lot.frozen && purpose === 'VERIFICATION') throw new ValidationError('Only a frozen lot is handed over for verification.');
+  const [pending] = await tx.select({ ref: custodyHandovers.ref }).from(custodyHandovers)
+    .where(and(eq(custodyHandovers.lotId, lot.id), eq(custodyHandovers.status, 'PENDING_RECEIPT')));
+  if (pending) throw new ConflictError(`Lot ${lot.lotNo} already has hand-over ${pending.ref} waiting to be received.`);
 }
 
-/** For 3b / 7 (part 2): refuses releasing a frozen lot, or jewels that are not in it / already released. */
-export async function assertLotReleasable(_tx: Tx, _lotId: string, _jewelIds?: readonly string[]): Promise<void> {
-  return notYet('assertLotReleasable');
-}
-
-/** The one input to value and position (part 2): per purity, the jewels not released — or an opening lot's lines. */
-export async function lotPurityBreakdown(_db: DbOrTx, _lotId: string): Promise<PurityLine[]> {
-  return notYet('lotPurityBreakdown');
+/** For 3b / 7: refuses releasing a frozen or released lot, or jewels that are not in it or already released. Locks the lot. */
+export async function assertLotReleasable(tx: Tx, lotId: string, jewelIds?: readonly string[]): Promise<void> {
+  const lot = await lockLot(tx, lotId);
+  if (lot.frozen) throw new ConflictError(`Lot ${lot.lotNo} is frozen; nothing can be released until an MD approves its unfreeze.`);
+  if (lot.status === 'RELEASED') throw new ConflictError(`Lot ${lot.lotNo} has already been released.`);
+  if (jewelIds && jewelIds.length) {
+    const ids = [...new Set(jewelIds)];
+    const rows = await tx.select({ id: jewels.id }).from(jewels)
+      .where(and(inArray(jewels.id, ids), eq(jewels.goldLotId, lot.id), isNull(jewels.releasedAt)));
+    if (rows.length !== ids.length) throw new ValidationError('Some of those jewels are not in this lot or were released already.');
+  }
 }
 
 /**
- * The release gate (part 2): which later-stage purposes are authorised for this lot. Stage 4 returns null for every
- * purpose (RETURN_TO_CUSTOMER, PLEDGE_*, TAKEOVER_COLLECTION are refused); 3b / 5 / 7 register theirs here.
+ * The one input to value and position: per purity (highest first), the jewels of the lot not released — or, for an
+ * opening lot (Q14), its confirmed opening lines.
+ */
+export async function lotPurityBreakdown(db: DbOrTx, lotId: string): Promise<PurityLine[]> {
+  const [opening] = await db.select({ id: goldLotOpenings.id }).from(goldLotOpenings)
+    .where(and(eq(goldLotOpenings.lotId, lotId), eq(goldLotOpenings.status, 'CONFIRMED')));
+  if (opening) {
+    const lines = await db.select().from(goldLotOpeningLines).where(eq(goldLotOpeningLines.openingId, opening.id)).orderBy(desc(goldLotOpeningLines.purityPpt));
+    return lines.map((l) => ({ purityPpt: l.purityPpt, grossMg: l.grossMg, netMg: l.netMg, jewelCount: l.jewelCount }));
+  }
+  const rows = await db
+    .select({
+      purityPpt: jewels.purityPpt, grossMg: sql<string>`sum(${jewels.grossMg})`, netMg: sql<string>`sum(${jewels.netMg})`, jewelCount: sql<string>`count(*)`,
+    })
+    .from(jewels).where(and(eq(jewels.goldLotId, lotId), isNull(jewels.releasedAt))).groupBy(jewels.purityPpt).orderBy(desc(jewels.purityPpt));
+  return rows.map((r) => ({ purityPpt: r.purityPpt, grossMg: Number(r.grossMg), netMg: Number(r.netMg), jewelCount: Number(r.jewelCount) }));
+}
+
+/**
+ * The release gate: what a later stage authorises for this lot and purpose (3b closure / part release / purchase →
+ * RETURN_TO_CUSTOMER; Stage 5 TAKEOVER_COLLECTION; Stage 7 PLEDGE_*). Stage 4 authorises nothing: null for every purpose,
+ * so those hand-overs are refused ("This comes with Stage …"). 3b / 5 / 7 add their checks here (controller-owned).
  */
 export async function custodyReleaseGate(
   _tx: Tx, _input: { lotId: string; purpose: HandoverPurpose; jewelIds: readonly string[] | null },
 ): Promise<ReleaseAuthorisation | null> {
-  return notYet('custodyReleaseGate');
+  return null;
 }
 
-/** The consistency query (part 2): lots whose cache does not match their events / freezes. Empty = every gram traceable. */
-export async function custodyConsistencyViolations(_db: DbOrTx): Promise<ConsistencyViolation[]> {
-  return notYet('custodyConsistencyViolations');
+/**
+ * The consistency query (the same rules as the DB's deferred trigger, over every lot): a first event of kind INTAKE /
+ * OPENING / COLLECTION, no gap in seq, last_event_seq = the last event, the place = the last event's to-side, frozen ⇔ an
+ * open freeze. Empty = every gram traceable. Integration and the gate run it.
+ */
+export async function custodyConsistencyViolations(db: DbOrTx): Promise<ConsistencyViolation[]> {
+  const r = await db.execute(sql`
+    WITH ev AS (SELECT lot_id, count(*) AS n, max(seq) AS m FROM custody_events GROUP BY lot_id),
+         last AS (SELECT DISTINCT ON (lot_id) lot_id, seq, to_kind::text AS to_kind, to_location_id, to_staff_id
+                    FROM custody_events ORDER BY lot_id, seq DESC),
+         first AS (SELECT lot_id, kind::text AS kind FROM custody_events WHERE seq = 1)
+    SELECT g.id AS lot_id, g.lot_no, CASE
+        WHEN f.kind IS NULL OR f.kind NOT IN ('INTAKE', 'OPENING', 'COLLECTION') THEN 'NO_FIRST_EVENT'
+        WHEN ev.n <> ev.m THEN 'SEQ_GAP'
+        WHEN l.seq <> g.last_event_seq THEN 'LAST_SEQ'
+        WHEN NOT (CASE l.to_kind
+                    WHEN 'LOCATION' THEN g.location::text = loc.kind::text AND g.location_id = l.to_location_id AND g.holder_staff_id IS NOT DISTINCT FROM l.to_staff_id
+                    WHEN 'STAFF' THEN g.location::text = 'STAFF' AND g.location_id IS NULL AND g.holder_staff_id = l.to_staff_id
+                    ELSE g.location::text = l.to_kind AND g.location_id IS NULL AND g.holder_staff_id IS NULL END) THEN 'PLACE'
+        WHEN g.frozen <> EXISTS (SELECT 1 FROM gold_lot_freezes z WHERE z.lot_id = g.id AND z.unfrozen_at IS NULL) THEN 'FROZEN_FLAG'
+      END AS problem
+      FROM gold_lots g
+      LEFT JOIN ev ON ev.lot_id = g.id
+      LEFT JOIN last l ON l.lot_id = g.id
+      LEFT JOIN first f ON f.lot_id = g.id
+      LEFT JOIN custody_locations loc ON loc.id = l.to_location_id
+  `);
+  return (r.rows as { lot_id: string; lot_no: string; problem: ConsistencyViolation['problem'] | null }[])
+    .filter((x) => x.problem !== null)
+    .map((x) => ({ lotId: x.lot_id, lotNo: x.lot_no, problem: x.problem! }));
+}
+
+/** A party on the lot's current place (the from-side of its next event): its counter / locker with `staffId`, or its holder. */
+export function partyAtLot(lot: LockedLot, staffAtLocation: string | null): CustodyParty {
+  if (lot.location === 'COUNTER' || lot.location === 'LOCKER') return { kind: 'LOCATION', locationId: lot.locationId, staffId: staffAtLocation };
+  if (lot.location === 'STAFF') return { kind: 'STAFF', locationId: null, staffId: lot.holderStaffId };
+  return { kind: lot.location === 'CUSTOMER' ? 'CUSTOMER' : 'INSTITUTION', locationId: null, staffId: null };
 }
