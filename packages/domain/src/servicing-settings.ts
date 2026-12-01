@@ -32,6 +32,20 @@ export const upiVpaSettingSchema = z.string().trim().regex(UPI_ID_PATTERN, 'Ente
  * servicing.renewal.oldLoanClosingRules (below).
  */
 
+/**
+ * The decided rules, for the Settings page's read-only list (product owner, 1 Dec 2026: show each in plain words with
+ * "Decided by MMGC on 1 Dec 2026", never editable, no setting row). `key` names the message settings.decided.rules.<key>;
+ * `replaces` lists the setting keys the plan had for the rule (none exists in the registry).
+ */
+export const MMGC_DECIDED_RULES = [
+  { answer: '1.2', key: 'overpayment', decidedOn: '2026-12-01', replaces: ['payments.overpayment'] },
+  { answer: '1.3', key: 'interestClearing', decidedOn: '2026-12-01', replaces: ['servicing.interestClearing.topUp', 'servicing.interestClearing.partRelease'] },
+  { answer: '1.4', key: 'partRelease', decidedOn: '2026-12-01', replaces: ['servicing.partRelease'] },
+  { answer: '1.5', key: 'renewalInterest', decidedOn: '2026-12-01', replaces: ['servicing.renewal.unpaidInterest'] },
+  { answer: '1.6', key: 'renewalNumbering', decidedOn: '2026-12-01', replaces: ['servicing.renewal.numbering'] },
+] as const;
+export type MmgcDecidedRule = (typeof MMGC_DECIDED_RULES)[number];
+
 /** servicing.renewal.scheme — B-6 open: any active scheme, or the same scheme's latest version (engine RENEWAL_SCHEME_CHOICES). */
 export const renewalSchemeSettingSchema = z.enum(RENEWAL_SCHEME_CHOICES, 'Choose which schemes a renewal may use');
 export type RenewalSchemeRule = (typeof RENEWAL_SCHEME_CHOICES)[number];

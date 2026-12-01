@@ -48,3 +48,15 @@ for (const theme of ['light', 'dark'] as const) {
     });
   }
 }
+
+// Product owner, 1 Dec 2026: the servicing rules MMGC decided (1.2–1.6) are shown read-only on Settings, with their date.
+test("Settings shows MMGC's decided servicing rules, read-only", async ({ page }) => {
+  await page.goto('/admin/settings');
+  const list = page.getByTestId('decided-rules');
+  await expect(list.getByRole('heading', { name: 'Decided by MMGC' })).toBeVisible();
+  await expect(list.getByRole('listitem')).toHaveCount(5);
+  await expect(list.getByText('Decided by MMGC on 1 Dec 2026')).toHaveCount(5);
+  await expect(list.locator('input, select, textarea, button')).toHaveCount(0);
+  const r = await new AxeBuilder({ page }).include('[data-testid="decided-rules"]').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+  expect(r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+});

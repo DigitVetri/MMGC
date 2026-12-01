@@ -12,6 +12,7 @@ import { CustodyAuditSettings } from './custody/audit-settings';
 import { CustodyHandoverSettings } from './custody/handover-settings';
 import { CustodyTransitSettings } from './custody/transit-settings';
 import { InsuranceSettings } from './custody/insurance-settings';
+import { DecidedRules } from './servicing/decided-rules';
 import { EmiSettings } from './servicing/emi-settings';
 import { PaymentsSettings } from './servicing/payments-settings';
 import { PoliciesSettings } from './servicing/policies-settings';
@@ -81,6 +82,8 @@ export default async function SettingsPage() {
           <PurchaseSettings isSet={isSet} />
           <EmiSettings isSet={isSet} />
           <PoliciesSettings isSet={isSet} />
+          {/* Product owner, 1 Dec 2026: MMGC's decided servicing rules, read-only (no setting rows). */}
+          <DecidedRules />
         </div>
       ))}
       {/* Checklists have their own editor (one card per request type), owned by the documents module. */}
