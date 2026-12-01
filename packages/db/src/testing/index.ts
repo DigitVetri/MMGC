@@ -81,6 +81,28 @@ export async function insertTestScheme(db: Db, concernId: string, config: unknow
 }
 
 /**
+ * Stage 3b: a complete EMI scheme config (schemaVersion 3, kind EMI — every field chosen; TEST values, not MMGC rules),
+ * for tests that book non-gold loans (trigger loans_native_scheme). Tested against the domain schema (schema.stage3b.test.ts).
+ */
+export const TEST_EMI_SCHEME_CONFIG = {
+  schemaVersion: 3, kind: 'EMI', method: 'REDUCING', ratePeriod: 'PER_ANNUM', rateBps: 1800, tenureMonths: { min: 6, max: 36 },
+  emiDay: { kind: 'SAME_DAY_AS_DISBURSAL' }, firstEmi: { kind: 'ONE_MONTH_AFTER' }, brokenPeriodInterest: 'NONE',
+  rounding: { mode: 'RUPEE', tieBreak: 'HALF_EVEN', residualOn: 'LAST_INSTALMENT' },
+  lateCharge: { kind: 'FIXED_PER_INSTALMENT', paise: '50000', graceDays: 3 }, bounceChargePaise: null,
+  foreclosure: { allowedAfterInstalments: 0, charge: { kind: 'PERCENT_OF_OUTSTANDING', bps: 200 }, interest: 'TO_FORECLOSURE_DATE' },
+  allocationOrder: ['FEES', 'INTEREST', 'PRINCIPAL'], minAmountPaise: null, maxAmountPaise: '50000000',
+} as const;
+
+/** Stage 3b: inserts a non-gold scheme (`loanType`) with version 1 = an EMI config (default TEST_EMI_SCHEME_CONFIG). */
+export async function insertTestEmiScheme(
+  db: Db, concernId: string, loanType: 'UNSECURED' | 'BIKE' | 'CAR', config: unknown = TEST_EMI_SCHEME_CONFIG,
+): Promise<{ schemeId: string; schemeVersion: number }> {
+  const [s] = await db.insert(schemes).values({ code: `E${randomUUID().slice(0, 8).toUpperCase()}`, name: 'Test EMI scheme', concernId, loanType }).returning();
+  await db.insert(schemeVersions).values({ schemeId: s!.id, version: 1, config });
+  return { schemeId: s!.id, schemeVersion: 1 };
+}
+
+/**
  * Test-only (Stage 4): a gold lot as booking makes it — at its branch COUNTER, held by `holderStaffId`, with its INTAKE
  * custody event (weight source APPRAISAL), in ONE transaction (the DB refuses a lot without a first event at commit,
  * and loans.gold_lot_id needs that event in the transaction that sets it: insert the loan in `alsoInTx`). App code goes
