@@ -24,3 +24,4 @@ export * from './payout';
 export * from './templates';
 export * from './servicing-events';
 export * from './servicing';
+export * from './emi';
