@@ -1,6 +1,10 @@
 // Track B: the audit period and the random start window — hand-worked examples (IST = UTC + 5:30).
 import { describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
+import { auditSampleSize, selectSample } from '@mmgc/domain';
 import { auditPeriod, istDateTime, isoWeek, pickAuditWindow } from './b-audit-schedule';
+
+const sha256Hex = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex');
 
 describe('istDateTime', () => {
   it('10:00 IST on 1 Dec 2026 is 04:30 UTC', () => {
@@ -73,5 +77,37 @@ describe('pickAuditWindow', () => {
   it('null when no day of the period has a minute of window left', () => {
     expect(pickAuditWindow({ now: new Date('2026-12-06T12:29:30Z'), days, window, completeWithinHours: 8, randomInt: () => 0 })).toBeNull();
     expect(pickAuditWindow({ now: new Date('2026-12-06T12:30:00Z'), days, window, completeWithinHours: 8, randomInt: () => 0 })).toBeNull();
+  });
+});
+
+describe('auditSampleSize — the sample per locker for each custody.audit rule (worked examples)', () => {
+  it.each([
+    // PERCENT_OF_LOTS: ⌈lots × % ÷ 100⌉, then at least the minimum, never more than the locker holds.
+    ['5 % of 40, min 0', { kind: 'PERCENT_OF_LOTS', value: 5, minimumLots: 0 }, 40, 2], // 40 × 5 ÷ 100 = 2
+    ['5 % of 41, min 0', { kind: 'PERCENT_OF_LOTS', value: 5, minimumLots: 0 }, 41, 3], // 2.05 → ⌈2.05⌉ = 3
+    ['5 % of 40, min 5', { kind: 'PERCENT_OF_LOTS', value: 5, minimumLots: 5 }, 40, 5], // 2 < 5 → 5
+    ['5 % of 3, min 5', { kind: 'PERCENT_OF_LOTS', value: 5, minimumLots: 5 }, 3, 3], // min 5, but the locker holds 3
+    ['100 % of 7', { kind: 'PERCENT_OF_LOTS', value: 100, minimumLots: 0 }, 7, 7],
+    ['empty locker', { kind: 'PERCENT_OF_LOTS', value: 50, minimumLots: 5 }, 0, 0],
+    // LOTS_PER_LOCKER: the number, then the minimum, never more than the locker holds.
+    ['10 per locker of 40', { kind: 'LOTS_PER_LOCKER', value: 10, minimumLots: 0 }, 40, 10],
+    ['10 per locker of 4', { kind: 'LOTS_PER_LOCKER', value: 10, minimumLots: 0 }, 4, 4],
+    ['2 per locker, min 3, of 40', { kind: 'LOTS_PER_LOCKER', value: 2, minimumLots: 3 }, 40, 3],
+  ] as const)('%s', (_label, rule, lots, expected) => {
+    expect(auditSampleSize(rule, lots)).toBe(expected);
+  });
+});
+
+describe('selectSample — deterministic for a seed, re-derivable from the revealed seed', () => {
+  const lots = Array.from({ length: 20 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`);
+  const seed = 'a'.repeat(64);
+  it('the same seed and lots give the same sample in any input order; another seed gives another', () => {
+    const s1 = selectSample(lots, seed, 5);
+    expect(selectSample([...lots].reverse(), seed, 5)).toEqual(s1);
+    expect(selectSample(lots, 'b'.repeat(64), 5)).not.toEqual(s1);
+  });
+  it('is the n lots with the smallest sha256(seed:lot id) — what anyone can recompute with a sha256 tool', () => {
+    const ranked = [...lots].sort((x, y) => (sha256Hex(`${seed}:${x}`) < sha256Hex(`${seed}:${y}`) ? -1 : 1));
+    expect(selectSample(lots, seed, 5)).toEqual(ranked.slice(0, 5));
   });
 });
