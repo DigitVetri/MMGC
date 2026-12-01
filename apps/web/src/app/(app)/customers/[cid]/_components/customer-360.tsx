@@ -5,11 +5,11 @@ import { randomBytes } from 'node:crypto';
 import Link from 'next/link';
 import { getFormatter, getTranslations } from 'next-intl/server';
 import {
-  getCustomer, getCustomer360Header, getCustomerOverview, grandTotalOf, groupLoansByType, interestDueOf, listComplaints, listCustomerEvents, listCustomerLoans,
-  listCustomerNotes, listNominees, markCustomerMentionsSeen, listReferralPartners, listStaffForCustomer, loanTypeSplit, sumLoanTypeSplit,
-  type Customer360Header, type LoanGroupSubtotal,
+  getCustomer, getCustomer360Header, getCustomerOverview, listComplaints, listCustomerEvents, listCustomerLoans,
+  listCustomerNotes, listNominees, markCustomerMentionsSeen, listReferralPartners, listStaffForCustomer,
+  type Customer360Header,
 } from '@mmgc/customers';
-import { addDays, formatINR, todayIST } from '@mmgc/domain';
+import { addDays, todayIST } from '@mmgc/domain';
 import { listCustomerDocuments, missingRegistrationDocuments, openAadhaarQrReviews } from '@mmgc/kyc';
 import { NotFoundError, can, type Actor } from '@mmgc/platform';
 import { Alert, Badge, Card, EmptyState, Money, PageHeader, buttonClass, cn } from '@mmgc/ui';
@@ -21,11 +21,10 @@ import { OpenComplaintForm } from '../../../complaints/complaint-forms';
 import { STATUS_TONE } from '../../../complaints/status-tone';
 import { parseCustomerKey } from './customer-key';
 import { DocumentsSlot } from './documents-slot';
-import { GroupedLoansTable, type LoanTotalsView } from './loans-table';
+import { CustomerLoansList } from './customer-loans-list';
 import { NomineesSection } from './nominees-form';
 import { NotesPanel } from './notes-panel';
 import { ReferralLinkForm } from './referral-link-form';
-import { legacyTermEntries } from './legacy-terms';
 import { timelineDetail, type TimelineDetail } from './timeline-detail';
 import { CustomerDetailsSection } from '../../customer-panel';
 import { ClearImportedUnchecked, CloseAadhaarQrReview, VerifyAadhaarQr } from '../../identity-checks';
@@ -314,100 +313,31 @@ async function OverviewTab({ h, user, level }: { h: Customer360Header; user: Cur
   );
 }
 
-const totalsView = (s: LoanGroupSubtotal): LoanTotalsView => ({
-  principal: s.principalPaise.toString(), pendingPrincipal: s.pendingPrincipalPaise.toString(),
-  pendingInterest: s.pendingInterestPaise.toString(), total: s.totalPaise.toString(),
-});
-
 async function LoansTab({ h, actor, level }: { h: Customer360Header; actor: Actor; level: 2 | 3 }) {
   const t = await getTranslations('customer360');
   const tl = await getTranslations('loanTypes');
   if (!can(actor, 'loans.view', { branchId: h.branchId })) return <Alert tone="info">{t('loans.empty')}</Alert>;
   const loans = await listCustomerLoans(getDb(), actor, h.id);
-  const split = loanTypeSplit(loans);
-  const sum = sumLoanTypeSplit(split);
-  const groups = groupLoansByType(loans);
   // 3a: start a gold loan for this customer ("What does the customer want?" with the customer already chosen).
   const canRaise = can(actor, 'requests.raise', { branchId: h.branchId });
   const H = level === 2 ? 'h3' : 'h4';
-  const cell = 'px-3 py-2';
   return (
-    <div className="space-y-6">
-      <section className="space-y-3">
-        <H className="font-serif text-lg text-ink">{t('loans.splitTitle')}</H>
-        <div className="relative overflow-x-auto rounded-xl border border-line bg-surface">
-          <table data-cards className="w-full border-collapse text-sm">
-            <caption className="sr-only">{t('loans.splitCaption')}</caption>
-            <thead className="bg-sunken text-left text-xs uppercase tracking-wide text-muted">
-              <tr>
-                <th scope="col" className={cell}>{t('loans.type')}</th>
-                <th scope="col" className={cn(cell, 'text-right')}>{t('loans.count')}</th>
-                <th scope="col" className={cn(cell, 'text-right')}>{t('loans.principal')}</th>
-                <th scope="col" className={cn(cell, 'text-right')}>{t('loans.pendingPrincipal')}</th>
-                <th scope="col" className={cn(cell, 'text-right')}>{t('loans.pendingInterest')}</th>
-                <th scope="col" className={cn(cell, 'text-right')}>{t('loans.totalDue')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {[...split.map((s) => ({ key: s.type, label: tl(s.type), ...s })), { key: 'total', label: t('loans.total'), ...sum }].map((r) => (
-                <tr key={r.key} className={cn('border-t border-line', r.key === 'total' && 'bg-sunken font-semibold')}>
-                  <th scope="row" className={cn(cell, 'text-left font-medium')}>{r.label}</th>
-                  <td data-label={t('loans.count')} className={cn(cell, 'text-right tabular-nums')}>{r.count}</td>
-                  <td data-label={t('loans.principal')} className={cn(cell, 'text-right')}><Money paise={r.principalPaise} /></td>
-                  <td data-label={t('loans.pendingPrincipal')} className={cn(cell, 'text-right')}><Money paise={r.outstandingPaise} /></td>
-                  <td data-label={t('loans.pendingInterest')} className={cn(cell, 'text-right')}><Money paise={r.interestDuePaise} /></td>
-                  <td data-label={t('loans.totalDue')} className={cn(cell, 'text-right')}><Money paise={r.outstandingPaise + r.interestDuePaise} /></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <H className="font-serif text-lg text-ink">{t('loans.tableTitle')}</H>
-          <div className="flex flex-wrap gap-2">
-          {canRaise && <Link href={newLoanHref(h.id)} className={buttonClass('primary', 'sm')}>{t('loans.newLoan')}</Link>}
-          {loans.length > 0 && (
-            <a href={`/customers/${h.cid}/loans-export`} download className={buttonClass('secondary', 'sm')} aria-describedby="loans-export-hint">
-              {t('loans.export')}
-            </a>
-          )}
-          </div>
-        </div>
-        {loans.length > 0 && <p id="loans-export-hint" className="text-xs text-muted">{t('loans.exportHint')}</p>}
-        {loans.some((l) => l.balanceUnreadable) && <Alert tone="warn">{t('loans.unreadableWarning')}</Alert>}
-        {loans.length === 0 ? <Card><EmptyState title={t('loans.empty')} /></Card> : (
-          <GroupedLoansTable
-            grand={totalsView(grandTotalOf(groups))}
-            groups={groups.map((g) => ({
-              type: g.type,
-              label: tl(g.type),
-              subtotal: totalsView(g.subtotal),
-              loans: g.loans.map((l) => ({
-                id: l.id, sno: l.legacySno, concern: l.concernCode, subHead: l.subHead, status: l.status,
-                sourceLabel: t(`loans.source${l.source}`), loanDate: l.loanDate,
-                roi: l.roiBpsPerMonth === null ? null : t('loans.roiValue', { rate: (l.roiBpsPerMonth / 100).toFixed(2) }),
-                principal: l.principalPaise.toString(), pendingPrincipal: l.balance.principalPaise.toString(),
-                pendingInterest: interestDueOf(l.balance).toString(), total: l.balance.totalPaise.toString(), asOf: l.balance.asOf,
-                monthsDue: l.balance.monthsDue, lastPaidDate: l.balance.lastPaidDate,
-                lastPaid: l.balance.lastPaidPaise === null ? null : l.balance.lastPaidPaise.toString(),
-                vehicle: [l.vehicleNo, l.vehicleName].filter(Boolean).join(' ') || null, followBy: l.followByName, support: l.supportName,
-                unreadable: l.balanceUnreadable === true,
-                href: loanHref(l.id),
-                pendingNote: l.balancePending ? t(`loans.pending.${l.balancePending}`) : null,
-                legacy: legacyTermEntries(l.legacyTerms).map((e) => ({
-                  label: e.key === 'source' ? t('loans.legacy.where') : t(`loans.legacy.${e.key}`),
-                  value: e.key === 'source' ? t('loans.legacy.source', { sheet: e.sheet, row: e.row })
-                    : 'paise' in e ? formatINR(BigInt(e.paise), { paise: 'auto' }) : e.text,
-                })),
-              })),
-            }))}
-          />
-        )}
-      </section>
-    </div>
+    <section className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <H className="font-serif text-lg text-ink">{t('loans.tableTitle')}</H>
+        {canRaise && <Link href={newLoanHref(h.id)} className={buttonClass('primary', 'sm')}>{t('loans.newLoan')}</Link>}
+      </div>
+      {loans.some((l) => l.balanceUnreadable) && <Alert tone="warn">{t('loans.unreadableWarning')}</Alert>}
+      <CustomerLoansList
+        rows={loans.map((l) => ({
+          id: l.id, subHead: l.subHead, concernCode: l.concernCode, typeLabel: tl(l.type), status: l.status, imported: l.source === 'IMPORT',
+          loanDate: l.loanDate, principal: l.principalPaise.toString(), totalDue: l.balance.totalPaise.toString(), asOf: l.balance.asOf,
+          unreadable: l.balanceUnreadable === true,
+          pendingNote: l.balancePending ? t(`loans.pending.${l.balancePending}`) : null,
+          href: loanHref(l.id),
+        }))}
+      />
+    </section>
   );
 }
 

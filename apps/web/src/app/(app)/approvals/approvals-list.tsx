@@ -114,7 +114,6 @@ export function ApprovalsList({ rows, emptyText, panelTitle, children }: { rows:
         getRowId={(r) => r.id}
         caption={tw('listCaption')}
         emptyText={emptyText}
-        numberLabel={t('common.number')}
         activeRowId={panel.openId}
         sorting={panel.sorting}
         onSortingChange={panel.setSorting}

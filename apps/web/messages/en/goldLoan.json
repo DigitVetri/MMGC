@@ -331,7 +331,32 @@
     "restrictedDocument": "Shows bank details: Compliance opens it from the customer’s documents",
     "documentsMissing": "Some of this loan’s documents (agreement, appraisal slip, receipt) are not ready yet. They are made automatically within a few minutes of booking.",
     "generateAgain": "Generate documents again",
-    "documentsGenerated": "The loan’s documents are ready."
+    "documentsGenerated": "The loan’s documents are ready.",
+    "importedSheet": {
+      "title": "From the imported sheet",
+      "intro": "What the old sheet said when the loan was imported. Read-only; the amount due above is the one that counts.",
+      "empty": "Nothing was stored from the sheet for this loan.",
+      "source": "Sheet “{sheet}”, row {row}",
+      "roiValue": "{rate} a month",
+      "labels": {
+        "source": "Sheet and row",
+        "subHeadAsWritten": "Loan no. as written",
+        "pendingPrincipal": "Pending principal",
+        "pendingInterest": "Pending interest",
+        "asOf": "Figures as of",
+        "interestOrEmi": "Int/EMI",
+        "closing": "Closing",
+        "dueNow": "Due now",
+        "ltv": "DIFF/LTV",
+        "roi": "ROI",
+        "monthsDue": "Months due",
+        "lastPaidDate": "Last paid on",
+        "lastPaidAmount": "Last paid amount",
+        "remarks": "Remarks",
+        "followByAsWritten": "Follow by (as written)",
+        "supportAsWritten": "Support by (as written)"
+      }
+    }
   },
   "rules": {
     "rate": "Interest rate",

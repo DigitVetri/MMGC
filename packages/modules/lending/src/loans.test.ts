@@ -7,7 +7,7 @@ import { listCustomerLoans } from '@mmgc/customers';
 import { accrue, parseStoredSchemeConfig, todayIST, type LoanBalanceResult } from '@mmgc/domain';
 import { ForbiddenError, NotFoundError } from '@mmgc/platform';
 import { makeStaff, seedBranch, seedConcern } from '@mmgc/platform/testing';
-import { getLoanDetail, getLoanFile, getLoanPage, listLoans } from './index';
+import { getLoanDetail, getLoanFile, getLoanPage, importedSheetOf, listLoans } from './index';
 import { seedCustomer, seedImportedLoan, seedNativeLoan } from './journey-test-seed';
 
 // I3 (integration): the loan page reads the one derivation (customers' deriveLoanBalances → domain loanBalance) with the
@@ -152,6 +152,27 @@ describe('getLoanPage', () => {
     const p = await getLoanPage(db, md.actor, ids.imported);
     expect(p.importedBalance).toEqual({ principalPaise: 5_000_000n, interestPaise: 120_000n, totalPaise: 5_120_000n, asOf: '2026-10-31' });
     expect(p).toMatchObject({ accrual: null, accrualProblem: 'SCHEME_NOT_ASSIGNED', roiBpsPerMonth: 200, jewels: [], lotReferencePhotoCount: 0 });
+  });
+  it('an imported loan shows what the import stored (sheet terms + opening figures); a native loan has none', async () => {
+    const terms = { sheet: 'MASTER', row: 12, subHeadAsWritten: 'grc 4100', interestOrEmiPaise: '150050', closingPaise: null, dueNowPaise: '120000', ltv: '72%', remarks: 'paid by son' };
+    await db.update(loans).set({ legacyTerms: terms }).where(eq(loans.id, ids.imported));
+    const p = await getLoanPage(db, ops.actor, ids.imported);
+    expect(p.importedSheet).toEqual({
+      terms,
+      opening: {
+        principalPaise: 5_000_000n, interestPaise: 120_000n, penalPaise: 0n, totalPaise: 5_120_000n, asOf: '2026-10-31',
+        monthsDue: 2, lastPaidDate: '2026-08-31', lastPaidPaise: 100_000n,
+      },
+    });
+    expect((await getLoanPage(db, ops.actor, ids.native)).importedSheet).toBeNull();
+    // Same permission and branch scope as the loan page.
+    await expect(getLoanPage(db, opsB2.actor, ids.imported)).rejects.toThrow(NotFoundError);
+  });
+  it('importedSheetOf: unreadable terms or opening event give null parts, never a made-up figure', () => {
+    const ev = { seq: 1, kind: 'OPENING_BALANCE' as const, eventDate: '2026-10-31', principalPaise: 10n, interestPaise: 1n, payload: { monthsDue: 'x' } };
+    expect(importedSheetOf('IMPORT', ['not', 'an', 'object'], [ev])).toEqual({ terms: null, opening: null });
+    expect(importedSheetOf('IMPORT', null, [])).toEqual({ terms: null, opening: null });
+    expect(importedSheetOf('NATIVE', { sheet: 'MASTER' }, [ev])).toBeNull();
   });
   it('a scheme version with assumed rules (v1, never re-saved) is reported, not crashed on', async () => {
     const grc = await seedConcern(db, 'GRC');

@@ -30,18 +30,15 @@ function Harness(props: { onOpen?: (id: string) => void; onOrder?: (ids: string[
 const firstCells = () => screen.getAllByRole('row').slice(1).map((r) => within(r).getAllByRole('cell').map((c) => c.textContent));
 
 describe('DataTable', () => {
-  it('numbers rows 1..n in the current order, even after sorting (F1)', () => {
+  it('shows the rows in the current sort order, with no running number column', () => {
     const onOrder = vi.fn();
     render(<Harness onOrder={onOrder} />);
-    expect(firstCells().map((c) => c[0])).toEqual(['1', '2', '3']);
+    expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Name', 'LTV']);
+    expect(firstCells().map((c) => c[0])).toEqual(['Andavar', 'Mission Sports', 'Natarajan']);
     // TanStack sorts number columns highest-first on the first click.
     fireEvent.click(screen.getByRole('button', { name: /LTV/ }));
-    expect(firstCells().map((c) => [c[0], c[1]])).toEqual([['1', 'Mission Sports'], ['2', 'Natarajan'], ['3', 'Andavar']]);
+    expect(firstCells().map((c) => c[0])).toEqual(['Mission Sports', 'Natarajan', 'Andavar']);
     expect(onOrder).toHaveBeenLastCalledWith(['b', 'c', 'a']);
-  });
-  it('continues the running # from rowNumberOffset on a server-paged list (page 2 starts at 51)', () => {
-    render(<DataTable columns={columns} data={data} getRowId={(r) => r.id} caption="Loans" emptyText="None" rowNumberOffset={50} />);
-    expect(firstCells().map((c) => c[0])).toEqual(['51', '52', '53']);
   });
   it('opens a row on click and on Enter, and marks the active row', () => {
     const onOpen = vi.fn();
@@ -73,8 +70,8 @@ describe('DataTable', () => {
   });
   it('works without a sorting prop and updates when data changes (stable default, no render loop)', () => {
     const { rerender } = render(<DataTable columns={columns} data={data} getRowId={(r) => r.id} caption="Loans" emptyText="None" />);
-    expect(firstCells().map((c) => c[1])).toEqual(['Andavar', 'Mission Sports', 'Natarajan']);
+    expect(firstCells().map((c) => c[0])).toEqual(['Andavar', 'Mission Sports', 'Natarajan']);
     rerender(<DataTable columns={columns} data={[...data.slice(1), { id: 'd', name: 'Zed', ltv: 100 }]} getRowId={(r) => r.id} caption="Loans" emptyText="None" />);
-    expect(firstCells().map((c) => c[1])).toEqual(['Mission Sports', 'Natarajan', 'Zed']);
+    expect(firstCells().map((c) => c[0])).toEqual(['Mission Sports', 'Natarajan', 'Zed']);
   });
 });

@@ -69,7 +69,6 @@ export function PayoutQueue({ rows, panelTitle, children }: { rows: QueueRow[]; 
         getRowId={(r) => r.id}
         caption={t('payout.waitingCaption')}
         emptyText={t('payout.waitingEmpty')}
-        numberLabel={t('common.number')}
         activeRowId={panel.openId}
         sorting={panel.sorting}
         onSortingChange={panel.setSorting}

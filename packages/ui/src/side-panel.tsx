@@ -13,7 +13,7 @@ export interface SidePanelLabels {
 const isTyping = (t: EventTarget | null) =>
   t instanceof HTMLElement && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName));
 
-/** Detail panel that slides over a list. The list behind it never unmounts (F2). */
+/** Detail panel that slides over a list. The list behind it never unmounts. */
 export function SidePanel({
   open, title, subtitle, onClose, onPrev, onNext, position, expandHref, labels, restoreFocusSelector, children,
 }: {

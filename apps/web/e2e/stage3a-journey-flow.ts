@@ -181,6 +181,8 @@ export async function goldLoanJourney(page: Page, db: Db, seed: JourneySeed, che
   expect(docs.map((d) => d.type).sort()).toEqual(['APPRAISAL_SLIP', 'LOAN_AGREEMENT', 'PAYOUT_RECEIPT']);
   await page.goto(`/loans/${loan!.id}`);
   await expect(page.getByRole('heading', { name: 'Amount due today' })).toBeVisible();
+  // A native loan has no "From the imported sheet" section.
+  await expect(page.getByRole('region', { name: 'From the imported sheet' })).toHaveCount(0);
   // M7: the "Total due" figure itself (not just any ₹60,000 on the page, which the principal alone would match).
   const totalDue = page.locator('dt', { hasText: /^Total due$/ }).locator('xpath=following-sibling::dd[1]');
   await expect(totalDue).toHaveText(/^₹6\d,\d{3}(\.\d{2})?$/); // principal + the interest charged so far (scheme minimum days)

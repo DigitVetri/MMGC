@@ -1,5 +1,5 @@
 'use client';
-// Owner: 3a track F. Loans list: server-paged / server-sorted, search by POST, side panel over the list (F1/F2).
+// Owner: 3a track F. Loans list: server-paged / server-sorted, search by POST, side panel over the list.
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition, type FormEvent, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
@@ -140,7 +140,6 @@ export function LoansBrowser({
         getRowId={(r) => r.id}
         caption={t('goldLoan.title')}
         emptyText={search ? t('goldLoan.list.noMatches') : t('goldLoan.list.empty')}
-        numberLabel={t('common.number')}
         activeRowId={openId}
         sorting={sorting}
         onSortingChange={panel.setSorting}

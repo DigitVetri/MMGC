@@ -5,8 +5,8 @@ import {
 } from '@mmgc/db';
 import { deriveLoanBalances } from '@mmgc/customers';
 import {
-  LoanEventError, SchemeConfigError, isUuid, normaliseName, todayIST,
-  type Accrual, type LoanEventKind, type LoanStatus, type PurityTestMethod, type SchemeConfigV2Field,
+  LoanEventError, SchemeConfigError, isUuid, normaliseName, openingBalanceOf, todayIST,
+  type Accrual, type LoanBalance, type LoanEventKind, type LoanStatus, type PurityTestMethod, type SchemeConfigV2Field,
   type StoredSchemeConfig, type TemplateKind,
 } from '@mmgc/domain';
 import { NotFoundError, assertCan, branchScope, type Actor } from '@mmgc/platform';
@@ -265,6 +265,36 @@ export interface LoanPageData {
   generated: LoanGeneratedDocument[];
   /** The request that booked the loan (GOLD_LOAN). */
   request: { id: string; ref: string } | null;
+  /** Imported loans only (null for a native loan): what the import stored, read-only. */
+  importedSheet: ImportedSheet | null;
+}
+
+export interface ImportedSheet {
+  /** loans.legacy_terms exactly as the importer wrote it (sheet and row, values as written); null when absent. */
+  terms: Record<string, unknown> | null;
+  /**
+   * The sheet's figures (pending principal / interest, as-of date, months due, last paid) from the OPENING_BALANCE event,
+   * read by @mmgc/domain openingBalanceOf (the one reader); null when that event cannot be read.
+   */
+  opening: LoanBalance | null;
+}
+
+/** Pure: the imported-sheet view of a loan from its stored terms and events (null for a native loan). */
+export function importedSheetOf(
+  source: 'NATIVE' | 'IMPORT', legacyTerms: unknown, events: readonly { seq: number; kind: LoanEventKind; eventDate: string; principalPaise: bigint; interestPaise: bigint; payload: unknown }[],
+): ImportedSheet | null {
+  if (source !== 'IMPORT') return null;
+  const terms = legacyTerms !== null && typeof legacyTerms === 'object' && !Array.isArray(legacyTerms) ? (legacyTerms as Record<string, unknown>) : null;
+  const first = events.find((e) => e.kind === 'OPENING_BALANCE');
+  let opening: LoanBalance | null = null;
+  if (first) {
+    try {
+      opening = openingBalanceOf([first]);
+    } catch (e) {
+      if (!(e instanceof LoanEventError)) throw e;
+    }
+  }
+  return { terms, opening };
 }
 
 /**
@@ -322,6 +352,7 @@ export async function getLoanPage(db: DbOrTx, actor: Actor, loanId: string, asOf
     lotReferencePhotoCount: lot?.keys.length ?? 0,
     generated,
     request: request ?? null,
+    importedSheet: importedSheetOf(loaded.detail.source, loaded.legacyTerms, events),
   };
 }
 

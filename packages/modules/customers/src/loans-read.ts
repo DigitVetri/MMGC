@@ -4,7 +4,7 @@ import { LOAN_TYPES, type RiskFlag } from '@mmgc/domain';
 import { can, type Actor } from '@mmgc/platform';
 import { getCustomerRef } from './access';
 import { deriveLoanBalances, interestDueOf } from './loan-balances';
-import type { CustomerLoanRow, CustomerOverview, LoanTypeSplitRow } from './types';
+import type { CustomerLoanRow, CustomerOverview } from './types';
 
 const followBy = alias(staff, 'follow_by');
 const support = alias(staff, 'support');
@@ -43,34 +43,6 @@ async function loansFor(db: DbOrTx, customerId: string): Promise<CustomerLoanRow
 export async function listCustomerLoans(db: DbOrTx, actor: Actor, customerId: string): Promise<CustomerLoanRow[]> {
   const ref = await getCustomerRef(db, actor, customerId, 'loans.view');
   return loansFor(db, ref.id);
-}
-
-/** F3 type split: every LOAN_TYPES entry, zero rows included, in GOLD/UNSECURED/BIKE/CAR order. Pure. */
-export function loanTypeSplit(loanRows: readonly CustomerLoanRow[]): LoanTypeSplitRow[] {
-  return LOAN_TYPES.map((type) => {
-    const of = loanRows.filter((l) => l.type === type);
-    return {
-      type,
-      count: of.length,
-      principalPaise: of.reduce((s, l) => s + l.principalPaise, 0n),
-      outstandingPaise: of.reduce((s, l) => s + l.balance.principalPaise, 0n),
-      // Interest due includes penal; an unreadable loan is zero here (flagged on screen).
-      interestDuePaise: of.reduce((s, l) => s + interestDueOf(l.balance), 0n),
-    };
-  });
-}
-
-/** Totals row for the F3 table. Pure. */
-export function sumLoanTypeSplit(split: readonly LoanTypeSplitRow[]): Omit<LoanTypeSplitRow, 'type'> {
-  return split.reduce(
-    (s, r) => ({
-      count: s.count + r.count,
-      principalPaise: s.principalPaise + r.principalPaise,
-      outstandingPaise: s.outstandingPaise + r.outstandingPaise,
-      interestDuePaise: s.interestDuePaise + r.interestDuePaise,
-    }),
-    { count: 0, principalPaise: 0n, outstandingPaise: 0n, interestDuePaise: 0n },
-  );
 }
 
 export interface CustomerOverviewOptions {

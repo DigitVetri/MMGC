@@ -1,5 +1,6 @@
-// Owner: 3a track F. The booked loan's page: summary, amount due with its explanation, scheme rules, gold lot with
-// jewels and photos, events and documents (PDFs from track E). A missing loan shows an in-page message.
+// Owner: 3a track F. The booked loan's page: summary, amount due with its explanation, an imported loan's sheet values,
+// scheme rules, gold lot with jewels and photos, events and documents (PDFs from track E). A missing loan shows an
+// in-page message.
 import Link from 'next/link';
 import { getTranslations } from 'next-intl/server';
 import { getLoanPage, type LoanPageData } from '@mmgc/lending';
@@ -7,7 +8,7 @@ import { NotFoundError, can } from '@mmgc/platform';
 import { Alert, PageHeader, buttonClass } from '@mmgc/ui';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
-import { AmountDue, GoldLot, LoanDocuments, LoanEvents, LoanSummary, SchemeRules } from '../loan-sections';
+import { AmountDue, GoldLot, ImportedSheetSection, LoanDocuments, LoanEvents, LoanSummary, SchemeRules } from '../loan-sections';
 
 export default async function LoanPage({ params }: { params: Promise<{ id: string }> }) {
   const user = await requireUser({ permission: 'loans.view' });
@@ -41,6 +42,7 @@ export default async function LoanPage({ params }: { params: Promise<{ id: strin
         </section>
         <AmountDue page={page} />
       </div>
+      <ImportedSheetSection page={page} />
       <GoldLot page={page} />
       <div className="grid gap-4 lg:grid-cols-2">
         <SchemeRules page={page} />

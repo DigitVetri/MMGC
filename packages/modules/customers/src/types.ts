@@ -296,7 +296,7 @@ export interface ComplaintListQuery extends PageQuery<'dueDate' | 'createdAt' | 
 
 export interface CustomerLoanRow {
   id: string;
-  /** Running # is the UI's; this is the permanent S.No from the sheet (F1). */
+  /** The permanent S.No from the sheet. */
   legacySno: string | null;
   concernCode: string;
   type: LoanType;
@@ -320,15 +320,6 @@ export interface CustomerLoanRow {
   balancePending: ImportedPending | null;
   /** Imported loans: what the old sheet said (importer's loans.legacy_terms jsonb); null for native loans. */
   legacyTerms?: Record<string, unknown> | null;
-}
-
-/** F3: Gold / Unsecured / Bike / Car with counts and totals. */
-export interface LoanTypeSplitRow {
-  type: LoanType;
-  count: number;
-  principalPaise: bigint;
-  outstandingPaise: bigint;
-  interestDuePaise: bigint;
 }
 
 export interface CustomerOverview {

@@ -41,7 +41,6 @@ export default async function ImportBatchPage({ params, searchParams }: { params
   if (!isUuid(batchId)) notFound();
   const db = getDb();
   const t = await getTranslations('import');
-  const tc = await getTranslations('common');
   const tl = await getTranslations('loanTypes');
   const format = await getFormatter();
   let report;
@@ -349,15 +348,14 @@ export default async function ImportBatchPage({ params, searchParams }: { params
                   <table className="w-full text-sm" data-cards>
                     <thead className="bg-sunken text-left text-xs uppercase text-muted">
                       <tr>
-                        <th className="px-3 py-2">{tc('number')}</th><th className="px-3 py-2">{t('subtotals.where')}</th><th className="px-3 py-2">{t('subtotals.cid')}</th>
+                        <th className="px-3 py-2">{t('subtotals.where')}</th><th className="px-3 py-2">{t('subtotals.cid')}</th>
                         <th className="px-3 py-2">{t('subtotals.column')}</th><th className="px-3 py-2 text-right">{t('subtotals.sheetSays')}</th>
                         <th className="px-3 py-2 text-right">{t('subtotals.rowsAddUp')}</th><th className="px-3 py-2 text-right">{t('subtotals.difference')}</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {subtotals.rows.map((c, i) => (
+                      {subtotals.rows.map((c) => (
                         <tr key={`${c.sheet}-${c.rowNumber}-${c.column}`} className="border-t border-line">
-                          <td data-label={tc('number')} className="px-3 py-2 tabular-nums text-muted">{i + 1}</td>
                           <td data-label={t('subtotals.where')} className="px-3 py-2">{c.sheet} · {t('issues.row', { row: c.rowNumber })}</td>
                           <td data-label={t('subtotals.cid')} className="px-3 py-2">{c.cid ?? t('subtotals.wholeSheet')}</td>
                           <td data-label={t('subtotals.column')} className="px-3 py-2">{c.column}</td>
@@ -442,18 +440,17 @@ export default async function ImportBatchPage({ params, searchParams }: { params
                   <table className="w-full text-sm" data-cards>
                     <thead className="bg-sunken text-left text-xs uppercase text-muted">
                       <tr>
-                        <th className="px-3 py-2">{tc('number')}</th><th className="px-3 py-2">{t('issues.severity')}</th><th className="px-3 py-2">{t('issues.where')}</th>
+                        <th className="px-3 py-2">{t('issues.severity')}</th><th className="px-3 py-2">{t('issues.where')}</th>
                         <th className="px-3 py-2">{t('issues.whatWrong')}</th><th className="px-3 py-2">{t('issues.decision')}</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {issues.rows.map((i, n) => {
+                      {issues.rows.map((i) => {
                         const s = (i.suggestion ?? {}) as IssueSuggestion;
                         const res = i.resolution as { action: 'ACCEPT' | 'EXCLUDE' | 'MAP_ALIAS'; reason?: string | null; staffName?: string } | null;
                         const where = [i.sheet, i.rowNumber ? t('issues.row', { row: i.rowNumber }) : null, i.column].filter(Boolean).join(' · ') || '—';
                         return (
                           <tr key={i.id} className="border-t border-line align-top">
-                            <td data-label={tc('number')} className="px-3 py-2 tabular-nums text-muted">{(query.page! - 1) * PAGE_SIZE + n + 1}</td>
                             <td data-label={t('issues.severity')} className="px-3 py-2"><Badge tone={SEVERITY_TONE[i.severity]}>{t(`severity.${i.severity}`)}</Badge></td>
                             <td data-label={t('issues.where')} className="px-3 py-2 break-words">{where}</td>
                             <td data-label={t('issues.whatWrong')} className="px-3 py-2 text-left">

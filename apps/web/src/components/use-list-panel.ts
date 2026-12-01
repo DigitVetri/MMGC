@@ -10,7 +10,7 @@ const openedHere = new Map<string, string>();
 
 /**
  * List + side-panel state in the URL.
- * - open(id) pushes a history entry, so Back closes the panel (F2).
+ * - open(id) pushes a history entry, so Back closes the panel.
  * - replaceOpen(id) is used for ↑/↓ so history is not flooded.
  * - close() goes Back when open() pushed the entry, else replaces.
  * - Navigation never scrolls the list.

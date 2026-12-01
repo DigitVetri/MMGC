@@ -17,19 +17,15 @@ export interface DataTableProps<T> {
   getRowId: (row: T) => string;
   caption: string;
   emptyText: string;
-  numberLabel?: string;
   activeRowId?: string | null;
   sorting?: SortingState;
   onSortingChange?: (s: SortingState) => void;
   onRowOpen?: (id: string) => void;
   onOrderChange?: (ids: string[]) => void;
-  /** Server-paged lists: rows before this page, so the running # continues (page 2 of 50 starts at 51). */
-  rowNumberOffset?: number;
 }
 
 export function DataTable<T>({
-  columns, data, getRowId, caption, emptyText, numberLabel = '#', activeRowId, sorting, onSortingChange, onRowOpen, onOrderChange,
-  rowNumberOffset = 0,
+  columns, data, getRowId, caption, emptyText, activeRowId, sorting, onSortingChange, onRowOpen, onOrderChange,
 }: DataTableProps<T>) {
   const table = useReactTable({
     data,
@@ -61,7 +57,7 @@ export function DataTable<T>({
     el?.scrollIntoView?.({ block: 'nearest' });
   }, [activeRowId]);
 
-  const colCount = columns.length + 1;
+  const colCount = columns.length;
   return (
     <div ref={containerRef} className="overflow-auto rounded-xl border border-line bg-surface sm:max-h-[calc(100dvh-13rem)]">
       <table data-cards className="w-full border-collapse text-sm">
@@ -69,7 +65,6 @@ export function DataTable<T>({
         <thead className="sticky top-0 z-10 bg-sunken text-left text-xs uppercase tracking-wide text-muted">
           {table.getHeaderGroups().map((hg) => (
             <tr key={hg.id}>
-              <th scope="col" className="w-12 px-3 py-2.5 text-right font-semibold">{numberLabel}</th>
               {hg.headers.map((h) => {
                 const dir = h.column.getIsSorted();
                 const right = h.column.columnDef.meta?.align === 'right';
@@ -105,7 +100,7 @@ export function DataTable<T>({
               <td colSpan={colCount} className="px-3 py-10 text-center text-muted">{emptyText}</td>
             </tr>
           ) : (
-            rows.map((row, i) => (
+            rows.map((row) => (
               <tr
                 key={row.id}
                 data-row-id={row.id}
@@ -121,7 +116,6 @@ export function DataTable<T>({
                   onRowOpen && 'cursor-pointer hover:bg-sunken focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent',
                 )}
               >
-                <td data-label={numberLabel} className="px-3 py-2 text-right tabular-nums text-muted">{rowNumberOffset + i + 1}</td>
                 {row.getVisibleCells().map((c) => (
                   <td
                     key={c.id}

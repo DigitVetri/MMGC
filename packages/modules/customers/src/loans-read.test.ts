@@ -6,9 +6,8 @@ import { NotFoundError } from '@mmgc/platform';
 import { makeStaff, type TestStaff } from '@mmgc/platform/testing';
 import { getCustomer360Header } from './customer360';
 import { customerLoanSummaries } from './loan-summaries';
-import { getCustomerOverview, listCustomerLoans, loanTypeSplit, sumLoanTypeSplit } from './loans-read';
+import { getCustomerOverview, listCustomerLoans } from './loans-read';
 import { insertCustomer, insertLoan, makeStaffIn, seedBranchRow, seedConcernRow } from './test-fixtures';
-import type { CustomerLoanRow } from './types';
 
 let t: TestDb;
 let ops: TestStaff;
@@ -137,24 +136,6 @@ describe('I3: a booked native loan reads the same everywhere (accrued with its s
     const bad = await insertLoan(t.db, { customerId: c.id, concernId: grc.id, type: 'GOLD', subHead: 'GRC 7102', principal: 200n, pendingPrincipal: 200n, pendingInterest: 2n });
     await t.db.insert(loanEvents).values({ loanId: bad.id, seq: 2, kind: 'PAYMENT', eventDate: '2026-11-10', principalPaise: 0n, interestPaise: 0n });
     expect((await customerLoanSummaries(t.db, ops.actor, [c.id])).get(c.id)).toEqual({ loans: 2, openLoans: 2, outstandingPaise: 303n, unreadableLoans: 1 });
-  });
-});
-
-describe('loanTypeSplit (F3)', () => {
-  it('lists Gold / Unsecured / Bike / Car in order with zero rows, counts and totals', async () => {
-    const split = loanTypeSplit(await listCustomerLoans(t.db, ops.actor, custId));
-    expect(split).toEqual([
-      { type: 'GOLD', count: 2, principalPaise: 15_000_000n, outstandingPaise: 13_000_000n, interestDuePaise: 120_149n },
-      { type: 'UNSECURED', count: 1, principalPaise: 100_000n, outstandingPaise: 0n, interestDuePaise: 0n },
-      { type: 'BIKE', count: 1, principalPaise: 6_000_000n, outstandingPaise: 2_500_000n, interestDuePaise: 0n },
-      { type: 'CAR', count: 0, principalPaise: 0n, outstandingPaise: 0n, interestDuePaise: 0n },
-    ]);
-    expect(sumLoanTypeSplit(split)).toEqual({ count: 4, principalPaise: 21_100_000n, outstandingPaise: 15_500_000n, interestDuePaise: 120_149n });
-  });
-  it('is all zeros for no loans', () => {
-    const split = loanTypeSplit([] as CustomerLoanRow[]);
-    expect(split.map((s) => s.type)).toEqual(['GOLD', 'UNSECURED', 'BIKE', 'CAR']);
-    expect(split.every((s) => s.count === 0 && s.principalPaise === 0n)).toBe(true);
   });
 });
 
