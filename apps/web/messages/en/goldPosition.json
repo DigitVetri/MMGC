@@ -1,0 +1,8 @@
+{
+  "title": "Gold position",
+  "subtitle": "Gold held by location, concern, purity and status.",
+  "card": {
+    "title": "Gold held",
+    "open": "Open the gold position"
+  }
+}

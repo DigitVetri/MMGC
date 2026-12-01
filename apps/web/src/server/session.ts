@@ -3,12 +3,12 @@ import { cache } from 'react';
 import { cookies } from 'next/headers';
 import { notFound, redirect } from 'next/navigation';
 import {
-  AUTH, ForbiddenError, actorFromSession, can, getSessionContext, type Actor, type Permission, type SessionContext,
+  AUTH, ForbiddenError, actorFromSession, can, getSessionContext, isDeviceId, newDeviceId, type Actor, type Permission, type SessionContext,
 } from '@mmgc/platform';
 import { getDb } from './db';
 import { isSecureCookie } from './env';
 import { getRequestInfo } from './request';
-import { sessionCookieName } from './security-headers';
+import { deviceCookieName, sessionCookieName } from './security-headers';
 
 export type CurrentUser = SessionContext & { actor: Actor };
 
@@ -62,4 +62,22 @@ export async function clearSessionCookie(): Promise<void> {
 
 export async function currentToken(): Promise<string | null> {
   return (await cookies()).get(sessionCookie())?.value ?? null;
+}
+
+/** Stage 4: how long a phone keeps its device id (the browser maximum, 400 days). */
+export const DEVICE_COOKIE_MAX_AGE = 400 * 24 * 3600;
+
+/**
+ * Stage 4: this browser's server-made device id — the mmgc_device cookie, created here (random, httpOnly) when absent or
+ * malformed. Called at sign-in; the id is copied to the session (sessions.device_id → actor.deviceId), so custody's
+ * "another device" rule never trusts a value from a request body.
+ */
+export async function ensureDeviceCookie(): Promise<string> {
+  const jar = await cookies();
+  const name = deviceCookieName(isSecureCookie());
+  const cur = jar.get(name)?.value;
+  if (isDeviceId(cur)) return cur;
+  const id = newDeviceId();
+  jar.set(name, id, { ...cookieOptions(), maxAge: DEVICE_COOKIE_MAX_AGE });
+  return id;
 }

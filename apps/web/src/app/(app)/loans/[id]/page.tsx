@@ -7,6 +7,7 @@ import { getLoanPage, type LoanPageData } from '@mmgc/lending';
 import { NotFoundError, can } from '@mmgc/platform';
 import { Alert, PageHeader, buttonClass } from '@mmgc/ui';
 import { getDb } from '@/server/db';
+import { CustodySection } from './custody-section';
 import { requireUser } from '@/server/session';
 import { AmountDue, GoldLot, ImportedSheetSection, LoanDocuments, LoanEvents, LoanSummary, SchemeRules } from '../loan-sections';
 
@@ -44,6 +45,8 @@ export default async function LoanPage({ params }: { params: Promise<{ id: strin
       </div>
       <ImportedSheetSection page={page} />
       <GoldLot page={page} />
+      {/* Stage 4 slot (track A). */}
+      <CustodySection actor={user.actor} lot={page.loan.goldLot} />
       <div className="grid gap-4 lg:grid-cols-2">
         <SchemeRules page={page} />
         <div className="space-y-4">

@@ -1,0 +1,41 @@
+{
+  "title": "Hand-overs",
+  "subtitle": "Gold to receive, hand-overs you started and lots you hold.",
+  "lotsTitle": "Gold lots",
+  "lotsSubtitle": "Find a lot by lot number, loan number or customer.",
+  "lotTitle": "Gold lot",
+  "handoverNewTitle": "Hand over gold",
+  "handoverTitle": "Receive gold",
+  "freezeTitle": "Frozen lot",
+  "toleranceUnset": "No weight tolerance is set, so any difference freezes the lot. An MD can set it in Settings.",
+  "search": {
+    "group": "Gold lots",
+    "frozen": "Frozen"
+  },
+  "loanSection": {
+    "title": "Custody",
+    "open": "Open the lot's custody record",
+    "noLot": "This loan has no gold lot yet."
+  },
+  "settings": {
+    "title": "Hand-overs and freezes",
+    "desc": "Weight tolerance, hand-over reminders, counter to locker, and unfreeze rules."
+  },
+  "actionItems": {
+    "handoverPending": "Receive hand-over {ref} (lot {lotNo})",
+    "handoverOverdue": "Hand-over {ref} (lot {lotNo}) is still waiting to be received",
+    "toLocker": "Put lot {lotNo} in a locker",
+    "counterOverdue": "Lot {lotNo} is still at the counter",
+    "lotFrozen": "Lot {lotNo} is frozen: investigate it",
+    "unfreezeToDecide": "Decide the unfreeze of lot {lotNo}",
+    "transitOverdue": "Lot {lotNo} has been on the road too long",
+    "syncConflict": "Lot {lotNo}: an offline action did not match. Check it",
+    "locationUnavailable": "Lot {lotNo} moved without a phone location. Check the reason",
+    "auditDue": "Surprise audit {ref} is due",
+    "auditToCountersign": "Countersign surprise audit {ref}",
+    "auditOverdue": "Surprise audit {ref} is overdue",
+    "auditReport": "Surprise audit {ref} is complete. Read the report",
+    "settingsMissing": "An MD must set {setting} in Settings",
+    "openingToRegister": "Register the gold of imported loan {subHead}"
+  }
+}

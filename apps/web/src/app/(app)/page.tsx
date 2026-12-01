@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { redirect } from 'next/navigation';
 import { getFormatter, getTranslations } from 'next-intl/server';
 import { Alert, Card, CardHeader, EmptyState, Money, PageHeader } from '@mmgc/ui';
 import { todayIST } from '@mmgc/domain';
@@ -6,10 +7,14 @@ import { currentGoldRates, pendingGoldRatesFor } from '@mmgc/lending';
 import { getSetting, listMyActionItems } from '@mmgc/platform';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
+import { landsOnField } from '@/nav';
+import { GoldPositionCard } from './_home/gold-position-card';
 import { MarkDone } from './_home/mark-done';
 
 export default async function HomePage({ searchParams }: { searchParams: Promise<{ notice?: string }> }) {
   const user = await requireUser();
+  // Stage 4: a field runner's home is the phone-first /field screen.
+  if (landsOnField(user.roles)) redirect('/field');
   const t = await getTranslations('home');
   const tc = await getTranslations('common');
   const tAll = await getTranslations();
@@ -73,6 +78,9 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
           </ul>
         )}
       </Card>
+
+      {/* Stage 4 slot (track D). */}
+      <GoldPositionCard actor={user.actor} />
 
       <Card>
         <CardHeader title={t('ratesTitle')} />

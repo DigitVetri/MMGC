@@ -1,0 +1,14 @@
+{
+  "title": "Insurance",
+  "subtitle": "Policies covering the gold, and the daily check.",
+  "settings": {
+    "title": "Insurance check",
+    "desc": "How the gold is valued against the cover, and when to warn."
+  },
+  "actionItems": {
+    "exceedsCover": "Gold held is above the insurance cover ({coverage})",
+    "expiring": "Insurance policy {policyNo} expires on {date}",
+    "noPolicy": "No insurance policy covers {coverage}",
+    "checkBlocked": "The insurance check could not run: {reason}"
+  }
+}

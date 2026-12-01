@@ -44,4 +44,13 @@ export const E2E = {
   viewOps: { name: 'Vasanth Viewer Operations', mobile: '9000000018', pin: '482915', roles: ['OPERATIONS'] },
   viewAppraiser: { name: 'Vani Viewer Appraiser', mobile: '9000000019', pin: '482915', roles: ['APPRAISER'], totpSecret: 'OZQW42LBOBYHEYLJ' },
   viewAccounts: { name: 'Varun Viewer Accounts', mobile: '9000000020', pin: '482915', roles: ['ACCOUNTS'], totpSecret: 'ORUWK53BMNRW65LO' },
+  /**
+   * Stage 4 users (contracts): two Locker people in different branches (HO, B2 — the branch-to-branch runner leg) and a
+   * field runner. PIN only (Q17 — 2-step for Locker staff — is open). Each signs in on its own browser context: its own
+   * mmgc_device cookie, so "another person on another device" holds. The existing OH, MD, appraiser and Compliance
+   * users complete the cast.
+   */
+  locker1: { name: 'Latha Locker', mobile: '9000000021', pin: '482915', roles: ['LOCKER'] },
+  locker2: { name: 'Lokesh Locker B2', mobile: '9000000022', pin: '482915', roles: ['LOCKER'], branch: 'B2' },
+  runner: { name: 'Raju Runner', mobile: '9000000023', pin: '482915', roles: ['FIELD_RUNNER'] },
 } satisfies Record<string, E2EUser>;

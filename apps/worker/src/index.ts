@@ -13,6 +13,7 @@ import { s3BackupStore } from './s3-store';
 import { WORKFLOW_ESCALATE_CRON, WORKFLOW_ESCALATE_JOB, runWorkflowEscalation } from './jobs/workflow-escalate';
 import { LOAN_DOCUMENTS_CRON, LOAN_DOCUMENTS_JOB, runLoanDocumentsJob } from './jobs/loan-documents';
 import { LEDGER_OPENING_BALANCES_CRON, LEDGER_OPENING_BALANCES_JOB, runLedgerOpeningBalancesJob } from './jobs/ledger-opening-balances';
+import { CUSTODY_JOBS } from './jobs/custody-jobs';
 
 const url = process.env.DATABASE_URL;
 if (!url) throw new Error('DATABASE_URL is not set');
@@ -50,6 +51,8 @@ const jobs: { name: string; cron: string; queue: Omit<PgBoss.Queue, 'name'>; run
     name: LEDGER_OPENING_BALANCES_JOB, cron: LEDGER_OPENING_BALANCES_CRON, queue: { retryLimit: 0, expireInSeconds: 300 },
     run: () => runLedgerOpeningBalancesJob(db),
   },
+  // Stage 4: custody-handover-watch, custody-transit-watch, custody-audit-watch, insurance-check (jobs/custody-jobs.ts).
+  ...CUSTODY_JOBS.map((j) => ({ name: j.name, cron: j.cron, queue: j.queue, run: () => j.run(db) })),
 ];
 
 // D10: in production the worker must not run as a superuser or the table owner (it could switch off the guards).

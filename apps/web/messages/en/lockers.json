@@ -1,0 +1,10 @@
+{
+  "title": "Lockers",
+  "subtitle": "Each branch's counter and lockers, and the gold in them.",
+  "openingTitle": "Imported gold",
+  "openingSubtitle": "Register the gold of imported loans; a second person confirms it.",
+  "settings": {
+    "title": "Imported gold",
+    "desc": "What happens when an opening weighing differs from the GOLD MASTERSHEET."
+  }
+}

@@ -221,6 +221,9 @@ importers:
       '@mmgc/ai':
         specifier: workspace:*
         version: link:../../packages/modules/ai
+      '@mmgc/custody':
+        specifier: workspace:*
+        version: link:../../packages/modules/custody
       '@mmgc/customers':
         specifier: workspace:*
         version: link:../../packages/modules/customers
@@ -351,6 +354,9 @@ importers:
       '@aws-sdk/lib-storage':
         specifier: ^3.1178.0
         version: 3.1178.0(@aws-sdk/client-s3@3.1178.0)
+      '@mmgc/custody':
+        specifier: workspace:*
+        version: link:../../packages/modules/custody
       '@mmgc/customers':
         specifier: workspace:*
         version: link:../../packages/modules/customers

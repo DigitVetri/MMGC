@@ -8,6 +8,10 @@ import {
   ApprovalLimitsForm, CashLimitsForm, CompanyForm, CustomerLimitsForm, DefaultLanguageForm, FlaggedLoanPolicyForm, ImportRetentionForm,
   LoanSeriesForm, LtvBandsForm, PuritiesForm, SlaForm, TemplatesForm, UploaderMayVerifyForm,
 } from './settings-forms';
+import { CustodyAuditSettings } from './custody/audit-settings';
+import { CustodyHandoverSettings } from './custody/handover-settings';
+import { CustodyTransitSettings } from './custody/transit-settings';
+import { InsuranceSettings } from './custody/insurance-settings';
 
 export default async function SettingsPage() {
   await requireUser({ permission: 'settings.manage' });
@@ -22,6 +26,7 @@ export default async function SettingsPage() {
       meta: { version: row.version, updatedBy: row.updatedBy, updatedAt: row.updatedAt?.toISOString() ?? null },
     };
   };
+  const isSet = (key: SettingKey) => list.find((r) => r.key === key)?.value != null;
   const section = (title: string, desc: string, form: React.ReactNode) => (
     <Card>
       <CardHeader title={title} />
@@ -53,6 +58,15 @@ export default async function SettingsPage() {
       ))}
       {section(t('lending.escalationTitle'), t('lending.escalationDesc'), (
         <Link href="/admin/workflow#escalation" className={buttonClass('secondary')}>{t('lending.escalationLink')}</Link>
+      ))}
+      {/* Stage 4: the Custody section — one slot per track (A hand-overs, B audits, C transit, D insurance). */}
+      {section(t('custody.title'), t('custody.desc'), (
+        <div className="space-y-6">
+          <CustodyHandoverSettings isSet={isSet} />
+          <CustodyAuditSettings isSet={isSet} />
+          <CustodyTransitSettings isSet={isSet} />
+          <InsuranceSettings isSet={isSet} />
+        </div>
       ))}
       {/* Checklists have their own editor (one card per request type), owned by the documents module. */}
       {section(td('title'), td('subtitle'), (

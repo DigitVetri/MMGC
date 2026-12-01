@@ -1,0 +1,9 @@
+{
+  "title": "Locker audits",
+  "subtitle": "Surprise audits of the lockers and their reports.",
+  "detailTitle": "Locker audit",
+  "settings": {
+    "title": "Surprise audits",
+    "desc": "How often, how many lots, when, and who countersigns."
+  }
+}

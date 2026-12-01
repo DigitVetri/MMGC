@@ -4,7 +4,7 @@
 import { randomBytes, createHash } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { and, eq, sql } from 'drizzle-orm';
-import { createTestDb, insertTestGoldLot, insertTestScheme, type TestDb } from './testing';
+import { createTestDb, insertTestGoldLot, insertTestScheme, moveTestGoldLot, type TestDb } from './testing';
 import type { DbOrTx, Tx } from './client';
 import {
   appraisals, branches, concerns, counters, custodyEvents, custodyHandovers, custodyLocations, custodyOfflineActions, customers, goldLotChanges,
@@ -30,7 +30,7 @@ let md: string;
 let compliance: string;
 let scheme: { schemeId: string; schemeVersion: number };
 let lotN = 800_000;
-let hoN = 0;
+let hoN = 900_000; // clear of the custody.handover counter used by moveTestGoldLot
 const DEV_A = 'device-aaaaaaaaaaaaaaaa';
 const DEV_B = 'device-bbbbbbbbbbbbbbbb';
 const PHOTO = ['vault/gold-lots/x/custody/y/1.jpg'];
@@ -459,5 +459,16 @@ describe('offline actions are append-only and a conflict names its reason', () =
     await t.db.insert(custodyOfflineActions).values({ ...base, result: 'CONFLICT', conflictReason: 'LOT_MOVED' });
     await expect(t.db.insert(custodyOfflineActions).values({ ...base, result: 'CONFLICT', conflictReason: 'LOT_MOVED' })).rejects.toSatisfy(isUniqueViolation); // replay = no-op
     await expect(t.db.update(custodyOfflineActions).set({ conflictReason: 'x' }).where(eq(custodyOfflineActions.id, base.id))).rejects.toSatisfy(isRaisedException);
+  });
+});
+
+describe('test helpers (seeds)', () => {
+  it('moveTestGoldLot writes a received hand-over and its event: counter → locker → runner → locker', async () => {
+    const lot = await newLot();
+    await moveTestGoldLot(t.db, lot.id, { locationId: lockerId, staffId: locker1 }, { giverStaffId: appraiser });
+    await moveTestGoldLot(t.db, lot.id, { staffId: runner }, { giverStaffId: locker2 });
+    expect(await lotRow(lot.id)).toMatchObject({ location: 'STAFF', holderStaffId: runner, lastEventSeq: 3 });
+    await moveTestGoldLot(t.db, lot.id, { locationId: lockerId, staffId: locker2 }, { giverStaffId: runner });
+    expect(await lotRow(lot.id)).toMatchObject({ location: 'LOCKER', locationId: lockerId, holderStaffId: locker2, lastEventSeq: 4 });
   });
 });

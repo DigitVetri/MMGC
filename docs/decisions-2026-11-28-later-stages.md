@@ -27,6 +27,13 @@
 - 1 Dec 2026 — product owner: list behaviour "back keeps your place and highlights the opened row" (formerly F2) stays, as a normal list behaviour.
 - 1 Dec 2026 — product owner: an imported loan's page shows a read-only "From the imported sheet" section (what the import stored: sheet and row, Int/EMI, closing, due now, LTV, remarks, the pending principal/interest split, ROI, months due, last paid), same permission and branch scope as the loan page.
 
+## Decisions 1 Dec 2026 (Stage 4)
+Product-owner answers to the Stage 4 (gold custody) open questions (`s4-open-questions.md`). Every other Stage 4 rule stays a required MD setting with no default.
+- **Q14 — gold of imported loans:** yes. In Stage 4 a Locker person (or OH) registers an **opening lot** for each imported open gold loan (gross and net per purity, jewel counts and descriptions, at least one photo); a second person confirms it on their own phone, which creates the lot, its OPENING custody event and the loan's lot link in one transaction. A sheet weight that differs from the opening weighing is flagged to the OH (FLAG_TO_OH is the recommended choice; `custody.openingLots` stays a required MD setting).
+- **Q9 — offline scope:** only the runner's own steps work without a signal (checkpoints, starting a delivery, receiving a hand-over already on the phone). Staff-to-staff hand-overs need a signal.
+- **Q7 — unfreezing:** the OH proposes with an investigation note and a verification weighing; a **different person, an MD,** confirms. Staff involved in the hand-over that froze the lot are excluded. A reference correction (the original weighing was wrong) is allowed only with the MD's confirmation and a written reason.
+- **Q1 — weight tolerance:** the tolerance in mg starts at 0, so any difference freezes the lot until the MDs set a tolerance (decided 28 Nov, confirmed). Hand-overs keep working while it is unset; the hand-over screens say "any difference freezes".
+
 ## Decisions 30 Nov 2026 (Stage 3a review)
 Product-owner answers to the Stage 3a final review's questions.
 - **Q1 — closing an approved request before payout:** an OH or MD who is not the raiser may close an approved gold-loan request before its payout, with a reason. It is audited and the request's appraisal is freed.

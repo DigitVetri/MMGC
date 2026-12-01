@@ -9,6 +9,7 @@ import { runAction } from '@/server/action';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
 import { loadCustomerPage } from '../customers/list-rows';
+import { searchGoldLots, type GlobalSearchLot } from './gold-lot-results';
 
 export interface GlobalSearchCustomer {
   id: string;
@@ -24,6 +25,8 @@ export interface GlobalSearchResult {
   /** All customer matches (the list shows the first page; the rest are in the customers screen's own search). */
   customersTotal: number;
   staff: { id: string; name: string; mobile: string; roles: Role[] }[];
+  /** Stage 4 slot: gold lots (track A). */
+  lots?: GlobalSearchLot[];
 }
 
 const GLOBAL_SEARCH_LIMIT = 20;
@@ -41,9 +44,10 @@ export async function globalSearchAction(input: { q: string }): Promise<ActionSt
     if (!parsed.success) throw new ValidationError((await getTranslations('search'))('typeMore'));
     const { q } = parsed.data;
     const db = getDb();
-    const [customers, staff] = await Promise.all([
+    const [customers, staff, lots] = await Promise.all([
       can(user.actor, 'customers.view') ? loadCustomerPage(db, user.actor, { text: q, page: 1 }) : Promise.resolve(null),
       can(user.roles, 'search.staff') ? listStaff(db, { q, includeInactive: true }) : Promise.resolve([]),
+      searchGoldLots(db, user.actor, q),
     ]);
     return {
       data: {
@@ -52,6 +56,7 @@ export async function globalSearchAction(input: { q: string }): Promise<ActionSt
         })),
         customersTotal: customers?.total ?? 0,
         staff: staff.slice(0, GLOBAL_SEARCH_LIMIT).map((s) => ({ id: s.id, name: s.name, mobile: s.mobile, roles: s.roles })),
+        lots: lots.slice(0, GLOBAL_SEARCH_LIMIT),
       },
     };
   });

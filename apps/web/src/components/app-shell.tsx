@@ -4,8 +4,8 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
-  BookOpenText, Building2, ClipboardCheck, Coins, Contact, FileText, Gem, HandCoins, Handshake, Inbox, Menu, MessageSquareWarning,
-  Percent, ScrollText, Search, Settings, Upload, UserRound, Users, Wallet, Workflow, X,
+  Archive, BookOpenText, Building2, ClipboardCheck, ClipboardList, Coins, Contact, FileText, Gem, HandCoins, Handshake, Inbox, Lock, MapPin, Menu,
+  MessageSquareWarning, Package, Percent, PieChart, ScrollText, Search, Settings, ShieldCheck, Truck, Upload, UserRound, Users, Vault, Wallet, Workflow, X,
 } from 'lucide-react';
 import { cn } from '@mmgc/ui';
 import { GLOBAL_SEARCH_EVENT, stashGlobalSearch } from '@/lib/global-search';
@@ -18,17 +18,20 @@ const ICONS = {
   percent: Percent, settings: Settings, scroll: ScrollText,
   contact: Contact, complaint: MessageSquareWarning, handshake: Handshake, upload: Upload,
   loan: HandCoins, approval: ClipboardCheck, wallet: Wallet, ledger: BookOpenText, workflow: Workflow, template: FileText, gem: Gem,
+  vault: Vault, package: Package, chart: PieChart, audit: ClipboardList, lock: Lock, shield: ShieldCheck, truck: Truck, mapPin: MapPin, archive: Archive,
 } satisfies Record<IconName, unknown>;
 
 export interface ShellNavItem {
   href: string;
   label: string;
   icon: IconName;
-  section: 'work' | 'manage';
+  section: 'work' | 'custody' | 'manage';
 }
 
 export interface ShellLabels {
   work: string;
+  /** Stage 4: "Gold & custody". */
+  custody: string;
   manage: string;
   search: string;
   searchLabel: string;
@@ -122,17 +125,20 @@ export function AppShell({
     }
   };
 
-  const isActive = (href: string) => (href === '/' ? pathname === '/' : pathname.startsWith(href));
+  // The most specific item wins (Stage 4: /custody and /custody/lots both match /custody/lots/…; only one is current).
+  const matches = (href: string) => (href === '/' ? pathname === '/' : pathname === href || pathname.startsWith(`${href}/`));
+  const activeHref = nav.filter((i) => matches(i.href)).sort((a, b) => b.href.length - a.href.length)[0]?.href;
+  const isActive = (href: string) => href === activeHref;
 
   const navList = (
     <nav aria-label={labels.main} className="flex-1 space-y-6 overflow-y-auto px-3 py-4">
-      {(['work', 'manage'] as const).map((section) => {
+      {(['work', 'custody', 'manage'] as const).map((section) => {
         const items = nav.filter((i) => i.section === section);
         if (items.length === 0) return null;
         return (
           <div key={section}>
             <p className="px-3 pb-2 text-xs font-semibold uppercase tracking-wider text-muted">
-              {section === 'work' ? labels.work : labels.manage}
+              {section === 'work' ? labels.work : section === 'custody' ? labels.custody : labels.manage}
             </p>
             <ul className="space-y-1">
               {items.map((i) => {

@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { createDb, type Db, type DbOrTx, type Tx } from '../client';
-import { custodyEvents, custodyLocations, goldLots, schemeVersions, schemes } from '../schema';
+import { custodyEvents, custodyHandovers, custodyLocations, counters, goldLots, schemeVersions, schemes } from '../schema';
 import { TEMPLATE_DB, adminUrl, urlFor } from './global-setup';
 
 export interface TestDb {
@@ -105,5 +105,46 @@ export async function insertTestGoldLot(
     const [placed] = await tx.update(goldLots).set({ lastEventSeq: 1 }).where(eq(goldLots.id, lot!.id)).returning();
     if (opts.alsoInTx) await opts.alsoInTx(tx, placed!);
     return placed!;
+  });
+}
+
+/**
+ * Test-only (Stage 4, seeds and DB tests): a received TRANSFER hand-over of a lot from where it is to `to` (a counter /
+ * locker with the receiving person, or a person), with its HANDOVER event at the reference weight, in one transaction —
+ * what the kernel does on a matched receipt. Giver and receiver are different people on different (made-up) devices.
+ * App code goes through startHandover / receiveHandover.
+ */
+export async function moveTestGoldLot(
+  db: DbOrTx,
+  lotId: string,
+  to: { locationId: string; staffId: string } | { staffId: string },
+  opts: { giverStaffId: string },
+): Promise<void> {
+  await db.transaction(async (tx) => {
+    const [l] = await tx.select().from(goldLots).where(eq(goldLots.id, lotId)).for('update');
+    if (!l) throw new Error('lot not found');
+    const from = l.location === 'STAFF'
+      ? { fromKind: 'STAFF' as const, fromLocationId: null, fromStaffId: l.holderStaffId! }
+      : { fromKind: 'LOCATION' as const, fromLocationId: l.locationId!, fromStaffId: opts.giverStaffId };
+    const toLoc = 'locationId' in to ? to.locationId : null;
+    const toSide = { toKind: toLoc ? ('LOCATION' as const) : ('STAFF' as const), toLocationId: toLoc, toStaffId: to.staffId };
+    const [n] = await tx.update(counters).set({ nextValue: sql`${counters.nextValue} + 1` }).where(eq(counters.name, 'custody.handover'))
+      .returning({ v: counters.nextValue });
+    const [h] = await tx.insert(custodyHandovers).values({
+      ref: `HO${String(n!.v - 1).padStart(6, '0')}`, lotId, purpose: 'TRANSFER', ...from, ...toSide, giverDeviceId: 'seed-device-giver-0001',
+      referenceGrossMg: l.referenceGrossMg, referenceNetMg: l.referenceNetMg,
+    }).returning();
+    const [e] = await tx.insert(custodyEvents).values({
+      lotId, seq: l.lastEventSeq + 1, kind: 'HANDOVER', handoverId: h!.id, ...from, ...toSide, weighedGrossMg: l.referenceGrossMg, weightSource: 'SCALE',
+      referenceGrossMg: l.referenceGrossMg, referenceNetMg: l.referenceNetMg, differenceMg: 0, toleranceMg: 0, withinTolerance: true,
+      photoKeys: l.referencePhotoKeys.length ? l.referencePhotoKeys : [`vault/gold-lots/${lotId}/reference/1.jpg`], deviceId: 'seed-device-receiver-01',
+      recordedBy: to.staffId,
+    }).returning();
+    let location: 'STAFF' | 'COUNTER' | 'LOCKER' = 'STAFF';
+    if (toLoc) location = (await tx.select({ kind: custodyLocations.kind }).from(custodyLocations).where(eq(custodyLocations.id, toLoc)))[0]!.kind as 'LOCKER';
+    await tx.update(goldLots).set({ location, locationId: toLoc, holderStaffId: to.staffId, lastEventSeq: e!.seq }).where(eq(goldLots.id, lotId));
+    await tx.update(custodyHandovers).set({
+      status: 'RECEIVED', receivedBy: to.staffId, receivedDeviceId: 'seed-device-receiver-01', receivedAt: new Date(), receiveEventId: e!.id,
+    }).where(eq(custodyHandovers.id, h!.id));
   });
 }

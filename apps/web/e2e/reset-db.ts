@@ -29,8 +29,10 @@ await db.insert(settings).values({ key: 'approval.limits', version: 1, value: { 
 const [ho] = await db.insert(branches).values({ code: 'HO', name: 'Head Office', address: 'Coimbatore' }).returning();
 const [b2] = await db.insert(branches).values({ code: 'B2', name: 'Tiruppur', address: 'Tiruppur' }).returning();
 await db.insert(concerns).values([{ code: 'AP', name: 'AP' }, { code: 'GRC', name: 'GRC' }, { code: 'MAX', name: 'MAX' }]);
-const DEPARTMENT: Record<string, 'LEADERSHIP' | 'IT' | 'COMPLIANCE' | 'OPERATIONS' | 'COLLECTION' | 'APPRAISAL' | 'ACCOUNTS'> = {
+const DEPARTMENT: Record<string, 'LEADERSHIP' | 'IT' | 'COMPLIANCE' | 'OPERATIONS' | 'COLLECTION' | 'APPRAISAL' | 'ACCOUNTS' | 'LOCKER'> = {
   MD: 'LEADERSHIP', OH: 'LEADERSHIP', IT_ADMIN: 'IT', COMPLIANCE: 'COMPLIANCE', OPERATIONS: 'OPERATIONS', APPRAISER: 'APPRAISAL', ACCOUNTS: 'ACCOUNTS',
+  // Stage 4: Locker staff; a field runner sits with Operations (there is no runner department).
+  LOCKER: 'LOCKER', FIELD_RUNNER: 'OPERATIONS',
 };
 for (const u of Object.values(E2E) as E2EUser[]) {
   const roles: readonly string[] = u.roles;

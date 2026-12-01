@@ -6,10 +6,10 @@
 // are pinned to the approved 916 rate of today (G-2), so a submit on them passes the gold-rate checks.
 import { createHash, randomInt, randomUUID } from 'node:crypto';
 import {
-  and, appraisalGoldRates, appraisals, approvalChainVersions, branches, concerns, createDb, desc, goldRates, customers, documentTemplateVersions, documents, eq, generatedDocuments, goldLots, inArray, jewels,
+  and, appraisalGoldRates, appraisals, approvalChainVersions, branches, concerns, createDb, desc, goldRates, customers, documentTemplateVersions, documents, eq, generatedDocuments, inArray, jewels,
   loanEvents, loans, max, requests, schemeVersions, schemes, settings, staff,
 } from '@mmgc/db';
-import { TEST_SCHEME_CONFIG_V2 } from '@mmgc/db/testing';
+import { TEST_SCHEME_CONFIG_V2, insertTestGoldLot } from '@mmgc/db/testing';
 import { todayIST } from '@mmgc/domain';
 import { E2E_DATABASE_URL } from './env';
 import { ensureFinalAgreement } from './agreement-seed';
@@ -122,16 +122,22 @@ export async function seedGoldLoan(): Promise<GoldLoanSeed> {
 
     // A booked-looking loan on a second (used) appraisal: gold lot, jewels, DISBURSAL event, agreement PDF.
     const used = await appraisal('USED');
-    const [lot] = await db.insert(goldLots).values({
+    // Stage 4: the lot with its INTAKE (at the HO counter, held by the appraiser) and the loan pointing at it, in one transaction.
+    const subHead = `E2EF E${run}`;
+    let loan: typeof loans.$inferSelect | undefined;
+    const lot = await insertTestGoldLot(db, {
       lotNo: `LOT${randomInt(100_000_000, 999_999_999)}`, ownerKind: 'LOAN', customerId: c!.id, branchId: ho!.id, referenceGrossMg: 20_500,
       referenceNetMg: 20_000, referencePhotoKeys: [`vault/gold-lots/e2e-${run}/reference/1.png`],
-    }).returning();
-    for (const j of used.jewels) await db.update(jewels).set({ goldLotId: lot!.id }).where(eq(jewels.id, j.id));
-    const subHead = `E2EF E${run}`;
-    const [loan] = await db.insert(loans).values({
-      customerId: c!.id, concernId: concern!.id, type: 'GOLD', subHead, principalPaise: 9_000_000n, source: 'NATIVE', loanDate: '2026-11-02',
-      schemeId: schemeA, schemeVersion: 1, appraisalId: used.id, goldLotId: lot!.id, createdBy: ops!.id,
-    }).returning();
+    }, {
+      holderStaffId: appraiser!.id,
+      alsoInTx: async (tx, l) => {
+        [loan] = await tx.insert(loans).values({
+          customerId: c!.id, concernId: concern!.id, type: 'GOLD', subHead, principalPaise: 9_000_000n, source: 'NATIVE', loanDate: '2026-11-02',
+          schemeId: schemeA, schemeVersion: 1, appraisalId: used.id, goldLotId: l.id, createdBy: ops!.id,
+        }).returning();
+      },
+    });
+    for (const j of used.jewels) await db.update(jewels).set({ goldLotId: lot.id }).where(eq(jewels.id, j.id));
     await db.insert(loanEvents).values({
       loanId: loan!.id, seq: 1, kind: 'DISBURSAL', eventDate: '2026-11-02', principalPaise: 9_000_000n, createdBy: ops!.id,
       payload: { requestId: randomUUID(), payoutId: randomUUID(), mode: 'CASH', ledgerTransactionId: randomUUID() },

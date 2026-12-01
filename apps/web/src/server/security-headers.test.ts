@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildCsp, isSecureMode, newNonce, responseSecurityHeaders, sessionCookieName } from './security-headers';
+import { buildCsp, deviceCookieName, isSecureMode, newNonce, responseSecurityHeaders, sessionCookieName } from './security-headers';
 
 const directives = (csp: string) => Object.fromEntries(csp.split(';').map((d) => d.trim()).filter(Boolean).map((d) => {
   const [k, ...v] = d.split(/\s+/);
@@ -58,5 +58,8 @@ describe('secure mode and the session cookie name', () => {
   it('uses the __Host- prefix in secure mode (Secure, Path=/, no Domain) and a plain name for local http', () => {
     expect(sessionCookieName(true)).toBe('__Host-mmgc_session');
     expect(sessionCookieName(false)).toBe('mmgc_session');
+    // Stage 4: the device id cookie follows the same rule.
+    expect(deviceCookieName(true)).toBe('__Host-mmgc_device');
+    expect(deviceCookieName(false)).toBe('mmgc_device');
   });
 });
