@@ -406,6 +406,8 @@ export const lockerAuditItems = pgTable(
     locationId: uuid('location_id').notNull().references(() => custodyLocations.id),
     result: auditItemResultEnum('result'),
     eventId: uuid('event_id').references((): AnyPgColumn => custodyEvents.id),
+    /** MOVED (decision 1 Dec): the custody event that put the lot where it now is — its last event when recorded. */
+    movedEventId: uuid('moved_event_id').references((): AnyPgColumn => custodyEvents.id),
     note: text('note'),
     recordedBy: uuid('recorded_by').references(() => staff.id),
     recordedAt: ts('recorded_at'),
@@ -417,6 +419,7 @@ export const lockerAuditItems = pgTable(
     unique('locker_audit_items_audit_lot').on(t.auditId, t.lotId),
     check('locker_audit_items_recorded', sql`(${t.result} IS NULL) = (${t.recordedBy} IS NULL) AND (${t.result} IS NULL) = (${t.recordedAt} IS NULL)`),
     check('locker_audit_items_event', sql`(${t.result} IN ('MATCH', 'MISMATCH')) = (${t.eventId} IS NOT NULL)`),
+    check('locker_audit_items_moved', sql`(${t.result}::text = 'MOVED') = (${t.movedEventId} IS NOT NULL)`),
     check('locker_audit_items_missing_note', sql`${t.result} IS DISTINCT FROM 'MISSING' OR length(trim(coalesce(${t.note}, ''))) > 0`),
     check('locker_audit_items_countersigned', sql`(${t.countersignedBy} IS NULL) = (${t.countersignedAt} IS NULL)
       AND (${t.countersignedBy} IS NULL OR (${t.result} IS NOT NULL AND ${t.countersignedBy} <> ${t.recordedBy}))`),
