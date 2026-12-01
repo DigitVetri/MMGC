@@ -82,7 +82,8 @@ export async function seedRequestAtPrepare(db: Db, w: SeedWorld, amountPaise = 1
   const [a] = await db.insert(appraisals).values({ customerId: w.customerId, branchId: w.branchId, appraiserStaffId: w.appraiser, requestedBy: w.ops }).returning();
   await db.insert(jewels).values({
     appraisalId: a!.id, lineNo: 1, description: 'Chain', category: 'CHAIN', grossMg: 10_500, stoneMg: 500, netMg: 10_000, testedPurityPpt: 916,
-    purityPpt: 916, testMethod: 'TOUCHSTONE', createdBy: w.appraiser,
+    // Stage 4: a completed appraisal's jewels have photos (completeAppraisal requires them); booking's INTAKE needs one.
+    purityPpt: 916, testMethod: 'TOUCHSTONE', createdBy: w.appraiser, photoKeys: [`vault/appraisals/${a!.id}/jewels/j1/1.jpg`],
   });
   await db.insert(appraisalGoldRates).values({ appraisalId: a!.id, purity: 916, goldRateId: w.rateId });
   await db.update(appraisals).set({ status: 'COMPLETED', completedAt: new Date(), rateDate: w.rateDate, valuation: {}, eligibility: {}, totalNetMg: 10_000, metalValuePaise: 7_000_000n }).where(eq(appraisals.id, a!.id));
