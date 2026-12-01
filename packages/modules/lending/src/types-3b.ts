@@ -252,6 +252,11 @@ export interface CloseLoanInput {
   reason: ClosureReason;
   /** The CLOSURE payload's closingRules: APPLY for CLOSURE / PURCHASE; RENEWAL per servicing.renewal.oldLoanClosingRules. */
   closingRules: ClosingRulesChoice;
+  /**
+   * What settled it, written earlier in this transaction: the payments (CLOSURE; a renewal's interest), and the
+   * ADJUSTMENT_IN events (a gold purchase's PURCHASE_SETTLEMENT — review C1, AM-5; a credit adjustment). Else empty.
+   */
+  adjustmentEventIds: string[];
   /** The payments that settled it in this transaction (CLOSURE), else empty. */
   paymentIds: string[];
   /** RENEWAL / PURCHASE: the request it closes for. */

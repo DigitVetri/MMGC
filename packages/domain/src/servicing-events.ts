@@ -223,19 +223,26 @@ export type ReversalPayload = z.infer<typeof reversalPayloadSchema>;
 
 /**
  * ADJUSTMENT_IN lowers what the loan owes without counter money: CUSTOMER_CREDIT = the customer's credit applied by an
- * approved adjustment (spec §2.1); OPENING_CORRECTION = an imported opening balance that was too high (3a money I-2).
- * Columns: principal_paise = split.principalPaise, interest_paise = split.interestPaise.
+ * approved adjustment (spec §2.1); OPENING_CORRECTION = an imported opening balance that was too high (3a money I-2);
+ * PURCHASE_SETTLEMENT = MMGC buys the pledged gold and nets the loan out of the price (PDF §7.5 — contracts review C1;
+ * `requestId` is the GOLD_PURCHASE request, `purchaseId` the gold_purchases row; written with the CLOSURE reason PURCHASE
+ * in the same transaction). Columns: principal_paise = split.principalPaise, interest_paise = split.interestPaise.
  */
-export const ADJUSTMENT_IN_REASONS = ['CUSTOMER_CREDIT', 'OPENING_CORRECTION'] as const;
+export const ADJUSTMENT_IN_REASONS = ['CUSTOMER_CREDIT', 'OPENING_CORRECTION', 'PURCHASE_SETTLEMENT'] as const;
 export const adjustmentInPayloadSchema = z.object({
   reason: z.enum(ADJUSTMENT_IN_REASONS),
   requestId: z.uuid(),
   /** The customer_credit_entries row used (CUSTOMER_CREDIT only). */
   creditEntryId: z.uuid().nullable(),
+  /** The gold_purchases row that settles the loan (PURCHASE_SETTLEMENT only). */
+  purchaseId: z.uuid().optional(),
   split: splitSchema,
 }).strict().superRefine((p, ctx) => {
   if ((p.reason === 'CUSTOMER_CREDIT') !== (p.creditEntryId !== null)) {
     ctx.addIssue({ code: 'custom', path: ['creditEntryId'], message: 'A credit adjustment names the credit entry it uses, and only it' });
+  }
+  if ((p.reason === 'PURCHASE_SETTLEMENT') !== (p.purchaseId !== undefined)) {
+    ctx.addIssue({ code: 'custom', path: ['purchaseId'], message: 'A purchase settlement names the gold purchase that settles the loan, and only it' });
   }
   if (sum(p.split.interestPaise, p.split.penalPaise, p.split.principalPaise) === 0n) {
     ctx.addIssue({ code: 'custom', path: ['split'], message: 'An adjustment must move some money' });

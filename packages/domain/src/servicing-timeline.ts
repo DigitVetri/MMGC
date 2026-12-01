@@ -25,7 +25,9 @@ function checkColumns(e: LoanEventLike, kind: ServicingEventKind): void {
   }
 }
 
-const ADJUSTMENT_LABELS = { CUSTOMER_CREDIT: 'Customer credit applied', OPENING_CORRECTION: 'Opening balance corrected' } as const;
+const ADJUSTMENT_LABELS = {
+  CUSTOMER_CREDIT: 'Customer credit applied', OPENING_CORRECTION: 'Opening balance corrected', PURCHASE_SETTLEMENT: 'Gold purchase settled the loan',
+} as const;
 
 interface Building {
   start: string;

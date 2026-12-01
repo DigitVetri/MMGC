@@ -19,7 +19,7 @@ export async function closeLoan(_db: DbOrTx, _actor: Actor, _input: unknown): Pr
 
 /**
  * Closes a loan inside the caller's transaction (CLOSURE / RENEWAL / PURCHASE — B and D call it): refuses unless what
- * is owed on asOf is 0 after the given payments; CLOSURE event; loan CLOSED; documents checklist "with customer"
+ * is owed on asOf is 0 after the given payments and adjustments (D: an ADJUSTMENT_IN PURCHASE_SETTLEMENT — AM-5); CLOSURE event; loan CLOSED; documents checklist "with customer"
  * (CLOSURE); closure slip outbox; the lot stays UNDER_LOAN where it is (RENEWAL re-points it, PURCHASE moves it to
  * stock — the callers' lot changes). Lock order: loans (ascending id) → gold lot → customer credit → counters → audit.
  */
