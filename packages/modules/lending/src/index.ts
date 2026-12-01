@@ -12,3 +12,4 @@ export * from './loans';
 export * from './loan-documents';
 export * from './flagged';
 export * from './approval-summary';
+export * from './photo-image';

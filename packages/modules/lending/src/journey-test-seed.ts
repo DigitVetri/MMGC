@@ -1,6 +1,7 @@
 // Test-only seed helpers for the journey and loan-page tests (track F). Not exported from the package index.
 import { createHash, randomUUID as uuid4 } from 'node:crypto';
-import { and, appraisalGoldRates, appraisals, desc, customers, eq, goldLots, goldRates, importBatches, jewels, loanEvents, loans, type Db } from '@mmgc/db';
+import { and, appraisalGoldRates, appraisals, desc, customers, eq, goldRates, importBatches, jewels, loanEvents, loans, type Db } from '@mmgc/db';
+import { insertTestGoldLot } from '@mmgc/db/testing';
 import { todayIST, type AppraisalEligibilitySnapshot } from '@mmgc/domain';
 
 let cidSeq = 100;
@@ -73,20 +74,26 @@ export async function seedNativeLoan(
     customerId: o.customerId, branchId: o.branchId, appraiserId: o.staffId, status: 'USED',
     eligibility: { schemes: [offer(o.scheme.schemeId)], bestFitRule: null, bestFit: null },
   });
-  const [lot] = await db.insert(goldLots).values({
+  // Stage 4: the lot with its INTAKE (held by the appraiser of record) and the loan pointing at it, in one transaction.
+  let loan: typeof loans.$inferSelect | undefined;
+  const lot = await insertTestGoldLot(db, {
     lotNo: `LOT${String(Math.floor(Math.random() * 900_000) + 100_000)}`, ownerKind: 'LOAN', customerId: o.customerId, branchId: o.branchId,
     referenceGrossMg: 20_500, referenceNetMg: 20_000, referencePhotoKeys: ['vault/gold-lots/l/reference/1.webp'],
-  }).returning();
-  for (const id of jewelIds) await db.update(jewels).set({ goldLotId: lot!.id }).where(eq(jewels.id, id));
-  const [loan] = await db.insert(loans).values({
-    customerId: o.customerId, concernId: o.concernId, type: 'GOLD', subHead: o.subHead, principalPaise: 9_000_000n, source: 'NATIVE',
-    loanDate: o.loanDate ?? '2026-11-01', ...o.scheme, appraisalId, goldLotId: lot!.id, createdBy: o.staffId,
-  }).returning();
+  }, {
+    holderStaffId: o.staffId,
+    alsoInTx: async (tx, l) => {
+      [loan] = await tx.insert(loans).values({
+        customerId: o.customerId, concernId: o.concernId, type: 'GOLD', subHead: o.subHead, principalPaise: 9_000_000n, source: 'NATIVE',
+        loanDate: o.loanDate ?? '2026-11-01', ...o.scheme, appraisalId, goldLotId: l.id, createdBy: o.staffId,
+      }).returning();
+    },
+  });
+  for (const id of jewelIds) await db.update(jewels).set({ goldLotId: lot.id }).where(eq(jewels.id, id));
   await db.insert(loanEvents).values({
     loanId: loan!.id, seq: 1, kind: 'DISBURSAL', eventDate: o.loanDate ?? '2026-11-01', principalPaise: 9_000_000n, createdBy: o.staffId,
     payload: { requestId: uuid4(), payoutId: uuid4(), mode: 'CASH', ledgerTransactionId: uuid4() },
   });
-  return { loanId: loan!.id, lotId: lot!.id, jewelIds, appraisalId };
+  return { loanId: loan!.id, lotId: lot.id, jewelIds, appraisalId };
 }
 
 /** An IMPORT loan (no scheme) with its OPENING_BALANCE event. */

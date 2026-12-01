@@ -38,6 +38,33 @@ export default tseslint.config(
     },
   },
   {
+    // Stage 4: lending (3a booking) uses only the custody kernel entry point, and the kernel never imports lending, so
+    // the package-level lending ↔ custody link is never a module cycle. Repeats the rules above (a later entry replaces them).
+    files: ['packages/modules/lending/src/**/*.ts'],
+    ignores: ['**/*.test.ts', '**/testing/**'],
+    rules: {
+      'no-restricted-imports': ['error', {
+        paths: [
+          { name: 'drizzle-orm', message: 'Import operators from @mmgc/db instead.' },
+          { name: '@mmgc/custody', message: 'Import the custody kernel from @mmgc/custody/kernel (no lending ↔ custody module cycle).' },
+        ],
+        patterns: [{ group: ['@mmgc/kyc/testing', '@mmgc/kyc/testing/*'], message: 'Test-only fixtures: import only from tests and E2E.' }],
+      }],
+    },
+  },
+  {
+    files: ['packages/modules/custody/src/core.ts', 'packages/modules/custody/src/kernel.ts', 'packages/modules/custody/src/types.ts'],
+    rules: {
+      'no-restricted-imports': ['error', {
+        paths: [
+          { name: 'drizzle-orm', message: 'Import operators from @mmgc/db instead.' },
+          { name: '@mmgc/lending', message: 'The custody kernel must not import lending (lending imports the kernel).' },
+        ],
+        patterns: [{ group: ['@mmgc/kyc/testing', '@mmgc/kyc/testing/*'], message: 'Test-only fixtures: import only from tests and E2E.' }],
+      }],
+    },
+  },
+  {
     files: ['packages/db/**'],
     rules: { 'no-restricted-imports': 'off' },
   },
