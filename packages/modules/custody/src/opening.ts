@@ -100,11 +100,13 @@ export function plannedLotIdFromPhotos(loanId: string, photoKeys: readonly strin
   return lotId;
 }
 
-/** Reads custody.openingLots; unset → the MDs' item and a plain refusal (no default — money-affecting rule). */
+/**
+ * Reads custody.openingLots; unset → a plain refusal (no default — money-affecting rule). The MDs' settingsMissing item
+ * is raised by the audit watch (raiseOpeningsToRegister), not here: a refusal rolls the caller's transaction back.
+ */
 async function openingRule(db: DbOrTx): Promise<OpeningLotsSetting> {
   const { openingLots } = await custodySettings(db);
   if (!openingLots) {
-    await raiseSettingsMissing(db, 'custody.openingLots');
     throw new ValidationError(SETTINGS['custody.openingLots'].notSetMessage ?? 'An MD must set this in Settings first.');
   }
   return openingLots;
@@ -207,6 +209,8 @@ export async function confirmOpeningLot(db: DbOrTx, actor: Actor, input: unknown
     if (!placeRow || placeRow.branchId !== o.branchId || !placeRow.active || (placeRow.kind !== 'COUNTER' && placeRow.kind !== 'LOCKER')) {
       throw new ValidationError('Choose an active counter or locker of the loan\'s branch.', { locationId: 'Choose the counter or locker' });
     }
+    // Closed before the lot number and the new lot (lock order: action items here, then counters → lot → freeze → audit).
+    await completeActionItemsByDedupeKey(tx, toRegisterKey(o.loanId), actor.staffId);
     const lotNo = await nextGoldLotNo(tx);
     await tx.insert(goldLots).values({
       id: lotId, lotNo, ownerKind: 'LOAN', customerId: loan.customerId, branchId: o.branchId, status: 'UNDER_LOAN', referenceGrossMg: o.grossMg,
@@ -227,7 +231,6 @@ export async function confirmOpeningLot(db: DbOrTx, actor: Actor, input: unknown
     if (sheet.differs && rule!.sheetWeightDifference === 'FREEZE') {
       freezeId = (await freezeLotInTx(tx, actor, { lotId, cause: 'STAFF_FLAG', note: sheet.note })).freezeId;
     }
-    await completeActionItemsByDedupeKey(tx, toRegisterKey(o.loanId), actor.staffId);
     await recordAudit(tx, {
       actorStaffId: actor.staffId, action: 'custody.opening_confirmed', entityType: 'gold_lot_opening', entityId: o.id,
       after: {

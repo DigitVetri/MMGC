@@ -1,17 +1,19 @@
 // Track B: surprise locker audits (real DB) — scheduling (unset setting, idempotent per branch and period, the seeded
 // sample re-derivable from the revealed seed), the hidden list, start, cancel, the two-person countersign rule and the
 // watch's items. The weigh / missing / countersign / complete path (kernel part 2) is in audits.run.test.ts.
+import { createHash } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { actionItems, and, auditLog, eq, isNull, lockerAuditItems, lockerAudits, settings } from '@mmgc/db';
+import { actionItems, and, auditLog, counters, eq, isNull, lockerAuditItems, lockerAudits, settings } from '@mmgc/db';
 import { createTestDb, insertTestGoldLot, moveTestGoldLot, type TestDb } from '@mmgc/db/testing';
-import { auditSeedHash, selectSample, type AuditSetting } from '@mmgc/domain';
+import { AUDIT_REF_COUNTER, auditSeedHash, selectSample, type AuditSetting } from '@mmgc/domain';
 import { ForbiddenError, NotFoundError, TwoPersonViolation, ValidationError, type Actor } from '@mmgc/platform';
 import { makeStaff, seedBranch, type TestStaff } from '@mmgc/platform/testing';
 import {
-  auditSeedFor, cancelAudit, countersignAudit, getAudit, listAudits, rederiveAuditSample, scheduleAudits, scheduleAuditsWith, startAudit,
+  auditSeedFor, cancelAudit, countersignAudit, getAudit, listAudits, raiseDueAudits, rederiveAuditSample, scheduleAudits, scheduleAuditsWith, startAudit,
   type AuditSampleSnapshot,
 } from './audits';
 import { runAuditWatch } from './audit-watch';
+import { DEFAULT_AUDIT_REPORT_LABELS, auditPopulation, auditReportSheets } from './b-audit-report';
 import { createLocation } from './locations';
 
 let t: TestDb;
@@ -170,6 +172,31 @@ describe('scheduleAudits', () => {
   });
 });
 
+describe('I3: the population behind the revealed seed', () => {
+  it('after the reveal: every lot each locker held at creation, its sha256(seed:lot id) rank, whether sampled; the sample re-derives', async () => {
+    // ids(4) was cancelled above (seed revealed): 4 lots in scope (3 in locker A, 1 in locker B), 3 sampled.
+    const pop = await auditPopulation(t.db, md.actor, ids(4)());
+    expect(pop).not.toBeNull();
+    expect(pop!.seed).toBe(auditSeedFor(ids(4)()));
+    expect(pop!.matches).toBe(true);
+    expect(pop!.lots).toHaveLength(4);
+    for (const l of pop!.lots) expect(l.rank).toBe(createHash('sha256').update(`${pop!.seed}:${l.lotId}`).digest('hex'));
+    expect(pop!.lots.filter((l) => l.sampled)).toHaveLength(3);
+    // Within each locker the lots are listed by rank; the sampled ones are the lowest ranks (locker A: 2 of 3).
+    const a = pop!.lots.filter((l) => l.locationName === 'Locker A');
+    expect(a.map((l) => l.rank)).toEqual([...a.map((l) => l.rank)].sort());
+    expect(a.map((l) => l.sampled)).toEqual([true, true, false]);
+    const sheets = auditReportSheets(await getAudit(t.db, md.actor, ids(4)()), pop, DEFAULT_AUDIT_REPORT_LABELS);
+    expect(sheets.map((x) => x.sheet)).toEqual(['Report', 'Population']);
+    expect(sheets[1]!.data).toHaveLength(1 + 4);
+  });
+  it('before the reveal there is no population for anyone, not even the MD (it would narrow the hidden sample)', async () => {
+    expect(await auditPopulation(t.db, md.actor, ids(1)())).toBeNull();
+    const sheets = auditReportSheets(await getAudit(t.db, md.actor, ids(1)()), null, DEFAULT_AUDIT_REPORT_LABELS);
+    expect(sheets.map((x) => x.sheet)).toEqual(['Report']);
+  });
+});
+
 describe('runAuditWatch', () => {
   it('due → the branch Locker staff once the window opens; overdue → the OH; idempotent', async () => {
     // At 21:00 IST on 1 Dec (15:30 UTC): audit 1 (due 18:00 IST) is in progress and overdue.
@@ -202,11 +229,15 @@ describe('races (separate connections)', () => {
   it('two job runs at once create one audit per branch and period; two people starting it at once: one starts, the other is told', async () => {
     // Tue 3 Nov 2026, 10:00 IST (2026-W45): no audit yet for this period.
     const at = new Date('2026-11-03T04:30:00Z');
+    const [before] = await t.db.select().from(counters).where(eq(counters.name, AUDIT_REF_COUNTER));
     const runs = await Promise.all([
       scheduleAuditsWith(t.db, at, { ...first, newAuditId: ids(7) }), scheduleAuditsWith(t.db, at, { ...first, newAuditId: ids(8) }),
     ]);
     expect(runs.map((r) => r.created).sort()).toEqual([0, 1]);
     expect(runs.map((r) => r.existing).sort()).toEqual([0, 1]);
+    // The losing run took no audit number (no gap in AUD numbers).
+    const [after] = await t.db.select().from(counters).where(eq(counters.name, AUDIT_REF_COUNTER));
+    expect(after!.nextValue - before!.nextValue).toBe(1);
     const w45 = await t.db.select().from(lockerAudits).where(eq(lockerAudits.periodKey, '2026-W45'));
     expect(w45).toHaveLength(1);
     const items = await t.db.select().from(lockerAuditItems).where(eq(lockerAuditItems.auditId, w45[0]!.id));
@@ -219,5 +250,59 @@ describe('races (separate connections)', () => {
     expect(starts.filter((s) => s.status === 'fulfilled')).toHaveLength(1);
     expect((starts.find((s) => s.status === 'rejected') as PromiseRejectedResult).reason.message).toMatch(/already started/);
     expect(await t.db.select().from(auditLog).where(and(eq(auditLog.action, 'custody.audit_started'), eq(auditLog.entityId, w45[0]!.id)))).toHaveLength(1);
+  });
+});
+
+describe('the watch against a concurrent start', () => {
+  it('a due alert is not raised for an audit started while the watch was reading it (no item left open for good)', async () => {
+    const r = await scheduleAuditsWith(t.db, new Date('2026-10-27T04:30:00Z'), { ...first, newAuditId: ids(9) }); // 2026-W44
+    expect(r.created).toBe(1);
+    let release!: () => void;
+    const gate = new Promise<void>((res) => { release = res; });
+    let locked!: () => void;
+    const holding = new Promise<void>((res) => { locked = res; });
+    // Another connection starts the audit and holds its transaction open while the watch runs.
+    const start = t.db.transaction(async (tx) => {
+      await tx.select().from(lockerAudits).where(eq(lockerAudits.id, ids(9)())).for('update');
+      await tx.update(lockerAudits).set({ status: 'IN_PROGRESS', startedBy: locker.id, startedAt: new Date(), startedDeviceId: 'device-zz-0000000000000000' })
+        .where(eq(lockerAudits.id, ids(9)()));
+      locked();
+      await gate;
+    });
+    await holding;
+    const watch = raiseDueAudits(t.db, new Date('2026-10-27T05:00:00Z'));
+    await new Promise((res) => setTimeout(res, 300));
+    release();
+    await start;
+    await watch;
+    expect(await t.db.select().from(actionItems).where(eq(actionItems.dedupeKey, `custody.auditDue:${ids(9)()}`))).toHaveLength(0);
+  });
+});
+
+describe('scheduling runs that overlap', () => {
+  it('the losing run takes no audit number, even when both runs reach the counter together', async () => {
+    const at = new Date('2026-09-29T04:30:00Z'); // Tue 29 Sep 2026, 10:00 IST (2026-W40)
+    let release!: () => void;
+    const gate = new Promise<void>((res) => { release = res; });
+    let locked!: () => void;
+    const holding = new Promise<void>((res) => { locked = res; });
+    // Another connection holds the AUD counter so both runs get as far as taking a number before either commits.
+    const hold = t.db.transaction(async (tx) => {
+      await tx.select().from(counters).where(eq(counters.name, AUDIT_REF_COUNTER)).for('update');
+      locked();
+      await gate;
+    });
+    await holding;
+    const [before] = await t.db.select().from(counters).where(eq(counters.name, AUDIT_REF_COUNTER));
+    const runs = Promise.all([
+      scheduleAuditsWith(t.db, at, { ...first, newAuditId: ids(10) }), scheduleAuditsWith(t.db, at, { ...first, newAuditId: ids(11) }),
+    ]);
+    await new Promise((res) => setTimeout(res, 400));
+    release();
+    await hold;
+    expect((await runs).map((r) => r.created).sort()).toEqual([0, 1]);
+    const [after] = await t.db.select().from(counters).where(eq(counters.name, AUDIT_REF_COUNTER));
+    expect(after!.nextValue - before!.nextValue).toBe(1);
+    expect(await t.db.select().from(lockerAudits).where(eq(lockerAudits.periodKey, '2026-W40'))).toHaveLength(1);
   });
 });

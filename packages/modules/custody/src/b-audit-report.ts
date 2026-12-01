@@ -1,11 +1,14 @@
 // Track B: what the audit screens need beyond getAudit — the auditor's run sheet (each sampled lot's reference weight,
-// for the live "difference vs reference" readout; hidden exactly like the list) and the report as .xlsx.
-import writeXlsxFile from 'write-excel-file/node';
-import { eq, goldLots, inArray, lockerAuditItems, lockerAudits, type DbOrTx } from '@mmgc/db';
-import type { Role } from '@mmgc/domain';
+// for the live "difference vs reference" readout; hidden exactly like the list), the population behind the revealed
+// seed (so anyone can re-derive the sample), and the report as .xlsx.
+import { createHash } from 'node:crypto';
+import writeXlsxFile, { type Sheet } from 'write-excel-file/node';
+import { custodyLocations, eq, goldLots, inArray, lockerAuditItems, lockerAudits, type DbOrTx } from '@mmgc/db';
 import { can, recordAudit, type Actor } from '@mmgc/platform';
-import { getAudit, type AuditSampleSnapshot } from './audits';
+import { getAudit, rederiveAuditSample, type AuditSampleSnapshot } from './audits';
 import { custodySettings } from './core';
+import type { AuditItemResult, Role } from '@mmgc/domain';
+import type { AuditDetail } from './types';
 
 export interface AuditRunLot {
   itemId: string;
@@ -33,30 +36,140 @@ export async function auditRunSheet(db: DbOrTx, actor: Actor, auditId: string): 
   return { lots: rows, toleranceMg: s.weightToleranceMg, toleranceUnset: !s.toleranceSet };
 }
 
-const RESULT_LABEL = { MATCH: 'Matches', MISMATCH: 'Does not match — frozen', MISSING: 'Not found — frozen' } as const;
+/** One lot of the population an audit's sample was drawn from (per locker, at creation). */
+export interface AuditPopulationLot {
+  locationName: string;
+  lotNo: string;
+  lotId: string;
+  /** sha256(`${seed}:${lotId}`), hex: each locker's lots in ascending rank, the first n were sampled. */
+  rank: string;
+  sampled: boolean;
+}
 
-/** The completed (or cancelled) audit's report as .xlsx: the plan, the revealed seed, every sampled lot. Audited. */
-export async function exportAuditReport(db: DbOrTx, actor: Actor, auditId: string): Promise<{ fileName: string; bytes: Uint8Array }> {
+export interface AuditPopulation {
+  seed: string;
+  /** The sample re-derived from the seed and this population (rederiveAuditSample) is exactly the audit's sampled lots. */
+  matches: boolean;
+  /** Per locker (by name), each locker's lots by rank. */
+  lots: AuditPopulationLot[];
+}
+
+/**
+ * The population behind a revealed seed — only once the audit is completed or cancelled (before that it would narrow the
+ * hidden sample, so it is null for everyone, the MD included). Visibility as getAudit.
+ */
+export async function auditPopulation(db: DbOrTx, actor: Actor, auditId: string): Promise<AuditPopulation | null> {
   const a = await getAudit(db, actor, auditId);
-  const head = (label: string, value: string | number) => [{ value: label, fontWeight: 'bold' as const }, { value }];
-  const data = [
-    head('Audit', a.ref),
-    head('Period', a.periodKey),
-    head('Status', a.status),
-    head('Lots in the lockers', a.lotsInScope),
-    head('Lots sampled', a.sampleSize),
-    head('Seed hash (sha256, committed when the audit was created)', a.seedHash),
-    head('Seed (revealed)', a.seed ?? 'Not revealed yet'),
-    head('Started by', a.startedByName ?? '—'),
-    head('Countersigned by', a.secondPersonName ?? '—'),
+  if (!a.seed) return null;
+  const seed = a.seed;
+  const [row] = await db.select({ sampleRule: lockerAudits.sampleRule }).from(lockerAudits).where(eq(lockerAudits.id, auditId));
+  const snapshot = row!.sampleRule as AuditSampleSnapshot;
+  const lotIds = snapshot.population.flatMap((p) => p.lotIds);
+  const lotNos = new Map(lotIds.length
+    ? (await db.select({ id: goldLots.id, lotNo: goldLots.lotNo }).from(goldLots).where(inArray(goldLots.id, lotIds))).map((l) => [l.id, l.lotNo] as const)
+    : []);
+  const locIds = snapshot.population.map((p) => p.locationId);
+  const locNames = new Map(locIds.length
+    ? (await db.select({ id: custodyLocations.id, name: custodyLocations.name }).from(custodyLocations).where(inArray(custodyLocations.id, locIds)))
+      .map((l) => [l.id, l.name] as const)
+    : []);
+  const sampled = new Set((await db.select({ lotId: lockerAuditItems.lotId }).from(lockerAuditItems).where(eq(lockerAuditItems.auditId, auditId))).map((i) => i.lotId));
+  const rederived = rederiveAuditSample(snapshot, seed);
+  const matches = rederived.length === sampled.size && rederived.every((id) => sampled.has(id));
+  const rank = (lotId: string) => createHash('sha256').update(`${seed}:${lotId}`).digest('hex');
+  const lots = snapshot.population
+    .map((p) => ({ name: locNames.get(p.locationId) ?? '—', lots: [...new Set(p.lotIds)].map((lotId) => ({ lotId, rank: rank(lotId) })) }))
+    .sort((x, y) => x.name.localeCompare(y.name))
+    .flatMap((p) => p.lots.sort((x, y) => (x.rank < y.rank ? -1 : x.rank > y.rank ? 1 : 0)).map((l) => ({
+      locationName: p.name, lotNo: lotNos.get(l.lotId) ?? '—', lotId: l.lotId, rank: l.rank, sampled: sampled.has(l.lotId),
+    })));
+  return { seed, matches, lots };
+}
+
+/** The report's words (the route passes them from messages/en/audits.json; English defaults for tests and scripts). */
+export interface AuditReportLabels {
+  sheetReport: string;
+  sheetPopulation: string;
+  audit: string;
+  period: string;
+  status: string;
+  statuses: Record<AuditDetail['status'], string>;
+  inScope: string;
+  sampled: string;
+  seedHash: string;
+  seed: string;
+  seedHidden: string;
+  startedBy: string;
+  countersignedBy: string;
+  rederived: string;
+  rederivedYes: string;
+  rederivedNo: string;
+  lot: string;
+  locker: string;
+  result: string;
+  results: Record<AuditItemResult | 'NONE', string>;
+  differenceMg: string;
+  countersigned: string;
+  lotId: string;
+  rank: string;
+  inSample: string;
+  yes: string;
+  no: string;
+}
+
+export const DEFAULT_AUDIT_REPORT_LABELS: AuditReportLabels = {
+  sheetReport: 'Report', sheetPopulation: 'Population', audit: 'Audit', period: 'Period', status: 'Status',
+  statuses: { SCHEDULED: 'Due', IN_PROGRESS: 'In progress', AWAITING_COUNTERSIGN: 'To countersign', COMPLETED: 'Completed', CANCELLED: 'Cancelled' },
+  inScope: 'Lots in the lockers', sampled: 'Lots sampled', seedHash: 'Seed hash (sha256, committed when the audit was created)', seed: 'Seed (revealed)',
+  seedHidden: 'Not revealed yet', startedBy: 'Audited by', countersignedBy: 'Countersigned by',
+  rederived: 'Sample re-derived from the seed', rederivedYes: 'Matches the lots audited', rederivedNo: 'Does NOT match the lots audited',
+  lot: 'Lot', locker: 'Locker', result: 'Result', results: { MATCH: 'Matches', MISMATCH: 'Differs — frozen', MISSING: 'Not found — frozen', NONE: 'Not recorded' },
+  differenceMg: 'Difference (mg)', countersigned: 'Countersigned', lotId: 'Lot id', rank: 'sha256(seed:lot id)', inSample: 'Sampled', yes: 'Yes', no: 'No',
+};
+
+/** The workbook: the report sheet, and — once the seed is revealed — the population sheet. Pure (tested directly). */
+export function auditReportSheets(a: AuditDetail, pop: AuditPopulation | null, l: AuditReportLabels): Sheet<Buffer>[] {
+  const bold = (value: string) => ({ value, fontWeight: 'bold' as const });
+  const head = (label: string, value: string | number) => [bold(label), { value }];
+  const report = [
+    head(l.audit, a.ref),
+    head(l.period, a.periodKey),
+    head(l.status, l.statuses[a.status]),
+    head(l.inScope, a.lotsInScope),
+    head(l.sampled, a.sampleSize),
+    head(l.seedHash, a.seedHash),
+    head(l.seed, a.seed ?? l.seedHidden),
+    ...(pop ? [head(l.rederived, pop.matches ? l.rederivedYes : l.rederivedNo)] : []),
+    head(l.startedBy, a.startedByName ?? '—'),
+    head(l.countersignedBy, a.secondPersonName ?? '—'),
     [],
-    ['Lot', 'Locker', 'Result', 'Difference (mg)', 'Countersigned'].map((value) => ({ value, fontWeight: 'bold' as const })),
+    [l.lot, l.locker, l.result, l.differenceMg, l.countersigned].map(bold),
     ...(a.items ?? []).map((i) => [
-      { value: i.lotNo }, { value: i.locationName }, { value: i.result ? RESULT_LABEL[i.result] : 'Not recorded' },
-      i.differenceMg === null ? { value: '' } : { value: i.differenceMg, type: Number }, { value: i.countersigned ? 'Yes' : 'No' },
+      { value: i.lotNo }, { value: i.locationName }, { value: l.results[i.result ?? 'NONE'] },
+      i.differenceMg === null ? { value: '' } : { value: i.differenceMg, type: Number }, { value: i.countersigned ? l.yes : l.no },
     ]),
   ];
-  const bytes = new Uint8Array(await writeXlsxFile(data, { columns: [{ width: 28 }, { width: 22 }, { width: 26 }, { width: 16 }, { width: 14 }] }).toBuffer());
+  const sheets: Sheet<Buffer>[] = [{ data: report, sheet: l.sheetReport, columns: [{ width: 28 }, { width: 22 }, { width: 26 }, { width: 16 }, { width: 14 }] }];
+  if (pop) {
+    sheets.push({
+      sheet: l.sheetPopulation,
+      columns: [{ width: 22 }, { width: 14 }, { width: 38 }, { width: 66 }, { width: 10 }],
+      data: [
+        [l.locker, l.lot, l.lotId, l.rank, l.inSample].map(bold),
+        ...pop.lots.map((x) => [{ value: x.locationName }, { value: x.lotNo }, { value: x.lotId }, { value: x.rank }, { value: x.sampled ? l.yes : l.no }]),
+      ],
+    });
+  }
+  return sheets;
+}
+
+/** The audit's report as .xlsx (report + population once revealed). Visibility as getAudit. Audited. */
+export async function exportAuditReport(
+  db: DbOrTx, actor: Actor, auditId: string, labels: AuditReportLabels = DEFAULT_AUDIT_REPORT_LABELS,
+): Promise<{ fileName: string; bytes: Uint8Array }> {
+  const a = await getAudit(db, actor, auditId);
+  const pop = await auditPopulation(db, actor, auditId);
+  const bytes = new Uint8Array(await writeXlsxFile(auditReportSheets(a, pop, labels)).toBuffer());
   await recordAudit(db, {
     actorStaffId: actor.staffId, action: 'custody.audit_exported', entityType: 'locker_audit', entityId: a.id, after: { ref: a.ref }, ip: actor.ip,
   });

@@ -66,15 +66,16 @@ beforeAll(async () => {
 afterAll(async () => { await t.drop(); });
 
 describe('while custody.openingLots is unset', () => {
-  it('registration is refused with the plain message and the MDs get one item', async () => {
+  it('registration is refused with the plain message; the watch gives the MDs one item (a refusal raises nothing it would roll back)', async () => {
     const loan = await importedLoan();
     const lotId = randomUUID();
     await expect(registerOpeningLot(t.db, dev(locker, 'l1'), { loanId: loan.id, lines: LINES, photoKeys: photos(lotId, loan.id) }))
       .rejects.toThrow(/An MD must choose what happens when an opening weighing differs from the sheet/);
-    const items = await t.db.select().from(actionItems).where(eq(actionItems.dedupeKey, 'custody.settingsMissing:custody.openingLots'));
-    expect(items).toHaveLength(1);
+    expect(await t.db.select().from(actionItems).where(eq(actionItems.dedupeKey, 'custody.settingsMissing:custody.openingLots'))).toHaveLength(0);
     const w = await runAuditWatch(t.db, new Date('2026-11-20T06:00:00Z'));
     expect(w.waitingForSettings).toContain('custody.openingLots');
+    await runAuditWatch(t.db, new Date('2026-11-20T07:00:00Z'));
+    expect(await t.db.select().from(actionItems).where(eq(actionItems.dedupeKey, 'custody.settingsMissing:custody.openingLots'))).toHaveLength(1);
     expect(await t.db.select().from(actionItems).where(eq(actionItems.kind, 'custody.openingToRegister'))).toHaveLength(0);
   });
 });

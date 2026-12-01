@@ -4,16 +4,16 @@
 // completed report reveals the seed from which anyone re-derives the sample.
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { actionItems, and, custodyEvents, eq, goldLotFreezes, goldLots, isNull, lockerAuditItems, lockerAudits, settings } from '@mmgc/db';
+import { actionItems, and, auditLog, custodyEvents, eq, goldLotFreezes, goldLots, isNull, lockerAuditItems, lockerAudits, settings } from '@mmgc/db';
 import { createTestDb, insertTestGoldLot, moveTestGoldLot, type TestDb } from '@mmgc/db/testing';
 import { auditSeedHash, custodyPhotoS3Key, type AuditSetting } from '@mmgc/domain';
-import { ConflictError, ForbiddenError, type Actor } from '@mmgc/platform';
+import { ConflictError, ForbiddenError, createActionItem, type Actor } from '@mmgc/platform';
 import { makeStaff, seedBranch, type TestStaff } from '@mmgc/platform/testing';
 import {
-  completeAudit, countersignAudit, getAudit, markAuditLotMissing, rederiveAuditSample, scheduleAuditsWith, startAudit, weighAuditLot,
+  cancelAudit, completeAudit, countersignAudit, getAudit, markAuditLotMissing, rederiveAuditSample, scheduleAuditsWith, startAudit, weighAuditLot,
   type AuditSampleSnapshot,
 } from './audits';
-import { custodyConsistencyViolations } from './core';
+import { custodyConsistencyViolations, freezeLotInTx } from './core';
 import { createLocation } from './locations';
 
 let t: TestDb;
@@ -156,6 +156,79 @@ describe('a lot not found', () => {
     const w = await weighAuditLot(t.db, dev(locker, 'lk'), { auditItemId: again.id, weighedGrossGrams: '10.200', photoKeys: photo(frozenBefore[0]!, again.id) });
     expect(w).toMatchObject({ frozen: true, freezeId: null, differenceMg: -50 });
     expect(await t.db.select().from(goldLotFreezes).where(eq(goldLotFreezes.lotId, frozenBefore[0]!))).toHaveLength(1);
+    expect(await custodyConsistencyViolations(t.db)).toEqual([]);
+  });
+});
+
+describe('review fixes: moved lots, missing frozen lots, heavy side, cancel in progress', () => {
+  let otherBranchLocker: string;
+  beforeAll(async () => {
+    const b2 = await seedBranch(t.db, 'RV2');
+    otherBranchLocker = (await createLocation(t.db, md.actor, { branchId: b2.id, code: 'RL', name: 'Other branch locker' })).locationId;
+  });
+
+  it('I1: a sampled lot now in another branch\'s locker, or with a runner, is never audit-weighed here (nothing recorded)', async () => {
+    const away = await lotInLocker();
+    const runner = await lotInLocker();
+    const a = await startedAudit('2026-10-06T04:30:00Z', 11); // 2026-W41
+    await moveTestGoldLot(t.db, away, { locationId: otherBranchLocker, staffId: md.id }, { giverStaffId: locker.id });
+    await moveTestGoldLot(t.db, runner, { staffId: oh.id }, { giverStaffId: locker.id });
+    for (const lotId of [away, runner]) {
+      const it1 = itemFor(a, lotId);
+      await expect(weighAuditLot(t.db, dev(locker, 'lk'), { auditItemId: it1.id, weighedGrossGrams: '10.250', photoKeys: photo(lotId, it1.id) }))
+        .rejects.toThrow(/not in a locker or at the counter of this branch/);
+      const [item] = await t.db.select().from(lockerAuditItems).where(eq(lockerAuditItems.id, it1.id));
+      expect(item!.result).toBeNull();
+      expect(await t.db.select().from(custodyEvents).where(and(eq(custodyEvents.lotId, lotId), eq(custodyEvents.kind, 'AUDIT_WEIGH')))).toHaveLength(0);
+    }
+    // Back to this branch's locker, so the later audits here sample one branch only (the test seam gives one audit id).
+    await moveTestGoldLot(t.db, away, { locationId: lockerId, staffId: locker.id }, { giverStaffId: md.id });
+  });
+
+  it('I2: "Not found" on a lot that is already frozen records MISSING and alerts the OH and the MDs (not passed off as a new freeze)', async () => {
+    const lot = await lotInLocker();
+    const earlier = await t.db.transaction((tx) => freezeLotInTx(tx, md.actor, { lotId: lot, cause: 'STAFF_FLAG', note: 'Clasp looks different' }));
+    const a = await startedAudit('2026-10-13T04:30:00Z', 12); // 2026-W42
+    const it1 = itemFor(a, lot);
+    const r = await markAuditLotMissing(t.db, dev(locker, 'lk'), { auditItemId: it1.id, note: 'Not in the locker or the strong room' });
+    expect(r).toEqual({ freezeId: earlier.freezeId, alreadyFrozen: true });
+    const [item] = await t.db.select().from(lockerAuditItems).where(eq(lockerAuditItems.id, it1.id));
+    expect(item!.result).toBe('MISSING');
+    const alerts = await t.db.select().from(actionItems).where(and(eq(actionItems.entityId, lot), eq(actionItems.href, `/custody/audits/${a.id}`)));
+    expect(alerts.map((x) => [x.kind, x.assigneeRole, x.dedupeKey]).sort()).toEqual([
+      ['custody.lotFrozen', 'MD', `custody.auditMissing:${it1.id}:MD`], ['custody.lotFrozen', 'OH', `custody.auditMissing:${it1.id}:OH`],
+    ]);
+    const [row] = await t.db.select().from(auditLog).where(and(eq(auditLog.action, 'custody.audit_lot_missing'), eq(auditLog.entityId, a.id)));
+    expect(row!.after).toMatchObject({ freezeId: earlier.freezeId, alreadyFrozen: true });
+    expect(await t.db.select().from(goldLotFreezes).where(and(eq(goldLotFreezes.lotId, lot), isNull(goldLotFreezes.unfrozenAt)))).toHaveLength(1);
+  });
+
+  it('heavy side: 10.300 g on a 10.250 g reference (+50 mg) is a MISMATCH and freezes, like the light side', async () => {
+    const lot = await lotInLocker();
+    const a = await startedAudit('2026-10-20T04:30:00Z', 13); // 2026-W43
+    const it1 = itemFor(a, lot);
+    // 10.300 g − 10.250 g = +50 mg; |+50| > 0 mg tolerance → AUDIT_MISMATCH freeze.
+    const r = await weighAuditLot(t.db, dev(locker, 'lk'), { auditItemId: it1.id, weighedGrossGrams: '10.300', photoKeys: photo(lot, it1.id) });
+    expect(r).toMatchObject({ differenceMg: 50, withinTolerance: false, frozen: true, freezeId: expect.any(String) });
+    const [f] = await t.db.select().from(goldLotFreezes).where(eq(goldLotFreezes.id, r.freezeId!));
+    expect(f).toMatchObject({ cause: 'AUDIT_MISMATCH', differenceMg: 50, auditItemId: it1.id });
+  });
+
+  it('cancelling an audit in progress closes its open items; lots it froze stay frozen', async () => {
+    const lot = await lotInLocker();
+    const a = await startedAudit('2026-10-27T04:30:00Z', 14); // 2026-W44
+    const it1 = itemFor(a, lot);
+    const w = await weighAuditLot(t.db, dev(locker, 'lk'), { auditItemId: it1.id, weighedGrossGrams: '10.200', photoKeys: photo(lot, it1.id) });
+    await createActionItem(t.db, {
+      kind: 'custody.auditOverdue', assigneeRole: 'OH', branchId, entityType: 'locker_audit', entityId: a.id, href: `/custody/audits/${a.id}`,
+      params: { ref: a.ref }, dedupeKey: `custody.auditOverdue:${a.id}`,
+    });
+    await cancelAudit(t.db, md.actor, { auditId: a.id, reason: 'Auditor fell ill; a new audit will be run' });
+    const open = await t.db.select().from(actionItems).where(and(eq(actionItems.entityId, a.id), isNull(actionItems.doneAt)));
+    expect(open).toHaveLength(0);
+    const [l] = await t.db.select().from(goldLots).where(eq(goldLots.id, lot));
+    expect(l!.frozen).toBe(true);
+    expect(await t.db.select().from(goldLotFreezes).where(and(eq(goldLotFreezes.id, w.freezeId!), isNull(goldLotFreezes.unfrozenAt)))).toHaveLength(1);
     expect(await custodyConsistencyViolations(t.db)).toEqual([]);
   });
 });

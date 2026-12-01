@@ -12,8 +12,10 @@
 // The sampled lot list is hidden from everyone but MDs until the Locker person starts the audit; an audit whose start
 // window has not opened yet is hidden from everyone but MDs altogether (it is a surprise).
 //
-// Lock order: the locker audit row → its item rows → the gold lot (the kernel) → freeze rows (the kernel) → counters →
-// audit row last.
+// Lock order (weigh / missing): the locker audit row → its item row → the gold lot (the kernel) → freeze rows (the kernel)
+// → the audit chain (the kernel's freeze audit row, then this file's audit row last). After the freeze's audit row only
+// rows already held are updated, and only action items whose dedupe key belongs to the locked audit / item are written.
+// Scheduling: the (branch, period) advisory lock → the AUD counter → the new audit row → the audit chain.
 import { randomInt, randomUUID } from 'node:crypto';
 import {
   and, asc, branches, counters, custodyEvents, custodyLocations, desc, eq, goldLots, inArray, isNull, lockerAuditItems, lockerAudits,
@@ -55,6 +57,7 @@ const dueKey = (auditId: string) => `custody.auditDue:${auditId}`;
 const overdueKey = (auditId: string) => `custody.auditOverdue:${auditId}`;
 const countersignKey = (auditId: string, role: Role) => `custody.auditToCountersign:${auditId}:${role}`;
 const reportKey = (auditId: string) => `custody.auditReport:${auditId}`;
+const missingKey = (auditItemId: string, role: 'OH' | 'MD') => `custody.auditMissing:${auditItemId}:${role}`;
 
 async function nextAuditRef(tx: DbOrTx): Promise<string> {
   const [r] = await tx.update(counters).set({ nextValue: sql`${counters.nextValue} + 1` }).where(eq(counters.name, AUDIT_REF_COUNTER))
@@ -95,6 +98,8 @@ export async function scheduleAuditsWith(db: DbOrTx, now: Date, deps: ScheduleDe
   let existing = 0;
   for (const b of branchRows) {
     const r = await db.transaction(async (tx) => {
+      // One run at a time per (branch, period): a losing run waits here, then finds the audit (it takes no AUD number).
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`custody.audit.schedule:${b.id}:${period.key}`}, 0))`);
       const [found] = await tx.select({ id: lockerAudits.id }).from(lockerAudits)
         .where(and(eq(lockerAudits.branchId, b.id), eq(lockerAudits.periodKey, period.key)));
       if (found) return 'existing' as const;
@@ -119,7 +124,7 @@ export async function scheduleAuditsWith(db: DbOrTx, now: Date, deps: ScheduleDe
         id: auditId, ref, branchId: b.id, periodKey: period.key, sampleRule: snapshot, seedHash: auditSeedHash(seed), lotsInScope: lots.length,
         sampleSize: sample.length, windowFrom: window.windowFrom, windowTo: window.windowTo, dueAt: window.dueAt,
       }).onConflictDoNothing().returning({ id: lockerAudits.id });
-      if (!a) return 'existing' as const; // another run created it first (its number is skipped)
+      if (!a) throw new Error('A locker audit for this branch and period appeared despite the scheduling lock');
       if (sample.length) await tx.insert(lockerAuditItems).values(sample.map((s) => ({ auditId, lotId: s.lotId, locationId: s.locationId })));
       // No lot ids in the audit row: the sample stays hidden until the audit starts.
       await recordAudit(tx, {
@@ -270,11 +275,19 @@ async function afterItemRecorded(tx: Tx, a: typeof lockerAudits.$inferSelect): P
   return true;
 }
 
-/** Where the auditor weighs the lot: its counter / locker, holder unchanged (an audit weigh never moves the lot). */
-async function auditPlace(tx: Tx, lotId: string) {
+/**
+ * Where the auditor weighs the lot: its counter / locker **of the audit's branch**, holder unchanged (an audit weigh never
+ * moves the lot). A lot that has since gone to a runner, another branch or anywhere else is refused: the auditor never
+ * weighs gold outside the branch being audited. (What such a sampled lot's outcome should be is an open product
+ * decision — see the track report.)
+ */
+async function auditPlace(tx: Tx, lotId: string, auditBranchId: string) {
   const lot = await lockLot(tx, lotId);
-  if (lot.location !== 'LOCKER' && lot.location !== 'COUNTER') {
-    throw new ValidationError(`Lot ${lot.lotNo} is not in a locker or at the counter now; weigh it when it is back, or ask the OH.`);
+  const [loc] = lot.locationId && (lot.location === 'LOCKER' || lot.location === 'COUNTER')
+    ? await tx.select({ branchId: custodyLocations.branchId }).from(custodyLocations).where(eq(custodyLocations.id, lot.locationId))
+    : [];
+  if (!loc || loc.branchId !== auditBranchId) {
+    throw new ValidationError(`Lot ${lot.lotNo} is not in a locker or at the counter of this branch now; weigh it when it is back, or ask the OH.`);
   }
   const place: CustodyParty = { kind: 'LOCATION', locationId: lot.locationId, staffId: lot.holderStaffId };
   return { lot, place };
@@ -288,7 +301,7 @@ export async function weighAuditLot(db: DbOrTx, actor: Actor, input: unknown): P
   return db.transaction(async (tx) => {
     const { audit: a, item } = await lockItemForAuditor(tx, actor, i.auditItemId);
     if (!i.photoKeys.every((k) => isCustodyPhotoKey(item.lotId, item.id, k))) throw new ValidationError('Take the photos again from this screen.');
-    const { place } = await auditPlace(tx, item.lotId);
+    const { place } = await auditPlace(tx, item.lotId, a.branchId);
     const r = await recordCustodyEventInTx(tx, actor, {
       lotId: item.lotId, kind: 'AUDIT_WEIGH', from: place, to: place, weighedGrossMg: i.weighedGrossGrams, photoKeys: i.photoKeys,
       photoMismatchNote: i.photoMismatch ? i.photoMismatchNote : null, auditItemId: item.id, geo: { status: 'NOT_REQUIRED' },
@@ -306,8 +319,12 @@ export async function weighAuditLot(db: DbOrTx, actor: Actor, input: unknown): P
   });
 }
 
-/** custody.audit.run — a sampled lot not found: AUDIT_MISSING freeze and an MD item at once. */
-export async function markAuditLotMissing(db: DbOrTx, actor: Actor, input: unknown): Promise<{ freezeId: string }> {
+/**
+ * custody.audit.run — a sampled lot not found: AUDIT_MISSING freeze and the OH + MD items at once. A lot that is already
+ * frozen keeps its open freeze (one open freeze per lot); the finding is still recorded and the OH and the MDs are told
+ * through their own items for this audit item, and the result says alreadyFrozen (freezeId = the freeze holding the lot).
+ */
+export async function markAuditLotMissing(db: DbOrTx, actor: Actor, input: unknown): Promise<{ freezeId: string; alreadyFrozen: boolean }> {
   const i = parseInput(markAuditLotMissingInputSchema, input);
   assertCan(actor, 'custody.audit.run');
   requireDevice(actor);
@@ -318,12 +335,21 @@ export async function markAuditLotMissing(db: DbOrTx, actor: Actor, input: unkno
       .where(eq(lockerAuditItems.id, item.id));
     // The kernel's freeze raises custody.lotFrozen for the branch OH and every MD at once (the MD item) and writes its audit row.
     const f = await freezeLotInTx(tx, actor, { lotId: item.lotId, cause: 'AUDIT_MISSING', auditItemId: item.id, note: i.note });
+    if (f.alreadyFrozen) {
+      // The kernel wrote nothing (the lot's open freeze stays): tell the OH and the MDs that the frozen lot is now missing.
+      const [lot] = await tx.select({ lotNo: goldLots.lotNo }).from(goldLots).where(eq(goldLots.id, item.lotId));
+      const alert = {
+        kind: 'custody.lotFrozen', entityType: 'gold_lot', entityId: item.lotId, href: `/custody/audits/${a.id}`, params: { lotNo: lot!.lotNo },
+      };
+      await createActionItem(tx, { ...alert, assigneeRole: 'OH', branchId: a.branchId, dedupeKey: missingKey(item.id, 'OH') });
+      await createActionItem(tx, { ...alert, assigneeRole: 'MD', dedupeKey: missingKey(item.id, 'MD') });
+    }
     const finished = await afterItemRecorded(tx, a);
     await recordAudit(tx, {
       actorStaffId: actor.staffId, action: 'custody.audit_lot_missing', entityType: 'locker_audit', entityId: a.id,
-      after: { ref: a.ref, auditItemId: item.id, lotId: item.lotId, freezeId: f.freezeId, allRecorded: finished }, ip: actor.ip,
+      after: { ref: a.ref, auditItemId: item.id, lotId: item.lotId, freezeId: f.freezeId, alreadyFrozen: f.alreadyFrozen, allRecorded: finished }, ip: actor.ip,
     });
-    return { freezeId: f.freezeId };
+    return { freezeId: f.freezeId, alreadyFrozen: f.alreadyFrozen };
   });
 }
 
@@ -407,16 +433,28 @@ export async function cancelAudit(db: DbOrTx, actor: Actor, input: unknown): Pro
 
 // ---------------------------------------------------------------- the watch's alerts (audit-watch.ts calls these)
 
+/**
+ * Runs `raise` only while the audit still has one of `statuses`, holding the audit row FOR SHARE: a start / complete /
+ * cancel that commits meanwhile (it locks the row FOR UPDATE and closes the item) either finishes first — and the alert is
+ * not raised — or waits until the alert exists, then closes it. No alert is left open for good.
+ */
+async function whileStatus<T>(db: DbOrTx, auditId: string, statuses: readonly string[], raise: (tx: Tx) => Promise<T>): Promise<T | null> {
+  return db.transaction(async (tx) => {
+    const [a] = await tx.select({ status: lockerAudits.status }).from(lockerAudits).where(eq(lockerAudits.id, auditId)).for('share');
+    return a && statuses.includes(a.status) ? raise(tx) : null;
+  });
+}
+
 /** custody.auditDue to the branch's Locker staff once the start window opens (one per audit). */
 export async function raiseDueAudits(db: DbOrTx, now: Date): Promise<number> {
   const due = await db.select({ id: lockerAudits.id, ref: lockerAudits.ref, branchId: lockerAudits.branchId, dueAt: lockerAudits.dueAt })
     .from(lockerAudits).where(and(eq(lockerAudits.status, 'SCHEDULED'), sql`${lockerAudits.windowFrom} <= ${now}`));
   let raised = 0;
   for (const a of due) {
-    const r = await createActionItem(db, {
+    const r = await whileStatus(db, a.id, ['SCHEDULED'], (tx) => createActionItem(tx, {
       kind: 'custody.auditDue', assigneeRole: 'LOCKER', branchId: a.branchId, entityType: 'locker_audit', entityId: a.id,
       href: `/custody/audits/${a.id}`, params: { ref: a.ref }, dedupeKey: dueKey(a.id), dueAt: a.dueAt,
-    });
+    }));
     if (r) raised++;
   }
   return raised;
@@ -429,14 +467,17 @@ export async function raiseOverdueAudits(db: DbOrTx, now: Date): Promise<number>
     .where(and(inArray(lockerAudits.status, ['SCHEDULED', 'IN_PROGRESS', 'AWAITING_COUNTERSIGN']), sql`${lockerAudits.dueAt} <= ${now}`));
   let raised = 0;
   for (const a of late) {
-    const r = await createActionItem(db, {
+    const r = await whileStatus(db, a.id, ['SCHEDULED', 'IN_PROGRESS', 'AWAITING_COUNTERSIGN'], (tx) => createActionItem(tx, {
       kind: 'custody.auditOverdue', assigneeRole: 'OH', branchId: a.branchId, entityType: 'locker_audit', entityId: a.id,
       href: `/custody/audits/${a.id}`, params: { ref: a.ref }, dedupeKey: overdueKey(a.id),
-    });
+    }));
     if (r) raised++;
   }
   return raised;
 }
 
 // The run sheet and the .xlsx report (track B's own file; re-exported here so the package index carries them).
-export { auditActions, auditRunSheet, exportAuditReport, type AuditActions, type AuditRunLot, type AuditRunSheet } from './b-audit-report';
+export {
+  DEFAULT_AUDIT_REPORT_LABELS, auditActions, auditPopulation, auditReportSheets, auditRunSheet, exportAuditReport, type AuditActions, type AuditPopulation,
+  type AuditPopulationLot, type AuditReportLabels, type AuditRunLot, type AuditRunSheet,
+} from './b-audit-report';
