@@ -55,12 +55,18 @@ export async function lockLots(tx: Tx, lotIds: readonly string[]): Promise<Locke
  * no longer validates throws SettingUnreadableError (fails closed).
  */
 export async function custodySettings(db: DbOrTx): Promise<CustodySettings> {
-  const [tol, handoverAlert, counterToLocker, unfreeze, audit, openingLots, transitAlert, runnerLocation, syncConflict, insuranceCheck] = await Promise.all([
-    getSettingStrict(db, 'custody.weightToleranceMg'), getSettingStrict(db, 'custody.handoverAlert'), getSettingStrict(db, 'custody.counterToLocker'),
-    getSettingStrict(db, 'custody.unfreeze'), getSettingStrict(db, 'custody.audit'), getSettingStrict(db, 'custody.openingLots'),
-    getSettingStrict(db, 'custody.transitAlert'), getSettingStrict(db, 'custody.runnerLocation'), getSettingStrict(db, 'custody.syncConflict'),
-    getSettingStrict(db, 'insurance.check'),
-  ]);
+  // One read after another, never Promise.all: inside a transaction `db` is a single connection, and pg refuses
+  // overlapping queries on one client (deprecated in pg 8, an error in pg 9).
+  const tol = await getSettingStrict(db, 'custody.weightToleranceMg');
+  const handoverAlert = await getSettingStrict(db, 'custody.handoverAlert');
+  const counterToLocker = await getSettingStrict(db, 'custody.counterToLocker');
+  const unfreeze = await getSettingStrict(db, 'custody.unfreeze');
+  const audit = await getSettingStrict(db, 'custody.audit');
+  const openingLots = await getSettingStrict(db, 'custody.openingLots');
+  const transitAlert = await getSettingStrict(db, 'custody.transitAlert');
+  const runnerLocation = await getSettingStrict(db, 'custody.runnerLocation');
+  const syncConflict = await getSettingStrict(db, 'custody.syncConflict');
+  const insuranceCheck = await getSettingStrict(db, 'insurance.check');
   const all = {
     'custody.weightToleranceMg': tol, 'custody.handoverAlert': handoverAlert, 'custody.counterToLocker': counterToLocker, 'custody.unfreeze': unfreeze,
     'custody.audit': audit, 'custody.openingLots': openingLots, 'custody.transitAlert': transitAlert, 'custody.runnerLocation': runnerLocation,
@@ -230,8 +236,9 @@ export async function freezeLotInTx(tx: Tx, actor: Actor | null, input: FreezeIn
   const [open] = await tx.select({ id: goldLotFreezes.id }).from(goldLotFreezes)
     .where(and(eq(goldLotFreezes.lotId, lot.id), isNull(goldLotFreezes.unfrozenAt)));
   if (open) return { freezeId: open.id, alreadyFrozen: true };
-  if ((input.cause === 'STAFF_FLAG' || input.cause === 'PHOTO_MISMATCH') && (!actor || !input.note?.trim())) {
-    throw new ValidationError('Say what looks wrong (at least 3 characters).');
+  if (input.cause === 'STAFF_FLAG' || input.cause === 'PHOTO_MISMATCH') {
+    if (!actor) throw new ValidationError('A staff flag or a photo mismatch is raised by a person, not the system.');
+    if ((input.note?.trim().length ?? 0) < 3) throw new ValidationError('Say what looks wrong (at least 3 characters).');
   }
   const [f] = await tx.insert(goldLotFreezes).values({
     lotId: lot.id, cause: input.cause, eventId: input.eventId ?? null, handoverId: input.handoverId ?? null, auditItemId: input.auditItemId ?? null,
