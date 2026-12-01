@@ -100,7 +100,8 @@ export interface ReceiptData {
 /** storeGeneratedPdf input. */
 export interface StoreGeneratedPdfInput {
   customerId: string;
-  loanId: string;
+  /** The loan the document is about; null only for a Stage 3b document without a loan (a fresh-gold purchase), with an actor. */
+  loanId: string | null;
   kind: TemplateKind;
   bytes: Uint8Array;
   /** Required for LOAN_AGREEMENT. */
@@ -110,4 +111,9 @@ export interface StoreGeneratedPdfInput {
   payoutId?: string | null;
   /** renderDataSha256(data) of the render input. */
   dataSha256: string;
+  /**
+   * Stage 3b (required for the 3b kinds): what the document was generated for — the document_jobs source, e.g.
+   * { type: 'payment', id }. One document per (kind, source) (generated_documents_one_per_source).
+   */
+  source?: { type: string; id: string } | null;
 }

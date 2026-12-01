@@ -1,5 +1,6 @@
 // Owner: 3a track C. Pure helpers of the workflow engine (no database): step conditions, SLA, escalation levels.
 import type { ChainDefinition, ChainStep, StepLimitSetting } from '@mmgc/domain';
+import type { PolicyRoute } from './types';
 import { ValidationError } from '@mmgc/platform';
 
 /** What a step condition (`when`) is evaluated against. Limits are read with getSettingStrict by the caller. */
@@ -70,3 +71,12 @@ export const stepPendingKey = (requestId: string, round: number, stepCode: strin
 
 /** i18n params of a step's My-actions item: the step code (the message picks its label) and a readable fallback for custom codes. */
 export const stepParams = (ref: string, stepCode: string, customer: string) => ({ ref, step: stepCode, stepName: stepLabel(stepCode), customer });
+
+/**
+ * Stage 3b: the permission that decides `step` of a request — the step's own, or requests.approve.oh when a policy routed
+ * this round's step to the OH (requests.policy_route, PolicyDecision ROUTE_TO_ROLE).
+ */
+export function decidingPermission(r: { round: number; policyRoute: unknown }, step: ChainStep): ChainStep['permission'] {
+  const route = r.policyRoute as PolicyRoute | null;
+  return route && route.round === r.round && route.stepCode === step.code && route.role === 'OH' ? 'requests.approve.oh' : step.permission;
+}

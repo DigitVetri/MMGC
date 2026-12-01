@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { actionItems, and, auditLog, branches, eq } from '@mmgc/db';
-import { ACTION_ITEM_KINDS, STAGE4_ACTION_ITEM_KINDS, completeActionItem, completeActionItemsByDedupeKey, createActionItem, listMyActionItems } from './action-items';
+import { ACTION_ITEM_KINDS, STAGE3B_ACTION_ITEM_KINDS, STAGE4_ACTION_ITEM_KINDS, completeActionItem, completeActionItemsByDedupeKey, createActionItem, listMyActionItems } from './action-items';
 import { ValidationError } from './errors';
 import { latestJobRun, recordJobRun } from './job-runs';
 import { makeStaff, type TestStaff } from './testing/fixtures';
@@ -83,6 +83,19 @@ describe('Stage 4 item kinds (plan §3.7)', () => {
   });
 });
 
+describe('Stage 3b item kinds (plan §2, adapted to Stage 4)', () => {
+  it('every servicing / purchase / EMI / policy kind is registered; credit held, top-up offers and the daily report are dismissible', () => {
+    const kinds3b = {
+      'payments.backdateApproved': false, 'payments.creditHeld': true, 'closing.pledgeReleaseNeeded': false, 'renewal.due': false,
+      'topUp.offer': true, 'purchase.consentToConfirm': false, 'emi.overdue': false, 'policies.dailyReport': true, 'documents.generationFailed': false,
+    } as const;
+    expect([...STAGE3B_ACTION_ITEM_KINDS].sort()).toEqual(Object.keys(kinds3b).sort());
+    for (const [kind, manualDone] of Object.entries(kinds3b)) expect(ACTION_ITEM_KINDS[kind as keyof typeof ACTION_ITEM_KINDS].manualDone, kind).toBe(manualDone);
+    // Stage 4 replaced the plan's servicing.handbackPending (custody.handoverPending) and vehicle.insuranceExpiring (documents.expiry).
+    expect(Object.keys(ACTION_ITEM_KINDS)).not.toContain('servicing.handbackPending');
+  });
+});
+
 describe('closing by hand (I5)', () => {
   it('only kinds declared dismissible can be marked done by hand; every manual close is audited', async () => {
     expect(Object.entries(ACTION_ITEM_KINDS).filter(([, k]) => k.manualDone).map(([kind]) => kind).sort())
@@ -93,7 +106,9 @@ describe('closing by hand (I5)', () => {
       .toEqual([
         'appraisal.completed', 'appraisal.duplicatePhoto', 'custody.auditReport', 'custody.locationUnavailable', 'customer360.complaintOverdue',
         'customer360.mention', 'customers.qrPhotoNotStored', 'documents.rejected',
-      ]);
+        // Stage 3b: reminders a person acts on and dismisses (credit held, an opt-in top-up offer, the daily policy report).
+        'payments.creditHeld', 'policies.dailyReport', 'topUp.offer',
+      ].sort());
     const mention = await createActionItem(t.db, { kind: 'customer360.mention', assigneeStaffId: ops.id, entityType: 'customer', entityId: null });
     expect(await completeActionItem(t.db, ops.actor, mention!.id)).toBe(true);
     const [audit] = await t.db.select().from(auditLog).where(and(eq(auditLog.action, 'actionItem.completed'), eq(auditLog.entityId, mention!.id)));

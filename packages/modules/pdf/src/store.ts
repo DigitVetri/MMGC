@@ -30,7 +30,12 @@ export const renderDataSha256 = (data: unknown): string => createHash('sha256').
 
 const FILE_LABEL: Record<TemplateKind, string> = {
   LOAN_AGREEMENT: 'loan-agreement', APPRAISAL_SLIP: 'appraisal-slip', PAYOUT_RECEIPT: 'payout-receipt',
+  // Stage 3b
+  PAYMENT_RECEIPT: 'receipt', CLOSURE_SLIP: 'closure-slip', TOPUP_ADDENDUM: 'top-up-addendum', PURCHASE_CONSENT: 'purchase-consent-form',
+  PURCHASE_SLIP: 'purchase-slip', PART_RELEASE_SLIP: 'part-release-slip', FORECLOSURE_QUOTE: 'foreclosure-quote',
 };
+/** The 3a kinds are one current per loan; every other (3b) kind records its source instead. */
+const ONE_PER_LOAN_KINDS: readonly TemplateKind[] = ['LOAN_AGREEMENT', 'APPRAISAL_SLIP', 'PAYOUT_RECEIPT'];
 
 /**
  * Owner: track E. Stores the PDF (putObject to filesBucket() at generatedDocumentS3Key), inserts the documents row
@@ -47,6 +52,11 @@ export async function storeGeneratedPdf(db: DbOrTx, actor: Actor | null, input: 
 }
 
 async function loanForPdf(db: DbOrTx, actor: Actor | null, input: StoreGeneratedPdfInput) {
+  if (input.loanId === null) {
+    // Stage 3b: a document without a loan (fresh-gold purchase) is filed under the person who made it.
+    if (!actor) throw new ValidationError('A document without a loan needs the person who made it.');
+    return { subHead: input.source?.type ?? 'document', uploadedBy: actor.staffId };
+  }
   const [loan] = await db.select({ customerId: loans.customerId, subHead: loans.subHead, createdBy: loans.createdBy }).from(loans).where(eq(loans.id, input.loanId));
   if (!loan || loan.customerId !== input.customerId) throw new ValidationError('This loan was not found for this customer.');
   const uploadedBy = actor?.staffId ?? loan.createdBy;
@@ -75,6 +85,9 @@ export async function putGeneratedPdf(input: StoreGeneratedPdfInput): Promise<St
   if (input.kind === 'LOAN_AGREEMENT' && !input.templateVersionId) throw new ValidationError('A loan agreement records its template version.');
   if (input.kind === 'APPRAISAL_SLIP' && !input.appraisalId) throw new ValidationError('An appraisal slip records its appraisal.');
   if (input.kind === 'PAYOUT_RECEIPT' && !input.payoutId) throw new ValidationError('A payout receipt records its payout.');
+  if (ONE_PER_LOAN_KINDS.includes(input.kind) ? !input.loanId : !input.source) {
+    throw new ValidationError(ONE_PER_LOAN_KINDS.includes(input.kind) ? 'A loan document records its loan.' : 'This document records what it was made for.');
+  }
   const documentId = randomUUID();
   const s3Key = generatedDocumentS3Key(input.customerId, documentId);
   const sha256 = createHash('sha256').update(input.bytes).digest('hex');
@@ -97,6 +110,7 @@ export async function recordGeneratedPdf(db: DbOrTx, actor: Actor | null, stored
     await tx.insert(generatedDocuments).values({
       documentId, kind: input.kind, templateVersionId: input.templateVersionId ?? null, isDraft: input.isDraft,
       appraisalId: input.appraisalId ?? null, payoutId: input.payoutId ?? null, dataSha256: input.dataSha256, generatedBy: actor?.staffId ?? null,
+      sourceType: input.source?.type ?? null, sourceId: input.source?.id ?? null,
     });
     const summary = { kind: input.kind, loanSubHead: loan.subHead, draft: input.isDraft };
     await tx.insert(customerEvents).values({

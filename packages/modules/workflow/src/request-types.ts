@@ -1,0 +1,159 @@
+// Stage 3b contracts: the request-type registry (plan §2). Replaces 3a's hard-coded GOLD_LOAN branches in requests.ts
+// (data validation, data ↔ columns match, appraisal / loan / amount rules, where a returned request is picked up, how it
+// is resubmitted, the raise permission and the payout purpose). GOLD_LOAN keeps its exact 3a behaviour. The approval
+// screen's per-type summary is the web slot `approvals/summaries/<type>.tsx` (lending cannot be imported here).
+import {
+  REQUEST_TYPES, STAGE3B_REQUEST_DATA_SCHEMAS, goldLoanRequestDataSchema, type PayoutPurpose, type RequestType,
+} from '@mmgc/domain';
+import { ValidationError, parseInput, type Permission } from '@mmgc/platform';
+import type { z } from 'zod';
+
+export interface RequestColumns {
+  amountPaise: string | null;
+  appraisalId: string | null;
+  loanId: string | null;
+}
+
+export interface RequestTypeEntry {
+  type: RequestType;
+  /** requests.data, validated on raise and on resubmit. */
+  dataSchema: z.ZodType;
+  /** Who may raise it (and resubmit / cancel their own): GOLD_LOAN requests.raise; 3b types their own permission. */
+  raisePermission: Permission;
+  appraisal: 'REQUIRED' | 'NONE';
+  loan: 'REQUIRED' | 'OPTIONAL' | 'NONE';
+  amount: 'REQUIRED' | 'NONE';
+  /** The data must describe the same amount / appraisal / loan the request carries (pure; throws ValidationError). */
+  assertDataMatches(data: unknown, cols: RequestColumns): void;
+  /** Where the raiser picks a RETURNED request up again. */
+  returnedHref(requestId: string): string;
+  /**
+   * GENERIC: the Approvals screen's "Send again" resubmits with the same data. OWN_SERVICE: only the type's own screen /
+   * service resubmits it (it re-runs the type's checks — eligibility, rates, quotes); the generic form refuses.
+   */
+  resubmit: 'GENERIC' | 'OWN_SERVICE';
+  /** What the chain's payout steps pay (null: the chain has no payout). Used by preparePayout and the payout dispatcher. */
+  payoutPurpose: PayoutPurpose | null;
+  /** The track that owns the type's services (contract report §9). */
+  owner: '3a' | '3b-a' | '3b-b' | '3b-c' | '3b-d' | '3b-e';
+}
+
+/** ValidationError with a sentence for the page and the same words for the field. */
+const fail = (field: string, message: string): never => {
+  const words = message.replace(/\.$/, '');
+  throw new ValidationError(`${words}.`, { [field]: words });
+};
+
+const sameAmount = (d: { amountPaise?: string }, cols: RequestColumns, what = 'amount') => {
+  if (d.amountPaise !== undefined && d.amountPaise !== cols.amountPaise) fail('amountPaise', `The ${what} does not match the request`);
+};
+const sameLoan = (loanId: string | undefined, cols: RequestColumns) => {
+  if (loanId !== undefined && loanId !== cols.loanId) fail('loanId', 'The loan does not match the request');
+};
+
+const requestHref = (id: string) => `/approvals?open=${id}`;
+
+/**
+ * Every request type. 3b hrefs are the tracks' placeholder routes (contract §5); a type's own service validates its
+ * business rules (eligibility, quotes, settings) before raising, inside the same transaction.
+ */
+export const REQUEST_TYPE_REGISTRY: Record<RequestType, RequestTypeEntry> = {
+  GOLD_LOAN: {
+    type: 'GOLD_LOAN', dataSchema: goldLoanRequestDataSchema, raisePermission: 'requests.raise', appraisal: 'REQUIRED', loan: 'NONE', amount: 'REQUIRED',
+    assertDataMatches(data, cols) {
+      const d = data as z.infer<typeof goldLoanRequestDataSchema>;
+      if (d.amountPaise !== cols.amountPaise) fail('amountPaise', 'The loan amount does not match the request');
+      if (d.appraisalId !== cols.appraisalId) fail('appraisalId', 'The appraisal does not match the request');
+    },
+    returnedHref: (id) => `/loans/new?request=${id}`,
+    resubmit: 'OWN_SERVICE', payoutPurpose: 'LOAN_DISBURSAL', owner: '3a',
+  },
+  LOAN_TOPUP: {
+    type: 'LOAN_TOPUP', dataSchema: STAGE3B_REQUEST_DATA_SCHEMAS.LOAN_TOPUP, raisePermission: 'topup.request', appraisal: 'NONE', loan: 'REQUIRED', amount: 'REQUIRED',
+    assertDataMatches(data, cols) { const d = data as { amountPaise: string; loanId: string }; sameAmount(d, cols, 'top-up amount'); sameLoan(d.loanId, cols); },
+    returnedHref: (id) => `/loans/top-up?request=${id}`, resubmit: 'OWN_SERVICE', payoutPurpose: 'TOPUP', owner: '3b-b',
+  },
+  LOAN_PART_RELEASE: {
+    type: 'LOAN_PART_RELEASE', dataSchema: STAGE3B_REQUEST_DATA_SCHEMAS.LOAN_PART_RELEASE, raisePermission: 'partRelease.request', appraisal: 'NONE', loan: 'REQUIRED',
+    amount: 'NONE',
+    assertDataMatches(data, cols) { sameLoan((data as { loanId: string }).loanId, cols); },
+    returnedHref: (id) => `/loans/part-release?request=${id}`, resubmit: 'OWN_SERVICE', payoutPurpose: null, owner: '3b-c',
+  },
+  LOAN_RENEWAL: {
+    type: 'LOAN_RENEWAL', dataSchema: STAGE3B_REQUEST_DATA_SCHEMAS.LOAN_RENEWAL, raisePermission: 'renewal.request', appraisal: 'NONE', loan: 'REQUIRED', amount: 'REQUIRED',
+    assertDataMatches(data, cols) {
+      const d = data as { newPrincipalPaise: string; loanId: string };
+      if (d.newPrincipalPaise !== cols.amountPaise) fail('amountPaise', 'The renewal amount does not match the request');
+      sameLoan(d.loanId, cols);
+    },
+    returnedHref: (id) => `/loans/renew?request=${id}`, resubmit: 'OWN_SERVICE', payoutPurpose: null, owner: '3b-b',
+  },
+  GOLD_PURCHASE: {
+    type: 'GOLD_PURCHASE', dataSchema: STAGE3B_REQUEST_DATA_SCHEMAS.GOLD_PURCHASE, raisePermission: 'purchase.request', appraisal: 'NONE', loan: 'OPTIONAL',
+    amount: 'REQUIRED',
+    assertDataMatches() { /* the purchase row holds the figures; D's submitPurchase checks amount = net payable */ },
+    returnedHref: (id) => `/purchases?request=${id}`, resubmit: 'OWN_SERVICE', payoutPurpose: 'GOLD_PURCHASE', owner: '3b-d',
+  },
+  EMI_LOAN: {
+    type: 'EMI_LOAN', dataSchema: STAGE3B_REQUEST_DATA_SCHEMAS.EMI_LOAN, raisePermission: 'emiLoan.request', appraisal: 'NONE', loan: 'NONE', amount: 'REQUIRED',
+    assertDataMatches(data, cols) { sameAmount(data as { amountPaise: string }, cols, 'loan amount'); },
+    returnedHref: (id) => `/loans/new/emi?request=${id}`, resubmit: 'OWN_SERVICE', payoutPurpose: 'LOAN_DISBURSAL', owner: '3b-e',
+  },
+  PAYMENT_REVERSAL: {
+    type: 'PAYMENT_REVERSAL', dataSchema: STAGE3B_REQUEST_DATA_SCHEMAS.PAYMENT_REVERSAL, raisePermission: 'payments.reverse.request', appraisal: 'NONE',
+    loan: 'REQUIRED', amount: 'NONE',
+    assertDataMatches(data, cols) { sameLoan((data as { loanId: string }).loanId, cols); },
+    returnedHref: requestHref, resubmit: 'GENERIC', payoutPurpose: null, owner: '3b-a',
+  },
+  PAYMENT_BACKDATE: {
+    type: 'PAYMENT_BACKDATE', dataSchema: STAGE3B_REQUEST_DATA_SCHEMAS.PAYMENT_BACKDATE, raisePermission: 'payments.backdate.request', appraisal: 'NONE',
+    loan: 'REQUIRED', amount: 'REQUIRED',
+    assertDataMatches(data, cols) { const d = data as { amountPaise: string; loanId: string }; sameAmount(d, cols, 'payment'); sameLoan(d.loanId, cols); },
+    returnedHref: requestHref, resubmit: 'GENERIC', payoutPurpose: null, owner: '3b-a',
+  },
+  CREDIT_ADJUSTMENT: {
+    type: 'CREDIT_ADJUSTMENT', dataSchema: STAGE3B_REQUEST_DATA_SCHEMAS.CREDIT_ADJUSTMENT, raisePermission: 'adjustment.request', appraisal: 'NONE',
+    loan: 'REQUIRED', amount: 'REQUIRED',
+    assertDataMatches(data, cols) { const d = data as { amountPaise: string; toLoanId: string }; sameAmount(d, cols); sameLoan(d.toLoanId, cols); },
+    returnedHref: requestHref, resubmit: 'GENERIC', payoutPurpose: null, owner: '3b-a',
+  },
+  CREDIT_REFUND: {
+    type: 'CREDIT_REFUND', dataSchema: STAGE3B_REQUEST_DATA_SCHEMAS.CREDIT_REFUND, raisePermission: 'credit.refund.request', appraisal: 'NONE', loan: 'NONE',
+    amount: 'REQUIRED',
+    assertDataMatches(data, cols) { sameAmount(data as { amountPaise: string }, cols, 'refund'); },
+    returnedHref: requestHref, resubmit: 'GENERIC', payoutPurpose: 'REFUND', owner: '3b-a',
+  },
+  IMPORTED_SCHEME_ASSIGN: {
+    type: 'IMPORTED_SCHEME_ASSIGN', dataSchema: STAGE3B_REQUEST_DATA_SCHEMAS.IMPORTED_SCHEME_ASSIGN, raisePermission: 'importedLoans.assignScheme',
+    appraisal: 'NONE', loan: 'REQUIRED', amount: 'NONE',
+    assertDataMatches(data, cols) { sameLoan((data as { loanId: string }).loanId, cols); },
+    returnedHref: (id) => `/admin/imported-loans?request=${id}`, resubmit: 'OWN_SERVICE', payoutPurpose: null, owner: '3b-a',
+  },
+};
+
+/** The registry entry of a request type (ValidationError for a type the registry does not know). */
+export function requestTypeEntry(type: string): RequestTypeEntry {
+  if (!(REQUEST_TYPES as readonly string[]).includes(type)) throw new ValidationError('This type of request is not supported.');
+  return REQUEST_TYPE_REGISTRY[type as RequestType];
+}
+
+/** requests.data per type, validated (ValidationError with field messages). */
+export function parseRequestData(type: string, data: unknown): unknown {
+  return parseInput(requestTypeEntry(type).dataSchema, data);
+}
+
+/** The appraisal / loan / amount rules of the type, and the data ↔ columns match. */
+export function assertRequestShape(type: string, data: unknown, cols: RequestColumns): void {
+  const e = requestTypeEntry(type);
+  if (e.appraisal === 'REQUIRED' && !cols.appraisalId) fail('appraisalId', type === 'GOLD_LOAN' ? 'A gold loan request needs its appraisal.' : 'This request needs its appraisal.');
+  if (e.appraisal === 'NONE' && cols.appraisalId) fail('appraisalId', 'This request does not use an appraisal.');
+  if (e.loan === 'REQUIRED' && !cols.loanId) fail('loanId', 'This request needs its loan.');
+  if (e.loan === 'NONE' && cols.loanId) fail('loanId', 'This request is not about an existing loan.');
+  if (e.amount === 'REQUIRED' && cols.amountPaise === null) fail('amountPaise', 'This request needs an amount.');
+  if (e.amount === 'NONE' && cols.amountPaise !== null) fail('amountPaise', 'This request has no amount.');
+  e.assertDataMatches(data, cols);
+}
+
+/** Where the raiser picks a RETURNED request of `type` up again. */
+export const returnedHrefFor = (type: string, requestId: string): string =>
+  (REQUEST_TYPES as readonly string[]).includes(type) ? REQUEST_TYPE_REGISTRY[type as RequestType].returnedHref(requestId) : requestHref(requestId);

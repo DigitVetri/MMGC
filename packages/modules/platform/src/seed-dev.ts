@@ -7,11 +7,15 @@
  * at Head Office, each with a printed starter PIN — for trying branch scope and KYC reveal locally. Idempotent by mobile.
  * Mobiles: SEED_OPS_MOBILE (default 9000000201), SEED_COMPLIANCE_MOBILE (default 9000000202); Stage 3a: SEED_APPRAISER_MOBILE (…203),
  * SEED_ACCOUNTS1_MOBILE (…204), SEED_ACCOUNTS2_MOBILE (…205). Never use in production.
+ *
+ * MMGC's configuration (answers of 1 Dec 2026: role departments, flagged customers = Block, and the answered Stage 3b
+ * rules — MMGC_ANSWERED_SETTINGS) is saved on every run for the settings no MD has saved yet (never overwritten).
  */
 import { branches, concerns, count, createDb, eq, staff, staffRoles, type Db } from '@mmgc/db';
 import { normalizeMobile, type Department, type Role } from '@mmgc/domain';
 import { generateStarterPin, hashPin } from './auth/pin';
 import { recordAudit } from './audit';
+import { applyMmgcConfiguration } from './settings/mmgc-configuration';
 
 const url = process.env.DATABASE_URL;
 const mobile = normalizeMobile(process.env.SEED_MD_MOBILE ?? '');
@@ -48,6 +52,9 @@ try {
     // Printed only after the transaction has committed.
     console.log(`First MD created. Mobile ${mobile}, starter PIN ${pin} (shown once — change it at first sign-in).`);
   }
+  const [md] = await db.select({ id: staff.id }).from(staff).where(eq(staff.mobile, mobile));
+  const saved = await applyMmgcConfiguration(db, md?.id ?? null);
+  if (saved.length) console.log(`MMGC configuration saved: ${saved.join(', ')}.`);
   if (process.env.SEED_DEV_USERS === '1') await seedDevUsers(db);
 } finally {
   await pool.end();

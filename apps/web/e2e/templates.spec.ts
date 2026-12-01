@@ -45,6 +45,11 @@ test('the MD previews the agreement wording, is told about a bad placeholder, an
   await body.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(el.value.length, el.value.length));
   await page.getByRole('button', { name: /\{\{schemeTerms\}\}/ }).click();
   await expect(body).toHaveValue('## Agreement\n\nLoan {{loanNo}} for {{customerName}}.\n\n{{schemeTerms}}');
+  // Decision 6.2 (1 Dec): the agreement also needs the amount and the jewel list.
+  await page.getByLabel('Note (optional)').fill('E2E wording');
+  await page.getByRole('button', { name: `Save as version ${next}` }).click();
+  await expect(page.getByText(/must include \{\{principal\}\}, \{\{jewelTable\}\}/).first()).toBeVisible();
+  await body.fill('## Agreement\n\nLoan {{loanNo}} for {{customerName}}, amount {{principal}}.\n\n{{schemeTerms}}\n\n{{jewelTable}}');
 
   await page.getByLabel('Note (optional)').fill('E2E wording');
   // The editor starts from the current version's status (a FINAL when a booking spec published one): save a DRAFT here.

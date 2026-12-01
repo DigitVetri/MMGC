@@ -5,3 +5,4 @@ export * from './policies';
 export * from './chains';
 export * from './requests';
 export * from './escalation';
+export * from './request-types';

@@ -344,7 +344,7 @@ describe('checkPayout = booking (one transaction)', () => {
     expect(await tableCounts()).toEqual(before);
   });
   it('security I-1: booking pins the latest FINAL agreement (customer’s language, else English), never a newer DRAFT', async () => {
-    const body = '## Agreement\n\nLoan {{loanNo}} for {{customerName}}.\n\n{{schemeTerms}}';
+    const body = '## Agreement\n\nLoan {{loanNo}} for {{customerName}}, amount {{principal}}.\n\n{{schemeTerms}}\n\n{{jewelTable}}';
     const latest = async (language: 'en' | 'ta') => (await currentTemplate(t.db, 'LOAN_AGREEMENT', language))?.language === language
       ? (await currentTemplate(t.db, 'LOAN_AGREEMENT', language))!.version : 0;
     const final = await addTemplateVersion(t.db, w.md.actor, { kind: 'LOAN_AGREEMENT', language: 'en', body, isDraft: false, expectedVersion: await latest('en') });

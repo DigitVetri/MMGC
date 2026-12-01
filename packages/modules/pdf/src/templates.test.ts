@@ -18,7 +18,7 @@ beforeAll(async () => {
 });
 afterAll(async () => { await t.drop(); });
 
-const BODY = '## Agreement\n\nLoan {{loanNo}} for {{customerName}}.\n\n{{schemeTerms}}\n\n{{jewelTable}}';
+const BODY = '## Agreement\n\nLoan {{loanNo}} for {{customerName}}, amount {{principal}}.\n\n{{schemeTerms}}\n\n{{jewelTable}}';
 
 describe('placeholder validation', () => {
   it('accepts a body using only known placeholders that states the scheme terms', () => {
@@ -74,7 +74,7 @@ describe('template versions', () => {
   });
 
   it('a Tamil version starts at 1 and becomes current for Tamil only', async () => {
-    const body = '## ஒப்பந்தம்\n\nகடன் {{loanNo}} — {{customerName}}.\n\n{{schemeTerms}}';
+    const body = '## ஒப்பந்தம்\n\nகடன் {{loanNo}} — {{customerName}} — {{principal}}.\n\n{{schemeTerms}}\n\n{{jewelTable}}';
     const r = await addTemplateVersion(t.db, md.actor, { kind: 'LOAN_AGREEMENT', language: 'ta', body, isDraft: true, expectedVersion: 0 });
     expect(r.version).toBe(1);
     expect((await currentTemplate(t.db, 'LOAN_AGREEMENT', 'ta'))!.id).toBe(r.id);

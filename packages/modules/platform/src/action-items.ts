@@ -98,6 +98,26 @@ export const ACTION_ITEM_KINDS = {
   'insurance.expiring': { manualDone: false },
   'insurance.noPolicy': { manualDone: false },
   'insurance.checkBlocked': { manualDone: false },
+  // Stage 3b (plan §2 "Action-item kinds", adapted to Stage 4: the hand-back uses custody.handoverPending, and vehicle
+  // insurance expiry uses Stage 2's documents.expiry). Messages: <namespace>.actionItems.<key> (contract-owned blocks).
+  /** A: an approved back-dated payment is ready to post (closes when posted or the request closes). */
+  'payments.backdateApproved': { manualDone: false },
+  /** A: a customer holds credit (answer 1.2 CREDIT); a reminder to use it by an adjustment or refund it. */
+  'payments.creditHeld': { manualDone: true },
+  /** C: the lot is pledged out (Stage 7) — the Banker must bring it back before the release (closes on return). */
+  'closing.pledgeReleaseNeeded': { manualDone: false },
+  /** B: a loan is due for renewal (closes when renewed or closed). */
+  'renewal.due': { manualDone: false },
+  /** B: a customer can top up (opt-in offers only). */
+  'topUp.offer': { manualDone: true },
+  /** D: a consent photo waits for a second person to confirm it. */
+  'purchase.consentToConfirm': { manualDone: false },
+  /** E: an EMI instalment is overdue (closes when paid). */
+  'emi.overdue': { manualDone: false },
+  /** F: the daily auto-approval report (to the OH and every MD). */
+  'policies.dailyReport': { manualDone: true },
+  /** A 3b document (receipt, slip, addendum, consent form, foreclosure quote) failed repeatedly; closes when generated. */
+  'documents.generationFailed': { manualDone: false },
 } as const satisfies Record<string, { manualDone: boolean }>;
 export type ActionItemKind = keyof typeof ACTION_ITEM_KINDS;
 
@@ -203,3 +223,9 @@ export async function completeActionItemsByDedupeKey(db: DbOrTx, dedupeKey: stri
 
 /** Stage 4: every custody / insurance My-actions kind (registered above; messages in custody.json / insurance.json). */
 export const STAGE4_ACTION_ITEM_KINDS = (Object.keys(ACTION_ITEM_KINDS) as ActionItemKind[]).filter((k) => k.startsWith('custody.') || k.startsWith('insurance.'));
+
+/** Stage 3b: every servicing / purchase / EMI / policy My-actions kind (registered above). */
+export const STAGE3B_ACTION_ITEM_KINDS = [
+  'payments.backdateApproved', 'payments.creditHeld', 'closing.pledgeReleaseNeeded', 'renewal.due', 'topUp.offer', 'purchase.consentToConfirm',
+  'emi.overdue', 'policies.dailyReport', 'documents.generationFailed',
+] as const satisfies readonly ActionItemKind[];
