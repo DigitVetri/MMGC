@@ -51,14 +51,16 @@ function DifferenceReadout({ typed, referenceGrossMg, toleranceMg }: { typed: st
   );
 }
 
-function WeighForm({ auditId, item, referenceGrossMg, toleranceMg }: { auditId: string; item: AuditItemRow; referenceGrossMg: number; toleranceMg: number }) {
+function WeighForm({ auditId, item, referenceGrossMg, toleranceMg, onSubmitted }: {
+  auditId: string; item: AuditItemRow; referenceGrossMg: number; toleranceMg: number; onSubmitted: (itemId: string) => void;
+}) {
   const t = useTranslations('audits.run');
   const [typed, setTyped] = useState('');
   const [mismatch, setMismatch] = useState(false);
   const { state, pending, onSubmit } = useFormAction(weighAuditLotAction, IDLE as ActionState);
   const fe = fieldErrors(state);
   return (
-    <form method="post" onSubmit={onSubmit} className="space-y-4" aria-label={t('weighLabel', { lotNo: item.lotNo })}>
+    <form method="post" onSubmit={(e) => { onSubmitted(item.id); onSubmit(e); }} className="space-y-4" aria-label={t('weighLabel', { lotNo: item.lotNo })}>
       <input type="hidden" name="auditId" value={auditId} />
       <input type="hidden" name="auditItemId" value={item.id} />
       <PhotoCapture lotId={item.lotId} scopeId={item.id} label={t('photos')} hint={t('photosHint')} />
@@ -87,13 +89,13 @@ function WeighForm({ auditId, item, referenceGrossMg, toleranceMg }: { auditId: 
   );
 }
 
-function MissingForm({ auditId, item }: { auditId: string; item: AuditItemRow }) {
+function MissingForm({ auditId, item, onSubmitted }: { auditId: string; item: AuditItemRow; onSubmitted: (itemId: string) => void }) {
   const t = useTranslations('audits.run');
   const tc = useTranslations('common');
   const { state, pending, onSubmit } = useFormAction(markMissingAction, IDLE as ActionState);
   const fe = fieldErrors(state);
   return (
-    <form method="post" onSubmit={onSubmit} className="space-y-3 rounded-lg border border-line p-3">
+    <form method="post" onSubmit={(e) => { onSubmitted(item.id); onSubmit(e); }} className="space-y-3 rounded-lg border border-line p-3">
       <input type="hidden" name="auditId" value={auditId} />
       <input type="hidden" name="auditItemId" value={item.id} />
       <Field label={t('whereLooked')} htmlFor={`m-${item.id}`} hint={t('notFoundHint')} error={fe.note}>
@@ -109,13 +111,22 @@ export function AuditRunner({ auditId, items, sheet }: { auditId: string; items:
   const t = useTranslations('audits.run');
   const open = items.filter((i) => i.result === null);
   const [chosen, setChosen] = useState<string | null>(null);
+  // The lot last sent: once the refreshed list shows it recorded, say what was saved (the form itself moves on).
+  const [lastSent, setLastSent] = useState<string | null>(null);
+  const last = lastSent ? items.find((i) => i.id === lastSent && i.result !== null) : undefined;
+  const lastAlert = last?.result ? (
+    <Alert tone={last.result === 'MATCH' ? 'ok' : 'warn'}>
+      {t(`last.${last.result}`, { lotNo: last.lotNo, diff: last.differenceMg === null ? '' : signedGrams(last.differenceMg) })}
+    </Alert>
+  ) : null;
   const current = open.find((i) => i.id === chosen) ?? open[0];
-  if (!current) return <Alert tone="ok">{t('allRecorded')}</Alert>;
+  if (!current) return <div className="space-y-3">{lastAlert}<Alert tone="ok">{t('allRecorded')}</Alert></div>;
   const idx = open.indexOf(current);
   const ref = sheet.lots.find((l) => l.itemId === current.id);
   return (
     <section aria-labelledby="audit-lot" className="space-y-4">
       {sheet.toleranceUnset && <Alert tone="warn">{t('toleranceUnset')}</Alert>}
+      {lastAlert}
       <Card>
         <CardBody className="space-y-4">
           <div className="space-y-1">
@@ -124,8 +135,8 @@ export function AuditRunner({ auditId, items, sheet }: { auditId: string; items:
             <p className="text-sm">{t('inLocker', { name: current.locationName })}</p>
             {ref && <p className="text-base tabular-nums">{t('reference', { gross: formatGrams(ref.referenceGrossMg), net: formatGrams(ref.referenceNetMg) })}</p>}
           </div>
-          <WeighForm key={current.id} auditId={auditId} item={current} referenceGrossMg={ref?.referenceGrossMg ?? 0} toleranceMg={sheet.toleranceMg} />
-          <MissingForm key={`m:${current.id}`} auditId={auditId} item={current} />
+          <WeighForm key={current.id} auditId={auditId} item={current} referenceGrossMg={ref?.referenceGrossMg ?? 0} toleranceMg={sheet.toleranceMg} onSubmitted={setLastSent} />
+          <MissingForm key={`m:${current.id}`} auditId={auditId} item={current} onSubmitted={setLastSent} />
           {open.length > 1 && (
             <div className="flex justify-between gap-2">
               <Button variant="ghost" className="min-h-11" disabled={idx === 0} onClick={() => setChosen(open[idx - 1]!.id)}>{t('previous')}</Button>

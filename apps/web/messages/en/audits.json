@@ -108,7 +108,12 @@
     "notFoundConfirm": "Yes, it is not here",
     "allRecorded": "Every lot is recorded. The second person countersigns next.",
     "previous": "Previous lot",
-    "next": "Next lot"
+    "next": "Next lot",
+    "last": {
+      "MATCH": "Lot {lotNo} saved: the weight matches.",
+      "MISMATCH": "Lot {lotNo} saved: it differs by {diff}. The lot is frozen and the OH and MDs are told.",
+      "MISSING": "Lot {lotNo} saved as not found. It is frozen and the OH and MDs are told."
+    }
   },
   "countersign": {
     "title": "Countersign",

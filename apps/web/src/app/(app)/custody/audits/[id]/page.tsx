@@ -1,6 +1,6 @@
 // Owner: Stage 4 track B. One audit: start (Locker), weigh / not found one lot per screen (the auditor's phone),
 // countersign and complete (the second person's own phone), cancel (MD), and the report with the revealed seed.
-import { notFound } from 'next/navigation';
+import { isInvalidTextRepresentation } from '@mmgc/db';
 import { getTranslations } from 'next-intl/server';
 import { auditActions, auditRunSheet, getAudit } from '@mmgc/custody';
 import { DomainError, listBranches } from '@mmgc/platform';
@@ -17,9 +17,18 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   const { id } = await params;
   const db = getDb();
   const audit = await getAudit(db, user.actor, id).catch((e: unknown) => {
-    if (e instanceof DomainError && (e.code === 'NOT_FOUND' || e.code === 'FORBIDDEN')) notFound();
+    // Not found, not visible yet, another branch or a malformed id: an in-page message (never the 404 page).
+    if ((e instanceof DomainError && (e.code === 'NOT_FOUND' || e.code === 'FORBIDDEN')) || isInvalidTextRepresentation(e)) return null;
     throw e;
   });
+  if (!audit) {
+    return (
+      <div className="mx-auto max-w-3xl space-y-4">
+        <PageHeader title={t('detailTitle')} />
+        <Alert tone="warn">{t('notFound')}</Alert>
+      </div>
+    );
+  }
   const [sheet, can, branches] = await Promise.all([auditRunSheet(db, user.actor, id), auditActions(db, user.actor, id), listBranches(db)]);
   const branch = branches.find((b) => b.id === audit.branchId);
   const recorded = audit.items?.filter((i) => i.result !== null).length ?? 0;
