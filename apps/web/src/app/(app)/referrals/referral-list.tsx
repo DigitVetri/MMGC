@@ -53,7 +53,6 @@ export function ReferralList({ rows, panelTitle, children }: { rows: PartnerView
         getRowId={(r) => r.id}
         caption={t('relationships.referrals.caption')}
         emptyText={t('relationships.referrals.empty')}
-        numberLabel={t('common.number')}
         activeRowId={panel.openId}
         sorting={panel.sorting}
         onSortingChange={panel.setSorting}

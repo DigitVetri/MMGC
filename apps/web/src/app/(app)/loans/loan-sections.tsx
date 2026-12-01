@@ -14,6 +14,7 @@ import { toAccrualWire } from '@/lib/accrual-wire';
 import { ExplainDrawer } from './[id]/explain-drawer';
 import { GenerateDocumentsForm } from './[id]/generate-documents';
 import { schemeRuleRows, type GoldLoanT } from './scheme-rule-rows';
+import { importedSheetEntries, type ImportedSheetEntry } from './imported-sheet';
 
 const STATUS_TONE = { OPEN: 'ok', REVIEW: 'warn', CLOSED: 'neutral' } as const;
 const fileBase = (loanId: string) => loanHref(loanId);
@@ -120,6 +121,30 @@ export async function SchemeRules({ page }: { page: LoanPageData }) {
       <CardBody className="space-y-3">
         <p className="font-medium text-ink">{s.name} <span className="text-sm text-muted">({s.code} · {t('choice.version', { version: s.version })})</span></p>
         <Dl rows={schemeRuleRows(s.config, t as GoldLoanT)} />
+      </CardBody>
+    </Card>
+  );
+}
+
+/** Imported loans only: what the import stored (old sheet's row), read-only. Nothing for a native loan. */
+export async function ImportedSheetSection({ page }: { page: LoanPageData }) {
+  if (!page.importedSheet) return null;
+  const t = await getTranslations('goldLoan');
+  const entries = importedSheetEntries(page.importedSheet, page.roiBpsPerMonth);
+  const value = (e: ImportedSheetEntry): ReactNode => {
+    if ('sheet' in e) return t('loan.importedSheet.source', { sheet: e.sheet, row: e.row });
+    if ('paise' in e) return <Money paise={e.paise} />;
+    if ('bps' in e) return t('loan.importedSheet.roiValue', { rate: formatBps(e.bps) });
+    return e.text;
+  };
+  return (
+    <Card aria-label={t('loan.importedSheet.title')}>
+      <CardHeader title={t('loan.importedSheet.title')} />
+      <CardBody className="space-y-3">
+        <p className="text-xs text-muted">{t('loan.importedSheet.intro')}</p>
+        {entries.length === 0 ? <p className="text-sm text-muted">{t('loan.importedSheet.empty')}</p> : (
+          <Dl rows={entries.map((e) => [t(`loan.importedSheet.labels.${e.key}`), value(e)] as [string, ReactNode])} />
+        )}
       </CardBody>
     </Card>
   );

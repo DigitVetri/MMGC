@@ -10,7 +10,6 @@ import { StartAppraisalForm, TakeButton } from './queue-forms';
 export default async function AppraisalQueuePage() {
   const user = await requireUser({ permission: 'appraisal.create' });
   const t = await getTranslations('appraisal');
-  const tc = await getTranslations('common');
   const format = await getFormatter();
   const rows = await listAppraisalQueue(getDb(), user.actor);
   const waiting = rows.filter((r) => r.kind === 'WAITING');
@@ -21,7 +20,6 @@ export default async function AppraisalQueuePage() {
       <table className="w-full text-sm" data-cards>
         <thead className="bg-sunken text-left text-xs uppercase text-muted">
           <tr>
-            <th className="w-10 px-3 py-2">{tc('number')}</th>
             <th className="px-3 py-2">{t('queue.customer')}</th>
             {kind === 'WAITING' && <th className="px-3 py-2">{t('queue.requestedBy')}</th>}
             <th className="px-3 py-2">{t('queue.since')}</th>
@@ -29,9 +27,8 @@ export default async function AppraisalQueuePage() {
           </tr>
         </thead>
         <tbody>
-          {list.map((r, i) => (
+          {list.map((r) => (
             <tr key={r.appraisalId} className="border-t border-line" data-row-id={r.appraisalId}>
-              <td data-label={tc('number')} className="px-3 py-2 tabular-nums text-muted">{i + 1}</td>
               <td data-label={t('queue.customer')} className="px-3 py-2">
                 <span className="font-medium tabular-nums">{r.customerCid}</span> · {r.customerName}
               </td>

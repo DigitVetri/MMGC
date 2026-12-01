@@ -27,11 +27,11 @@ test('IT Admin adds a collector; the starter PIN works once', async ({ page }, t
   await page.waitForURL('**/account/pin');
 });
 
-test('the list keeps its place: running numbers, panel, back, arrow keys (F1, F2)', async ({ page }) => {
+test('the list keeps its place: panel, back, arrow keys; no running number column', async ({ page }) => {
   await loginAs(page, E2E.md1);
   await page.goto('/admin/staff?sort=name.desc');
   const rows = page.locator('tbody tr');
-  await expect(rows.first().locator('td').first()).toHaveText('1');
+  await expect(page.getByRole('columnheader', { name: '#' })).toHaveCount(0);
   await rows.nth(1).click();
   const panel = page.getByRole('dialog');
   await expect(panel).toBeVisible();

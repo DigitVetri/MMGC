@@ -56,7 +56,7 @@ export function OrgLists({ branches, concerns }: { branches: BranchRow[]; concer
           <CreateBranchForm />
           <DataTable
             columns={branchCols} data={branches} getRowId={(r) => BRANCH + r.id} caption={t('org.branches')}
-            emptyText={t('org.empty')} numberLabel={t('common.number')} activeRowId={activeIn(BRANCH)}
+            emptyText={t('org.empty')} activeRowId={activeIn(BRANCH)}
             onRowOpen={onOpen}
           />
         </CardBody>
@@ -67,7 +67,7 @@ export function OrgLists({ branches, concerns }: { branches: BranchRow[]; concer
           <CreateConcernForm />
           <DataTable
             columns={concernCols} data={concerns} getRowId={(r) => CONCERN + r.id} caption={t('org.concerns')}
-            emptyText={t('org.empty')} numberLabel={t('common.number')} activeRowId={activeIn(CONCERN)}
+            emptyText={t('org.empty')} activeRowId={activeIn(CONCERN)}
             onRowOpen={onOpen}
           />
         </CardBody>

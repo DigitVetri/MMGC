@@ -18,16 +18,23 @@ for (const path of PAGES) {
   });
 }
 
-test('loans tables are cards on phones; tabs, expand and submit buttons are big enough to tap', async ({ page, viewport }) => {
+test('no sideways scrolling on an imported loan\'s page with its sheet values', async ({ page }) => {
   await page.goto(`/customers/${T4.cid}?tab=loans`);
-  const header = page.getByRole('table', { name: /Loans grouped by type/ }).locator('thead');
+  await page.getByRole('link', { name: 'GRC 5970' }).click();
+  await expect(page.getByRole('region', { name: 'From the imported sheet' })).toBeVisible();
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(overflow).toBeLessThanOrEqual(1);
+});
+
+test('the loans list is cards on phones; tabs, loan links and submit buttons are big enough to tap', async ({ page, viewport }) => {
+  await page.goto(`/customers/${T4.cid}?tab=loans`);
+  const header = page.getByRole('table', { name: "This customer's loans" }).locator('thead');
   if (viewport!.width < 640) await expect(header).toBeHidden();
   else await expect(header).toBeVisible();
   test.skip(viewport!.width >= 640, 'Phone sizing rule: only applies below 640 px');
   const targets = [
     page.getByRole('navigation', { name: 'Customer sections' }).getByRole('link').first(),
-    page.getByRole('button', { name: /^Show details for/ }).first(),
-    page.getByRole('link', { name: 'Download Excel' }),
+    page.getByRole('link', { name: 'GRC 5970' }),
   ];
   for (const t of targets) expect((await t.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   for (const path of [`/customers/${T4.cid}?tab=notes`, '/complaints?open=new', '/referrals?open=new']) {

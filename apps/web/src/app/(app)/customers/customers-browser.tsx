@@ -26,7 +26,7 @@ export const CUSTOMER_PANEL_SWITCH_DROPS = ['before'] as const;
 const isPhoneWidth = () => typeof window !== 'undefined' && window.matchMedia?.('(max-width: 639.98px)').matches === true;
 
 /**
- * Customers list: server-paged / server-sorted, search by POST, side panel over the list (F2).
+ * Customers list: server-paged / server-sorted, search by POST, side panel over the list.
  * The panel body is the `children` slot (T4 mounts the Customer 360 panel there).
  */
 export function CustomersBrowser({
@@ -170,7 +170,6 @@ export function CustomersBrowser({
         getRowId={(r) => r.cid}
         caption={t('customers.title')}
         emptyText={search ? t('customers.noMatches') : t('customers.empty')}
-        numberLabel={t('common.number')}
         activeRowId={openId}
         sorting={sorting}
         onSortingChange={panel.setSorting}

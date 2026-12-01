@@ -54,7 +54,7 @@ export function SchemeList({ rows, panelTitle, children }: { rows: SchemeRow[]; 
     <>
       <DataTable
         columns={columns} data={rows} getRowId={(r) => r.id} caption={t('schemes.title')} emptyText={t('schemes.empty')}
-        numberLabel={t('common.number')} activeRowId={panel.openId} sorting={panel.sorting} onSortingChange={panel.setSorting}
+        activeRowId={panel.openId} sorting={panel.sorting} onSortingChange={panel.setSorting}
         onRowOpen={onRowOpen} onOrderChange={onOrderChange}
       />
       <SidePanel

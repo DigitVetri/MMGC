@@ -1,9 +1,8 @@
 // T7: the whole Stage 2 product in one journey, across the six tracks' screens.
 // QR → registration with document photos → duplicate warning → Compliance verifies a document and reveals an Aadhaar
-// (audited, gone from the page after Hide) → MD imports a sheet → Customer 360 figures equal the sheet to the paisa →
-// Excel export. Everything is synthetic: the QR is signed with this run's throwaway key (aadhaar-signer.ts), the
+// (audited, gone from the page after Hide) → MD imports a sheet → Customer 360 figures equal the sheet to the paisa.
+// Everything is synthetic: the QR is signed with this run's throwaway key (aadhaar-signer.ts), the
 // Aadhaar numbers are made-up Verhoeff-valid numbers and the sheet's people are invented.
-import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import sharp from 'sharp';
 import { formatINR } from '@mmgc/domain';
@@ -138,7 +137,7 @@ test('Compliance verifies the PAN photo and reveals an Aadhaar with a reason (au
   expect(await page.content()).not.toContain(RELATIVE_AADHAAR);
 });
 
-test('MD imports a sheet; the Customer 360 matches it to the paisa and exports it to Excel', async ({ page }) => {
+test('MD imports a sheet; the Customer 360 matches it to the paisa', async ({ page }) => {
   test.setTimeout(240_000);
   const { tag, ...opts } = sheet();
   const bytes = await importSheet(tag, opts);
@@ -174,12 +173,8 @@ test('MD imports a sheet; the Customer 360 matches it to the paisa and exports i
 });
 
 async function check360(page: Page, c: SheetCustomer) {
-  const byType = (type: string) => c.loans.filter((l) => (l.type ?? 'GOLD') === type);
   const due = (loans: SheetCustomer['loans']) => loans.reduce((a, l) => a + toPaise(l.pendingPrincipal) + toPaise(l.pendingInt), 0n);
   const principal = (loans: SheetCustomer['loans']) => loans.reduce((a, l) => a + toPaise(l.pendingPrincipal), 0n);
-  const gold = byType('GOLD');
-  const unsecured = byType('UNSECURED');
-  expect([gold.length, unsecured.length]).toEqual([2, 1]);
 
   await page.goto(`/customers/${c.cid}`);
   await expect(page.getByRole('heading', { level: 1, name: c.name })).toBeVisible();
@@ -188,35 +183,30 @@ async function check360(page: Page, c: SheetCustomer) {
   await expect(page.getByText('Imported, not yet checked').first()).toBeVisible();
   await expect(page.getByText('Aadhaar not verified').first()).toBeVisible();
   await expect(page.getByText(rupees(principal(c.loans))).first()).toBeVisible();
+  await expect(page.getByText(rupees(due(c.loans))).first()).toBeVisible();
 
   // 3a added a main-menu "Loans" link: the Customer 360's own tab is meant here.
   await page.getByRole('navigation', { name: 'Customer sections' }).getByRole('link', { name: 'Loans', exact: true }).click();
-  const split = page.getByRole('table', { name: /Loans by type/ });
-  await expect(split.getByRole('row', { name: /^Gold/ })).toContainText(rupees(due(gold)));
-  await expect(split.getByRole('row', { name: /^Unsecured/ })).toContainText(rupees(due(unsecured)));
-  await expect(split.getByRole('row', { name: /^Bike/ })).toContainText('0');
-  await expect(split.getByRole('row', { name: /^Total 3/ })).toContainText(rupees(due(c.loans)));
-  const grouped = page.getByRole('table', { name: /Loans grouped by type/ });
-  await expect(grouped.getByRole('row', { name: /Gold subtotal/ })).toContainText(rupees(due(gold)));
-  await expect(grouped.getByRole('row', { name: /Unsecured subtotal/ })).toContainText(rupees(due(unsecured)));
-  await expect(grouped.getByRole('row', { name: /Grand total/ })).toContainText(rupees(due(c.loans)));
-  for (const l of c.loans) await expect(grouped.locator('tr', { hasText: l.subHead }).first()).toContainText(rupees(toPaise(l.pendingPrincipal)));
+  // One row per loan; each row's total due equals the sheet to the paisa.
+  const list = page.getByRole('table', { name: "This customer's loans" });
+  await expect(list.locator('tbody tr')).toHaveCount(c.loans.length);
+  for (const l of c.loans) await expect(list.locator('tr', { hasText: l.subHead }).first()).toContainText(rupees(due([l])));
 
-  // Imported loans keep what the old sheet said; the timeline says where the customer came from.
-  const first = c.loans[0]!;
-  await page.getByRole('button', { name: `Show details for ${first.subHead}` }).click();
-  await expect(grouped.getByText('As written on the old sheet')).toBeVisible();
-  await expect(grouped.getByText('MURUGAN J').first()).toBeVisible();
-
-  const download = page.waitForEvent('download');
-  await page.getByRole('link', { name: 'Download Excel' }).click();
-  const file = await download;
-  expect(file.suggestedFilename()).toMatch(new RegExp(`^loans-${c.cid}-\\d{4}-\\d{2}-\\d{2}\\.xlsx$`));
-  const xlsx = readFileSync((await file.path())!);
-  expect([...xlsx.subarray(0, 2)]).toEqual([0x50, 0x4b]);
-
+  // The timeline says where the customer came from.
   await page.getByRole('link', { name: 'Timeline', exact: true }).click();
   await expect(page.getByText(/3 loans from sheet “MASTER”, row \d+/)).toBeVisible();
+
+  // The imported loan's own page keeps what the old sheet said (read-only).
+  const first = c.loans[0]!;
+  await page.goto(`/customers/${c.cid}?tab=loans`);
+  await page.getByRole('table', { name: "This customer's loans" }).getByRole('link', { name: first.subHead, exact: true }).click();
+  await expect(page).toHaveURL(/\/loans\/[0-9a-f-]{36}$/);
+  const fromSheet = page.getByRole('region', { name: 'From the imported sheet' });
+  await expect(fromSheet.getByText(/^Sheet “MASTER”, row \d+$/)).toBeVisible();
+  const value = (label: string) => fromSheet.locator('dt', { hasText: new RegExp(`^${label}$`) }).locator('xpath=following-sibling::dd[1]');
+  await expect(value('Pending principal')).toHaveText(rupees(toPaise(first.pendingPrincipal)));
+  await expect(value('Pending interest')).toHaveText(rupees(toPaise(first.pendingInt)));
+  await expect(value('Follow by \\(as written\\)')).toHaveText('MURUGAN J');
 }
 
 test('the imported customer: front desk can verify the Aadhaar QR; Compliance marks the record as checked (I7)', async ({ page }) => {

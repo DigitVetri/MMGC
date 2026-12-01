@@ -20,7 +20,7 @@ export interface ComplaintListRow {
   overdue: boolean;
 }
 
-export function ComplaintList({ rows, panelTitle, rowNumberOffset, children }: { rows: ComplaintListRow[]; panelTitle: string; rowNumberOffset: number; children: ReactNode }) {
+export function ComplaintList({ rows, panelTitle, children }: { rows: ComplaintListRow[]; panelTitle: string; children: ReactNode }) {
   const t = useTranslations();
   const panel = useListPanel();
   const [order, setOrder] = useState<string[]>(() => rows.map((r) => r.id));
@@ -76,13 +76,11 @@ export function ComplaintList({ rows, panelTitle, rowNumberOffset, children }: {
         getRowId={(r) => r.id}
         caption={t('relationships.complaints.caption')}
         emptyText={t('relationships.complaints.empty')}
-        numberLabel={t('common.number')}
         activeRowId={panel.openId}
         sorting={panel.sorting}
         onSortingChange={panel.setSorting}
         onRowOpen={onRowOpen}
         onOrderChange={onOrderChange}
-        rowNumberOffset={rowNumberOffset}
       />
       <SidePanel
         open={!!panel.openId}
