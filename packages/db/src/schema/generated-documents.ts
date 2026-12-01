@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { boolean, check, index, integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { boolean, check, index, integer, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { documents } from './documents';
 import { appraisals } from './gold';
 import { loans } from './loans';
@@ -25,6 +25,12 @@ export const generatedDocuments = pgTable(
     payoutId: uuid('payout_id').references(() => payouts.id),
     /** sha256 of the canonical JSON of the render input (re-render reproduces the same data). */
     dataSha256: text('data_sha256').notNull(),
+    /**
+     * Stage 3b: what a servicing / purchase document was generated for (document_jobs source), e.g. 'payment' + id.
+     * A loan has many of these documents, so each is unique per (kind, source) instead of "one current per loan".
+     */
+    sourceType: text('source_type'),
+    sourceId: uuid('source_id'),
     generatedBy: uuid('generated_by').references(() => staff.id),
     generatedAt: timestamp('generated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
   },
@@ -34,6 +40,8 @@ export const generatedDocuments = pgTable(
     check('generated_documents_slip_appraisal', sql`${t.kind} <> 'APPRAISAL_SLIP' OR ${t.appraisalId} IS NOT NULL`),
     check('generated_documents_receipt_payout', sql`${t.kind} <> 'PAYOUT_RECEIPT' OR ${t.payoutId} IS NOT NULL`),
     index('generated_documents_appraisal_idx').on(t.appraisalId),
+    check('generated_documents_source', sql`(${t.sourceType} IS NULL) = (${t.sourceId} IS NULL)`),
+    uniqueIndex('generated_documents_one_per_source').on(t.kind, t.sourceType, t.sourceId).where(sql`${t.sourceId} IS NOT NULL`),
   ],
 );
 

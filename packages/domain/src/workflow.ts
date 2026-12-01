@@ -3,8 +3,16 @@ import { z } from 'zod';
 import { ROLES } from './org';
 import { paiseString, positivePaiseString } from './validators';
 
-/** Request types (rows in request_types). 3a: GOLD_LOAN; 3b adds servicing types. */
-export const REQUEST_TYPES = ['GOLD_LOAN'] as const;
+/**
+ * Request types (rows in request_types). 3a: GOLD_LOAN. Stage 3b (plan §2; chains seeded as placeholders until MMGC's
+ * approval screenshots): LOAN_TOPUP, LOAN_PART_RELEASE, LOAN_RENEWAL, GOLD_PURCHASE, EMI_LOAN, PAYMENT_REVERSAL,
+ * PAYMENT_BACKDATE, CREDIT_ADJUSTMENT, CREDIT_REFUND, IMPORTED_SCHEME_ASSIGN. Closing has no request (open question C-1).
+ */
+export const REQUEST_TYPES = [
+  'GOLD_LOAN',
+  'LOAN_TOPUP', 'LOAN_PART_RELEASE', 'LOAN_RENEWAL', 'GOLD_PURCHASE', 'EMI_LOAN', 'PAYMENT_REVERSAL', 'PAYMENT_BACKDATE',
+  'CREDIT_ADJUSTMENT', 'CREDIT_REFUND', 'IMPORTED_SCHEME_ASSIGN',
+] as const;
 export type RequestType = (typeof REQUEST_TYPES)[number];
 export const REQUEST_TYPE_PATTERN = /^[A-Z][A-Z0-9_]{1,39}$/;
 
@@ -19,6 +27,8 @@ export type RequestStatus = (typeof REQUEST_STATUSES)[number];
 export const REQUEST_ACTIONS = [
   'SUBMITTED', 'APPROVED', 'RETURNED', 'REJECTED', 'RESUBMITTED', 'REASSIGNED', 'ESCALATED', 'STEP_SKIPPED', 'POLICY_APPROVED',
   'CANCELLED', 'COMPLETED',
+  // Stage 3b: a policy routed an MD approval step to the OH (REPEAT_CUSTOMER_GOLD_LOAN); details carry the evidence.
+  'POLICY_ROUTED',
 ] as const;
 export type RequestAction = (typeof REQUEST_ACTIONS)[number];
 

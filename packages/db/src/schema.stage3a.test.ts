@@ -76,9 +76,12 @@ const request = async (over: Partial<typeof requests.$inferInsert> = {}) =>
 describe('seed rows', () => {
   it('seeds the gold-lot and request counters, the GOLD_LOAN type and its default chain (current = version 2)', async () => {
     const c = await t.db.select().from(counters);
-    expect(c.map((r) => [r.name, r.nextValue]).sort()).toEqual([['custody.audit', 1], ['custody.handover', 1], ['customer.cid', 1], ['gold.lot', 1], ['request.ref', 1]]);
-    expect((await t.db.select().from(requestTypes)).map((r) => r.code)).toEqual(['GOLD_LOAN']);
-    const chains = await t.db.select().from(approvalChainVersions).orderBy(approvalChainVersions.version);
+    expect(c.map((r) => [r.name, r.nextValue]).sort()).toEqual([
+      ['custody.audit', 1], ['custody.handover', 1], ['customer.cid', 1], ['gold.lot', 1], ['purchase.ref', 1], ['request.ref', 1],
+    ]);
+    // Stage 3b seeds its own request types after GOLD_LOAN (schema.stage3b.test.ts).
+    expect((await t.db.select().from(requestTypes)).map((r) => r.code)).toContain('GOLD_LOAN');
+    const chains = await t.db.select().from(approvalChainVersions).where(eq(approvalChainVersions.requestType, 'GOLD_LOAN')).orderBy(approvalChainVersions.version);
     expect(chains.map((r) => r.version)).toEqual([1, DEFAULT_GOLD_LOAN_CHAIN_VERSION]);
     expect(chainDefinitionSchema.parse(chains.at(-1)!.definition)).toEqual(DEFAULT_GOLD_LOAN_CHAIN);
   });
@@ -168,10 +171,16 @@ describe('appraisals and gold lots', () => {
       await tx.insert(goldLotChanges).values({ lotId: l.id, kind: 'RENEWAL_REPOINT', loanFromId: first, loanToId: first, reason: 'x', recordedBy: ops });
     })).rejects.toSatisfy(isCheckViolation);
     await t.db.update(loans).set({ status: 'CLOSED' }).where(eq(loans.id, first));
-    // A renewal re-points the gold to a new loan with a RENEWAL_REPOINT lot change in the same transaction (3b).
+    // A renewal re-points the gold to a new loan with a RENEWAL_REPOINT lot change in the same transaction (3b), for its
+    // LOAN_RENEWAL request (Stage 3b guard gold_lot_changes_3b_before_insert).
+    const renewalRequest = await request({
+      type: 'LOAN_RENEWAL', chainVersion: 1, currentStep: 'OH_APPROVAL', assigneeRole: 'OH', loanId: first, data: { loanId: first, lotId: l.id },
+    });
     await t.db.transaction(async (tx) => {
       const [renewal] = await mk(tx, l.id, 3);
-      await tx.insert(goldLotChanges).values({ lotId: l.id, kind: 'RENEWAL_REPOINT', loanFromId: first, loanToId: renewal!.id, reason: 'Renewal', recordedBy: ops });
+      await tx.insert(goldLotChanges).values({
+        lotId: l.id, kind: 'RENEWAL_REPOINT', loanFromId: first, loanToId: renewal!.id, requestId: renewalRequest.id, reason: 'Renewal', recordedBy: ops,
+      });
     });
   });
   it('loan gold-rate pins are append-only', async () => {

@@ -47,13 +47,19 @@ export type FlaggedLoanRiskFlag = (typeof FLAGGED_LOAN_RISK_FLAGS)[number];
 export const KYC_KINDS = ['AADHAAR', 'PAN', 'BANK_ACCOUNT', 'UPI_ID'] as const;
 export type KycKind = (typeof KYC_KINDS)[number];
 
-export const DOCUMENT_CATEGORIES = ['IDENTITY', 'ADDRESS', 'FINANCIAL', 'LOAN_AGREEMENT', 'GOLD', 'TAKEOVER', 'PLEDGE', 'PAYMENT'] as const;
+/** Stage 3b appends VEHICLE (RC, insurance of a bike / car loan). Postgres enums only grow at the end. */
+export const DOCUMENT_CATEGORIES = ['IDENTITY', 'ADDRESS', 'FINANCIAL', 'LOAN_AGREEMENT', 'GOLD', 'TAKEOVER', 'PLEDGE', 'PAYMENT', 'VEHICLE'] as const;
 export type DocumentCategory = (typeof DOCUMENT_CATEGORIES)[number];
 
 export const DOCUMENT_TYPES = [
   'AADHAAR', 'PAN', 'PASSBOOK', 'CHEQUE', 'PHOTO', 'VOTER_ID', 'DRIVING_LICENCE', 'PASSPORT', 'OTHER',
   // Stage 3a: generated loan PDFs and the payout proof upload (always linked to a loan or payout; never "one current").
   'LOAN_AGREEMENT', 'APPRAISAL_SLIP', 'PAYOUT_RECEIPT', 'PAYMENT_PROOF',
+  // Stage 3b: generated servicing / purchase PDFs (many per loan — never "one current"; one per source row), the signed
+  // purchase consent photo (uploaded, confirmed by a second person), and the vehicle papers of a bike / car loan.
+  // (No HANDBACK_PHOTO: a hand-back is a Stage 4 RETURN_TO_CUSTOMER hand-over; its photos are custody photos.)
+  'PAYMENT_RECEIPT', 'CLOSURE_SLIP', 'TOPUP_ADDENDUM', 'PART_RELEASE_SLIP', 'PURCHASE_CONSENT', 'PURCHASE_SLIP', 'FORECLOSURE_QUOTE',
+  'VEHICLE_RC', 'VEHICLE_INSURANCE',
 ] as const;
 export type DocumentType = (typeof DOCUMENT_TYPES)[number];
 
@@ -62,6 +68,8 @@ export const DOCUMENT_TYPE_CATEGORY: Record<DocumentType, DocumentCategory> = {
   AADHAAR: 'IDENTITY', PAN: 'IDENTITY', PASSBOOK: 'FINANCIAL', CHEQUE: 'FINANCIAL', PHOTO: 'IDENTITY',
   VOTER_ID: 'IDENTITY', DRIVING_LICENCE: 'IDENTITY', PASSPORT: 'IDENTITY', OTHER: 'IDENTITY',
   LOAN_AGREEMENT: 'LOAN_AGREEMENT', APPRAISAL_SLIP: 'GOLD', PAYOUT_RECEIPT: 'PAYMENT', PAYMENT_PROOF: 'PAYMENT',
+  PAYMENT_RECEIPT: 'PAYMENT', CLOSURE_SLIP: 'LOAN_AGREEMENT', TOPUP_ADDENDUM: 'LOAN_AGREEMENT', PART_RELEASE_SLIP: 'GOLD',
+  PURCHASE_CONSENT: 'GOLD', PURCHASE_SLIP: 'PAYMENT', FORECLOSURE_QUOTE: 'PAYMENT', VEHICLE_RC: 'VEHICLE', VEHICLE_INSURANCE: 'VEHICLE',
 };
 
 /**
@@ -75,6 +83,10 @@ export const DOCUMENT_TYPE_ID_NUMBER: Record<DocumentType, KycKind | null> = {
   // Stage 3a: the generated PDFs print no ID or account number; a payment proof (bank transfer screen) shows the
   // beneficiary's account number.
   LOAN_AGREEMENT: null, APPRAISAL_SLIP: null, PAYOUT_RECEIPT: null, PAYMENT_PROOF: 'BANK_ACCOUNT',
+  // Stage 3b: the generated PDFs print no ID or account number (a receipt shows the UTR, a payment reference — not PII);
+  // the consent form lists jewels and money; RC and insurance papers carry no Aadhaar / PAN / account number.
+  PAYMENT_RECEIPT: null, CLOSURE_SLIP: null, TOPUP_ADDENDUM: null, PART_RELEASE_SLIP: null, PURCHASE_CONSENT: null, PURCHASE_SLIP: null,
+  FORECLOSURE_QUOTE: null, VEHICLE_RC: null, VEHICLE_INSURANCE: null,
 };
 
 /**
@@ -91,6 +103,9 @@ export const DOCUMENT_TYPE_RESTRICTED: Record<DocumentType, boolean> = {
   // Stage 3a (integration): generated loan PDFs carry no ID number; a payment proof shows a bank account number, so it
   // is restricted like the passbook (Accounts see it for the payout they check through the payout screen).
   LOAN_AGREEMENT: false, APPRAISAL_SLIP: false, PAYOUT_RECEIPT: false, PAYMENT_PROOF: true,
+  // Stage 3b: generated servicing PDFs, the signed consent photo and the vehicle papers show no vault number.
+  PAYMENT_RECEIPT: false, CLOSURE_SLIP: false, TOPUP_ADDENDUM: false, PART_RELEASE_SLIP: false, PURCHASE_CONSENT: false, PURCHASE_SLIP: false,
+  FORECLOSURE_QUOTE: false, VEHICLE_RC: false, VEHICLE_INSURANCE: false,
 };
 
 /** Document types whose image is shown only to Compliance (DOCUMENT_TYPE_RESTRICTED). */
@@ -98,7 +113,19 @@ export const RESTRICTED_DOCUMENT_TYPES: readonly DocumentType[] = DOCUMENT_TYPES
 export const isRestrictedDocumentType = (t: DocumentType): boolean => DOCUMENT_TYPE_RESTRICTED[t];
 
 /** Stage 3a document types the system creates (PDFs) or attaches to a payout — not offered in the customer upload picker. */
-export const LOAN_DOCUMENT_TYPES = ['LOAN_AGREEMENT', 'APPRAISAL_SLIP', 'PAYOUT_RECEIPT', 'PAYMENT_PROOF'] as const satisfies readonly DocumentType[];
+export const LOAN_DOCUMENT_TYPES = [
+  'LOAN_AGREEMENT', 'APPRAISAL_SLIP', 'PAYOUT_RECEIPT', 'PAYMENT_PROOF',
+  // Stage 3b: made by the system (or, for the consent photo, uploaded inside the purchase flow) — not in the picker.
+  'PAYMENT_RECEIPT', 'CLOSURE_SLIP', 'TOPUP_ADDENDUM', 'PART_RELEASE_SLIP', 'PURCHASE_CONSENT', 'PURCHASE_SLIP', 'FORECLOSURE_QUOTE',
+] as const satisfies readonly DocumentType[];
+/**
+ * Stage 3b: generated PDFs of which a loan has many (one per payment, top-up, part release, …): never "one current" —
+ * each is unique per source row instead (generated_documents source), so documents_one_generated_per_loan must NOT list
+ * them. The 3a kinds stay one current per loan.
+ */
+export const STAGE3B_GENERATED_DOCUMENT_TYPES = [
+  'PAYMENT_RECEIPT', 'CLOSURE_SLIP', 'TOPUP_ADDENDUM', 'PART_RELEASE_SLIP', 'PURCHASE_SLIP', 'FORECLOSURE_QUOTE',
+] as const satisfies readonly DocumentType[];
 /** Types a person may upload on the customer's Documents tab (Stage 2 picker). */
 export const CUSTOMER_UPLOAD_DOCUMENT_TYPES = DOCUMENT_TYPES.filter(
   (t): t is Exclude<DocumentType, (typeof LOAN_DOCUMENT_TYPES)[number]> => !(LOAN_DOCUMENT_TYPES as readonly string[]).includes(t),
@@ -134,5 +161,8 @@ export const CUSTOMER_EVENT_KINDS = [
   'CHECKLIST_UPDATED', 'DEDUPE_OVERRIDDEN',
   // Stage 3a (appended after the T0 review values: migration 0015 adds them after 0014's).
   'APPRAISAL_COMPLETED', 'REQUEST_RAISED', 'REQUEST_DECIDED', 'LOAN_BOOKED', 'LOAN_DOCUMENT_GENERATED',
+  // Stage 3b (appended after the Stage 3a values).
+  'PAYMENT_RECEIVED', 'PAYMENT_REVERSED', 'CREDIT_HELD', 'CREDIT_USED', 'CREDIT_REFUNDED', 'LOAN_TOPPED_UP', 'LOAN_PART_RELEASED',
+  'LOAN_CLOSED', 'LOAN_RENEWED', 'GOLD_SOLD', 'VEHICLE_RECORDED', 'VEHICLE_STATUS_CHANGED', 'IMPORTED_SCHEME_ASSIGNED',
 ] as const;
 export type CustomerEventKind = (typeof CUSTOMER_EVENT_KINDS)[number];

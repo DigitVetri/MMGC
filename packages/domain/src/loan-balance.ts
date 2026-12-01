@@ -10,11 +10,14 @@ export type LoanSource = (typeof LOAN_SOURCES)[number];
 
 /**
  * Every loan event kind (parent spec §4.2). Stage 2 writes only OPENING_BALANCE (from the import);
- * the rest are booked from Stage 3 on.
+ * the rest are booked from Stage 3 on. Stage 3b appends REVERSAL (an approved reversal of a servicing event — the
+ * reversed event is left out of the derivation from then on) and FEE_CHARGE (EMI late / bounce / foreclosure charges).
+ * Postgres enums only grow at the end.
  */
 export const LOAN_EVENT_KINDS = [
   'OPENING_BALANCE', 'DISBURSAL', 'INTEREST_CHARGE', 'PAYMENT', 'TOP_UP', 'PART_RELEASE', 'RENEWAL',
   'PENAL_CHARGE', 'WAIVER', 'ADJUSTMENT_IN', 'ADJUSTMENT_OUT', 'CLOSURE',
+  'REVERSAL', 'FEE_CHARGE',
 ] as const;
 export type LoanEventKind = (typeof LOAN_EVENT_KINDS)[number];
 

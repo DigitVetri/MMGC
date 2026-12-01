@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import {
   bigint, check, date, foreignKey, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid,
+  type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
 import { LOAN_EVENT_KINDS, LOAN_SOURCES, LOAN_STATUSES, OPENING_ANCHORS } from '@mmgc/domain';
 import { customers } from './customers';
@@ -57,6 +58,12 @@ export const loans = pgTable(
      * scheme is assigned (OPENING_ANCHORS). Null until then — the loan has no accrued balance, only its imported one.
      */
     openingAnchor: text('opening_anchor', { enum: OPENING_ANCHORS }),
+    /**
+     * Stage 3b renewal (answer 1.6: a new loan number linked to the old one): the loan this one renewed. Same gold lot
+     * (RENEWAL_REPOINT, Stage 4); the old loan is CLOSED first in the same transaction. One renewal per old loan.
+     * Maturity stays derived from the scheme tenure, never stored.
+     */
+    renewedFromLoanId: uuid('renewed_from_loan_id').references((): AnyPgColumn => loans.id),
     createdBy: uuid('created_by').references(() => staff.id),
     createdAt: ts('created_at').notNull().defaultNow(),
     updatedAt: ts('updated_at').notNull().defaultNow().$onUpdate(() => new Date()),
@@ -75,6 +82,8 @@ export const loans = pgTable(
     check('loans_opening_anchor_import', sql`${t.openingAnchor} IS NULL OR ${t.source} = 'IMPORT'`),
     // A unique business reference for a booked loan: one loan per appraisal (an appraisal with a loan is never freed).
     uniqueIndex('loans_one_per_appraisal').on(t.appraisalId).where(sql`${t.appraisalId} IS NOT NULL`),
+    uniqueIndex('loans_one_renewal_per_loan').on(t.renewedFromLoanId).where(sql`${t.renewedFromLoanId} IS NOT NULL`),
+    check('loans_renewed_from_other', sql`${t.renewedFromLoanId} IS NULL OR ${t.renewedFromLoanId} <> ${t.id}`),
     index('loans_customer_idx').on(t.customerId),
   ],
 );
@@ -103,6 +112,9 @@ export const loanEvents = pgTable(
     uniqueIndex('loan_events_one_opening').on(t.loanId).where(sql`${t.kind} = 'OPENING_BALANCE'`),
     check('loan_events_seq', sql`${t.seq} >= 1`),
     check('loan_events_opening_non_negative', sql`${t.kind} <> 'OPENING_BALANCE' OR (${t.principalPaise} >= 0 AND ${t.interestPaise} >= 0)`),
+    // Stage 3b: one REVERSAL per reversed event (only REVERSAL payloads carry reversesEventId — the predicate cannot
+    // name the REVERSAL value added in the same migration).
+    uniqueIndex('loan_events_one_reversal_per_event').on(sql`(${t.payload}->>'reversesEventId')`).where(sql`${t.payload} ? 'reversesEventId'`),
   ],
 );
 

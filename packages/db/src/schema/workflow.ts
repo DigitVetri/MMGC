@@ -74,6 +74,11 @@ export const requests = pgTable(
     appraisalId: uuid('appraisal_id').references(() => appraisals.id),
     /** The loan booked by (GOLD_LOAN) or acted on by (3b servicing) this request. */
     loanId: uuid('loan_id').references(() => loans.id),
+    /**
+     * Stage 3b: { round, stepCode, role, policyCode, policyVersion } when a policy routed this round's MD approval step to
+     * the OH (workflow PolicyRoute); the OH then decides that step with requests.approve.oh. Null otherwise.
+     */
+    policyRoute: jsonb('policy_route'),
     raisedBy: uuid('raised_by').notNull().references(() => staff.id),
     raisedAt: ts('raised_at').notNull().defaultNow(),
     /** When the current step started (assignment); SLA and staff-time measurements start here. Set while PENDING. */
@@ -99,6 +104,20 @@ export const requests = pgTable(
     check('requests_escalation', sql`${t.escalationLevel} BETWEEN 0 AND 3`),
     // One open request per appraisal (no double-raise).
     uniqueIndex('requests_one_open_per_appraisal').on(t.appraisalId).where(sql`${t.appraisalId} IS NOT NULL AND ${t.status} IN ('PENDING', 'RETURNED')`),
+    // Stage 3b: one open gold servicing request per loan (SERVICING_REQUEST_TYPES), one open scheme assignment per
+    // imported loan, one open reversal per payment.
+    uniqueIndex('requests_one_open_servicing_per_loan').on(t.loanId)
+      .where(sql`${t.loanId} IS NOT NULL AND ${t.status} IN ('PENDING', 'RETURNED') AND ${t.type} IN ('LOAN_TOPUP', 'LOAN_PART_RELEASE', 'LOAN_RENEWAL', 'GOLD_PURCHASE')`),
+    uniqueIndex('requests_one_open_scheme_assign_per_loan').on(t.loanId)
+      .where(sql`${t.loanId} IS NOT NULL AND ${t.status} IN ('PENDING', 'RETURNED') AND ${t.type} = 'IMPORTED_SCHEME_ASSIGN'`),
+    uniqueIndex('requests_one_open_reversal_per_payment').on(sql`(${t.data}->>'paymentId')`)
+      .where(sql`${t.status} IN ('PENDING', 'RETURNED') AND ${t.type} = 'PAYMENT_REVERSAL'`),
+    index('requests_loan_idx').on(t.loanId),
+    // A 3b request that acts on a loan names it, and its data names the same loan; money requests carry their amount.
+    check('requests_3b_loan', sql`${t.type} NOT IN ('LOAN_TOPUP', 'LOAN_PART_RELEASE', 'LOAN_RENEWAL', 'PAYMENT_REVERSAL', 'PAYMENT_BACKDATE', 'IMPORTED_SCHEME_ASSIGN')
+      OR (${t.loanId} IS NOT NULL AND ${t.data}->>'loanId' = ${t.loanId}::text)`),
+    check('requests_3b_amount', sql`${t.type} NOT IN ('LOAN_TOPUP', 'LOAN_RENEWAL', 'EMI_LOAN', 'PAYMENT_BACKDATE', 'CREDIT_ADJUSTMENT', 'CREDIT_REFUND', 'GOLD_PURCHASE')
+      OR ${t.amountPaise} IS NOT NULL`),
     index('requests_role_pending_idx').on(t.assigneeRole, t.branchId).where(sql`${t.status} = 'PENDING'`),
     index('requests_staff_pending_idx').on(t.assigneeStaffId).where(sql`${t.status} = 'PENDING'`),
     index('requests_sla_idx').on(t.slaDueAt).where(sql`${t.status} = 'PENDING'`),

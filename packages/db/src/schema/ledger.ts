@@ -43,13 +43,13 @@ export const ledgerAccounts = pgTable(
     check('ledger_accounts_name', sql`length(trim(${t.name})) > 0`),
     // = domain ACCOUNT_KIND_TYPES (tested). kind::text so the CHECK may name enum values added in the same migration.
     check('ledger_accounts_kind_type', sql`${t.kind}::text = 'OTHER'
-      OR (${t.kind}::text IN ('CASH', 'BANK', 'LOAN_PRINCIPAL', 'INTEREST_RECEIVABLE', 'STOCK_GOLD') AND ${t.type}::text = 'ASSET')
+      OR (${t.kind}::text IN ('CASH', 'BANK', 'LOAN_PRINCIPAL', 'INTEREST_RECEIVABLE', 'STOCK_GOLD', 'PENAL_RECEIVABLE', 'FEE_RECEIVABLE') AND ${t.type}::text = 'ASSET')
       OR (${t.kind}::text IN ('IPM', 'SUSPENSE') AND ${t.type}::text IN ('ASSET', 'LIABILITY'))
       OR (${t.kind}::text IN ('INTEREST_INCOME', 'PENAL_INCOME', 'FEE_INCOME') AND ${t.type}::text = 'INCOME')
       OR (${t.kind}::text IN ('CUSTOMER_PAYABLE', 'GST_PAYABLE') AND ${t.type}::text = 'LIABILITY')
       OR (${t.kind}::text = 'ROUNDING' AND ${t.type}::text IN ('INCOME', 'EXPENSE'))`),
     check('ledger_accounts_cash_branch', sql`${t.kind} <> 'CASH' OR ${t.branchId} IS NOT NULL`),
-    check('ledger_accounts_loan_dims', sql`${t.kind} NOT IN ('LOAN_PRINCIPAL', 'INTEREST_RECEIVABLE', 'INTEREST_INCOME', 'PENAL_INCOME')
+    check('ledger_accounts_loan_dims', sql`${t.kind}::text NOT IN ('LOAN_PRINCIPAL', 'INTEREST_RECEIVABLE', 'INTEREST_INCOME', 'PENAL_INCOME', 'PENAL_RECEIVABLE', 'FEE_RECEIVABLE')
       OR (${t.concernId} IS NOT NULL AND ${t.loanType} IS NOT NULL)`),
     check('ledger_accounts_bank_last4', sql`${t.bankAccountLast4} IS NULL OR ${t.bankAccountLast4} ~ '^[0-9]{4}$'`),
   ],
@@ -93,6 +93,11 @@ export const ledgerTransactions = pgTable(
     uniqueIndex('ledger_transactions_one_disbursal_per_source').on(t.sourceType, t.sourceId).where(sql`${t.kind} = 'DISBURSAL'`),
     // Money I-2: one opening-balance posting per loan event, reversed or not (a reversal is a new REVERSAL posting).
     uniqueIndex('ledger_transactions_one_opening_per_source').on(t.sourceType, t.sourceId).where(sql`${t.kind} = 'OPENING_BALANCE'`),
+    // Stage 3b: one posting per (kind, business reference) for the servicing kinds (LEDGER_TXN_KINDS_ONE_PER_SOURCE). Written
+    // as "not one of the kinds that may repeat", because the predicate cannot name REFUND / FEE_CHARGE (added in the same
+    // migration). DISBURSAL / OPENING_BALANCE have their own indexes; REVERSAL is unique per reversed posting.
+    uniqueIndex('ledger_transactions_one_posting_per_source').on(t.kind, t.sourceType, t.sourceId)
+      .where(sql`${t.sourceId} IS NOT NULL AND ${t.kind} NOT IN ('DISBURSAL', 'REVERSAL', 'ADJUSTMENT', 'OPENING_BALANCE', 'WAIVER')`),
     index('ledger_transactions_loan_idx').on(t.loanId),
     index('ledger_transactions_date_idx').on(t.businessDate),
   ],
