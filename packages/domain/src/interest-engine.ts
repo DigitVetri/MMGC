@@ -8,34 +8,96 @@
 import { LoanEventError } from './loan-balance';
 import { formatBps } from './percent';
 import type { MonthCountingRule, SchemeConfigV2 } from './scheme-v2';
-import type { Accrual, AccrualLine, AccrualLineKind } from './interest';
+import type { Accrual, AccrualLine, AccrualLineKind, DueItem, DueItemKind, DueItemStatus, OverdueEpisode, ServicingComputation, ServicingDetail } from './interest';
 import {
-  addMonthsClamped, dayNo, daysInYear, firstOfNextMonth, floorR, formatDay, formatExact, formatSigned, isZeroR,
+  ZERO, addMonthsClamped, addR, dayNo, daysInYear, firstOfNextMonth, floorR, formatDay, formatExact, formatSigned, isZeroR,
   isoOf, jan1, mulR, rat, ratToString, roundR, subR, sumR, tenureEndDate, yearOf, type Rational,
 } from './interest-math';
 import { formatINR } from './money';
 
-/** A change of outstanding principal from a date (DISBURSAL +, later TOP_UP +, principal repaid −). */
+/**
+ * A change of outstanding principal (DISBURSAL / OPENING_BALANCE / TOP_UP / ADJUSTMENT_OUT +; repayments −). A servicing
+ * event never changes what was already charged on its date (see `kind`), so the ledger's recognised interest stays the
+ * engine's interest after every event.
+ */
 export interface PrincipalChange {
   date: string;
   deltaPaise: bigint;
+  /**
+   * START (or absent): from its date (a disbursal, an opening balance, a renewed loan's start). INCREASE (a top-up, a
+   * correction): from the first day not yet charged on its date (the next day when both days are charged — that day was
+   * charged on the old principal). REPAY: from the first day not yet charged, or the end of a part month that counted as
+   * full on that settlement.
+   */
+  kind?: 'START' | 'INCREASE' | 'REPAY';
+}
+
+/** Interest and penal settled on a date (3b): a counter payment, a credit adjustment, or interest taken from a top-up. */
+export interface Settlement {
+  date: string;
+  /** The event's seq (orders settlements of one day). */
+  seq: number;
+  kind: 'PAYMENT' | 'ADJUSTMENT' | 'TOP_UP_DEDUCTION';
+  interestPaise: bigint;
+  penalPaise: bigint;
+  /** The principal part (its change is in `changes`); shown on the explain line. */
+  principalPaise: bigint;
+  /** "Payment (UPI)", "Customer credit applied", … */
+  label: string;
+}
+
+/** Interest added on a date (ADJUSTMENT_OUT of an imported opening balance that was too low): due at once, no penal. */
+export interface ExtraCharge {
+  date: string;
+  seq: number;
+  interestPaise: bigint;
+  label: string;
+}
+
+/** A top-up (3b) and the choices stored with it (setting servicing.topUp at the time). */
+export interface TopUpTranche {
+  date: string;
+  amountPaise: bigint;
+  /** RESTART_FROM_TOPUP: the tenure (penal AFTER_TENURE_END, maturity) counts again from the top-up date. */
+  restartTenure: boolean;
+  /** APPLY: on closing, the top-up amount is charged at least the scheme's minimum days from its own date. */
+  minimumDays: boolean;
+}
+
+/** The loan closed (CLOSURE): accrual ends on `date`; `closing` = whether the closing rules apply. */
+export interface ClosureMark {
+  date: string;
+  closing: boolean;
 }
 
 /** What the engine needs from a loan's events. */
 export interface AccrualTimeline {
-  /** Day interest starts: the disbursal date, or the as-of date of an imported loan's opening balance. */
+  /** Day interest starts: the disbursal date, or the day after an imported loan's opening balance (MMGC 5.1). */
   start: string;
+  /**
+   * The first day the loan exists (dates asked for before it are refused): the disbursal date, or the import (as-of)
+   * date of an imported loan, whose pending interest already includes that day (MMGC 5.1). Defaults to `start`.
+   */
+  openedOn?: string;
   /**
    * Where loan months, due dates and the tenure are counted from: the start, or (imported loan, anchor
    * ORIGINAL_LOAN_DATE) the original loan date, which may be before `start`.
    */
   anchor: string;
-  /** Interest already pending at `start` (an imported loan's opening interest). */
+  /** Interest already pending when the loan opened (an imported loan's opening interest). */
   openingInterestPaise: bigint;
   /** The minimum-days floor counts from this date; null = not applied (an imported loan anchored at its as-of date). */
   minimumDaysFrom: string | null;
-  /** Sorted by date; the first is on `start`. Outstanding principal never goes below zero. */
+  /** The first is on `openedOn`. Outstanding principal never goes below zero. */
   changes: readonly PrincipalChange[];
+  /** 3b: interest / penal settled (payments, credit adjustments, top-up deductions). */
+  settlements?: readonly Settlement[];
+  /** 3b: interest added by a correction. */
+  extraCharges?: readonly ExtraCharge[];
+  /** 3b: top-ups and their rules. */
+  topUps?: readonly TopUpTranche[];
+  /** 3b: the closure, if any. */
+  closure?: ClosureMark | null;
 }
 
 // ---------- the loan-month grid (monthCounting) ----------
@@ -83,7 +145,7 @@ interface Piece {
 }
 
 interface RawLine {
-  kind: Exclude<AccrualLineKind, 'ROUNDING'>;
+  kind: 'INTEREST' | 'PENAL' | 'MINIMUM_DAYS';
   from: number;
   to: number;
   base: Rational;
@@ -109,6 +171,11 @@ interface MonthAtRate {
   monthStart: number;
   /** The loan month's length in days (to − monthStart): each of its days costs monthly ÷ len. */
   len: number;
+  /**
+   * 3b: days before this were already charged by days at a settlement made before the month counted as full; they keep
+   * that price (a settlement never re-prices what it charged). Absent / ≤ from: the whole month at the monthly rate.
+   */
+  byDaysUntil?: number;
 }
 
 interface Ctx {
@@ -116,14 +183,31 @@ interface Ctx {
   /** Accrual start, anchor (day numbers). */
   s: number;
   a0: number;
-  /** As-of date and the end of charging (A, or A + 1 when both days are charged). */
+  /** As-of date (or the closure date) and the end of charging (A, or A + 1 when both days are charged). */
   A: number;
   E: number;
   closing: boolean;
   conv: NonNullable<SchemeConfigV2['monthlyToDaily'] | SchemeConfigV2['annualToDaily']>;
   mult: bigint;
   grid: MonthGrid | null;
+  /** Principal changes by the day they take effect (see PrincipalChange). */
   changes: { day: number; delta: bigint }[];
+  /** The days the principal actually changes (changes of one day that cancel out do not split a line). */
+  changeDays: number[];
+  /**
+   * Interest after the charge end (a part month counted as full, the minimum-days floor) is on the principal of the last
+   * day charged: a repayment on the closing date (the closing payment) never lowers the closing charge.
+   */
+  frozenAt: number;
+  /** Every tenure end ever in effect (the anchor's, each restarting top-up's): lines split there for penal after it. */
+  tenureCuts: number[];
+  /**
+   * Part months a servicing event settled as one month at the monthly rate (ONE_MONTH_AT_MONTHLY_RATE, ANY_SETTLEMENT):
+   * they stay one month once finished, instead of being re-priced by days (3b — a settled month is never re-priced).
+   */
+  settledMonths: (MonthAtRate & { settledOn: number })[];
+  /** Per loan month (its start day): days a settlement charged by days before the month counted as full (and when). */
+  chargedByDays: Map<number, { until: number; on: number }>;
 }
 
 function principalAt(ctx: Ctx, x: number): bigint {
@@ -134,16 +218,17 @@ function principalAt(ctx: Ctx, x: number): bigint {
 
 /**
  * Splits [a, b) at the hard cuts (and years for DIV_DAYS_IN_YEAR, loan months for CALENDAR_MONTH_THEN_DAILY) into lines.
- * `monthAtRate` marks a part month charged as exactly one month under a day-based conversion.
+ * `monthsAtRate` mark part months charged as exactly one month under a day-based conversion (the as-of part month, and
+ * months a settlement charged that way, 3b).
  */
 function buildLines(
   ctx: Ctx, kind: RawLine['kind'], a: number, b: number, baseAt: (x: number) => Rational, hardCuts: readonly number[], rateBps: number,
-  monthAtRate: MonthAtRate | null = null,
+  monthsAtRate: readonly MonthAtRate[] = [],
 ): RawLine[] {
   if (b <= a) return [];
   const cuts = new Set<number>([a, b]);
   for (const x of hardCuts) if (x > a && x < b) cuts.add(x);
-  if (monthAtRate && monthAtRate.from > a && monthAtRate.from < b) cuts.add(monthAtRate.from);
+  for (const m of monthsAtRate) for (const x of [m.from, m.to, m.byDaysUntil ?? m.from]) if (x > a && x < b) cuts.add(x);
   if (ctx.conv === 'DIV_DAYS_IN_YEAR') {
     for (let y = yearOf(a) + 1; jan1(y) < b; y++) cuts.add(jan1(y));
   }
@@ -183,8 +268,9 @@ function buildLines(
         k += 1;
       }
       flush(h1);
-    } else if (monthAtRate && h0 >= monthAtRate.from) {
-      // The part month counted as one month at the monthly rate: each of its days costs monthly ÷ that month's days.
+    } else if (monthsAtRate.some((m) => h0 >= m.from && h0 < m.to && h0 >= (m.byDaysUntil ?? m.from))) {
+      // A part month counted as one month at the monthly rate: each of its days costs monthly ÷ that month's days.
+      const monthAtRate = monthsAtRate.find((m) => h0 >= m.from && h0 < m.to)!;
       const { monthStart, len } = monthAtRate;
       const whole = h0 === monthStart && h1 === monthAtRate.to;
       out.push(line(h0, h1, base, whole ? 1 : 0, [{ count: h1 - h0, den: len, mult: 1n, month: true }],
@@ -318,8 +404,6 @@ function dueBoundaries(ctx: Ctx, upTo: number): number[] {
 /** The due date of the cycle ending at boundary b: b itself, or the month's last day for CALENDAR_MONTH_END. */
 const dueDayOf = (ctx: Ctx, b: number) => (ctx.c.interestDueCycle.kind === 'CALENDAR_MONTH_END' ? b - 1 : b);
 
-/** The tenure end counted from the anchor (the same helper the agreement PDF states). */
-const tenureEnd = (ctx: Ctx): number => dayNo(tenureEndDate(isoOf(ctx.a0), ctx.c));
 
 interface InterestEnd {
   /** Charging ends here (exclusive): the charge end, or the end of the unfinished month counted as full. */
@@ -353,32 +437,109 @@ function interestEndFor(ctx: Ctx, chargeEnd: number, closing: boolean, asOf = fa
 }
 
 function interestLines(ctx: Ctx, ie: InterestEnd): RawLine[] {
-  const cuts = [...ctx.changes.map((ch) => ch.day), ...dueBoundaries(ctx, ie.end)];
-  if (ctx.c.penalRateBps > 0 && ctx.c.penalStart === 'AFTER_TENURE_END') cuts.push(tenureEnd(ctx));
-  return buildLines(ctx, 'INTEREST', ctx.s, ie.end, (x) => rat(principalAt(ctx, x)), cuts, ctx.c.rateBps, ie.monthAtRate);
+  const cuts = [...ctx.changeDays.filter((d) => d < ctx.E), ...dueBoundaries(ctx, ie.end)];
+  if (ctx.c.penalRateBps > 0 && ctx.c.penalStart === 'AFTER_TENURE_END') cuts.push(...ctx.tenureCuts);
+  const months = ctx.settledMonths.filter((m) => m.monthStart !== ie.monthAtRate?.monthStart);
+  if (ie.monthAtRate) months.push({ ...ie.monthAtRate, byDaysUntil: ctx.chargedByDays.get(ie.monthAtRate.monthStart)?.until, settledOn: ctx.A });
+  return buildLines(ctx, 'INTEREST', ctx.s, ie.end, (x) => rat(principalAt(ctx, Math.min(x, ctx.frozenAt))), cuts, ctx.c.rateBps, months);
 }
 
-// ---------- the accrual ----------
+
+// ---------- the accrual (3a) and the servicing state (3b) ----------
+
+const chargeEndOf = (c: SchemeConfigV2, day: number) => (c.dayCount === 'BOTH_DAYS_CHARGED' ? day + 1 : day);
+
+/** The first day a repayment on `day` stops interest on what it repaid (see PrincipalChange). */
+function repayEffectiveDay(ctx: Ctx, day: number): number {
+  const ce = chargeEndOf(ctx.c, day);
+  return Math.max(ce, interestEndFor(ctx, ce, false, true).end);
+}
+
+const ltR = (a: Rational, b: Rational) => a.n * b.d < b.n * a.d;
+
+/** One due of the FIFO queue: interest is settled oldest due first. */
+interface QueueItem {
+  kind: DueItemKind;
+  from: number;
+  to: number;
+  /** Due day; null for an open cycle whose due date is beyond the horizon. */
+  due: number | null;
+  /** Exact (PER_STATEMENT) or as charged (rounded) amount. */
+  val: Rational;
+  /** An interest cycle (penal and overdue status apply); not the opening / added interest or the minimum days. */
+  cycle: boolean;
+  before: Rational;
+  end: Rational;
+}
 
 export function computeAccrual(tl: AccrualTimeline, c: SchemeConfigV2, asOf: string, closing: boolean): Accrual {
+  return computeServicing(tl, c, asOf, closing).accrual;
+}
+
+/**
+ * The accrual (3a) with the servicing events (3b): charges as of the as-of date (or the closure date, when the loan closed
+ * on or before it), less what was settled. Interest dues are settled oldest first, so penal on OVERDUE_INTEREST runs on
+ * what is still unpaid after the grace days, and penal on the principal runs while an interest due stays overdue.
+ */
+export function computeServicing(tl: AccrualTimeline, c: SchemeConfigV2, asOf: string, closingAsked: boolean): ServicingComputation {
+  const opened = tl.openedOn ?? tl.start;
+  const O = dayNo(opened);
   const s = dayNo(tl.start);
   const a0 = dayNo(tl.anchor);
-  const A = dayNo(asOf);
-  if (A < s) throw new LoanEventError(`The date asked for (${asOf}) is before the loan started (${tl.start}).`);
+  const asked = dayNo(asOf);
+  if (asked < O) throw new LoanEventError(`The date asked for (${asOf}) is before the loan started (${opened}).`);
   if (a0 > s) throw new LoanEventError('The original loan date cannot be after the date interest starts.');
+  const closure = tl.closure && dayNo(tl.closure.date) <= asked ? tl.closure : null;
+  const A = closure ? dayNo(closure.date) : asked;
+  const closing = closingAsked || (closure?.closing ?? false);
   const conv = (c.interestBasis === 'MONTHLY_RATE' ? c.monthlyToDaily : c.annualToDaily)!;
+  const E = chargeEndOf(c, A);
   const ctx: Ctx = {
-    c, s, a0, A, E: c.dayCount === 'BOTH_DAYS_CHARGED' ? A + 1 : A, closing, conv,
-    mult: conv === 'ANNUAL_365' ? 12n : 1n,
+    c, s, a0, A, E, closing, conv, mult: conv === 'ANNUAL_365' ? 12n : 1n,
     grid: c.monthCounting ? makeGrid(tl.anchor, c.monthCounting) : null,
-    changes: tl.changes.map((ch) => ({ day: dayNo(ch.date), delta: ch.deltaPaise })).filter((ch) => ch.day <= A),
+    changes: [], changeDays: [], frozenAt: Math.max(E - 1, s), tenureCuts: [], settledMonths: [], chargedByDays: new Map(),
   };
+
+  // Principal changes up to the computation date. Same-day increases count before same-day repayments.
+  const dated = tl.changes.map((ch) => ({ day: dayNo(ch.date), delta: ch.deltaPaise, kind: ch.kind ?? 'START' })).filter((ch) => ch.day <= A)
+    .sort((x, y) => x.day - y.day || (x.delta === y.delta ? 0 : x.delta > y.delta ? -1 : 1));
   let running = 0n;
-  for (const ch of [...ctx.changes].sort((x, y) => x.day - y.day)) {
-    if (ch.day < s) throw new LoanEventError('A principal change is dated before the loan started.');
+  for (const ch of dated) {
+    if (ch.day < O) throw new LoanEventError('A principal change is dated before the loan started.');
     running += ch.delta;
     if (running < 0n) throw new LoanEventError('The outstanding principal cannot go below zero.');
   }
+  const principalOutstanding = running;
+  const principalByDate = (d: number) => dated.reduce((t, ch) => (ch.day <= d ? t + ch.delta : t), 0n);
+  ctx.changes = dated.map((ch) => ({
+    day: ch.kind === 'REPAY' ? repayEffectiveDay(ctx, ch.day) : ch.kind === 'INCREASE' ? chargeEndOf(c, ch.day) : ch.day, delta: ch.delta,
+  }));
+  const net = new Map<number, bigint>();
+  for (const ch of ctx.changes) net.set(ch.day, (net.get(ch.day) ?? 0n) + ch.delta);
+  ctx.changeDays = [...net].filter(([, v]) => v !== 0n).map(([d]) => d);
+  // ONE_MONTH_AT_MONTHLY_RATE under a day-based conversion prices a part month differently once it counts as full, so
+  // what a servicing event (before the computation date) charged keeps its price: a part month it settled as one month
+  // stays one month; days it charged by days, before their month counted as full, stay by days.
+  if (c.partMonthCharge === 'ONE_MONTH_AT_MONTHLY_RATE' && ctx.grid) {
+    const eventDays = [...(tl.settlements ?? []).map((x) => dayNo(x.date)), ...dated.filter((ch) => ch.kind !== 'START').map((ch) => ch.day)];
+    for (const d of [...new Set(eventDays)].filter((d) => d < A).sort((x, y) => x - y)) {
+      const ce = chargeEndOf(c, d);
+      const m = interestEndFor(ctx, ce, false, true).monthAtRate;
+      if (m) {
+        if (!ctx.settledMonths.some((x) => x.monthStart === m.monthStart)) {
+          ctx.settledMonths.push({ ...m, byDaysUntil: ctx.chargedByDays.get(m.monthStart)?.until, settledOn: d });
+        }
+      } else if (ce > s) {
+        const mb = ctx.grid.boundary(ctx.grid.indexOf(ce - 1));
+        if (!ctx.settledMonths.some((x) => x.monthStart === mb)) ctx.chargedByDays.set(mb, { until: ce, on: d });
+      }
+    }
+  }
+
+  // Tenure ends: from the anchor, and again from each top-up that restarts the tenure.
+  const restarts = (tl.topUps ?? []).filter((t) => t.restartTenure && dayNo(t.date) <= A).map((t) => dayNo(t.date)).sort((x, y) => x - y);
+  const tenures = [a0, ...restarts].map((from) => ({ from, end: dayNo(tenureEndDate(isoOf(from), c)) }));
+  ctx.tenureCuts = tenures.map((t) => t.end);
 
   const scope = c.roundingApplies;
   const lines: AccrualLine[] = [];
@@ -394,15 +555,34 @@ export function computeAccrual(tl: AccrualTimeline, c: SchemeConfigV2, asOf: str
     return { amount, exact };
   };
   const exacts: Rational[] = [];
+  const valOf = (xs: readonly { amount: bigint; exact: Rational }[]): Rational =>
+    (scope === 'PER_STATEMENT' ? sumR(xs.map((x) => x.exact)) : rat(xs.reduce((t, x) => t + x.amount, 0n)));
+  const queue: Omit<QueueItem, 'before' | 'end'>[] = [];
 
-  // 1. Interest already pending when an imported loan's opening balance was taken.
+  // 1. Interest already pending when an imported loan's opening balance was taken (it includes the import day, 5.1).
   if (tl.openingInterestPaise > 0n) {
     lines.push({
-      kind: 'INTEREST', from: tl.start, to: tl.start, days: 0, basePaise: tl.openingInterestPaise, rateBps: 0, basis: c.interestBasis,
+      kind: 'INTEREST', from: opened, to: opened, days: 0, basePaise: tl.openingInterestPaise, rateBps: 0, basis: c.interestBasis,
       conversion, months: 0, unroundedPaise: tl.openingInterestPaise.toString(), amountPaise: tl.openingInterestPaise,
-      formula: `Interest pending when the loan was imported (as of ${formatDay(s)}) = ${formatINR(tl.openingInterestPaise)}`,
+      formula: `Interest pending when the loan was imported (as of ${formatDay(O)}) = ${formatINR(tl.openingInterestPaise)}`,
     });
     exacts.push(rat(tl.openingInterestPaise));
+    queue.push({ kind: 'OPENING_INTEREST', from: O, to: O, due: O, val: rat(tl.openingInterestPaise), cycle: false });
+  }
+
+  // 1b. Interest added by a correction (3b ADJUSTMENT_OUT): due on its date.
+  let addedInterest = 0n;
+  for (const x of [...(tl.extraCharges ?? [])].filter((x) => dayNo(x.date) <= A).sort((p, q) => dayNo(p.date) - dayNo(q.date) || p.seq - q.seq)) {
+    const d = dayNo(x.date);
+    if (d < O) throw new LoanEventError('An adjustment is dated before the loan started.');
+    lines.push({
+      kind: 'ADJUSTMENT', from: x.date, to: x.date, days: 0, basePaise: 0n, rateBps: 0, basis: c.interestBasis, conversion, months: 0,
+      unroundedPaise: x.interestPaise.toString(), amountPaise: x.interestPaise,
+      formula: `${x.label} on ${formatDay(d)}: interest added ${formatINR(x.interestPaise)}`,
+    });
+    exacts.push(rat(x.interestPaise));
+    addedInterest += x.interestPaise;
+    queue.push({ kind: 'ADDED_INTEREST', from: d, to: d, due: d, val: rat(x.interestPaise), cycle: false });
   }
 
   // 2. Interest on the outstanding principal, per period (split at principal changes, due dates and month/year ends).
@@ -418,20 +598,44 @@ export function computeAccrual(tl: AccrualTimeline, c: SchemeConfigV2, asOf: str
     const mar = ie.monthAtRate;
     const how = !mar
       ? `count as the full month to ${formatDay(ie.end)}`
-      : `count as one month at the monthly rate${mar.from > mar.monthStart ? `, charged here from ${formatDay(mar.from)} (the import date)` : ''}`;
+      : `count as one month at the monthly rate${mar.from > mar.monthStart ? `, charged here from ${formatDay(mar.from)} (the day after the import)` : ''}`;
     const note = ` — part month: ${plural(ctx.E - mb, 'day')} of the month from ${formatDay(mb)} (at least ${plural(c.partMonthAsFull!.thresholdDays, 'day')}) ${how}`;
     for (const l of raw) if (l.to > ctx.E || (ie.monthAtRate && l.from >= ie.monthAtRate.from)) l.suffix = note;
   }
+  for (const m of ctx.settledMonths) {
+    if (m.monthStart === ie.monthAtRate?.monthStart) continue;
+    const note = ` — part month from ${formatDay(m.monthStart)} counted as one month at the monthly rate when it was settled on ${formatDay(m.settledOn)}`;
+    for (const l of raw) if (l.from >= Math.max(m.from, m.byDaysUntil ?? m.from) && l.to <= m.to && !l.suffix) l.suffix = note;
+  }
+  for (const [mb, x] of ctx.chargedByDays) {
+    const counted = ie.monthAtRate?.monthStart === mb || ctx.settledMonths.some((m) => m.monthStart === mb);
+    if (!counted) continue;
+    const note = ` — charged by days, as settled on ${formatDay(x.on)} before this part month counted as one month`;
+    for (const l of raw) if (l.from >= mb && l.to <= x.until) l.suffix = note;
+  }
   const charged = raw.map((l) => ({ l, ...emit(l) }));
   for (const x of charged) exacts.push(x.exact);
+  // Interest cycles (each falls due on its due date), then the open cycle (not yet due).
+  let prev = s;
+  for (const b of dueBoundaries(ctx, ie.end)) {
+    queue.push({ kind: 'INTEREST', from: prev, to: b, due: dueDayOf(ctx, b), val: valOf(charged.filter((x) => x.l.from >= prev && x.l.to <= b)), cycle: true });
+    prev = b;
+  }
+  const open = charged.filter((x) => x.l.from >= prev);
+  if (open.length > 0) {
+    const next = dueBoundaries(ctx, ie.end + 400).find((b) => b > prev);
+    queue.push({ kind: 'INTEREST', from: prev, to: ie.end, due: next === undefined ? null : dueDayOf(ctx, next), val: valOf(open), cycle: true });
+  }
 
   // 3. Minimum days on an early closure: top up to what the loan would owe had it run the minimum days.
   const minFrom = tl.minimumDaysFrom === null ? null : dayNo(tl.minimumDaysFrom);
+  let floorEnd = ie.end;
   if (closing && minFrom !== null && c.minimumDays > 0 && minFrom + c.minimumDays > ie.end) {
     const minCharge = minFrom + c.minimumDays;
     const hypIe = interestEndFor(ctx, minCharge, true);
     const hyp = interestLines(ctx, { end: Math.max(hypIe.end, minCharge), monthAtRate: hypIe.monthAtRate });
     const hypEnd = Math.max(hypIe.end, minCharge);
+    floorEnd = hypEnd;
     const hypExact = sumR(hyp.map((l) => exactOf(l)));
     const actualExact = sumR(charged.map((x) => x.exact));
     const topExact = subR(hypExact, actualExact);
@@ -445,95 +649,236 @@ export function computeAccrual(tl: AccrualTimeline, c: SchemeConfigV2, asOf: str
         + `interest for ${plural(hypEnd - s, 'day')} ${shown(hypExact, hypAmount)} − interest charged above ${shown(actualExact, actualAmount)} = ${formatINR(topAmount)}`;
       if (scope === 'PER_STATEMENT' && !(topExact.d === 1n && topExact.n === topAmount)) formula += ` (exact ${formatExact(topExact)}; the total is rounded once on the rounding line)`;
       lines.push({
-        kind: 'MINIMUM_DAYS', from: isoOf(ie.end), to: isoOf(hypEnd), days: hypEnd - ie.end, basePaise: principalAt(ctx, A),
+        kind: 'MINIMUM_DAYS', from: isoOf(ie.end), to: isoOf(hypEnd), days: hypEnd - ie.end, basePaise: principalAt(ctx, ctx.frozenAt),
         rateBps: c.rateBps, basis: c.interestBasis, conversion, months: 0, unroundedPaise: ratToString(topExact), amountPaise: topAmount, formula,
       });
       exacts.push(topExact);
+      queue.push({ kind: 'MINIMUM_DAYS', from: ie.end, to: hypEnd, due: A, val: scope === 'PER_STATEMENT' ? topExact : rat(topAmount), cycle: false });
+    }
+  }
+  // 3b. A top-up whose rules say the minimum days apply to it: on closing, its amount is charged to at least the minimum
+  //     days from its own date (beyond what the loan's own floor already charged).
+  if (closing && c.minimumDays > 0) {
+    for (const t of tl.topUps ?? []) {
+      const T = dayNo(t.date);
+      if (!t.minimumDays || T > A) continue;
+      const from = Math.max(ie.end, floorEnd);
+      const to = T + c.minimumDays;
+      if (to <= from) continue;
+      const xs = buildLines(ctx, 'MINIMUM_DAYS', from, to, () => rat(t.amountPaise), [], c.rateBps).map((l) => {
+        l.prefix = `Minimum ${plural(c.minimumDays, 'day')} of interest on the top-up of ${formatINR(t.amountPaise)} of ${formatDay(T)} (closed after ${plural(Math.max(0, ctx.E - T), 'day')} charged): `;
+        return emit(l);
+      });
+      for (const x of xs) exacts.push(x.exact);
+      queue.push({ kind: 'MINIMUM_DAYS', from, to, due: A, val: valOf(xs), cycle: false });
     }
   }
 
-  // 4. Penal, once the grace days pass with interest (or the loan at the tenure end) unpaid. 3a has no payments yet,
-  //    so every due amount is unpaid. Overdue is judged on the as-of date; penal days end where charging ends.
+  // The FIFO queue: oldest due first (stable: opening, added interest, cycles, minimum days).
+  const order = queue.map((q, i) => ({ q, i })).sort((x, y) => (x.q.due ?? Infinity) - (y.q.due ?? Infinity) || x.i - y.i);
+  let cum = ZERO;
+  const items: QueueItem[] = order.map(({ q }) => {
+    const before = cum;
+    cum = addR(cum, q.val);
+    return { ...q, before, end: cum };
+  });
+
+  // Settlements up to the computation date (interest paid settles the queue oldest first).
+  const settlements = [...(tl.settlements ?? [])].filter((x) => dayNo(x.date) <= A).sort((x, y) => dayNo(x.date) - dayNo(y.date) || x.seq - y.seq);
+  for (const x of settlements) if (dayNo(x.date) < O) throw new LoanEventError('A payment is dated before the loan started.');
+  const pays = settlements.filter((x) => x.interestPaise > 0n).map((x) => ({ day: dayNo(x.date), eff: chargeEndOf(c, dayNo(x.date)), amt: x.interestPaise }));
+  const paidBy = (d: number) => pays.reduce((t, p) => (p.day <= d ? t + p.amt : t), 0n);
+  const paidEff = (y: number) => pays.reduce((t, p) => (p.eff <= y ? t + p.amt : t), 0n);
+  // PER_STATEMENT: a part of a due left unpaid by less than one rounding unit after a payment of the rounded statement
+  // counts as paid (the statement rounds interest + penal once; its interest can sit below the exact interest by up to
+  // half a unit). Nothing paid towards a due: never.
+  const dust = scope === 'PER_STATEMENT' ? rat(c.roundingMode === 'PAISA' ? 1n : 100n) : ZERO;
+  const unpaidOf = (it: QueueItem, paid: bigint): Rational => {
+    let u = subR(it.end, rat(paid));
+    if (u.n <= 0n) return ZERO;
+    if (ltR(it.val, u)) u = it.val;
+    else if (ltR(u, it.val) && ltR(u, dust)) return ZERO;
+    return u;
+  };
+  // A due that rounded to nothing counts as settled only once interest has been paid through it (as 3a: with nothing
+  // paid, every due date past its grace days is overdue — penal on the principal runs).
+  const settledBy = (it: QueueItem, paid: bigint): boolean =>
+    (it.val.n === 0n ? paid > 0n && !ltR(rat(paid), it.end) : unpaidOf(it, paid).n === 0n);
+  const settledOn = (it: QueueItem): number | null => {
+    for (const p of pays) if (settledBy(it, paidBy(p.day))) return p.day;
+    return null;
+  };
+
+  // 4. Penal, once the grace days pass with an interest due (or the loan at its tenure end) unpaid. Overdue is judged on
+  //    the computation date; penal days end where charging ends, or where a later payment settled the due.
+  const g = c.graceDays;
+  const graceEnd = (D: number) => chargeEndOf(c, D + g);
+  const overdueItems = items.filter((it) => it.cycle && it.due !== null && A - it.due > g && !settledBy(it, paidBy(it.due + g)));
   if (c.penalRateBps > 0) {
-    const g = c.graceDays;
     const fromDay = (D: number) => (c.penalFrom === 'DUE_DATE' ? D : D + g);
     const fromText = c.penalFrom === 'DUE_DATE' ? 'charged from the due date' : 'charged after the grace days';
-    // Overdue items: the due date and the interest that fell due with it (as charged — rounded unless PER_STATEMENT).
-    const overdue: { D: number; due: Rational; onPrincipal: string; onInterest: (due: Rational) => string }[] = [];
-    const dueOf = (xs: typeof charged) => (scope === 'PER_STATEMENT' ? sumR(xs.map((x) => x.exact)) : rat(xs.reduce((t, x) => t + x.amount, 0n)));
     const late = (D: number, after: string) => `unpaid ${plural(A - D, 'day')} after ${after}, ${plural(g, 'grace day')}, ${fromText}`;
+    const paidLate = (D: number, on: number, after: string) => `paid on ${formatDay(on)}, ${plural(on - D, 'day')} after ${after}, ${plural(g, 'grace day')}, ${fromText}`;
+    const status = (D: number, on: number | null, after: string) => (on === null ? late(D, after) : paidLate(D, on, after));
+    const penalLines = (a: number, b: number, base: (x: number) => Rational, cuts: readonly number[], prefix: (l: RawLine) => string) => {
+      for (const l of buildLines(ctx, 'PENAL', a, b, base, cuts, c.penalRateBps)) {
+        l.prefix = prefix(l);
+        exacts.push(emit(l).exact);
+      }
+    };
+    // Where an item's unpaid part changes (a payment taking effect), after its grace days.
+    const stepsOf = (unpaidAt: (y: number) => Rational, from: number) =>
+      [...new Set(pays.map((p) => p.eff))].filter((y) => y > from && y < E && ratToString(unpaidAt(y)) !== ratToString(unpaidAt(y - 1)));
+    const onInterest = (it: { val: Rational }, D: number, on: number | null, after: string, what: string) => (l: RawLine) => {
+      const part = ratToString(l.base) === ratToString(it.val) ? '' : `${formatExact(l.base)} still unpaid of `;
+      return `Penal on ${part}the interest of ${formatExact(it.val)} ${what} ${formatDay(D)}, ${status(D, on, after)}: `;
+    };
     if (c.penalStart === 'AFTER_INTEREST_DUE') {
-      let prev = s;
-      for (const b of dueBoundaries(ctx, A)) {
-        const D = dueDayOf(ctx, b);
-        if (A - D > g) {
-          overdue.push({
-            D,
-            due: dueOf(charged.filter((x) => x.l.from >= prev && x.l.to <= b)),
-            onPrincipal: `Penal on the principal, as the interest due ${formatDay(D)} is ${late(D, 'the due date')}: `,
-            onInterest: (due) => `Penal on the interest of ${formatExact(due)} due ${formatDay(D)}, ${late(D, 'the due date')}: `,
-          });
+      if (c.penalBasis === 'PRINCIPAL') {
+        const spans = overdueItems.map((it) => {
+          const on = settledOn(it);
+          return { a: Math.max(fromDay(it.due!), s), b: on === null ? E : Math.min(E, chargeEndOf(c, on)), it, on };
+        }).filter((x) => x.b > x.a).sort((x, y) => x.a - y.a);
+        const merged: (typeof spans[number])[] = [];
+        for (const x of spans) {
+          const last = merged.at(-1);
+          if (last && x.a <= last.b) last.b = Math.max(last.b, x.b);
+          else merged.push({ ...x });
         }
-        prev = b;
-      }
-    } else {
-      const D = tenureEnd(ctx);
-      if (A - D > g) {
-        overdue.push({
-          D,
-          due: dueOf(charged.filter((x) => x.l.to <= D)),
-          onPrincipal: `Penal on the principal, as the loan that ended on ${formatDay(D)} is ${late(D, 'its end')}: `,
-          onInterest: (due) => `Penal on the interest of ${formatExact(due)} charged until the loan ended on ${formatDay(D)}, ${late(D, 'its end')}: `,
-        });
-      }
-    }
-    if (c.penalBasis === 'PRINCIPAL') {
-      const first = overdue[0];
-      if (first) {
-        const pl = buildLines(ctx, 'PENAL', Math.max(fromDay(first.D), s), ctx.E, (x) => rat(principalAt(ctx, x)), ctx.changes.map((ch) => ch.day), c.penalRateBps);
-        for (const l of pl) {
-          l.prefix = first.onPrincipal;
-          exacts.push(emit(l).exact);
+        for (const m of merged) {
+          const D = m.it.due!;
+          penalLines(m.a, m.b, (x) => rat(principalAt(ctx, x)), ctx.changeDays,
+            () => `Penal on the principal, as the interest due ${formatDay(D)} ${m.on === null ? `is ${late(D, 'the due date')}` : `was ${paidLate(D, m.on, 'the due date')}`}: `);
+        }
+      } else {
+        for (const it of overdueItems) {
+          const D = it.due!;
+          const ge = graceEnd(D);
+          const unpaidAt = (y: number) => unpaidOf(it, paidEff(Math.max(y, ge)));
+          penalLines(Math.max(fromDay(D), s), E, unpaidAt, stepsOf(unpaidAt, ge), onInterest(it, D, settledOn(it), 'the due date', 'due'));
         }
       }
     } else {
-      for (const o of overdue) {
-        if (isZeroR(o.due)) continue;
-        for (const l of buildLines(ctx, 'PENAL', Math.max(fromDay(o.D), s), ctx.E, () => o.due, [], c.penalRateBps)) {
-          l.prefix = o.onInterest(o.due);
-          exacts.push(emit(l).exact);
+      tenures.forEach((t, i) => {
+        const D = t.end;
+        const next = tenures[i + 1]?.from;
+        if (!((next ?? A) - D > g)) return;
+        const stop = next === undefined ? E : Math.min(E, chargeEndOf(c, next));
+        if (c.penalBasis === 'PRINCIPAL') {
+          if (principalByDate(D + g) <= 0n) return;
+          penalLines(Math.max(fromDay(D), s), stop, (x) => rat(principalAt(ctx, x)), ctx.changeDays,
+            () => `Penal on the principal, as the loan that ended on ${formatDay(D)} is ${late(D, 'its end')}: `);
+        } else {
+          const before = charged.filter((x) => x.l.to <= D);
+          const val = valOf(before);
+          const end = addR(rat(tl.openingInterestPaise + (tl.extraCharges ?? []).filter((x) => dayNo(x.date) <= D).reduce((u, x) => u + x.interestPaise, 0n)), val);
+          const it = { val, end } as QueueItem;
+          const ge = graceEnd(D);
+          if (unpaidOf(it, paidBy(D + g)).n === 0n) return;
+          const unpaidAt = (y: number) => unpaidOf(it, paidEff(Math.max(y, ge)));
+          const on = pays.find((p) => unpaidOf(it, paidBy(p.day)).n === 0n)?.day ?? null;
+          penalLines(Math.max(fromDay(D), s), stop, unpaidAt, stepsOf(unpaidAt, ge), onInterest(it, D, on, 'its end', 'charged until the loan ended on'));
         }
-      }
+      });
     }
   }
 
   // 5. Totals. PER_STATEMENT rounds once and shows the difference as a ROUNDING line; the difference is folded into
-  //    interest (controller decision) so principal + interest + penal = total exactly. Should that make interest
-  //    negative (a tiny loan rounded down), the rest comes off penal; the rounded total is never negative.
+  //    interest (controller decision, 3a) so principal + interest + penal = total exactly.
   const exactTotal = sumR(exacts);
   const sumKind = (k: AccrualLineKind[]) => lines.filter((l) => k.includes(l.kind)).reduce((t, l) => t + l.amountPaise, 0n);
-  let interestPaise = sumKind(['INTEREST', 'MINIMUM_DAYS']);
-  let penalPaise = sumKind(['PENAL']);
+  let interestCharged = sumKind(['INTEREST', 'MINIMUM_DAYS']) + addedInterest;
+  const penalCharged = sumKind(['PENAL']);
   let roundingAdjustmentPaise = 0n;
   if (scope === 'PER_STATEMENT' && lines.length > 0) {
     const rounded = roundR(exactTotal, c.roundingMode, c.roundingTieBreak);
-    const shown = interestPaise + penalPaise;
+    const shown = interestCharged + penalCharged;
     roundingAdjustmentPaise = rounded - shown;
     lines.push({
-      kind: 'ROUNDING', from: tl.start, to: asOf, days: 0, basePaise: 0n, rateBps: 0, basis: c.interestBasis, conversion, months: 0,
+      kind: 'ROUNDING', from: opened, to: isoOf(A), days: 0, basePaise: 0n, rateBps: 0, basis: c.interestBasis, conversion, months: 0,
       unroundedPaise: ratToString(exactTotal), amountPaise: roundingAdjustmentPaise,
       formula: `Exact total of the lines before rounding: ${formatExact(exactTotal)}. Rounded once (${roundingText(ctx)}): ${formatINR(rounded)}. `
         + `The lines above show ${formatINR(shown)}, so this line is ${formatSigned(roundingAdjustmentPaise)} (counted in the interest)`,
     });
-    interestPaise += roundingAdjustmentPaise;
-    if (interestPaise < 0n) {
-      penalPaise += interestPaise;
-      interestPaise = 0n;
-    }
+    interestCharged += roundingAdjustmentPaise;
   }
-  const principalPaise = principalAt(ctx, A);
-  return {
-    asOf, principalPaise, interestPaise, penalPaise, unroundedPaise: ratToString(exactTotal), roundingAdjustmentPaise,
-    totalPaise: principalPaise + interestPaise + penalPaise, breakdown: lines,
+
+  // 6. What was settled, and what is still due. Should the rounding fold leave one bucket below zero, the rest comes off
+  //    the other (3a: a tiny loan rounded down); both below zero = more was settled than was ever owed.
+  const interestPaid = settlements.reduce((t, x) => t + x.interestPaise, 0n);
+  const penalPaid = settlements.reduce((t, x) => t + x.penalPaise, 0n);
+  let interestPaise = interestCharged - interestPaid;
+  let penalPaise = penalCharged - penalPaid;
+  if (interestPaise < 0n) {
+    penalPaise += interestPaise;
+    interestPaise = 0n;
+  }
+  if (penalPaise < 0n) {
+    interestPaise += penalPaise;
+    penalPaise = 0n;
+  }
+  if (interestPaise < 0n) throw new LoanEventError('More interest was settled on this loan than it was ever charged. Reverse the later payment first.');
+  for (const x of settlements) {
+    const kind: AccrualLineKind = x.kind;
+    const parts = `interest ${formatINR(x.interestPaise)}, penal ${formatINR(x.penalPaise)}, principal ${formatINR(x.principalPaise)}`;
+    lines.push({
+      kind, from: x.date, to: x.date, days: 0, basePaise: 0n, rateBps: 0, basis: c.interestBasis, conversion, months: 0,
+      unroundedPaise: (-(x.interestPaise + x.penalPaise)).toString(), amountPaise: -(x.interestPaise + x.penalPaise),
+      formula: `${x.label} on ${formatDay(dayNo(x.date))}: ${parts}`,
+    });
+  }
+
+  // 7. The due items (a schedule view) and the overdue episodes (repayment history).
+  const shownOf = (r: Rational) => (scope === 'PER_STATEMENT' ? roundR(r, c.roundingMode, c.roundingTieBreak) : r.n);
+  const dueItems: DueItem[] = items.map((it) => {
+    const amountPaise = shownOf(it.end) - shownOf(it.before);
+    const settled = it.val.n === 0n ? (interestPaid > 0n && !ltR(rat(interestPaid), it.end)) || it.due === null || it.due > A || !it.cycle
+      : unpaidOf(it, interestPaid).n === 0n;
+    const on = settled ? settledOn(it) : null;
+    let paidPaise = interestPaid - shownOf(it.before);
+    paidPaise = paidPaise < 0n ? 0n : paidPaise > amountPaise ? amountPaise : paidPaise;
+    if (settled) paidPaise = amountPaise;
+    const status: DueItemStatus = settled ? 'PAID'
+      : it.due === null || it.due > A ? 'NOT_YET_DUE'
+        : it.cycle && A - it.due > g ? 'OVERDUE' : 'DUE';
+    return {
+      kind: it.kind, from: isoOf(it.from), to: isoOf(it.to), dueDate: it.due === null ? null : isoOf(it.due), amountPaise, paidPaise,
+      unpaidPaise: amountPaise - paidPaise, status, paidOn: on === null ? null : isoOf(on),
+    };
+  });
+  const overdue: OverdueEpisode[] = overdueItems.map((it) => {
+    const on = settledOn(it);
+    return { kind: 'INTEREST', dueDate: isoOf(it.due!), overdueFrom: isoOf(it.due! + g + 1), settledOn: on === null ? null : isoOf(on) };
+  });
+  tenures.forEach((t, i) => {
+    const D = t.end;
+    const next = tenures[i + 1]?.from;
+    if (!((next ?? A) - D > g) || principalByDate(D + g) <= 0n) return;
+    let on: number | null = next ?? null;
+    if (on === null) {
+      let r = 0n;
+      for (const ch of dated) {
+        r += ch.delta;
+        if (ch.day > D + g && r === 0n) {
+          on = ch.day;
+          break;
+        }
+      }
+    }
+    overdue.push({ kind: 'MATURITY', dueDate: isoOf(D), overdueFrom: isoOf(D + g + 1), settledOn: on === null ? null : isoOf(on) });
+  });
+
+  const accrual: Accrual = {
+    asOf, principalPaise: principalOutstanding, interestPaise, penalPaise,
+    unroundedPaise: ratToString(subR(exactTotal, rat(interestPaid + penalPaid))), roundingAdjustmentPaise,
+    totalPaise: principalOutstanding + interestPaise + penalPaise, breakdown: lines,
   };
+  const detail: ServicingDetail = {
+    openedOn: opened, computedAt: isoOf(A), closedOn: closure ? closure.date : null, closing,
+    interestChargedPaise: interestCharged, penalChargedPaise: penalCharged, interestPaidPaise: interestPaid, penalPaidPaise: penalPaid,
+    principalRepaidPaise: -dated.filter((ch) => ch.delta < 0n).reduce((t, ch) => t + ch.delta, 0n),
+    items: dueItems, overdue: overdue.sort((x, y) => (x.dueDate < y.dueDate ? -1 : x.dueDate > y.dueDate ? 1 : 0)),
+    maturity: isoOf(tenures.at(-1)!.end),
+  };
+  return { accrual, detail };
 }
