@@ -57,7 +57,6 @@ export function PostingsList({ rows, panelTitle, caption, children }: { rows: Tx
         getRowId={(r) => r.id}
         caption={caption}
         emptyText={t('ledger.transactionsEmpty')}
-        numberLabel={t('common.number')}
         activeRowId={panel.openId}
         sorting={panel.sorting}
         onSortingChange={panel.setSorting}

@@ -1,4 +1,4 @@
-// Owner: 3a track F. Loans list (server-paged, search by POST, side panel F2). Only non-personal state is in the URL:
+// Owner: 3a track F. Loans list (server-paged, search by POST, side panel). Only non-personal state is in the URL:
 // page, sort, status filter and the open loan's id.
 import { Suspense } from 'react';
 import Link from 'next/link';

@@ -100,7 +100,6 @@ export default async function ComplaintsPage({ searchParams }: { searchParams: S
       </form>
       <Suspense>
         <ComplaintList
-          rowNumberOffset={(query.page! - 1) * PAGE_SIZE}
           rows={result.rows.map((r) => ({
             id: r.id, cid: r.cid, customerName: r.customerName, category: r.category, ownerName: r.ownerName, dueDate: r.dueDate,
             dueLabel: fmtDate(r.dueDate), status: r.status, overdue: r.overdue,

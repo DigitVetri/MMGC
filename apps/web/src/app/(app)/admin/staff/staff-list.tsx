@@ -74,7 +74,6 @@ export function StaffList({ rows, panelTitle, children }: { rows: StaffListRow[]
         getRowId={(r) => r.id}
         caption={t('staff.title')}
         emptyText={t('staff.empty')}
-        numberLabel={t('common.number')}
         activeRowId={panel.openId}
         sorting={panel.sorting}
         onSortingChange={panel.setSorting}

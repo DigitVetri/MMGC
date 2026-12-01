@@ -5,7 +5,7 @@ import { SidePanel } from './side-panel';
 const labels = { close: 'Close', prev: 'Previous', next: 'Next', expand: 'Open full page', position: (i: number, t: number) => `${i} of ${t}` };
 
 describe('SidePanel', () => {
-  it('closes on Escape and moves with arrow keys (F2)', () => {
+  it('closes on Escape and moves with arrow keys', () => {
     const onClose = vi.fn(), onPrev = vi.fn(), onNext = vi.fn();
     render(
       <SidePanel open title="Srinivasan Guarantor" onClose={onClose} onPrev={onPrev} onNext={onNext} position={{ index: 6, total: 1845 }} labels={labels}>

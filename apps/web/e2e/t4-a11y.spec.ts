@@ -33,6 +33,13 @@ for (const theme of ['light', 'dark'] as const) {
       });
     }
 
+    test('accessibility: an imported loan\'s page with its "From the imported sheet" section', async ({ page }) => {
+      await page.goto(`/customers/${T4.cid}?tab=loans`);
+      await page.getByRole('link', { name: 'GRC 5970' }).click();
+      await expect(page.getByRole('region', { name: 'From the imported sheet' })).toBeVisible();
+      expect(await seriousViolations(page)).toEqual([]);
+    });
+
     test('accessibility: the nominee editor open', async ({ page }) => {
       await page.goto(`/customers/${T4.cid}`);
       await page.getByRole('button', { name: 'Edit nominees' }).click();

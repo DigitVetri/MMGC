@@ -195,6 +195,18 @@ async function check360(page: Page, c: SheetCustomer) {
   // The timeline says where the customer came from.
   await page.getByRole('link', { name: 'Timeline', exact: true }).click();
   await expect(page.getByText(/3 loans from sheet “MASTER”, row \d+/)).toBeVisible();
+
+  // The imported loan's own page keeps what the old sheet said (read-only).
+  const first = c.loans[0]!;
+  await page.goto(`/customers/${c.cid}?tab=loans`);
+  await page.getByRole('table', { name: "This customer's loans" }).getByRole('link', { name: first.subHead, exact: true }).click();
+  await expect(page).toHaveURL(/\/loans\/[0-9a-f-]{36}$/);
+  const fromSheet = page.getByRole('region', { name: 'From the imported sheet' });
+  await expect(fromSheet.getByText(/^Sheet “MASTER”, row \d+$/)).toBeVisible();
+  const value = (label: string) => fromSheet.locator('dt', { hasText: new RegExp(`^${label}$`) }).locator('xpath=following-sibling::dd[1]');
+  await expect(value('Pending principal')).toHaveText(rupees(toPaise(first.pendingPrincipal)));
+  await expect(value('Pending interest')).toHaveText(rupees(toPaise(first.pendingInt)));
+  await expect(value('Follow by \\(as written\\)')).toHaveText('MURUGAN J');
 }
 
 test('the imported customer: front desk can verify the Aadhaar QR; Compliance marks the record as checked (I7)', async ({ page }) => {

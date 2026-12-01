@@ -26,17 +26,29 @@ test('Customer 360: header, overview figures and the plain loans list', async ({
   // One row per loan, the same list as /loans: no split by type, no subtotals, no Excel download.
   const list = page.getByRole('table', { name: "This customer's loans" });
   await expect(list.locator('tbody tr')).toHaveCount(3);
+  await expect(list.getByRole('columnheader', { name: '#' })).toHaveCount(0);
   const gold = list.locator('tr', { hasText: 'GRC 5970' });
   await expect(gold).toContainText('₹1,00,000');
   await expect(gold).toContainText('₹81,200.50');
   await expect(gold.getByRole('link', { name: 'GRC 5970' })).toHaveAttribute('href', /^\/loans\//);
   const bike = list.locator('tr', { hasText: 'MAX578' });
-  await expect(bike.locator('td').first()).toHaveText('3');
   await expect(bike).toContainText('₹25,300');
   await expect(page.getByRole('table', { name: /Loans by type/ })).toHaveCount(0);
   await expect(list.getByText(/subtotal|Grand total/)).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Download Excel' })).toHaveCount(0);
   expect((await page.request.get(`/customers/${T4.cid}/loans-export`)).status()).toBe(404);
+
+  // The imported loan's page shows what the import stored (no sheet terms were stored for this seed loan).
+  await gold.getByRole('link', { name: 'GRC 5970' }).click();
+  const fromSheet = page.getByRole('region', { name: 'From the imported sheet' });
+  const value = (label: string) => fromSheet.locator('dt', { hasText: new RegExp(`^${label}$`) }).locator('xpath=following-sibling::dd[1]');
+  await expect(value('Pending principal')).toHaveText('₹80,000');
+  await expect(value('Pending interest')).toHaveText('₹1,200.50');
+  await expect(value('Months due')).toHaveText('2');
+  await expect(value('Last paid on')).toHaveText('2026-09-15');
+  await expect(value('Last paid amount')).toHaveText('₹1,500');
+  await expect(value('ROI')).toHaveText('2% a month');
+  await expect(fromSheet.getByText('Sheet and row')).toHaveCount(0);
 });
 
 test('Customer 360 is branch-scoped: another branch\'s customer looks like not found', async ({ page }) => {

@@ -1,5 +1,7 @@
 # Stage 1C — Web App: Design System, Sign-in, Shell, Lists & Admin Screens — Implementation Plan
 
+> **Superseded in part (1 Dec 2026, product owner):** the running `#` column (F1) described below was removed from every list; the back/side-panel behaviour (F2) stays. See `docs/decisions-2026-11-28-later-stages.md`.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Build the MMGC-360 web app on top of the 1B services. It covers:

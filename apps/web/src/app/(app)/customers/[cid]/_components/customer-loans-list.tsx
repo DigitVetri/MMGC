@@ -32,7 +32,6 @@ export interface CustomerLoanItem {
 
 export function CustomerLoansList({ rows }: { rows: CustomerLoanItem[] }) {
   const t = useTranslations('customer360');
-  const tc = useTranslations('common');
   const [sorting, setSorting] = useState<SortingState>([]);
 
   const columns = useMemo<ColumnDef<CustomerLoanItem, unknown>[]>(() => [
@@ -90,7 +89,6 @@ export function CustomerLoansList({ rows }: { rows: CustomerLoanItem[] }) {
       getRowId={(r) => r.id}
       caption={t('loans.tableCaption')}
       emptyText={t('loans.empty')}
-      numberLabel={tc('number')}
       sorting={sorting}
       onSortingChange={setSorting}
     />

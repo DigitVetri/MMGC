@@ -23,6 +23,9 @@
 
 ## Decisions 1 Dec 2026 (product owner)
 - 1 Dec 2026 — product owner: features taken from the client's videos (F1 running #, F3 type split, F4 grouped loans table + Excel) are removed; the PDF alone governs.
+- 1 Dec 2026 — product owner: F1 is removed everywhere (no running # column on any list, including the shared DataTable); lists keep their own reference columns (CID, loan no., S.No).
+- 1 Dec 2026 — product owner: list behaviour "back keeps your place and highlights the opened row" (formerly F2) stays, as a normal list behaviour.
+- 1 Dec 2026 — product owner: an imported loan's page shows a read-only "From the imported sheet" section (what the import stored: sheet and row, Int/EMI, closing, due now, LTV, remarks, the pending principal/interest split, ROI, months due, last paid), same permission and branch scope as the loan page.
 
 ## Decisions 30 Nov 2026 (Stage 3a review)
 Product-owner answers to the Stage 3a final review's questions.

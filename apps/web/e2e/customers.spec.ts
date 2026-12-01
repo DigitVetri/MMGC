@@ -106,7 +106,7 @@ test('a possible duplicate needs "a different person" and a reason, and is flagg
   expect(cid).toMatch(/^CID\d{4,}$/);
 });
 
-test('search by mobile goes by POST (never in the URL); Back closes the panel and keeps the results (F2)', async ({ page }, info) => {
+test('search by mobile goes by POST (never in the URL); Back closes the panel and keeps the results', async ({ page }, info) => {
   const mobile = uniq(3, info.retry);
   const name = `Meenakshi Sundaram ${info.retry}`;
   await loginAs(page, E2E.operations);
