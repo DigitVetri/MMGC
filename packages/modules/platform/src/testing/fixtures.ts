@@ -3,7 +3,7 @@ import type { Role } from '@mmgc/domain';
 import { hashPin } from '../auth/pin';
 import { encryptSecret } from '../crypto';
 import type { Actor } from '../permissions';
-import { STAGE3B_REQUIRED_SETTING_KEYS } from '../settings/registry';
+import { STAGE3B_REQUIRED_SETTING_KEYS, parseSettingValue } from '../settings/registry';
 
 export async function seedBranch(db: Db, code = 'HO') {
   const [created] = await db.insert(branches).values({ code, name: `${code} branch` }).onConflictDoNothing().returning();
@@ -87,6 +87,7 @@ export async function saveStage3bTestSettings(
   for (const key of STAGE3B_REQUIRED_SETTING_KEYS) {
     const value = key in overrides ? overrides[key] : STAGE3B_TEST_SETTINGS[key];
     if (value === null || value === undefined) continue;
+    parseSettingValue(key, value); // a wrong test value fails here, loudly (review m9)
     const [cur] = await db.select().from(settings).where(eq(settings.key, key)).orderBy(desc(settings.version)).limit(1);
     if (cur && JSON.stringify(cur.value) === JSON.stringify(value)) continue;
     await db.insert(settings).values({ key, version: (cur?.version ?? 0) + 1, value, createdBy: staffId });

@@ -1,10 +1,10 @@
-// Owner: 3b track B + C (each adds its own links in its own marked block). Top-up / renewal (B) and part release / close / hand-back (C) entry points for this loan.
-// Contract slot (mounted by the loan page — the page file is the controller's): replace the body, keep the export and props.
+// Owner: 3b track C. Part release / close / hand-back entry points for this loan (contract slot, mounted by the loan page —
+// the page file is the controller's): replace the body, keep the export and props. Track B owns topup-renew-actions.tsx.
 import { getTranslations } from 'next-intl/server';
 import type { Actor } from '@mmgc/platform';
 import type { LoanPageData } from '@mmgc/lending';
 
-export async function ServicingActions({ actor: _actor, page }: { actor: Actor; page: LoanPageData }) {
+export async function ReleaseCloseActions({ actor: _actor, page }: { actor: Actor; page: LoanPageData }) {
   if (page.loan.status === 'CLOSED') return null;
   const t = await getTranslations('closing');
   return (

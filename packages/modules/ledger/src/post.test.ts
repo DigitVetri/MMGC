@@ -254,6 +254,15 @@ describe('reversal requests (two people)', () => {
     await expect(requestReversal(t.db, acc.actor, { transactionId: payoutPosting.transactionId, reason: 'Undo the loan' })).rejects.toThrow(/loan/);
     await expect(requestReversal(t.db, ops.actor, { transactionId: payoutPosting.transactionId, reason: 'x y z' })).rejects.toBeInstanceOf(ForbiddenError);
   });
+  it('3b (review I7): a servicing posting is never reversed from the ledger screen — only through its servicing reversal', async () => {
+    for (const [kind, type] of [['PAYMENT', 'payment'], ['INTEREST_CHARGE', 'payment'], ['CLOSURE', 'loan_event'], ['GOLD_PURCHASE', 'gold_purchase'], ['ADJUSTMENT', 'request']] as const) {
+      const p = await post(t.db, acc.actor, draft({ kind, source: { type, id: crypto.randomUUID() } }));
+      await expect(requestReversal(t.db, acc.actor, { transactionId: p.transactionId, reason: 'Undo it' }), kind).rejects.toThrow(/servicing reversal/);
+    }
+    // A plain adjustment (no servicing source) can still be asked for.
+    const plain = await post(t.db, acc.actor, draft());
+    await requestReversal(t.db, acc.actor, { transactionId: plain.transactionId, reason: 'Entered twice' });
+  });
   it('D-2: only Accounts ask (ledger.reverse.request); only an MD decides (ledger.reverse.approve) — never their own request', async () => {
     const orig = await post(t.db, acc.actor, draft());
     const oh = await makeStaff(t.db, { roles: ['OH'] });

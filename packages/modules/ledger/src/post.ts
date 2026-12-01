@@ -6,7 +6,8 @@ import {
   ledgerEntries, ledgerTransactions, loanEvents, loans, lte, or, sql, staff, isUniqueViolation, type DbOrTx,
 } from '@mmgc/db';
 import {
-  ACCOUNT_CODE_PATTERN, LEDGER_TXN_KINDS, LoanEventError, accountCode, formatINR, isAllowedAccountType, isBalanced, isIsoDate, openingBalanceOf, todayIST,
+  ACCOUNT_CODE_PATTERN, LEDGER_TXN_KINDS, LoanEventError, accountCode, formatINR, isAllowedAccountType, isBalanced, isIsoDate, isServicingPosting, openingBalanceOf,
+  todayIST,
   type AccountKind, type AccountType, type LedgerSide, type LedgerTxnKind, type LedgerTransactionDraft, type LoanType,
 } from '@mmgc/domain';
 import {
@@ -489,6 +490,11 @@ export async function requestReversal(db: DbOrTx, actor: Actor, input: unknown):
     if (t.kind === 'REVERSAL') throw new ValidationError('A reversal cannot be reversed. Post the correct entry instead.');
     if (t.sourceType === 'payout') {
       throw new ValidationError('A loan payout cannot be reversed here: the loan would stay booked. Ask an MD to correct the loan.');
+    }
+    // Stage 3b (review I7): reversing a payment, interest recognition, closure, purchase … here would break "ledger
+    // interest = engine interest" (3a M-7) — those are reversed through the servicing reversal, which re-derives the loan.
+    if (isServicingPosting(t.kind, t.sourceType)) {
+      throw new ValidationError('This posting belongs to a loan servicing event. Ask for a servicing reversal (for a payment: request a payment reversal) instead.');
     }
     const [done] = await tx.select({ id: ledgerTransactions.id }).from(ledgerTransactions).where(eq(ledgerTransactions.reversesId, t.id));
     if (done) throw new ConflictError(`Posting ${t.txnNo} has already been reversed.`);

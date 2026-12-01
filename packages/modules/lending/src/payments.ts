@@ -18,9 +18,9 @@ export async function takePayment(_db: DbOrTx, _actor: Actor, _input: unknown): 
 }
 
 /**
- * Posts a payment inside the caller's transaction (B renewal MUST_PAY, C part release / closing, E EMI payments call it):
+ * Posts a payment inside the caller's transaction (B renewal, C part release / closing, E EMI payments call it):
  * PostPaymentInput, validated; refuses cash ≥ cash.limits.receiptBlockAtPaise, a reference already used, a split that
- * moved since the quote, an excess under REFUSE_EXCESS; writes the payment, PAYMENT event, postings, credit entry,
+ * moved since the quote, an excess without the customer's choice (MMGC 1.2: credit or refund, asked every time); writes the payment, PAYMENT event, postings, credit entry,
  * customer event PAYMENT_RECEIVED, receipt outbox row; audit last.
  */
 export async function postPaymentInTx(_tx: Tx, _actor: Actor, _input: unknown): Promise<PostedPayment> {

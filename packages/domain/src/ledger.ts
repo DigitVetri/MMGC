@@ -58,6 +58,32 @@ export const LEDGER_TXN_KINDS_ONE_PER_SOURCE = [
 export type LedgerTxnKind = (typeof LEDGER_TXN_KINDS)[number];
 
 /**
+ * Stage 3b: the source types of servicing postings (ledger_transactions.source_type). Every 3b posting rule names one:
+ * payment (payment and its interest recognition), loan_event (closure, part release, fee charge), request (credit
+ * adjustment), gold_purchase, credit_entry, interest_month_end (see interestMonthEndSource), payout (top-up, refund —
+ * already refused as a payout).
+ */
+export const SERVICING_SOURCE_TYPES = ['payment', 'loan_event', 'request', 'gold_purchase', 'credit_entry', 'interest_month_end'] as const;
+
+/**
+ * A servicing posting is reversed only through its servicing reversal (re-derives the loan), never from the ledger
+ * screen (review I7): every one-per-source servicing kind, and an ADJUSTMENT with a servicing source.
+ */
+export function isServicingPosting(kind: string, sourceType: string | null): boolean {
+  if ((LEDGER_TXN_KINDS_ONE_PER_SOURCE as readonly string[]).includes(kind)) return true;
+  return kind === 'ADJUSTMENT' && sourceType !== null && (SERVICING_SOURCE_TYPES as readonly string[]).includes(sourceType);
+}
+
+/**
+ * The month-end interest recognition's business reference (review m12), so the posting fits the one-posting-per-source
+ * index: source { type: 'interest_month_end', id: '<loanId>:<YYYY-MM>' } — one per loan and month.
+ */
+export const interestMonthEndSource = (loanId: string, month: string): { type: 'interest_month_end'; id: string } => {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new RangeError('Month like 2026-12');
+  return { type: 'interest_month_end', id: `${loanId}:${month}` };
+};
+
+/**
  * Account codes (ledger_accounts.code, unique). Codes are built from stable business codes so posting rules are
  * pure: `CASH:HO`, `BANK:<bank account uuid>`, `LOAN_PRINCIPAL:GRC:GOLD`, `INTEREST_INCOME:GRC:GOLD`, `SUSPENSE`.
  */

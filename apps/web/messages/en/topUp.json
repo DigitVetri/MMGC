@@ -7,6 +7,10 @@
     "title": "Top-up and renewal",
     "desc": "Whether a top-up keeps the maturity date and the minimum days, which schemes a renewal may use, and whether the closing rules apply to the old loan. Each money rule must be set by an MD."
   },
+  "actions": {
+    "title": "Top-up and renewal",
+    "placeholder": "Top-up and renewal come with Stage 3b."
+  },
   "actionItems": {
     "offer": "{customer} can top up loan {subHead} by up to {amount}."
   }

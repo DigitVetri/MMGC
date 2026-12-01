@@ -36,6 +36,13 @@ export interface RequestTypeEntry {
   payoutPurpose: PayoutPurpose | null;
   /** The track that owns the type's services (contract report §9). */
   owner: '3a' | '3b-a' | '3b-b' | '3b-c' | '3b-d' | '3b-e';
+  /**
+   * Who finishes the work once the chain is COMPLETED (review m3). PAYOUT: the payout check completes it
+   * (completePayout). SERVICE: the type's own completing service (reversePayment, postPaymentInTx with the back-date,
+   * completeAdjustment, completePartRelease, completeRenewal, applyImportedScheme), run by the raiser or any holder of
+   * `permission`, on the COMPLETED request only.
+   */
+  completion: { by: 'PAYOUT' } | { by: 'SERVICE'; permission: Permission };
 }
 
 /** ValidationError with a sentence for the page and the same words for the field. */
@@ -66,18 +73,18 @@ export const REQUEST_TYPE_REGISTRY: Record<RequestType, RequestTypeEntry> = {
       if (d.appraisalId !== cols.appraisalId) fail('appraisalId', 'The appraisal does not match the request');
     },
     returnedHref: (id) => `/loans/new?request=${id}`,
-    resubmit: 'OWN_SERVICE', payoutPurpose: 'LOAN_DISBURSAL', owner: '3a',
+    resubmit: 'OWN_SERVICE', payoutPurpose: 'LOAN_DISBURSAL', owner: '3a', completion: { by: 'PAYOUT' },
   },
   LOAN_TOPUP: {
     type: 'LOAN_TOPUP', dataSchema: STAGE3B_REQUEST_DATA_SCHEMAS.LOAN_TOPUP, raisePermission: 'topup.request', appraisal: 'NONE', loan: 'REQUIRED', amount: 'REQUIRED',
     assertDataMatches(data, cols) { const d = data as { amountPaise: string; loanId: string }; sameAmount(d, cols, 'top-up amount'); sameLoan(d.loanId, cols); },
-    returnedHref: (id) => `/loans/top-up?request=${id}`, resubmit: 'OWN_SERVICE', payoutPurpose: 'TOPUP', owner: '3b-b',
+    returnedHref: (id) => `/loans/top-up?request=${id}`, resubmit: 'OWN_SERVICE', payoutPurpose: 'TOPUP', owner: '3b-b', completion: { by: 'PAYOUT' },
   },
   LOAN_PART_RELEASE: {
     type: 'LOAN_PART_RELEASE', dataSchema: STAGE3B_REQUEST_DATA_SCHEMAS.LOAN_PART_RELEASE, raisePermission: 'partRelease.request', appraisal: 'NONE', loan: 'REQUIRED',
     amount: 'NONE',
     assertDataMatches(data, cols) { sameLoan((data as { loanId: string }).loanId, cols); },
-    returnedHref: (id) => `/loans/part-release?request=${id}`, resubmit: 'OWN_SERVICE', payoutPurpose: null, owner: '3b-c',
+    returnedHref: (id) => `/loans/part-release?request=${id}`, resubmit: 'OWN_SERVICE', payoutPurpose: null, owner: '3b-c', completion: { by: 'SERVICE', permission: 'partRelease.request' },
   },
   LOAN_RENEWAL: {
     type: 'LOAN_RENEWAL', dataSchema: STAGE3B_REQUEST_DATA_SCHEMAS.LOAN_RENEWAL, raisePermission: 'renewal.request', appraisal: 'NONE', loan: 'REQUIRED', amount: 'REQUIRED',
@@ -87,48 +94,48 @@ export const REQUEST_TYPE_REGISTRY: Record<RequestType, RequestTypeEntry> = {
       if (d.carriedPrincipalPaise !== cols.amountPaise) fail('amountPaise', 'The renewal amount does not match the request');
       sameLoan(d.loanId, cols);
     },
-    returnedHref: (id) => `/loans/renew?request=${id}`, resubmit: 'OWN_SERVICE', payoutPurpose: null, owner: '3b-b',
+    returnedHref: (id) => `/loans/renew?request=${id}`, resubmit: 'OWN_SERVICE', payoutPurpose: null, owner: '3b-b', completion: { by: 'SERVICE', permission: 'renewal.request' },
   },
   GOLD_PURCHASE: {
     type: 'GOLD_PURCHASE', dataSchema: STAGE3B_REQUEST_DATA_SCHEMAS.GOLD_PURCHASE, raisePermission: 'purchase.request', appraisal: 'NONE', loan: 'OPTIONAL',
     amount: 'REQUIRED',
     assertDataMatches() { /* the purchase row holds the figures; D's submitPurchase checks amount = net payable */ },
-    returnedHref: (id) => `/purchases?request=${id}`, resubmit: 'OWN_SERVICE', payoutPurpose: 'GOLD_PURCHASE', owner: '3b-d',
+    returnedHref: (id) => `/purchases?request=${id}`, resubmit: 'OWN_SERVICE', payoutPurpose: 'GOLD_PURCHASE', owner: '3b-d', completion: { by: 'PAYOUT' },
   },
   EMI_LOAN: {
     type: 'EMI_LOAN', dataSchema: STAGE3B_REQUEST_DATA_SCHEMAS.EMI_LOAN, raisePermission: 'emiLoan.request', appraisal: 'NONE', loan: 'NONE', amount: 'REQUIRED',
     assertDataMatches(data, cols) { sameAmount(data as { amountPaise: string }, cols, 'loan amount'); },
-    returnedHref: (id) => `/loans/new/emi?request=${id}`, resubmit: 'OWN_SERVICE', payoutPurpose: 'LOAN_DISBURSAL', owner: '3b-e',
+    returnedHref: (id) => `/loans/new/emi?request=${id}`, resubmit: 'OWN_SERVICE', payoutPurpose: 'LOAN_DISBURSAL', owner: '3b-e', completion: { by: 'PAYOUT' },
   },
   PAYMENT_REVERSAL: {
     type: 'PAYMENT_REVERSAL', dataSchema: STAGE3B_REQUEST_DATA_SCHEMAS.PAYMENT_REVERSAL, raisePermission: 'payments.reverse.request', appraisal: 'NONE',
     loan: 'REQUIRED', amount: 'NONE',
     assertDataMatches(data, cols) { sameLoan((data as { loanId: string }).loanId, cols); },
-    returnedHref: requestHref, resubmit: 'GENERIC', payoutPurpose: null, owner: '3b-a',
+    returnedHref: requestHref, resubmit: 'GENERIC', payoutPurpose: null, owner: '3b-a', completion: { by: 'SERVICE', permission: 'payments.reverse.request' },
   },
   PAYMENT_BACKDATE: {
     type: 'PAYMENT_BACKDATE', dataSchema: STAGE3B_REQUEST_DATA_SCHEMAS.PAYMENT_BACKDATE, raisePermission: 'payments.backdate.request', appraisal: 'NONE',
     loan: 'REQUIRED', amount: 'REQUIRED',
     assertDataMatches(data, cols) { const d = data as { amountPaise: string; loanId: string }; sameAmount(d, cols, 'payment'); sameLoan(d.loanId, cols); },
-    returnedHref: requestHref, resubmit: 'GENERIC', payoutPurpose: null, owner: '3b-a',
+    returnedHref: requestHref, resubmit: 'GENERIC', payoutPurpose: null, owner: '3b-a', completion: { by: 'SERVICE', permission: 'payments.post' },
   },
   CREDIT_ADJUSTMENT: {
     type: 'CREDIT_ADJUSTMENT', dataSchema: STAGE3B_REQUEST_DATA_SCHEMAS.CREDIT_ADJUSTMENT, raisePermission: 'adjustment.request', appraisal: 'NONE',
     loan: 'REQUIRED', amount: 'REQUIRED',
     assertDataMatches(data, cols) { const d = data as { amountPaise: string; toLoanId: string }; sameAmount(d, cols); sameLoan(d.toLoanId, cols); },
-    returnedHref: requestHref, resubmit: 'GENERIC', payoutPurpose: null, owner: '3b-a',
+    returnedHref: requestHref, resubmit: 'GENERIC', payoutPurpose: null, owner: '3b-a', completion: { by: 'SERVICE', permission: 'adjustment.request' },
   },
   CREDIT_REFUND: {
     type: 'CREDIT_REFUND', dataSchema: STAGE3B_REQUEST_DATA_SCHEMAS.CREDIT_REFUND, raisePermission: 'credit.refund.request', appraisal: 'NONE', loan: 'NONE',
     amount: 'REQUIRED',
     assertDataMatches(data, cols) { sameAmount(data as { amountPaise: string }, cols, 'refund'); },
-    returnedHref: requestHref, resubmit: 'GENERIC', payoutPurpose: 'REFUND', owner: '3b-a',
+    returnedHref: requestHref, resubmit: 'GENERIC', payoutPurpose: 'REFUND', owner: '3b-a', completion: { by: 'PAYOUT' },
   },
   IMPORTED_SCHEME_ASSIGN: {
     type: 'IMPORTED_SCHEME_ASSIGN', dataSchema: STAGE3B_REQUEST_DATA_SCHEMAS.IMPORTED_SCHEME_ASSIGN, raisePermission: 'importedLoans.assignScheme',
     appraisal: 'NONE', loan: 'REQUIRED', amount: 'NONE',
     assertDataMatches(data, cols) { sameLoan((data as { loanId: string }).loanId, cols); },
-    returnedHref: (id) => `/admin/imported-loans?request=${id}`, resubmit: 'OWN_SERVICE', payoutPurpose: null, owner: '3b-a',
+    returnedHref: (id) => `/admin/imported-loans?request=${id}`, resubmit: 'OWN_SERVICE', payoutPurpose: null, owner: '3b-a', completion: { by: 'SERVICE', permission: 'importedLoans.assignScheme' },
   },
 };
 
