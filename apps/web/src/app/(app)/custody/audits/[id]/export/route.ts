@@ -27,8 +27,9 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
       inScope: x('inScope'), sampled: x('sampled'), seedHash: x('seedHash'), seed: x('seed'), seedHidden: x('seedHidden'), startedBy: x('startedBy'),
       countersignedBy: x('countersignedBy'), rederived: x('rederived'), rederivedYes: x('rederivedYes'), rederivedNo: x('rederivedNo'),
       lot: x('lot'), locker: x('locker'), result: x('result'),
-      results: { MATCH: t('results.MATCH'), MISMATCH: t('results.MISMATCH'), MISSING: t('results.MISSING'), NONE: t('results.NONE') },
-      differenceMg: x('differenceMg'), countersigned: x('countersigned'), lotId: x('lotId'), rank: x('rank'), inSample: x('inSample'), yes: x('yes'), no: x('no'),
+      results: { MATCH: t('results.MATCH'), MISMATCH: t('results.MISMATCH'), MISSING: t('results.MISSING'), MOVED: t('results.MOVED'), NONE: t('results.NONE') },
+      differenceMg: x('differenceMg'), countersigned: x('countersigned'), movedSection: x('movedSection'), sampledIn: x('sampledIn'), whereNow: x('whereNow'),
+      movedOn: x('movedOn'), place: { at: t.raw('excel.placeAt') as string, with: t.raw('excel.placeWith') as string, customer: x('placeCustomer'), institution: x('placeInstitution') }, lotId: x('lotId'), rank: x('rank'), inSample: x('inSample'), yes: x('yes'), no: x('no'),
     };
     const { fileName, bytes } = await exportAuditReport(getDb(), user.actor, id, labels);
     return new Response(Buffer.from(bytes), {

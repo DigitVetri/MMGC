@@ -2,12 +2,12 @@
 // countersign and complete (the second person's own phone), cancel (MD), and the report with the revealed seed.
 import { isInvalidTextRepresentation } from '@mmgc/db';
 import { getTranslations } from 'next-intl/server';
-import { auditActions, auditPopulation, auditRunSheet, getAudit } from '@mmgc/custody';
+import { auditActions, auditMovedLots, auditPopulation, auditRunSheet, getAudit } from '@mmgc/custody';
 import { DomainError, listBranches } from '@mmgc/platform';
 import { Alert, Badge, Card, CardBody, CardHeader, PageHeader } from '@mmgc/ui';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
-import { istDayTime } from '../_components/dates';
+import { istDay, istDayTime } from '../_components/dates';
 import { STATUS_TONE } from '../audits-table';
 import { AuditReport, AuditRunner, CancelAuditForm, CountersignForm, StartAuditForm } from './audit-run';
 
@@ -29,9 +29,11 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
       </div>
     );
   }
-  const [sheet, can, branches, population] = await Promise.all([
+  const [sheet, can, branches, population, movedLots] = await Promise.all([
     auditRunSheet(db, user.actor, id), auditActions(db, user.actor, id), listBranches(db), auditPopulation(db, user.actor, id),
+    auditMovedLots(db, user.actor, id),
   ]);
+  const moved = movedLots.map((m) => ({ ...m, movedOn: istDay(m.movedAt) }));
   const branch = branches.find((b) => b.id === audit.branchId);
   const recorded = audit.items?.filter((i) => i.result !== null).length ?? 0;
   return (
@@ -66,8 +68,8 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
           : <Alert tone="info">{t('waitingCountersign')}</Alert>
       )}
 
-      {audit.items && audit.status !== 'IN_PROGRESS' && <AuditReport audit={audit} population={population} />}
-      {audit.items && audit.status === 'IN_PROGRESS' && !can.isAuditor && <AuditReport audit={audit} population={population} />}
+      {audit.items && audit.status !== 'IN_PROGRESS' && <AuditReport audit={audit} population={population} moved={moved} />}
+      {audit.items && audit.status === 'IN_PROGRESS' && !can.isAuditor && <AuditReport audit={audit} population={population} moved={moved} />}
 
       {can.canCancel && (
         <Card>

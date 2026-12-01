@@ -3,7 +3,7 @@
 // difference against the reference, "Not found" as a two-step button), the countersign step, cancel and the report.
 import { useState } from 'react';
 import { useTranslations } from 'next-intl';
-import type { AuditDetail, AuditItemRow, AuditPopulation, AuditRunSheet } from '@mmgc/custody';
+import type { AuditDetail, AuditItemRow, AuditMovedLot, AuditPopulation, AuditRunLot, AuditRunSheet } from '@mmgc/custody';
 import { formatGrams, parseGramsStrict } from '@mmgc/domain';
 import { Alert, Badge, Button, Card, CardBody, CardHeader, Field, Input, Textarea, buttonClass } from '@mmgc/ui';
 import { ConfirmButton } from '@/components/confirm-button';
@@ -11,7 +11,7 @@ import { SubmitButton } from '@/components/submit-button';
 import { useFormAction } from '@/components/use-form-action';
 import { IDLE, type ActionState } from '@/lib/action-state';
 import { PhotoCapture } from '../_components/photo-capture';
-import { cancelAuditAction, countersignAction, markMissingAction, startAuditAction, weighAuditLotAction } from '../actions';
+import { cancelAuditAction, countersignAction, markMissingAction, markMovedAction, startAuditAction, weighAuditLotAction } from '../actions';
 
 const fieldErrors = (s: ActionState) => (s.status === 'error' ? s.fieldErrors ?? {} : {});
 function Result({ state, hideFieldErrors }: { state: ActionState; hideFieldErrors?: boolean }) {
@@ -107,6 +107,42 @@ function MissingForm({ auditId, item, onSubmitted }: { auditId: string; item: Au
   );
 }
 
+type Place = { kind: string; locationName: string | null; branchCode: string | null; staffName: string | null };
+/** Where the custody record puts a moved lot, in words. */
+function usePlaceText() {
+  const t = useTranslations('audits.place');
+  return (p: Place) => {
+    if (p.kind === 'COUNTER' || p.kind === 'LOCKER' || p.kind === 'LOCATION') return t('at', { name: p.locationName ?? '—', branch: p.branchCode ?? '—' });
+    if (p.kind === 'STAFF') return t('with', { name: p.staffName ?? '—' });
+    if (p.kind === 'CUSTOMER') return t('customer');
+    return t('institution');
+  };
+}
+
+/** The lot is not here by its record (decision 1 Dec): no weighing, no "not found" — record it as moved. */
+function MovedForm({ auditId, item, movedTo, onSubmitted }: {
+  auditId: string; item: AuditItemRow; movedTo: NonNullable<AuditRunLot['movedTo']>; onSubmitted: (itemId: string) => void;
+}) {
+  const t = useTranslations('audits.run.moved');
+  const place = usePlaceText();
+  const { state, pending, onSubmit } = useFormAction(markMovedAction, IDLE as ActionState);
+  return (
+    <form method="post" onSubmit={(e) => { onSubmitted(item.id); onSubmit(e); }} className="space-y-3">
+      <input type="hidden" name="auditId" value={auditId} />
+      <input type="hidden" name="auditItemId" value={item.id} />
+      <Alert tone="warn">
+        <span className="block font-medium">{t('title')}</span>
+        <span className="block">{t('where', { place: place(movedTo) })}</span>
+        <span className="block text-sm">{t('hint')}</span>
+      </Alert>
+      <Result state={state} hideFieldErrors />
+      <div className="sticky bottom-0 -mx-4 border-t border-line bg-surface px-4 py-3 sm:static sm:mx-0 sm:border-0 sm:p-0">
+        <SubmitButton pending={pending} className="h-12 w-full text-base">{t('button')}</SubmitButton>
+      </div>
+    </form>
+  );
+}
+
 export function AuditRunner({ auditId, items, sheet }: { auditId: string; items: AuditItemRow[]; sheet: AuditRunSheet }) {
   const t = useTranslations('audits.run');
   const open = items.filter((i) => i.result === null);
@@ -135,8 +171,14 @@ export function AuditRunner({ auditId, items, sheet }: { auditId: string; items:
             <p className="text-sm">{t('inLocker', { name: current.locationName })}</p>
             {ref && <p className="text-base tabular-nums">{t('reference', { gross: formatGrams(ref.referenceGrossMg), net: formatGrams(ref.referenceNetMg) })}</p>}
           </div>
-          <WeighForm key={current.id} auditId={auditId} item={current} referenceGrossMg={ref?.referenceGrossMg ?? 0} toleranceMg={sheet.toleranceMg} onSubmitted={setLastSent} />
-          <MissingForm key={`m:${current.id}`} auditId={auditId} item={current} onSubmitted={setLastSent} />
+          {ref?.movedTo ? (
+            <MovedForm key={`mv:${current.id}`} auditId={auditId} item={current} movedTo={ref.movedTo} onSubmitted={setLastSent} />
+          ) : (
+            <>
+              <WeighForm key={current.id} auditId={auditId} item={current} referenceGrossMg={ref?.referenceGrossMg ?? 0} toleranceMg={sheet.toleranceMg} onSubmitted={setLastSent} />
+              <MissingForm key={`m:${current.id}`} auditId={auditId} item={current} onSubmitted={setLastSent} />
+            </>
+          )}
           {open.length > 1 && (
             <div className="flex justify-between gap-2">
               <Button variant="ghost" className="min-h-11" disabled={idx === 0} onClick={() => setChosen(open[idx - 1]!.id)}>{t('previous')}</Button>
@@ -185,10 +227,13 @@ export function CancelAuditForm({ auditId }: { auditId: string }) {
   );
 }
 
-const RESULT_TONE = { MATCH: 'ok', MISMATCH: 'danger', MISSING: 'danger' } as const;
+const RESULT_TONE = { MATCH: 'ok', MISMATCH: 'danger', MISSING: 'danger', MOVED: 'warn' } as const;
 
-export function AuditReport({ audit, population }: { audit: AuditDetail; population: AuditPopulation | null }) {
+export function AuditReport({ audit, population, moved }: {
+  audit: AuditDetail; population: AuditPopulation | null; moved: (AuditMovedLot & { movedOn: string })[];
+}) {
   const t = useTranslations('audits');
+  const place = usePlaceText();
   const items = audit.items ?? [];
   return (
     <Card>
@@ -209,6 +254,20 @@ export function AuditReport({ audit, population }: { audit: AuditDetail; populat
             </li>
           ))}
         </ul>
+        {moved.length > 0 && (
+          <section aria-labelledby="audit-moved" className="space-y-2">
+            <h3 id="audit-moved" className="text-sm font-semibold">{t('report.moved.title')}</h3>
+            <ul className="divide-y divide-line rounded-lg border border-line" data-testid="audit-moved">
+              {moved.map((m) => (
+                <li key={m.itemId} className="px-3 py-2 text-sm">
+                  <span className="font-mono font-medium">{m.lotNo}</span>
+                  <span className="block text-xs text-muted">{t('report.moved.sampledIn', { name: m.sampledAt })}</span>
+                  <span className="block">{t('report.moved.now', { place: place({ kind: m.toKind, locationName: m.toLocationName, branchCode: m.toBranchCode, staffName: m.toStaffName }), date: m.movedOn })}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
         <dl className="grid gap-2 text-sm sm:grid-cols-[12rem_1fr]">
           <dt className="text-muted">{t('report.inScope')}</dt><dd className="tabular-nums">{audit.lotsInScope}</dd>
           <dt className="text-muted">{t('report.sampled')}</dt><dd className="tabular-nums">{audit.sampleSize}</dd>

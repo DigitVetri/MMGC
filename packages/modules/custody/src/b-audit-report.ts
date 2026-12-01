@@ -3,17 +3,19 @@
 // seed (so anyone can re-derive the sample), and the report as .xlsx.
 import { createHash } from 'node:crypto';
 import writeXlsxFile, { type Sheet } from 'write-excel-file/node';
-import { custodyLocations, eq, goldLots, inArray, lockerAuditItems, lockerAudits, type DbOrTx } from '@mmgc/db';
+import { branches, custodyLocations, eq, goldLots, inArray, lockerAuditItems, lockerAudits, staff, type DbOrTx } from '@mmgc/db';
 import { can, recordAudit, type Actor } from '@mmgc/platform';
-import { getAudit, rederiveAuditSample, type AuditSampleSnapshot } from './audits';
+import { auditMovedLots, getAudit, rederiveAuditSample, type AuditMovedLot, type AuditSampleSnapshot } from './audits';
 import { custodySettings } from './core';
-import type { AuditItemResult, Role } from '@mmgc/domain';
+import { todayIST, type AuditItemResult, type Role } from '@mmgc/domain';
 import type { AuditDetail } from './types';
 
 export interface AuditRunLot {
   itemId: string;
   referenceGrossMg: number;
   referenceNetMg: number;
+  /** Where the custody record puts the lot when it is no longer at a counter / locker of the audit's branch (null = here). */
+  movedTo: { kind: 'COUNTER' | 'LOCKER' | 'STAFF' | 'INSTITUTION' | 'CUSTOMER'; locationName: string | null; branchCode: string | null; staffName: string | null } | null;
 }
 
 export interface AuditRunSheet {
@@ -28,12 +30,25 @@ export async function auditRunSheet(db: DbOrTx, actor: Actor, auditId: string): 
   const a = await getAudit(db, actor, auditId);
   if (!a.items) return null;
   const rows = a.items.length
-    ? await db.select({ itemId: lockerAuditItems.id, referenceGrossMg: goldLots.referenceGrossMg, referenceNetMg: goldLots.referenceNetMg })
+    ? await db.select({
+      itemId: lockerAuditItems.id, referenceGrossMg: goldLots.referenceGrossMg, referenceNetMg: goldLots.referenceNetMg, location: goldLots.location,
+      locationName: custodyLocations.name, locationKind: custodyLocations.kind, branchId: custodyLocations.branchId, branchCode: branches.code, staffName: staff.name,
+    })
       .from(lockerAuditItems).innerJoin(goldLots, eq(goldLots.id, lockerAuditItems.lotId))
+      .leftJoin(custodyLocations, eq(custodyLocations.id, goldLots.locationId))
+      .leftJoin(branches, eq(branches.id, custodyLocations.branchId))
+      .leftJoin(staff, eq(staff.id, goldLots.holderStaffId))
       .where(inArray(lockerAuditItems.id, a.items.map((i) => i.id)))
     : [];
   const s = await custodySettings(db);
-  return { lots: rows, toleranceMg: s.weightToleranceMg, toleranceUnset: !s.toleranceSet };
+  const lots = rows.map((r) => {
+    const here = (r.location === 'COUNTER' || r.location === 'LOCKER') && r.branchId === a.branchId;
+    return {
+      itemId: r.itemId, referenceGrossMg: r.referenceGrossMg, referenceNetMg: r.referenceNetMg,
+      movedTo: here ? null : { kind: r.location, locationName: r.locationName, branchCode: r.branchCode, staffName: r.staffName },
+    };
+  });
+  return { lots, toleranceMg: s.weightToleranceMg, toleranceUnset: !s.toleranceSet };
 }
 
 /** One lot of the population an audit's sample was drawn from (per locker, at creation). */
@@ -110,6 +125,12 @@ export interface AuditReportLabels {
   results: Record<AuditItemResult | 'NONE', string>;
   differenceMg: string;
   countersigned: string;
+  movedSection: string;
+  sampledIn: string;
+  whereNow: string;
+  movedOn: string;
+  /** Where a MOVED lot is now: a counter / locker (with its branch), a person, the customer, an institution. */
+  place: { at: string; with: string; customer: string; institution: string };
   lotId: string;
   rank: string;
   inSample: string;
@@ -123,12 +144,36 @@ export const DEFAULT_AUDIT_REPORT_LABELS: AuditReportLabels = {
   inScope: 'Lots in the lockers', sampled: 'Lots sampled', seedHash: 'Seed hash (sha256, committed when the audit was created)', seed: 'Seed (revealed)',
   seedHidden: 'Not revealed yet', startedBy: 'Audited by', countersignedBy: 'Countersigned by',
   rederived: 'Sample re-derived from the seed', rederivedYes: 'Matches the lots audited', rederivedNo: 'Does NOT match the lots audited',
-  lot: 'Lot', locker: 'Locker', result: 'Result', results: { MATCH: 'Matches', MISMATCH: 'Differs — frozen', MISSING: 'Not found — frozen', NONE: 'Not recorded' },
-  differenceMg: 'Difference (mg)', countersigned: 'Countersigned', lotId: 'Lot id', rank: 'sha256(seed:lot id)', inSample: 'Sampled', yes: 'Yes', no: 'No',
+  lot: 'Lot', locker: 'Locker', result: 'Result',
+  results: { MATCH: 'Matches', MISMATCH: 'Differs — frozen', MISSING: 'Not found — frozen', MOVED: 'Moved since planned', NONE: 'Not recorded' },
+  differenceMg: 'Difference (mg)', countersigned: 'Countersigned', movedSection: 'Moved since the audit was planned', sampledIn: 'Sampled in',
+  whereNow: 'Where it is now (custody record)', movedOn: 'Moved on',
+  place: { at: '{name} ({branch})', with: 'With {name}', customer: 'Returned to the customer', institution: 'At an institution' }, lotId: 'Lot id', rank: 'sha256(seed:lot id)', inSample: 'Sampled', yes: 'Yes', no: 'No',
 };
 
-/** The workbook: the report sheet, and — once the seed is revealed — the population sheet. Pure (tested directly). */
-export function auditReportSheets(a: AuditDetail, pop: AuditPopulation | null, l: AuditReportLabels): Sheet<Buffer>[] {
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** "1 Dec 2026" (IST). */
+export function istDayLabel(at: Date): string {
+  const [y, m, d] = todayIST(at).split('-').map(Number) as [number, number, number];
+  return `${d} ${MONTHS[m - 1]} ${y}`;
+}
+
+/** Where a MOVED lot is now, in words ({name} / {branch} filled from the record). */
+export function movedPlaceText(m: Pick<AuditMovedLot, 'toKind' | 'toLocationName' | 'toBranchCode' | 'toStaffName'>, l: AuditReportLabels['place']): string {
+  const fill = (tpl: string, v: Record<string, string>) => tpl.replace(/\{(\w+)\}/g, (_, k: string) => v[k] ?? '');
+  if (m.toKind === 'LOCATION') return fill(l.at, { name: m.toLocationName ?? '—', branch: m.toBranchCode ?? '—' });
+  if (m.toKind === 'STAFF') return fill(l.with, { name: m.toStaffName ?? '—' });
+  if (m.toKind === 'CUSTOMER') return l.customer;
+  return l.institution;
+}
+
+/**
+ * The workbook: the report sheet (with the MOVED lots in their own section), and — once the seed is revealed — the
+ * population sheet. Pure (tested directly).
+ */
+export function auditReportSheets(
+  a: AuditDetail, pop: AuditPopulation | null, l: AuditReportLabels, moved: readonly AuditMovedLot[] = [],
+): Sheet<Buffer>[] {
   const bold = (value: string) => ({ value, fontWeight: 'bold' as const });
   const head = (label: string, value: string | number) => [bold(label), { value }];
   const report = [
@@ -148,6 +193,12 @@ export function auditReportSheets(a: AuditDetail, pop: AuditPopulation | null, l
       { value: i.lotNo }, { value: i.locationName }, { value: l.results[i.result ?? 'NONE'] },
       i.differenceMg === null ? { value: '' } : { value: i.differenceMg, type: Number }, { value: i.countersigned ? l.yes : l.no },
     ]),
+    ...(moved.length ? [
+      [],
+      [bold(l.movedSection)],
+      [l.lot, l.sampledIn, l.whereNow, l.movedOn].map(bold),
+      ...moved.map((m) => [{ value: m.lotNo }, { value: m.sampledAt }, { value: movedPlaceText(m, l.place) }, { value: istDayLabel(m.movedAt) }]),
+    ] : []),
   ];
   const sheets: Sheet<Buffer>[] = [{ data: report, sheet: l.sheetReport, columns: [{ width: 28 }, { width: 22 }, { width: 26 }, { width: 16 }, { width: 14 }] }];
   if (pop) {
@@ -169,7 +220,8 @@ export async function exportAuditReport(
 ): Promise<{ fileName: string; bytes: Uint8Array }> {
   const a = await getAudit(db, actor, auditId);
   const pop = await auditPopulation(db, actor, auditId);
-  const bytes = new Uint8Array(await writeXlsxFile(auditReportSheets(a, pop, labels)).toBuffer());
+  const moved = await auditMovedLots(db, actor, auditId);
+  const bytes = new Uint8Array(await writeXlsxFile(auditReportSheets(a, pop, labels, moved)).toBuffer());
   await recordAudit(db, {
     actorStaffId: actor.staffId, action: 'custody.audit_exported', entityType: 'locker_audit', entityId: a.id, after: { ref: a.ref }, ip: actor.ip,
   });

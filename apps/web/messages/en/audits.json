@@ -82,7 +82,8 @@
     "photoFrozen": "Saved. The jewels look different from the photos; the lot is frozen and the OH and MDs are told.",
     "stillFrozen": "Saved as a difference. The lot was already frozen and stays frozen.",
     "matchedStillFrozen": "Saved. The weight matches; the lot stays frozen until an MD approves its unfreeze.",
-    "missingAlreadyFrozen": "Saved as not found. The lot was already frozen; the OH and MDs are told it is missing."
+    "missingAlreadyFrozen": "Saved as not found. The lot was already frozen; the OH and MDs are told it is missing.",
+    "moved": "Saved as moved. The OH is asked to check where the lot is."
   },
   "photos": {
     "failed": "The photo could not be saved. Try again.",
@@ -116,7 +117,14 @@
     "last": {
       "MATCH": "Lot {lotNo} saved: the weight matches.",
       "MISMATCH": "Lot {lotNo} saved: it differs by {diff}. The lot is frozen.",
-      "MISSING": "Lot {lotNo} saved as not found. It is frozen and the OH and MDs are told."
+      "MISSING": "Lot {lotNo} saved as not found. It is frozen and the OH and MDs are told.",
+      "MOVED": "Lot {lotNo} saved as moved since the audit was planned. The OH will check it."
+    },
+    "moved": {
+      "title": "This lot has moved since the audit was planned",
+      "where": "Its custody record shows it {place}.",
+      "hint": "It is not weighed or frozen here; the OH is asked to check where it is.",
+      "button": "Record as moved"
     }
   },
   "countersign": {
@@ -129,6 +137,7 @@
     "MATCH": "Matches",
     "MISMATCH": "Differs — frozen",
     "MISSING": "Not found — frozen",
+    "MOVED": "Moved since planned",
     "NONE": "Not recorded"
   },
   "report": {
@@ -148,7 +157,12 @@
     "rederivedNo": "Does not match the lots audited — tell the MD",
     "population": "The lots the sample was drawn from ({count})",
     "inSample": "Sampled",
-    "notInSample": "Not sampled"
+    "notInSample": "Not sampled",
+    "moved": {
+      "title": "Moved since the audit was planned",
+      "sampledIn": "Sampled in {name}",
+      "now": "Now {place}, since {date}"
+    }
   },
   "excel": {
     "sheetReport": "Report",
@@ -175,6 +189,20 @@
     "rank": "sha256(seed:lot id)",
     "inSample": "Sampled",
     "yes": "Yes",
-    "no": "No"
+    "no": "No",
+    "movedSection": "Moved since the audit was planned",
+    "sampledIn": "Sampled in",
+    "whereNow": "Where it is now (custody record)",
+    "movedOn": "Moved on",
+    "placeAt": "{name} ({branch})",
+    "placeWith": "With {name}",
+    "placeCustomer": "Returned to the customer",
+    "placeInstitution": "At an institution"
+  },
+  "place": {
+    "at": "at {name} ({branch})",
+    "with": "with {name}",
+    "customer": "returned to the customer",
+    "institution": "at an institution"
   }
 }

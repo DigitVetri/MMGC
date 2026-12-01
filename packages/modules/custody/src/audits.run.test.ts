@@ -10,9 +10,10 @@ import { auditSeedHash, custodyPhotoS3Key, type AuditSetting } from '@mmgc/domai
 import { ConflictError, ForbiddenError, createActionItem, type Actor } from '@mmgc/platform';
 import { makeStaff, seedBranch, type TestStaff } from '@mmgc/platform/testing';
 import {
-  cancelAudit, completeAudit, countersignAudit, getAudit, markAuditLotMissing, rederiveAuditSample, scheduleAuditsWith, startAudit, weighAuditLot,
+  auditMovedLots, cancelAudit, completeAudit, countersignAudit, getAudit, markAuditLotMissing, markAuditLotMoved, rederiveAuditSample, scheduleAuditsWith, startAudit, weighAuditLot,
   type AuditSampleSnapshot,
 } from './audits';
+import { DEFAULT_AUDIT_REPORT_LABELS, auditPopulation, auditReportSheets } from './b-audit-report';
 import { custodyConsistencyViolations, freezeLotInTx } from './core';
 import { createLocation } from './locations';
 
@@ -167,7 +168,7 @@ describe('review fixes: moved lots, missing frozen lots, heavy side, cancel in p
     otherBranchLocker = (await createLocation(t.db, md.actor, { branchId: b2.id, code: 'RL', name: 'Other branch locker' })).locationId;
   });
 
-  it('I1: a sampled lot now in another branch\'s locker, or with a runner, is never audit-weighed here (nothing recorded)', async () => {
+  it('I1: a sampled lot now in another branch\'s locker, or with a runner, is never audit-weighed here (nothing recorded; record it as moved)', async () => {
     const away = await lotInLocker();
     const runner = await lotInLocker();
     const a = await startedAudit('2026-10-06T04:30:00Z', 11); // 2026-W41
@@ -176,13 +177,67 @@ describe('review fixes: moved lots, missing frozen lots, heavy side, cancel in p
     for (const lotId of [away, runner]) {
       const it1 = itemFor(a, lotId);
       await expect(weighAuditLot(t.db, dev(locker, 'lk'), { auditItemId: it1.id, weighedGrossGrams: '10.250', photoKeys: photo(lotId, it1.id) }))
-        .rejects.toThrow(/not in a locker or at the counter of this branch/);
+        .rejects.toThrow(/has moved since the audit was planned .*record it as moved/);
       const [item] = await t.db.select().from(lockerAuditItems).where(eq(lockerAuditItems.id, it1.id));
       expect(item!.result).toBeNull();
       expect(await t.db.select().from(custodyEvents).where(and(eq(custodyEvents.lotId, lotId), eq(custodyEvents.kind, 'AUDIT_WEIGH')))).toHaveLength(0);
     }
     // Back to this branch's locker, so the later audits here sample one branch only (the test seam gives one audit id).
     await moveTestGoldLot(t.db, away, { locationId: lockerId, staffId: locker.id }, { giverStaffId: md.id });
+  });
+
+  it('MOVED (decision 1 Dec): a lot that left since planning is recorded MOVED with its last custody event — no freeze, the OH checks it', async () => {
+    const away = await lotInLocker();
+    const here = await lotInLocker();
+    const a = await startedAudit('2026-09-29T04:30:00Z', 15); // 2026-W40
+    await moveTestGoldLot(t.db, away, { staffId: oh.id }, { giverStaffId: locker.id }); // handed to a runner (the OH here)
+    const itAway = itemFor(a, away);
+    const itHere = itemFor(a, here);
+    // "Not found" is for a lot whose record says it is here; MOVED for one recorded elsewhere — each refuses the other.
+    await expect(markAuditLotMissing(t.db, dev(locker, 'lk'), { auditItemId: itAway.id, note: 'Looked everywhere' })).rejects.toThrow(/record it as moved/);
+    await expect(markAuditLotMoved(t.db, dev(locker, 'lk'), { auditItemId: itHere.id })).rejects.toThrow(/in this branch by its record/);
+    await expect(markAuditLotMoved(t.db, dev(oh, 'oh'), { auditItemId: itAway.id })).rejects.toBeInstanceOf(ForbiddenError);
+    const r = await markAuditLotMoved(t.db, dev(locker, 'lk'), { auditItemId: itAway.id });
+    const [lot] = await t.db.select().from(goldLots).where(eq(goldLots.id, away));
+    const [last] = await t.db.select().from(custodyEvents).where(and(eq(custodyEvents.lotId, away), eq(custodyEvents.seq, lot!.lastEventSeq)));
+    expect(r.movedEventId).toBe(last!.id);
+    expect(last).toMatchObject({ toKind: 'STAFF', toStaffId: oh.id });
+    const [item] = await t.db.select().from(lockerAuditItems).where(eq(lockerAuditItems.id, itAway.id));
+    expect(item).toMatchObject({ result: 'MOVED', movedEventId: last!.id, eventId: null, recordedBy: locker.id });
+    expect(lot!.frozen).toBe(false);
+    expect(await t.db.select().from(goldLotFreezes).where(eq(goldLotFreezes.lotId, away))).toHaveLength(0);
+    const [check] = await t.db.select().from(actionItems).where(eq(actionItems.dedupeKey, `custody.auditLotMoved:${itAway.id}`));
+    expect(check).toMatchObject({ kind: 'custody.auditLotMoved', assigneeRole: 'OH', branchId, href: `/custody/audits/${a.id}`, params: { lotNo: lot!.lotNo, ref: a.ref } });
+    const [row] = await t.db.select().from(auditLog).where(and(eq(auditLog.action, 'custody.audit_lot_moved'), eq(auditLog.entityId, a.id)));
+    expect(row!.after).toMatchObject({ movedEventId: last!.id, toKind: 'STAFF', toStaffId: oh.id });
+    // A second tap: already recorded.
+    await expect(markAuditLotMoved(t.db, dev(locker, 'lk'), { auditItemId: itAway.id })).rejects.toBeInstanceOf(ConflictError);
+    // The DB refuses a MOVED that does not name the lot's last event, or a lot that is still here.
+    const raw = await t.db.update(lockerAuditItems).set({ result: 'MOVED', movedEventId: last!.id, recordedBy: locker.id, recordedAt: new Date() })
+      .where(eq(lockerAuditItems.id, itHere.id)).then(() => '', (e: { cause?: Error }) => e.cause?.message ?? '');
+    expect(raw).toMatch(/MOVED names the lot's last custody event/);
+    // The rest of the sample is weighed; MOVED counts as recorded; the report lists the moved lot in its own section.
+    for (const x of a.items!.filter((i) => i.id !== itAway.id)) {
+      const [cur] = await t.db.select().from(lockerAuditItems).where(eq(lockerAuditItems.id, x.id));
+      if (cur!.result) continue;
+      const [g] = await t.db.select().from(goldLots).where(eq(goldLots.id, x.lotId));
+      if (g!.location === 'LOCKER') await weighAuditLot(t.db, dev(locker, 'lk'), { auditItemId: x.id, weighedGrossGrams: '10.250', photoKeys: photo(x.lotId, x.id) });
+      else await markAuditLotMoved(t.db, dev(locker, 'lk'), { auditItemId: x.id });
+    }
+    const [aw] = await t.db.select().from(lockerAudits).where(eq(lockerAudits.id, a.id));
+    expect(aw!.status).toBe('AWAITING_COUNTERSIGN');
+    await countersignAudit(t.db, dev(compliance, 'cp'), { auditId: a.id });
+    const done = await completeAudit(t.db, dev(compliance, 'cp'), { auditId: a.id });
+    expect(done.status).toBe('COMPLETED');
+    const moved = await auditMovedLots(t.db, md.actor, a.id);
+    const mine = moved.find((m) => m.itemId === itAway.id)!;
+    expect(mine).toMatchObject({ lotNo: lot!.lotNo, sampledAt: 'Locker 1', toKind: 'STAFF', toLocationName: null, toStaffName: expect.any(String) });
+    const sheets = auditReportSheets(done, await auditPopulation(t.db, md.actor, a.id), DEFAULT_AUDIT_REPORT_LABELS, moved);
+    const cells = sheets[0]!.data.map((r) => r.map((c) => (c && typeof c === 'object' && 'value' in c ? String(c.value) : '')).join('|'));
+    expect(cells).toContain('Moved since the audit was planned');
+    expect(cells.some((c) => c.startsWith(`${lot!.lotNo}|Locker 1|With `))).toBe(true);
+    expect(cells.some((c) => c.startsWith(`${lot!.lotNo}|Locker 1|Moved since planned`))).toBe(true);
+    expect(await custodyConsistencyViolations(t.db)).toEqual([]);
   });
 
   it('I2: "Not found" on a lot that is already frozen records MISSING and alerts the OH and the MDs (not passed off as a new freeze)', async () => {

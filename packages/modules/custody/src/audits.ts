@@ -18,9 +18,10 @@
 // Scheduling: the (branch, period) advisory lock → the AUD counter → the new audit row → the audit chain.
 import { randomInt, randomUUID } from 'node:crypto';
 import {
-  and, asc, branches, counters, custodyEvents, custodyLocations, desc, eq, goldLots, inArray, isNull, lockerAuditItems, lockerAudits,
-  sql, type DbOrTx, type Tx,
+  alias, and, asc, branches, counters, custodyEvents, custodyLocations, desc, eq, goldLots, inArray, isNull, lockerAuditItems, lockerAudits,
+  sql, staff, type DbOrTx, type Tx,
 } from '@mmgc/db';
+import { z } from 'zod';
 import {
   AUDIT_REF_COUNTER, auditSampleSize, auditSeedHash, completeAuditInputSchema, countersignAuditInputSchema, cancelAuditInputSchema,
   formatAuditRef, markAuditLotMissingInputSchema, selectSample, startAuditInputSchema, weighAuditLotInputSchema, isCustodyPhotoKey,
@@ -33,7 +34,7 @@ import {
 import { auditPeriod, pickAuditWindow } from './b-audit-schedule';
 import { raiseSettingsMissing, requireDevice } from './b-common';
 import { custodySettings, freezeLotInTx, lockLot, recordCustodyEventInTx } from './core';
-import type { AuditDetail, AuditItemRow, AuditRow, RecordedCustodyEvent, ScheduleAuditsResult } from './types';
+import type { AuditDetail, AuditItemRow, AuditRow, LockedLot, RecordedCustodyEvent, ScheduleAuditsResult } from './types';
 
 // ---------------------------------------------------------------- the sample snapshot (locker_audits.sample_rule)
 
@@ -58,6 +59,7 @@ const overdueKey = (auditId: string) => `custody.auditOverdue:${auditId}`;
 const countersignKey = (auditId: string, role: Role) => `custody.auditToCountersign:${auditId}:${role}`;
 const reportKey = (auditId: string) => `custody.auditReport:${auditId}`;
 const missingKey = (auditItemId: string, role: 'OH' | 'MD') => `custody.auditMissing:${auditItemId}:${role}`;
+const movedKey = (auditItemId: string) => `custody.auditLotMoved:${auditItemId}`;
 
 async function nextAuditRef(tx: DbOrTx): Promise<string> {
   const [r] = await tx.update(counters).set({ nextValue: sql`${counters.nextValue} + 1` }).where(eq(counters.name, AUDIT_REF_COUNTER))
@@ -275,20 +277,24 @@ async function afterItemRecorded(tx: Tx, a: typeof lockerAudits.$inferSelect): P
   return true;
 }
 
+/** Whether the lot's record puts it at a counter / locker of `branchId` (an audit weighs only gold that is here). */
+async function isInBranch(tx: Tx, lot: LockedLot, branchId: string): Promise<boolean> {
+  if (!lot.locationId || (lot.location !== 'LOCKER' && lot.location !== 'COUNTER')) return false;
+  const [loc] = await tx.select({ branchId: custodyLocations.branchId }).from(custodyLocations).where(eq(custodyLocations.id, lot.locationId));
+  return loc?.branchId === branchId;
+}
+
+const movedMessage = (lotNo: string) =>
+  `Lot ${lotNo} has moved since the audit was planned (its record shows it outside this branch's counters and lockers): record it as moved.`;
+
 /**
  * Where the auditor weighs the lot: its counter / locker **of the audit's branch**, holder unchanged (an audit weigh never
- * moves the lot). A lot that has since gone to a runner, another branch or anywhere else is refused: the auditor never
- * weighs gold outside the branch being audited. (What such a sampled lot's outcome should be is an open product
- * decision — see the track report.)
+ * moves the lot). A lot that has since gone to a runner, another branch or anywhere else is never weighed here: it is
+ * recorded MOVED (decision 1 Dec).
  */
 async function auditPlace(tx: Tx, lotId: string, auditBranchId: string) {
   const lot = await lockLot(tx, lotId);
-  const [loc] = lot.locationId && (lot.location === 'LOCKER' || lot.location === 'COUNTER')
-    ? await tx.select({ branchId: custodyLocations.branchId }).from(custodyLocations).where(eq(custodyLocations.id, lot.locationId))
-    : [];
-  if (!loc || loc.branchId !== auditBranchId) {
-    throw new ValidationError(`Lot ${lot.lotNo} is not in a locker or at the counter of this branch now; weigh it when it is back, or ask the OH.`);
-  }
+  if (!(await isInBranch(tx, lot, auditBranchId))) throw new ValidationError(movedMessage(lot.lotNo));
   const place: CustodyParty = { kind: 'LOCATION', locationId: lot.locationId, staffId: lot.holderStaffId };
   return { lot, place };
 }
@@ -330,7 +336,9 @@ export async function markAuditLotMissing(db: DbOrTx, actor: Actor, input: unkno
   requireDevice(actor);
   return db.transaction(async (tx) => {
     const { audit: a, item } = await lockItemForAuditor(tx, actor, i.auditItemId);
-    await lockLot(tx, item.lotId);
+    const lot = await lockLot(tx, item.lotId);
+    // "Not found" is for a lot whose record says it is here; one recorded elsewhere is MOVED.
+    if (!(await isInBranch(tx, lot, a.branchId))) throw new ValidationError(movedMessage(lot.lotNo));
     await tx.update(lockerAuditItems).set({ result: 'MISSING', note: i.note, recordedBy: actor.staffId, recordedAt: new Date() })
       .where(eq(lockerAuditItems.id, item.id));
     // The kernel's freeze raises custody.lotFrozen for the branch OH and every MD at once (the MD item) and writes its audit row.
@@ -351,6 +359,81 @@ export async function markAuditLotMissing(db: DbOrTx, actor: Actor, input: unkno
     });
     return { freezeId: f.freezeId, alreadyFrozen: f.alreadyFrozen };
   });
+}
+
+const markAuditLotMovedInputSchema = z.object({ auditItemId: z.uuid('Choose the lot') });
+
+/**
+ * custody.audit.run — a sampled lot that has moved since the audit was planned (decision 1 Dec): its record puts it
+ * outside the audit branch's counters and lockers (a runner, another branch, in transit…). Recorded MOVED with the custody
+ * event that put it where it now is (ids only); no freeze; custody.auditLotMoved to the branch OH to check it (one per
+ * item). Counts as recorded for completing the audit. A lot whose record says it is here is weighed or marked not found.
+ */
+export async function markAuditLotMoved(db: DbOrTx, actor: Actor, input: unknown): Promise<{ movedEventId: string }> {
+  const i = parseInput(markAuditLotMovedInputSchema, input);
+  assertCan(actor, 'custody.audit.run');
+  requireDevice(actor);
+  return db.transaction(async (tx) => {
+    const { audit: a, item } = await lockItemForAuditor(tx, actor, i.auditItemId);
+    const lot = await lockLot(tx, item.lotId);
+    if (await isInBranch(tx, lot, a.branchId)) {
+      throw new ValidationError(`Lot ${lot.lotNo} is in this branch by its record: weigh it, or mark it not found if it is not there.`);
+    }
+    const [ev] = await tx.select({ id: custodyEvents.id, toKind: custodyEvents.toKind, toLocationId: custodyEvents.toLocationId, toStaffId: custodyEvents.toStaffId })
+      .from(custodyEvents).where(and(eq(custodyEvents.lotId, lot.id), eq(custodyEvents.seq, lot.lastEventSeq)));
+    await tx.update(lockerAuditItems).set({ result: 'MOVED', movedEventId: ev!.id, recordedBy: actor.staffId, recordedAt: new Date() })
+      .where(eq(lockerAuditItems.id, item.id));
+    await createActionItem(tx, {
+      kind: 'custody.auditLotMoved', assigneeRole: 'OH', branchId: a.branchId, entityType: 'gold_lot', entityId: lot.id, href: `/custody/audits/${a.id}`,
+      params: { lotNo: lot.lotNo, ref: a.ref }, dedupeKey: movedKey(item.id),
+    });
+    const finished = await afterItemRecorded(tx, a);
+    await recordAudit(tx, {
+      actorStaffId: actor.staffId, action: 'custody.audit_lot_moved', entityType: 'locker_audit', entityId: a.id,
+      after: {
+        ref: a.ref, auditItemId: item.id, lotId: lot.id, movedEventId: ev!.id, toKind: ev!.toKind, toLocationId: ev!.toLocationId, toStaffId: ev!.toStaffId,
+        allRecorded: finished,
+      },
+      ip: actor.ip,
+    });
+    return { movedEventId: ev!.id };
+  });
+}
+
+/** A MOVED item for the report: where the custody record put the lot (the event named on the item). */
+export interface AuditMovedLot {
+  itemId: string;
+  lotNo: string;
+  /** Where it was sampled. */
+  sampledAt: string;
+  toKind: CustodyParty['kind'];
+  /** The counter / locker it is at, with its branch code (LOCATION). */
+  toLocationName: string | null;
+  toBranchCode: string | null;
+  /** The person holding it (STAFF), or the holder at the location. */
+  toStaffName: string | null;
+  movedAt: Date;
+}
+
+/** The audit's MOVED lots (visibility as getAudit: none while its list is hidden). */
+export async function auditMovedLots(db: DbOrTx, actor: Actor, auditId: string): Promise<AuditMovedLot[]> {
+  const a = await getAudit(db, actor, auditId);
+  if (!a.items) return [];
+  const sampledLoc = alias(custodyLocations, 'sampled_loc');
+  const rows = await db.select({
+    itemId: lockerAuditItems.id, lotNo: goldLots.lotNo, sampledAt: sampledLoc.name, toKind: custodyEvents.toKind, toLocationName: custodyLocations.name,
+    toBranchCode: branches.code, toStaffName: staff.name, movedAt: custodyEvents.createdAt,
+  })
+    .from(lockerAuditItems)
+    .innerJoin(goldLots, eq(goldLots.id, lockerAuditItems.lotId))
+    .innerJoin(sampledLoc, eq(sampledLoc.id, lockerAuditItems.locationId))
+    .innerJoin(custodyEvents, eq(custodyEvents.id, lockerAuditItems.movedEventId))
+    .leftJoin(custodyLocations, eq(custodyLocations.id, custodyEvents.toLocationId))
+    .leftJoin(branches, eq(branches.id, custodyLocations.branchId))
+    .leftJoin(staff, eq(staff.id, custodyEvents.toStaffId))
+    .where(and(eq(lockerAuditItems.auditId, auditId), eq(lockerAuditItems.result, 'MOVED')))
+    .orderBy(asc(goldLots.lotNo));
+  return rows;
 }
 
 /** custody.audit.countersign — a second person (custody.audit.secondPersonRoles), on their own device, not the auditor. */
@@ -478,6 +561,6 @@ export async function raiseOverdueAudits(db: DbOrTx, now: Date): Promise<number>
 
 // The run sheet and the .xlsx report (track B's own file; re-exported here so the package index carries them).
 export {
-  DEFAULT_AUDIT_REPORT_LABELS, auditActions, auditPopulation, auditReportSheets, auditRunSheet, exportAuditReport, type AuditActions, type AuditPopulation,
-  type AuditPopulationLot, type AuditReportLabels, type AuditRunLot, type AuditRunSheet,
+  DEFAULT_AUDIT_REPORT_LABELS, auditActions, auditPopulation, auditReportSheets, auditRunSheet, exportAuditReport, istDayLabel, movedPlaceText,
+  type AuditActions, type AuditPopulation, type AuditPopulationLot, type AuditReportLabels, type AuditRunLot, type AuditRunSheet,
 } from './b-audit-report';

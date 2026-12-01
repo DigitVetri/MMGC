@@ -3,7 +3,7 @@
 // transaction through the body's db. Photos are already stored (/custody/photos) and only their keys come here.
 import { revalidatePath } from 'next/cache';
 import { getTranslations } from 'next-intl/server';
-import { cancelAudit, completeAudit, countersignAudit, markAuditLotMissing, startAudit, weighAuditLot } from '@mmgc/custody';
+import { cancelAudit, completeAudit, countersignAudit, markAuditLotMissing, markAuditLotMoved, startAudit, weighAuditLot } from '@mmgc/custody';
 import { formatGrams } from '@mmgc/domain';
 import type { ActionState } from '@/lib/action-state';
 import { bool, gatedAction, str, strs } from '@/server/action';
@@ -45,6 +45,15 @@ export async function markMissingAction(_p: ActionState, fd: FormData): Promise<
     const r = await markAuditLotMissing(db, u.actor, { auditItemId: str(fd, 'auditItemId'), note: str(fd, 'note') });
     refresh(str(fd, 'auditId'));
     return { message: (await getTranslations('audits'))(r.alreadyFrozen ? 'done.missingAlreadyFrozen' : 'done.missing') };
+  });
+}
+
+/** A sampled lot whose custody record shows it outside the branch's counters and lockers (decision 1 Dec): MOVED. */
+export async function markMovedAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: 'custody.audit.run', idempotency: { form: fd, action: 'custody.audit.moved' } }, async (u, db) => {
+    await markAuditLotMoved(db, u.actor, { auditItemId: str(fd, 'auditItemId') });
+    refresh(str(fd, 'auditId'));
+    return { message: (await getTranslations('audits'))('done.moved') };
   });
 }
 
