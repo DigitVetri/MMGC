@@ -74,7 +74,8 @@ async function valueByBasis(
   for (const l of lots) {
     const b = l.loanId ? balances.get(l.loanId) : undefined;
     if (!b) out.set(l.lotId, { value: null, why: 'NO_OPEN_LOAN' });
-    else if (b.unreadable) out.set(l.lotId, { value: null, why: 'BALANCE_UNREADABLE' });
+    // No loan events at all (NONE) is not a zero balance: it cannot be valued either (never a silent zero).
+    else if (b.unreadable || b.result.kind === 'NONE') out.set(l.lotId, { value: null, why: 'BALANCE_UNREADABLE' });
     else out.set(l.lotId, { value: b.balance.principalPaise, why: null });
   }
   return { values: out, rateDate: null };
