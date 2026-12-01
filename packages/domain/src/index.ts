@@ -22,3 +22,5 @@ export * from './workflow';
 export * from './ledger';
 export * from './payout';
 export * from './templates';
+export * from './servicing-events';
+export * from './servicing';
