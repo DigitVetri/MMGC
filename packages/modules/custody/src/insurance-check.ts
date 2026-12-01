@@ -1,18 +1,260 @@
 // Owner: Stage 4 track D (insurance check; worker job insurance-check, 0 6 * * * IST). Replace the bodies, keep the signatures.
-import type { DbOrTx, Tx } from '@mmgc/db';
-import { notImplemented4 } from './stub';
+// PDF §9.4: "the insured value of gold in the locker and in transit is compared with the gold actually held, with an
+// alert if holdings exceed the cover". Alerts only — never blocks. The value held follows the MD's required setting
+// insurance.check.valuationBasis (no default; while unset every coverage is recorded SETTING_NOT_SET and the MDs get
+// custody.settingsMissing). One insurance_checks row per coverage per day (append-only; a re-run the same day adds
+// nothing), and My-actions items for the MDs, one open per coverage, closed when the condition clears.
+import {
+  actionItems, and, appraisalGoldRates, branches, custodyHandovers, eq, goldLots, goldRates, inArray, insuranceChecks, insurancePolicies, isNotNull,
+  isNull, type DbOrTx, type Tx,
+} from '@mmgc/db';
+import { deriveLoanBalances } from '@mmgc/customers';
+import { insuranceStatus, todayIST, type ApprovedGoldRate, type InsuranceCheckSetting, type InsuranceCheckStatus } from '@mmgc/domain';
+import { dayLabel } from '@mmgc/lending';
+import { SettingUnreadableError, completeActionItemsByDedupeKey, createActionItem, getSettingStrict } from '@mmgc/platform';
+import { buildCoverages, type CheckLot, type CheckPolicy, type Coverage } from './d-insurance-core';
+import { valueLot, type PositionLotData } from './d-position-core';
+import { latestApprovedRates, loadHeldLots, scopeLocations, withLines, type HeldLot } from './d-position-data';
 import type { InsuranceCheckRunResult } from './types';
+
+const SETTING_KEY = 'insurance.check';
+const SETTING_LABEL = 'the insurance check (how gold is valued against the cover)';
+const ITEM_KINDS = ['insurance.exceedsCover', 'insurance.noPolicy', 'insurance.expiring', 'insurance.checkBlocked'] as const;
+const HREF = '/custody/insurance';
+
+/** Why a coverage could not be valued, in plain words (insurance.checkBlocked's reason). */
+const UNVALUED_TEXT: Record<string, string> = {
+  NO_APPROVED_RATE: 'no approved gold rate for some of the gold',
+  REFERENCE_CORRECTED: 'a lot whose weight was corrected cannot be split by purity',
+  NO_BOOKING_RATE: 'the booking rate of some lots is not known',
+  NO_OPEN_LOAN: 'some lots have no open loan',
+  BALANCE_UNREADABLE: 'the balance of some loans could not be worked out',
+};
+
+type HeldWithLines = HeldLot & { lines: PositionLotData['lines'] };
+
+/** Each held lot's value under the valuation basis (null with the reason when it has none). */
+async function valueByBasis(
+  db: DbOrTx, lots: readonly HeldWithLines[], s: InsuranceCheckSetting, day: string,
+): Promise<{ values: Map<string, { value: bigint | null; why: string | null }>; rateDate: string | null }> {
+  const out = new Map<string, { value: bigint | null; why: string | null }>();
+  if (s.valuationBasis === 'METAL_VALUE_LATEST_APPROVED_RATE') {
+    const rates = await latestApprovedRates(db, day);
+    for (const l of lots) {
+      const v = valueLot(l, rates);
+      out.set(l.lotId, { value: v.valuePaise, why: v.valuePaise !== null ? null : v.unsplitMg !== 0 || l.lines.length === 0 ? 'REFERENCE_CORRECTED' : 'NO_APPROVED_RATE' });
+    }
+    return { values: out, rateDate: rates.rateDate };
+  }
+  if (s.valuationBasis === 'METAL_VALUE_BOOKING_RATE') {
+    // The rates the open loan's appraisal was valued at (appraisal_gold_rates), one date per appraisal.
+    const appraisalIds = [...new Set(lots.flatMap((l) => (l.appraisalId ? [l.appraisalId] : [])))];
+    const rows = appraisalIds.length === 0 ? [] : await db
+      .select({ appraisalId: appraisalGoldRates.appraisalId, id: goldRates.id, purity: goldRates.purity, rateDate: goldRates.rateDate, ratePaisePerGram: goldRates.ratePaisePerGram })
+      .from(appraisalGoldRates).innerJoin(goldRates, eq(goldRates.id, appraisalGoldRates.goldRateId))
+      .where(inArray(appraisalGoldRates.appraisalId, appraisalIds));
+    const byAppraisal = new Map<string, ApprovedGoldRate[]>();
+    for (const r of rows) byAppraisal.set(r.appraisalId, [...(byAppraisal.get(r.appraisalId) ?? []), r]);
+    for (const l of lots) {
+      const rates = l.appraisalId ? byAppraisal.get(l.appraisalId) ?? [] : [];
+      const dates = new Set(rates.map((r) => r.rateDate));
+      if (rates.length === 0 || dates.size !== 1) {
+        out.set(l.lotId, { value: null, why: 'NO_BOOKING_RATE' });
+        continue;
+      }
+      const v = valueLot(l, { rateDate: rates[0]!.rateDate, rates });
+      out.set(l.lotId, { value: v.valuePaise, why: v.valuePaise !== null ? null : v.unsplitMg !== 0 || l.lines.length === 0 ? 'REFERENCE_CORRECTED' : 'NO_BOOKING_RATE' });
+    }
+    return { values: out, rateDate: null };
+  }
+  // LOAN_PRINCIPAL_OUTSTANDING: the open loan's principal still owed (deriveLoanBalances — the one balance reader).
+  const balances = await deriveLoanBalances(db, lots.flatMap((l) => (l.loanId ? [l.loanId] : [])), day);
+  for (const l of lots) {
+    const b = l.loanId ? balances.get(l.loanId) : undefined;
+    if (!b) out.set(l.lotId, { value: null, why: 'NO_OPEN_LOAN' });
+    else if (b.unreadable) out.set(l.lotId, { value: null, why: 'BALANCE_UNREADABLE' });
+    else out.set(l.lotId, { value: b.balance.principalPaise, why: null });
+  }
+  return { values: out, rateDate: null };
+}
+
+/** Every ACTIVE policy (any dates — future ones are renewals). */
+async function activePolicies(db: DbOrTx): Promise<CheckPolicy[]> {
+  return db.select({
+    id: insurancePolicies.id, policyNo: insurancePolicies.policyNo, coverPaise: insurancePolicies.coverPaise, scope: insurancePolicies.scope,
+    branchId: insurancePolicies.branchId, locationIds: insurancePolicies.locationIds, validFrom: insurancePolicies.validFrom, validTo: insurancePolicies.validTo,
+  }).from(insurancePolicies).where(eq(insurancePolicies.status, 'ACTIVE'));
+}
+
+/** The coverages of the day with what each holds (no value yet: the setting decides how to value). */
+async function coveragesOf(db: DbOrTx, day: string, setting: InsuranceCheckSetting | null) {
+  const held = await withLines(db, await loadHeldLots(db, null));
+  const valued = setting ? await valueByBasis(db, held, setting, day) : { values: new Map(), rateDate: null };
+  const [policies, locations, branchRows] = await Promise.all([
+    activePolicies(db), scopeLocations(db, null, held.flatMap((l) => (l.locationId ? [l.locationId] : []))),
+    db.select({ id: branches.id, name: branches.name }).from(branches),
+  ]);
+  const lots: CheckLot[] = held.map((l) => {
+    const v = valued.values.get(l.lotId) as { value: bigint | null; why: string | null } | undefined;
+    return {
+      lotId: l.lotId, branchId: l.branchId, location: l.location, locationId: l.locationId, referenceNetMg: l.referenceNetMg,
+      heldValuePaise: v?.value ?? null, unvaluedReason: v ? v.why : 'SETTING_NOT_SET',
+    };
+  });
+  const coverages = buildCoverages({
+    day, policies, lots, locationLabels: new Map(locations.map((l) => [l.id, l.label])), branchNames: new Map(branchRows.map((b) => [b.id, b.name])),
+  });
+  return { coverages, rateDate: valued.rateDate };
+}
+
+interface Evaluated {
+  coverage: Coverage;
+  status: InsuranceCheckStatus;
+  flags: { exceedsCover: boolean; expiring: boolean; earlyWarning: boolean; daysToExpiry: number | null };
+}
+
+const evaluate = (c: Coverage, s: InsuranceCheckSetting | null, day: string): Evaluated => {
+  if (!s) return { coverage: c, status: 'SETTING_NOT_SET', flags: { exceedsCover: false, expiring: false, earlyWarning: false, daysToExpiry: null } };
+  const r = insuranceStatus({
+    heldPaise: c.heldValuePaise, coverPaise: c.coverPaise, validTo: c.coveredUntil, asOf: day, expiryWarningDays: s.expiryWarningDays,
+    earlyWarningPercentOfCover: s.earlyWarningPercentOfCover,
+  });
+  return { coverage: c, status: r.status, flags: { exceedsCover: r.exceedsCover, expiring: r.expiring, earlyWarning: r.earlyWarning, daysToExpiry: r.daysToExpiry } };
+};
+
+/** Writes the check row (once per day / coverage / trigger) and raises the coverage's items; returns the dedupe keys raised and how many are new. */
+async function record(
+  db: DbOrTx, e: Evaluated, ctx: { day: string; trigger: 'DAILY' | 'PICKUP'; triggerRef: string | null; setting: InsuranceCheckSetting | null; rateDate: string | null },
+): Promise<{ keys: string[]; raised: number }> {
+  const c = e.coverage;
+  await db.insert(insuranceChecks).values({
+    checkDate: ctx.day, scope: c.scope, coverageKey: c.key, triggerKind: ctx.trigger, triggerRef: ctx.triggerRef, policyIds: c.policies.map((p) => p.id),
+    heldNetMg: c.heldNetMg, heldValuePaise: ctx.setting ? c.heldValuePaise : null, rateDate: ctx.setting ? ctx.rateDate : null, coverPaise: c.coverPaise,
+    status: e.status, valuationBasis: ctx.setting?.valuationBasis ?? null,
+    details: {
+      label: c.label, lots: c.lotIds.length, unvalued: c.unvalued, coveredUntil: c.coveredUntil, ...e.flags,
+      earlyWarningPercentOfCover: ctx.setting?.earlyWarningPercentOfCover ?? null,
+    },
+  }).onConflictDoNothing();
+  if (!ctx.setting) return { keys: [], raised: 0 };
+  const items: Parameters<typeof createActionItem>[1][] = [];
+  const base = { assigneeRole: 'MD' as const, href: HREF, entityType: 'insurance_coverage' };
+  if (e.flags.exceedsCover) items.push({ ...base, kind: 'insurance.exceedsCover', params: { coverage: c.label }, dedupeKey: `insurance.exceedsCover:${c.key}` });
+  if (e.status === 'NO_POLICY' && c.heldNetMg > 0) items.push({ ...base, kind: 'insurance.noPolicy', params: { coverage: c.label }, dedupeKey: `insurance.noPolicy:${c.key}` });
+  if (e.status === 'NO_RATE') {
+    const why = Object.keys(c.unvalued).map((k) => UNVALUED_TEXT[k] ?? k).join('; ');
+    items.push({ ...base, kind: 'insurance.checkBlocked', params: { reason: `${c.label}: ${why}` }, dedupeKey: `insurance.checkBlocked:${c.key}` });
+  }
+  if (e.flags.expiring && ctx.trigger === 'DAILY') {
+    for (const p of c.notRenewed) {
+      const days = (Date.parse(p.validTo) - Date.parse(ctx.day)) / 86_400_000;
+      if (days > ctx.setting.expiryWarningDays) continue;
+      items.push({
+        ...base, kind: 'insurance.expiring', entityType: 'insurance_policy', entityId: p.id, params: { policyNo: p.policyNo, date: dayLabel(p.validTo) },
+        dedupeKey: `insurance.expiring:${p.id}`,
+      });
+    }
+  }
+  let raised = 0;
+  for (const i of items) if (await createActionItem(db, i)) raised += 1;
+  return { keys: items.map((i) => i.dedupeKey!), raised };
+}
+
+/** Closes the open insurance items whose dedupe key is in `candidates` but not raised again. */
+async function closeCleared(db: DbOrTx, candidates: readonly string[], raised: ReadonlySet<string>): Promise<void> {
+  for (const k of candidates) if (!raised.has(k)) await completeActionItemsByDedupeKey(db, k);
+}
+
+/** The required setting: null while unset (raises custody.settingsMissing); 'UNREADABLE' when a stored value no longer validates. */
+async function readSetting(db: DbOrTx): Promise<InsuranceCheckSetting | null | 'UNREADABLE'> {
+  try {
+    return await getSettingStrict(db, SETTING_KEY);
+  } catch (e) {
+    if (e instanceof SettingUnreadableError) return 'UNREADABLE';
+    throw e;
+  }
+}
+
+async function settingProblem(db: DbOrTx, s: null | 'UNREADABLE'): Promise<number> {
+  const made = s === null
+    ? await createActionItem(db, {
+      kind: 'custody.settingsMissing', assigneeRole: 'MD', href: '/admin/settings', params: { setting: SETTING_LABEL },
+      dedupeKey: `custody.settingsMissing:${SETTING_KEY}`,
+    })
+    : await createActionItem(db, {
+      kind: 'insurance.checkBlocked', assigneeRole: 'MD', href: '/admin/settings',
+      params: { reason: 'the saved insurance check setting can no longer be read — an MD must save it again in Settings' },
+      dedupeKey: 'insurance.checkBlocked:SETTING',
+    });
+  return made ? 1 : 0;
+}
 
 /**
  * Daily, per coverage: held value per insurance.check.valuationBasis vs active cover → insurance_checks row
  * (insuranceStatus) and items insurance.exceedsCover / expiring / noPolicy / checkBlocked, deduped per coverage. Unset
  * setting → SETTING_NOT_SET + MD item. Alerts only (PDF §9.4).
  */
-export async function runInsuranceCheck(_db: DbOrTx, _now?: Date): Promise<InsuranceCheckRunResult> {
-  return notImplemented4('d', 'runInsuranceCheck');
+export async function runInsuranceCheck(db: DbOrTx, now?: Date): Promise<InsuranceCheckRunResult> {
+  const day = todayIST(now ?? new Date());
+  return db.transaction(async (tx) => {
+    const s = await readSetting(tx);
+    if (s === 'UNREADABLE') return { checkDate: day, rows: [], raised: await settingProblem(tx, s) };
+    let raised = 0;
+    if (s === null) raised += await settingProblem(tx, null);
+    else {
+      await completeActionItemsByDedupeKey(tx, `custody.settingsMissing:${SETTING_KEY}`);
+      await completeActionItemsByDedupeKey(tx, 'insurance.checkBlocked:SETTING');
+    }
+    const { coverages, rateDate } = await coveragesOf(tx, day, s);
+    const raisedKeys = new Set<string>();
+    const rows: InsuranceCheckRunResult['rows'] = [];
+    for (const c of coverages) {
+      const e = evaluate(c, s, day);
+      const r = await record(tx, e, { day, trigger: 'DAILY', triggerRef: null, setting: s, rateDate });
+      raised += r.raised;
+      for (const k of r.keys) raisedKeys.add(k);
+      rows.push({ coverageKey: c.key, status: e.status });
+    }
+    // Close what cleared: every open insurance item (any coverage, any policy) not raised again today.
+    if (s !== null) {
+      const open = await tx.select({ key: actionItems.dedupeKey }).from(actionItems)
+        .where(and(isNull(actionItems.doneAt), inArray(actionItems.kind, [...ITEM_KINDS]), isNotNull(actionItems.dedupeKey)));
+      await closeCleared(tx, open.flatMap((o) => (o.key && o.key !== 'insurance.checkBlocked:SETTING' ? [o.key] : [])), raisedKeys);
+    }
+    return { checkDate: day, rows, raised };
+  });
 }
 
 /** After a runner pickup (C calls it inside the receipt's transaction, before the audit row): the IN_TRANSIT cover; alert only. */
-export async function checkTransitCover(_tx: Tx, _input: { handoverId: string; now?: Date }): Promise<void> {
-  return notImplemented4('d', 'checkTransitCover');
+export async function checkTransitCover(tx: Tx, input: { handoverId: string; now?: Date }): Promise<void> {
+  const day = todayIST(input.now ?? new Date());
+  try {
+    // A savepoint: a failure here never undoes the pickup (the PDF says alert, never block).
+    await tx.transaction(async (sp) => {
+      const [h] = await sp.select({ ref: custodyHandovers.ref, toKind: custodyHandovers.toKind, branchId: goldLots.branchId })
+        .from(custodyHandovers).innerJoin(goldLots, eq(goldLots.id, custodyHandovers.lotId)).where(eq(custodyHandovers.id, input.handoverId));
+      if (!h || h.toKind !== 'STAFF') return; // only gold that went onto the road
+      const s = await readSetting(sp);
+      if (s === 'UNREADABLE' || s === null) {
+        await settingProblem(sp, s);
+        if (s === 'UNREADABLE') return;
+      }
+      const { coverages, rateDate } = await coveragesOf(sp, day, s);
+      const relevant = coverages.filter((c) => c.key === 'TRANSIT' || c.key === `TRANSIT:BRANCH:${h.branchId}`);
+      const raisedKeys = new Set<string>();
+      for (const c of relevant) {
+        const r = await record(sp, evaluate(c, s, day), { day, trigger: 'PICKUP', triggerRef: h.ref, setting: s, rateDate });
+        for (const k of r.keys) raisedKeys.add(k);
+      }
+      if (s !== null) {
+        await closeCleared(sp, relevant.flatMap((c) => ['exceedsCover', 'noPolicy', 'checkBlocked'].map((k) => `insurance.${k}:${c.key}`)), raisedKeys);
+      }
+    });
+  } catch (e) {
+    console.error('[insurance] transit cover check failed', { name: e instanceof Error ? e.name : typeof e });
+    await createActionItem(tx, {
+      kind: 'insurance.checkBlocked', assigneeRole: 'MD', href: HREF, params: { reason: 'the insurance check after a runner pickup failed; it runs again tomorrow' },
+      dedupeKey: 'insurance.checkBlocked:PICKUP',
+    });
+  }
 }

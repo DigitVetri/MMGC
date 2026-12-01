@@ -11,13 +11,17 @@ import { lotPurityBreakdown } from './core';
 import type { PositionLotData, PositionRates } from './d-position-core';
 import type { PurityLine } from './types';
 
+/** A held lot with its open loan (the insurance check values it by the booking rate or the loan's principal). */
+export type HeldLot = Omit<PositionLotData, 'lines'> & { loanId: string | null; appraisalId: string | null };
+
 /** Every lot still held (status ≠ RELEASED) in one branch or all (null), with its open loan's concern and sub-head. */
-export async function loadHeldLots(db: DbOrTx, branchId: string | null): Promise<Omit<PositionLotData, 'lines'>[]> {
+export async function loadHeldLots(db: DbOrTx, branchId: string | null): Promise<HeldLot[]> {
   const rows = await db
     .select({
       lotId: goldLots.id, lotNo: goldLots.lotNo, branchId: goldLots.branchId, location: goldLots.location, locationId: goldLots.locationId,
       holderStaffId: goldLots.holderStaffId, holderName: staff.name, status: goldLots.status, frozen: goldLots.frozen, ownerKind: goldLots.ownerKind,
-      concernId: loans.concernId, loanSubHead: loans.subHead, referenceNetMg: goldLots.referenceNetMg,
+      concernId: loans.concernId, loanSubHead: loans.subHead, referenceNetMg: goldLots.referenceNetMg, loanId: loans.id,
+      appraisalId: loans.appraisalId,
     })
     .from(goldLots)
     // One open loan per lot at most (loans_one_open_per_lot).
@@ -36,7 +40,7 @@ export async function purityLinesOf(db: DbOrTx, lotIds: readonly string[]): Prom
 }
 
 /** Lots with their purity lines. */
-export async function withLines(db: DbOrTx, lots: readonly Omit<PositionLotData, 'lines'>[]): Promise<PositionLotData[]> {
+export async function withLines<T extends Omit<PositionLotData, 'lines'>>(db: DbOrTx, lots: readonly T[]): Promise<(T & { lines: PurityLine[] })[]> {
   const lines = await purityLinesOf(db, lots.map((l) => l.lotId));
   return lots.map((l) => ({ ...l, lines: lines.get(l.lotId) ?? [] }));
 }
