@@ -70,12 +70,12 @@ describe('Stage 3a item kinds (integration)', () => {
 });
 
 describe('Stage 4 item kinds (plan §3.7)', () => {
-  it('every custody / insurance kind is registered; only the location reminder and the audit report are dismissible', () => {
+  it('every custody / insurance kind is registered; only the location reminder, the audit report and a moved audit lot are dismissible', () => {
     const kinds4 = {
       'custody.handoverPending': false, 'custody.handoverOverdue': false, 'custody.toLocker': false, 'custody.counterOverdue': false,
       'custody.lotFrozen': false, 'custody.unfreezeToDecide': false, 'custody.transitOverdue': false, 'custody.syncConflict': false,
       'custody.locationUnavailable': true, 'custody.auditDue': false, 'custody.auditToCountersign': false, 'custody.auditOverdue': false,
-      'custody.auditReport': true, 'custody.settingsMissing': false, 'custody.openingToRegister': false, 'insurance.exceedsCover': false,
+      'custody.auditReport': true, 'custody.auditLotMoved': true, 'custody.settingsMissing': false, 'custody.openingToRegister': false, 'insurance.exceedsCover': false,
       'insurance.expiring': false, 'insurance.noPolicy': false, 'insurance.checkBlocked': false,
     } as const;
     expect([...STAGE4_ACTION_ITEM_KINDS].sort()).toEqual(Object.keys(kinds4).sort());
@@ -90,8 +90,10 @@ describe('closing by hand (I5)', () => {
       // appraisal.completed (3a): the hand-back to Operations; it also closes itself when the appraisal is used, reopened
       // or cancelled, but a customer who walks away leaves nothing to clear it. appraisal.duplicatePhoto (3a): Compliance's
       // review of a photo seen on another customer's jewel — no system condition clears it; the person closes it (audited).
+      // custody.auditLotMoved (Stage 4, decision 1 Dec): the branch OH checks where a sampled lot that moved after planning
+      // is now, then closes it — no system condition says the check was done.
       .toEqual([
-        'appraisal.completed', 'appraisal.duplicatePhoto', 'custody.auditReport', 'custody.locationUnavailable', 'customer360.complaintOverdue',
+        'appraisal.completed', 'appraisal.duplicatePhoto', 'custody.auditLotMoved', 'custody.auditReport', 'custody.locationUnavailable', 'customer360.complaintOverdue',
         'customer360.mention', 'customers.qrPhotoNotStored', 'documents.rejected',
       ]);
     const mention = await createActionItem(t.db, { kind: 'customer360.mention', assigneeStaffId: ops.id, entityType: 'customer', entityId: null });

@@ -57,7 +57,7 @@ export type LotChangeKind = (typeof LOT_CHANGE_KINDS)[number];
 export const LOCKER_AUDIT_STATUSES = ['SCHEDULED', 'IN_PROGRESS', 'AWAITING_COUNTERSIGN', 'COMPLETED', 'CANCELLED'] as const;
 export type LockerAuditStatus = (typeof LOCKER_AUDIT_STATUSES)[number];
 
-export const AUDIT_ITEM_RESULTS = ['MATCH', 'MISMATCH', 'MISSING'] as const;
+export const AUDIT_ITEM_RESULTS = ['MATCH', 'MISMATCH', 'MISSING', 'MOVED'] as const;
 export type AuditItemResult = (typeof AUDIT_ITEM_RESULTS)[number];
 
 export const INSURANCE_SCOPES = ['LOCATIONS', 'IN_TRANSIT'] as const;
