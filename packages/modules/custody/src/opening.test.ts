@@ -2,7 +2,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
-  actionItems, and, custodyEvents, customers, eq, goldLotChanges, goldLotFreezes, goldLotOpeningLines, goldLotOpenings, goldLots, importBatches, isNull, loans,
+  actionItems, and, counters, custodyEvents, customers, eq, goldLotChanges, goldLotFreezes, goldLotOpeningLines, goldLotOpenings, goldLots, importBatches, isNull, loans,
   settings,
 } from '@mmgc/db';
 import { createTestDb, insertTestScheme, type TestDb } from '@mmgc/db/testing';
@@ -11,7 +11,7 @@ import { ConflictError, ForbiddenError, NotFoundError, TwoPersonViolation, Valid
 import { makeStaff, seedBranch, seedConcern, type TestStaff } from '@mmgc/platform/testing';
 import { runAuditWatch } from './audit-watch';
 import { custodyConsistencyViolations } from './core';
-import { createLocation } from './locations';
+import { createLocation, setLocationActive } from './locations';
 import {
   confirmOpeningLot, listImportedLoansWithoutLot, listPendingOpenings, registerOpeningLot, sheetOutcome,
 } from './opening';
@@ -169,6 +169,45 @@ describe('opening lots', () => {
     expect(lot!.location).toBe('COUNTER');
     await expect(registerOpeningLot(t.db, dev(locker, 'l1'), { loanId: loan.id, lines: LINES, photoKeys: photos(randomUUID(), loan.id) }))
       .rejects.toThrow(/already has its gold lot/);
+  });
+
+  it('two people confirm the same registration at once: one lot, the other is told it was decided', async () => {
+    const compliance = await makeStaff(t.db, { roles: ['COMPLIANCE'] });
+    const loan = await importedLoan();
+    const lotId = randomUUID();
+    const r = await registerOpeningLot(t.db, dev(locker, 'l1'), { loanId: loan.id, lines: LINES, photoKeys: photos(lotId, loan.id) });
+    const body = { openingId: r.openingId, decision: 'CONFIRM' as const, locationId: lockerId };
+    const settled = await Promise.allSettled([confirmOpeningLot(t.db, dev(oh, 'oh'), body), confirmOpeningLot(t.db, dev(compliance, 'cp'), body)]);
+    expect(settled.filter((p) => p.status === 'fulfilled')).toHaveLength(1);
+    expect((settled.find((p) => p.status === 'rejected') as PromiseRejectedResult).reason).toBeInstanceOf(ConflictError);
+    expect(await t.db.select().from(goldLots).where(eq(goldLots.id, lotId))).toHaveLength(1);
+    expect(await t.db.select().from(custodyEvents).where(eq(custodyEvents.lotId, lotId))).toHaveLength(1);
+    expect(await custodyConsistencyViolations(t.db)).toEqual([]);
+  });
+
+  it('a confirmation at another branch\'s or a switched-off locker is refused before any write: no lot, no lot number used, the loan still waits', async () => {
+    const b3 = await seedBranch(t.db, 'OB3');
+    const otherLocker = (await createLocation(t.db, md.actor, { branchId: b3.id, code: 'X1', name: 'Other branch locker' })).locationId;
+    const loan = await importedLoan();
+    const lotId = randomUUID();
+    const r = await registerOpeningLot(t.db, dev(locker, 'l1'), { loanId: loan.id, lines: LINES, photoKeys: photos(lotId, loan.id) });
+    const [before] = await t.db.select().from(counters).where(eq(counters.name, 'gold.lot'));
+    await expect(confirmOpeningLot(t.db, dev(oh, 'oh'), { openingId: r.openingId, decision: 'CONFIRM', locationId: otherLocker }))
+      .rejects.toThrow(/Choose an active counter or locker of the loan's branch/);
+    const [after] = await t.db.select().from(counters).where(eq(counters.name, 'gold.lot'));
+    expect(after!.nextValue).toBe(before!.nextValue);
+    expect(await t.db.select().from(goldLots).where(eq(goldLots.id, lotId))).toHaveLength(0);
+    expect(await t.db.select().from(custodyEvents).where(eq(custodyEvents.lotId, lotId))).toHaveLength(0);
+    const [l] = await t.db.select().from(loans).where(eq(loans.id, loan.id));
+    expect(l!.goldLotId).toBeNull();
+    const [o] = await t.db.select().from(goldLotOpenings).where(eq(goldLotOpenings.id, r.openingId));
+    expect(o).toMatchObject({ status: 'PENDING_CONFIRMATION', lotId: null, decidedBy: null });
+    // A switched-off locker of the branch is refused the same way.
+    const off = (await createLocation(t.db, md.actor, { branchId, code: 'OFF', name: 'Spare locker' })).locationId;
+    await setLocationActive(t.db, md.actor, { locationId: off, active: false, expectedVersion: 1 });
+    await expect(confirmOpeningLot(t.db, dev(oh, 'oh'), { openingId: r.openingId, decision: 'CONFIRM', locationId: off }))
+      .rejects.toThrow(/Choose an active counter or locker of the loan's branch/);
+    expect(await t.db.select().from(goldLots).where(eq(goldLots.id, lotId))).toHaveLength(0);
   });
 
   it('another branch\'s Locker person neither sees nor registers the loan', async () => {

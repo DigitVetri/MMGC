@@ -200,13 +200,14 @@ export async function confirmOpeningLot(db: DbOrTx, actor: Actor, input: unknown
     }
     const loan = await lockCandidateLoan(tx, actor, o.loanId, 'custody.opening.confirm');
     const lotId = plannedLotIdFromPhotos(o.loanId, o.photoKeys);
-    const place = locationId
-      ? (await tx.select({ id: custodyLocations.id }).from(custodyLocations).where(eq(custodyLocations.id, locationId)))[0]
-      : await ensureCounterLocation(tx, o.branchId);
-    if (!place) throw new ValidationError('Choose an active counter or locker of the loan\'s branch.', { locationId: 'Choose the counter or locker' });
+    // The place is checked before any write (no lot number is taken for a refused confirmation); the kernel checks it again.
+    const place = locationId ? { id: locationId } : await ensureCounterLocation(tx, o.branchId);
+    const [placeRow] = await tx.select({ kind: custodyLocations.kind, branchId: custodyLocations.branchId, active: custodyLocations.active })
+      .from(custodyLocations).where(eq(custodyLocations.id, place.id));
+    if (!placeRow || placeRow.branchId !== o.branchId || !placeRow.active || (placeRow.kind !== 'COUNTER' && placeRow.kind !== 'LOCKER')) {
+      throw new ValidationError('Choose an active counter or locker of the loan\'s branch.', { locationId: 'Choose the counter or locker' });
+    }
     const lotNo = await nextGoldLotNo(tx);
-    const [placeRow] = await tx.select({ kind: custodyLocations.kind }).from(custodyLocations).where(eq(custodyLocations.id, place.id));
-    if (!placeRow || (placeRow.kind !== 'COUNTER' && placeRow.kind !== 'LOCKER')) throw new ValidationError('Choose an active counter or locker of the loan\'s branch.');
     await tx.insert(goldLots).values({
       id: lotId, lotNo, ownerKind: 'LOAN', customerId: loan.customerId, branchId: o.branchId, status: 'UNDER_LOAN', referenceGrossMg: o.grossMg,
       referenceNetMg: o.netMg, referencePhotoKeys: o.photoKeys, location: placeRow.kind, locationId: place.id, holderStaffId: o.registeredBy,

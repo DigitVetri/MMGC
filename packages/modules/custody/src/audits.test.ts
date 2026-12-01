@@ -197,3 +197,27 @@ describe('runAuditWatch', () => {
     expect(after!.doneAt).not.toBeNull();
   });
 });
+
+describe('races (separate connections)', () => {
+  it('two job runs at once create one audit per branch and period; two people starting it at once: one starts, the other is told', async () => {
+    // Tue 3 Nov 2026, 10:00 IST (2026-W45): no audit yet for this period.
+    const at = new Date('2026-11-03T04:30:00Z');
+    const runs = await Promise.all([
+      scheduleAuditsWith(t.db, at, { ...first, newAuditId: ids(7) }), scheduleAuditsWith(t.db, at, { ...first, newAuditId: ids(8) }),
+    ]);
+    expect(runs.map((r) => r.created).sort()).toEqual([0, 1]);
+    expect(runs.map((r) => r.existing).sort()).toEqual([0, 1]);
+    const w45 = await t.db.select().from(lockerAudits).where(eq(lockerAudits.periodKey, '2026-W45'));
+    expect(w45).toHaveLength(1);
+    const items = await t.db.select().from(lockerAuditItems).where(eq(lockerAuditItems.auditId, w45[0]!.id));
+    expect(items).toHaveLength(w45[0]!.sampleSize);
+    expect(await t.db.select().from(auditLog).where(and(eq(auditLog.action, 'custody.audit_scheduled'), eq(auditLog.entityId, w45[0]!.id)))).toHaveLength(1);
+
+    const starts = await Promise.allSettled([
+      startAudit(t.db, dev(locker, 'r1'), { auditId: w45[0]!.id }), startAudit(t.db, dev(lockerOh, 'r2'), { auditId: w45[0]!.id }),
+    ]);
+    expect(starts.filter((s) => s.status === 'fulfilled')).toHaveLength(1);
+    expect((starts.find((s) => s.status === 'rejected') as PromiseRejectedResult).reason.message).toMatch(/already started/);
+    expect(await t.db.select().from(auditLog).where(and(eq(auditLog.action, 'custody.audit_started'), eq(auditLog.entityId, w45[0]!.id)))).toHaveLength(1);
+  });
+});
