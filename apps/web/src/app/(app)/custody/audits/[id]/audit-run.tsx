@@ -3,7 +3,7 @@
 // difference against the reference, "Not found" as a two-step button), the countersign step, cancel and the report.
 import { useState } from 'react';
 import { useTranslations } from 'next-intl';
-import type { AuditDetail, AuditItemRow, AuditRunSheet } from '@mmgc/custody';
+import type { AuditDetail, AuditItemRow, AuditPopulation, AuditRunSheet } from '@mmgc/custody';
 import { formatGrams, parseGramsStrict } from '@mmgc/domain';
 import { Alert, Badge, Button, Card, CardBody, CardHeader, Field, Input, Textarea, buttonClass } from '@mmgc/ui';
 import { ConfirmButton } from '@/components/confirm-button';
@@ -187,7 +187,7 @@ export function CancelAuditForm({ auditId }: { auditId: string }) {
 
 const RESULT_TONE = { MATCH: 'ok', MISMATCH: 'danger', MISSING: 'danger' } as const;
 
-export function AuditReport({ audit }: { audit: AuditDetail }) {
+export function AuditReport({ audit, population }: { audit: AuditDetail; population: AuditPopulation | null }) {
   const t = useTranslations('audits');
   const items = audit.items ?? [];
   return (
@@ -217,7 +217,32 @@ export function AuditReport({ audit }: { audit: AuditDetail }) {
           <dt className="text-muted">{t('report.seedHash')}</dt><dd className="break-all font-mono text-xs">{audit.seedHash}</dd>
           <dt className="text-muted">{t('report.seed')}</dt><dd className="break-all font-mono text-xs" data-testid="audit-seed">{audit.seed ?? t('report.seedHidden')}</dd>
         </dl>
-        {audit.seed && <p className="text-xs text-muted">{t('report.seedHelp')}</p>}
+        {population && (
+          <div className="space-y-2">
+            <p className="flex flex-wrap items-center gap-2 text-sm">
+              <span className="text-muted">{t('report.rederived')}</span>
+              <span data-testid="audit-rederived">
+                <Badge tone={population.matches ? 'ok' : 'danger'}>{population.matches ? t('report.rederivedYes') : t('report.rederivedNo')}</Badge>
+              </span>
+            </p>
+            <p className="text-xs text-muted">{t('report.seedHelp')}</p>
+            <details className="rounded-lg border border-line">
+              <summary className="flex min-h-11 cursor-pointer items-center px-3 text-sm font-medium">{t('report.population', { count: population.lots.length })}</summary>
+              <ul className="divide-y divide-line border-t border-line" data-testid="audit-population">
+                {population.lots.map((l) => (
+                  <li key={l.lotId} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                    <span className="min-w-0">
+                      <span className="font-mono font-medium">{l.lotNo}</span>
+                      <span className="block text-xs text-muted">{l.locationName}</span>
+                      <span className="block break-all font-mono text-xs text-muted">{l.lotId}</span>
+                    </span>
+                    <Badge tone={l.sampled ? 'navy' : 'neutral'}>{l.sampled ? t('report.inSample') : t('report.notInSample')}</Badge>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          </div>
+        )}
         {(audit.status === 'COMPLETED' || audit.status === 'CANCELLED') && (
           <a href={`/custody/audits/${audit.id}/export`} className={buttonClass('secondary')} download>{t('report.export')}</a>
         )}

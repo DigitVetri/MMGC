@@ -32,15 +32,19 @@ export async function weighAuditLotAction(_p: ActionState, fd: FormData): Promis
     });
     refresh(str(fd, 'auditId'));
     const t = await getTranslations('audits');
-    return { message: r.frozen ? t('done.frozen', { diff: signed(r.differenceMg) }) : t('done.matched') };
+    // The message follows this weighing: a difference freezes now (freezeId), or the lot was frozen before and stays so.
+    const differs = !r.withinTolerance || photoMismatch;
+    if (!differs) return { message: r.frozen ? t('done.matchedStillFrozen') : t('done.matched') };
+    if (!r.freezeId) return { message: t('done.stillFrozen') };
+    return { message: r.withinTolerance ? t('done.photoFrozen') : t('done.frozen', { diff: signed(r.differenceMg) }) };
   });
 }
 
 export async function markMissingAction(_p: ActionState, fd: FormData): Promise<ActionState> {
   return gatedAction({ permission: 'custody.audit.run', idempotency: { form: fd, action: 'custody.audit.missing' } }, async (u, db) => {
-    await markAuditLotMissing(db, u.actor, { auditItemId: str(fd, 'auditItemId'), note: str(fd, 'note') });
+    const r = await markAuditLotMissing(db, u.actor, { auditItemId: str(fd, 'auditItemId'), note: str(fd, 'note') });
     refresh(str(fd, 'auditId'));
-    return { message: (await getTranslations('audits'))('done.missing') };
+    return { message: (await getTranslations('audits'))(r.alreadyFrozen ? 'done.missingAlreadyFrozen' : 'done.missing') };
   });
 }
 

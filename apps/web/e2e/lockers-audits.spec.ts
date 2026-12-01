@@ -136,6 +136,10 @@ test('lockers and a surprise audit: MD adds lockers, locker1 audits on a phone (
     await expect(lightRow.getByText('Differs — frozen')).toBeVisible();
     await expect(lightRow.getByText('−0.050 g')).toBeVisible();
     await expect(cp.getByRole('listitem').filter({ hasText: ok.lotNo }).getByText('Matches')).toBeVisible();
+    // The population behind the seed is shown once revealed, and the sample re-derives from it.
+    await expect(cp.getByTestId('audit-rederived')).toHaveText('Matches the lots audited');
+    await cp.getByText(/^The lots the sample was drawn from/).click();
+    await expect(cp.getByTestId('audit-population').getByRole('listitem').filter({ hasText: light.lotNo }).getByText('Sampled', { exact: true })).toBeVisible();
     const xlsx = await cp.request.get(`/custody/audits/${audit!.id}/export`);
     expect(xlsx.status()).toBe(200);
     expect(xlsx.headers()['content-type']).toContain('spreadsheetml');

@@ -49,7 +49,7 @@ function Radios<V extends string>({ name, legend, options, value }: { name: stri
     <fieldset className="space-y-1">
       <legend className="text-sm font-medium text-ink">{legend}</legend>
       {options.map((o) => (
-        <label key={o.value} className="flex min-h-11 items-start gap-2 text-sm sm:min-h-9">
+        <label key={o.value} className="flex min-h-11 items-start gap-2 text-sm">
           <input type="radio" name={name} value={o.value} defaultChecked={value === o.value} className="mt-1 size-4 accent-[var(--color-navy)]" />
           <span>{o.label}</span>
         </label>
@@ -103,7 +103,7 @@ export function AuditSettingForm({ value, meta }: { value: AuditSetting | null; 
       <fieldset className="space-y-1">
         <legend className="text-sm font-medium text-ink">{t('secondPerson')}</legend>
         {(['OH', 'COMPLIANCE'] as const).map((r) => (
-          <label key={r} className="flex min-h-11 items-center gap-2 text-sm sm:min-h-9">
+          <label key={r} className="flex min-h-11 items-center gap-2 text-sm">
             <input type="checkbox" name="secondPersonRoles" value={r} defaultChecked={value?.secondPersonRoles.includes(r) ?? false} className="size-4" />
             {t(`roles.${r}`)}
           </label>

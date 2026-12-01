@@ -2,7 +2,7 @@
 // countersign and complete (the second person's own phone), cancel (MD), and the report with the revealed seed.
 import { isInvalidTextRepresentation } from '@mmgc/db';
 import { getTranslations } from 'next-intl/server';
-import { auditActions, auditRunSheet, getAudit } from '@mmgc/custody';
+import { auditActions, auditPopulation, auditRunSheet, getAudit } from '@mmgc/custody';
 import { DomainError, listBranches } from '@mmgc/platform';
 import { Alert, Badge, Card, CardBody, CardHeader, PageHeader } from '@mmgc/ui';
 import { getDb } from '@/server/db';
@@ -29,7 +29,9 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
       </div>
     );
   }
-  const [sheet, can, branches] = await Promise.all([auditRunSheet(db, user.actor, id), auditActions(db, user.actor, id), listBranches(db)]);
+  const [sheet, can, branches, population] = await Promise.all([
+    auditRunSheet(db, user.actor, id), auditActions(db, user.actor, id), listBranches(db), auditPopulation(db, user.actor, id),
+  ]);
   const branch = branches.find((b) => b.id === audit.branchId);
   const recorded = audit.items?.filter((i) => i.result !== null).length ?? 0;
   return (
@@ -64,8 +66,8 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
           : <Alert tone="info">{t('waitingCountersign')}</Alert>
       )}
 
-      {audit.items && audit.status !== 'IN_PROGRESS' && <AuditReport audit={audit} />}
-      {audit.items && audit.status === 'IN_PROGRESS' && !can.isAuditor && <AuditReport audit={audit} />}
+      {audit.items && audit.status !== 'IN_PROGRESS' && <AuditReport audit={audit} population={population} />}
+      {audit.items && audit.status === 'IN_PROGRESS' && !can.isAuditor && <AuditReport audit={audit} population={population} />}
 
       {can.canCancel && (
         <Card>

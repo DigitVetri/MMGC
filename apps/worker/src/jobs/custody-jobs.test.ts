@@ -19,8 +19,8 @@ describe('Stage 4 worker jobs (plan §3.8)', () => {
   });
   it('a landed track\'s job runs its real service, not the stub', async () => {
     for (const j of CUSTODY_JOBS.filter((x) => LANDED.has(x.name))) {
-      // A fake db makes the real service fail on its first query; what matters is that it is not the stub's refusal.
-      await expect(j.run({} as never)).rejects.not.toThrow(/not implemented/);
+      // A fake db makes the real service fail on its first query ("db.select is not a function"), not the stub's refusal.
+      await expect(j.run({} as never)).rejects.toThrow(/is not a function/);
     }
   });
 });
