@@ -243,13 +243,14 @@ async function lockItemForAuditor(tx: Tx, actor: Actor, auditItemId: string) {
   const [item] = await tx.select({ auditId: lockerAuditItems.auditId }).from(lockerAuditItems).where(eq(lockerAuditItems.id, auditItemId));
   if (!item) throw new NotFoundError('This lot is not part of the audit.');
   const a = await lockAudit(tx, actor, item.auditId, 'custody.audit.run');
+  const [it] = await tx.select().from(lockerAuditItems).where(eq(lockerAuditItems.id, auditItemId)).for('update');
+  // A second tap waits on the audit lock, then finds the lot recorded by the first.
+  if (it!.result !== null) throw new ConflictError('This lot has already been recorded in this audit.');
   if (a.status !== 'IN_PROGRESS') {
     throw new ValidationError(a.status === 'SCHEDULED' ? 'Start the audit first.' : 'This audit is no longer taking weighings.');
   }
   if (a.startedBy !== actor.staffId) throw new ForbiddenError('Only the person who started this audit records its lots.');
   if (a.startedDeviceId !== actor.deviceId) throw new ValidationError('Record the lots on the phone you started the audit on.');
-  const [it] = await tx.select().from(lockerAuditItems).where(eq(lockerAuditItems.id, auditItemId)).for('update');
-  if (it!.result !== null) throw new ConflictError('This lot has already been recorded in this audit.');
   return { audit: a, item: it! };
 }
 
