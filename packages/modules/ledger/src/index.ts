@@ -4,3 +4,9 @@ export * from './types';
 export * from './post';
 export * from './posting-rules';
 export * from './opening-runs';
+// Stage 3b posting rules — one file per track (stubs until each track lands).
+export * from './posting-rules-payment';
+export * from './posting-rules-topup';
+export * from './posting-rules-closing';
+export * from './posting-rules-purchase';
+export * from './posting-rules-emi';

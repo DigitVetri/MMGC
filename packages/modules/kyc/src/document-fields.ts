@@ -66,6 +66,10 @@ export function documentFieldNames(type: DocumentType): readonly string[] {
     case 'PHOTO': case 'OTHER': return [];
     // Stage 3a: generated loan PDFs and payout proofs carry no fields a person confirms.
     case 'LOAN_AGREEMENT': case 'APPRAISAL_SLIP': case 'PAYOUT_RECEIPT': case 'PAYMENT_PROOF': return [];
+    // Stage 3b: generated servicing / purchase PDFs, the consent photo and vehicle papers: no fields to confirm
+    // (vehicle details are entered on the vehicle record, track E).
+    case 'PAYMENT_RECEIPT': case 'CLOSURE_SLIP': case 'TOPUP_ADDENDUM': case 'PART_RELEASE_SLIP': case 'PURCHASE_CONSENT': case 'PURCHASE_SLIP':
+    case 'FORECLOSURE_QUOTE': case 'VEHICLE_RC': case 'VEHICLE_INSURANCE': return [];
   }
 }
 

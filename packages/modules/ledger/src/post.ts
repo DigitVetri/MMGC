@@ -575,6 +575,43 @@ export async function ensureLoanAccounts(
   });
 }
 
+/**
+ * Stage 3b: the servicing accounts of a concern and loan type (get-or-create; called by the 3b postings before they
+ * post): interest income, penal receivable + penal income (penal is a receivable, not interest — plan §2), and for EMI
+ * loans fee receivable + fee income (late / bounce / foreclosure charges).
+ */
+export async function ensureServicingAccounts(
+  db: DbOrTx,
+  c: { concernId: string; concernCode: string; loanType: LoanType },
+): Promise<void> {
+  const type = c.loanType.toLowerCase();
+  const dims = { concernId: c.concernId, loanType: c.loanType };
+  await ensureLoanAccounts(db, c);
+  await ensureAccount(db, { code: accountCode.interestIncome(c.concernCode, c.loanType), name: `${c.concernCode} ${type} loans — interest income`, type: 'INCOME', kind: 'INTEREST_INCOME', ...dims });
+  await ensureAccount(db, { code: accountCode.penalReceivable(c.concernCode, c.loanType), name: `${c.concernCode} ${type} loans — penal receivable`, type: 'ASSET', kind: 'PENAL_RECEIVABLE', ...dims });
+  await ensureAccount(db, { code: accountCode.penalIncome(c.concernCode, c.loanType), name: `${c.concernCode} ${type} loans — penal income`, type: 'INCOME', kind: 'PENAL_INCOME', ...dims });
+  if (c.loanType !== 'GOLD') {
+    await ensureAccount(db, { code: accountCode.feeReceivable(c.concernCode, c.loanType), name: `${c.concernCode} ${type} loans — fees receivable`, type: 'ASSET', kind: 'FEE_RECEIVABLE', ...dims });
+    await ensureAccount(db, { code: accountCode.feeIncome(c.concernCode, c.loanType), name: `${c.concernCode} ${type} loans — fee income`, type: 'INCOME', kind: 'FEE_INCOME', ...dims });
+  }
+}
+
+/** Stage 3b: money owed back to customers of a concern (customer credit, A). */
+export async function ensureCustomerPayableAccount(db: DbOrTx, c: { concernId: string; concernCode: string }): Promise<{ id: string; code: string }> {
+  const code = accountCode.customerPayable(c.concernCode);
+  const { id } = await ensureAccount(db, { code, name: `${c.concernCode} — customer credit payable`, type: 'LIABILITY', kind: 'CUSTOMER_PAYABLE', concernId: c.concernId });
+  return { id, code };
+}
+
+/** Stage 3b: MMGC's own gold at a branch (purchases, D). */
+export async function ensureStockGoldAccount(db: DbOrTx, branchId: string): Promise<{ id: string; code: string }> {
+  const [b] = await db.select({ code: branches.code, name: branches.name }).from(branches).where(eq(branches.id, branchId));
+  if (!b) throw new NotFoundError('This branch was not found.');
+  const code = accountCode.stockGold(b.code);
+  const { id } = await ensureAccount(db, { code, name: `Gold stock — ${b.name}`, type: 'ASSET', kind: 'STOCK_GOLD', branchId });
+  return { id, code };
+}
+
 const bankAccountSchema = z.object({
   name: z.string().trim().min(2, 'Enter a name for the account').max(80),
   bankName: z.string().trim().min(2, 'Enter the bank').max(80),

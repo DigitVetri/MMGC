@@ -107,7 +107,7 @@ describe('booking set-up checked at submit (final review I2)', () => {
     try {
       wf.raiseRequest.mockClear();
       const e = await errorOf(submitGoldLoanRequest(db, ops.actor, { appraisalId: id, ...s, amountPaise: '9000000', checklist: [] }));
-      expect(e.message).toBe('The MD must publish a final loan agreement first.');
+      expect(e.message).toBe('The MD must publish a final loan agreement first, with the customer name, loan number, amount, jewel list and scheme terms.');
       expect(await statusOf(id)).toBe('COMPLETED');
       expect(wf.raiseRequest).not.toHaveBeenCalled();
     } finally {

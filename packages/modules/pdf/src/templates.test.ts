@@ -140,7 +140,7 @@ describe('preview', () => {
   it('renders an unsaved body with sample data and a DRAFT watermark (MD only)', async () => {
     const bytes = await previewTemplate(t.db, md.actor, { kind: 'LOAN_AGREEMENT', language: 'en', body: BODY });
     const text = await pdfText(bytes);
-    expect(text.flat).toContain('Loan SAMPLE-0001 for Sample Customer.');
+    expect(text.flat).toContain('Loan SAMPLE-0001 for Sample Customer, amount ₹2,70,000.00.');
     expect(text.flat).toContain('DRAFT');
     expect(text.flat).toContain('Max O Max Gold Consulting Pvt. Ltd.');
     await expect(previewTemplate(t.db, oh.actor, { kind: 'LOAN_AGREEMENT', language: 'en', body: BODY })).rejects.toThrow(ForbiddenError);

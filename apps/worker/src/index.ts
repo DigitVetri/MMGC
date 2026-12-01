@@ -14,6 +14,7 @@ import { WORKFLOW_ESCALATE_CRON, WORKFLOW_ESCALATE_JOB, runWorkflowEscalation } 
 import { LOAN_DOCUMENTS_CRON, LOAN_DOCUMENTS_JOB, runLoanDocumentsJob } from './jobs/loan-documents';
 import { LEDGER_OPENING_BALANCES_CRON, LEDGER_OPENING_BALANCES_JOB, runLedgerOpeningBalancesJob } from './jobs/ledger-opening-balances';
 import { CUSTODY_JOBS } from './jobs/custody-jobs';
+import { STAGE3B_JOBS } from './jobs/stage3b-jobs';
 
 const url = process.env.DATABASE_URL;
 if (!url) throw new Error('DATABASE_URL is not set');
@@ -53,6 +54,9 @@ const jobs: { name: string; cron: string; queue: Omit<PgBoss.Queue, 'name'>; run
   },
   // Stage 4: custody-handover-watch, custody-transit-watch, custody-audit-watch, insurance-check (jobs/custody-jobs.ts).
   ...CUSTODY_JOBS.map((j) => ({ name: j.name, cron: j.cron, queue: j.queue, run: () => j.run(db) })),
+  // Stage 3b: documents-generate, policies-daily-report, emi-overdue, renewals-due, interest-month-end (jobs/stage3b-jobs.ts).
+  // interest-month-end fires on days 28–31; its body runs only on the month's last day (IST).
+  ...STAGE3B_JOBS.map((j) => ({ name: j.name, cron: j.cron, queue: j.queue, run: () => j.run(db) })),
 ];
 
 // D10: in production the worker must not run as a superuser or the table owner (it could switch off the guards).
