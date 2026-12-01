@@ -110,17 +110,36 @@ describe('a settlement never re-prices what it charged (engine rules derived fro
   });
   it('days charged by days before their month counted as full keep that price', () => {
     // Threshold 10. Paid 20 Feb (5 days into the month: not yet a part month): 36 × ₹100 = ₹3,600 interest + ₹90,000
-    // principal. As of 1 Mar (14 days in: one month at ÷ 28 a day): 15 → 20 Feb stays by days on ₹1,00,000 = ₹500;
-    // 20 Feb → 15 Mar on ₹10,000 = 10,00,000 × 3% × 23/28 = 24,642.86 → 24,643. Charged 3,10,000 + 50,000 + 24,643.
+    // principal. As of 1 Mar (14 days in: one month at ÷ 28 a day): 15 Jan → 20 Feb stays by days on ₹1,00,000, the one
+    // line it was charged as = ₹3,600; 20 Feb → 15 Mar on ₹10,000 = 10,00,000 × 3% × 23/28 = 24,642.86 → 24,643.
     const b = new Book();
     b.disburse('2026-01-15', LAKH);
     b.pay('2026-02-20', { interest: 360_000n, penal: 0n, principal: 9_000_000n });
     const d = servicingDues(b.events, S(ONE_MONTH(10)), '2026-03-01');
     checkServicingInvariants(d.accrual);
     expect(d.accrual.breakdown.filter((l) => l.kind === 'INTEREST').map((l) => [l.from, l.to, l.amountPaise])).toEqual([
-      ['2026-01-15', '2026-02-15', 310_000n], ['2026-02-15', '2026-02-20', 50_000n], ['2026-02-20', '2026-03-15', 24_643n],
+      ['2026-01-15', '2026-02-20', 360_000n], ['2026-02-20', '2026-03-15', 24_643n],
     ]);
     expect(d.interestDuePaise).toBe(24_643n);
+  });
+  it('per-line rounding: days charged by days keep the line they were rounded in when their month later counts as full', () => {
+    // ₹30,900 from 5 Jul 2026 at 0.01% a month ÷ 30 = 10.3 paise a day; dues at each month end; threshold 2 days.
+    // As of 6 Aug (1 day into the month from 5 Aug: not a part month yet): 5 Jul → 1 Aug 27 days = 278.1 → 278 paise;
+    // 1 Aug → 6 Aug 5 days = 51.5 → 52 (half up). ₹3.30 charged and paid that day.
+    // As of 7 Aug (2 days in: one month at ÷ 31 a day): 1 Aug → 6 Aug stays the one line of 52 — split at 5 Aug it would
+    // be 41.2 → 41 + 10.3 → 10 = 51, a paisa less than the ledger already recognised; 6 Aug → 5 Sep at 309 paise a month
+    // ÷ 31, split at the 1 Sep due date: 26/31 = 259.16 → 259 and 4/31 = 39.87 → 40. Due 278 + 52 + 259 + 40 − 330 = 299.
+    const s = S({ ...ONE_MONTH(2), rateBps: 1, interestDueCycle: { kind: 'CALENDAR_MONTH_END' }, firstStubCycle: 'OWN_CYCLE' });
+    const b = new Book();
+    b.disburse('2026-07-05', 3_090_000n);
+    expect(servicingDues(b.events, s, '2026-08-06').interestDuePaise).toBe(330n);
+    b.pay('2026-08-06', { interest: 330n, penal: 0n, principal: 0n });
+    const d = servicingDues(b.events, s, '2026-08-07');
+    checkServicingInvariants(d.accrual);
+    expect(d.accrual.breakdown.filter((l) => l.kind === 'INTEREST').map((l) => [l.from, l.to, l.amountPaise])).toEqual([
+      ['2026-07-05', '2026-08-01', 278n], ['2026-08-01', '2026-08-06', 52n], ['2026-08-06', '2026-09-01', 259n], ['2026-09-01', '2026-09-05', 40n],
+    ]);
+    expect(d.interestDuePaise).toBe(299n);
   });
   it('both days charged: the top-up day was charged on the old principal, so the top-up counts from the next day', () => {
     // 1 → 31 Jan inclusive = 31 days = ₹3,100, settled from the top-up. 1 Feb → 2 Mar inclusive = 30 days on ₹1,50,000 = ₹4,500.
@@ -329,6 +348,32 @@ describe('reversal: the reversed event is left out — re-derived, never patched
     early.reverse('2026-01-09', q);
     expect(() => accrue(early.events, S(), '2026-02-01')).toThrow(/after the event it reverses/);
   });
+  it('a top-up reversed: its principal and the interest it settled are both undone (60 days on ₹1,00,000 = ₹6,000 by 2 Mar)', () => {
+    const b = new Book();
+    b.disburse('2026-01-01', LAKH);
+    const t = b.topUp('2026-01-31', 5_000_000n, { interest: 300_000n, penal: 0n }, KEEP);
+    b.reverse('2026-02-05', t);
+    const d = servicingDues(b.events, S(), '2026-03-02');
+    checkServicingInvariants(d.accrual);
+    expect([d.principalPaise, d.interestDuePaise]).toEqual([LAKH, 600_000n]);
+  });
+  it('a closure reversed (recorded by mistake): the loan is open again and takes later events; without the reversal it refuses them', () => {
+    // ₹3,000 interest paid on 31 Jan, the loan wrongly closed the same day, the closure reversed on 5 Feb.
+    // 31 Jan → 2 Mar = 30 days on ₹1,00,000 = ₹3,000, paid on 2 Mar → nothing due but the principal.
+    const b = new Book();
+    b.disburse('2026-01-01', LAKH);
+    b.pay('2026-01-31', { interest: 300_000n, penal: 0n, principal: 0n });
+    const c = b.close('2026-01-31');
+    expect(servicingDues(b.events, S(), '2026-03-02').totalPaise).toBe(LAKH);
+    const withoutReversal = [...b.events];
+    b.reverse('2026-02-05', c);
+    expect(servicingDues(b.events, S(), '2026-03-02')).toMatchObject({ principalPaise: LAKH, interestDuePaise: 300_000n });
+    b.pay('2026-03-02', { interest: 300_000n, penal: 0n, principal: 0n });
+    const d = servicingDues(b.events, S(), '2026-03-02');
+    checkServicingInvariants(d.accrual);
+    expect([d.principalPaise, d.interestDuePaise, d.detail.closedOn]).toEqual([LAKH, 0n, null]);
+    expect(() => accrue([...withoutReversal, { ...b.events.at(-1)!, seq: 4 }], S(), '2026-03-02')).toThrow(/closed/);
+  });
 });
 
 describe('adjustments and imported loans (MMGC 5.1)', () => {
@@ -348,6 +393,38 @@ describe('adjustments and imported loans (MMGC 5.1)', () => {
     const input = { source: 'IMPORT' as const, loanDate: null, scheme: S(), events: b.events };
     expect(loanBalance({ ...input, openingAnchor: 'AS_OF_DATE' }, '2026-12-01')).toMatchObject({ kind: 'ACCRUED', balance: { principalPaise: LAKH, interestPaise: 424_000n } });
     expect(loanBalance({ ...input, openingAnchor: null }, '2026-12-01')).toMatchObject({ kind: 'UNREADABLE', problem: 'EVENTS' });
+  });
+  it('an imported opening balance that was too high, corrected down on 10 Nov (−₹5,000 principal, −₹200 interest): ₹3,015 by 1 Dec', () => {
+    // Interest from 2 Nov (5.1): 2 Nov → 10 Nov = 8 days at ₹80 a day = ₹640; 10 Nov → 1 Dec = 21 days on ₹75,000 at ₹75 a
+    // day = ₹1,575. ₹1,000 pending + ₹640 + ₹1,575 − ₹200 corrected = ₹3,015.
+    const b = new Book();
+    b.opening('2026-11-01', 8_000_000n, 100_000n);
+    b.raw('ADJUSTMENT_IN', '2026-11-10', {
+      reason: 'OPENING_CORRECTION', requestId: uid(61), creditEntryId: null, split: { interestPaise: '20000', penalPaise: '0', principalPaise: '500000' },
+    }, { principalPaise: 500_000n, interestPaise: 20_000n });
+    const d = servicingDues(b.events, S(), '2026-12-01', { openingAnchor: { kind: 'AS_OF_DATE' } });
+    checkServicingInvariants(d.accrual);
+    expect([d.principalPaise, d.interestDuePaise]).toEqual([7_500_000n, 301_500n]);
+    expect(d.accrual.breakdown.at(-1)!.formula).toBe('Opening balance corrected on 10 Nov 2026: interest ₹200, penal ₹0, principal ₹5,000');
+  });
+  it('a top-up on the import day never re-prices what that day already charged (a part month counted as full on any settlement)', () => {
+    // Imported as of 1 Nov (₹80,000 + ₹1,000 pending), months counted from the original loan date 15 Oct; a part month of
+    // at least 1 day counts as one month at the monthly rate on any settlement. As of 1 Nov the month 15 Oct → 15 Nov
+    // (31 days) counts as full, charged from 2 Nov (5.1): ₹80,000 × 3% × 13/31 = ₹1,006.4516 → ₹1,006.45. Due ₹2,006.45.
+    // A ₹20,000 top-up that day settles ₹2,006.45: nothing is due after it that day (the top-up runs from 2 Nov, so its
+    // interest is charged as the days pass). By 15 Nov: 13/31 of a month on ₹1,00,000 = ₹1,258.06 − ₹1,006.45 = ₹251.61.
+    const s = S({ partMonthAsFull: { thresholdDays: 1 }, partMonthCharge: 'ONE_MONTH_AT_MONTHLY_RATE', partMonthAppliesOn: 'ANY_SETTLEMENT',
+      monthCounting: 'CALENDAR_FROM_LOAN_DATE' });
+    const o = { openingAnchor: { kind: 'ORIGINAL_LOAN_DATE' as const, loanDate: '2026-10-15' } };
+    const b = new Book();
+    b.opening('2026-11-01', 8_000_000n, 100_000n);
+    const before = servicingDues(b.events, s, '2026-11-01', o);
+    expect(before.interestDuePaise).toBe(200_645n);
+    b.topUp('2026-11-01', 2_000_000n, { interest: 200_645n, penal: 0n }, KEEP);
+    const after = servicingDues(b.events, s, '2026-11-01', o);
+    checkServicingInvariants(after.accrual);
+    expect([after.principalPaise, after.interestDuePaise]).toEqual([LAKH, 0n]);
+    expect(servicingDues(b.events, s, '2026-11-15', o).interestDuePaise).toBe(25_161n);
   });
 });
 

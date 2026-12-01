@@ -196,9 +196,12 @@ interface Ctx {
   changeDays: number[];
   /**
    * Interest after the charge end (a part month counted as full, the minimum-days floor) is on the principal of the last
-   * day charged: a repayment on the closing date (the closing payment) never lowers the closing charge.
+   * day charged: a repayment on the closing date (the closing payment) never lowers the closing charge, and an increase
+   * on the computation date never raises what that date already charged. When no day is charged yet (an imported loan
+   * on its import day: interest starts the next day, MMGC 5.1) it is the opening principal, without the changes of that
+   * date.
    */
-  frozenAt: number;
+  frozenPrincipal: bigint;
   /** Every tenure end ever in effect (the anchor's, each restarting top-up's): lines split there for penal after it. */
   tenureCuts: number[];
   /**
@@ -228,7 +231,10 @@ function buildLines(
   if (b <= a) return [];
   const cuts = new Set<number>([a, b]);
   for (const x of hardCuts) if (x > a && x < b) cuts.add(x);
-  for (const m of monthsAtRate) for (const x of [m.from, m.to, m.byDaysUntil ?? m.from]) if (x > a && x < b) cuts.add(x);
+  // A month at the monthly rate splits lines where its monthly pricing starts and ends. Days a settlement charged by days
+  // before (byDaysUntil) keep the line they were charged in — splitting it at the month start would re-round it
+  // (per-line rounding) below what the ledger already recognised.
+  for (const m of monthsAtRate) for (const x of [Math.max(m.from, m.byDaysUntil ?? m.from), m.to]) if (x > a && x < b) cuts.add(x);
   if (ctx.conv === 'DIV_DAYS_IN_YEAR') {
     for (let y = yearOf(a) + 1; jan1(y) < b; y++) cuts.add(jan1(y));
   }
@@ -441,7 +447,7 @@ function interestLines(ctx: Ctx, ie: InterestEnd): RawLine[] {
   if (ctx.c.penalRateBps > 0 && ctx.c.penalStart === 'AFTER_TENURE_END') cuts.push(...ctx.tenureCuts);
   const months = ctx.settledMonths.filter((m) => m.monthStart !== ie.monthAtRate?.monthStart);
   if (ie.monthAtRate) months.push({ ...ie.monthAtRate, byDaysUntil: ctx.chargedByDays.get(ie.monthAtRate.monthStart)?.until, settledOn: ctx.A });
-  return buildLines(ctx, 'INTEREST', ctx.s, ie.end, (x) => rat(principalAt(ctx, Math.min(x, ctx.frozenAt))), cuts, ctx.c.rateBps, months);
+  return buildLines(ctx, 'INTEREST', ctx.s, ie.end, (x) => rat(x < ctx.E ? principalAt(ctx, x) : ctx.frozenPrincipal), cuts, ctx.c.rateBps, months);
 }
 
 
@@ -497,7 +503,7 @@ export function computeServicing(tl: AccrualTimeline, c: SchemeConfigV2, asOf: s
   const ctx: Ctx = {
     c, s, a0, A, E, closing, conv, mult: conv === 'ANNUAL_365' ? 12n : 1n,
     grid: c.monthCounting ? makeGrid(tl.anchor, c.monthCounting) : null,
-    changes: [], changeDays: [], frozenAt: Math.max(E - 1, s), tenureCuts: [], settledMonths: [], chargedByDays: new Map(),
+    changes: [], changeDays: [], frozenPrincipal: 0n, tenureCuts: [], settledMonths: [], chargedByDays: new Map(),
   };
 
   // Principal changes up to the computation date. Same-day increases count before same-day repayments.
@@ -514,6 +520,8 @@ export function computeServicing(tl: AccrualTimeline, c: SchemeConfigV2, asOf: s
   ctx.changes = dated.map((ch) => ({
     day: ch.kind === 'REPAY' ? repayEffectiveDay(ctx, ch.day) : ch.kind === 'INCREASE' ? chargeEndOf(c, ch.day) : ch.day, delta: ch.delta,
   }));
+  // The principal of the last day charged (E − 1): every change in effect by then, and the loan's start (on or before s).
+  ctx.frozenPrincipal = dated.reduce((t, ch, i) => (ch.kind === 'START' || ctx.changes[i]!.day <= E - 1 ? t + ch.delta : t), 0n);
   const net = new Map<number, bigint>();
   for (const ch of ctx.changes) net.set(ch.day, (net.get(ch.day) ?? 0n) + ch.delta);
   ctx.changeDays = [...net].filter(([, v]) => v !== 0n).map(([d]) => d);
@@ -649,7 +657,7 @@ export function computeServicing(tl: AccrualTimeline, c: SchemeConfigV2, asOf: s
         + `interest for ${plural(hypEnd - s, 'day')} ${shown(hypExact, hypAmount)} − interest charged above ${shown(actualExact, actualAmount)} = ${formatINR(topAmount)}`;
       if (scope === 'PER_STATEMENT' && !(topExact.d === 1n && topExact.n === topAmount)) formula += ` (exact ${formatExact(topExact)}; the total is rounded once on the rounding line)`;
       lines.push({
-        kind: 'MINIMUM_DAYS', from: isoOf(ie.end), to: isoOf(hypEnd), days: hypEnd - ie.end, basePaise: principalAt(ctx, ctx.frozenAt),
+        kind: 'MINIMUM_DAYS', from: isoOf(ie.end), to: isoOf(hypEnd), days: hypEnd - ie.end, basePaise: ctx.frozenPrincipal,
         rateBps: c.rateBps, basis: c.interestBasis, conversion, months: 0, unroundedPaise: ratToString(topExact), amountPaise: topAmount, formula,
       });
       exacts.push(topExact);
