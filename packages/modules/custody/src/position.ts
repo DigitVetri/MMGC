@@ -123,3 +123,6 @@ export async function positionLots(db: DbOrTx, actor: Actor, query: unknown): Pr
   const start = (q.page - 1) * POSITION_PAGE_SIZE;
   return { rows: all.slice(start, start + POSITION_PAGE_SIZE).map((x) => x.row), total: all.length };
 }
+
+// The core's keys, for the screen and the export route (exported through this track-owned entry; index.ts is shared).
+export { FIXED_LABELS, POSITION_STATUSES, UNSPLIT_PURITY_KEY, placeKeyOf } from './d-position-core';

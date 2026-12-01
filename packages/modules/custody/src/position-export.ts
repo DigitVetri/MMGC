@@ -6,6 +6,7 @@
 import { z } from 'zod';
 import type { DbOrTx } from '@mmgc/db';
 import { goldPositionQuerySchema, todayIST } from '@mmgc/domain';
+import { dayLabel } from '@mmgc/lending';
 import { ValidationError, parseInput, recordAudit, type Actor } from '@mmgc/platform';
 import { concernKeyOf, placeKeyOf, type PositionLotData } from './d-position-core';
 import { lotsBehind, positionBranch, positionFromSnapshot, positionSnapshot } from './position';
@@ -14,7 +15,9 @@ import type { GoldPosition, PositionTotalsRow } from './types';
 const label = z.string().min(1).max(200);
 /** Every word the workbook shows (the route passes them from messages/en/goldPosition.json). */
 export const positionExportLabelsSchema = z.object({
-  sheetSummary: label, sheetLots: label, title: label, rateLine: label, importedLine: label.nullable(),
+  sheetSummary: label, sheetLots: label, title: label,
+  /** Templates: {date} becomes the rate date (rateAt / rateOlder) or asOf (rateNone); {count} the imported loans without a lot. */
+  rateAt: label, rateOlder: label, rateNone: label, importedLine: label,
   sections: z.object({ location: label, concern: label, purity: label, status: label, other: label }),
   columns: z.object({
     group: label, count: label, netGrams: label, valueRupees: label, lotNo: label, place: label, concern: label, loanSubHead: label, status: label,
@@ -59,13 +62,15 @@ const money = (paise: bigint | null, L: PositionExportLabels, bold = false): Cel
 /** Builds the workbook bytes (pure but for the writer). */
 export async function buildPositionWorkbook(p: GoldPosition, lots: readonly { lot: PositionLotData; place: string; concern: string; value: bigint | null }[],
   L: PositionExportLabels, purityLabel: (ppt: number) => string): Promise<Uint8Array> {
+  const rateLine = p.rateDate === null ? L.rateNone.replace('{date}', dayLabel(p.asOf))
+    : (p.rateDate === p.asOf ? L.rateAt : L.rateOlder).replace('{date}', dayLabel(p.rateDate));
   const name = (r: PositionTotalsRow) => L.fixed[r.key] ?? r.label;
   const head = (h: string): Cell[] => [text(h, true), text(L.columns.count, true), text(L.columns.netGrams, true), text(L.columns.valueRupees, true)];
   const line = (r: PositionTotalsRow, bold = false): Cell[] => [text(name(r), bold), num(r.count, bold), grams(r.netMg, bold), money(r.valuePaise, L, bold)];
   const blank: Cell[] = [null, null, null, null];
   const summary: Cell[][] = [
-    [text(L.title, true), null, null, null], [text(L.rateLine), null, null, null],
-    ...(L.importedLine ? [[text(L.importedLine), null, null, null]] : []), blank,
+    [text(L.title, true), null, null, null], [text(rateLine), null, null, null],
+    ...(p.importedLoansWithoutLot > 0 ? [[text(L.importedLine.replace('{count}', String(p.importedLoansWithoutLot))), null, null, null]] : []), blank,
     head(L.columns.group), line(p.total, true), blank,
     head(L.sections.location), ...p.byLocation.map((r) => line(r)), line(p.inTransit), line(p.institutions), blank,
     head(L.sections.concern), ...p.byConcern.map((r) => line(r)), blank,

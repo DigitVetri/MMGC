@@ -11,7 +11,9 @@ import {
 import { deriveLoanBalances } from '@mmgc/customers';
 import { insuranceStatus, todayIST, type ApprovedGoldRate, type InsuranceCheckSetting, type InsuranceCheckStatus } from '@mmgc/domain';
 import { dayLabel } from '@mmgc/lending';
-import { SettingUnreadableError, completeActionItemsByDedupeKey, createActionItem, getSettingStrict } from '@mmgc/platform';
+import {
+  SettingUnreadableError, assertCan, completeActionItemsByDedupeKey, createActionItem, getSettingStrict, type Actor,
+} from '@mmgc/platform';
 import { buildCoverages, type CheckLot, type CheckPolicy, type Coverage } from './d-insurance-core';
 import { valueLot, type PositionLotData } from './d-position-core';
 import { latestApprovedRates, loadHeldLots, scopeLocations, withLines, type HeldLot } from './d-position-data';
@@ -225,6 +227,45 @@ export async function runInsuranceCheck(db: DbOrTx, now?: Date): Promise<Insuran
   });
 }
 
+/** One coverage as compared right now (not stored): the insurance screen's live view. */
+export interface CoverageNow {
+  key: string;
+  scope: Coverage['scope'];
+  label: string;
+  heldNetMg: number;
+  heldValuePaise: bigint | null;
+  coverPaise: bigint | null;
+  coveredUntil: string | null;
+  status: InsuranceCheckStatus;
+  earlyWarning: boolean;
+  policyNos: string[];
+  unvalued: Record<string, number>;
+}
+
+/**
+ * insurance.view — the comparison as it stands now (the same code as the daily check, nothing written), so a policy
+ * just saved shows its effect at once. The stored checks are the record; this is the live view.
+ */
+export async function insuranceComparisonNow(
+  db: DbOrTx, actor: Actor, now?: Date,
+): Promise<{ day: string; setting: 'SET' | 'NOT_SET' | 'UNREADABLE'; rateDate: string | null; rows: CoverageNow[] }> {
+  assertCan(actor, 'insurance.view');
+  const day = todayIST(now ?? new Date());
+  const s = await readSetting(db);
+  if (s === 'UNREADABLE') return { day, setting: 'UNREADABLE', rateDate: null, rows: [] };
+  const { coverages, rateDate } = await coveragesOf(db, day, s);
+  return {
+    day, setting: s ? 'SET' : 'NOT_SET', rateDate,
+    rows: coverages.map((c) => {
+      const e = evaluate(c, s, day);
+      return {
+        key: c.key, scope: c.scope, label: c.label, heldNetMg: c.heldNetMg, heldValuePaise: s ? c.heldValuePaise : null, coverPaise: c.coverPaise,
+        coveredUntil: c.coveredUntil, status: e.status, earlyWarning: e.flags.earlyWarning, policyNos: c.policies.map((p) => p.policyNo), unvalued: c.unvalued,
+      };
+    }),
+  };
+}
+
 /** After a runner pickup (C calls it inside the receipt's transaction, before the audit row): the IN_TRANSIT cover; alert only. */
 export async function checkTransitCover(tx: Tx, input: { handoverId: string; now?: Date }): Promise<void> {
   const day = todayIST(input.now ?? new Date());
@@ -258,3 +299,6 @@ export async function checkTransitCover(tx: Tx, input: { handoverId: string; now
     });
   }
 }
+
+// The insurance screen's reads (d-insurance-read.ts), exported through this track-owned entry (index.ts is shared).
+export { insuranceOverview, policyFileKeyForEdit, type CheckView, type InsuranceOverview, type PolicyView } from './d-insurance-read';
