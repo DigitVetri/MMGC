@@ -73,6 +73,18 @@ export const TEST_SCHEME_CONFIG_V2 = {
   emiMethod: null,
 } as const;
 
+/**
+ * Stage 3b: TEST_SCHEME_CONFIG_V2 with MMGC's standard choices (answers 3.1–3.6, 1.1 — the scheme editor's "Use MMGC
+ * standard": penal from grace end, calendar months from the loan date, due on the loan day, rounding once per statement,
+ * half to even, interest → penal → principal). The 3b tracks' tests and seeds use it (MMGC: "seeds and E2E use them");
+ * 3a tests keep TEST_SCHEME_CONFIG_V2 so their figures do not move. Tested equal to the domain preset (schema.stage3b.test.ts).
+ */
+export const TEST_SCHEME_CONFIG_V2_MMGC = {
+  ...TEST_SCHEME_CONFIG_V2,
+  penalFrom: 'GRACE_END', monthCounting: 'CALENDAR_FROM_LOAN_DATE', interestDueCycle: { kind: 'MONTHLY_ON_LOAN_DAY' },
+  roundingApplies: 'PER_STATEMENT', roundingTieBreak: 'HALF_EVEN', allocationOrder: ['INTEREST', 'PENAL', 'PRINCIPAL'],
+} as const;
+
 /** Inserts a GOLD scheme with version 1 = `config` (default TEST_SCHEME_CONFIG_V2). */
 export async function insertTestScheme(db: Db, concernId: string, config: unknown = TEST_SCHEME_CONFIG_V2): Promise<{ schemeId: string; schemeVersion: number }> {
   const [s] = await db.insert(schemes).values({ code: `T${randomUUID().slice(0, 8).toUpperCase()}`, name: 'Test scheme', concernId, loanType: 'GOLD' }).returning();
@@ -85,10 +97,10 @@ export async function insertTestScheme(db: Db, concernId: string, config: unknow
  * for tests that book non-gold loans (trigger loans_native_scheme). Tested against the domain schema (schema.stage3b.test.ts).
  */
 export const TEST_EMI_SCHEME_CONFIG = {
-  schemaVersion: 3, kind: 'EMI', method: 'REDUCING', ratePeriod: 'PER_ANNUM', rateBps: 1800, tenureMonths: { min: 6, max: 36 },
-  emiDay: { kind: 'SAME_DAY_AS_DISBURSAL' }, firstEmi: { kind: 'ONE_MONTH_AFTER' }, brokenPeriodInterest: 'NONE',
+  schemaVersion: 3, kind: 'EMI', method: 'REDUCING', rateBps: 1800, rateBasis: 'REDUCING_PER_ANNUM', tenureMonths: { min: 6, max: 36 },
+  emiDay: { kind: 'SAME_DAY_AS_DISBURSAL' }, firstEmi: { kind: 'ONE_MONTH_AFTER' }, brokenPeriodInterest: { kind: 'NONE' },
   rounding: { mode: 'RUPEE', tieBreak: 'HALF_EVEN', residualOn: 'LAST_INSTALMENT' },
-  lateCharge: { kind: 'FIXED_PER_INSTALMENT', paise: '50000', graceDays: 3 }, bounceChargePaise: null,
+  lateCharge: { kind: 'FIXED_PER_INSTALMENT', paise: '50000', graceDays: 3 }, bounceCharge: { kind: 'NONE' },
   foreclosure: { allowedAfterInstalments: 0, charge: { kind: 'PERCENT_OF_OUTSTANDING', bps: 200 }, interest: 'TO_FORECLOSURE_DATE' },
   allocationOrder: ['FEES', 'INTEREST', 'PRINCIPAL'], minAmountPaise: null, maxAmountPaise: '50000000',
 } as const;

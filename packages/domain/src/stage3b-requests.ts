@@ -1,12 +1,10 @@
 import { z } from 'zod';
 import { isIsoDate } from './dates';
-import { EMI_CALC_METHODS } from './emi-config';
+import { EMI_METHODS_3B } from './emi';
 import { OPENING_ANCHORS } from './interest';
 import { PAYOUT_MODES } from './payout';
-import { PAYMENT_MODES, PAYMENT_REFERENCE_PATTERN, paymentSplitSchema } from './servicing-payloads';
-import {
-  PART_RELEASE_INTEREST_CLEARING, RENEWAL_UNPAID_INTEREST_RULES, TOPUP_INTEREST_CLEARING, partReleaseSettingSchema,
-} from './servicing-settings';
+import { CLOSING_RULES, EXCESS_CHOICES, PART_RELEASE_RULE, PAYMENT_MODES, topUpRulesSchema } from './servicing-events';
+import { PAYMENT_REFERENCE_PATTERN, paymentSplitSchema } from './servicing-payloads';
 import { paiseString, positivePaiseString } from './validators';
 import { APPRAISER_OF_RECORD, RAISER, chainDefinitionSchema, type ChainDefinition, type ChainStep, type RequestType } from './workflow';
 
@@ -19,7 +17,6 @@ import { APPRAISER_OF_RECORD, RAISER, chainDefinitionSchema, type ChainDefinitio
 const uuid = z.uuid();
 const isoDate = z.string().refine(isIsoDate, 'Enter a date as YYYY-MM-DD');
 const reason = z.string().trim().min(3, 'Give a reason (at least 3 characters)').max(500, 'Keep the reason under 500 characters');
-const goldRateIds = z.record(z.string().regex(/^\d{3}$/), uuid);
 const checklist = z.array(
   z.object({ itemCode: z.string().regex(/^[A-Z][A-Z0-9_]{0,39}$/), status: z.enum(['NOT_MARKED', 'WITH_US', 'WITH_CUSTOMER']), note: z.string().max(200).nullable() }).strict(),
 );
@@ -27,45 +24,72 @@ const checklist = z.array(
 /** Gold servicing types: at most one open (PENDING / RETURNED) per loan (DB partial UNIQUE requests_one_open_servicing_per_loan). */
 export const SERVICING_REQUEST_TYPES = ['LOAN_TOPUP', 'LOAN_PART_RELEASE', 'LOAN_RENEWAL', 'GOLD_PURCHASE'] as const satisfies readonly RequestType[];
 
-/** LOAN_TOPUP (track B): the amount is the top-up; interest due handled per servicing.interestClearing.topUp (snapshot). */
+/**
+ * LOAN_TOPUP (track B): the engine's topUpEligibility at submit (snapshot; re-checked on completion). MMGC 1.3: the
+ * interest and penal due are taken from the top-up, so the payout is net of them (amount − settled = netPayout).
+ */
 export const topUpRequestDataSchema = z.object({
   loanId: uuid,
+  /** The top-up (added to principal). */
   amountPaise: positivePaiseString,
-  /** 3a eligibility of the lot at the latest approved rate − outstanding (per the clearing rule), at submit. */
-  eligiblePaise: paiseString,
-  interestDuePaise: paiseString,
-  interestClearing: z.enum(TOPUP_INTEREST_CLEARING),
-  /** What the customer receives: amount − interest taken from it (DEDUCT_FROM_TOPUP), else amount. */
+  /** 3a eligibility of the lot at the latest approved rate, and the largest top-up (eligible − principal outstanding). */
+  eligibleTotalPaise: paiseString,
+  maxTopUpPaise: paiseString,
+  /** Interest and penal due on the top-up date, settled from the top-up (MMGC 1.3). */
+  settleInterestPaise: paiseString,
+  settlePenalPaise: paiseString,
+  /** What the customer receives: amount − settled interest − settled penal (> 0). */
   netPayoutPaise: positivePaiseString,
+  newPrincipalPaise: positivePaiseString,
   /** LTV after the top-up against the re-valued gold, bps (policies read it). */
   ltvAfterBps: z.number().int().min(0),
+  /** servicing.topUp at submit (TBC setting; copied into the TOP_UP event). */
+  rules: topUpRulesSchema,
   rateDate: isoDate,
-  goldRateIds,
+  goldRateIds: z.array(uuid).min(1),
   asOf: isoDate,
-}).strict();
+}).strict().superRefine((d, ctx) => {
+  if (BigInt(d.amountPaise) - BigInt(d.settleInterestPaise) - BigInt(d.settlePenalPaise) !== BigInt(d.netPayoutPaise)) {
+    ctx.addIssue({ code: 'custom', path: ['netPayoutPaise'], message: 'The payout must be the top-up less the interest and penal settled from it' });
+  }
+});
 export type TopUpRequestData = z.output<typeof topUpRequestDataSchema>;
 
-/** LOAN_PART_RELEASE (track C): the jewels to release and the payment the rule requires (snapshot of the rule). */
+/**
+ * LOAN_PART_RELEASE (track C): the jewels to release and the engine's partReleaseRequirement at submit (MMGC 1.4 — the
+ * principal left stays within 3a's eligibility of the kept jewels at today's approved rate; the payment clears the dues
+ * ahead of principal first, 1.1).
+ */
 export const partReleaseRequestDataSchema = z.object({
   loanId: uuid,
   lotId: uuid,
   jewelIds: z.array(uuid).min(1, 'Choose at least one jewel'),
-  rule: partReleaseSettingSchema,
-  interestClearing: z.enum(PART_RELEASE_INTEREST_CLEARING),
-  /** Principal the customer must pay for the release. */
-  principalRequiredPaise: paiseString,
-  /** Interest (and penal) added to the payment per the clearing rule. */
-  interestRequiredPaise: paiseString,
+  keptJewelIds: z.array(uuid).min(1, 'Keep at least one jewel (releasing every jewel is closing the loan)'),
+  rule: z.literal(PART_RELEASE_RULE),
+  keptEligiblePaise: paiseString,
+  principalReductionPaise: paiseString,
+  /** The payment the release needs (0 when the kept gold already covers the principal). */
   requiredPaymentPaise: paiseString,
+  split: z.object({ interestPaise: paiseString, penalPaise: paiseString, principalPaise: paiseString }).strict(),
+  principalAfterPaise: paiseString,
+  ltvAfterBps: z.number().int().min(0).nullable(),
   remainingNetMg: z.number().int().min(1),
-  remainingValuePaise: positivePaiseString,
   rateDate: isoDate,
-  goldRateIds,
+  goldRateIds: z.array(uuid).min(1),
   asOf: isoDate,
-}).strict();
+}).strict().superRefine((d, ctx) => {
+  const kept = new Set(d.keptJewelIds);
+  if (d.jewelIds.some((j) => kept.has(j)) || new Set(d.jewelIds).size !== d.jewelIds.length) {
+    ctx.addIssue({ code: 'custom', path: ['jewelIds'], message: 'A jewel is either released or kept, once' });
+  }
+});
 export type PartReleaseRequestData = z.output<typeof partReleaseRequestDataSchema>;
 
-/** LOAN_RENEWAL (track B): same lot re-valued, new loan under the chosen scheme; unpaid interest per setting (1.5: MUST_PAY). */
+/**
+ * LOAN_RENEWAL (track B): the same lot re-valued under the chosen scheme; the engine's renewalRequirement at submit.
+ * MMGC 1.5: interest and penal are paid first (one PAYMENT with exactly `split`), never capitalised; 1.6: a new loan
+ * number linked to the old loan.
+ */
 export const renewalRequestDataSchema = z.object({
   loanId: uuid,
   lotId: uuid,
@@ -73,15 +97,24 @@ export const renewalRequestDataSchema = z.object({
   schemeId: uuid,
   schemeVersion: z.number().int().min(1),
   schemeChoiceReason: z.string().trim().min(3).max(500).nullable(),
-  newPrincipalPaise: positivePaiseString,
-  unpaidInterestPaise: paiseString,
-  unpaidInterest: z.enum(RENEWAL_UNPAID_INTEREST_RULES),
+  /** servicing.renewal.oldLoanClosingRules at submit (TBC setting). */
+  oldLoanClosingRules: z.enum(CLOSING_RULES),
+  interestToPayPaise: paiseString,
+  penalToPayPaise: paiseString,
+  principalReductionPaise: paiseString,
+  requiredPaymentPaise: paiseString,
+  /** The new loan's principal (carried by RENEWAL OUT / IN). */
+  carriedPrincipalPaise: positivePaiseString,
   eligiblePaise: paiseString,
-  ltvBps: z.number().int().min(0),
+  ltvAfterBps: z.number().int().min(0).nullable(),
   rateDate: isoDate,
-  goldRateIds,
+  goldRateIds: z.array(uuid).min(1),
   asOf: isoDate,
-}).strict();
+}).strict().superRefine((d, ctx) => {
+  if (BigInt(d.interestToPayPaise) + BigInt(d.penalToPayPaise) + BigInt(d.principalReductionPaise) !== BigInt(d.requiredPaymentPaise)) {
+    ctx.addIssue({ code: 'custom', path: ['requiredPaymentPaise'], message: 'The payment must be the interest, penal and principal to repay' });
+  }
+});
 export type RenewalRequestData = z.output<typeof renewalRequestDataSchema>;
 
 /** GOLD_PURCHASE (track D): the purchase row holds the figures; the request carries its id (amount = net payable). */
@@ -96,8 +129,8 @@ export const emiLoanRequestDataSchema = z.object({
   schemeVersion: z.number().int().min(1),
   amountPaise: positivePaiseString,
   tenureMonths: z.number().int().min(1).max(360),
-  /** The scheme's method at submit (answer 1.8: MMGC uses REDUCING) — shown on the approval. */
-  method: z.enum(EMI_CALC_METHODS),
+  /** The scheme's method at submit (answer 1.8: REDUCING only) — shown on the approval. */
+  method: z.enum(EMI_METHODS_3B),
   /** BIKE / CAR: the vehicle recorded with the request (vehicles.request_id); null for UNSECURED. */
   vehicleId: uuid.nullable(),
   checklist,
@@ -118,8 +151,20 @@ export const paymentBackdateRequestDataSchema = z.object({
   proofDocumentId: uuid.nullable(),
   /** The split quoted for that date (re-quoted at posting; a difference sends it back). */
   quotedSplit: paymentSplitSchema,
+  /** The excess quoted (amount − split), and what the customer chose for it (MMGC 1.2; null when there is none). */
+  excessPaise: paiseString,
+  excessChoice: z.enum(EXCESS_CHOICES).nullable(),
   reason,
-}).strict().refine((d) => (d.mode === 'CASH') === (d.reference === null), { message: 'A UPI or bank payment needs its reference', path: ['reference'] });
+}).strict().superRefine((d, ctx) => {
+  if ((d.mode === 'CASH') !== (d.reference === null)) ctx.addIssue({ code: 'custom', path: ['reference'], message: 'A UPI or bank payment needs its reference' });
+  const q = d.quotedSplit;
+  if (BigInt(q.interestPaise) + BigInt(q.penalPaise) + BigInt(q.principalPaise) + BigInt(q.feesPaise) + BigInt(d.excessPaise) !== BigInt(d.amountPaise)) {
+    ctx.addIssue({ code: 'custom', path: ['quotedSplit'], message: 'The split and the excess must add up to the amount' });
+  }
+  if ((d.excessPaise === '0') !== (d.excessChoice === null)) {
+    ctx.addIssue({ code: 'custom', path: ['excessChoice'], message: 'Ask the customer what happens to the extra money (credit or refund) when there is some' });
+  }
+});
 export type PaymentBackdateRequestData = z.output<typeof paymentBackdateRequestDataSchema>;
 
 /** CREDIT_ADJUSTMENT (track A): customer credit (one concern) applied to a loan of the same concern (A-7: no cross-concern). */
@@ -135,7 +180,7 @@ export type CreditAdjustmentRequestData = z.output<typeof creditAdjustmentReques
 export const creditRefundRequestDataSchema = z.object({
   concernId: uuid,
   amountPaise: positivePaiseString,
-  /** The payment whose excess the customer chose to have refunded (answer 1.2), else null (a later refund of credit). */
+  /** The payment whose excess the customer chose to have refunded (answer 1.2: excessHandling REFUND), else null (a later refund of held credit). */
   paymentId: uuid.nullable(),
   mode: z.enum(PAYOUT_MODES),
   reason,

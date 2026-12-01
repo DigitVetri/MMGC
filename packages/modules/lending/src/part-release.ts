@@ -1,4 +1,4 @@
-// Owner: 3b track C. Part release (spec §2.3; answer 1.4): the payment the servicing.partRelease rule needs + interest per servicing.interestClearing.partRelease; LOAN_PART_RELEASE → chain → payment (A) → completePartRelease (PART_RELEASE event, Stage 4 PART_RELEASE lot change, jewels released) → hand-back (RETURN_TO_CUSTOMER hand-over of those jewels, Stage 4).
+// Owner: 3b track C. Part release (spec §2.3; answer 1.4): the engine's partReleaseRequirement (principal left within 3a eligibility of the kept jewels at today's approved rate; the payment clears the dues ahead of principal, 1.1); LOAN_PART_RELEASE → chain → payment (A) → completePartRelease (PART_RELEASE event, Stage 4 PART_RELEASE lot change, jewels released) → hand-back (RETURN_TO_CUSTOMER hand-over of those jewels, Stage 4).
 // Replace the bodies, keep the signatures (s3b-contracts-report.md appendix). Services (db, actor, input: unknown) validate
 // with parseInput; functions that compose into one business transaction take Tx. I6: callers run them inside
 // gatedAction's transaction; S3 / PDFs only through the document_jobs outbox.

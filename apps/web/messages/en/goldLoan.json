@@ -298,7 +298,10 @@
       "INTEREST": "Interest",
       "PENAL": "Penal interest",
       "MINIMUM_DAYS": "Minimum days",
-      "ROUNDING": "Rounding (included in interest)"
+      "ROUNDING": "Rounding (included in interest)",
+      "PAYMENT": "Paid",
+      "ADJUSTMENT": "Adjustment (customer credit or a correction)",
+      "TOP_UP_DEDUCTION": "Taken from the top-up"
     },
     "linePeriod": "{from} to {to} ({days, plural, one {# day} other {# days}})",
     "lineBase": "on {base}",

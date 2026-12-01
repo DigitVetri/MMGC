@@ -172,7 +172,7 @@ async function loadLoan(db: DbOrTx, actor: Actor, loanId: string, opts: { tolera
 async function loanEventsOf(db: DbOrTx, loanId: string) {
   return db
     .select({
-      seq: loanEvents.seq, kind: loanEvents.kind, eventDate: loanEvents.eventDate, principalPaise: loanEvents.principalPaise,
+      id: loanEvents.id, seq: loanEvents.seq, kind: loanEvents.kind, eventDate: loanEvents.eventDate, principalPaise: loanEvents.principalPaise,
       interestPaise: loanEvents.interestPaise, payload: loanEvents.payload, createdAt: loanEvents.createdAt, createdByName: staff.name,
     })
     .from(loanEvents)
@@ -347,7 +347,7 @@ export async function getLoanPage(db: DbOrTx, actor: Actor, loanId: string, asOf
     schemeAssumed: loaded.stored?.assumed ?? [],
     importedBalance,
     roiBpsPerMonth: loaded.roiBpsPerMonth,
-    events: events.map(({ payload: _p, ...e }) => e),
+    events: events.map(({ payload: _p, id: _id, ...e }) => e),
     jewels: jewelRows.map(({ photoKeys, ...j }) => ({ ...j, photoCount: photoKeys.length })),
     lotReferencePhotoCount: lot?.keys.length ?? 0,
     generated,

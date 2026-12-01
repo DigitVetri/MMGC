@@ -66,8 +66,8 @@ export const payments = pgTable(
     principalPaise: money('principal_paise').notNull(),
     feesPaise: money('fees_paise').notNull(),
     excessPaise: money('excess_paise').notNull(),
-    /** CREDIT / REFUND (answer 1.2: the customer chooses) ⇔ excess > 0. */
-    excessDisposition: text('excess_disposition', { enum: ['CREDIT', 'REFUND'] }),
+    /** What the customer chose for the excess (answer 1.2; domain EXCESS_CHOICES) ⇔ excess > 0; NULL = no excess (payload NONE). */
+    excessHandling: text('excess_handling', { enum: ['CUSTOMER_CREDIT', 'REFUND'] }),
     receivedBy: uuid('received_by').notNull().references(() => staff.id),
     receivedAt: ts('received_at').notNull().defaultNow(),
     backdateRequestId: uuid('backdate_request_id').references(() => requests.id),
@@ -87,8 +87,8 @@ export const payments = pgTable(
     check('payments_amount', sql`${t.amountPaise} > 0`),
     check('payments_buckets', sql`${t.interestPaise} >= 0 AND ${t.penalPaise} >= 0 AND ${t.principalPaise} >= 0 AND ${t.feesPaise} >= 0 AND ${t.excessPaise} >= 0`),
     check('payments_split_adds_up', sql`${t.interestPaise} + ${t.penalPaise} + ${t.principalPaise} + ${t.feesPaise} + ${t.excessPaise} = ${t.amountPaise}`),
-    check('payments_excess', sql`(${t.excessPaise} = 0) = (${t.excessDisposition} IS NULL)`),
-    check('payments_excess_disposition', sql`${t.excessDisposition} IS NULL OR ${t.excessDisposition} IN ('CREDIT', 'REFUND')`),
+    check('payments_excess', sql`(${t.excessPaise} = 0) = (${t.excessHandling} IS NULL)`),
+    check('payments_excess_handling', sql`${t.excessHandling} IS NULL OR ${t.excessHandling} IN ('CUSTOMER_CREDIT', 'REFUND')`),
     check('payments_reference', sql`${t.mode} = 'CASH' OR length(trim(coalesce(${t.reference}, ''))) > 0`),
     check('payments_reference_cash', sql`${t.mode} <> 'CASH' OR ${t.reference} IS NULL`),
     check('payments_reversed', sql`(${t.reversedByRequestId} IS NULL) = (${t.reversedAt} IS NULL)`),

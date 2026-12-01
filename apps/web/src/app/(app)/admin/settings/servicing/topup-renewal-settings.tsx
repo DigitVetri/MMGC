@@ -1,10 +1,10 @@
-// Owner: 3b track B. Settings slot (servicing.interestClearing.topUp, servicing.topUp, servicing.renewal.unpaidInterest, servicing.renewal.numbering, servicing.renewal.scheme, servicing.renewalOfferDaysBeforeMaturity, servicing.topUpListMinPaise): the track's forms (money rules are required with no default —
+// Owner: 3b track B. Settings slot (servicing.topUp, servicing.renewal.scheme, servicing.renewal.oldLoanClosingRules, servicing.renewalOfferDaysBeforeMaturity, servicing.topUpListMinPaise; MMGC decided 1.3, 1.5, 1.6): the track's forms (money rules are required with no default —
 // show "not set" and what waits for it). Contract placeholder: lists whether each setting is set.
 import { getTranslations } from 'next-intl/server';
 import { Badge } from '@mmgc/ui';
 import type { SettingKey } from '@mmgc/platform';
 
-const KEYS: SettingKey[] = ['servicing.interestClearing.topUp', 'servicing.topUp', 'servicing.renewal.unpaidInterest', 'servicing.renewal.numbering', 'servicing.renewal.scheme', 'servicing.renewalOfferDaysBeforeMaturity', 'servicing.topUpListMinPaise'];
+const KEYS: SettingKey[] = ['servicing.topUp', 'servicing.renewal.scheme', 'servicing.renewal.oldLoanClosingRules', 'servicing.renewalOfferDaysBeforeMaturity', 'servicing.topUpListMinPaise'];
 
 export async function TopUpRenewalSettings({ isSet }: { isSet: (key: SettingKey) => boolean }) {
   const t = await getTranslations('topUp.settings');

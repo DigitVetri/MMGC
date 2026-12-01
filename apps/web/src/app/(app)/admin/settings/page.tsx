@@ -13,7 +13,6 @@ import { CustodyHandoverSettings } from './custody/handover-settings';
 import { CustodyTransitSettings } from './custody/transit-settings';
 import { InsuranceSettings } from './custody/insurance-settings';
 import { EmiSettings } from './servicing/emi-settings';
-import { PartReleaseSettings } from './servicing/part-release-settings';
 import { PaymentsSettings } from './servicing/payments-settings';
 import { PoliciesSettings } from './servicing/policies-settings';
 import { PurchaseSettings } from './servicing/purchase-settings';
@@ -74,12 +73,11 @@ export default async function SettingsPage() {
           <InsuranceSettings isSet={isSet} />
         </div>
       ))}
-      {/* Stage 3b: one slot per track (A payments, B top-up + renewal, C part release, D purchase, E EMI, F policies). */}
+      {/* Stage 3b: one slot per track with settings (A payments, B top-up + renewal, D purchase, E EMI, F policies; C has none — MMGC decided 1.4). */}
       {section(t('servicing.title'), t('servicing.desc'), (
         <div className="space-y-6">
           <PaymentsSettings isSet={isSet} />
           <TopUpRenewalSettings isSet={isSet} />
-          <PartReleaseSettings isSet={isSet} />
           <PurchaseSettings isSet={isSet} />
           <EmiSettings isSet={isSet} />
           <PoliciesSettings isSet={isSet} />

@@ -3,7 +3,6 @@ import type { Role } from '@mmgc/domain';
 import { hashPin } from '../auth/pin';
 import { encryptSecret } from '../crypto';
 import type { Actor } from '../permissions';
-import { MMGC_ANSWERED_SETTINGS } from '../settings/mmgc-configuration';
 import { STAGE3B_REQUIRED_SETTING_KEYS } from '../settings/registry';
 
 export async function seedBranch(db: Db, code = 'HO') {
@@ -58,21 +57,15 @@ export async function makeStaff(
 export type Stage3bRequiredSettingKey = (typeof STAGE3B_REQUIRED_SETTING_KEYS)[number];
 
 /**
- * Stage 3b: a value for every required 3b setting — MMGC's answer where there is one (MMGC_ANSWERED_SETTINGS), else a
- * TEST value (not an MMGC rule). Tests and the E2E seed (seedStage3bSettings) save them explicitly; a spec that changes
+ * Stage 3b: a TEST value for every required 3b setting (each is still TBC with MMGC, so none is an MMGC rule). Tests and the E2E seed (seedStage3bSettings) save them explicitly; a spec that changes
  * one restores it.
  */
 export const STAGE3B_TEST_SETTINGS: Record<Stage3bRequiredSettingKey, unknown> = {
-  'payments.overpayment': MMGC_ANSWERED_SETTINGS['payments.overpayment'],
   'payments.backdate': { maxDaysBack: 3 },
   'payments.upiVpa': 'mmgc.test@okbank',
-  'servicing.interestClearing.topUp': MMGC_ANSWERED_SETTINGS['servicing.interestClearing.topUp'],
-  'servicing.interestClearing.partRelease': 'ADD_TO_RELEASE_PAYMENT',
-  'servicing.partRelease': MMGC_ANSWERED_SETTINGS['servicing.partRelease'],
   'servicing.topUp': { tenure: 'KEEP_MATURITY', minimumDaysOnTopUp: 'NOT_APPLY' },
-  'servicing.renewal.unpaidInterest': MMGC_ANSWERED_SETTINGS['servicing.renewal.unpaidInterest'],
-  'servicing.renewal.numbering': MMGC_ANSWERED_SETTINGS['servicing.renewal.numbering'],
   'servicing.renewal.scheme': 'ANY_ACTIVE',
+  'servicing.renewal.oldLoanClosingRules': 'NOT_APPLY',
   'purchase.deductions': {
     STONE_WEIGHT: { kind: 'PERCENT_OF_VALUE', bps: 100 },
     PURITY_ADJUSTMENT: { kind: 'PERCENT_OF_VALUE', bps: 50 },

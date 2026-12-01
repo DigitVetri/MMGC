@@ -82,8 +82,9 @@ export const REQUEST_TYPE_REGISTRY: Record<RequestType, RequestTypeEntry> = {
   LOAN_RENEWAL: {
     type: 'LOAN_RENEWAL', dataSchema: STAGE3B_REQUEST_DATA_SCHEMAS.LOAN_RENEWAL, raisePermission: 'renewal.request', appraisal: 'NONE', loan: 'REQUIRED', amount: 'REQUIRED',
     assertDataMatches(data, cols) {
-      const d = data as { newPrincipalPaise: string; loanId: string };
-      if (d.newPrincipalPaise !== cols.amountPaise) fail('amountPaise', 'The renewal amount does not match the request');
+      // The request's amount is the new loan's principal (the carried principal: MMGC 1.5 — interest is paid, never added).
+      const d = data as { carriedPrincipalPaise: string; loanId: string };
+      if (d.carriedPrincipalPaise !== cols.amountPaise) fail('amountPaise', 'The renewal amount does not match the request');
       sameLoan(d.loanId, cols);
     },
     returnedHref: (id) => `/loans/renew?request=${id}`, resubmit: 'OWN_SERVICE', payoutPurpose: null, owner: '3b-b',

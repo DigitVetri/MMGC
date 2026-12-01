@@ -1,7 +1,8 @@
-// MMGC's configuration (product owner, "MMGC answers" 1 Dec 2026 — docs/decisions-2026-11-28-later-stages.md). These are
-// MMGC's CHOSEN values for required settings, saved by the bootstrap (pnpm db:seed) and used by the dev / E2E seeds.
-// They are not code defaults: the registry keeps every one required with no default, an MD can change each in Settings,
-// and the bootstrap never overwrites a value an MD already saved.
+// MMGC's configuration (product owner, "MMGC answers" 1 Dec 2026 — docs/decisions-2026-11-28-later-stages.md, answers 2.5
+// and 2.7, which say "set it in the seed / bootstrap configuration"). These are MMGC's CHOSEN values for required
+// settings, saved by the bootstrap (pnpm db:seed) and used by the dev / E2E seeds. They are not code defaults: the
+// registry keeps each required with no default, an MD can change each in Settings, and the bootstrap never overwrites a
+// value an MD already saved. (The servicing rules MMGC decided — 1.2 to 1.6 — are not settings at all.)
 import { desc, eq, settings, type DbOrTx } from '@mmgc/db';
 import { recordAudit } from '../audit';
 import { parseSettingValue, type RequiredSettingKey, type SettingValue } from './registry';
@@ -19,16 +20,6 @@ export const MMGC_ANSWERED_SETTINGS = {
   },
   /** Answer 2.7: flagged customers (KYC incomplete or not verified) — new loans are blocked. */
   'customers.flaggedLoanPolicy': 'BLOCK',
-  /** Answer 1.2: the customer chooses credit or a refund for an overpayment; the counter asks every time. */
-  'payments.overpayment': 'CUSTOMER_CHOOSES_CREDIT_OR_REFUND',
-  /** Answer 1.3: interest need not be cleared first; a top-up pays out net of the interest due. */
-  'servicing.interestClearing.topUp': 'DEDUCT_FROM_TOPUP',
-  /** Answer 1.4: the remaining gold stays within the scheme's maximum LTV at today's approved rate (3a eligibility). */
-  'servicing.partRelease': { rule: 'REMAINING_ELIGIBLE_COVERS_OUTSTANDING' },
-  /** Answer 1.5: unpaid interest is paid before renewal, never capitalised. */
-  'servicing.renewal.unpaidInterest': 'MUST_PAY',
-  /** Answer 1.6: a renewal gets a new loan number linked to the old one. */
-  'servicing.renewal.numbering': 'NEW_SUB_HEAD',
 } as const satisfies { [K in RequiredSettingKey]?: NonNullable<SettingValue<K>> };
 export type MmgcAnsweredSettingKey = keyof typeof MMGC_ANSWERED_SETTINGS;
 

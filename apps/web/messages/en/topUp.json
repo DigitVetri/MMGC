@@ -5,7 +5,7 @@
   "eligibleSubtitle": "Loans whose gold now allows a top-up, at the latest approved rate.",
   "settings": {
     "title": "Top-up and renewal",
-    "desc": "How unpaid interest, tenure and minimum days are handled at a top-up and a renewal. Each money rule must be set by an MD."
+    "desc": "Whether a top-up keeps the maturity date and the minimum days, which schemes a renewal may use, and whether the closing rules apply to the old loan. Each money rule must be set by an MD."
   },
   "actionItems": {
     "offer": "{customer} can top up loan {subHead} by up to {amount}."

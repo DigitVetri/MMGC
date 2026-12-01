@@ -26,7 +26,10 @@
     "INTEREST": "Interest",
     "PENAL": "Penal",
     "MINIMUM_DAYS": "Minimum days (closing)",
-    "ROUNDING": "Rounding (included in interest)"
+    "ROUNDING": "Rounding (included in interest)",
+    "PAYMENT": "Paid",
+    "ADJUSTMENT": "Adjustment (customer credit or a correction)",
+    "TOP_UP_DEDUCTION": "Taken from the top-up"
   },
   "liveTotal": "Sample total due: {total}"
 }

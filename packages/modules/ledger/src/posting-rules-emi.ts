@@ -1,5 +1,5 @@
 // Owner: 3b track E. EMI loan postings — pure, balanced. Replace the bodies, keep the signatures.
-import { notImplemented3b, type FeeChargeKind, type LedgerTransactionDraft } from '@mmgc/domain';
+import { notImplemented3b, type FeeKind, type LedgerTransactionDraft } from '@mmgc/domain';
 import type { LoanPostingContext } from './posting-rules-payment';
 
 /**
@@ -19,7 +19,7 @@ export function postEmiDisbursal(_input: EmiDisbursalPostingInput): LedgerTransa
 /** An EMI charge (FEE_CHARGE event): DR fee receivable / CR fee income. kind FEE_CHARGE, source { type: 'loan_event', id }. */
 export interface FeeChargePostingInput extends LoanPostingContext {
   loanEventId: string;
-  fee: FeeChargeKind;
+  fee: FeeKind;
   amountPaise: bigint;
 }
 export function postFeeCharge(_input: FeeChargePostingInput): LedgerTransactionDraft {

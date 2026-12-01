@@ -2,10 +2,11 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { and, eq, sql } from 'drizzle-orm';
 import {
-  ACCOUNT_KIND_TYPES, DEFAULT_STAGE3B_CHAINS, chainDefinitionSchema, emiSchemeConfigSchema, type AccountKind,
+  ACCOUNT_KIND_TYPES, DEFAULT_STAGE3B_CHAINS, MMGC_STANDARD_SCHEME_CHOICES, assertBookableSchemeConfig, chainDefinitionSchema, emiSchemeConfigSchema,
+  parseStoredSchemeConfig, type AccountKind,
 } from '@mmgc/domain';
 import {
-  TEST_EMI_SCHEME_CONFIG, createTestDb, insertTestEmiScheme, insertTestGoldLot, insertTestScheme, type TestDb,
+  TEST_EMI_SCHEME_CONFIG, TEST_SCHEME_CONFIG_V2_MMGC, createTestDb, insertTestEmiScheme, insertTestGoldLot, insertTestScheme, type TestDb,
 } from './testing';
 import type { DbOrTx } from './client';
 import {
@@ -61,20 +62,38 @@ const goldLoan = async () => {
 
 const today = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
 
-/** A payment with its PAYMENT event and a balanced PAYMENT posting, in one transaction. */
-const pay = (db: DbOrTx, loanId: string, over: Partial<typeof payments.$inferInsert> = {}, eventDate = today()) =>
+/** The engine's PAYMENT payload (domain paymentPayloadSchema) for a CASH payment of `amount` split as given. */
+const paymentPayload = (paymentId: string, split: { interest?: bigint; penal?: bigint; principal?: bigint } = {}, amount?: bigint) => {
+  const interest = split.interest ?? 0n;
+  const penal = split.penal ?? 0n;
+  const principalPart = split.principal ?? 1000n;
+  const total = amount ?? interest + penal + principalPart;
+  const excess = total - interest - penal - principalPart;
+  return {
+    paymentId, mode: 'CASH', amountPaise: String(total),
+    split: { interestPaise: String(interest), penalPaise: String(penal), principalPaise: String(principalPart) },
+    excessPaise: String(excess), excessHandling: excess === 0n ? 'NONE' : 'CUSTOMER_CREDIT',
+  };
+};
+
+/**
+ * A payment with its PAYMENT event and a balanced PAYMENT posting, in one transaction. The event carries the engine's
+ * payload for `amount` (all principal); `over` changes the receipt row only (so a mismatch can be tested).
+ */
+const pay = (db: DbOrTx, loanId: string, over: Partial<typeof payments.$inferInsert> = {}, eventDate = today(), amount = 1000n, payloadOver: object = {}) =>
   db.transaction(async (tx) => {
     const id = crypto.randomUUID();
     const [seq] = await tx.select({ s: sql<number>`coalesce(max(seq), 0)::int + 1` }).from(loanEvents).where(eq(loanEvents.loanId, loanId));
-    const [e] = await tx.insert(loanEvents).values({ loanId, seq: seq!.s, kind: 'PAYMENT', eventDate, principalPaise: 1000n, payload: { paymentId: id } }).returning();
+    const payload = { ...paymentPayload(id, { principal: amount }), mode: over.mode ?? 'CASH', ...payloadOver };
+    const [e] = await tx.insert(loanEvents).values({ loanId, seq: seq!.s, kind: 'PAYMENT', eventDate, principalPaise: amount, payload }).returning();
     const [x] = await tx.insert(ledgerTransactions).values({ kind: 'PAYMENT', businessDate: eventDate, narration: 'Payment', branchId, sourceType: 'payment', sourceId: id }).returning();
     await tx.insert(ledgerEntries).values([
-      { transactionId: x!.id, lineNo: 1, accountId: cash, side: 'DR', amountPaise: 1000n },
-      { transactionId: x!.id, lineNo: 2, accountId: principal, side: 'CR', amountPaise: 1000n },
+      { transactionId: x!.id, lineNo: 1, accountId: cash, side: 'DR', amountPaise: amount },
+      { transactionId: x!.id, lineNo: 2, accountId: principal, side: 'CR', amountPaise: amount },
     ]);
     const [p] = await tx.insert(payments).values({
-      id, receiptNo: `GRC-R${String(++n).padStart(6, '0')}`, concernId, loanId, customerId, branchId, businessDate: eventDate, mode: 'CASH', amountPaise: 1000n,
-      interestPaise: 0n, penalPaise: 0n, principalPaise: 1000n, feesPaise: 0n, excessPaise: 0n, receivedBy: ops, loanEventId: e!.id,
+      id, receiptNo: `GRC-R${String(++n).padStart(6, '0')}`, concernId, loanId, customerId, branchId, businessDate: eventDate, mode: 'CASH', amountPaise: amount,
+      interestPaise: 0n, penalPaise: 0n, principalPaise: amount, feesPaise: 0n, excessPaise: 0n, receivedBy: ops, loanEventId: e!.id,
       ledgerTransactionId: x!.id, ...over,
     }).returning();
     return p!;
@@ -99,6 +118,10 @@ describe('seeds', () => {
   });
   it('the test EMI config is a valid EMI scheme config', () => {
     expect(emiSchemeConfigSchema.safeParse(TEST_EMI_SCHEME_CONFIG).success).toBe(true);
+  });
+  it("the MMGC-standard test scheme carries MMGC's standard choices (3.1–3.6, 1.1) and is bookable", () => {
+    expect(TEST_SCHEME_CONFIG_V2_MMGC).toMatchObject(MMGC_STANDARD_SCHEME_CHOICES);
+    expect(() => assertBookableSchemeConfig(parseStoredSchemeConfig(TEST_SCHEME_CONFIG_V2_MMGC))).not.toThrow();
   });
 });
 
@@ -129,7 +152,13 @@ describe('ledger accounts', () => {
 describe('payments', () => {
   it('the split adds up; UPI / BANK need a reference used once among live payments; never deleted', async () => {
     const l = await goldLoan();
-    await expect(pay(t.db, l.id, { principalPaise: 999n })).rejects.toSatisfy(isCheckViolation);
+    // The receipt repeats its event: a different split or excess choice than the PAYMENT payload is refused.
+    await expect(pay(t.db, l.id, { principalPaise: 999n })).rejects.toSatisfy(isRaisedException);
+    await expect(pay(t.db, l.id, { principalPaise: 999n, interestPaise: 1n })).rejects.toSatisfy(isRaisedException);
+    // A receipt that repeats an event whose split does not add up is refused by the CHECK.
+    const short = { amountPaise: '1000', split: { interestPaise: '0', penalPaise: '0', principalPaise: '999' } };
+    await expect(pay(t.db, l.id, { amountPaise: 1000n, principalPaise: 999n }, today(), 999n, short)).rejects.toSatisfy(isCheckViolation);
+    await expect(pay(t.db, l.id, { principalPaise: 900n, excessPaise: 100n, excessHandling: 'REFUND' })).rejects.toSatisfy(isRaisedException);
     await expect(pay(t.db, l.id, { mode: 'UPI' })).rejects.toSatisfy(isCheckViolation);
     const p = await pay(t.db, l.id, { mode: 'UPI', reference: 'utr123456' });
     await expect(pay(t.db, l.id, { mode: 'BANK', reference: 'UTR123456' })).rejects.toSatisfy(isUniqueViolation);
@@ -139,9 +168,9 @@ describe('payments', () => {
     const l = await goldLoan();
     await t.db.insert(settings).values({ key: 'cash.limits', version: 1, value: { receiptBlockAtPaise: '1000', loanCashBlockAtPaise: '1000' }, createdBy: md });
     await expect(pay(t.db, l.id)).rejects.toSatisfy(isRaisedException); // 1000 = limit
-    await pay(t.db, l.id, { amountPaise: 999n, principalPaise: 999n });
+    await pay(t.db, l.id, {}, today(), 999n);
     await t.db.insert(settings).values({ key: 'cash.limits', version: 2, value: { receiptBlockAtPaise: 'x' }, createdBy: md });
-    await expect(pay(t.db, l.id, { amountPaise: 1n, principalPaise: 1n })).rejects.toSatisfy(isRaisedException);
+    await expect(pay(t.db, l.id, {}, today(), 1n)).rejects.toSatisfy(isRaisedException);
     await t.db.insert(settings).values({ key: 'cash.limits', version: 3, value: { receiptBlockAtPaise: '20000000', loanCashBlockAtPaise: '2000000' }, createdBy: md });
   });
   it('a payment dated before today needs its back-date request; a payment only gets marked reversed, once, by its reversal', async () => {
@@ -163,25 +192,83 @@ describe('payments', () => {
 });
 
 describe('loan events (3b kinds)', () => {
+  const closure = { reason: 'CLOSURE', closingRules: 'APPLY' };
+  const topUp = (amount: string, interest = '0') => ({
+    requestId: crypto.randomUUID(), amountPaise: amount, settled: { interestPaise: interest, penalPaise: '0' }, netPayoutPaise: String(BigInt(amount) - BigInt(interest)),
+    goldRateIds: [crypto.randomUUID()], rules: { tenure: 'KEEP_MATURITY', minimumDaysOnTopUp: 'NOT_APPLY' },
+  });
+  type Kind = typeof loanEvents.$inferInsert['kind'];
+  const evOn = (loanId: string) => (seq: number, kind: Kind, payload: object = {}, principalPaise = 0n, interestPaise = 0n) =>
+    t.db.insert(loanEvents).values({ loanId, seq, kind, eventDate: '2026-11-25', principalPaise, interestPaise, payload }).returning().then((r) => r[0]!);
+
   it('a reversal reverses an earlier servicing event once — never a reversal, disbursal or opening balance; nothing follows a closure', async () => {
     const l = await goldLoan();
+    const ev = evOn(l.id);
     const [d] = await t.db.select().from(loanEvents).where(eq(loanEvents.loanId, l.id));
-    const ev = (seq: number, kind: 'REVERSAL' | 'CLOSURE' | 'TOP_UP', payload: object = {}) =>
-      t.db.insert(loanEvents).values({ loanId: l.id, seq, kind, eventDate: '2026-11-25', payload }).returning().then((r) => r[0]!);
-    await expect(ev(2, 'REVERSAL', { reversesEventId: d!.id })).rejects.toSatisfy(isRaisedException);
-    const top = await ev(2, 'TOP_UP');
-    await expect(ev(3, 'TOP_UP', { reversesEventId: top.id })).rejects.toSatisfy(isRaisedException);
-    const r = await ev(3, 'REVERSAL', { reversesEventId: top.id });
-    await expect(ev(4, 'REVERSAL', { reversesEventId: top.id })).rejects.toSatisfy(isUniqueViolation);
-    await expect(ev(4, 'REVERSAL', { reversesEventId: r.id })).rejects.toSatisfy(isRaisedException);
-    const c = await ev(4, 'CLOSURE');
-    await expect(ev(5, 'TOP_UP')).rejects.toSatisfy(isRaisedException);
-    await ev(5, 'REVERSAL', { reversesEventId: c.id });
-    await ev(6, 'TOP_UP');
+    const rev = (id: string) => ({ reversesEventId: id, requestId: crypto.randomUUID(), reason: 'Wrong amount' });
+    await expect(ev(2, 'REVERSAL', rev(d!.id))).rejects.toSatisfy(isRaisedException);
+    const top = await ev(2, 'TOP_UP', topUp('50000', '1200'), 50_000n, 1_200n);
+    await expect(ev(3, 'TOP_UP', { ...topUp('1000'), reversesEventId: top.id }, 1_000n)).rejects.toSatisfy(isRaisedException);
+    const r = await ev(3, 'REVERSAL', rev(top.id));
+    await expect(ev(4, 'REVERSAL', rev(top.id))).rejects.toSatisfy(isUniqueViolation);
+    await expect(ev(4, 'REVERSAL', rev(r.id))).rejects.toSatisfy(isRaisedException);
+    const c = await ev(4, 'CLOSURE', closure);
+    await expect(ev(5, 'TOP_UP', topUp('1000'), 1_000n)).rejects.toSatisfy(isRaisedException);
+    await ev(5, 'REVERSAL', rev(c.id));
+    await ev(6, 'TOP_UP', topUp('1000'), 1_000n);
   });
-  it('fee charges are refused on gold loans', async () => {
+
+  it("the money columns repeat the payload (the engine's eventColumnsFor); a malformed amount is refused", async () => {
     const l = await goldLoan();
-    await expect(t.db.insert(loanEvents).values({ loanId: l.id, seq: 2, kind: 'FEE_CHARGE', eventDate: '2026-11-25', interestPaise: 100n })).rejects.toSatisfy(isRaisedException);
+    const ev = evOn(l.id);
+    const id = crypto.randomUUID();
+    await expect(ev(2, 'PAYMENT', paymentPayload(id, { interest: 300n, principal: 700n }), 700n, 0n)).rejects.toSatisfy(isRaisedException); // interest column missing
+    await expect(ev(2, 'PAYMENT', paymentPayload(id, { interest: 300n, principal: 700n }), 1_000n, 0n)).rejects.toSatisfy(isRaisedException);
+    await ev(2, 'PAYMENT', paymentPayload(id, { interest: 300n, penal: 50n, principal: 650n }), 650n, 300n); // penal stays in the payload
+    await expect(ev(3, 'TOP_UP', topUp('5000', '100'), 5_000n, 0n)).rejects.toSatisfy(isRaisedException);
+    await expect(ev(3, 'TOP_UP', { ...topUp('5000'), amountPaise: '5000.5' }, 5_000n)).rejects.toSatisfy(isRaisedException);
+    await expect(ev(3, 'ADJUSTMENT_OUT', { reason: 'OPENING_CORRECTION', requestId: crypto.randomUUID(), principalPaise: '100', interestPaise: '20' }, 100n, 0n))
+      .rejects.toSatisfy(isRaisedException);
+    await ev(3, 'ADJUSTMENT_OUT', { reason: 'OPENING_CORRECTION', requestId: crypto.randomUUID(), principalPaise: '100', interestPaise: '20' }, 100n, 20n);
+    await expect(ev(4, 'CLOSURE', closure, 1n)).rejects.toSatisfy(isRaisedException); // a closure moves no money
+    await expect(ev(4, 'RENEWAL', { direction: 'SIDEWAYS', requestId: crypto.randomUUID(), otherLoanId: crypto.randomUUID(), principalPaise: '1' }, 1n))
+      .rejects.toSatisfy(isRaisedException);
+  });
+
+  it("a renewed loan starts with its RENEWAL IN (seq 1, naming the old loan), which is never reversed; then its terms are frozen", async () => {
+    const old = await goldLoan();
+    const request = crypto.randomUUID();
+    const { renewed } = await t.db.transaction(async (tx) => {
+      await tx.insert(loanEvents).values({ loanId: old.id, seq: 2, kind: 'RENEWAL', eventDate: '2026-11-30', principalPaise: 1_000_000n,
+        payload: { direction: 'OUT', requestId: request, otherLoanId: crypto.randomUUID(), principalPaise: '1000000' } });
+      await tx.update(loans).set({ status: 'CLOSED' }).where(eq(loans.id, old.id));
+      const [nl] = await tx.insert(loans).values({
+        customerId, concernId, type: 'GOLD', subHead: `GRC T${++n}`, principalPaise: 1_000_000n, source: 'NATIVE', loanDate: '2026-11-30', renewedFromLoanId: old.id, ...gold,
+      }).returning();
+      return { renewed: nl! };
+    });
+    const ev = evOn(renewed.id);
+    const into = (otherLoanId: string) => ({ direction: 'IN', requestId: request, otherLoanId, principalPaise: '1000000' });
+    await expect(ev(1, 'RENEWAL', into(crypto.randomUUID()), 1_000_000n)).rejects.toSatisfy(isRaisedException); // names another loan
+    await expect(ev(2, 'RENEWAL', into(old.id), 1_000_000n)).rejects.toSatisfy(isRaisedException); // not the first event
+    await expect(ev(1, 'PAYMENT', paymentPayload(crypto.randomUUID()), 1_000n)).rejects.toSatisfy(isRaisedException); // nothing before the start
+    const start = await ev(1, 'RENEWAL', into(old.id), 1_000_000n);
+    await ev(2, 'PAYMENT', paymentPayload(crypto.randomUUID()), 1_000n);
+    await expect(ev(3, 'REVERSAL', { reversesEventId: start.id, requestId: crypto.randomUUID(), reason: 'Undo renewal' })).rejects.toSatisfy(isRaisedException);
+    await expect(t.db.update(loans).set({ principalPaise: 1n }).where(eq(loans.id, renewed.id))).rejects.toSatisfy(isRaisedException);
+    // A loan that is not a renewal never starts with a RENEWAL IN.
+    const plain = (await t.db.insert(loans).values({ customerId, concernId, type: 'GOLD', subHead: `GRC T${++n}`, principalPaise: 5n, source: 'NATIVE', ...gold }).returning())[0]!;
+    await expect(evOn(plain.id)(1, 'RENEWAL', into(old.id), 1_000_000n)).rejects.toSatisfy(isRaisedException);
+  });
+
+  it('fee charges (columns 0 / 0, amount in the payload) are refused on gold loans and taken on EMI loans', async () => {
+    const fee = { feeKind: 'BOUNCE', amountPaise: '50000', instalmentNo: 1 };
+    await expect(evOn((await goldLoan()).id)(2, 'FEE_CHARGE', fee)).rejects.toSatisfy(isRaisedException);
+    const emi = await insertTestEmiScheme(t.db, concernId, 'UNSECURED');
+    const [u] = await t.db.insert(loans).values({ customerId, concernId, type: 'UNSECURED', subHead: `UNS-T${++n}`, principalPaise: 100_000n, source: 'NATIVE', ...emi }).returning();
+    await evOn(u!.id)(1, 'DISBURSAL', {}, 100_000n);
+    await expect(evOn(u!.id)(2, 'FEE_CHARGE', fee, 0n, 50_000n)).rejects.toSatisfy(isRaisedException);
+    await evOn(u!.id)(2, 'FEE_CHARGE', fee);
   });
 });
 

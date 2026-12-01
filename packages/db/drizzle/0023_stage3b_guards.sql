@@ -88,6 +88,16 @@ BEGIN
      OR e.payload->>'paymentId' IS DISTINCT FROM NEW.id::text THEN
     RAISE EXCEPTION 'payments: the loan event must be this payment''s PAYMENT event on its business date' USING ERRCODE = 'P0001';
   END IF;
+  -- The receipt repeats its event's payload: mode, amount, split (fees: EMI loans only), excess and the customer's choice.
+  IF e.payload->>'mode' IS DISTINCT FROM NEW.mode::text OR e.payload->>'amountPaise' IS DISTINCT FROM NEW.amount_paise::text
+     OR e.payload#>>'{split,interestPaise}' IS DISTINCT FROM NEW.interest_paise::text
+     OR e.payload#>>'{split,principalPaise}' IS DISTINCT FROM NEW.principal_paise::text
+     OR coalesce(e.payload#>>'{split,penalPaise}', '0') IS DISTINCT FROM NEW.penal_paise::text
+     OR coalesce(e.payload#>>'{split,feesPaise}', '0') IS DISTINCT FROM NEW.fees_paise::text
+     OR e.payload->>'excessPaise' IS DISTINCT FROM NEW.excess_paise::text
+     OR e.payload->>'excessHandling' IS DISTINCT FROM coalesce(NEW.excess_handling, 'NONE') THEN
+    RAISE EXCEPTION 'payments: the receipt must repeat its PAYMENT event (mode, amount, split, excess and what the customer chose)' USING ERRCODE = 'P0001';
+  END IF;
   IF NEW.business_date > (now() AT TIME ZONE 'Asia/Kolkata')::date THEN
     RAISE EXCEPTION 'payments: a payment cannot be dated in the future' USING ERRCODE = 'P0001';
   END IF;
@@ -140,54 +150,117 @@ $$;
 --> statement-breakpoint
 CREATE TRIGGER payments_guard BEFORE UPDATE ON payments FOR EACH ROW EXECUTE FUNCTION payments_guard();
 --> statement-breakpoint
--- (C3) Loan events (3b kinds): a REVERSAL reverses an earlier event of the same loan that is not a REVERSAL, DISBURSAL
--- or OPENING_BALANCE (one per event: index loan_events_one_reversal_per_event); FEE_CHARGE only on non-gold (EMI) loans;
--- servicing events only after the loan's start event; nothing after a CLOSURE except a REVERSAL of it.
+-- (C3) Loan events (3b kinds). The money columns of a servicing event repeat its payload, by the engine's one mapping
+-- (domain eventColumnsFor): PAYMENT / ADJUSTMENT_IN split.principalPaise / split.interestPaise; ADJUSTMENT_OUT
+-- principalPaise / interestPaise; TOP_UP amountPaise / settled.interestPaise; RENEWAL principalPaise / 0; PART_RELEASE,
+-- CLOSURE, REVERSAL, FEE_CHARGE 0 / 0. A loan starts with its DISBURSAL, its OPENING_BALANCE or (a renewed loan) its
+-- RENEWAL IN at seq 1, naming the loan it renews; every other servicing event comes after the start; nothing follows a
+-- CLOSURE except a REVERSAL of it. A REVERSAL reverses an earlier event of the same loan that is not a REVERSAL,
+-- DISBURSAL, OPENING_BALANCE or RENEWAL IN (one per event: index loan_events_one_reversal_per_event). FEE_CHARGE only
+-- on non-gold (EMI) loans.
+CREATE FUNCTION loan_event_paise(v text, what text) RETURNS bigint LANGUAGE plpgsql IMMUTABLE SET search_path = public, pg_temp AS $$
+BEGIN
+  IF v IS NULL OR v !~ '^(0|[1-9][0-9]{0,17})$' THEN
+    RAISE EXCEPTION 'loan_events: the payload''s % must be paise written as a whole number', what USING ERRCODE = 'P0001';
+  END IF;
+  RETURN v::bigint;
+END
+$$;
+--> statement-breakpoint
 CREATE FUNCTION loan_events_3b_before_insert() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 DECLARE
   target loan_events%ROWTYPE;
-  ltype text;
+  l loans%ROWTYPE;
+  k text := NEW.kind::text;
+  p jsonb := NEW.payload;
+  exp_principal bigint;
+  exp_interest bigint;
+  renewal_in boolean := NEW.kind::text = 'RENEWAL' AND NEW.payload->>'direction' = 'IN';
 BEGIN
-  IF NEW.kind::text IN ('OPENING_BALANCE', 'DISBURSAL') THEN
+  IF k IN ('OPENING_BALANCE', 'DISBURSAL', 'INTEREST_CHARGE', 'PENAL_CHARGE', 'WAIVER') THEN
+    IF p ? 'reversesEventId' THEN
+      RAISE EXCEPTION 'loan_events: only a reversal names an event it reverses' USING ERRCODE = 'P0001';
+    END IF;
     RETURN NEW;
   END IF;
-  IF NEW.kind::text IN ('PAYMENT', 'TOP_UP', 'PART_RELEASE', 'RENEWAL', 'CLOSURE', 'REVERSAL', 'ADJUSTMENT_IN', 'ADJUSTMENT_OUT', 'FEE_CHARGE')
-     AND NOT EXISTS (SELECT 1 FROM loan_events WHERE loan_id = NEW.loan_id AND kind::text IN ('DISBURSAL', 'OPENING_BALANCE')) THEN
-    RAISE EXCEPTION 'loan_events: a % needs the loan''s disbursal or opening balance first', NEW.kind USING ERRCODE = 'P0001';
+  -- The payload → columns mapping (eventColumnsFor).
+  CASE k
+    WHEN 'PAYMENT', 'ADJUSTMENT_IN' THEN
+      exp_principal := loan_event_paise(p #>> '{split,principalPaise}', 'split.principalPaise');
+      exp_interest := loan_event_paise(p #>> '{split,interestPaise}', 'split.interestPaise');
+    WHEN 'ADJUSTMENT_OUT' THEN
+      exp_principal := loan_event_paise(p ->> 'principalPaise', 'principalPaise');
+      exp_interest := loan_event_paise(p ->> 'interestPaise', 'interestPaise');
+    WHEN 'TOP_UP' THEN
+      exp_principal := loan_event_paise(p ->> 'amountPaise', 'amountPaise');
+      exp_interest := loan_event_paise(p #>> '{settled,interestPaise}', 'settled.interestPaise');
+    WHEN 'RENEWAL' THEN
+      IF p->>'direction' IS NULL OR p->>'direction' NOT IN ('OUT', 'IN') THEN
+        RAISE EXCEPTION 'loan_events: a renewal is OUT (the old loan) or IN (the new loan)' USING ERRCODE = 'P0001';
+      END IF;
+      exp_principal := loan_event_paise(p ->> 'principalPaise', 'principalPaise');
+      exp_interest := 0;
+    ELSE
+      exp_principal := 0;
+      exp_interest := 0;
+  END CASE;
+  IF NEW.principal_paise <> exp_principal OR NEW.interest_paise <> exp_interest THEN
+    RAISE EXCEPTION 'loan_events: a % event''s amounts (% / % paise) must be its payload''s (% / % paise)', k, NEW.principal_paise, NEW.interest_paise,
+      exp_principal, exp_interest USING ERRCODE = 'P0001';
   END IF;
-  IF NEW.kind::text <> 'REVERSAL' AND EXISTS (
+  -- The start of the loan.
+  IF renewal_in THEN
+    SELECT * INTO l FROM loans WHERE id = NEW.loan_id;
+    IF NEW.seq <> 1 OR l.renewed_from_loan_id IS NULL OR p->>'otherLoanId' IS DISTINCT FROM l.renewed_from_loan_id::text THEN
+      RAISE EXCEPTION 'loan_events: a renewal IN is the first event of the new loan and names the loan it renews' USING ERRCODE = 'P0001';
+    END IF;
+  ELSIF NOT EXISTS (SELECT 1 FROM loan_events WHERE loan_id = NEW.loan_id
+                      AND (kind::text IN ('DISBURSAL', 'OPENING_BALANCE') OR (kind::text = 'RENEWAL' AND payload->>'direction' = 'IN'))) THEN
+    RAISE EXCEPTION 'loan_events: a % needs the loan''s disbursal, opening balance or renewal first', k USING ERRCODE = 'P0001';
+  END IF;
+  IF k <> 'REVERSAL' AND EXISTS (
     SELECT 1 FROM loan_events c WHERE c.loan_id = NEW.loan_id AND c.kind::text = 'CLOSURE'
       AND NOT EXISTS (SELECT 1 FROM loan_events x WHERE x.loan_id = NEW.loan_id AND x.payload->>'reversesEventId' = c.id::text)) THEN
     RAISE EXCEPTION 'loan_events: the loan is closed; only a reversal of its closure may follow' USING ERRCODE = 'P0001';
   END IF;
-  IF NEW.kind::text = 'REVERSAL' THEN
-    IF NOT (NEW.payload ? 'reversesEventId') OR (NEW.payload->>'reversesEventId') !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN
+  IF k = 'REVERSAL' THEN
+    IF NOT (p ? 'reversesEventId') OR (p->>'reversesEventId') !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN
       RAISE EXCEPTION 'loan_events: a reversal names the event it reverses' USING ERRCODE = 'P0001';
     END IF;
-    SELECT * INTO target FROM loan_events WHERE id = (NEW.payload->>'reversesEventId')::uuid;
+    SELECT * INTO target FROM loan_events WHERE id = (p->>'reversesEventId')::uuid;
     IF NOT FOUND OR target.loan_id <> NEW.loan_id OR target.seq >= NEW.seq THEN
       RAISE EXCEPTION 'loan_events: a reversal reverses an earlier event of the same loan' USING ERRCODE = 'P0001';
     END IF;
-    IF target.kind::text IN ('REVERSAL', 'DISBURSAL', 'OPENING_BALANCE') THEN
-      RAISE EXCEPTION 'loan_events: a % cannot be reversed', target.kind USING ERRCODE = 'P0001';
+    IF target.kind::text IN ('REVERSAL', 'DISBURSAL', 'OPENING_BALANCE') OR (target.kind::text = 'RENEWAL' AND target.payload->>'direction' = 'IN') THEN
+      RAISE EXCEPTION 'loan_events: a % cannot be reversed', CASE WHEN target.kind::text = 'RENEWAL' THEN 'renewed loan''s start' ELSE target.kind::text END USING ERRCODE = 'P0001';
     END IF;
-  ELSIF NEW.payload ? 'reversesEventId' THEN
+  ELSIF p ? 'reversesEventId' THEN
     RAISE EXCEPTION 'loan_events: only a reversal names an event it reverses' USING ERRCODE = 'P0001';
   END IF;
-  IF NEW.kind::text = 'FEE_CHARGE' THEN
-    SELECT type::text INTO ltype FROM loans WHERE id = NEW.loan_id;
-    IF ltype = 'GOLD' THEN
-      RAISE EXCEPTION 'loan_events: fee charges are for EMI loans; a gold loan charges interest and penal' USING ERRCODE = 'P0001';
-    END IF;
-    IF NEW.interest_paise <= 0 OR NEW.principal_paise <> 0 THEN
-      RAISE EXCEPTION 'loan_events: a fee charge carries its amount (more than zero) and no principal' USING ERRCODE = 'P0001';
-    END IF;
+  IF k = 'FEE_CHARGE' AND (SELECT type::text FROM loans WHERE id = NEW.loan_id) = 'GOLD' THEN
+    RAISE EXCEPTION 'loan_events: fee charges are for EMI loans; a gold loan charges interest and penal' USING ERRCODE = 'P0001';
   END IF;
   RETURN NEW;
 END
 $$;
 --> statement-breakpoint
 CREATE TRIGGER loan_events_3b_before_insert BEFORE INSERT ON loan_events FOR EACH ROW EXECUTE FUNCTION loan_events_3b_before_insert();
+--> statement-breakpoint
+-- (C3b) A booked loan's terms never change (0019) — now also for a renewed loan, whose start is its RENEWAL IN.
+CREATE OR REPLACE FUNCTION loans_booked_terms_frozen() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+BEGIN
+  IF OLD.source = 'NATIVE'
+     AND (NEW.source IS DISTINCT FROM OLD.source OR NEW.concern_id IS DISTINCT FROM OLD.concern_id
+       OR NEW.scheme_id IS DISTINCT FROM OLD.scheme_id OR NEW.scheme_version IS DISTINCT FROM OLD.scheme_version
+       OR NEW.principal_paise IS DISTINCT FROM OLD.principal_paise OR NEW.loan_date IS DISTINCT FROM OLD.loan_date
+       OR NEW.appraisal_id IS DISTINCT FROM OLD.appraisal_id OR NEW.agreement_template_id IS DISTINCT FROM OLD.agreement_template_id)
+     AND EXISTS (SELECT 1 FROM loan_events WHERE loan_id = OLD.id
+                   AND (kind::text = 'DISBURSAL' OR (kind::text = 'RENEWAL' AND payload->>'direction' = 'IN'))) THEN
+    RAISE EXCEPTION 'loans: a booked loan''s concern, scheme, principal, loan date, appraisal and agreement version cannot be changed' USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NEW;
+END
+$$;
 --> statement-breakpoint
 -- (C4) loans_native_scheme (as 0019 for gold) + Stage 3b: a non-gold native loan needs an EMI scheme version
 -- (schemaVersion 3, kind EMI); an EMI config never lends gold.

@@ -35,7 +35,8 @@ export async function deriveLoanBalances(
       schemeVersion: loans.schemeVersion,
     }).from(loans).where(inArray(loans.id, ids)),
     db.select({
-      loanId: loanEvents.loanId, seq: loanEvents.seq, kind: loanEvents.kind, eventDate: loanEvents.eventDate,
+      // id: a REVERSAL names the event it reverses (payload.reversesEventId), so the engine needs every event's id.
+      id: loanEvents.id, loanId: loanEvents.loanId, seq: loanEvents.seq, kind: loanEvents.kind, eventDate: loanEvents.eventDate,
       principalPaise: loanEvents.principalPaise, interestPaise: loanEvents.interestPaise, payload: loanEvents.payload,
     }).from(loanEvents).where(inArray(loanEvents.loanId, ids)).orderBy(asc(loanEvents.loanId), asc(loanEvents.seq)),
   ]);

@@ -1,6 +1,8 @@
-// Stage 3b settings (plan §2 "Settings"; MMGC answers 1 Dec 2026): every money rule is a required MD setting with no
-// default — while unset each refuses through getRequiredSetting with its own plain message. Answered rules are saved by
-// the bootstrap (applyMmgcConfiguration), never by the registry. Operational placeholders keep a default.
+// Stage 3b settings (plan §2 "Settings"; MMGC answers 1 Dec 2026): every money rule MMGC has not decided (TBC) is a
+// required MD setting with no default — while unset each refuses through getRequiredSetting with its own plain message.
+// Rules MMGC decided (1.2–1.6) are not settings: the engine implements only the decided rule. MMGC's configuration
+// answers (2.5, 2.7) are saved by the bootstrap (applyMmgcConfiguration), never by the registry. Operational
+// placeholders keep a default.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { auditLog, eq, settings } from '@mmgc/db';
@@ -17,7 +19,20 @@ describe('Stage 3b setting keys', () => {
       expect(SETTINGS[k].default, k).toBeNull();
       expect(SETTINGS[k].notSetMessage, k).toMatch(/^An MD must .+ in Settings/);
     }
-    expect(STAGE3B_REQUIRED_SETTING_KEYS).toHaveLength(14);
+    expect([...STAGE3B_REQUIRED_SETTING_KEYS].sort()).toEqual([
+      'ledger.interestRecognition', 'payments.backdate', 'payments.upiVpa', 'purchase.deductionAccounting', 'purchase.deductions',
+      'purchase.shortfall', 'servicing.renewal.oldLoanClosingRules', 'servicing.renewal.scheme', 'servicing.topUp',
+    ]);
+  });
+  it('rules MMGC decided (1.2 overpayment, 1.3 interest clearing, 1.4 part release, 1.5 / 1.6 renewal) are not settings', () => {
+    for (const k of ['payments.overpayment', 'servicing.interestClearing.topUp', 'servicing.interestClearing.partRelease', 'servicing.partRelease',
+      'servicing.renewal.unpaidInterest', 'servicing.renewal.numbering']) expect(Object.keys(SETTINGS), k).not.toContain(k);
+  });
+  it("servicing.topUp is the engine's topUpRulesSchema; the renewal keys are the engine's choices", () => {
+    expect(parseSettingValue('servicing.topUp', { tenure: 'KEEP_MATURITY', minimumDaysOnTopUp: 'APPLY' })).toEqual({ tenure: 'KEEP_MATURITY', minimumDaysOnTopUp: 'APPLY' });
+    expect(() => parseSettingValue('servicing.topUp', { tenure: 'KEEP_MATURITY' })).toThrow(ValidationError);
+    expect(parseSettingValue('servicing.renewal.oldLoanClosingRules', 'NOT_APPLY')).toBe('NOT_APPLY');
+    expect(() => parseSettingValue('servicing.renewal.scheme', 'SAME_SCHEME')).toThrow(ValidationError);
   });
   it('operational placeholders keep a default (listed in the contract report)', () => {
     expect(Object.fromEntries(STAGE3B_PLACEHOLDER_SETTING_KEYS.map((k) => [k, SETTINGS[k].default]))).toEqual({
@@ -30,12 +45,12 @@ describe('Stage 3b setting keys', () => {
       expect(() => parseSettingValue(k, STAGE3B_TEST_SETTINGS[k]), k).not.toThrow();
       expect(() => parseSettingValue(k, null), k).toThrow(ValidationError);
     }
-    expect(() => parseSettingValue('servicing.partRelease', { rule: 'REMAINING_LTV_AT_MOST' })).toThrow(ValidationError); // LTV required
     expect(() => parseSettingValue('purchase.deductions', { STONE_WEIGHT: { kind: 'FIXED', paise: '0' } })).toThrow(ValidationError); // every line
     expect(() => parseSettingValue('payments.upiVpa', 'not a vpa')).toThrow(ValidationError);
   });
   it("MMGC's answered values are valid settings of their keys", () => {
     for (const [k, v] of Object.entries(MMGC_ANSWERED_SETTINGS)) expect(() => parseSettingValue(k as keyof typeof MMGC_ANSWERED_SETTINGS, v), k).not.toThrow();
+    expect(Object.keys(MMGC_ANSWERED_SETTINGS).sort()).toEqual(['customers.flaggedLoanPolicy', 'org.roleDepartments']);
     // 2.6: Field Runner is not in MMGC's list, so it gets no department (never guessed).
     expect(Object.keys(MMGC_ANSWERED_SETTINGS['org.roleDepartments'])).not.toContain('FIELD_RUNNER');
   });
@@ -60,7 +75,7 @@ describe('Stage 3b settings in the database', () => {
     const saved = await applyMmgcConfiguration(t.db, md.id);
     expect(saved).not.toContain('customers.flaggedLoanPolicy');
     expect(await getSetting(t.db, 'customers.flaggedLoanPolicy')).toBe('WARN');
-    expect(await getSetting(t.db, 'servicing.renewal.unpaidInterest')).toBe('MUST_PAY');
+    expect(await getSetting(t.db, 'customers.flaggedLoanPolicy')).toBe('WARN');
     expect(await getSetting(t.db, 'org.roleDepartments')).toMatchObject({ MD: 'LEADERSHIP', OH: 'OPERATIONS', IT_ADMIN: 'IT' });
     expect(await applyMmgcConfiguration(t.db, md.id)).toEqual([]);
     const audits = await t.db.select().from(auditLog).where(eq(auditLog.action, 'settings.mmgc_configuration'));

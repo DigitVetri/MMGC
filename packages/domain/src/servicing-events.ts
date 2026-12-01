@@ -1,0 +1,357 @@
+// Owner: 3b engine (contracts part 2). The servicing events of a gold loan and their payloads (pure types + zod schemas).
+// The schema agent maps these onto loan_events (kind enum + payload jsonb) — see the mapping notes on each schema.
+//
+// Rules every servicing event follows (the engine re-checks them; a row that breaks one makes the loan UNREADABLE EVENTS):
+// - Money columns are never negative: the kind says the direction. principal_paise / interest_paise of a row must equal
+//   eventColumnsFor(kind, payload) — the payload is the full record, the columns repeat it for SQL totals.
+// - A correction is a new event (REVERSAL, ADJUSTMENT_IN / ADJUSTMENT_OUT), never an edit.
+// - Choices that change money at the time of the event (top-up tenure, closing rules on a renewal) are stored in the
+//   event, so the loan re-derives the same figures years later even if the MD's settings change.
+import { z } from 'zod';
+import { LOAN_EVENT_KINDS, type LoanEventKind } from './loan-balance';
+import type { SchemeConfigV2Input } from './scheme-v2';
+import { paiseString, positivePaiseString } from './validators';
+
+/**
+ * Event kinds the servicing engine reads: the 3a kinds plus REVERSAL and FEE_CHARGE. Contracts part 1 appended the two
+ * at the END of LOAN_EVENT_KINDS / the Postgres enum `loan_event_kind` (migration 0022; enums only grow), so this is an
+ * alias of the stored kinds.
+ */
+export const ENGINE_EVENT_KINDS = LOAN_EVENT_KINDS;
+export type EngineEventKind = LoanEventKind;
+export const NEW_3B_EVENT_KINDS = ['REVERSAL', 'FEE_CHARGE'] as const satisfies readonly EngineEventKind[];
+
+/** The kinds a gold loan's servicing produces (3b). */
+export const SERVICING_EVENT_KINDS = [
+  'PAYMENT', 'TOP_UP', 'PART_RELEASE', 'RENEWAL', 'CLOSURE', 'REVERSAL', 'ADJUSTMENT_IN', 'ADJUSTMENT_OUT', 'FEE_CHARGE',
+] as const satisfies readonly EngineEventKind[];
+export type ServicingEventKind = (typeof SERVICING_EVENT_KINDS)[number];
+
+/** A REVERSAL may not reverse these (DB trigger repeats it): the start of a loan, or another reversal. */
+export const NOT_REVERSIBLE_KINDS = ['REVERSAL', 'DISBURSAL', 'OPENING_BALANCE'] as const satisfies readonly EngineEventKind[];
+
+/** Kinds the gold servicing engine refuses: FEE_CHARGE is for EMI loans only; the rest are not part of 3b. */
+export const GOLD_ENGINE_REFUSED_KINDS = ['FEE_CHARGE', 'INTEREST_CHARGE', 'PENAL_CHARGE', 'WAIVER'] as const satisfies readonly EngineEventKind[];
+
+// ---------- the money split (one shape for payments and credit adjustments) ----------
+
+/** Buckets a receipt is split into (scheme allocationOrder: interest, penal, principal; MMGC 1.1). */
+export const splitSchema = z.object({
+  interestPaise: paiseString,
+  penalPaise: paiseString,
+  principalPaise: paiseString,
+}).strict();
+export type SplitPayload = z.infer<typeof splitSchema>;
+
+// ---------- PAYMENT ----------
+
+export const PAYMENT_MODES = ['CASH', 'UPI', 'BANK'] as const;
+export type PaymentMode = (typeof PAYMENT_MODES)[number];
+
+/**
+ * What happens to money paid beyond every due (MMGC 1.2: the customer chooses each time; the counter asks): NONE when
+ * there is no excess; CUSTOMER_CREDIT = held on the customer (concern-wise), used later by an approved adjustment;
+ * REFUND = paid back by a two-person REFUND payout.
+ */
+export const EXCESS_HANDLING = ['NONE', 'CUSTOMER_CREDIT', 'REFUND'] as const;
+export type ExcessHandling = (typeof EXCESS_HANDLING)[number];
+export const EXCESS_CHOICES = ['CUSTOMER_CREDIT', 'REFUND'] as const satisfies readonly ExcessHandling[];
+export type ExcessChoice = (typeof EXCESS_CHOICES)[number];
+
+const sum = (...xs: string[]) => xs.reduce((t, x) => t + BigInt(x), 0n);
+
+/**
+ * loan_events.payload for PAYMENT (a counter receipt, `payments` row `paymentId`). Columns: principal_paise =
+ * split.principalPaise, interest_paise = split.interestPaise (penal stays in the payload). The excess is not part of
+ * the loan: it goes to the customer's credit or to a refund, per excessHandling.
+ */
+export const paymentPayloadSchema = z.object({
+  paymentId: z.uuid(),
+  mode: z.enum(PAYMENT_MODES),
+  amountPaise: positivePaiseString,
+  split: splitSchema,
+  excessPaise: paiseString,
+  excessHandling: z.enum(EXCESS_HANDLING),
+}).strict().superRefine((p, ctx) => {
+  if (sum(p.split.interestPaise, p.split.penalPaise, p.split.principalPaise, p.excessPaise) !== BigInt(p.amountPaise)) {
+    ctx.addIssue({ code: 'custom', path: ['split'], message: 'The split and the excess must add up to the amount paid' });
+  }
+  if ((p.excessPaise === '0') !== (p.excessHandling === 'NONE')) {
+    ctx.addIssue({ code: 'custom', path: ['excessHandling'], message: 'Say what happens to the extra money (credit or refund) when there is some, and only then' });
+  }
+});
+export type PaymentPayload = z.infer<typeof paymentPayloadSchema>;
+
+// ---------- TOP_UP ----------
+
+/** TBC (open question B-2): does a top-up keep the loan's maturity or restart the tenure from the top-up date? */
+export const TOP_UP_TENURE_RULES = ['KEEP_MATURITY', 'RESTART_FROM_TOPUP'] as const;
+export type TopUpTenureRule = (typeof TOP_UP_TENURE_RULES)[number];
+/** TBC (B-2): on closing, is the top-up amount itself charged at least the scheme's minimum days from its date? */
+export const TOP_UP_MINIMUM_DAYS_RULES = ['APPLY', 'NOT_APPLY'] as const;
+export type TopUpMinimumDaysRule = (typeof TOP_UP_MINIMUM_DAYS_RULES)[number];
+
+/**
+ * Setting `servicing.topUp` (required, no default — TBC with MMGC). The service copies it into each TOP_UP payload.
+ */
+export const topUpRulesSchema = z.object({
+  tenure: z.enum(TOP_UP_TENURE_RULES, 'Choose whether a top-up keeps the maturity date or restarts the tenure'),
+  minimumDaysOnTopUp: z.enum(TOP_UP_MINIMUM_DAYS_RULES, 'Choose whether the minimum days apply to a top-up amount'),
+}).strict();
+export type TopUpRules = z.infer<typeof topUpRulesSchema>;
+
+/**
+ * loan_events.payload for TOP_UP. MMGC 1.3: the top-up pays out net of the interest due — the interest and penal due on
+ * the top-up date are settled from the new amount (`settled`), then the principal grows by `amountPaise` from that date.
+ * Columns: principal_paise = amountPaise, interest_paise = settled.interestPaise.
+ */
+export const topUpPayloadSchema = z.object({
+  requestId: z.uuid(),
+  amountPaise: positivePaiseString,
+  settled: z.object({ interestPaise: paiseString, penalPaise: paiseString }).strict(),
+  netPayoutPaise: positivePaiseString,
+  /** The approved gold_rates rows the eligibility used (one per purity). */
+  goldRateIds: z.array(z.uuid()).min(1),
+  rules: topUpRulesSchema,
+}).strict().superRefine((p, ctx) => {
+  if (BigInt(p.amountPaise) - BigInt(p.settled.interestPaise) - BigInt(p.settled.penalPaise) !== BigInt(p.netPayoutPaise)) {
+    ctx.addIssue({ code: 'custom', path: ['netPayoutPaise'], message: 'The payout must be the top-up less the interest and penal settled from it' });
+  }
+});
+export type TopUpPayload = z.infer<typeof topUpPayloadSchema>;
+
+// ---------- PART_RELEASE ----------
+
+/**
+ * The part-release rule (MMGC 1.4, decided — not a setting): the customer pays enough that the principal left is within
+ * 3a's eligible amount for the jewels kept (their value at today's approved rate × the scheme's maximum LTV, the per-gram
+ * amount and the scheme maximum). The payment itself is a PAYMENT (allocated interest → penal → principal).
+ */
+export const PART_RELEASE_RULE = 'REMAINING_WITHIN_SCHEME_ELIGIBILITY' as const;
+
+/** loan_events.payload for PART_RELEASE (no money of its own; columns 0 / 0). */
+export const partReleasePayloadSchema = z.object({
+  requestId: z.uuid(),
+  releasedJewelIds: z.array(z.uuid()).min(1),
+  keptJewelIds: z.array(z.uuid()).min(1),
+  goldLotChangeId: z.uuid().nullable(),
+  rule: z.literal(PART_RELEASE_RULE),
+  /** The requirement as quoted (partReleaseRequirement) — for the record; the engine never re-reads it. */
+  principalReductionPaise: paiseString,
+  keptEligiblePaise: paiseString,
+  goldRateIds: z.array(z.uuid()).min(1),
+}).strict().superRefine((p, ctx) => {
+  const kept = new Set(p.keptJewelIds);
+  if (p.releasedJewelIds.some((j) => kept.has(j)) || new Set(p.releasedJewelIds).size !== p.releasedJewelIds.length) {
+    ctx.addIssue({ code: 'custom', path: ['releasedJewelIds'], message: 'A jewel is either released or kept, once' });
+  }
+});
+export type PartReleasePayload = z.infer<typeof partReleasePayloadSchema>;
+
+// ---------- RENEWAL ----------
+
+/**
+ * A renewal (MMGC 1.5, 1.6) closes the old loan and starts a new loan (new number, `renewed_from_loan_id`) on the same
+ * gold. Unpaid interest and penal are paid first (a PAYMENT) — never capitalised. Then:
+ * OUT on the old loan: the principal carried leaves it (columns: principal_paise = principalPaise);
+ * IN on the new loan: its first event, like a disbursal of the carried principal (columns: principal_paise = principalPaise).
+ */
+export const RENEWAL_DIRECTIONS = ['OUT', 'IN'] as const;
+export type RenewalDirection = (typeof RENEWAL_DIRECTIONS)[number];
+export const renewalPayloadSchema = z.object({
+  direction: z.enum(RENEWAL_DIRECTIONS),
+  requestId: z.uuid(),
+  /** The other loan: the new loan on OUT, the old loan on IN. */
+  otherLoanId: z.uuid(),
+  principalPaise: positivePaiseString,
+}).strict();
+export type RenewalPayload = z.infer<typeof renewalPayloadSchema>;
+
+/** TBC: does the old loan's settlement on a renewal follow the closing rules (minimum days, closing-only part months)? */
+export const CLOSING_RULES = ['APPLY', 'NOT_APPLY'] as const;
+export type ClosingRulesChoice = (typeof CLOSING_RULES)[number];
+
+/** Renewal numbering and scheme (TBC — open questions B-4 / B-5): required settings, no default. */
+export const RENEWAL_NUMBERING = ['NEW_SUB_HEAD', 'SAME_NUMBER_WITH_SUFFIX'] as const;
+export const RENEWAL_SCHEME_CHOICES = ['ANY_ACTIVE', 'SAME_SCHEME_LATEST_VERSION'] as const;
+
+/**
+ * Setting `servicing.renewal` (required, no default). The unpaid-interest rule is not a setting: MMGC 1.5 decided
+ * "must be paid first, never capitalised".
+ */
+export const renewalRulesSchema = z.object({
+  oldLoanClosingRules: z.enum(CLOSING_RULES, 'Choose whether the closing rules apply to the old loan on a renewal'),
+  numbering: z.enum(RENEWAL_NUMBERING, 'Choose how a renewed loan is numbered'),
+  scheme: z.enum(RENEWAL_SCHEME_CHOICES, 'Choose which schemes a renewal may use'),
+}).strict();
+export type RenewalRules = z.infer<typeof renewalRulesSchema>;
+
+// ---------- CLOSURE ----------
+
+export const CLOSURE_REASONS = ['CLOSURE', 'RENEWAL', 'PURCHASE'] as const;
+export type ClosureReason = (typeof CLOSURE_REASONS)[number];
+
+/**
+ * loan_events.payload for CLOSURE (columns 0 / 0): accrual ends on its date. A closure by payment or a purchase follows
+ * the closing rules (minimum days, closing-only part months: closingRules APPLY); a renewal per the renewal setting.
+ */
+export const closurePayloadSchema = z.object({
+  reason: z.enum(CLOSURE_REASONS),
+  closingRules: z.enum(CLOSING_RULES),
+}).strict().superRefine((p, ctx) => {
+  if (p.reason !== 'RENEWAL' && p.closingRules !== 'APPLY') {
+    ctx.addIssue({ code: 'custom', path: ['closingRules'], message: 'A closure or a purchase always follows the closing rules' });
+  }
+});
+export type ClosurePayload = z.infer<typeof closurePayloadSchema>;
+
+// ---------- REVERSAL ----------
+
+/**
+ * loan_events.payload for REVERSAL (columns 0 / 0). The reversed event is left out of the derivation entirely — the
+ * balance is re-derived as if it never happened, never patched. One reversal per event (DB: partial unique on
+ * payload->>'reversesEventId'); never a REVERSAL, DISBURSAL or OPENING_BALANCE (nor the IN side of a renewal).
+ */
+export const reversalPayloadSchema = z.object({
+  reversesEventId: z.uuid(),
+  requestId: z.uuid(),
+  reason: z.string().trim().min(3).max(500),
+}).strict();
+export type ReversalPayload = z.infer<typeof reversalPayloadSchema>;
+
+// ---------- ADJUSTMENT_IN / ADJUSTMENT_OUT ----------
+
+/**
+ * ADJUSTMENT_IN lowers what the loan owes without counter money: CUSTOMER_CREDIT = the customer's credit applied by an
+ * approved adjustment (spec §2.1); OPENING_CORRECTION = an imported opening balance that was too high (3a money I-2).
+ * Columns: principal_paise = split.principalPaise, interest_paise = split.interestPaise.
+ */
+export const ADJUSTMENT_IN_REASONS = ['CUSTOMER_CREDIT', 'OPENING_CORRECTION'] as const;
+export const adjustmentInPayloadSchema = z.object({
+  reason: z.enum(ADJUSTMENT_IN_REASONS),
+  requestId: z.uuid(),
+  /** The customer_credit_entries row used (CUSTOMER_CREDIT only). */
+  creditEntryId: z.uuid().nullable(),
+  split: splitSchema,
+}).strict().superRefine((p, ctx) => {
+  if ((p.reason === 'CUSTOMER_CREDIT') !== (p.creditEntryId !== null)) {
+    ctx.addIssue({ code: 'custom', path: ['creditEntryId'], message: 'A credit adjustment names the credit entry it uses, and only it' });
+  }
+  if (sum(p.split.interestPaise, p.split.penalPaise, p.split.principalPaise) === 0n) {
+    ctx.addIssue({ code: 'custom', path: ['split'], message: 'An adjustment must move some money' });
+  }
+});
+export type AdjustmentInPayload = z.infer<typeof adjustmentInPayloadSchema>;
+
+/**
+ * ADJUSTMENT_OUT raises what the loan owes: an imported opening balance that was too low (3a money I-2). Principal grows
+ * from its date (interest runs on it); interest is added as charged that day (due at once; no penal on it, like the
+ * sheet's own pending interest, MMGC 5.3). Columns: principal_paise = principalPaise, interest_paise = interestPaise.
+ */
+export const ADJUSTMENT_OUT_REASONS = ['OPENING_CORRECTION'] as const;
+export const adjustmentOutPayloadSchema = z.object({
+  reason: z.enum(ADJUSTMENT_OUT_REASONS),
+  requestId: z.uuid(),
+  principalPaise: paiseString,
+  interestPaise: paiseString,
+}).strict().refine((p) => p.principalPaise !== '0' || p.interestPaise !== '0', { message: 'An adjustment must move some money', path: ['principalPaise'] });
+export type AdjustmentOutPayload = z.infer<typeof adjustmentOutPayloadSchema>;
+
+// ---------- FEE_CHARGE (EMI loans only) ----------
+
+export const FEE_KINDS = ['LATE', 'BOUNCE', 'FORECLOSURE'] as const;
+/** loan_events.payload for FEE_CHARGE — EMI loans only; the gold engine refuses it. Columns 0 / 0. */
+export const feeChargePayloadSchema = z.object({
+  feeKind: z.enum(FEE_KINDS),
+  amountPaise: positivePaiseString,
+  instalmentNo: z.number().int().min(1).nullable(),
+}).strict();
+export type FeeChargePayload = z.infer<typeof feeChargePayloadSchema>;
+
+// ---------- one mapping, payload → columns ----------
+
+/** The payload schema of each servicing kind (null: no payload rules of its own). */
+export const SERVICING_PAYLOAD_SCHEMAS = {
+  PAYMENT: paymentPayloadSchema,
+  TOP_UP: topUpPayloadSchema,
+  PART_RELEASE: partReleasePayloadSchema,
+  RENEWAL: renewalPayloadSchema,
+  CLOSURE: closurePayloadSchema,
+  REVERSAL: reversalPayloadSchema,
+  ADJUSTMENT_IN: adjustmentInPayloadSchema,
+  ADJUSTMENT_OUT: adjustmentOutPayloadSchema,
+  FEE_CHARGE: feeChargePayloadSchema,
+} as const satisfies Record<ServicingEventKind, z.ZodType>;
+
+export interface EventColumns {
+  principalPaise: bigint;
+  interestPaise: bigint;
+}
+
+/**
+ * The loan_events money columns for a servicing event, from its (parsed) payload — writers use it, the engine checks it.
+ * Throws ZodError when the payload does not parse.
+ */
+export function eventColumnsFor(kind: ServicingEventKind, payload: unknown): EventColumns {
+  const zero = { principalPaise: 0n, interestPaise: 0n };
+  switch (kind) {
+    case 'PAYMENT': {
+      const p = paymentPayloadSchema.parse(payload);
+      return { principalPaise: BigInt(p.split.principalPaise), interestPaise: BigInt(p.split.interestPaise) };
+    }
+    case 'ADJUSTMENT_IN': {
+      const p = adjustmentInPayloadSchema.parse(payload);
+      return { principalPaise: BigInt(p.split.principalPaise), interestPaise: BigInt(p.split.interestPaise) };
+    }
+    case 'ADJUSTMENT_OUT': {
+      const p = adjustmentOutPayloadSchema.parse(payload);
+      return { principalPaise: BigInt(p.principalPaise), interestPaise: BigInt(p.interestPaise) };
+    }
+    case 'TOP_UP': {
+      const p = topUpPayloadSchema.parse(payload);
+      return { principalPaise: BigInt(p.amountPaise), interestPaise: BigInt(p.settled.interestPaise) };
+    }
+    case 'RENEWAL': {
+      const p = renewalPayloadSchema.parse(payload);
+      return { principalPaise: BigInt(p.principalPaise), interestPaise: 0n };
+    }
+    case 'PART_RELEASE':
+      partReleasePayloadSchema.parse(payload);
+      return zero;
+    case 'CLOSURE':
+      closurePayloadSchema.parse(payload);
+      return zero;
+    case 'REVERSAL':
+      reversalPayloadSchema.parse(payload);
+      return zero;
+    case 'FEE_CHARGE':
+      feeChargePayloadSchema.parse(payload);
+      return zero;
+  }
+}
+
+/** Every engine kind is stored (contracts part 1 added REVERSAL and FEE_CHARGE to the enum); kept for the engine's callers. */
+export const isStoredEventKind = (k: EngineEventKind): k is LoanEventKind => (LOAN_EVENT_KINDS as readonly string[]).includes(k);
+
+// ---------- MMGC's standard scheme choices (answers 3.1–3.6, 1.1) ----------
+
+/**
+ * MMGC's standard interest choices (product owner, 1 Dec 2026, answers 3.1–3.6 and 1.1). The scheme editor offers them
+ * as a one-click "MMGC standard" preset — never preselected silently — and seeds / E2E use them. Rate, rounding mode,
+ * grace / minimum days, penal rate / basis / start and tenure stay the MD's per scheme.
+ * Not here (needs a scheme field the schema agent adds): 3.9, a higher overdue rate after the tenure ends (TBC).
+ */
+export const MMGC_STANDARD_SCHEME_CHOICES = {
+  /** 3.1: penal runs from the end of the grace days. */
+  penalFrom: 'GRACE_END',
+  /** 3.2: one month = a calendar month from the loan date (3.3: a 29th–31st loan uses the shorter month's last day). */
+  monthCounting: 'CALENDAR_FROM_LOAN_DATE',
+  /** 3.4: interest falls due on the loan day each month. */
+  interestDueCycle: { kind: 'MONTHLY_ON_LOAN_DAY' },
+  /** 3.5: rounding once, on the total. */
+  roundingApplies: 'PER_STATEMENT',
+  /** 3.6: an exact half rounds to even (for PAISA / RUPEE rounding; RUPEE_UP has no halves). */
+  roundingTieBreak: 'HALF_EVEN',
+  /** 1.1: interest → penal → principal. */
+  allocationOrder: ['INTEREST', 'PENAL', 'PRINCIPAL'],
+} as const satisfies Partial<SchemeConfigV2Input>;

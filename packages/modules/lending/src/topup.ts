@@ -1,4 +1,4 @@
-// Owner: 3b track B. Top-up (spec §2.2; PDF §7.4, §9.1): eligibility = 3a eligibility at the latest approved rate − outstanding per servicing.interestClearing.topUp; LOAN_TOPUP → chain (+ F policy) → TOPUP payout → completeTopUp.
+// Owner: 3b track B. Top-up (spec §2.2; PDF §7.4, §9.1): the engine's topUpEligibility (3a eligibility at the latest approved rate − principal outstanding; MMGC 1.3 payout net of interest + penal due; servicing.topUp rules copied into the event); LOAN_TOPUP → chain (+ F policy) → TOPUP payout → completeTopUp.
 // Replace the bodies, keep the signatures (s3b-contracts-report.md appendix). Services (db, actor, input: unknown) validate
 // with parseInput; functions that compose into one business transaction take Tx. I6: callers run them inside
 // gatedAction's transaction; S3 / PDFs only through the document_jobs outbox.

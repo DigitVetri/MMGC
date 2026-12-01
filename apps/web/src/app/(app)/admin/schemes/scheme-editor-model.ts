@@ -1,7 +1,7 @@
 // Owner: 3a track A. The scheme editor's form state and how it becomes a scheme config v2 (pure, unit-tested).
 // Every money-changing choice starts empty ('') — nothing is preselected — and must be chosen before saving.
 import {
-  monthCountingApplies, parsePercentToBps, parseRupees, schemeConfigV2For,
+  MMGC_STANDARD_SCHEME_CHOICES, monthCountingApplies, parsePercentToBps, parseRupees, schemeConfigV2For,
   type AllocationBucket, type AnnualToDaily, type DayCountRule, type FirstStubCycle, type InterestBasis, type PartMonthAppliesOn,
   type PartMonthCharge, type InterestDueCycleKind, type LoanType, type MonthCountingRule,
   type MonthlyToDaily, type PenalBasis, type PenalFrom, type PenalStartRule, type RoundingMode, type RoundingScope, type RoundingTieBreak,
@@ -52,12 +52,12 @@ export interface EditorState {
  * rate, penal rate, grace days, minimum days, rounding mode and 3.9's post-tenure rate stay the MD's to enter.
  */
 export const MMGC_STANDARD_PRESET = {
-  penalFrom: 'GRACE_END',
-  monthCounting: 'CALENDAR_FROM_LOAN_DATE',
-  dueKind: 'MONTHLY_ON_LOAN_DAY',
-  roundingApplies: 'PER_STATEMENT',
-  roundingTieBreak: 'HALF_EVEN',
-  allocation: ['INTEREST', 'PENAL', 'PRINCIPAL'],
+  penalFrom: MMGC_STANDARD_SCHEME_CHOICES.penalFrom,
+  monthCounting: MMGC_STANDARD_SCHEME_CHOICES.monthCounting,
+  dueKind: MMGC_STANDARD_SCHEME_CHOICES.interestDueCycle.kind,
+  roundingApplies: MMGC_STANDARD_SCHEME_CHOICES.roundingApplies,
+  roundingTieBreak: MMGC_STANDARD_SCHEME_CHOICES.roundingTieBreak,
+  allocation: MMGC_STANDARD_SCHEME_CHOICES.allocationOrder,
 } as const satisfies Partial<EditorState>;
 
 /** The state with MMGC's standard choices filled in (everything else kept as the MD left it). */

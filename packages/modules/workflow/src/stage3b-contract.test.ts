@@ -38,6 +38,16 @@ describe('request-type registry (pure)', () => {
     expect(() => parseRequestData('PAYMENT_REVERSAL', { paymentId, loanId })).toThrow(ValidationError);
     expect(() => parseRequestData('NOPE', {})).toThrow(ValidationError);
   });
+  it('a renewal request carries the new loan principal as its amount (interest is paid first, never added — MMGC 1.5)', () => {
+    const u = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
+    const d = parseRequestData('LOAN_RENEWAL', {
+      loanId: u(1), lotId: u(2), concernId: u(3), schemeId: u(4), schemeVersion: 1, schemeChoiceReason: null, oldLoanClosingRules: 'NOT_APPLY',
+      interestToPayPaise: '3000', penalToPayPaise: '0', principalReductionPaise: '0', requiredPaymentPaise: '3000', carriedPrincipalPaise: '100000',
+      eligiblePaise: '120000', ltvAfterBps: 6500, rateDate: '2026-12-01', goldRateIds: [u(5)], asOf: '2026-12-01',
+    });
+    expect(() => assertRequestShape('LOAN_RENEWAL', d, { amountPaise: '100000', appraisalId: null, loanId: u(1) })).not.toThrow();
+    expect(() => assertRequestShape('LOAN_RENEWAL', d, { amountPaise: '103000', appraisalId: null, loanId: u(1) })).toThrow('The renewal amount does not match the request.');
+  });
 });
 
 let t: TestDb;

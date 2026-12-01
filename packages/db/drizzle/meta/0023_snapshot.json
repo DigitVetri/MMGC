@@ -13215,8 +13215,8 @@
           "primaryKey": false,
           "notNull": true
         },
-        "excess_disposition": {
-          "name": "excess_disposition",
+        "excess_handling": {
+          "name": "excess_handling",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -13541,11 +13541,11 @@
         },
         "payments_excess": {
           "name": "payments_excess",
-          "value": "(\"payments\".\"excess_paise\" = 0) = (\"payments\".\"excess_disposition\" IS NULL)"
+          "value": "(\"payments\".\"excess_paise\" = 0) = (\"payments\".\"excess_handling\" IS NULL)"
         },
-        "payments_excess_disposition": {
-          "name": "payments_excess_disposition",
-          "value": "\"payments\".\"excess_disposition\" IS NULL OR \"payments\".\"excess_disposition\" IN ('CREDIT', 'REFUND')"
+        "payments_excess_handling": {
+          "name": "payments_excess_handling",
+          "value": "\"payments\".\"excess_handling\" IS NULL OR \"payments\".\"excess_handling\" IN ('CUSTOMER_CREDIT', 'REFUND')"
         },
         "payments_reference": {
           "name": "payments_reference",
