@@ -83,7 +83,9 @@ test('insurance check and gold position: policy below holdings → alert; positi
   await detail.getByLabel('Why is it withdrawn?').fill('Replaced by the group policy');
   await detail.getByRole('button', { name: 'Withdraw this policy' }).click();
   await detail.getByRole('button', { name: 'Yes, withdraw it' }).click();
-  await expect(detail.getByText('Policy withdrawn.')).toBeVisible();
+  // The page refreshes with the policy withdrawn (the form goes away, so its brief "Policy withdrawn." may not be seen).
+  await expect(detail.getByRole('status').filter({ hasText: /^Withdrawn on \d{1,2} [A-Z][a-z]{2} \d{4}: Replaced by the group policy$/ })).toBeVisible();
+  await expect(detail.getByRole('button', { name: 'Withdraw this policy' })).toHaveCount(0);
 });
 
 test('only the MD manages policies; the position is refused to a Locker person', async ({ browser }) => {
