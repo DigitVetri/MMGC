@@ -44,6 +44,25 @@ export interface EditorState {
   emiMethod: Choice<'FLAT' | 'REDUCING'>;
 }
 
+/**
+ * MMGC answers 3.1–3.6 and 1.1 (1 Dec 2026): MMGC's standard interest choices, applied only when the MD presses
+ * "Use MMGC standard" (never preselected). Penal from the end of the grace days; a month = a calendar month from the loan
+ * date; interest due on the loan day each month; rounding once on the total; an exact half to even; payments go to
+ * interest, then penal, then principal. 3.3 (29th–31st → the shorter month's last day), 3.7 and 3.8 are built in; the
+ * rate, penal rate, grace days, minimum days, rounding mode and 3.9's post-tenure rate stay the MD's to enter.
+ */
+export const MMGC_STANDARD_PRESET = {
+  penalFrom: 'GRACE_END',
+  monthCounting: 'CALENDAR_FROM_LOAN_DATE',
+  dueKind: 'MONTHLY_ON_LOAN_DAY',
+  roundingApplies: 'PER_STATEMENT',
+  roundingTieBreak: 'HALF_EVEN',
+  allocation: ['INTEREST', 'PENAL', 'PRINCIPAL'],
+} as const satisfies Partial<EditorState>;
+
+/** The state with MMGC's standard choices filled in (everything else kept as the MD left it). */
+export const withMmgcStandard = (s: EditorState): EditorState => ({ ...s, ...MMGC_STANDARD_PRESET, allocation: [...MMGC_STANDARD_PRESET.allocation] });
+
 export const EMPTY_STATE: EditorState = {
   interestBasis: '', rate: '', dayCount: '', monthlyToDaily: '', annualToDaily: '', partMonth: '', partMonthDays: '', partMonthCharge: '',
   partMonthAppliesOn: '', monthCounting: '', minimumDays: '', graceDays: '', penalRate: '', penalBasis: '', penalStart: '', penalFrom: '',

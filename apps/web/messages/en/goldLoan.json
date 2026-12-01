@@ -2,7 +2,7 @@
   "title": "Loans",
   "subtitle": "Find a loan, or start a new one.",
   "newTitle": "What does the customer want?",
-  "newSubtitle": "Choose the service. Gold loans can be started now; the others come in later stages.",
+  "newSubtitle": "Choose the service.",
   "journeyTitle": "New gold loan",
   "detailTitle": "Loan",
   "actionItems": {},
@@ -37,7 +37,8 @@
     "renewal": "Renewal",
     "goldPurchase": "Gold purchase",
     "vehicleLoan": "Bike, car or personal loan",
-    "takeover": "Takeover from another lender"
+    "takeover": "Takeover from another lender",
+    "nowTitle": "Other services"
   },
   "notFound": {
     "request": "This request was not found, or it is not in your branch.",
@@ -452,7 +453,9 @@
     "WAIVER": "Waiver",
     "ADJUSTMENT_IN": "Adjustment (added)",
     "ADJUSTMENT_OUT": "Adjustment (taken off)",
-    "CLOSURE": "Closed"
+    "CLOSURE": "Closed",
+    "REVERSAL": "Reversal",
+    "FEE_CHARGE": "Charge"
   },
   "documentTypes": {
     "LOAN_AGREEMENT": "Loan agreement",
@@ -467,7 +470,16 @@
     "VOTER_ID": "Voter ID",
     "DRIVING_LICENCE": "Driving licence",
     "PASSPORT": "Passport",
-    "OTHER": "Other document"
+    "OTHER": "Other document",
+    "PAYMENT_RECEIPT": "Payment receipt",
+    "CLOSURE_SLIP": "Closure slip",
+    "TOPUP_ADDENDUM": "Top-up addendum",
+    "PART_RELEASE_SLIP": "Part-release slip",
+    "PURCHASE_CONSENT": "Purchase consent form",
+    "PURCHASE_SLIP": "Purchase slip",
+    "FORECLOSURE_QUOTE": "Foreclosure quote",
+    "VEHICLE_RC": "Vehicle RC",
+    "VEHICLE_INSURANCE": "Vehicle insurance"
   },
   "resubmitOn": {
     "title": "Which appraisal",

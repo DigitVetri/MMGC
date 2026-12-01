@@ -6,14 +6,37 @@ import { goldLoanApprovalSummary, jewelsValuedAboveTest } from '@mmgc/lending';
 import type { Actor } from '@mmgc/platform';
 import { Alert, Badge, Money } from '@mmgc/ui';
 import { getDb } from '@/server/db';
+import { EmiLoanSummary } from './summaries/emi-loan-summary';
+import { PartReleaseSummary } from './summaries/part-release-summary';
+import { PaymentRequestSummary } from './summaries/payments-summary';
+import { PolicyEvidenceSummary } from './summaries/policy-evidence';
+import { PurchaseSummary } from './summaries/purchase-summary';
+import { RenewalSummary } from './summaries/renewal-summary';
+import { TopUpSummary } from './summaries/topup-summary';
 
 /**
  * One-screen summary of what a request asks for, per request type (the slot on the Approvals panel). Stage 3b adds its
  * servicing types here; a type without a summary shows nothing extra.
  */
-export async function RequestTypeSummary({ type, data, appraisalId, actor }: { type: string; data: unknown; appraisalId: string | null; actor: Actor }) {
-  if (type === 'GOLD_LOAN') return <GoldLoanSummary data={data} appraisalId={appraisalId} actor={actor} />;
-  return null;
+export async function RequestTypeSummary({ requestId, type, data, appraisalId, actor }: {
+  requestId: string; type: string; data: unknown; appraisalId: string | null; actor: Actor;
+}) {
+  const props = { requestId, type, data, actor };
+  // Stage 3b: each type's summary is its track's slot file (summaries/*); F shows the policy evidence for any type.
+  const body = (() => {
+    switch (type) {
+      case 'GOLD_LOAN': return <GoldLoanSummary data={data} appraisalId={appraisalId} actor={actor} />;
+      case 'LOAN_TOPUP': return <TopUpSummary {...props} />;
+      case 'LOAN_RENEWAL': return <RenewalSummary {...props} />;
+      case 'LOAN_PART_RELEASE': return <PartReleaseSummary {...props} />;
+      case 'GOLD_PURCHASE': return <PurchaseSummary {...props} />;
+      case 'EMI_LOAN': return <EmiLoanSummary {...props} />;
+      case 'PAYMENT_REVERSAL': case 'PAYMENT_BACKDATE': case 'CREDIT_ADJUSTMENT': case 'CREDIT_REFUND': case 'IMPORTED_SCHEME_ASSIGN':
+        return <PaymentRequestSummary {...props} />;
+      default: return null;
+    }
+  })();
+  return <>{body}<PolicyEvidenceSummary {...props} /></>;
 }
 
 /**

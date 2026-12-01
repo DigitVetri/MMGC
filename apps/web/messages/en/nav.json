@@ -37,5 +37,14 @@
   "custodyAudits": "Locker audits",
   "custodyOpening": "Imported gold",
   "custodyLocations": "Lockers",
-  "insurance": "Insurance"
+  "insurance": "Insurance",
+  "payments": "Receipts",
+  "purchases": "Gold purchases",
+  "stock": "Stock",
+  "emiOverdue": "EMI overdue",
+  "renewalsDue": "Renewals due",
+  "topUpEligible": "Top-up eligible",
+  "policies": "Auto-approval policies",
+  "policiesReport": "Auto-approval report",
+  "importedLoans": "Imported loans"
 }

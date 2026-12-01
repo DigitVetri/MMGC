@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { goldLoanRequestHref } from '@/lib/loan-links';
 import { getFormatter, getTranslations } from 'next-intl/server';
 import type { Actor } from '@mmgc/platform';
-import type { RequestDetail } from '@mmgc/workflow';
+import { requestTypeEntry, returnedHrefFor, type RequestDetail } from '@mmgc/workflow';
 import { Alert, Badge, Money, buttonClass, type BadgeTone } from '@mmgc/ui';
 import { humanStep } from '../admin/workflow/chain-preview';
 import { CancelForm, CloseForm, DecideForm, ReassignForm, ResubmitForm, type ReassignOption } from './request-forms';
@@ -47,7 +47,7 @@ export async function RequestPanel({ r, people, roles, actor }: { r: RequestDeta
       {section(t('panel.summary'), (
         <>
           {r.amountPaise !== null && r.type !== 'GOLD_LOAN' && <p className="text-lg font-semibold"><Money paise={r.amountPaise} /></p>}
-          <RequestTypeSummary type={r.type} data={r.data} appraisalId={r.appraisalId} actor={actor} />
+          <RequestTypeSummary requestId={r.id} type={r.type} data={r.data} appraisalId={r.appraisalId} actor={actor} />
         </>
       ), `sum-${r.id}`)}
 
@@ -85,6 +85,9 @@ export async function RequestPanel({ r, people, roles, actor }: { r: RequestDeta
               warnings (gold rate, scheme version, flagged customer) and lets staff choose another appraisal. */}
           {r.type === 'GOLD_LOAN' ? (
             <Link href={goldLoanRequestHref(r.id)} className={buttonClass('primary')}>{t('resubmit.openJourney')}</Link>
+          ) : requestTypeEntry(r.type).resubmit === 'OWN_SERVICE' ? (
+            // Stage 3b: sent again from the type's own screen (it re-runs its checks).
+            <Link href={returnedHrefFor(r.type, r.id)} className={buttonClass('primary')}>{t('resubmit.openOwnScreen')}</Link>
           ) : (
             <ResubmitForm {...target} />
           )}

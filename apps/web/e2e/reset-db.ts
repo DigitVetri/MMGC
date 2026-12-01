@@ -1,5 +1,5 @@
 import pg from 'pg';
-import { branches, concerns, createDb, settings, staff, staffRoles } from '@mmgc/db';
+import { branches, concerns, createDb, eq, settings, staff, staffRoles } from '@mmgc/db';
 import { migrateDatabase } from '@mmgc/db/migrate';
 import { ensureAppDbUser } from '../../worker/src/ops/app-db-user';
 import { ADMIN_URL, E2E_APP_PASSWORD, E2E_APP_USER, E2E_DATABASE_URL, E2E_DB, E2E_ENCRYPTION_KEY, E2E_LOOKUP_KEY } from './env';
@@ -7,7 +7,7 @@ import { E2E, type E2EUser } from './fixtures';
 
 process.env.APP_ENCRYPTION_KEY = E2E_ENCRYPTION_KEY;
 process.env.APP_LOOKUP_KEY = E2E_LOOKUP_KEY;
-const { encryptSecret, hashPin } = await import('@mmgc/platform');
+const { applyMmgcConfiguration, encryptSecret, hashPin } = await import('@mmgc/platform');
 
 const admin = new pg.Client({ connectionString: ADMIN_URL });
 await admin.connect();
@@ -48,5 +48,9 @@ for (const u of Object.values(E2E) as E2EUser[]) {
   }).returning();
   await db.insert(staffRoles).values(u.roles.map((role) => ({ staffId: s!.id, role })));
 }
+// MMGC answers (1 Dec 2026): MMGC's configured values — role departments, flagged customers = Block and the answered
+// Stage 3b rules — saved as the bootstrap saves them (never a code default; specs that need another value save one).
+const [md1] = await db.select({ id: staff.id }).from(staff).where(eq(staff.mobile, E2E.md1.mobile));
+await applyMmgcConfiguration(db, md1!.id);
 await pool.end();
 console.log('E2E database ready.');

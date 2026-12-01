@@ -138,5 +138,9 @@
     "desc": "Gold custody rules. Each must be set by an MD; until then the feature that needs it waits (the weight tolerance counts as 0 mg, so any difference freezes).",
     "set": "Set",
     "notSet": "Not set"
+  },
+  "servicing": {
+    "title": "Servicing, purchase and EMI loans",
+    "desc": "Stage 3b rules. Each money rule must be set by an MD; until then the feature that needs it refuses with a plain message."
   }
 }

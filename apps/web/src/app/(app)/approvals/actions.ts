@@ -2,8 +2,9 @@
 import { revalidatePath } from 'next/cache';
 import { getTranslations } from 'next-intl/server';
 import { goldLoanRequestDataSchema } from '@mmgc/domain';
+import { ValidationError } from '@mmgc/platform';
 import { cancelGoldLoanRequest, closeGoldLoanRequest, resubmitGoldLoanRequest } from '@mmgc/lending';
-import { cancelRequest, closeRequest, decideStep, getRequest, reassignRequest, resubmitRequest } from '@mmgc/workflow';
+import { cancelRequest, closeRequest, decideStep, getRequest, reassignRequest, requestTypeEntry, resubmitRequest } from '@mmgc/workflow';
 import type { ActionState } from '@/lib/action-state';
 import { gatedAction, int, str } from '@/server/action';
 
@@ -66,7 +67,8 @@ export async function closeAction(_p: ActionState, fd: FormData): Promise<Action
 
 /** Sends a returned request again as it is (changes to the loan itself go through the journey). */
 export async function resubmitAction(_p: ActionState, fd: FormData): Promise<ActionState> {
-  return gatedAction({ permission: 'requests.raise', idempotency: { form: fd, action: 'requests.resubmit' } }, async (user, db) => {
+  // requests.view here; the service checks the type's own raise permission (registry — 3b types have their own).
+  return gatedAction({ permission: 'requests.view', idempotency: { form: fd, action: 'requests.resubmit' } }, async (user, db) => {
     const t = await getTranslations('workflow.resubmit');
     const requestId = str(fd, 'requestId');
     const expectedVersion = int(fd, 'expectedVersion');
@@ -79,6 +81,9 @@ export async function resubmitAction(_p: ActionState, fd: FormData): Promise<Act
         requestId, expectedVersion, schemeId: d.schemeId, schemeVersion: d.schemeVersion, schemeChoiceReason: d.schemeChoiceReason,
         amountPaise: d.amountPaise, checklist: d.checklist,
       });
+    } else if (requestTypeEntry(r.type).resubmit === 'OWN_SERVICE') {
+      // Stage 3b: a type with its own screen re-runs its checks there (eligibility, quotes, rates).
+      throw new ValidationError(t('ownScreen'));
     } else {
       await resubmitRequest(db, user.actor, { requestId, expectedVersion });
     }

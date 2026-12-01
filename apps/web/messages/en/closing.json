@@ -1,0 +1,12 @@
+{
+  "title": "Close a loan",
+  "subtitle": "The amount to close today, with its explanation.",
+  "handbackTitle": "Hand back gold",
+  "actions": {
+    "title": "Servicing",
+    "placeholder": "Top-up, part release, closing and renewal come with Stage 3b."
+  },
+  "actionItems": {
+    "pledgeReleaseNeeded": "The gold of loan {subHead} (lot {lotNo}) is pledged out. Bring it back before it is released to the customer."
+  }
+}

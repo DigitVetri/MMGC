@@ -1,0 +1,13 @@
+{
+  "title": "Auto-approval policies",
+  "subtitle": "Rules that approve routine requests on their own. MMGC starts with none; any MD can pause one at once.",
+  "reportTitle": "Auto-approval report",
+  "reportSubtitle": "Requests approved or routed by a policy, day by day.",
+  "settings": {
+    "title": "Auto-approval report",
+    "desc": "When the daily report is sent to the OH and every MD."
+  },
+  "actionItems": {
+    "dailyReport": "Auto-approval report for {date}: {count, plural, =0 {no requests} one {# request} other {# requests}} approved or routed by a policy."
+  }
+}

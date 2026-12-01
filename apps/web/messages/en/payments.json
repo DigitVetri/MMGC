@@ -1,0 +1,21 @@
+{
+  "title": "Payments",
+  "subtitle": "Today’s receipts at your branch.",
+  "detailTitle": "Receipt",
+  "panel": {
+    "title": "Take a payment",
+    "placeholder": "Taking a payment comes with Stage 3b (payments)."
+  },
+  "credit": {
+    "title": "Customer credit",
+    "placeholder": "Credit held for this customer appears here (Stage 3b payments)."
+  },
+  "settings": {
+    "title": "Payments",
+    "desc": "How overpayments, back-dated payments, the receipt UPI QR and interest income are handled. Each must be set by an MD."
+  },
+  "actionItems": {
+    "backdateApproved": "The back-dated payment {ref} on loan {subHead} is approved. Post it now.",
+    "creditHeld": "{customer} has credit of {amount} in {concern}. Use it on a loan or refund it."
+  }
+}

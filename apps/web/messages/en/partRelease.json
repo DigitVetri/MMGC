@@ -1,0 +1,8 @@
+{
+  "title": "Part release",
+  "subtitle": "Release some jewels; the customer pays what the remaining gold needs.",
+  "settings": {
+    "title": "Part release",
+    "desc": "How the payment for a part release is worked out and what happens to unpaid interest. Each must be set by an MD."
+  }
+}

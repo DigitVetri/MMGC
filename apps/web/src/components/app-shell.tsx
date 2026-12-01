@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
-  Archive, BookOpenText, Building2, ClipboardCheck, ClipboardList, Coins, Contact, FileText, Gem, HandCoins, Handshake, Inbox, Lock, MapPin, Menu,
+  AlarmClock, Archive, Bot, CalendarClock, FileCheck, Receipt, ShoppingCart, TrendingUp, BookOpenText, Building2, ClipboardCheck, ClipboardList, Coins, Contact, FileText, Gem, HandCoins, Handshake, Inbox, Lock, MapPin, Menu,
   MessageSquareWarning, Package, Percent, PieChart, ScrollText, Search, Settings, ShieldCheck, Truck, Upload, UserRound, Users, Vault, Wallet, Workflow, X,
 } from 'lucide-react';
 import { cn } from '@mmgc/ui';
@@ -19,6 +19,7 @@ const ICONS = {
   contact: Contact, complaint: MessageSquareWarning, handshake: Handshake, upload: Upload,
   loan: HandCoins, approval: ClipboardCheck, wallet: Wallet, ledger: BookOpenText, workflow: Workflow, template: FileText, gem: Gem,
   vault: Vault, package: Package, chart: PieChart, audit: ClipboardList, lock: Lock, shield: ShieldCheck, truck: Truck, mapPin: MapPin, archive: Archive,
+  receipt: Receipt, cart: ShoppingCart, trendUp: TrendingUp, calendar: CalendarClock, alarm: AlarmClock, bot: Bot, fileCheck: FileCheck,
 } satisfies Record<IconName, unknown>;
 
 export interface ShellNavItem {

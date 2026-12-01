@@ -16,7 +16,7 @@ import { IDLE, type ActionState } from '@/lib/action-state';
 import { ConfirmButton } from '@/components/confirm-button';
 import { addSchemeVersionAction, createSchemeAction, setSchemeActiveAction } from './actions';
 import { ChoiceGroup } from './choice-group';
-import { EMPTY_STATE, buildConfig, editorFieldOf, stateFromStored, visibleFields, type EditorErrors, type EditorState } from './scheme-editor-model';
+import { EMPTY_STATE, buildConfig, editorFieldOf, stateFromStored, visibleFields, withMmgcStandard, type EditorErrors, type EditorState } from './scheme-editor-model';
 import { SchemePreview } from './scheme-preview';
 
 export interface SchemeFormProps {
@@ -136,6 +136,15 @@ export function SchemeForm({ mode, schemeId, nextVersion, loanType: fixedType, c
         </div>
       )}
 
+      {gold && (
+        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-line bg-sunken p-3">
+          <p className="flex-1 text-sm text-muted">{t('mmgcStandard.hint')}</p>
+          <button type="button" className="min-h-11 rounded-lg border border-line bg-surface px-3 text-sm font-medium hover:bg-navy-soft focus-visible:outline-2 focus-visible:outline-accent"
+            onClick={() => setSt((s) => withMmgcStandard(s))}>
+            {t('mmgcStandard.button')}
+          </button>
+        </div>
+      )}
       <div className={section}>
         <h4 className="text-sm font-semibold">{t('rulesInterest')}</h4>
         {choice('interestBasis', 'interestBasis', INTEREST_BASES, t('fields.interestBasis'))}

@@ -1,6 +1,7 @@
 // Owner: T4. Customer 360 content: header strip + tabs. Used by the full page (/customers/[cid]) and, through
 // T2's side panel over the customers list, as the panel body (mode="panel").
 import 'server-only';
+import { CustomerCreditSlot } from './customer-credit-slot';
 import { randomBytes } from 'node:crypto';
 import Link from 'next/link';
 import { getFormatter, getTranslations } from 'next-intl/server';
@@ -31,7 +32,7 @@ import { ClearImportedUnchecked, CloseAadhaarQrReview, VerifyAadhaarQr } from '.
 
 export const CUSTOMER_360_TABS = ['overview', 'loans', 'documents', 'notes', 'timeline', 'requests', 'gold', 'money'] as const;
 export type Customer360Tab = (typeof CUSTOMER_360_TABS)[number];
-const LATER_STAGE: Partial<Record<Customer360Tab, number>> = { requests: 3, gold: 3, money: 3 };
+const LATER_STAGE: Partial<Record<Customer360Tab, number>> = { requests: 3, gold: 3 };
 
 export interface Customer360Props {
   /** uuid or CID. */
@@ -118,6 +119,8 @@ export async function Customer360({ idOrCid, tab: rawTab, before: rawBefore, mod
         )}
         {tab === 'notes' && <NotesTab h={h} user={user} level={level} />}
         {tab === 'timeline' && <TimelineTab h={h} actor={user.actor} before={rawBefore} href={href} />}
+        {/* Stage 3b slot (A): the customer's credit per concern. */}
+        {tab === 'money' && <CustomerCreditSlot customerId={h.id} actor={user.actor} />}
         {LATER_STAGE[tab] !== undefined && (
           <Card><EmptyState title={t('later.title', { stage: LATER_STAGE[tab]! })} body={t(`later.${tab as 'requests' | 'gold' | 'money'}`)} /></Card>
         )}

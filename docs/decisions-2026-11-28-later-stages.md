@@ -34,6 +34,45 @@ Product-owner answers to the Stage 4 (gold custody) open questions (`s4-open-que
 - **Q7 — unfreezing:** the OH proposes with an investigation note and a verification weighing; a **different person, an MD,** confirms. Staff involved in the hand-over that froze the lot are excluded. A reference correction (the original weighing was wrong) is allowed only with the MD's confirmation and a written reason.
 - **Q1 — weight tolerance:** the tolerance in mg starts at 0, so any difference freezes the lot until the MDs set a tolerance (decided 28 Nov, confirmed). Hand-overs keep working while it is unset; the hand-over screens say "any difference freezes".
 
+## Decisions 1 Dec 2026 — MMGC answers
+MMGC's answers to the question sheet (product owner, 1 Dec 2026). Each is a decision. Where MMGC wrote "TBC" (to be confirmed), the rule stays a required MD setting or scheme field with **no default**, and the feature waits until it is set. An answered rule that is an MD setting is saved by the bootstrap (`pnpm db:seed`, `applyMmgcConfiguration`) as MMGC's configured value — it is not a code default, and an MD can change it in Settings.
+
+**Payments and servicing (Stage 3b)**
+- 1.1 A payment goes to **interest, then penal, then principal** (the scheme's allocation order; part of the scheme editor's "MMGC standard" choices).
+- 1.2 Overpayment: **the customer chooses** credit (kept on the customer, used on the next payment or another loan through an approved adjustment) or a refund (two-person payout). The counter asks every time. Setting `payments.overpayment` = CUSTOMER_CHOOSES_CREDIT_OR_REFUND.
+- 1.3 Interest does **not** have to be cleared first; interest due may be taken from the new amount, so a top-up pays out net of the interest due (`servicing.interestClearing.topUp` = DEDUCT_FROM_TOPUP). Part release and renewal follow 1.4 and 1.5; closing settles everything. What happens to unpaid interest at a part release is still TBC (`servicing.interestClearing.partRelease`).
+- 1.4 Part release: the customer pays enough that **the remaining gold stays within the scheme's maximum LTV** at today's approved rate, using the Stage 3a eligibility (`servicing.partRelease` = REMAINING_ELIGIBLE_COVERS_OUTSTANDING).
+- 1.5 Renewal: **unpaid interest must be paid before renewal**; it is never capitalised (`servicing.renewal.unpaidInterest` = MUST_PAY).
+- 1.6 A renewal gets a **new loan number linked to the old one** (`loans.renewed_from_loan_id`; `servicing.renewal.numbering` = NEW_SUB_HEAD).
+- 1.7 Gold-purchase deduction **types**: stone / non-gold weight, purity adjustment, melting loss, testing charges. Each **amount** is TBC: an MD sets each as a % or a fixed amount (`purchase.deductions`, required, no default).
+- 1.8 EMI method: **reducing balance** (offered in the EMI scheme editor; never preselected).
+- 1.9 EMI due day, late charge and bounce charge: TBC — EMI scheme fields, required, no default.
+- 1.10 Foreclosure charge for EMI loans: TBC — EMI scheme field, required, no default.
+
+**Approvals, cash and the team**
+- 2.1 OH approval limit: TBC — stays required with no default.
+- 2.2 The cash limit applies **per payout**, as built (final configuration with MMGC's CA).
+- 2.3 Gold-loan chain: registration → KYC verification → appraisal → eligibility → approval → Accounts payout → gold custody; each step to the responsible person; escalation to the department head, then the OH. SLA hours TBC (placeholders).
+- 2.4 Escalation **only alerts**; no reassignment (as built).
+- 2.5 Role departments (`org.roleDepartments`, saved by the bootstrap): MD → Management; OH, Branch Manager (Operations) → Operations; Appraiser → Appraisal; Accounts Executive / Head → Accounts; Compliance; Banker / Pledge; Locker; Collection; Investment; HR / Admin; IT Administrator → IT; Marketing. The Field Runner is not in MMGC's list, so it has no department until MMGC says (2.6).
+- 2.6 The 14 roles are still to be confirmed with MMGC; the current list stays.
+- 2.7 Flagged customers (KYC incomplete or not verified): **Block** new loans (`customers.flaggedLoanPolicy` = BLOCK, saved by the bootstrap).
+
+**Interest and penal (scheme fields)** — MMGC's standard choices; the scheme editor offers them as one "Use MMGC standard" button (never preselected); seeds and E2E use them.
+- 3.1 Penal runs from the end of the grace days (GRACE_END). 3.2 One month = a calendar month from the loan date. 3.3 A loan dated the 29th–31st uses the last day of a shorter month (as built). 3.4 Interest falls due on the loan day each month. 3.5 Rounding once on the total (PER_STATEMENT). 3.6 An exact half rounds to even. 3.7 "Both days charged" with a part-month threshold above 1 day: 15 Jan → 15 Feb = 32 days, the scheme's normal rule (as built). 3.8 Minimum days on closing = interest for the minimum period − interest already charged (as built).
+- 3.9 After the tenure ends, overdue interest is charged at **a higher rate**; the rate is TBC — a required scheme field with no default (to be added with the servicing engine; until then no scheme can say it).
+
+**Appraisal and booking (4.x):** no answers — every rule stays as built.
+
+**Imported loans**
+- 5.1 The sheet's pending interest **includes the import day**, so new interest starts **the next day** (a Stage 3a change, made by the servicing engine).
+- 5.2 No minimum-days charge on imported loans; 5.3 no penal on interest pending at import; 5.4 until an MD assigns a scheme the loan shows the sheet balance as of the import (all as built).
+
+**Documents and advice**
+- 6.1 The agreement wording comes in English from MMGC's legal adviser (pending).
+- 6.2 A loan agreement must contain the **customer name, loan number, amount and jewel list** placeholders, as well as `{{schemeTerms}}`. A template without them is refused when saved, and booking refuses a FINAL version published before this rule.
+- 6.3 System-written lines stay English only. 6.4 The accounting export is both Tally Prime and Excel (Stage 8). 6.5 AI reading of printed Aadhaar is approved.
+
 ## Decisions 30 Nov 2026 (Stage 3a review)
 Product-owner answers to the Stage 3a final review's questions.
 - **Q1 — closing an approved request before payout:** an OH or MD who is not the raiser may close an approved gold-loan request before its payout, with a reason. It is audited and the request's appraisal is freed.

@@ -41,17 +41,31 @@ import goldPosition from '../../messages/en/goldPosition.json';
 import insurance from '../../messages/en/insurance.json';
 import lockers from '../../messages/en/lockers.json';
 import transit from '../../messages/en/transit.json';
+// Stage 3b (servicing, purchase, EMI loans, policies)
+import closing from '../../messages/en/closing.json';
+import emi from '../../messages/en/emi.json';
+import importedLoans from '../../messages/en/importedLoans.json';
+import partRelease from '../../messages/en/partRelease.json';
+import payments from '../../messages/en/payments.json';
+import policies from '../../messages/en/policies.json';
+import purchase from '../../messages/en/purchase.json';
+import renewal from '../../messages/en/renewal.json';
+import topUp from '../../messages/en/topUp.json';
+import vehicles from '../../messages/en/vehicles.json';
 
 /** English messages, merged by namespace. Owners — Stage 1 / T0: common, errors, nav, roles, departments, loanTypes,
  * auth, account, home, search, staff, org, settings, schemes, goldRates, audit. Stage 2: aadhaar (T1), customers +
  * registration (T2), documents (T3), customer360 + relationships (T4), import (T5), security (T6). Stage 3a: interest (A),
  * appraisal (B), workflow (C), payout + ledger (D), pdf (E), goldLoan (F). Stage 4: custody (A; its actionItems block is the
- * contract's), lockers + audits (B), field + transit (C), insurance (D; actionItems block is the contract's) + goldPosition (D). */
+ * contract's), lockers + audits (B), field + transit (C), insurance (D; actionItems block is the contract's) + goldPosition (D).
+ * Stage 3b (actionItems blocks are the contract's): payments + importedLoans (A), topUp + renewal (B), partRelease + closing
+ * (C), purchase (D), emi + vehicles (E), policies (F). */
 export const messages = {
   common, errors, nav, roles, departments, loanTypes, auth, account, home, search, staff, org, settings, schemes, goldRates, audit,
   aadhaar, customers, registration, documents, customer360, relationships, import: importNs, security,
   interest, appraisal, workflow, payout, ledger, pdf, goldLoan,
   custody, lockers, audits, field, transit, insurance, goldPosition,
+  payments, importedLoans, topUp, renewal, partRelease, closing, purchase, emi, vehicles, policies,
 };
 
 export type Messages = typeof messages;

@@ -4,7 +4,17 @@
   "chainsTitle": "Approval chains",
   "chainsSubtitle": "Who checks and approves each type of request, in order.",
   "requestTypes": {
-    "GOLD_LOAN": "Gold loan"
+    "GOLD_LOAN": "Gold loan",
+    "LOAN_TOPUP": "Top-up",
+    "LOAN_PART_RELEASE": "Part release",
+    "LOAN_RENEWAL": "Renewal",
+    "GOLD_PURCHASE": "Gold purchase",
+    "EMI_LOAN": "Bike, car or personal loan",
+    "PAYMENT_REVERSAL": "Payment reversal",
+    "PAYMENT_BACKDATE": "Back-dated payment",
+    "CREDIT_ADJUSTMENT": "Use of customer credit",
+    "CREDIT_REFUND": "Refund of customer credit",
+    "IMPORTED_SCHEME_ASSIGN": "Scheme for an imported loan"
   },
   "actionItems": {
     "stepPending": "{ref}: {step, select, APPRAISER_CHECK {Appraiser check} OH_APPROVAL {OH approval} MD_APPROVAL {MD approval} PAYOUT_PREPARE {Prepare payout} PAYOUT_CHECK {Check payout} other {{stepName}}} for {customer} is waiting for you",
@@ -115,7 +125,8 @@
     "STEP_SKIPPED": "Step not needed",
     "POLICY_APPROVED": "Approved by policy",
     "CANCELLED": "Cancelled",
-    "COMPLETED": "Completed"
+    "COMPLETED": "Completed",
+    "POLICY_ROUTED": "Sent to the OH by policy"
   },
   "goldLoan": {
     "amount": "Loan amount",
@@ -193,7 +204,9 @@
     "body": "Fix what the approver asked for, then send the request again. It starts again at the first step.",
     "submit": "Send again unchanged",
     "done": "Sent again for approval.",
-    "openJourney": "Open the loan to send it again"
+    "openJourney": "Open the loan to send it again",
+    "openOwnScreen": "Open it to check and send it again",
+    "ownScreen": "Send this request again from its own screen, so its figures are checked again."
   },
   "admin": {
     "currentVersion": "Version {version} (current)",

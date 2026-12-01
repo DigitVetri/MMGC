@@ -126,3 +126,15 @@ describe('scheme editor model', () => {
     expect(buildConfig(full({ maxLtv: '', lpg: {}, emiMethod: 'FLAT' }), 'BIKE', purities).config).toMatchObject({ emiMethod: 'FLAT', maxLtvBps: null });
   });
 });
+
+describe('MMGC standard preset (answers 3.1–3.6, 1.1)', () => {
+  it('fills only MMGC’s answered choices and keeps everything else as it was (never preselected: EMPTY_STATE has none)', async () => {
+    const { EMPTY_STATE: empty, MMGC_STANDARD_PRESET: preset, withMmgcStandard: apply } = await import('./scheme-editor-model');
+    for (const k of Object.keys(preset)) expect(JSON.stringify(empty[k as keyof typeof empty]), k).not.toBe(JSON.stringify(preset[k as keyof typeof preset]));
+    const s = apply({ ...empty, rate: '3', graceDays: '7' });
+    expect(s).toMatchObject({
+      penalFrom: 'GRACE_END', monthCounting: 'CALENDAR_FROM_LOAN_DATE', dueKind: 'MONTHLY_ON_LOAN_DAY', roundingApplies: 'PER_STATEMENT',
+      roundingTieBreak: 'HALF_EVEN', allocation: ['INTEREST', 'PENAL', 'PRINCIPAL'], rate: '3', graceDays: '7', interestBasis: '', roundingMode: '',
+    });
+  });
+});

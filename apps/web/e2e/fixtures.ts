@@ -53,4 +53,11 @@ export const E2E = {
   locker1: { name: 'Latha Locker', mobile: '9000000021', pin: '482915', roles: ['LOCKER'] },
   locker2: { name: 'Lokesh Locker B2', mobile: '9000000022', pin: '482915', roles: ['LOCKER'], branch: 'B2' },
   runner: { name: 'Raju Runner', mobile: '9000000023', pin: '482915', roles: ['FIELD_RUNNER'] },
+  /**
+   * Stage 3b users (contracts): a further MD for two-person MD steps (imported-scheme confirmation, a second MD pausing a
+   * policy, purchase approval when md1 raised something) and an Operations witness for the hand-back (a second person on
+   * their own device; locker1 also witnesses).
+   */
+  md3: { name: 'Mohan MD', mobile: '9000000024', pin: '482915', roles: ['MD'], totpSecret: 'NBSWY3DPO5XXE3DE' },
+  witness: { name: 'Wilson Operations', mobile: '9000000025', pin: '482915', roles: ['OPERATIONS'] },
 } satisfies Record<string, E2EUser>;

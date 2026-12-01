@@ -1,0 +1,15 @@
+{
+  "title": "Gold purchases",
+  "subtitle": "Gold bought from customers, for sale.",
+  "newTitle": "Buy gold",
+  "detailTitle": "Gold purchase",
+  "stockTitle": "Stock",
+  "stockSubtitle": "Gold MMGC owns, for sale.",
+  "settings": {
+    "title": "Gold purchase",
+    "desc": "Each deduction (a percentage or a fixed amount), what happens when a loan is more than the gold is worth, and how deductions are booked. Each must be set by an MD."
+  },
+  "actionItems": {
+    "consentToConfirm": "The consent form of purchase {ref} waits for a second person to confirm it."
+  }
+}

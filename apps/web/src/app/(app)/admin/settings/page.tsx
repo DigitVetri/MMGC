@@ -12,6 +12,12 @@ import { CustodyAuditSettings } from './custody/audit-settings';
 import { CustodyHandoverSettings } from './custody/handover-settings';
 import { CustodyTransitSettings } from './custody/transit-settings';
 import { InsuranceSettings } from './custody/insurance-settings';
+import { EmiSettings } from './servicing/emi-settings';
+import { PartReleaseSettings } from './servicing/part-release-settings';
+import { PaymentsSettings } from './servicing/payments-settings';
+import { PoliciesSettings } from './servicing/policies-settings';
+import { PurchaseSettings } from './servicing/purchase-settings';
+import { TopUpRenewalSettings } from './servicing/topup-renewal-settings';
 
 export default async function SettingsPage() {
   await requireUser({ permission: 'settings.manage' });
@@ -66,6 +72,17 @@ export default async function SettingsPage() {
           <CustodyAuditSettings isSet={isSet} />
           <CustodyTransitSettings isSet={isSet} />
           <InsuranceSettings isSet={isSet} />
+        </div>
+      ))}
+      {/* Stage 3b: one slot per track (A payments, B top-up + renewal, C part release, D purchase, E EMI, F policies). */}
+      {section(t('servicing.title'), t('servicing.desc'), (
+        <div className="space-y-6">
+          <PaymentsSettings isSet={isSet} />
+          <TopUpRenewalSettings isSet={isSet} />
+          <PartReleaseSettings isSet={isSet} />
+          <PurchaseSettings isSet={isSet} />
+          <EmiSettings isSet={isSet} />
+          <PoliciesSettings isSet={isSet} />
         </div>
       ))}
       {/* Checklists have their own editor (one card per request type), owned by the documents module. */}

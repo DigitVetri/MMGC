@@ -1,0 +1,17 @@
+{
+  "title": "Bike, car or personal loan",
+  "subtitle": "Loans repaid by monthly instalments (EMI).",
+  "overdueTitle": "EMI overdue",
+  "overdueSubtitle": "EMI loans with an instalment not paid on time.",
+  "schedule": {
+    "title": "EMI schedule",
+    "placeholder": "The EMI schedule appears here (Stage 3b EMI loans)."
+  },
+  "settings": {
+    "title": "EMI loans",
+    "desc": "Reminders for vehicle insurance."
+  },
+  "actionItems": {
+    "overdue": "EMI {no} of loan {subHead} ({amount}) was due on {date} and is not paid."
+  }
+}

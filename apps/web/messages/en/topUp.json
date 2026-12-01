@@ -1,0 +1,13 @@
+{
+  "title": "Top-up",
+  "subtitle": "Lend more on the same gold when its value allows.",
+  "eligibleTitle": "Top-up eligible",
+  "eligibleSubtitle": "Loans whose gold now allows a top-up, at the latest approved rate.",
+  "settings": {
+    "title": "Top-up and renewal",
+    "desc": "How unpaid interest, tenure and minimum days are handled at a top-up and a renewal. Each money rule must be set by an MD."
+  },
+  "actionItems": {
+    "offer": "{customer} can top up loan {subHead} by up to {amount}."
+  }
+}
