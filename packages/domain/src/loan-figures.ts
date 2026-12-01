@@ -74,18 +74,25 @@ function accrued(input: LoanBalanceInput, scheme: StoredSchemeConfig, asOf: stri
 /**
  * A loan's balance as of `asOf`. Native loans: accrue() with the pinned scheme (a missing or non-bookable scheme is
  * UNREADABLE NOT_BOOKABLE). Imported loans: the sheet's balance at its as-of date until a bookable scheme AND the
- * MD's opening anchor are set, then accrue() from the as-of date with that anchor. Never throws for a loan's data.
+ * MD's opening anchor are set, then accrue() (interest from the day after the as-of date, MMGC 5.1) with that anchor;
+ * an imported loan with servicing events but no scheme / anchor is UNREADABLE EVENTS (3b services it only after the
+ * scheme is assigned). Servicing events (3b) flow through accrue(), so every screen shows the same figures (3a I3).
+ * Never throws for a loan's data.
  */
 export function loanBalance(input: LoanBalanceInput, asOf: string): LoanBalanceResult {
   if (input.events.length === 0) return { kind: 'NONE', balance: { ...ZERO } };
   if (input.source === 'IMPORT') {
+    const first = [...input.events].sort((x, y) => x.seq - y.seq)[0]!;
     let sheet: LoanBalance;
     try {
-      sheet = openingBalanceOf(input.events);
+      sheet = openingBalanceOf([first]);
     } catch (e) {
       if (e instanceof LoanEventError) return { kind: 'UNREADABLE', problem: 'EVENTS' };
       throw e;
     }
+    const ready = input.scheme !== null && isBookableSchemeConfig(input.scheme) && input.openingAnchor !== null;
+    // Servicing events (3b) on an imported loan need its scheme and anchor: the sheet alone cannot show them.
+    if (!ready && input.events.length > 1) return { kind: 'UNREADABLE', problem: 'EVENTS' };
     if (!input.scheme && !input.schemeUnreadable) return { kind: 'IMPORTED', balance: sheet, pending: 'SCHEME_NOT_ASSIGNED' };
     if (!input.scheme || !isBookableSchemeConfig(input.scheme)) return { kind: 'IMPORTED', balance: sheet, pending: 'NOT_BOOKABLE' };
     if (input.openingAnchor === null) return { kind: 'IMPORTED', balance: sheet, pending: 'IMPORT_ANCHOR' };

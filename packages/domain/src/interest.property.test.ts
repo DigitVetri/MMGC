@@ -5,71 +5,13 @@ import { accrue, allocatePayment, type Accrual } from './interest';
 import { addMonthsClamped, addR, dayNo, daysInYear, firstOfNextMonth, isoOf, mulR, rat, ratToString, roundR, sumR, yearOf, type Rational } from './interest-math';
 import { cfg, checkInvariants, disbursal, stored } from '../test/interest-helpers';
 import {
-  ALLOCATION_BUCKETS, ANNUAL_TO_DAILY, DAY_COUNT_RULES, FIRST_STUB_CYCLES, MONTHLY_TO_DAILY, MONTH_COUNTING_RULES, PART_MONTH_APPLIES_ON,
-  PART_MONTH_CHARGES, PENAL_BASES, PENAL_FROM, PENAL_START_RULES, ROUNDING_SCOPES, ROUNDING_TIE_BREAKS, monthCountingApplies, schemeConfigV2Schema,
-  type SchemeConfigV2,
+  ALLOCATION_BUCKETS, DAY_COUNT_RULES, MONTHLY_TO_DAILY, MONTH_COUNTING_RULES, PART_MONTH_APPLIES_ON, PART_MONTH_CHARGES, ROUNDING_SCOPES,
+  monthCountingApplies, schemeConfigV2Schema, type SchemeConfigV2,
 } from './scheme-v2';
-import { ROUNDING_MODES } from './money';
 
 fc.configureGlobal({ numRuns: Number(process.env.FC_RUNS ?? 100) });
 
-const START_MIN = dayNo('2024-01-01');
-const START_MAX = dayNo('2030-12-31');
-const arbStart = fc.integer({ min: START_MIN, max: START_MAX }).map(isoOf);
-const arbPrincipal = fc.bigInt({ min: 1n, max: 10_000_000_000n }); // up to ₹10 crore
-const arbDays = fc.integer({ min: 0, max: 800 });
-
-/** Any valid scheme v2 money configuration (conditional fields filled exactly where the schema requires them). */
-const arbConfig: fc.Arbitrary<SchemeConfigV2> = fc
-  .record({
-    monthly: fc.boolean(),
-    dayCount: fc.constantFrom(...DAY_COUNT_RULES),
-    monthlyToDaily: fc.constantFrom(...MONTHLY_TO_DAILY),
-    annualToDaily: fc.constantFrom(...ANNUAL_TO_DAILY),
-    rateBps: fc.integer({ min: 1, max: 5_000 }),
-    minimumDays: fc.integer({ min: 0, max: 60 }),
-    graceDays: fc.integer({ min: 0, max: 30 }),
-    penalRateBps: fc.oneof(fc.constant(0), fc.integer({ min: 1, max: 500 })),
-    penalBasis: fc.constantFrom(...PENAL_BASES),
-    penalStart: fc.constantFrom(...PENAL_START_RULES),
-    penalFrom: fc.constantFrom(...PENAL_FROM),
-    partMonth: fc.option(fc.integer({ min: 1, max: 31 }), { nil: null }),
-    partMonthCharge: fc.constantFrom(...PART_MONTH_CHARGES),
-    partMonthAppliesOn: fc.constantFrom(...PART_MONTH_APPLIES_ON),
-    monthCounting: fc.constantFrom(...MONTH_COUNTING_RULES),
-    due: fc.oneof(
-      fc.integer({ min: 1, max: 120 }).map((days) => ({ kind: 'DAYS' as const, days })),
-      fc.constant({ kind: 'MONTHLY_ON_LOAN_DAY' as const }),
-      fc.constant({ kind: 'CALENDAR_MONTH_END' as const }),
-    ),
-    firstStubCycle: fc.constantFrom(...FIRST_STUB_CYCLES),
-    roundingMode: fc.constantFrom(...ROUNDING_MODES),
-    tie: fc.constantFrom(...ROUNDING_TIE_BREAKS),
-    applies: fc.constantFrom(...ROUNDING_SCOPES),
-    tenureMonths: fc.boolean(),
-    tenureCount: fc.integer({ min: 1, max: 24 }),
-  })
-  .map((r) => {
-    const penal = r.penalRateBps > 0;
-    const partMonth = r.monthly && r.partMonth !== null;
-    const conv = r.monthly ? r.monthlyToDaily : null;
-    const base = {
-      schemaVersion: 2 as const, interestBasis: r.monthly ? 'MONTHLY_RATE' as const : 'ANNUAL_RATE' as const, rateBps: r.rateBps, dayCount: r.dayCount,
-      monthlyToDaily: conv, annualToDaily: r.monthly ? null : r.annualToDaily, minimumDays: r.minimumDays,
-      graceDays: r.graceDays, penalRateBps: r.penalRateBps, penalBasis: penal ? r.penalBasis : null, penalStart: penal ? r.penalStart : null,
-      penalFrom: penal ? r.penalFrom : null, partMonthAsFull: partMonth ? { thresholdDays: r.partMonth! } : null,
-      partMonthCharge: partMonth && conv !== 'CALENDAR_MONTH_THEN_DAILY' ? r.partMonthCharge : null,
-      partMonthAppliesOn: partMonth ? r.partMonthAppliesOn : null,
-      monthCounting: null as SchemeConfigV2['monthCounting'], interestDueCycle: r.due,
-      firstStubCycle: r.due.kind === 'CALENDAR_MONTH_END' ? r.firstStubCycle : null, roundingMode: r.roundingMode,
-      roundingTieBreak: r.roundingMode === 'RUPEE_UP' ? null : r.tie, roundingApplies: r.applies,
-      allocationOrder: ['INTEREST', 'PENAL', 'PRINCIPAL'] as SchemeConfigV2['allocationOrder'], loanPerGramPaise: { '916': '500000' }, maxLtvBps: 7500,
-      tenure: r.tenureMonths ? { unit: 'MONTHS' as const, count: r.tenureCount } : { unit: 'DAYS' as const, count: r.tenureCount * 30 },
-      minAmountPaise: null, maxAmountPaise: null, emiMethod: null,
-    };
-    if (monthCountingApplies(base)) base.monthCounting = r.due.kind === 'MONTHLY_ON_LOAN_DAY' ? 'CALENDAR_FROM_LOAN_DATE' : r.monthCounting;
-    return schemeConfigV2Schema.parse(base);
-  });
+import { arbConfig, arbDays, arbPrincipal, arbStart } from '../test/arb-scheme';
 
 /** Plain interest only (no penal, part month or minimum days) — what the per-day oracle computes. */
 const plain = (c: SchemeConfigV2): SchemeConfigV2 => {
@@ -317,7 +259,7 @@ describe('interest engine properties', () => {
     }));
   });
 
-  it('an imported loan counted from its original loan date: the unfinished month that straddles the import counts as one month, so its days after the import cost (month end − import) ÷ the month’s days of it (I-4)', () => {
+  it('an imported loan counted from its original loan date: the unfinished month that straddles the import counts as one month, so its days after the import day cost (month end − import − 1) ÷ the month’s days of it (I-4, MMGC 5.1)', () => {
     // Both ways of charging a part month counted as full at the monthly rate agree: ONE_MONTH_AT_MONTHLY_RATE (÷ 30 days
     // otherwise) and CALENDAR_MONTH_THEN_DAILY. The days before the import are in the sheet's pending interest.
     const arb = fc.record({
@@ -347,7 +289,8 @@ describe('interest engine properties', () => {
       ];
       const opening = { seq: 1, kind: 'OPENING_BALANCE' as const, eventDate: isoOf(s), principalPaise: r.p, interestPaise: 0n,
         payload: { monthsDue: null, lastPaidDate: null, lastPaidPaise: null } };
-      const expected = ratToString(rat(r.p * BigInt(r.rateBps) * BigInt(me - s), 10_000n * BigInt(me - mb)));
+      // Interest starts the day after the import (MMGC 5.1): the days from s + 1 to the month end.
+      const expected = ratToString(rat(r.p * BigInt(r.rateBps) * BigInt(me - s - 1), 10_000n * BigInt(me - mb)));
       for (const c of configs) {
         const a = accrue([opening], stored(c), isoOf(A), { closing: r.closing, openingAnchor: { kind: 'ORIGINAL_LOAN_DATE', loanDate: r.anchor } });
         checkInvariants(a);

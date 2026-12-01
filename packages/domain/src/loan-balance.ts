@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { isIsoDate } from './dates';
 import { paiseString } from './validators';
+import type { EngineEventKind } from './servicing-events';
 
 export const LOAN_STATUSES = ['OPEN', 'REVIEW', 'CLOSED'] as const;
 export type LoanStatus = (typeof LOAN_STATUSES)[number];
@@ -33,9 +34,12 @@ export type OpeningBalancePayload = z.infer<typeof openingBalancePayloadSchema>;
 
 /** The shape loanBalance needs (a loan_events row fits). */
 export interface LoanEventLike {
+  /** loan_events.id — needed when the loan has a REVERSAL (it names the reversed event by id). */
+  id?: string;
   /** Per-loan order, 1, 2, 3 … */
   seq: number;
-  kind: LoanEventKind;
+  /** A stored kind, or one of the two 3b kinds (REVERSAL, FEE_CHARGE) the schema agent adds to the enum. */
+  kind: EngineEventKind;
   /** Business date (YYYY-MM-DD, IST). For OPENING_BALANCE: the as-of date. */
   eventDate: string;
   principalPaise: bigint;

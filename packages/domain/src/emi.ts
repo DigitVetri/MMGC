@@ -1,13 +1,13 @@
-// Owner: 3b engine (contracts part 2, branch s3b-engine) — the EMI scheme config and the REDUCING-balance schedule
-// (MMGC 1.8). Contracts part 1 carries the engine's config schema and types verbatim, with buildEmiSchedule as a stub,
-// so E and the DB guards build on the one shape; merging s3b-engine replaces this file with the engine's (which
-// implements buildEmiSchedule). Every money rule MMGC has not decided (EMI day, late / bounce charge, foreclosure —
-// answers 1.9, 1.10 TBC; broken-period interest; which instalment carries the rounding) is a required field with no
-// default. Parse-on-read by loan type: emi-config.ts (parseStoredLoanSchemeConfig).
+// Owner: 3b engine (contracts part 2). Non-gold EMI loans (PDF §7.8): the EMI scheme config and the REDUCING-balance
+// schedule (MMGC 1.8). Pure, bigint paise. Every money rule MMGC has not decided (EMI day, late / bounce charge,
+// foreclosure — answers 1.9, 1.10 TBC; broken-period interest; which instalment carries the rounding) is a required
+// field with no default. The schema agent wires parse-on-read next to parseStoredSchemeConfig (schemaVersion 3, kind EMI).
 import { z } from 'zod';
-import { ROUNDING_MODES } from './money';
+import { isIsoDate } from './dates';
+import { addMonthsClamped, dayNo, formatDay, isoOf, rat, roundR, type Rational } from './interest-math';
+import { ROUNDING_MODES, formatINR } from './money';
+import { formatBps } from './percent';
 import { ROUNDING_TIE_BREAKS } from './scheme-v2';
-import { notImplemented3b } from './stage3b-stub';
 import { paiseString, positivePaiseString } from './validators';
 
 /** MMGC 1.8: reducing balance. (FLAT is not offered.) */
@@ -131,10 +131,129 @@ export class EmiScheduleError extends Error {
   }
 }
 
+/** The monthly reducing rate as a fraction a / b. */
+function monthlyRate(c: EmiSchemeConfig): { a: bigint; b: bigint } {
+  return c.rateBasis === 'REDUCING_PER_MONTH' ? { a: BigInt(c.rateBps), b: 10_000n } : { a: BigInt(c.rateBps), b: 120_000n };
+}
+
+/** EMI = P × r × (1 + r)^n ÷ ((1 + r)^n − 1), exact; r = a / b. */
+function exactEmi(p: bigint, a: bigint, b: bigint, n: number): Rational {
+  const up = (b + a) ** BigInt(n);
+  const down = b ** BigInt(n);
+  return rat(p * a * up, b * (up - down));
+}
+
+function dueDates(c: EmiSchemeConfig, start: string, n: number): string[] {
+  const earliest = c.firstEmi.kind === 'ONE_MONTH_AFTER' ? null : dayNo(start) + c.firstEmi.days;
+  if (c.emiDay.kind === 'SAME_DAY_AS_DISBURSAL') {
+    // The loan's day each month (a shorter month uses its last day, as the gold engine's months — MMGC 3.3).
+    let k = 1;
+    while (earliest !== null && dayNo(addMonthsClamped(start, k)) < earliest) k++;
+    return Array.from({ length: n }, (_, i) => addMonthsClamped(start, k + i));
+  }
+  // A fixed day (1–28, in every month): the first such day at least the minimum gap after the loan date.
+  const day = c.emiDay.day;
+  let x = earliest!;
+  while (Number(isoOf(x).slice(8, 10)) !== day) x++;
+  const first = isoOf(x);
+  return Array.from({ length: n }, (_, i) => addMonthsClamped(first, i));
+}
+
+/** The regular schedule from a first-instalment principal adjustment `adj` (0 for LAST_INSTALMENT). */
+function run(p: bigint, e: bigint, a: bigint, b: bigint, n: number, round: (r: Rational) => bigint, adj: bigint) {
+  const rows: { opening: bigint; interest: bigint; principal: bigint }[] = [];
+  let o = p;
+  for (let k = 1; k <= n; k++) {
+    const interest = o > 0n ? round(rat(o * a, b)) : 0n; // a balance overpaid by rounding is refused below
+    let principal = e - interest + (k === 1 ? adj : 0n);
+    if (k === n) principal = o; // the loan closes on the last instalment
+    rows.push({ opening: o, interest, principal });
+    o -= principal;
+  }
+  return rows;
+}
+
+/** O_n before the last instalment closes the loan: what a regular last EMI would leave (the residual). */
+function residual(p: bigint, e: bigint, a: bigint, b: bigint, n: number, round: (r: Rational) => bigint, adj: bigint): bigint {
+  let o = p;
+  for (let k = 1; k <= n; k++) {
+    const interest = o > 0n ? round(rat(o * a, b)) : 0n; // a balance overpaid by rounding is refused below
+    o -= e - interest + (k === 1 ? adj : 0n);
+  }
+  return o;
+}
+
 /**
- * The REDUCING-balance EMI schedule (MMGC 1.8). Implemented by the engine (s3b-engine `emi.ts`, property-tested:
- * Σ principal = the loan; Σ EMIs = principal + interest; the residual on config.rounding.residualOn).
+ * The REDUCING-balance EMI schedule (MMGC 1.8): the exact EMI rounded per the scheme; each month's interest on the
+ * opening balance (rounded); principal = EMI − interest. The rounding difference sits on the instalment the scheme names:
+ * LAST_INSTALMENT — the last instalment pays exactly what is left; FIRST_INSTALMENT — the first instalment's principal is
+ * set so the later ones are the regular EMI (when the rounding steps make an exact fit impossible, the last instalment
+ * differs from the EMI by less than one rounding step, shown). Σ principal = the loan amount, always.
  */
-export function buildEmiSchedule(_terms: EmiTerms): EmiSchedule {
-  return notImplemented3b('engine', 'buildEmiSchedule');
+export function buildEmiSchedule(terms: EmiTerms): EmiSchedule {
+  const c = emiSchemeConfigSchema.parse(terms.config);
+  const { principalPaise: p, tenureMonths: n } = terms;
+  if (!isIsoDate(terms.disbursedOn)) throw new RangeError(`Not a date: ${terms.disbursedOn}`);
+  if (p <= 0n) throw new EmiScheduleError('The loan amount must be more than zero.');
+  if (!Number.isInteger(n) || n < c.tenureMonths.min || n > c.tenureMonths.max) {
+    throw new EmiScheduleError(`Choose a tenure of ${c.tenureMonths.min} to ${c.tenureMonths.max} months.`);
+  }
+  if (c.minAmountPaise !== null && p < BigInt(c.minAmountPaise)) throw new EmiScheduleError(`The scheme lends at least ${formatINR(BigInt(c.minAmountPaise))}.`);
+  if (c.maxAmountPaise !== null && p > BigInt(c.maxAmountPaise)) throw new EmiScheduleError(`The scheme lends at most ${formatINR(BigInt(c.maxAmountPaise))}.`);
+  const round = (r: Rational) => roundR(r, c.rounding.mode, c.rounding.tieBreak);
+  const { a, b } = monthlyRate(c);
+  const e = round(exactEmi(p, a, b, n));
+  const dates = dueDates(c, terms.disbursedOn, n);
+
+  // Broken period: from the loan date to the start of the first EMI month (one month before the first due date).
+  const firstMonthStart = addMonthsClamped(dates[0]!, -1);
+  const days = dayNo(firstMonthStart) - dayNo(terms.disbursedOn);
+  if (days < 0) throw new EmiScheduleError('The first EMI must be at least one month after the loan date.');
+  let bpi = 0n;
+  const bp = c.brokenPeriodInterest;
+  if (bp.kind !== 'NONE' && days > 0) {
+    const yearlyBps = c.rateBasis === 'REDUCING_PER_ANNUM' ? BigInt(c.rateBps) : BigInt(c.rateBps) * 12n;
+    bpi = bp.dailyRate === 'ANNUAL_DIV_365'
+      ? round(rat(p * yearlyBps * BigInt(days), 10_000n * 365n))
+      : round(rat(p * yearlyBps * BigInt(days), 10_000n * 12n * 30n));
+  }
+
+  let adj = 0n;
+  if (c.rounding.residualOn === 'FIRST_INSTALMENT' && n > 1) {
+    // R(adj) falls by at least one paisa per paisa of adj: the smallest adj with R ≤ 0, by bisection.
+    const r0 = residual(p, e, a, b, n, round, 0n);
+    let lo = r0 < 0n ? r0 : 0n;
+    let hi = r0 > 0n ? r0 : 0n;
+    while (lo < hi) {
+      const mid = lo + (hi - lo) / 2n;
+      if (residual(p, e, a, b, n, round, mid) <= 0n) hi = mid;
+      else lo = mid + 1n;
+    }
+    adj = lo;
+  }
+  const rows = run(p, e, a, b, n, round, adj);
+  let o = p;
+  const instalments: EmiInstalment[] = rows.map((r, i) => {
+    if (r.principal < 0n || r.principal > r.opening) {
+      throw new EmiScheduleError('This loan is too small for the scheme’s rounding: an instalment would not repay principal.');
+    }
+    const extra = i === 0 && bp.kind === 'ADD_TO_FIRST_EMI' ? bpi : 0n;
+    const row = { no: i + 1, dueDate: dates[i]!, openingPaise: o, interestPaise: r.interest + extra, principalPaise: r.principal,
+      emiPaise: r.interest + extra + r.principal, closingPaise: o - r.principal };
+    o -= r.principal;
+    return row;
+  });
+  const totalInterestPaise = instalments.reduce((t, x) => t + x.interestPaise, 0n);
+  const netDisbursalPaise = bp.kind === 'DEDUCT_FROM_DISBURSAL' ? p - bpi : p;
+  const rateText = `${formatBps(c.rateBps)} a ${c.rateBasis === 'REDUCING_PER_ANNUM' ? 'year' : 'month'}`;
+  const lines = [
+    `EMI = ${formatINR(p)} × r × (1 + r)^${n} ÷ ((1 + r)^${n} − 1), r = ${rateText}${c.rateBasis === 'REDUCING_PER_ANNUM' ? ' ÷ 12' : ''} = ${formatINR(e)}`,
+    `First EMI on ${formatDay(dayNo(dates[0]!))}; last on ${formatDay(dayNo(dates[n - 1]!))}`,
+    ...(days > 0 ? [`Days before the first EMI month (${formatDay(dayNo(terms.disbursedOn))} to ${formatDay(dayNo(firstMonthStart))}): ${days} — interest ${formatINR(bpi)}${bp.kind === 'ADD_TO_FIRST_EMI' ? ' added to the first EMI' : bp.kind === 'DEDUCT_FROM_DISBURSAL' ? ' taken from the payout' : ' (not charged)'}`] : []),
+    `Total interest ${formatINR(totalInterestPaise)}; the rounding difference is on the ${c.rounding.residualOn === 'LAST_INSTALMENT' ? 'last' : 'first'} instalment`,
+  ];
+  return {
+    emiPaise: e, instalments, totalInterestPaise, netDisbursalPaise, lines,
+    brokenPeriod: { from: terms.disbursedOn, to: firstMonthStart, days, interestPaise: bpi, how: bp.kind },
+  };
 }
