@@ -43,14 +43,13 @@ export interface PositionSnapshot {
 
 export async function positionSnapshot(db: DbOrTx, branchId: string | null, asOf: string): Promise<PositionSnapshot> {
   const held = await loadHeldLots(db, branchId);
-  const [lots, rates, locations, labels, purityLabel, imported] = await Promise.all([
-    withLines(db, held),
-    latestApprovedRates(db, asOf),
-    scopeLocations(db, branchId, held.flatMap((l) => (l.locationId ? [l.locationId] : []))),
-    concernLabels(db, held.flatMap((l) => (l.concernId ? [l.concernId] : []))),
-    purityLabeller(db),
-    countImportedLoansWithoutLot(db, branchId),
-  ]);
+  // One query after another, never Promise.all: inside a transaction `db` is one connection (see custodySettings).
+  const lots = await withLines(db, held);
+  const rates = await latestApprovedRates(db, asOf);
+  const locations = await scopeLocations(db, branchId, held.flatMap((l) => (l.locationId ? [l.locationId] : [])));
+  const labels = await concernLabels(db, held.flatMap((l) => (l.concernId ? [l.concernId] : [])));
+  const purityLabel = await purityLabeller(db);
+  const imported = await countImportedLoansWithoutLot(db, branchId);
   return { branchId, rates, lots, locations, concernLabels: labels, purityLabel, importedLoansWithoutLot: imported };
 }
 

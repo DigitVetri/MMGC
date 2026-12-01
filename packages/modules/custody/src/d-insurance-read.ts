@@ -64,17 +64,16 @@ const daysBefore = (iso: string, n: number) => new Date(Date.UTC(+iso.slice(0, 4
 /** insurance.view — everything the insurance screen shows. */
 export async function insuranceOverview(db: DbOrTx, actor: Actor, today: string = todayIST()): Promise<InsuranceOverview> {
   assertCan(actor, 'insurance.view');
-  const [rows, extra, locations, branches, checks] = await Promise.all([
-    listPolicies(db, actor),
-    db.select({
-      id: insurancePolicies.id, replacesPolicyId: insurancePolicies.replacesPolicyId, withdrawReason: insurancePolicies.withdrawReason,
-      withdrawnAt: insurancePolicies.withdrawnAt, createdByName: staff.name,
-    }).from(insurancePolicies).leftJoin(staff, eq(staff.id, insurancePolicies.createdBy)),
-    scopeLocations(db, null),
-    listBranches(db),
-    db.select().from(insuranceChecks).where(gte(insuranceChecks.checkDate, daysBefore(today, 30)))
-      .orderBy(desc(insuranceChecks.checkDate), desc(insuranceChecks.checkedAt)).limit(500),
-  ]);
+  // One query after another, never Promise.all: inside a transaction `db` is one connection (see custodySettings).
+  const rows = await listPolicies(db, actor);
+  const extra = await db.select({
+    id: insurancePolicies.id, replacesPolicyId: insurancePolicies.replacesPolicyId, withdrawReason: insurancePolicies.withdrawReason,
+    withdrawnAt: insurancePolicies.withdrawnAt, createdByName: staff.name,
+  }).from(insurancePolicies).leftJoin(staff, eq(staff.id, insurancePolicies.createdBy));
+  const locations = await scopeLocations(db, null);
+  const branches = await listBranches(db);
+  const checks = await db.select().from(insuranceChecks).where(gte(insuranceChecks.checkDate, daysBefore(today, 30)))
+    .orderBy(desc(insuranceChecks.checkDate), desc(insuranceChecks.checkedAt)).limit(500);
   const extraOf = new Map(extra.map((e) => [e.id, e]));
   const labelOf = new Map(locations.map((l) => [l.id, l.label]));
   const branchName = new Map(branches.map((b) => [b.id, b.name]));

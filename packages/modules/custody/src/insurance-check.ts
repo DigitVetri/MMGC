@@ -93,10 +93,10 @@ async function activePolicies(db: DbOrTx): Promise<CheckPolicy[]> {
 async function coveragesOf(db: DbOrTx, day: string, setting: InsuranceCheckSetting | null) {
   const held = await withLines(db, await loadHeldLots(db, null));
   const valued = setting ? await valueByBasis(db, held, setting, day) : { values: new Map(), rateDate: null };
-  const [policies, locations, branchRows] = await Promise.all([
-    activePolicies(db), scopeLocations(db, null, held.flatMap((l) => (l.locationId ? [l.locationId] : []))),
-    db.select({ id: branches.id, name: branches.name }).from(branches),
-  ]);
+  // One query after another, never Promise.all: inside a transaction `db` is one connection (see custodySettings).
+  const policies = await activePolicies(db);
+  const locations = await scopeLocations(db, null, held.flatMap((l) => (l.locationId ? [l.locationId] : [])));
+  const branchRows = await db.select({ id: branches.id, name: branches.name }).from(branches);
   const lots: CheckLot[] = held.map((l) => {
     const v = valued.values.get(l.lotId) as { value: bigint | null; why: string | null } | undefined;
     return {

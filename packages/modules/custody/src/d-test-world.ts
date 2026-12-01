@@ -9,6 +9,7 @@ import {
 } from '@mmgc/db';
 import { insertTestGoldLot, insertTestScheme, moveTestGoldLot } from '@mmgc/db/testing';
 import { makeStaff, seedBranch, seedConcern, type TestStaff } from '@mmgc/platform/testing';
+import type { PositionExportLabels } from './position-export';
 
 export interface DWorld {
   b1: string;
@@ -156,3 +157,16 @@ export async function saveSetting(db: Db, key: string, value: unknown): Promise<
   await db.insert(settings).values({ key, version: Math.max(0, ...rows.map((r) => r.v)) + 1, value });
 }
 
+/** The export's words for the tests (the screen passes goldPosition.json's). */
+export const TEST_LABELS: PositionExportLabels = {
+  sheetSummary: 'Position', sheetLots: 'Lots', title: 'Gold position on 28 Nov 2026', rateAt: 'Valued at the approved gold rate of {date}.',
+  rateOlder: 'Latest approved rate {date}.', rateNone: 'No approved rate on or before {date}.', importedLine: 'Imported loans without a lot: {count}',
+  sections: { location: 'By location', concern: 'By concern', purity: 'By purity', status: 'By status', other: 'Frozen' },
+  columns: {
+    group: 'Line', count: 'Lots', netGrams: 'Net (g)', valueRupees: 'Value (₹)', lotNo: 'Lot', place: 'Where', concern: 'Concern', loanSubHead: 'Loan',
+    status: 'Status', frozen: 'Frozen', purities: 'Purities',
+  },
+  fixed: { TOTAL: 'All gold held', TRANSIT: 'In transit', INSTITUTION: 'Banks and NBFCs', FROZEN: 'Frozen lots', 'STATUS:UNDER_LOAN': 'Under loan', 'STATUS:PLEDGED_OUT': 'Pledged out', 'STATUS:FOR_SALE': 'For sale', 'OWNER:STOCK': 'MMGC stock' },
+  statuses: { UNDER_LOAN: 'Under loan', FOR_SALE: 'For sale' },
+  yes: 'Yes', notValued: 'Not valued',
+};

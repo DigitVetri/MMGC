@@ -5,27 +5,14 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { and, auditLog, eq } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { ForbiddenError, ValidationError } from '@mmgc/platform';
-import { approveRate, bookLot, moveTo, setupDWorld, type BookedLot, type DWorld } from './d-test-world';
-import { exportPosition, gramsCellValue, paiseCellValue, type PositionExportLabels } from './position-export';
+import { approveRate, bookLot, moveTo, setupDWorld, TEST_LABELS, type BookedLot, type DWorld } from './d-test-world';
+import { exportPosition, gramsCellValue, paiseCellValue } from './position-export';
 
 let t: TestDb;
 let w: DWorld;
 let A: BookedLot;
 let B: BookedLot;
 const DAY = '2026-11-28';
-
-const TEST_LABELS: PositionExportLabels = {
-  sheetSummary: 'Position', sheetLots: 'Lots', title: 'Gold position on 28 Nov 2026', rateAt: 'Valued at the approved gold rate of {date}.',
-  rateOlder: 'Latest approved rate {date}.', rateNone: 'No approved rate on or before {date}.', importedLine: 'Imported loans without a lot: {count}',
-  sections: { location: 'By location', concern: 'By concern', purity: 'By purity', status: 'By status', other: 'Frozen' },
-  columns: {
-    group: 'Line', count: 'Lots', netGrams: 'Net (g)', valueRupees: 'Value (₹)', lotNo: 'Lot', place: 'Where', concern: 'Concern', loanSubHead: 'Loan',
-    status: 'Status', frozen: 'Frozen', purities: 'Purities',
-  },
-  fixed: { TOTAL: 'All gold held', TRANSIT: 'In transit', INSTITUTION: 'Banks and NBFCs', FROZEN: 'Frozen lots', 'STATUS:UNDER_LOAN': 'Under loan', 'STATUS:PLEDGED_OUT': 'Pledged out', 'STATUS:FOR_SALE': 'For sale', 'OWNER:STOCK': 'MMGC stock' },
-  statuses: { UNDER_LOAN: 'Under loan', FOR_SALE: 'For sale' },
-  yes: 'Yes', notValued: 'Not valued',
-};
 
 const sheetText = (bytes: Uint8Array) => Object.entries(unzipSync(bytes)).filter(([n]) => n.endsWith('.xml')).map(([, b]) => strFromU8(b)).join('\n');
 
