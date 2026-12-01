@@ -94,8 +94,10 @@ test('lockers and a surprise audit: MD adds lockers, locker1 audits on a phone (
     await expect(lk.getByText(light.lotNo)).toHaveCount(0);
     await lk.getByRole('button', { name: 'Start the audit' }).click();
     await expect(lk.locator('#audit-lot')).toBeVisible();
+    // After the last lot the audit waits for its countersign and the runner gives way to the report.
+    const allDone = lk.getByText('Every lot is recorded. An OH or Compliance countersigns it on their own phone.');
     for (let guard = 0; guard < 200; guard++) {
-      if (await lk.getByText('Every lot is recorded. The second person countersigns next.').isVisible()) break;
+      if (await allDone.isVisible()) break;
       const lotNo = (await lk.locator('#audit-lot').textContent())!.trim();
       const ref = /gross ([\d,]+\.\d{3}) g/.exec((await lk.getByText(/^Reference: gross/).textContent()) ?? '')![1]!.replace(/,/g, '');
       await lk.getByLabel('Photos of the whole lot').setInputFiles({ name: 'lot.png', mimeType: 'image/png', buffer: PNG });
@@ -105,15 +107,16 @@ test('lockers and a surprise audit: MD adds lockers, locker1 audits on a phone (
         await weight.fill('10.200'); // 10.200 g − 10.250 g = −50 mg; the tolerance is 0 mg → freeze
         await expect(lk.getByText('−0.050 g — this lot will be frozen')).toBeVisible();
         await lk.getByRole('button', { name: 'Save the weight' }).click();
-        await expect(lk.getByText(`Lot ${lotNo} saved: it differs by −0.050 g. The lot is frozen and the OH and MDs are told.`)).toBeVisible();
+        await expect(lk.getByText(`Lot ${lotNo} saved: it differs by −0.050 g. The lot is frozen and the OH and MDs are told.`).or(allDone)).toBeVisible();
       } else {
         await weight.fill(ref);
         await expect(lk.getByText('±0.000 g — matches the reference')).toBeVisible();
         await lk.getByRole('button', { name: 'Save the weight' }).click();
-        await expect(lk.getByText(`Lot ${lotNo} saved: the weight matches.`)).toBeVisible();
+        await expect(lk.getByText(`Lot ${lotNo} saved: the weight matches.`).or(allDone)).toBeVisible();
       }
     }
-    await expect(lk.getByText('Every lot is recorded. The second person countersigns next.')).toBeVisible();
+    await expect(allDone).toBeVisible();
+    await expect(lk.getByRole('listitem').filter({ hasText: light.lotNo }).getByText('Differs — frozen')).toBeVisible();
     const [frozen] = await db.select().from(goldLots).where(eq(goldLots.id, light.lotId));
     expect(frozen).toMatchObject({ frozen: true, location: 'LOCKER', locationId: light.locationId });
     expect((await db.select().from(goldLotFreezes).where(eq(goldLotFreezes.lotId, light.lotId)))[0]).toMatchObject({ cause: 'AUDIT_MISMATCH', differenceMg: -50 });
