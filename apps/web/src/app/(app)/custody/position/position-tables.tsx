@@ -42,9 +42,10 @@ export function PositionTables({ view, panelTitle, children }: { view: PositionV
           type="button"
           onClick={() => onRowOpen(view.total.id)}
           data-row-id={view.total.id}
-          aria-label={t('openLine', { group: view.total.label })}
           className="grid w-full gap-3 rounded-xl p-4 text-left hover:bg-sunken focus-visible:outline-2 focus-visible:outline-accent sm:grid-cols-3"
         >
+          {/* Named by what it shows (axe label-content-name-mismatch), with the action read first. */}
+          <span className="sr-only">{t('openTotalPrefix')}</span>
           <span>
             <span className="block text-xs uppercase tracking-wide text-muted">{t('total')}</span>
             <span className="block text-2xl font-semibold tabular-nums text-ink">{view.total.net}</span>
