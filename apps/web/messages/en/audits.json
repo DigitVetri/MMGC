@@ -2,8 +2,137 @@
   "title": "Locker audits",
   "subtitle": "Surprise audits of the lockers and their reports.",
   "detailTitle": "Locker audit",
+  "notFound": "This audit was not found.",
   "settings": {
     "title": "Surprise audits",
-    "desc": "How often, how many lots, when, and who countersigns."
+    "desc": "How often, how many lots, when, and who countersigns.",
+    "notSetYet": "Not set yet",
+    "unsetWarning": "Not set yet. Until an MD saves these rules, no surprise audit is created.",
+    "wholeNumber": "{field}: enter a whole number.",
+    "choose": "Choose {field}.",
+    "frequency": "How often",
+    "frequencies": {
+      "WEEKLY": "Every week",
+      "DAILY": "Every day",
+      "MONTHLY": "Every month"
+    },
+    "sampleKind": "How many lots",
+    "sampleKinds": {
+      "PERCENT_OF_LOTS": "A percentage of the lots in each locker",
+      "LOTS_PER_LOCKER": "A fixed number of lots per locker"
+    },
+    "sampleValue": "Percentage or number of lots",
+    "sampleValueHint": "Whole number: 1–100 for a percentage, up to 1000 lots.",
+    "minimumLots": "At least this many lots per locker",
+    "minimumLotsHint": "Never more than the locker holds.",
+    "windowFrom": "Audits may start from",
+    "windowTo": "Audits may start until",
+    "completeWithinHours": "Hours to finish an audit",
+    "secondPerson": "Who countersigns",
+    "roles": {
+      "OH": "An OH",
+      "COMPLIANCE": "Compliance"
+    }
+  },
+  "settingUnset": "An MD must set the surprise audit rules in Settings before audits are created.",
+  "openSettings": "Open Settings",
+  "groups": {
+    "due": "Due",
+    "dueEmpty": "No audit is due.",
+    "inProgress": "In progress",
+    "inProgressEmpty": "No audit is in progress.",
+    "done": "Done",
+    "doneEmpty": "No finished audits yet."
+  },
+  "ref": "Audit",
+  "branch": "Branch",
+  "period": "Period",
+  "status": "Status",
+  "statuses": {
+    "SCHEDULED": "Due",
+    "IN_PROGRESS": "In progress",
+    "AWAITING_COUNTERSIGN": "To countersign",
+    "COMPLETED": "Completed",
+    "CANCELLED": "Cancelled"
+  },
+  "dueBy": "Due by",
+  "dueByAt": "Due by {at}",
+  "startedBy": "Started by",
+  "progress": "{recorded} of {total} lots recorded",
+  "signInAgain": "Sign in again on this phone before you take part in an audit, so the app knows which device you are using.",
+  "hiddenUntilStart": "The lots to check are shown when the audit is started.",
+  "mdSeesSample": "{count, plural, one {# lot is} other {# lots are}} sampled. Only MDs see them before the audit starts.",
+  "start": "Start the audit",
+  "useAuditPhone": "Record the lots on the phone you started the audit on.",
+  "inProgressBy": "{name} is running this audit.",
+  "waitingCountersign": "Every lot is recorded. An OH or Compliance countersigns it on their own phone.",
+  "cancel": {
+    "title": "Cancel this audit",
+    "reason": "Why it is cancelled",
+    "button": "Cancel the audit",
+    "confirm": "Yes, cancel it"
+  },
+  "done": {
+    "started": "Audit started. Check each lot below.",
+    "matched": "Saved. The weight matches.",
+    "frozen": "Saved. The weight differs by {diff}; the lot is frozen and the OH and MDs are told.",
+    "missing": "Saved as not found. The lot is frozen and the OH and MDs are told.",
+    "completed": "Countersigned. The audit is complete and its report is ready.",
+    "cancelled": "Audit cancelled."
+  },
+  "photos": {
+    "failed": "The photo could not be saved. Try again.",
+    "uploading": "Saving the photo…",
+    "taken": "{count, plural, one {# photo} other {# photos}} taken."
+  },
+  "run": {
+    "lotOf": "Lot {index} of {total} still to check",
+    "inLocker": "In {name}",
+    "reference": "Reference: gross {gross} · net {net}",
+    "toleranceUnset": "The MDs have not set a weight tolerance yet, so any difference freezes the lot.",
+    "weighLabel": "Weigh lot {lotNo}",
+    "photos": "Photos of the whole lot",
+    "photosHint": "Take at least one photo of the lot as it is now.",
+    "weight": "Gross weight on the scale (g)",
+    "weightHint": "Type the scale reading, like 10.250",
+    "enterWeight": "Type the scale reading to see the difference.",
+    "typeGrams": "Type grams like 10.250.",
+    "matches": "{diff} — matches the reference",
+    "willFreeze": "{diff} — this lot will be frozen",
+    "looksDifferent": "The jewels look different from the photos",
+    "whatDiffers": "What looks different",
+    "save": "Save the weight",
+    "whereLooked": "Not found? Say where you looked",
+    "notFoundHint": "The lot is frozen at once and the OH and MDs are told.",
+    "notFound": "Not found",
+    "notFoundConfirm": "Yes, it is not here",
+    "allRecorded": "Every lot is recorded. The second person countersigns next.",
+    "previous": "Previous lot",
+    "next": "Next lot"
+  },
+  "countersign": {
+    "title": "Countersign",
+    "desc": "Check the results below with the auditor. Countersigning completes the audit and reveals its seed.",
+    "button": "Countersign and complete",
+    "confirm": "Yes, I countersign"
+  },
+  "results": {
+    "MATCH": "Matches",
+    "MISMATCH": "Differs — frozen",
+    "MISSING": "Not found — frozen",
+    "NONE": "Not recorded"
+  },
+  "report": {
+    "title": "Report",
+    "countersigned": "Countersigned",
+    "inScope": "Lots in the lockers",
+    "sampled": "Lots sampled",
+    "startedBy": "Audited by",
+    "countersignedBy": "Countersigned by",
+    "seedHash": "Seed hash (fixed when the audit was created)",
+    "seed": "Seed",
+    "seedHidden": "Shown when the audit is completed",
+    "seedHelp": "Anyone can check the sample: sha256 of the seed is the seed hash, and each locker's lots ranked by sha256(seed:lot id) give the lots sampled.",
+    "export": "Download the report (Excel)"
   }
 }

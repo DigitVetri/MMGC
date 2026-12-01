@@ -1,11 +1,41 @@
-// Owner: Stage 4 track B. Q14: register the gold of imported loans; a second person confirms.
-// Contract placeholder: replace the body; keep the requireUser({ permission }) gate and an h1.
+// Owner: Stage 4 track B (Q14). Imported gold: the open imported gold loans with no lot (register their gold: weights
+// per purity, jewels, photos) and the registrations waiting for a second person (confirm on your own phone, or reject).
+import Link from 'next/link';
 import { getTranslations } from 'next-intl/server';
-import { Stage4Placeholder } from '@/components/stage4-placeholder';
+import { custodySettings, listImportedLoansWithoutLot, listLocations, listPendingOpenings } from '@mmgc/custody';
+import { can, getSetting } from '@mmgc/platform';
+import { Alert, PageHeader, buttonClass } from '@mmgc/ui';
+import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
+import { OpeningBrowser } from './opening-browser';
 
 export default async function Page() {
-  await requireUser({ permission: 'custody.opening.register' });
+  const user = await requireUser({ permission: 'custody.opening.register' });
   const t = await getTranslations('lockers');
-  return <Stage4Placeholder title={t('openingTitle')} subtitle={t('openingSubtitle')} />;
+  const db = getDb();
+  const [candidates, pending, settings, purities, locations] = await Promise.all([
+    listImportedLoansWithoutLot(db, user.actor), listPendingOpenings(db, user.actor), custodySettings(db), getSetting(db, 'gold.purities'),
+    listLocations(db, user.actor),
+  ]);
+  const isMd = can(user.roles, 'settings.manage');
+  return (
+    <div className="mx-auto max-w-5xl space-y-6">
+      <PageHeader title={t('openingTitle')} subtitle={t('openingSubtitle')} />
+      {!settings.openingLots && (
+        <Alert tone="warn">
+          <span className="block">{t('opening.settingUnset')}</span>
+          {isMd && <Link href="/admin/settings" className={buttonClass('secondary', 'sm', 'mt-2')}>{t('opening.openSettings')}</Link>}
+        </Alert>
+      )}
+      {!user.actor.deviceId && <Alert tone="warn">{t('opening.signInAgain')}</Alert>}
+      <OpeningBrowser
+        candidates={candidates}
+        pending={pending}
+        purities={purities.map((p) => ({ ppt: p.ppt, label: p.label }))}
+        places={locations.filter((l) => l.active).map((l) => ({ id: l.id, branchId: l.branchId, label: `${l.code} · ${l.name}` }))}
+        me={user.actor.staffId}
+        canConfirm={can(user.roles, 'custody.opening.confirm')}
+      />
+    </div>
+  );
 }

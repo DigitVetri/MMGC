@@ -436,3 +436,6 @@ export async function raiseOverdueAudits(db: DbOrTx, now: Date): Promise<number>
   }
   return raised;
 }
+
+// The run sheet and the .xlsx report (track B's own file; re-exported here so the package index carries them).
+export { auditActions, auditRunSheet, exportAuditReport, type AuditActions, type AuditRunLot, type AuditRunSheet } from './b-audit-report';
