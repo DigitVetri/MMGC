@@ -107,7 +107,7 @@ test('lockers and a surprise audit: MD adds lockers, locker1 audits on a phone (
         await weight.fill('10.200'); // 10.200 g − 10.250 g = −50 mg; the tolerance is 0 mg → freeze
         await expect(lk.getByText('−0.050 g — this lot will be frozen')).toBeVisible();
         await lk.getByRole('button', { name: 'Save the weight' }).click();
-        await expect(lk.getByText(`Lot ${lotNo} saved: it differs by −0.050 g. The lot is frozen and the OH and MDs are told.`).or(allDone)).toBeVisible();
+        await expect(lk.getByText(`Lot ${lotNo} saved: it differs by −0.050 g. The lot is frozen.`).or(allDone)).toBeVisible();
       } else {
         await weight.fill(ref);
         await expect(lk.getByText('±0.000 g — matches the reference')).toBeVisible();

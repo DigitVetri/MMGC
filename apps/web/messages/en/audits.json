@@ -115,7 +115,7 @@
     "next": "Next lot",
     "last": {
       "MATCH": "Lot {lotNo} saved: the weight matches.",
-      "MISMATCH": "Lot {lotNo} saved: it differs from the reference. The lot is frozen.",
+      "MISMATCH": "Lot {lotNo} saved: it differs by {diff}. The lot is frozen.",
       "MISSING": "Lot {lotNo} saved as not found. It is frozen and the OH and MDs are told."
     }
   },
