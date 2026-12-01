@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 import { actionItems, and, createDb, eq, staff } from '@mmgc/db';
 import { E2E_DATABASE_URL } from './env';
@@ -8,7 +7,7 @@ import { T4, seedT4 } from './t4-seed';
 
 test.beforeAll(async () => { await seedT4(); });
 
-test('Customer 360: header, F3 type split, F4 grouped loans with subtotals, expandable rows and Excel export', async ({ page }) => {
+test('Customer 360: header, overview figures and the plain loans list', async ({ page }) => {
   await loginAs(page, E2E.operations);
   await page.goto(`/customers/${T4.cid}`);
   await expect(page.getByRole('heading', { level: 1, name: T4.name })).toBeVisible();
@@ -24,44 +23,30 @@ test('Customer 360: header, F3 type split, F4 grouped loans with subtotals, expa
   // 3a added a main-menu "Loans" link: the Customer 360's own tab is meant here.
   await page.getByRole('navigation', { name: 'Customer sections' }).getByRole('link', { name: 'Loans', exact: true }).click();
   await expect(page).toHaveURL(/tab=loans/);
-  const split = page.getByRole('table', { name: /Loans by type/ });
-  await expect(split.getByRole('row', { name: /^Gold/ })).toContainText('2');
-  await expect(split.getByRole('row', { name: /^Car/ })).toContainText('0');
-  await expect(split.getByRole('row', { name: /^Total 3/ })).toContainText('₹1,56,500.50');
-
-  const grouped = page.getByRole('table', { name: /Loans grouped by type/ });
-  await expect(grouped.getByRole('row', { name: /Gold subtotal/ })).toContainText('₹1,31,200.50');
-  await expect(grouped.getByRole('row', { name: /Bike subtotal/ })).toContainText('₹25,300');
-  await expect(grouped.getByRole('row', { name: /Grand total/ })).toContainText('₹1,56,500.50');
-  // Running # continues across groups; S.No is the sheet's.
-  const bikeRow = grouped.locator('tr', { hasText: 'MAX578' });
-  await expect(bikeRow.locator('td').first()).toHaveText('3');
-  await expect(bikeRow).toContainText('14');
-
-  const expand = page.getByRole('button', { name: 'Show details for MAX578' });
-  await expand.click();
-  await expect(page.getByRole('button', { name: 'Hide details for MAX578' })).toHaveAttribute('aria-expanded', 'true');
-  await expect(grouped.getByText('TN38AB1234')).toBeVisible();
-
-  const download = page.waitForEvent('download');
-  await page.getByRole('link', { name: 'Download Excel' }).click();
-  const file = await download;
-  expect(file.suggestedFilename()).toMatch(/^loans-CID9401-\d{4}-\d{2}-\d{2}\.xlsx$/);
-  const bytes = readFileSync((await file.path())!);
-  expect([...bytes.subarray(0, 2)]).toEqual([0x50, 0x4b]);
+  // One row per loan, the same list as /loans: no split by type, no subtotals, no Excel download.
+  const list = page.getByRole('table', { name: "This customer's loans" });
+  await expect(list.locator('tbody tr')).toHaveCount(3);
+  const gold = list.locator('tr', { hasText: 'GRC 5970' });
+  await expect(gold).toContainText('₹1,00,000');
+  await expect(gold).toContainText('₹81,200.50');
+  await expect(gold.getByRole('link', { name: 'GRC 5970' })).toHaveAttribute('href', /^\/loans\//);
+  const bike = list.locator('tr', { hasText: 'MAX578' });
+  await expect(bike.locator('td').first()).toHaveText('3');
+  await expect(bike).toContainText('₹25,300');
+  await expect(page.getByRole('table', { name: /Loans by type/ })).toHaveCount(0);
+  await expect(list.getByText(/subtotal|Grand total/)).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Download Excel' })).toHaveCount(0);
+  expect((await page.request.get(`/customers/${T4.cid}/loans-export`)).status()).toBe(404);
 });
 
-test('Customer 360 is branch-scoped: another branch\'s customer looks like not found, and the export is refused', async ({ page }) => {
+test('Customer 360 is branch-scoped: another branch\'s customer looks like not found', async ({ page }) => {
   await loginAs(page, E2E.operations);
   await page.goto(`/customers/${T4.otherBranchCid}`);
   await expect(page.getByRole('heading', { level: 1, name: 'Customer not found' })).toBeVisible();
   await expect(page.getByText(T4.otherBranchName)).toHaveCount(0);
-  const r = await page.request.get(`/customers/${T4.otherBranchCid}/loans-export`);
-  expect(r.status()).toBe(404);
   // A malformed key is "not found" too, never an error page.
   await page.goto('/customers/not-a-cid');
   await expect(page.getByRole('heading', { level: 1, name: 'Customer not found' })).toBeVisible();
-  expect((await page.request.get('/customers/CID12/loans-export')).status()).toBe(404);
 });
 
 test('notes: a pinned note with an @mention reaches the colleague\'s My actions and the timeline', async ({ page }) => {

@@ -21,6 +21,9 @@
 - Scheme choice reason: required only when a best-fit recommendation exists and staff choose a different scheme.
 - Stage 2 may be merged to main once its final review fixes are re-checked and CI is fully green.
 
+## Decisions 1 Dec 2026 (product owner)
+- 1 Dec 2026 — product owner: features taken from the client's videos (F1 running #, F3 type split, F4 grouped loans table + Excel) are removed; the PDF alone governs.
+
 ## Decisions 30 Nov 2026 (Stage 3a review)
 Product-owner answers to the Stage 3a final review's questions.
 - **Q1 — closing an approved request before payout:** an OH or MD who is not the raiser may close an approved gold-loan request before its payout, with a reason. It is audited and the request's appraisal is freed.

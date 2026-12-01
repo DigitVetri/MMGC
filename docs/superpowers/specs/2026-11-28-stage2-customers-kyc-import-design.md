@@ -45,7 +45,7 @@
 
 ### 2.4 Customer 360 (PDF 8.2) — side panel over the customers list, ↑/↓ moves, expandable to full page, full page on phones
 - **Overview:** outstanding, interest due (opening balances until Stage 3), worst LTV (placeholder until Stage 3/4 values exist), risk flags, missing documents.
-- **Loans:** **type split** table Gold/Unsecured/Bike/Car with counts and totals (F3); **grouped loans table** by type with subtotals, expandable rows, Excel export (F4); running `#` + S.No (F1).
+- **Loans:** the plain loans list (one row per loan with its balance; PDF §8.2). *The type split (F3) and the grouped loans table with Excel export (F4) came from the client's videos for another project and were removed on 1 Dec 2026; the PDF alone governs.*
 - **Documents** (2.3), **Notes** (pinned notes; @mention a colleague → My actions item), **Timeline** (append-only `customer_events`: registered, edited, document uploaded/verified, note, reveal, import).
 - **Requests, Gold, Money** tabs present with "Available from Stage N" empty states.
 - Edit details (audited before/after); phones list (primary, WhatsApp-capable, Aadhaar-matched flag); preferred language (Tamil/English) for messages; nominee.

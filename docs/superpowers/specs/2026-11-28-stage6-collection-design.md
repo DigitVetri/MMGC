@@ -12,7 +12,7 @@
 | Risk bands | **PDF bands**: Safe, 85 %, 90 %, 95 % — thresholds MD-editable (replace Stage 1's demo-derived `ltv.bands`; settings migration keeps history). Moving up a band → collection task; top band → OH + MD alert. |
 | UPI | **Plain UPI QR/link now** — `upi://pay?pa=<MMGC VPA>&pn=<company>&am=<amount>&tn=<loan no>&tr=<ref>`; VPA a settings key (unset → QR hidden with a hint). Staff post the payment with its UTR. Razorpay replaces this in Stage 11. |
 | Reminders | **Daily "to send" queue**: worker builds reminders at the configured offsets (default per PDF: 3 days before and on the due date — MD-editable), exact amount from the interest engine, template in the customer's language (Tamil/English); staff tap → `wa.me` opens prefilled → marked sent. Stage 11 swaps in the WhatsApp API. |
-| Collector UI | **Reuse the demo's layout** (queue tabs broken / promised today / due / overdue / upcoming / done + Log dialog) plus PDF extras. F1–F4 apply. |
+| Collector UI | **Reuse the demo's layout** (queue tabs broken / promised today / due / overdue / upcoming / done + Log dialog) plus PDF extras. |
 
 ## 2. Scope
 
@@ -20,7 +20,7 @@
 On gold-rate approval (event) and nightly: revalue every live gold loan — value = net mg by purity × approved rate; LTV = outstanding (principal + accrued interest, configurable) ÷ value. Store a revaluation snapshot per loan per rate version (append-only, rebuildable). Band change → `customer_events` + collection task; top band → My actions alert to OH + MDs. Customer-level worst LTV for the 360 and lists.
 
 ### 2.2 Collector's daily list (PDF §10.1 step 5)
-Built each morning (and live): per collector (loan follow-by/support staff; unassigned pool for managers), sorted by a risk score (amount due, days overdue, LTV — weights MD-editable). Queue tabs: **Broken promises · Promised today · Due · Overdue · Upcoming · Done today**. Grouped per customer (all of a customer's loans together), type filter, staff filter, months-due and pending-principal filters, LTV band filter, search; running # + S.No (F1); back keeps place (F2); side panel → Customer 360 (F3/F4). Phone: cards, one-thumb actions.
+Built each morning (and live): per collector (loan follow-by/support staff; unassigned pool for managers), sorted by a risk score (amount due, days overdue, LTV — weights MD-editable). Queue tabs: **Broken promises · Promised today · Due · Overdue · Upcoming · Done today**. Grouped per customer (all of a customer's loans together), type filter, staff filter, months-due and pending-principal filters, LTV band filter, search; side panel → Customer 360. Phone: cards, one-thumb actions.
 
 ### 2.3 Log dialog (PDF §10.1 steps 5–6)
 One-tap **Call** (tel:) and **WhatsApp** (wa.me, prefilled) — the Log dialog auto-opens on return. Fields: channel, outcome (paid / promised / no answer / switched off / wrong number / refused / call back / visited / other — list MD-editable), scope (customer or specific loans), promise date + time chips + amount, next follow-up, note (voice typing en-IN / ta-IN via the browser's speech API). "Paid" hands over to 3b payment posting (payment split interest-first per scheme allocation, adjustments between loans) — never posts money from the dialog itself.
@@ -49,4 +49,4 @@ Minimum-day and penal interest always system-computed (3a engine). **Waivers**: 
 **A** Revaluation + bands + alerts · **B** Collector list + queues + filters (server-side paging/sort) · **C** Log dialog + promises + escalation · **D** Reminders queue + UPI QR/link + templates · **E** Margin calls + recovery process · **F** Waivers + ageing + collector performance + exports + stress test/opportunities · **G** Integration (E2E at 6 viewports + axe, whole-stage review).
 
 ## 4. Gate
-Parity with the demo's collector features + F1–F4 (checklist test), revaluation property tests (band transitions, idempotent per rate version), promise kept/broken edge cases (time zones IST, grace hours), reminder amounts equal the interest engine's figure to the paisa, all green in CI.
+Matches the PDF §10 (checklist test), revaluation property tests (band transitions, idempotent per rate version), promise kept/broken edge cases (time zones IST, grace hours), reminder amounts equal the interest engine's figure to the paisa, all green in CI.
