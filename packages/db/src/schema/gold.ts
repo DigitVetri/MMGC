@@ -1,9 +1,9 @@
 import { sql } from 'drizzle-orm';
 import {
-  bigint, boolean, check, date, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, unique, uuid, type AnyPgColumn,
+  bigint, boolean, check, date, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid, type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
 import {
-  APPRAISAL_STATUSES, GOLD_LOT_LOCATIONS, GOLD_LOT_OWNER_KINDS, GOLD_LOT_STATUSES, PURITY_TEST_METHODS,
+  APPRAISAL_STATUSES, CUSTODY_LOCATION_KINDS, GOLD_LOT_LOCATIONS, GOLD_LOT_OWNER_KINDS, GOLD_LOT_STATUSES, PURITY_TEST_METHODS,
 } from '@mmgc/domain';
 import { customers } from './customers';
 import { goldRates } from './lending';
@@ -15,15 +15,50 @@ export const purityTestMethodEnum = pgEnum('purity_test_method', PURITY_TEST_MET
 export const goldLotOwnerKindEnum = pgEnum('gold_lot_owner_kind', GOLD_LOT_OWNER_KINDS);
 export const goldLotStatusEnum = pgEnum('gold_lot_status', GOLD_LOT_STATUSES);
 export const goldLotLocationEnum = pgEnum('gold_lot_location', GOLD_LOT_LOCATIONS);
+/** Stage 4 (here, not in custody.ts, so gold_lots can reference it without a module cycle). */
+export const custodyLocationKindEnum = pgEnum('custody_location_kind', CUSTODY_LOCATION_KINDS);
 
 const ts = (name: string) => timestamp(name, { withTimezone: true, mode: 'date' });
 const HEX64 = `'^[0-9a-f]{64}$'`;
+
+// Stage 4 (contracts).
+/**
+ * Places that hold gold: one COUNTER per branch (seeded for every branch; ensureCounterLocation for new ones), the
+ * branch's LOCKERs (track B), INSTITUTION rows (Stage 7 — refused by the insert guard until then). Never deleted;
+ * deactivated only when no lot is there (guard). Branch, kind and code never change.
+ */
+export const custodyLocations = pgTable(
+  'custody_locations',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    branchId: uuid('branch_id').notNull().references(() => branches.id),
+    kind: custodyLocationKindEnum('kind').notNull(),
+    /** e.g. COUNTER, L1, STRONGROOM-2 (unique per branch). */
+    code: text('code').notNull(),
+    name: text('name').notNull(),
+    active: boolean('active').notNull().default(true),
+    /** Null for seeded counters. */
+    createdBy: uuid('created_by').references(() => staff.id),
+    version: integer('version').notNull().default(1),
+    createdAt: ts('created_at').notNull().defaultNow(),
+    updatedAt: ts('updated_at').notNull().defaultNow().$onUpdate(() => new Date()),
+  },
+  (t) => [
+    unique('custody_locations_branch_code').on(t.branchId, t.code),
+    uniqueIndex('custody_locations_one_counter').on(t.branchId).where(sql`${t.kind} = 'COUNTER'`),
+    check('custody_locations_code', sql`${t.code} ~ '^[A-Z0-9][A-Z0-9_-]{0,19}$'`),
+    check('custody_locations_name', sql`length(trim(${t.name})) BETWEEN 1 AND 60`),
+  ],
+);
 
 /**
  * The gold held for one loan (or a stock / pledge lot). No packet, seal or QR label (decided 28 Nov 2026): the lot is
  * found by its lot number, its loan or its customer, and checked at every hand-over against the reference weight and
  * reference photos. A loan points to its lot (loans.gold_lot_id), so a renewal can move the same gold to the new loan.
- * Custody events (hand-overs) are Stage 4. Never deleted (DB guard).
+ * Never deleted (DB guard). Stage 4: its place (location, location_id, holder), frozen flag, reference, status and owner
+ * are a cache that only the custody kernel changes, in the same transaction as the append-only row that explains it
+ * (custody_events / gold_lot_freezes / approved unfreeze / gold_lot_changes) — gold_lots_custody_guard; at commit the
+ * place must equal the to-side of the lot's last event and seq 1 must be INTAKE / OPENING / COLLECTION (deferred trigger).
  */
 export const goldLots = pgTable(
   'gold_lots',
@@ -42,8 +77,12 @@ export const goldLots = pgTable(
     /** S3 keys of the reference photos of the whole lot (taken at booking). */
     referencePhotoKeys: text('reference_photo_keys').array().notNull().default(sql`'{}'::text[]`),
     location: goldLotLocationEnum('location').notNull().default('COUNTER'),
-    /** Which locker / institution / person (Stage 4 adds the rows it names). */
+    /** Unused (Stage 4 names the place with location_id). */
     locationRef: text('location_ref'),
+    /** Stage 4: the counter / locker row (COUNTER and LOCKER only). */
+    locationId: uuid('location_id').references(() => custodyLocations.id),
+    /** Stage 4: the seq of the lot's last custody event (gap-free; trigger-checked). */
+    lastEventSeq: integer('last_event_seq').notNull().default(0),
     holderStaffId: uuid('holder_staff_id').references(() => staff.id),
     /** Frozen gold cannot be released, pledged or moved (hard block, Stage 4). */
     frozen: boolean('frozen').notNull().default(false),
@@ -61,6 +100,14 @@ export const goldLots = pgTable(
     check('gold_lots_frozen', sql`${t.frozen} = (${t.frozenReason} IS NOT NULL AND ${t.frozenAt} IS NOT NULL)`),
     check('gold_lots_frozen_reason', sql`${t.frozenReason} IS NULL OR length(trim(${t.frozenReason})) > 0`),
     check('gold_lots_loan_customer', sql`${t.ownerKind} <> 'LOAN' OR ${t.customerId} IS NOT NULL`),
+    // Stage 4: a counter / locker is a row; a person on the move is the holder; IN_TRANSIT is never written (§9.3 —
+    // "in transit" = location STAFF). Added in 0021 after the backfill (0020 cannot add them over 3a rows).
+    check('gold_lots_location_row', sql`(${t.location} IN ('COUNTER', 'LOCKER')) = (${t.locationId} IS NOT NULL)`),
+    check('gold_lots_staff_holder', sql`${t.location} <> 'STAFF' OR ${t.holderStaffId} IS NOT NULL`),
+    check('gold_lots_not_in_transit', sql`${t.status} <> 'IN_TRANSIT'`),
+    check('gold_lots_last_event_seq', sql`${t.lastEventSeq} >= 0`),
+    index('gold_lots_location_idx').on(t.locationId),
+    index('gold_lots_holder_idx').on(t.holderStaffId),
     index('gold_lots_customer_idx').on(t.customerId),
     index('gold_lots_branch_idx').on(t.branchId, t.status),
   ],

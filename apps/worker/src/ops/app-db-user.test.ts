@@ -156,6 +156,33 @@ describe('ensureAppDbUser (D10 ops step)', () => {
     });
   });
 
+  it('I4 (Stage 4): the custody append-only tables and the never-deleted ones are revoked for the app user (42501)', async () => {
+    const appendOnly4: Record<string, string> = {
+      custody_events: 'seq', gold_lot_changes: 'reason', custody_offline_actions: 'payload', custody_transit_pings: 'kind',
+      insurance_checks: 'status', gold_lot_opening_lines: 'line_no', custody_sync_resolutions: 'note',
+    };
+    const neverDeleted4 = ['custody_locations', 'custody_handovers', 'gold_lot_freezes', 'gold_lot_unfreeze_requests', 'locker_audits', 'locker_audit_items',
+      'insurance_policies', 'gold_lot_openings'];
+    const guards = new Map((await appendOnlyGuards(owner)).map((g) => [g.table, g.privileges]));
+    for (const table of Object.keys(appendOnly4)) expect(guards.get(table), table).toEqual(['UPDATE', 'DELETE', 'TRUNCATE']);
+    for (const table of neverDeleted4) expect(guards.get(table), table).toEqual(['DELETE', 'TRUNCATE']);
+    await ensureAppDbUser(owner, { user: USER, password: PASSWORD, database: new URL(t.url).pathname.slice(1) });
+    await asApp(async (c) => {
+      for (const [table, col] of Object.entries(appendOnly4)) {
+        expect(await sqlState(c, `UPDATE ${table} SET ${col} = ${col} WHERE false`), `UPDATE ${table}`).toBe('42501');
+        expect(await sqlState(c, `DELETE FROM ${table} WHERE false`), `DELETE ${table}`).toBe('42501');
+        expect(await sqlState(c, `TRUNCATE ${table}`), `TRUNCATE ${table}`).toBe('42501');
+      }
+      for (const table of neverDeleted4) {
+        expect(await sqlState(c, `DELETE FROM ${table} WHERE false`), `DELETE ${table}`).toBe('42501');
+        expect(await sqlState(c, `UPDATE ${table} SET id = id WHERE false`), `UPDATE ${table}`).toBe('ok'); // guarded by triggers
+      }
+      // The kernel's cache: gold_lots rows change (guarded), never deleted.
+      expect(await sqlState(c, `UPDATE gold_lots SET version = version WHERE false`)).toBe('ok');
+      expect(await sqlState(c, `DELETE FROM gold_lots WHERE false`)).toBe('42501');
+    });
+  });
+
   it('3a ledger runs as the app user: a posting and its reversal (no row lock that needs UPDATE on an append-only table)', async () => {
     await ensureAppDbUser(owner, { user: USER, password: PASSWORD, database: new URL(t.url).pathname.slice(1) });
     const { post, reverse, ensureAccount } = await import('@mmgc/ledger');

@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { and, eq, sql } from 'drizzle-orm';
 import { DEFAULT_GOLD_LOAN_CHAIN, DEFAULT_GOLD_LOAN_CHAIN_VERSION, chainDefinitionSchema, templateBodySchema } from '@mmgc/domain';
-import { createTestDb, insertTestScheme, type TestDb } from './testing';
+import { createTestDb, insertTestGoldLot, insertTestScheme, type TestDb } from './testing';
+import type { DbOrTx } from './client';
 import {
   appraisals, approvalChainVersions, approvals, branches, concerns, counters, customers, documentTemplateVersions, documents,
-  generatedDocuments, goldLots, goldRates, jewels, ledgerAccountBalances, ledgerAccounts, ledgerEntries, ledgerTransactions, loanGoldRates,
+  generatedDocuments, goldLotChanges, goldLotFreezes, goldLots, goldRates, jewels, ledgerAccountBalances, ledgerAccounts, ledgerEntries, ledgerTransactions, loanGoldRates,
   kycSecrets, loans, payouts, requestHistory, requestTypes, requests, settings, staff,
 } from './schema';
 import { isCheckViolation, isRaisedException, isUniqueViolation } from './errors';
@@ -60,8 +61,10 @@ const complete = (id: string) =>
     status: 'COMPLETED', completedAt: new Date(), rateDate: '2026-11-28', valuation: {}, eligibility: {}, totalNetMg: 10_000, metalValuePaise: 1n,
   }).where(eq(appraisals.id, id));
 
-const lot = async (n: number) =>
-  (await t.db.insert(goldLots).values({ lotNo: `LOT${String(n).padStart(6, '0')}`, ownerKind: 'LOAN', customerId, branchId, referenceGrossMg: 10_250, referenceNetMg: 10_000 }).returning())[0]!;
+// Stage 4: a lot is made with its INTAKE event (at the branch COUNTER, held by the appraiser) in one transaction.
+const lot = async (n: number, alsoInTx?: Parameters<typeof insertTestGoldLot>[2]['alsoInTx']) =>
+  insertTestGoldLot(t.db, { lotNo: `LOT${String(n).padStart(6, '0')}`, ownerKind: 'LOAN', customerId, branchId, referenceGrossMg: 10_250, referenceNetMg: 10_000 },
+    { holderStaffId: appraiser, alsoInTx });
 
 let refNo = 0;
 const request = async (over: Partial<typeof requests.$inferInsert> = {}) =>
@@ -73,7 +76,7 @@ const request = async (over: Partial<typeof requests.$inferInsert> = {}) =>
 describe('seed rows', () => {
   it('seeds the gold-lot and request counters, the GOLD_LOAN type and its default chain (current = version 2)', async () => {
     const c = await t.db.select().from(counters);
-    expect(c.map((r) => [r.name, r.nextValue]).sort()).toEqual([['customer.cid', 1], ['gold.lot', 1], ['request.ref', 1]]);
+    expect(c.map((r) => [r.name, r.nextValue]).sort()).toEqual([['custody.audit', 1], ['custody.handover', 1], ['customer.cid', 1], ['gold.lot', 1], ['request.ref', 1]]);
     expect((await t.db.select().from(requestTypes)).map((r) => r.code)).toEqual(['GOLD_LOAN']);
     const chains = await t.db.select().from(approvalChainVersions).orderBy(approvalChainVersions.version);
     expect(chains.map((r) => r.version)).toEqual([1, DEFAULT_GOLD_LOAN_CHAIN_VERSION]);
@@ -143,17 +146,33 @@ describe('appraisals and gold lots', () => {
     await expect(t.db.insert(goldLots).values({ lotNo: 'LOT900002', ownerKind: 'LOAN', branchId, referenceGrossMg: 2, referenceNetMg: 1 }))
       .rejects.toSatisfy(isCheckViolation);
     const l = await lot(900003);
-    await expect(t.db.update(goldLots).set({ frozen: true }).where(eq(goldLots.id, l.id))).rejects.toSatisfy(isCheckViolation);
-    await t.db.update(goldLots).set({ frozen: true, frozenReason: 'Weight differs by 120 mg', frozenAt: new Date(), frozenBy: ops }).where(eq(goldLots.id, l.id));
+    // Stage 4: frozen changes only with a freeze row in the same transaction (gold_lots_custody_guard, schema.stage4.test.ts);
+    // the 3a CHECK (frozen ⇔ reason + time) still holds underneath it.
+    await expect(t.db.transaction(async (tx) => {
+      await tx.insert(goldLotFreezes).values({ lotId: l.id, cause: 'STAFF_FLAG', raisedBy: ops, note: 'Clasp looks different' });
+      await tx.update(goldLots).set({ frozen: true }).where(eq(goldLots.id, l.id));
+    })).rejects.toSatisfy(isCheckViolation);
+    await t.db.transaction(async (tx) => {
+      await tx.insert(goldLotFreezes).values({ lotId: l.id, cause: 'STAFF_FLAG', raisedBy: ops, note: 'Clasp looks different' });
+      await tx.update(goldLots).set({ frozen: true, frozenReason: 'Clasp looks different', frozenAt: new Date(), frozenBy: ops }).where(eq(goldLots.id, l.id));
+    });
     await expect(t.db.delete(goldLots).where(eq(goldLots.id, l.id))).rejects.toSatisfy(isRaisedException);
   });
   it('one open loan per gold lot; a lot can move to a renewal once the old loan is closed', async () => {
-    const l = await lot(900004);
-    const mk = (n: number) => t.db.insert(loans).values({ customerId, concernId, type: 'GOLD', subHead: `GRC R${n}`, principalPaise: 100n, source: 'NATIVE', goldLotId: l.id, ...scheme }).returning();
-    const [first] = await mk(1);
-    await expect(mk(2)).rejects.toSatisfy(isUniqueViolation);
-    await t.db.update(loans).set({ status: 'CLOSED' }).where(eq(loans.id, first!.id));
-    await mk(3);
+    const mk = (db: DbOrTx, lotId: string, n: number) =>
+      db.insert(loans).values({ customerId, concernId, type: 'GOLD', subHead: `GRC R${n}`, principalPaise: 100n, source: 'NATIVE', goldLotId: lotId, ...scheme }).returning();
+    let first = '';
+    // Stage 4: the first loan is set with the lot's INTAKE in the same transaction (loans_gold_lot_guard).
+    const l = await lot(900004, async (tx, x) => { first = (await mk(tx, x.id, 1))[0]!.id; });
+    await expect(t.db.transaction(async (tx) => {
+      await tx.insert(goldLotChanges).values({ lotId: l.id, kind: 'RENEWAL_REPOINT', loanFromId: first, loanToId: first, reason: 'x', recordedBy: ops });
+    })).rejects.toSatisfy(isCheckViolation);
+    await t.db.update(loans).set({ status: 'CLOSED' }).where(eq(loans.id, first));
+    // A renewal re-points the gold to a new loan with a RENEWAL_REPOINT lot change in the same transaction (3b).
+    await t.db.transaction(async (tx) => {
+      const [renewal] = await mk(tx, l.id, 3);
+      await tx.insert(goldLotChanges).values({ lotId: l.id, kind: 'RENEWAL_REPOINT', loanFromId: first, loanToId: renewal!.id, reason: 'Renewal', recordedBy: ops });
+    });
   });
   it('loan gold-rate pins are append-only', async () => {
     const [r] = await t.db.insert(goldRates).values({ rateDate: '2026-11-28', purity: 916, ratePaisePerGram: 700_000n, proposedBy: ops }).returning();
