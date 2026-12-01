@@ -64,10 +64,11 @@ describe('listCustomerLoans', () => {
 });
 
 /**
- * A PAYMENT the database accepts (its columns repeat the payload's split — Stage 3b guard) but no engine can read (no
- * payment id, mode or amount), so the loan's events are unreadable before and after the servicing engine lands.
+ * A servicing event the database accepts (its columns repeat the payload's split; Stage 3b guards) but no engine can
+ * read (no reason or request id), so the loan's events are unreadable before and after the servicing engine lands. (A
+ * PAYMENT would also need its receipt — review I5 — so an ADJUSTMENT_IN is used.)
  */
-const UNREADABLE_PAYMENT = { split: { interestPaise: '0', penalPaise: '0', principalPaise: '0' } };
+const UNREADABLE_EVENT = { split: { interestPaise: '0', penalPaise: '0', principalPaise: '0' } };
 
 describe('a loan whose events cannot be read (e.g. a Stage 3 event kind)', () => {
   it('is flagged with a zero balance instead of failing the whole list', async () => {
@@ -75,7 +76,7 @@ describe('a loan whose events cannot be read (e.g. a Stage 3 event kind)', () =>
     const c = await insertCustomer(t.db, { branchId: ops.actor.branchId });
     const good = await insertLoan(t.db, { customerId: c.id, concernId: grc.id, type: 'GOLD', subHead: 'GRC 9001', principal: 100n, pendingPrincipal: 100n, pendingInterest: 1n });
     const bad = await insertLoan(t.db, { customerId: c.id, concernId: grc.id, type: 'GOLD', subHead: 'GRC 9002', principal: 200n, pendingPrincipal: 200n, pendingInterest: 2n });
-    await t.db.insert(loanEvents).values({ loanId: bad.id, seq: 2, kind: 'PAYMENT', eventDate: '2026-11-10', principalPaise: 0n, interestPaise: 0n, payload: UNREADABLE_PAYMENT });
+    await t.db.insert(loanEvents).values({ loanId: bad.id, seq: 2, kind: 'ADJUSTMENT_IN', eventDate: '2026-11-10', principalPaise: 0n, interestPaise: 0n, payload: UNREADABLE_EVENT });
     const rows = await listCustomerLoans(t.db, ops.actor, c.id);
     expect(rows.find((r) => r.id === good.id)).toMatchObject({ balanceUnreadable: false });
     expect(rows.find((r) => r.id === good.id)!.balance.totalPaise).toBe(101n);
@@ -140,7 +141,7 @@ describe('I3: a booked native loan reads the same everywhere (accrued with its s
     const c = await insertCustomer(t.db, { branchId: ops.actor.branchId });
     await insertLoan(t.db, { customerId: c.id, concernId: grc.id, type: 'GOLD', subHead: 'GRC 7101', principal: 300n, pendingPrincipal: 300n, pendingInterest: 3n });
     const bad = await insertLoan(t.db, { customerId: c.id, concernId: grc.id, type: 'GOLD', subHead: 'GRC 7102', principal: 200n, pendingPrincipal: 200n, pendingInterest: 2n });
-    await t.db.insert(loanEvents).values({ loanId: bad.id, seq: 2, kind: 'PAYMENT', eventDate: '2026-11-10', principalPaise: 0n, interestPaise: 0n, payload: UNREADABLE_PAYMENT });
+    await t.db.insert(loanEvents).values({ loanId: bad.id, seq: 2, kind: 'ADJUSTMENT_IN', eventDate: '2026-11-10', principalPaise: 0n, interestPaise: 0n, payload: UNREADABLE_EVENT });
     expect((await customerLoanSummaries(t.db, ops.actor, [c.id])).get(c.id)).toEqual({ loans: 2, openLoans: 2, outstandingPaise: 303n, unreadableLoans: 1 });
   });
 });

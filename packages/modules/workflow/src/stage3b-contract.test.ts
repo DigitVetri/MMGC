@@ -2,11 +2,11 @@
 // schema, raise permission, shape rules, returned href and payout purpose) and the policy hook's two decisions (APPROVE /
 // ROUTE_TO_ROLE). evaluatePolicies is mocked here (F implements it); the engine's handling is the contract.
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { approvalChainVersions, approvals, asc, eq, requestHistory, requests } from '@mmgc/db';
-import { createTestDb, type TestDb } from '@mmgc/db/testing';
+import { approvalChainVersions, approvals, asc, eq, loans, policies, policyVersions, requestHistory, requests } from '@mmgc/db';
+import { createTestDb, insertTestScheme, type TestDb } from '@mmgc/db/testing';
 import { DEFAULT_STAGE3B_CHAINS, REQUEST_TYPES, chainDefinitionSchema } from '@mmgc/domain';
 import { ForbiddenError, PERMISSIONS, ValidationError } from '@mmgc/platform';
-import { makeStaff, type TestStaff } from '@mmgc/platform/testing';
+import { makeStaff, seedConcern, type TestStaff } from '@mmgc/platform/testing';
 import type { PolicyDecision, PolicyRequestView } from './types';
 
 const policy = vi.hoisted(() => ({ decide: null as null | ((v: PolicyRequestView) => PolicyDecision | null) }));
@@ -25,6 +25,11 @@ describe('request-type registry (pure)', () => {
       if (chain) expect(e.payoutPurpose !== null, e.type).toBe(chain.steps.some((s) => s.kind === 'PAYOUT_PREPARE'));
     }
     expect(REQUEST_TYPE_REGISTRY.GOLD_LOAN).toMatchObject({ raisePermission: 'requests.raise', payoutPurpose: 'LOAN_DISBURSAL', appraisal: 'REQUIRED' });
+    // Review m3: a chain that pays out is completed by its payout; every other type by its own service and permission.
+    for (const e of Object.values(REQUEST_TYPE_REGISTRY)) {
+      expect(e.completion.by === 'PAYOUT', e.type).toBe(e.payoutPurpose !== null);
+      if (e.completion.by === 'SERVICE') expect(PERMISSIONS, e.type).toContain(e.completion.permission);
+    }
     expect(returnedHrefFor('GOLD_LOAN', 'r1')).toBe('/loans/new?request=r1');
     expect(returnedHrefFor('PAYMENT_REVERSAL', 'r1')).toBe('/approvals?open=r1');
   });
@@ -73,6 +78,17 @@ beforeAll(async () => {
 afterAll(async () => { await t.drop(); });
 beforeEach(() => { policy.decide = null; });
 
+/** A policy with versions 1 … `active` (only the last ACTIVE) — the DB accepts a policy decision only under it (0024, review I3). */
+async function seedPolicy(code: string, type: 'TOP_UP' | 'REPEAT_CUSTOMER_GOLD_LOAN', active: number) {
+  const conditions = type === 'TOP_UP'
+    ? { type, requireKycVerified: true, noOverdueMonths: 6, maxLtvAfterBps: 7000, maxAmountPaise: '5000000' }
+    : { type, minClosedLoans: 2, maxAmountPaise: '10000000', maxLtvBps: 7000 };
+  const [p] = await t.db.insert(policies).values({ code, type, createdBy: md.id }).returning();
+  for (let v = 1; v <= active; v++) {
+    await t.db.insert(policyVersions).values({ policyId: p!.id, version: v, status: v === active ? 'ACTIVE' : 'PAUSED', conditions, reason: `Version ${v}`, createdBy: md.id });
+  }
+}
+
 const history = async (id: string) =>
   t.db.select().from(requestHistory).where(eq(requestHistory.requestId, id)).orderBy(asc(requestHistory.seq));
 
@@ -104,18 +120,38 @@ describe('policy hook (PolicyDecision)', () => {
     expect(r.currentStep).toBe('APPRAISER_CHECK');
   });
   it('APPROVE approves CHECK / APPROVE steps with the evidence and stops at the payout (never PAYOUT_*)', async () => {
+    // A top-up (the policy type that approves LOAN_TOPUP) under the current version 3 of TEST_POLICY.
+    await seedPolicy('TEST_POLICY', 'TOP_UP', 3);
+    const grc = await seedConcern(t.db, 'GRC');
+    const scheme = await insertTestScheme(t.db, grc.id);
+    const [loan] = await t.db.insert(loans).values({
+      customerId: customer.id, concernId: grc.id, type: 'GOLD', subHead: 'GRC 8801', principalPaise: 10_000_000n, source: 'NATIVE', loanDate: '2026-10-01', ...scheme,
+    }).returning();
+    const u = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
     const seen: string[] = [];
     policy.decide = (v) => { seen.push(v.stepCode); return { action: 'APPROVE', policyCode: 'TEST_POLICY', policyVersion: 3, evidence: { ltvBps: 6000 } }; };
-    const appraisalId = await makeAppraisal(t.db, customer, valuer.id);
-    const r = await raiseRequest(t.db, ops.actor, goldLoanInput(customer.id, appraisalId, '1000000'));
+    const r = await raiseRequest(t.db, ops.actor, {
+      type: 'LOAN_TOPUP', customerId: customer.id, amountPaise: '1000000', loanId: loan!.id,
+      data: {
+        loanId: loan!.id, amountPaise: '1000000', eligibleTotalPaise: '12000000', maxTopUpPaise: '2000000', settleInterestPaise: '30000', settlePenalPaise: '0',
+        netPayoutPaise: '970000', newPrincipalPaise: '11000000', ltvAfterBps: 6000, rules: { tenure: 'KEEP_MATURITY', minimumDaysOnTopUp: 'NOT_APPLY' },
+        rateDate: '2026-12-01', goldRateIds: [u(1)], asOf: '2026-12-01',
+      },
+    });
     expect(r.currentStep).toBe('PAYOUT_PREPARE');
-    expect(seen).toEqual(['APPRAISER_CHECK', 'OH_APPROVAL']);
+    expect(seen).toEqual(['OH_APPROVAL']);
     const rows = await t.db.select().from(approvals).where(eq(approvals.requestId, r.requestId));
     expect(rows.map((a) => [a.stepCode, a.decidedBy, a.policyCode, a.policyVersion, a.evidence])).toEqual([
-      ['APPRAISER_CHECK', null, 'TEST_POLICY', 3, { ltvBps: 6000 }], ['OH_APPROVAL', null, 'TEST_POLICY', 3, { ltvBps: 6000 }],
+      ['OH_APPROVAL', null, 'TEST_POLICY', 3, { ltvBps: 6000 }],
     ]);
   });
+  it('the DB refuses a policy decision the hook returns under a version that is not current (a pause commits first)', async () => {
+    policy.decide = () => ({ action: 'APPROVE', policyCode: 'TEST_POLICY', policyVersion: 2, evidence: { ltvBps: 6000 } });
+    const appraisalId = await makeAppraisal(t.db, customer, valuer.id);
+    await expect(raiseRequest(t.db, ops.actor, goldLoanInput(customer.id, appraisalId, '1000000'))).rejects.toThrow();
+  });
   it('ROUTE_TO_ROLE sends the MD approval step to the OH, who decides it (history POLICY_ROUTED with the evidence)', async () => {
+    await seedPolicy('REPEAT', 'REPEAT_CUSTOMER_GOLD_LOAN', 1);
     policy.decide = (v) => (v.stepRole === 'MD'
       ? { action: 'ROUTE_TO_ROLE', role: 'OH', policyCode: 'REPEAT', policyVersion: 1, evidence: { closedLoans: 4 } }
       : null);

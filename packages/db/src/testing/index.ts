@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { and, eq, sql } from 'drizzle-orm';
 import { createDb, type Db, type DbOrTx, type Tx } from '../client';
-import { custodyEvents, custodyHandovers, custodyLocations, counters, goldLots, schemeVersions, schemes } from '../schema';
+import { approvals, custodyEvents, custodyHandovers, custodyLocations, counters, goldLots, loans, requests, schemeVersions, schemes, staff } from '../schema';
 import { TEMPLATE_DB, adminUrl, urlFor } from './global-setup';
 
 export interface TestDb {
@@ -180,5 +180,42 @@ export async function moveTestGoldLot(
     await tx.update(custodyHandovers).set({
       status: 'RECEIVED', receivedBy: to.staffId, receivedDeviceId: 'seed-device-receiver-01', receivedAt: new Date(), receiveEventId: e!.id,
     }).where(eq(custodyHandovers.id, h!.id));
+  });
+}
+
+/**
+ * Stage 3b (review I2): assigns a scheme version + opening anchor to an imported loan the way the DB allows it — a
+ * COMPLETED IMPORTED_SCHEME_ASSIGN request raised by `raisedBy` and approved (MD_CONFIRM) by another person `decidedBy`,
+ * then the loan update, in one transaction. Track A's service does the same through the workflow.
+ */
+export async function assignTestImportedScheme(
+  db: DbOrTx,
+  a: { loanId: string; schemeId: string; schemeVersion: number; openingAnchor: 'AS_OF_DATE' | 'ORIGINAL_LOAN_DATE'; raisedBy: string; decidedBy: string },
+): Promise<{ requestId: string }> {
+  return db.transaction(async (tx) => {
+    const [l] = await tx.select({ customerId: loans.customerId }).from(loans).where(eq(loans.id, a.loanId));
+    const [s] = await tx.select({ branchId: staff.branchId }).from(staff).where(eq(staff.id, a.raisedBy));
+    const [r] = await tx.insert(requests).values({
+      ref: `REQ${randomUUID().replace(/\D/g, '').slice(0, 9).padEnd(9, '0')}`, type: 'IMPORTED_SCHEME_ASSIGN', chainVersion: 1, customerId: l!.customerId,
+      branchId: s!.branchId!, status: 'COMPLETED', loanId: a.loanId, raisedBy: a.raisedBy, closedAt: new Date(),
+      data: { loanId: a.loanId, schemeId: a.schemeId, schemeVersion: a.schemeVersion, openingAnchor: a.openingAnchor, reason: 'Test assignment' },
+    }).returning();
+    await tx.insert(approvals).values({
+      requestId: r!.id, round: 1, stepCode: 'MD_CONFIRM', stepKind: 'APPROVE', decision: 'APPROVED', decidedBy: a.decidedBy, raiserStaffId: a.raisedBy,
+    });
+    await tx.update(loans).set({ schemeId: a.schemeId, schemeVersion: a.schemeVersion, openingAnchor: a.openingAnchor }).where(eq(loans.id, a.loanId));
+    return { requestId: r!.id };
+  });
+}
+
+/**
+ * Writes loan columns with the row guards switched off for this transaction only — for read-side tests of rows the
+ * guards now refuse (e.g. an imported loan carrying a scheme version with assumed rules, or a scheme without its
+ * anchor). Never for a money path.
+ */
+export async function forceTestLoanColumns(db: DbOrTx, loanId: string, values: Partial<typeof loans.$inferInsert>): Promise<void> {
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`SET LOCAL session_replication_role = replica`);
+    await tx.update(loans).set(values).where(eq(loans.id, loanId));
   });
 }

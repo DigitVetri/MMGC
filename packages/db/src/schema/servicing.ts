@@ -94,6 +94,8 @@ export const payments = pgTable(
     check('payments_reversed', sql`(${t.reversedByRequestId} IS NULL) = (${t.reversedAt} IS NULL)`),
     // One UTR / bank reference evidences at most one live payment (a reversed payment frees it).
     uniqueIndex('payments_reference_once').on(sql`upper(${t.reference})`).where(sql`${t.mode} <> 'CASH' AND ${t.reversedByRequestId} IS NULL`),
+    // Review I4: one approved back-date request dates one payment.
+    uniqueIndex('payments_one_per_backdate_request').on(t.backdateRequestId).where(sql`${t.backdateRequestId} IS NOT NULL`),
     index('payments_loan_idx').on(t.loanId, t.businessDate),
     index('payments_branch_date_idx').on(t.branchId, t.businessDate),
   ],

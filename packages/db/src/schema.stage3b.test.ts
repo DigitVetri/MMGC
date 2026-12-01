@@ -6,12 +6,12 @@ import {
   parseStoredSchemeConfig, type AccountKind,
 } from '@mmgc/domain';
 import {
-  TEST_EMI_SCHEME_CONFIG, TEST_SCHEME_CONFIG_V2_MMGC, createTestDb, insertTestEmiScheme, insertTestGoldLot, insertTestScheme, type TestDb,
+  TEST_EMI_SCHEME_CONFIG, TEST_SCHEME_CONFIG_V2_MMGC, assignTestImportedScheme, createTestDb, insertTestEmiScheme, insertTestGoldLot, insertTestScheme, type TestDb,
 } from './testing';
 import type { DbOrTx } from './client';
 import {
-  approvalChainVersions, branches, concerns, counters, customerCreditEntries, customers, documents, emiInstalments, emiSchedules, goldLotChanges,
-  goldPurchases, ledgerAccounts, ledgerEntries, ledgerTransactions, loanEvents, loans, payments, policies, policyVersions, requestTypes, requests,
+  approvalChainVersions, approvals, branches, concerns, counters, customerCreditEntries, customers, documents, emiInstalments, emiSchedules, goldLotChanges,
+  goldPurchases, importBatches, ledgerAccounts, ledgerEntries, ledgerTransactions, loanEvents, loans, payments, policies, policyVersions, requestTypes, requests,
   settings, staff, staffRoles, vehicleEvents, vehicles,
 } from './schema';
 import { isCheckViolation, isRaisedException, isUniqueViolation } from './errors';
@@ -80,17 +80,27 @@ const paymentPayload = (paymentId: string, split: { interest?: bigint; penal?: b
  * A payment with its PAYMENT event and a balanced PAYMENT posting, in one transaction. The event carries the engine's
  * payload for `amount` (all principal); `over` changes the receipt row only (so a mismatch can be tested).
  */
-const pay = (db: DbOrTx, loanId: string, over: Partial<typeof payments.$inferInsert> = {}, eventDate = today(), amount = 1000n, payloadOver: object = {}) =>
+const pay = (
+  db: DbOrTx, loanId: string, over: Partial<typeof payments.$inferInsert> = {}, eventDate = today(), amount = 1000n, payloadOver: object = {},
+  opts: { ledgerSourceId?: string; ledgerAmount?: bigint; creditExcess?: bigint } = {},
+) =>
   db.transaction(async (tx) => {
     const id = crypto.randomUUID();
     const [seq] = await tx.select({ s: sql<number>`coalesce(max(seq), 0)::int + 1` }).from(loanEvents).where(eq(loanEvents.loanId, loanId));
     const payload = { ...paymentPayload(id, { principal: amount }), mode: over.mode ?? 'CASH', ...payloadOver };
     const [e] = await tx.insert(loanEvents).values({ loanId, seq: seq!.s, kind: 'PAYMENT', eventDate, principalPaise: amount, payload }).returning();
-    const [x] = await tx.insert(ledgerTransactions).values({ kind: 'PAYMENT', businessDate: eventDate, narration: 'Payment', branchId, sourceType: 'payment', sourceId: id }).returning();
+    const [x] = await tx.insert(ledgerTransactions).values({
+      kind: 'PAYMENT', businessDate: eventDate, narration: 'Payment', branchId, sourceType: 'payment', sourceId: opts.ledgerSourceId ?? id,
+    }).returning();
+    const posted = opts.ledgerAmount ?? amount;
     await tx.insert(ledgerEntries).values([
-      { transactionId: x!.id, lineNo: 1, accountId: cash, side: 'DR', amountPaise: amount },
-      { transactionId: x!.id, lineNo: 2, accountId: principal, side: 'CR', amountPaise: amount },
+      { transactionId: x!.id, lineNo: 1, accountId: cash, side: 'DR', amountPaise: posted },
+      { transactionId: x!.id, lineNo: 2, accountId: principal, side: 'CR', amountPaise: posted },
     ]);
+    if (opts.creditExcess) {
+      const [l] = await tx.select({ customerId: loans.customerId, concernId: loans.concernId }).from(loans).where(eq(loans.id, loanId));
+      await tx.insert(customerCreditEntries).values({ ...l!, deltaPaise: opts.creditExcess, source: 'PAYMENT_EXCESS', sourceId: id });
+    }
     const [p] = await tx.insert(payments).values({
       id, receiptNo: `GRC-R${String(++n).padStart(6, '0')}`, concernId, loanId, customerId, branchId, businessDate: eventDate, mode: 'CASH', amountPaise: amount,
       interestPaise: 0n, penalPaise: 0n, principalPaise: amount, feesPaise: 0n, excessPaise: 0n, receivedBy: ops, loanEventId: e!.id,
@@ -173,21 +183,57 @@ describe('payments', () => {
     await expect(pay(t.db, l.id, {}, today(), 1n)).rejects.toSatisfy(isRaisedException);
     await t.db.insert(settings).values({ key: 'cash.limits', version: 3, value: { receiptBlockAtPaise: '20000000', loanCashBlockAtPaise: '2000000' }, createdBy: md });
   });
-  it('a payment dated before today needs its back-date request; a payment only gets marked reversed, once, by its reversal', async () => {
+  it('a back-dated payment needs its COMPLETED back-date request, is the payment it approved, and uses it once (review I4)', async () => {
     const l = await goldLoan();
     await expect(pay(t.db, l.id, {}, '2026-11-20')).rejects.toSatisfy(isRaisedException);
-    const back = await request({ type: 'PAYMENT_BACKDATE', chainVersion: 1, loanId: l.id, data: { loanId: l.id, businessDate: '2026-11-20' } });
+    const data = { loanId: l.id, businessDate: '2026-11-20', mode: 'CASH', reference: null };
+    const pending = await request({ type: 'PAYMENT_BACKDATE', chainVersion: 1, loanId: l.id, data });
+    await expect(pay(t.db, l.id, { backdateRequestId: pending.id }, '2026-11-20')).rejects.toSatisfy(isRaisedException); // not approved yet
+    const back = await request({ type: 'PAYMENT_BACKDATE', chainVersion: 1, loanId: l.id, status: 'COMPLETED', currentStep: null, assigneeRole: null, closedAt: new Date(), data });
+    await expect(pay(t.db, l.id, { backdateRequestId: back.id }, '2026-11-20', 999n)).rejects.toSatisfy(isRaisedException); // another amount
     await pay(t.db, l.id, { backdateRequestId: back.id }, '2026-11-20');
+    await expect(pay(t.db, l.id, { backdateRequestId: back.id }, '2026-11-20')).rejects.toSatisfy(isUniqueViolation); // used once
+  });
+  it('a payment is marked reversed once, only by its COMPLETED reversal, together with the REVERSAL of its event (review I4, I5)', async () => {
+    const l = await goldLoan();
     const p = await pay(t.db, l.id);
     await expect(t.db.update(payments).set({ amountPaise: 1n }).where(eq(payments.id, p.id))).rejects.toSatisfy(isRaisedException);
-    const wrong = await request({ type: 'PAYMENT_REVERSAL', chainVersion: 1, currentStep: 'MD_APPROVAL', assigneeRole: 'MD', loanId: l.id, amountPaise: null, data: { loanId: l.id, paymentId: crypto.randomUUID() } });
-    await expect(t.db.update(payments).set({ reversedByRequestId: wrong.id, reversedAt: new Date() }).where(eq(payments.id, p.id))).rejects.toSatisfy(isRaisedException);
-    const rev = await request({ type: 'PAYMENT_REVERSAL', chainVersion: 1, currentStep: 'MD_APPROVAL', assigneeRole: 'MD', loanId: l.id, amountPaise: null, data: { loanId: l.id, paymentId: p.id } });
-    await t.db.update(payments).set({ reversedByRequestId: rev.id, reversedAt: new Date() }).where(eq(payments.id, p.id));
+    const reversal = (paymentId: string, status: 'PENDING' | 'COMPLETED') => request({
+      type: 'PAYMENT_REVERSAL', chainVersion: 1, loanId: l.id, amountPaise: null, data: { loanId: l.id, paymentId },
+      ...(status === 'COMPLETED' ? { status, currentStep: null, assigneeRole: null, closedAt: new Date() } : { currentStep: 'MD_APPROVAL', assigneeRole: 'MD' as const }),
+    });
+    const reverse = (requestId: string, opts: { event?: boolean; mark?: boolean } = {}) => t.db.transaction(async (tx) => {
+      const [seq] = await tx.select({ s: sql<number>`max(seq)::int + 1` }).from(loanEvents).where(eq(loanEvents.loanId, l.id));
+      if (opts.event !== false) {
+        await tx.insert(loanEvents).values({ loanId: l.id, seq: seq!.s, kind: 'REVERSAL', eventDate: today(), payload: { reversesEventId: p.loanEventId, requestId, reason: 'Wrong loan' } });
+      }
+      if (opts.mark !== false) await tx.update(payments).set({ reversedByRequestId: requestId, reversedAt: new Date() }).where(eq(payments.id, p.id));
+    });
+    const open = await reversal(p.id, 'PENDING');
+    await expect(reverse(open.id)).rejects.toSatisfy(isRaisedException); // not approved
+    await expect(reversal(p.id, 'PENDING')).rejects.toSatisfy(isUniqueViolation); // one open reversal per payment
+    const wrong = await reversal(crypto.randomUUID(), 'COMPLETED');
+    await expect(reverse(wrong.id)).rejects.toSatisfy(isRaisedException); // another payment's reversal
+    const rev = await reversal(p.id, 'COMPLETED');
+    await expect(reverse(rev.id, { event: false })).rejects.toSatisfy(isRaisedException); // the mark needs the REVERSAL event
+    await expect(reverse(rev.id, { mark: false })).rejects.toSatisfy(isRaisedException); // the REVERSAL needs the mark (at commit)
+    await reverse(rev.id);
     await expect(t.db.update(payments).set({ reversedAt: new Date() }).where(eq(payments.id, p.id))).rejects.toSatisfy(isRaisedException);
-    // One open reversal per payment.
-    await expect(request({ type: 'PAYMENT_REVERSAL', chainVersion: 1, currentStep: 'MD_APPROVAL', assigneeRole: 'MD', loanId: l.id, amountPaise: null, data: { loanId: l.id, paymentId: p.id } }))
-      .rejects.toSatisfy(isUniqueViolation);
+  });
+  it('a PAYMENT event has its receipt; the receipt\'s postings are its own; an excess is held as credit first (review I5, at commit)', async () => {
+    const l = await goldLoan();
+    // A PAYMENT event without a receipt.
+    const id = crypto.randomUUID();
+    await expect(t.db.insert(loanEvents).values({ loanId: l.id, seq: 2, kind: 'PAYMENT', eventDate: today(), principalPaise: 1000n, payload: paymentPayload(id) }))
+      .rejects.toSatisfy(isRaisedException);
+    // A receipt whose posting is another payment's / of another amount.
+    await expect(pay(t.db, l.id, {}, today(), 1000n, {}, { ledgerSourceId: crypto.randomUUID() })).rejects.toSatisfy(isRaisedException);
+    await expect(pay(t.db, l.id, {}, today(), 1000n, {}, { ledgerAmount: 900n })).rejects.toSatisfy(isRaisedException);
+    // An excess of ₹1 (100 paise) held as credit: refused without its PAYMENT_EXCESS entry, taken with it.
+    const excess = { amountPaise: '1100', excessPaise: '100', excessHandling: 'CUSTOMER_CREDIT' };
+    const row = { amountPaise: 1100n, excessPaise: 100n, excessHandling: 'CUSTOMER_CREDIT' as const };
+    await expect(pay(t.db, l.id, row, today(), 1000n, excess, { ledgerAmount: 1100n })).rejects.toSatisfy(isRaisedException);
+    await pay(t.db, l.id, row, today(), 1000n, excess, { ledgerAmount: 1100n, creditExcess: 100n });
   });
 });
 
@@ -224,7 +270,10 @@ describe('loan events (3b kinds)', () => {
     const id = crypto.randomUUID();
     await expect(ev(2, 'PAYMENT', paymentPayload(id, { interest: 300n, principal: 700n }), 700n, 0n)).rejects.toSatisfy(isRaisedException); // interest column missing
     await expect(ev(2, 'PAYMENT', paymentPayload(id, { interest: 300n, principal: 700n }), 1_000n, 0n)).rejects.toSatisfy(isRaisedException);
-    await ev(2, 'PAYMENT', paymentPayload(id, { interest: 300n, penal: 50n, principal: 650n }), 650n, 300n); // penal stays in the payload
+    await expect(ev(2, 'PAYMENT', paymentPayload(id, { interest: 300n, penal: 50n, principal: 650n }), 650n, 300n)).rejects.toSatisfy(isRaisedException); // no receipt (I5)
+    const credit = { reason: 'CUSTOMER_CREDIT', requestId: crypto.randomUUID(), creditEntryId: crypto.randomUUID(), split: { interestPaise: '300', penalPaise: '50', principalPaise: '650' } };
+    await expect(ev(2, 'ADJUSTMENT_IN', credit, 650n, 350n)).rejects.toSatisfy(isRaisedException);
+    await ev(2, 'ADJUSTMENT_IN', credit, 650n, 300n); // penal stays in the payload
     await expect(ev(3, 'TOP_UP', topUp('5000', '100'), 5_000n, 0n)).rejects.toSatisfy(isRaisedException);
     await expect(ev(3, 'TOP_UP', { ...topUp('5000'), amountPaise: '5000.5' }, 5_000n)).rejects.toSatisfy(isRaisedException);
     await expect(ev(3, 'ADJUSTMENT_OUT', { reason: 'OPENING_CORRECTION', requestId: crypto.randomUUID(), principalPaise: '100', interestPaise: '20' }, 100n, 0n))
@@ -253,7 +302,7 @@ describe('loan events (3b kinds)', () => {
     await expect(ev(2, 'RENEWAL', into(old.id), 1_000_000n)).rejects.toSatisfy(isRaisedException); // not the first event
     await expect(ev(1, 'PAYMENT', paymentPayload(crypto.randomUUID()), 1_000n)).rejects.toSatisfy(isRaisedException); // nothing before the start
     const start = await ev(1, 'RENEWAL', into(old.id), 1_000_000n);
-    await ev(2, 'PAYMENT', paymentPayload(crypto.randomUUID()), 1_000n);
+    await pay(t.db, renewed.id);
     await expect(ev(3, 'REVERSAL', { reversesEventId: start.id, requestId: crypto.randomUUID(), reason: 'Undo renewal' })).rejects.toSatisfy(isRaisedException);
     await expect(t.db.update(loans).set({ principalPaise: 1n }).where(eq(loans.id, renewed.id))).rejects.toSatisfy(isRaisedException);
     // A loan that is not a renewal never starts with a RENEWAL IN.
@@ -321,8 +370,12 @@ describe('customer credit', () => {
     await t.db.insert(customerCreditEntries).values({ customerId, concernId, deltaPaise: 500n, source: 'PAYMENT_EXCESS', sourceId: src });
     await expect(t.db.insert(customerCreditEntries).values({ customerId, concernId, deltaPaise: 500n, source: 'PAYMENT_EXCESS', sourceId: src })).rejects.toSatisfy(isUniqueViolation);
     await expect(t.db.insert(customerCreditEntries).values({ customerId, concernId, deltaPaise: 500n, source: 'REFUND', sourceId: crypto.randomUUID() })).rejects.toSatisfy(isCheckViolation);
-    await expect(t.db.insert(customerCreditEntries).values({ customerId, concernId, deltaPaise: -501n, source: 'ADJUSTMENT', sourceId: crypto.randomUUID() })).rejects.toSatisfy(isRaisedException);
-    await t.db.insert(customerCreditEntries).values({ customerId, concernId, deltaPaise: -500n, source: 'ADJUSTMENT', sourceId: crypto.randomUUID() });
+    // The balance (this ₹5 plus any excess an earlier test held for the customer) can be used up, never overdrawn.
+    const [bal] = await t.db.select({ s: sql<string>`sum(delta_paise)` }).from(customerCreditEntries)
+      .where(and(eq(customerCreditEntries.customerId, customerId), eq(customerCreditEntries.concernId, concernId)));
+    const all = BigInt(bal!.s);
+    await expect(t.db.insert(customerCreditEntries).values({ customerId, concernId, deltaPaise: -(all + 1n), source: 'ADJUSTMENT', sourceId: crypto.randomUUID() })).rejects.toSatisfy(isRaisedException);
+    await t.db.insert(customerCreditEntries).values({ customerId, concernId, deltaPaise: -all, source: 'ADJUSTMENT', sourceId: crypto.randomUUID() });
     await expect(t.db.update(customerCreditEntries).set({ note: 'x' })).rejects.toSatisfy(isRaisedException);
   });
 });
@@ -383,5 +436,146 @@ describe('Stage 4 lot changes made by 3b', () => {
     const l = await goldLoan();
     const r = await request({ type: 'LOAN_PART_RELEASE', chainVersion: 1, loanId: l.id, amountPaise: null, data: { loanId: l.id, lotId: lot.id, jewelIds: [jewel] } });
     await expect(change(r.id, [crypto.randomUUID()])).rejects.toSatisfy(isRaisedException);
+  });
+});
+
+describe('contract review fixes (0024)', () => {
+  it('I2: an imported loan gets its scheme + anchor once, together, only by its COMPLETED two-person request, under a v2 version', async () => {
+    const md2 = await mkStaff('9000000304', 'MD');
+    const [batch] = await t.db.insert(importBatches).values({
+      fileName: 'x.xlsx', fileSha256: 'b'.repeat(64), s3Key: 'vault/imports/r.xlsx', mime: 'application/vnd.ms-excel', sizeBytes: 1, status: 'COMMITTED',
+      uploadedBy: md, acceptedBy: md, acceptedAt: new Date(), committedBy: md, committedAt: new Date(),
+    }).returning();
+    const imported = async () => (await t.db.insert(loans).values({
+      customerId, concernId, type: 'GOLD', subHead: `GRC I${++n}`, principalPaise: 100n, source: 'IMPORT', importBatchId: batch!.id,
+    }).returning())[0]!;
+    const l = await imported();
+    const assign = { schemeId: gold.schemeId, schemeVersion: gold.schemeVersion, openingAnchor: 'AS_OF_DATE' as const };
+    await expect(t.db.update(loans).set(assign).where(eq(loans.id, l.id))).rejects.toSatisfy(isRaisedException); // no request
+    // A request still waiting for its confirmation does not count.
+    await request({
+      type: 'IMPORTED_SCHEME_ASSIGN', chainVersion: 1, loanId: l.id, amountPaise: null, currentStep: 'MD_CONFIRM', assigneeRole: 'MD', raisedBy: md,
+      data: { loanId: l.id, ...assign, reason: 'Assign' },
+    });
+    await expect(t.db.update(loans).set(assign).where(eq(loans.id, l.id))).rejects.toSatisfy(isRaisedException);
+    // The scheme alone, or another version than the request's, is refused.
+    const l2 = await imported();
+    await expect(assignTestImportedScheme(t.db, { loanId: l2.id, ...assign, schemeVersion: 9, raisedBy: md, decidedBy: md2 })).rejects.toThrow();
+    const v1 = await insertTestScheme(t.db, concernId, {
+      interestMethod: 'MONTHLY', rateBps: 300, monthCounting: 'DAYS_30', partMonth: 'PRO_RATA', minimumDays: 15, graceDays: 7, penalRateBps: 200,
+      penalBasis: 'OVERDUE_INTEREST', rounding: 'PAISA', tenureMonths: 12, maxLtvBps: 7500, loanPerGramPaise: { '916': '500000' }, emiMethod: null,
+    });
+    await expect(assignTestImportedScheme(t.db, { loanId: l2.id, ...assign, ...v1, raisedBy: md, decidedBy: md2 })).rejects.toThrow(); // not v2
+    await assignTestImportedScheme(t.db, { loanId: l2.id, ...assign, raisedBy: md, decidedBy: md2 });
+    const [after] = await t.db.select().from(loans).where(eq(loans.id, l2.id));
+    expect(after).toMatchObject(assign);
+    await expect(t.db.update(loans).set({ openingAnchor: 'ORIGINAL_LOAN_DATE' }).where(eq(loans.id, l2.id))).rejects.toSatisfy(isRaisedException); // once
+  });
+
+  it('I3: a policy approves only CHECK / APPROVE steps, under the current ACTIVE version of a policy for that request type', async () => {
+    const l = await goldLoan();
+    const r = await request({ type: 'LOAN_TOPUP', chainVersion: 1, loanId: l.id, data: { loanId: l.id } });
+    const conditions = { type: 'TOP_UP', requireKycVerified: true, noOverdueMonths: 6, maxLtvAfterBps: 7000, maxAmountPaise: '5000000' };
+    const [p] = await t.db.insert(policies).values({ code: 'TOPUP_REVIEW', type: 'TOP_UP', createdBy: md }).returning();
+    await t.db.insert(policyVersions).values({ policyId: p!.id, version: 1, status: 'ACTIVE', conditions, reason: 'Start', createdBy: md });
+    const byPolicy = (stepCode: string, stepKind: 'APPROVE' | 'PAYOUT_PREPARE', policyCode: string, policyVersion: number, requestId = r.id) =>
+      t.db.insert(approvals).values({
+        requestId, round: 1, stepCode, stepKind, decision: 'APPROVED', decidedBy: null, raiserStaffId: ops, policyCode, policyVersion, evidence: { ltvBps: 6000 },
+      });
+    await expect(byPolicy('PAYOUT_PREPARE', 'PAYOUT_PREPARE', 'TOPUP_REVIEW', 1)).rejects.toSatisfy(isCheckViolation); // never a payout step
+    await expect(byPolicy('OH_APPROVAL', 'APPROVE', 'NO_SUCH_POLICY', 1)).rejects.toSatisfy(isRaisedException);
+    await t.db.insert(policyVersions).values({ policyId: p!.id, version: 2, status: 'PAUSED', conditions, reason: 'Paused by MD', createdBy: md });
+    await expect(byPolicy('OH_APPROVAL', 'APPROVE', 'TOPUP_REVIEW', 1)).rejects.toSatisfy(isRaisedException); // superseded
+    await expect(byPolicy('OH_APPROVAL', 'APPROVE', 'TOPUP_REVIEW', 2)).rejects.toSatisfy(isRaisedException); // paused
+    await t.db.insert(policyVersions).values({ policyId: p!.id, version: 3, status: 'ACTIVE', conditions, reason: 'Resumed', createdBy: md });
+    // A top-up policy never approves another kind of request.
+    const other = await request({ type: 'LOAN_RENEWAL', chainVersion: 1, loanId: (await goldLoan()).id, data: {} });
+    await expect(byPolicy('OH_APPROVAL', 'APPROVE', 'TOPUP_REVIEW', 3, other.id)).rejects.toSatisfy(isRaisedException);
+    await byPolicy('OH_APPROVAL', 'APPROVE', 'TOPUP_REVIEW', 3);
+  });
+
+  it('I3: a policy route sends only a gold loan\'s MD approval step to the OH, under an ACTIVE REPEAT_CUSTOMER_GOLD_LOAN version', async () => {
+    const [p] = await t.db.insert(policies).values({ code: 'REPEAT_REVIEW', type: 'REPEAT_CUSTOMER_GOLD_LOAN', createdBy: md }).returning();
+    await t.db.insert(policyVersions).values({
+      policyId: p!.id, version: 1, status: 'ACTIVE', reason: 'Start', createdBy: md,
+      conditions: { type: 'REPEAT_CUSTOMER_GOLD_LOAN', minClosedLoans: 2, maxAmountPaise: '10000000', maxLtvBps: 7000 },
+    });
+    const route = (over: object = {}) => ({ round: 1, stepCode: 'MD_APPROVAL', role: 'OH', policyCode: 'REPEAT_REVIEW', policyVersion: 1, ...over });
+    const r = await request({ currentStep: 'MD_APPROVAL', assigneeRole: 'OH' });
+    const setRoute = (value: object, id = r.id) => t.db.update(requests).set({ policyRoute: value }).where(eq(requests.id, id));
+    await expect(setRoute(route({ policyCode: 'TOPUP_REVIEW' }))).rejects.toSatisfy(isRaisedException); // not a routing policy
+    await expect(setRoute(route({ stepCode: 'OH_APPROVAL' }))).rejects.toSatisfy(isRaisedException); // not the current step
+    const atOh = await request({ currentStep: 'OH_APPROVAL', assigneeRole: 'OH' });
+    await expect(setRoute(route({ stepCode: 'OH_APPROVAL' }), atOh.id)).rejects.toSatisfy(isRaisedException); // not an MD step
+    await setRoute(route());
+  });
+
+  it('I4: a part release / renewal re-point needs its COMPLETED request; a purchase\'s TO_STOCK may come at its PAYOUT_CHECK step', async () => {
+    const lot = await insertTestGoldLot(t.db, { lotNo: 'LOT930101', ownerKind: 'LOAN', customerId, branchId, referenceGrossMg: 10_250, referenceNetMg: 10_000 }, { holderStaffId: ops });
+    const jewel = crypto.randomUUID();
+    const l = await goldLoan();
+    const change = (requestId: string) => t.db.insert(goldLotChanges).values({
+      lotId: lot.id, kind: 'PART_RELEASE', jewelIds: [jewel], requestId, reason: 'Part release', recordedBy: ops,
+      referenceGrossBeforeMg: 10_250, referenceGrossAfterMg: 5_000, referenceNetBeforeMg: 10_000, referenceNetAfterMg: 4_900,
+    });
+    const pending = await request({ type: 'LOAN_PART_RELEASE', chainVersion: 1, loanId: l.id, amountPaise: null, data: { loanId: l.id, lotId: lot.id, jewelIds: [jewel] } });
+    await expect(change(pending.id)).rejects.toSatisfy(isRaisedException);
+    // The purchase's TO_STOCK: refused while the request waits for its MD; the stage it is allowed at is PAYOUT_CHECK.
+    const atMd = await request({ type: 'GOLD_PURCHASE', chainVersion: 1, currentStep: 'MD_APPROVAL', assigneeRole: 'MD', data: { purchaseId: crypto.randomUUID() } });
+    await expect(t.db.insert(goldLotChanges).values({
+      lotId: lot.id, kind: 'TO_STOCK', requestId: atMd.id, reason: 'Bought', recordedBy: ops, ownerKindBefore: 'LOAN', ownerKindAfter: 'STOCK', statusAfter: 'FOR_SALE',
+    })).rejects.toSatisfy(isRaisedException);
+    const [kind] = await t.db.execute<{ k: string | null }>(sql`SELECT request_current_step_kind(${atMd.id}) AS k`).then((x) => x.rows);
+    expect(kind!.k).toBe('APPROVE');
+  });
+
+  it('I8: the never-below-zero check takes the services\' per customer + concern advisory lock', async () => {
+    const lockKey = sql`hashtextextended(${`credit:${customerId}:${concernId}`}, 0)`;
+    const holder = await t.pool.connect();
+    try {
+      await holder.query('BEGIN');
+      await holder.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`credit:${customerId}:${concernId}`]);
+      let done = false;
+      const write = t.db.insert(customerCreditEntries).values({ customerId, concernId, deltaPaise: 100n, source: 'PAYMENT_EXCESS', sourceId: crypto.randomUUID() })
+        .then(() => { done = true; });
+      await new Promise((res) => setTimeout(res, 400));
+      expect(done).toBe(false); // waiting for the lock at COMMIT
+      await holder.query('COMMIT');
+      await write;
+      expect(done).toBe(true);
+      void lockKey;
+    } finally {
+      holder.release();
+    }
+  });
+
+  it('m11 / m12: a vehicle belongs to a bike or car loan, and the refusal never repeats the registration number; only an MD creates a policy', async () => {
+    const goldL = await goldLoan();
+    const r = await request({ type: 'EMI_LOAN', chainVersion: 1, data: {} });
+    const base = { customerId, branchId, make: 'Hero', model: 'Splendor', year: 2024, chassisNo: 'CHASSIS777', engineNo: 'ENGINE777', hypothecationNoted: false, createdBy: ops };
+    await expect(t.db.insert(vehicles).values({ ...base, regNo: 'TN38ZZ0001', requestId: r.id, loanId: goldL.id })).rejects.toSatisfy(isRaisedException);
+    await t.db.insert(vehicles).values({ ...base, regNo: 'TN38ZZ0002', requestId: r.id });
+    const r2 = await request({ type: 'EMI_LOAN', chainVersion: 1, data: {} });
+    const err = await t.db.insert(vehicles).values({ ...base, regNo: 'TN38ZZ0002', requestId: r2.id }).catch((e: unknown) => e);
+    expect(isRaisedException(err)).toBe(true);
+    expect(String((err as { cause?: { message?: string } }).cause?.message ?? err)).not.toContain('TN38ZZ0002');
+    await expect(t.db.insert(policies).values({ code: 'OH_MADE', type: 'TOP_UP', createdBy: oh })).rejects.toSatisfy(isRaisedException);
+  });
+
+  it('C1: a purchase settlement (ADJUSTMENT_IN PURCHASE_SETTLEMENT) names the gold purchase of this loan and its request', async () => {
+    const l = await goldLoan();
+    const lot = await insertTestGoldLot(t.db, { lotNo: 'LOT930201', ownerKind: 'LOAN', customerId, branchId, referenceGrossMg: 10_250, referenceNetMg: 10_000 }, { holderStaffId: ops });
+    const r = await request({ type: 'GOLD_PURCHASE', chainVersion: 1, currentStep: 'MD_APPROVAL', assigneeRole: 'MD', data: {} });
+    const [g] = await t.db.insert(goldPurchases).values({
+      ref: 'PUR000201', customerId, branchId, source: 'LOAN_LOT', sourceLoanId: l.id, lotId: lot.id, rateDate: '2026-12-01', valuation: {}, goldValuePaise: 2_000_000n,
+      deductionLines: [], deductionsPaise: 0n, loanSettlementPaise: 1_000_000n, netPayablePaise: 1_000_000n, shortfallPaise: 0n, createdBy: ops, requestId: r.id,
+    }).returning();
+    const settle = (purchaseId: string, requestId: string) => t.db.insert(loanEvents).values({
+      loanId: l.id, seq: 2, kind: 'ADJUSTMENT_IN', eventDate: today(), principalPaise: 1_000_000n,
+      payload: { reason: 'PURCHASE_SETTLEMENT', requestId, creditEntryId: null, purchaseId, split: { interestPaise: '0', penalPaise: '0', principalPaise: '1000000' } },
+    });
+    await expect(settle(crypto.randomUUID(), r.id)).rejects.toSatisfy(isRaisedException);
+    await expect(settle(g!.id, crypto.randomUUID())).rejects.toSatisfy(isRaisedException);
+    await settle(g!.id, r.id);
   });
 });

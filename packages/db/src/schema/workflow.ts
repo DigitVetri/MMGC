@@ -186,6 +186,8 @@ export const approvals = pgTable(
       OR ${t.decidedBy} <> ${t.appraiserStaffId}`),
     check('approvals_person_or_policy', sql`(${t.decidedBy} IS NULL) = (${t.policyVersion} IS NOT NULL)`),
     check('approvals_policy', sql`${t.policyVersion} IS NULL OR (${t.decision} = 'APPROVED' AND ${t.policyCode} IS NOT NULL AND ${t.evidence} IS NOT NULL)`),
+    // Stage 3b (review I3): a policy decides only CHECK / APPROVE steps — never a payout step (a person always does).
+    check('approvals_policy_step', sql`${t.decidedBy} IS NOT NULL OR ${t.stepKind} IN ('CHECK', 'APPROVE')`),
     check('approvals_reason', sql`${t.decision} = 'APPROVED' OR length(trim(coalesce(${t.reason}, ''))) > 0`),
     index('approvals_decider_idx').on(t.decidedBy),
   ],

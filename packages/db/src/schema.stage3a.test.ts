@@ -174,7 +174,8 @@ describe('appraisals and gold lots', () => {
     // A renewal re-points the gold to a new loan with a RENEWAL_REPOINT lot change in the same transaction (3b), for its
     // LOAN_RENEWAL request (Stage 3b guard gold_lot_changes_3b_before_insert).
     const renewalRequest = await request({
-      type: 'LOAN_RENEWAL', chainVersion: 1, currentStep: 'OH_APPROVAL', assigneeRole: 'OH', loanId: first, data: { loanId: first, lotId: l.id },
+      // Approved (COMPLETED) — review I4 (0024).
+      type: 'LOAN_RENEWAL', chainVersion: 1, status: 'COMPLETED', closedAt: new Date(), currentStep: null, assigneeRole: null, loanId: first, data: { loanId: first, lotId: l.id },
     });
     await t.db.transaction(async (tx) => {
       const [renewal] = await mk(tx, l.id, 3);
@@ -222,7 +223,12 @@ describe('requests, history and approvals', () => {
     const base = { requestId: r.id, round: 1, stepKind: 'APPROVE' as const, raiserStaffId: ops };
     await expect(t.db.insert(approvals).values({ ...base, stepCode: 'OH_APPROVAL', decision: 'RETURNED', decidedBy: acc1 })).rejects.toSatisfy(isCheckViolation);
     await expect(t.db.insert(approvals).values({ ...base, stepCode: 'OH_APPROVAL', decision: 'APPROVED', decidedBy: null })).rejects.toSatisfy(isCheckViolation);
-    await t.db.insert(approvals).values({ ...base, stepCode: 'OH_APPROVAL', decision: 'APPROVED', decidedBy: null, policyCode: 'REPEAT_SMALL', policyVersion: 1, evidence: { ltvBps: 6000 } });
+    await expect(t.db.insert(approvals).values({ ...base, stepCode: 'OH_APPROVAL', decision: 'APPROVED', decidedBy: null, policyCode: 'REPEAT_SMALL', evidence: { ltvBps: 6000 } }))
+      .rejects.toSatisfy(isCheckViolation);
+    // Stage 3b review I3 (0024): the named version must be the current ACTIVE version of a policy for this request type
+    // (a gold loan is never approved by policy — REPEAT_CUSTOMER_GOLD_LOAN only routes); schema.stage3b.test.ts has the path.
+    await expect(t.db.insert(approvals).values({ ...base, stepCode: 'OH_APPROVAL', decision: 'APPROVED', decidedBy: null, policyCode: 'REPEAT_SMALL', policyVersion: 1, evidence: { ltvBps: 6000 } }))
+      .rejects.toSatisfy(isRaisedException);
   });
   it('history is append-only and needs reasons for returns', async () => {
     const r = await request();
