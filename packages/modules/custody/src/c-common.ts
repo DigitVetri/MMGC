@@ -67,19 +67,6 @@ export function runnerLocationDecision(rule: RunnerLocationSetting | null, gpsRe
   return { ok: true, alert: true, reason };
 }
 
-/**
- * The OH alert for a runner leg recorded without a location (ALLOW_WITH_REASON_AND_ALERT): custody.locationUnavailable
- * for the lot's branch OH (a person closes it after checking), deduped per step.
- */
-export async function raiseLocationUnavailable(
-  db: DbOrTx, input: { lotId: string; lotNo: string; branchId: string; dedupeSuffix: string },
-): Promise<void> {
-  await createActionItem(db, {
-    kind: 'custody.locationUnavailable', assigneeRole: 'OH', branchId: input.branchId, entityType: 'gold_lot', entityId: input.lotId,
-    href: `/custody/transit`, params: { lotNo: input.lotNo }, dedupeKey: `custody.locationUnavailable:${input.dedupeSuffix}`,
-  });
-}
-
 /** The first Postgres error code in an error's cause chain (drizzle wraps pg errors). */
 export function pgCode(e: unknown): string | undefined {
   let cur: unknown = e;

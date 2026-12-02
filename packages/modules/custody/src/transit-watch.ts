@@ -44,7 +44,8 @@ export async function runTransitWatch(db: DbOrTx, now: Date = new Date()): Promi
   }
 
   const onRoad = await db.execute(sql`
-    SELECT g.id AS lot_id, g.lot_no, g.branch_id, e.created_at AS since
+    SELECT g.id AS lot_id, g.lot_no, g.branch_id,
+           CASE WHEN e.offline THEN least(e.device_recorded_at, e.created_at) ELSE e.created_at END AS since -- offline pickup: the phone's time (C-m5)
       FROM gold_lots g JOIN custody_events e ON e.lot_id = g.id AND e.seq = g.last_event_seq
      WHERE g.location = 'STAFF'`);
   const lots = (onRoad.rows as { lot_id: string; lot_no: string; branch_id: string; since: Date | string }[])

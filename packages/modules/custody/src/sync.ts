@@ -34,7 +34,7 @@ import {
   createActionItem, errorSummary, idempotencyPayloadHash, isDeviceId, parseInput, recordAudit, withIdempotency, type Actor,
 } from '@mmgc/platform';
 import {
-  assertFieldRunner, isRunnerOnly, pgCode, pgConstraint, raiseLocationUnavailable, raiseSettingsMissing, runnerLocationDecision,
+  assertFieldRunner, isRunnerOnly, pgCode, pgConstraint, raiseSettingsMissing, runnerLocationDecision,
   type RunnerLocationDecision,
 } from './c-common';
 import { custodySettings, freezeLotInTx, lockLot, lockLots } from './core';
@@ -266,7 +266,7 @@ async function applyReceive(c: StepContext, a: Extract<FieldAction, { kind: 'REC
     return await c.tx.transaction(async (sp) => {
       const receivedAt = await insertActionRow({ ...c, tx: sp }, { result: 'APPLIED', lotId: lot.id, handoverId: h.id });
       const r = await receiveHandover(sp, c.actor, { ...c.rawPayload, clientActionId: a.id, deviceRecordedAt: a.deviceRecordedAt });
-      if (gps.alert) await raiseLocationUnavailable(sp, { lotId: lot.id, lotNo: lot.lotNo, branchId: lot.branchId, dedupeSuffix: a.id });
+      // No-location alert (ALLOW with a reason): A's service raises the OH's item for this leg side (one item, review C-m6).
       // A runner pickup: track A's receiveHandover runs D's in-transit cover check in this transaction (integration E),
       // so the online and offline receipts share one call site.
       return { result: 'APPLIED' as const, reason: null, handoverId: h.id, eventId: r.eventId, lotNo: lot.lotNo, receivedAt };
@@ -299,7 +299,6 @@ async function applyStart(c: StepContext, a: Extract<FieldAction, { kind: 'START
     return await c.tx.transaction(async (sp) => {
       const r = await startHandover(sp, c.actor, { ...c.rawPayload, clientActionId: a.id, deviceRecordedAt: a.deviceRecordedAt });
       const receivedAt = await insertActionRow({ ...c, tx: sp }, { result: 'APPLIED', lotId: lot.id, handoverId: r.handoverId });
-      if (gps.alert) await raiseLocationUnavailable(sp, { lotId: lot.id, lotNo: lot.lotNo, branchId: lot.branchId, dedupeSuffix: a.id });
       return { result: 'APPLIED' as const, reason: null, handoverId: r.handoverId, eventId: null, lotNo: lot.lotNo, receivedAt };
     });
   } catch (e) {

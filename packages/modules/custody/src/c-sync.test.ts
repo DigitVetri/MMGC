@@ -402,8 +402,10 @@ describe('who may send, the runner-location rule, and what waits', () => {
       const three = await mk();
       const allowed = { ...receive(three.lot.id, three.h, { geo: { status: 'UNAVAILABLE', reason: 'Inside the bank vault' } }), staffId: w2.runner.id };
       expect((await syncOfflineActions(t2.db, w2.runner.actor, { actions: [allowed] })).actions[0]).toMatchObject({ result: 'APPLIED' });
-      const [item] = await t2.db.select().from(actionItems).where(eq(actionItems.dedupeKey, `custody.locationUnavailable:${allowed.id}`));
-      expect(item).toMatchObject({ kind: 'custody.locationUnavailable', assigneeRole: 'OH', branchId: w2.branchId, params: { lotNo: three.lot.lotNo } });
+      // One OH alert per leg side — A's receiveHandover raises it; the sync adds no second item (review C-m6).
+      const items = await t2.db.select().from(actionItems).where(and(eq(actionItems.kind, 'custody.locationUnavailable'), eq(actionItems.entityId, three.lot.id)));
+      expect(items).toHaveLength(1);
+      expect(items[0]).toMatchObject({ assigneeRole: 'OH', branchId: w2.branchId, params: { lotNo: three.lot.lotNo }, dedupeKey: `custody.locationUnavailable:${three.h}:receive` });
       const [e] = await t2.db.select().from(custodyEvents).where(eq(custodyEvents.offlineActionId, allowed.id));
       expect(e).toMatchObject({ geoStatus: 'UNAVAILABLE', geoReason: 'Inside the bank vault', geoLat: null });
     } finally {
@@ -597,5 +599,22 @@ describe('a receipt whose photo the photo route refused for good (review C1): st
     const c = { ...checkpoint([lot.id]), photosRefused: true as const };
     await expect(syncOfflineActions(t.db, w.runner.actor, { actions: [c] })).rejects.toBeInstanceOf(ValidationError);
     expect(await actionRow(a.id)).toBeUndefined();
+  });
+});
+
+describe('the road clock of an offline pickup starts at the phone\'s time (review C-m5)', () => {
+  it('a pickup recorded offline 90 minutes before it synced is 90 minutes on the road for the watch and the board, not 0', async () => {
+    const { lot, handoverId } = await pendingToRunner();
+    const a = receive(lot.id, handoverId, { at: iso(-90 * 60_000) });
+    expect((await syncOfflineActions(t.db, w.runner.actor, { actions: [a] })).actions[0]).toMatchObject({ result: 'APPLIED' });
+    await setSetting('custody.transitAlert', { ohAfterMinutes: 60, mdAfterMinutes: 120 });
+    const { runTransitWatch } = await import('./transit-watch');
+    await runTransitWatch(t.db, new Date());
+    const items = await t.db.select().from(actionItems)
+      .where(and(eq(actionItems.kind, 'custody.transitOverdue'), eq(actionItems.entityId, lot.id), isNull(actionItems.doneAt)));
+    expect(items.map((i) => i.assigneeRole)).toEqual(['OH']);
+    const { inTransitRows } = await import('./transit');
+    const row = (await inTransitRows(t.db, w.oh.actor)).find((r) => r.lotId === lot.id);
+    expect(Date.now() - new Date(row!.since).getTime()).toBeGreaterThan(89 * 60_000);
   });
 });
