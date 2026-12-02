@@ -84,5 +84,11 @@
   },
   "actionItems": {
     "pledgeReleaseNeeded": "The gold of loan {subHead} (lot {lotNo}) is pledged out. Bring it back before it is released to the customer."
+  },
+  "settings": {
+    "title": "Loan closing",
+    "desc": "At a closing, a small difference can be left between the interest statement and the books because of rounding. Choose how much of it the closing may clear to the rounding account; anything more stops the closing for Accounts to check. It is never taken as income.",
+    "rounding": "Rounding difference a closing may clear (₹)",
+    "roundingHint": "Not set yet: closings are refused until an MD saves it. ₹0 means any difference stops the closing. At most ₹10."
   }
 }

@@ -130,3 +130,14 @@ export const topUpListMinSettingSchema = positivePaiseString;
 export const insuranceReminderDaysSettingSchema = z.number().int('Use whole days').min(1, 'At least 1 day').max(120, 'At most 120 days');
 /** policies.dailyReportTime — IST "HH:MM" of the daily auto-approval report (F-4 open). Placeholder 08:00. */
 export const dailyReportTimeSettingSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use a time like 08:00');
+
+/**
+ * closing.roundingTolerancePaise — H (3b integration; C decided overnight a ₹1 limit, which is a money rule not in the
+ * PDF, so it is an MD setting: required, no default). At a closing, a difference left on the loan's interest receivable
+ * after the settling payment (statement vs receivable rounding) of at most this many paise is cleared to the ROUNDING
+ * account; anything more refuses the closing for Accounts to check. '0' = any difference refuses. Never income.
+ * Bounded at ₹10 (an engineering guard: a rounding difference is paise, never rupees).
+ */
+export const closingRoundingToleranceSettingSchema = z.string('Enter an amount in paise')
+  .regex(/^\d{1,4}$/, 'Enter a whole number of paise (0 or more)')
+  .refine((v) => BigInt(v) <= 1000n, 'At most ₹10 (1000 paise)');

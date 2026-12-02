@@ -6,7 +6,7 @@ import {
   runnerLocationSettingSchema, syncConflictSettingSchema, transitAlertSettingSchema, unfreezeSettingSchema, weightToleranceSettingSchema,
   backdateSettingSchema, dailyReportTimeSettingSchema, insuranceReminderDaysSettingSchema, interestRecognitionSettingSchema,
   purchaseDeductionAccountingSettingSchema, purchaseDeductionsSettingSchema, purchaseRateBasisSettingSchema, purchaseShortfallSettingSchema, renewalOfferDaysSettingSchema,
-  renewalOldLoanClosingRulesSettingSchema, renewalSchemeSettingSchema, renewalDayInterestSettingSchema, openingCorrectionSettingSchema, topUpListMinSettingSchema, topUpRulesSchema, upiVpaSettingSchema,
+  renewalOldLoanClosingRulesSettingSchema, renewalSchemeSettingSchema, renewalDayInterestSettingSchema, openingCorrectionSettingSchema, closingRoundingToleranceSettingSchema, topUpListMinSettingSchema, topUpRulesSchema, upiVpaSettingSchema,
 } from '@mmgc/domain';
 
 export const TEMPLATE_PLACEHOLDERS = ['name', 'staff', 'company', 'type', 'loan', 'due', 'months'] as const;
@@ -282,6 +282,8 @@ export const SETTINGS = {
   'servicing.renewal.renewalDayInterest': required(renewalDayInterestSettingSchema, 'An MD must choose whether the renewal day is charged on the old loan only or on both loans, in Settings.'),
   /** Money review I-3 (2 Dec, TBC): when interest on a corrected opening balance falls due (copied into every OPENING_CORRECTION adjustment). */
   'servicing.openingCorrection': required(openingCorrectionSettingSchema, 'An MD must choose how interest on a corrected opening balance is charged, in Settings.'),
+  /** H (C's ₹1 rule made a setting): the rounding difference a closing may clear to the rounding account (paise; 0 = none). */
+  'closing.roundingTolerancePaise': required(closingRoundingToleranceSettingSchema, 'An MD must set how much rounding difference a loan closing may clear to the rounding account (₹0 = none), in Settings.'),
   /** D-2 / answer 1.7: the four deduction types are fixed; every amount is TBC (required, each % or fixed). */
   'purchase.deductions': required(purchaseDeductionsSettingSchema, 'An MD must set each gold-purchase deduction (a percentage or a fixed amount) in Settings.'),
   /** D-4 (TBC): the loan owed is more than the gold's net value. */
@@ -313,7 +315,7 @@ export const CUSTODY_SETTING_KEYS = [
 /** Stage 3b: the money rules (each required, no default). */
 export const STAGE3B_REQUIRED_SETTING_KEYS = [
   'payments.backdate', 'payments.upiVpa', 'servicing.topUp', 'servicing.renewal.scheme', 'servicing.renewal.oldLoanClosingRules',
-  'servicing.renewal.renewalDayInterest', 'servicing.openingCorrection', 'purchase.deductions', 'purchase.shortfall', 'purchase.deductionAccounting', 'purchase.rateBasis', 'ledger.interestRecognition',
+  'servicing.renewal.renewalDayInterest', 'servicing.openingCorrection', 'closing.roundingTolerancePaise', 'purchase.deductions', 'purchase.shortfall', 'purchase.deductionAccounting', 'purchase.rateBasis', 'ledger.interestRecognition',
 ] as const satisfies readonly (keyof typeof SETTINGS)[];
 /** Stage 3b: operational placeholders (defaults until MMGC sets them; listed in the contract report). */
 export const STAGE3B_PLACEHOLDER_SETTING_KEYS = [

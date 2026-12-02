@@ -208,3 +208,20 @@ describe('H: the document outbox', () => {
     expect(pending).toEqual([]);
   });
 });
+
+describe('H: closing.roundingTolerancePaise (required MD setting, no default)', () => {
+  it('unset: a closing is refused with the setting’s own message and nothing is written', async () => {
+    const t2 = await createTestDb();
+    try {
+      const w2 = await setupClosingWorld(t2.db, { roundingTolerancePaise: null });
+      const l = await bookedLoan(t2.db, w2, 5);
+      const q = await quoteClosing(t2.db, w2.ops.actor, { loanId: l.loanId });
+      await expect(closeLoan(t2.db, w2.ops.actor, { loanId: l.loanId, expectedTotalPaise: q.totalPaise.toString(), mode: 'UPI', reference: 'UTR4455667788' }))
+        .rejects.toThrow('An MD must set how much rounding difference a loan closing may clear to the rounding account');
+      expect(await loanStatus(t2.db, l.loanId)).toBe('OPEN');
+      expect(await t2.db.select().from(payments).where(eq(payments.loanId, l.loanId))).toHaveLength(0);
+    } finally {
+      await t2.drop();
+    }
+  });
+});

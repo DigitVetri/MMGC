@@ -14,7 +14,7 @@ import {
 } from '@mmgc/domain';
 import { ensureAccount, post, postClosure } from '@mmgc/ledger';
 import {
-  ConflictError, ValidationError, assertCan, createActionItem, parseInput, recordAudit, toAuditJson, type Actor,
+  ConflictError, ValidationError, assertCan, createActionItem, getRequiredSetting, parseInput, recordAudit, toAuditJson, type Actor,
 } from '@mmgc/platform';
 import { accountCode } from '@mmgc/domain';
 import { loanDues } from './dues-provider';
@@ -31,13 +31,11 @@ const isoDate = z.string().refine(isIsoDate, 'Choose a date');
 /** The closure slip's outbox source (document_jobs): the CLOSURE loan event. */
 export const CLOSURE_SLIP_SOURCE = 'loan_event';
 
-/**
- * Below one rupee, what is left on a loan's interest receivable after its settling payment is a rounding difference
- * between the statement and the receivable (every rounding mode rounds to at most one rupee — PAISA / RUPEE / RUPEE_UP)
- * and the closure clears it to the concern's ROUNDING account. Anything more means the books and the engine disagree:
- * the closing is refused for Accounts to look at, never written off.
+/*
+ * The rounding tolerance at a closing (a difference left on the interest receivable after the settling payment, cleared
+ * to the concern's ROUNDING account; anything more refuses the closing for Accounts — never written off, never income)
+ * is the MD's setting closing.roundingTolerancePaise (H: C's overnight ₹1 was a money rule not in the PDF).
  */
-export const CLOSURE_ROUNDING_LIMIT_PAISE = 100n;
 
 // ---------------------------------------------------------------- the quote
 
@@ -213,9 +211,10 @@ export async function closeLoanInTx(tx: Tx, actor: Actor, input: CloseLoanInput)
   // Ledger (CLOSURE only): the books must match the figures before the loan is closed.
   let roundingPaise = 0n;
   if (v.reason === 'CLOSURE') {
+    // H: the rounding tolerance is the MD's setting (required, no default — refused with its message while unset).
+    const tolerance = BigInt(await getRequiredSetting(tx, 'closing.roundingTolerancePaise'));
     const sub = await loanSubledger(tx, loan);
-    if (sub.principalPaise !== 0n || sub.penalReceivablePaise !== 0n
-      || sub.interestReceivablePaise >= CLOSURE_ROUNDING_LIMIT_PAISE || sub.interestReceivablePaise <= -CLOSURE_ROUNDING_LIMIT_PAISE) {
+    if (sub.principalPaise !== 0n || sub.penalReceivablePaise !== 0n || sub.interestReceivablePaise > tolerance || sub.interestReceivablePaise < -tolerance) {
       throw new ConflictError(
         `The books of loan ${loan.subHead} do not match its figures (left: principal ${rupees(sub.principalPaise)}, interest ${rupees(sub.interestReceivablePaise)}, penal ${rupees(sub.penalReceivablePaise)}). Ask Accounts to check before closing.`,
       );

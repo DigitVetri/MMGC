@@ -9,6 +9,7 @@ import { TEST_SCHEME_CONFIG_V2_MMGC, insertTestScheme } from '@mmgc/db/testing';
 import { addDays, todayIST } from '@mmgc/domain';
 import { freezeLotInTx } from '@mmgc/custody/kernel';
 import { ensureLoanAccounts, post, postDisbursal } from '@mmgc/ledger';
+import { updateSetting } from '@mmgc/platform';
 import { makeStaff, type TestStaff } from '@mmgc/platform/testing';
 import { seedApprovedRate, seedNativeLoan } from '../journey-test-seed';
 import { loanSubledger } from '../servicing-loan';
@@ -22,8 +23,10 @@ export interface ClosingWorld extends PayoutWorld {
   todayRateId: string;
 }
 
-export async function setupClosingWorld(db: Db): Promise<ClosingWorld> {
+export async function setupClosingWorld(db: Db, opts: { roundingTolerancePaise?: string | null } = {}): Promise<ClosingWorld> {
   const w = await setupPayoutWorld(db);
+  // H: the closing rounding tolerance is a required MD setting (TEST value: under ₹1); null leaves it unset.
+  if (opts.roundingTolerancePaise !== null) await updateSetting(db, w.md.actor, 'closing.roundingTolerancePaise', opts.roundingTolerancePaise ?? '99');
   const mmgcScheme = await insertTestScheme(db, w.concernId, TEST_SCHEME_CONFIG_V2_MMGC);
   const [witness, locker, banker] = await Promise.all([
     makeStaff(db, { roles: ['OPERATIONS'], name: 'Witness One' }), makeStaff(db, { roles: ['LOCKER'], name: 'Locker One' }),

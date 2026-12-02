@@ -68,6 +68,7 @@ export const STAGE3B_TEST_SETTINGS: Record<Stage3bRequiredSettingKey, unknown> =
   'servicing.renewal.oldLoanClosingRules': 'NOT_APPLY',
   'servicing.renewal.renewalDayInterest': 'BOTH_LOANS',
   'servicing.openingCorrection': 'CATCH_UP_DUE_ON_CORRECTION_DATE',
+  'closing.roundingTolerancePaise': '99', // TEST value (C's overnight ₹1 rule: under ₹1)
   'purchase.deductions': {
     STONE_WEIGHT: { kind: 'PERCENT_OF_VALUE', bps: 100 },
     PURITY_ADJUSTMENT: { kind: 'PERCENT_OF_VALUE', bps: 50 },

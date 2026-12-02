@@ -21,7 +21,7 @@ describe('Stage 3b setting keys', () => {
       expect(SETTINGS[k].notSetMessage, k).toMatch(/^An MD must .+ in Settings/);
     }
     expect([...STAGE3B_REQUIRED_SETTING_KEYS].sort()).toEqual([
-      'ledger.interestRecognition', 'payments.backdate', 'payments.upiVpa', 'purchase.deductionAccounting', 'purchase.deductions',
+      'closing.roundingTolerancePaise', 'ledger.interestRecognition', 'payments.backdate', 'payments.upiVpa', 'purchase.deductionAccounting', 'purchase.deductions',
       'purchase.rateBasis', 'purchase.shortfall', 'servicing.openingCorrection', 'servicing.renewal.oldLoanClosingRules', 'servicing.renewal.renewalDayInterest',
       'servicing.renewal.scheme', 'servicing.topUp',
     ]);

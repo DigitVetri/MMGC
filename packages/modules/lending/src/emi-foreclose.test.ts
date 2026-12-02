@@ -40,6 +40,7 @@ beforeAll(async () => {
   w = await setupPayoutWorld(t.db);
   await updateSetting(t.db, w.md.actor, 'loan.series', [{ concernCode: 'GRC', loanType: 'UNSECURED', prefix: 'PL-', nextNumber: 1, padding: 3 }]);
   await updateSetting(t.db, w.md.actor, 'approval.limits', { ohMaxPaise: '20000000' });
+  await updateSetting(t.db, w.md.actor, 'closing.roundingTolerancePaise', '0'); // TEST value (H: required MD setting)
   const s = await insertTestEmiScheme(t.db, w.concernId, 'UNSECURED', CONFIG);
   const r = await submitEmiLoan(t.db, w.ops.actor, {
     customerId: w.customerId, loanType: 'UNSECURED', schemeId: s.schemeId, schemeVersion: 1, amountPaise: '10000000', tenureMonths: 12, vehicle: null, checklist: [],
