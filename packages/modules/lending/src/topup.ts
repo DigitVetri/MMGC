@@ -234,10 +234,9 @@ export async function completeTopUp(tx: Tx, actor: Actor, input: PayoutCompletio
   // 1. Interest (and penal) recognised up to the top-up, first: the difference between the engine's dues and the ledger.
   const dues = fromEngine(() => servicingDues(loan.events, scheme.stored, businessDate, engineOptions(loan)));
   const held = await loanReceivables(tx, loan);
-  const recognition = postInterestRecognition({
-    ...ctx, interestPaise: interestToRecognise(dues.interestDuePaise, held.interestPaise), penalPaise: interestToRecognise(dues.penalDuePaise, held.penalPaise),
-    source: { type: 'payout', id: p.id },
-  });
+  const recognise = { interestPaise: interestToRecognise(dues.interestDuePaise, held.interestPaise), penalPaise: interestToRecognise(dues.penalDuePaise, held.penalPaise) };
+  // Nothing to recognise (e.g. a top-up on the loan's first day): no posting at all.
+  const recognition = recognise.interestPaise === 0n && recognise.penalPaise === 0n ? [] : postInterestRecognition({ ...ctx, ...recognise, source: { type: 'payout', id: p.id } });
   const recognitionIds: string[] = [];
   for (const draft of recognition) recognitionIds.push((await post(tx, actor, draft)).transactionId);
 
