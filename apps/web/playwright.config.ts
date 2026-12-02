@@ -14,6 +14,8 @@ const MATRIX_SPECS = /(responsive|a11y)\.spec\.ts/;
 
 export default defineConfig({
   testDir: './e2e',
+  // Stage 4 gate: the custody record is consistent after every run (integration E).
+  globalTeardown: './e2e/custody-teardown.ts',
   timeout: 120_000,
   expect: { timeout: 10_000 },
   fullyParallel: false,
