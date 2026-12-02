@@ -8,7 +8,7 @@ import { accountCode } from '@mmgc/domain';
 import { SettingNotSetError } from '@mmgc/platform';
 import { decideStep } from '@mmgc/workflow';
 import {
-  assignImportedScheme, assignableSchemes, listImportedLoansWithoutScheme, rateMatchSuggestion, registerSchemeSuggester,
+  aiSchemeSuggester, assignImportedScheme, assignableSchemes, listImportedLoansWithoutScheme, rateMatchSuggestion, registerSchemeSuggester,
 } from './imported-scheme';
 import { completeOpeningCorrection, requestOpeningCorrection } from './opening-correction';
 import { quotePayment, takePayment } from './payments';
@@ -52,6 +52,25 @@ describe('the scheme suggestion (a hint only; product owner 2 Dec)', () => {
     expect(row.sheetRateBpsPerMonth).toBe(200);
     expect(row.suggestion).toBeNull();
     expect((await assignableSchemes(t.db, w.md.actor, w.concernId)).find((x) => x.schemeId === w.scheme.schemeId)?.monthlyRateBps).toBe(TEST_SCHEME_CONFIG_V2_MMGC.rateBps);
+  });
+});
+
+describe('the AI scheme suggestion (H, controller 3 Dec: suggestion only)', () => {
+  it('names the AI’s scheme with its reason; one call per company and Excel rate; no personal data sent', async () => {
+    const calls: unknown[] = [];
+    const s = aiSchemeSuggester(t.db, async (input) => { calls.push(input); return { schemeCode: input.schemes[0]!.code, reason: 'Same rate band', confidence: 0.8 }; });
+    const loan = { loanId: crypto.randomUUID(), concernId: w.concernId, sheetRateBpsPerMonth: 200, principalPaise: 5_000_000n };
+    const a = await s(loan);
+    const b = await s({ ...loan, loanId: crypto.randomUUID() });
+    expect(a?.why).toMatch(/^AI suggestion: .* — Same rate band$/);
+    expect(b).toEqual(a);
+    expect(calls).toHaveLength(1);
+    expect(Object.keys(calls[0] as object).sort()).toEqual(['principalPaise', 'schemes', 'sheetRateBpsPerMonth']);
+  });
+  it('a code the AI was not offered, or an AI failure, falls back to the rate-match hint (never an error on the page)', async () => {
+    const loan = { loanId: crypto.randomUUID(), concernId: w.concernId, sheetRateBpsPerMonth: 777, principalPaise: 1n };
+    expect(await aiSchemeSuggester(t.db, async () => ({ schemeCode: 'NOPE', reason: 'x', confidence: 1 }))(loan)).toBeNull();
+    expect(await aiSchemeSuggester(t.db, async () => { throw new Error('AI down'); })(loan)).toBeNull();
   });
 });
 

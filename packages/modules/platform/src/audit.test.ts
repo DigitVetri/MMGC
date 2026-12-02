@@ -61,3 +61,18 @@ describe('H (3b integration): a UUID is never masked as an Aadhaar number', () =
     }
   });
 });
+
+describe('H: scrub property — ids are never masked, Aadhaar numbers always are', () => {
+  it('5,000 random UUIDs (half with an all-digit last group) pass through unchanged; a valid Aadhaar beside them is masked', () => {
+    const aadhaar: string[] = [];
+    for (let x = 234_567_890_120n; aadhaar.length < 20; x++) if (isValidAadhaar(x.toString())) aadhaar.push(x.toString());
+    for (let i = 0; i < 5_000; i++) {
+      let id: string = crypto.randomUUID();
+      if (i % 2 === 0) id = `${id.slice(0, 24)}${aadhaar[i % aadhaar.length]}`;
+      const a = aadhaar[(i * 7) % aadhaar.length]!;
+      const out = scrubText(`id ${id} and Aadhaar ${a}`);
+      expect(out.startsWith(`id ${id} and Aadhaar `), id).toBe(true);
+      expect(out.slice(`id ${id} and Aadhaar `.length), id).not.toContain(a);
+    }
+  });
+});

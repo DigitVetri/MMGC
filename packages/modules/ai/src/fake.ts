@@ -4,7 +4,7 @@ import { logAiCall, type AiPurpose } from './log';
 import {
   DOCUMENT_SCHEMAS, type AiCallContext, type AiProvider, type DocumentSchemaName, type ExplainIssuesInput, type ExplainIssuesResult,
   type ExtractDocumentInput, type ExtractDocumentResult, type ExtractedField, type SuggestColumnMappingInput,
-  type SuggestColumnMappingResult,
+  type SuggestColumnMappingResult, type SuggestSchemeInput, type SuggestSchemeResult,
 } from './types';
 
 export interface FakeAiOptions {
@@ -64,5 +64,15 @@ export class FakeAiProvider implements AiProvider {
     return this.run('ISSUE_EXPLAIN', ctx, () => ({
       summaries: input.groups.map((g) => ({ code: g.code, summary: `${g.count} rows: ${g.code}`, suggestedFix: null })),
     }));
+  }
+
+  /** The one scheme at the sheet's monthly rate (fake: deterministic), else none. */
+  suggestScheme(input: SuggestSchemeInput, ctx?: AiCallContext): Promise<SuggestSchemeResult> {
+    return this.run('SCHEME_SUGGEST', ctx, () => {
+      const same = input.schemes.filter((s) => s.monthlyRateBps !== null && s.monthlyRateBps === input.sheetRateBpsPerMonth);
+      return same.length === 1
+        ? { schemeCode: same[0]!.code, reason: 'fake: same monthly rate', confidence: 0.9 }
+        : { schemeCode: null, reason: 'fake: no single scheme at that rate', confidence: 0 };
+    });
   }
 }

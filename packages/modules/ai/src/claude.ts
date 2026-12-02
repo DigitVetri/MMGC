@@ -5,12 +5,12 @@ import { AiError } from './errors';
 import { logAiCall, type AiOutcome, type AiPurpose } from './log';
 import { maskIssueExample } from './mask';
 import {
-  EXPLAIN_JSON_SCHEMA, MAPPING_JSON_SCHEMA, documentJsonSchema, documentResultSchema, explainResultSchema, mappingResultSchema,
-  normaliseMappings,
+  EXPLAIN_JSON_SCHEMA, MAPPING_JSON_SCHEMA, SUGGEST_SCHEME_JSON_SCHEMA, documentJsonSchema, documentResultSchema, explainResultSchema,
+  mappingResultSchema, normaliseMappings, suggestSchemeResultSchema,
 } from './schemas';
 import {
   DOCUMENT_SCHEMAS, type AiCallContext, type AiProvider, type ExplainIssuesInput, type ExplainIssuesResult, type ExtractDocumentInput,
-  type ExtractDocumentResult, type SuggestColumnMappingInput, type SuggestColumnMappingResult,
+  type ExtractDocumentResult, type SuggestColumnMappingInput, type SuggestColumnMappingResult, type SuggestSchemeInput, type SuggestSchemeResult,
 } from './types';
 
 /** Spec §1: Opus for reading documents, Sonnet for import column mapping (and issue summaries). */
@@ -18,6 +18,7 @@ export const MODELS = {
   documents: 'claude-opus-5-5',
   mapping: 'claude-sonnet-5-5',
   explain: 'claude-sonnet-5-5',
+  schemes: 'claude-sonnet-5-5',
 } as const;
 
 /** Per call type: reading a document is slow (big images, high effort) but rarely worth retrying twice. */
@@ -25,6 +26,7 @@ const LIMITS = {
   DOCUMENT_EXTRACT: { timeout: 90_000, maxRetries: 1 },
   COLUMN_MAPPING: { timeout: 45_000, maxRetries: 2 },
   ISSUE_EXPLAIN: { timeout: 45_000, maxRetries: 2 },
+  SCHEME_SUGGEST: { timeout: 45_000, maxRetries: 2 },
 } as const satisfies Record<AiPurpose, { timeout: number; maxRetries: number }>;
 /** Re-runs a declined request on Anthropic's recommended fallback model, server-side. */
 const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
@@ -188,5 +190,18 @@ export class ClaudeAiProvider implements AiProvider {
       [{ type: 'text', text: `Issue groups:\n${JSON.stringify(groups)}\n\nOne short summary and suggested fix per code.` }],
       EXPLAIN_JSON_SCHEMA, explainResultSchema, ctx,
     );
+  }
+
+  async suggestScheme(input: SuggestSchemeInput, ctx?: AiCallContext): Promise<SuggestSchemeResult> {
+    const r = await this.call(
+      'SCHEME_SUGGEST', MODELS.schemes, 'low',
+      'You help a gold-loan company match a loan imported from its Excel file to one of its interest schemes. Suggest only; '
+        + 'a person decides. Pick a scheme code from the list, or null when none clearly fits. Never invent a code.',
+      [{ type: 'text', text: `Loan (no personal data): ${JSON.stringify({ sheetRateBpsPerMonth: input.sheetRateBpsPerMonth, principalPaise: input.principalPaise })}\n`
+        + `Schemes: ${JSON.stringify(input.schemes)}\n\nThe best-fitting scheme code (or null), a one-line reason and a confidence 0–1.` }],
+      SUGGEST_SCHEME_JSON_SCHEMA, suggestSchemeResultSchema, ctx,
+    );
+    // A code that was not offered is no suggestion.
+    return input.schemes.some((s) => s.code === r.schemeCode) ? r : { schemeCode: null, reason: r.reason, confidence: 0 };
   }
 }

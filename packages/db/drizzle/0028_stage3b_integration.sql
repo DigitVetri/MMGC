@@ -5,9 +5,12 @@
 -- (1) Gold rates: the CHECK gold_rates_two_person (decided_by <> proposed_by) becomes a trigger that still refuses a
 --     self-decision, except when the proposer holds the MD role (an MD sets the rate alone; Accounts / OH proposals
 --     still need an MD who is not the proposer).
+-- (4) Controller 3 Dec (A's NEEDS_CONTEXT 1): ai_purpose SCHEME_SUGGEST — the AI suggests an imported loan's scheme
+--     (suggestion only; every call logged in ai_calls).
 -- (3) Track D N-1: a DRAFT gold purchase (no consent photo yet) may be CANCELLED (the CHECK let only a DRAFT lack the photo,
 --     so a stuck DRAFT kept its appraisal USED for good).
 --> statement-breakpoint
+ALTER TYPE "public"."ai_purpose" ADD VALUE 'SCHEME_SUGGEST';--> statement-breakpoint
 ALTER TABLE "gold_rates" DROP CONSTRAINT "gold_rates_two_person";--> statement-breakpoint
 ALTER TABLE "gold_purchases" DROP CONSTRAINT "gold_purchases_status";--> statement-breakpoint
 ALTER TABLE "gold_purchases" ADD CONSTRAINT "gold_purchases_status" CHECK (("gold_purchases"."status" IN ('DRAFT', 'CANCELLED') OR "gold_purchases"."consent_document_id" IS NOT NULL)

@@ -1,5 +1,5 @@
 {
-  "id": "3ae87ddc-fdad-4496-97d3-868bdf7d2327",
+  "id": "a1137524-2b81-44d4-b58d-c0a61ca5612a",
   "prevId": "d0467042-58ce-4f8c-af4d-356f4219ba1c",
   "version": "7",
   "dialect": "postgresql",
@@ -14541,7 +14541,8 @@
       "values": [
         "DOCUMENT_EXTRACT",
         "COLUMN_MAPPING",
-        "ISSUE_EXPLAIN"
+        "ISSUE_EXPLAIN",
+        "SCHEME_SUGGEST"
       ]
     },
     "public.appraisal_status": {

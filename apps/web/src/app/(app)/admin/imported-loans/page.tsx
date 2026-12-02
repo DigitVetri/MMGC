@@ -6,7 +6,8 @@
 // exist yet. The AI suggestion (Stage 10) shows as a hint when a suggester is registered; it is never applied by itself.
 import Link from 'next/link';
 import { getFormatter, getTranslations } from 'next-intl/server';
-import { assignableSchemes, listImportedLoansWithoutScheme } from '@mmgc/lending';
+import { getAiProvider } from '@mmgc/ai';
+import { aiSchemeSuggester, assignableSchemes, listImportedLoansWithoutScheme, registerSchemeSuggester } from '@mmgc/lending';
 import { formatBps } from '@mmgc/domain';
 import { can } from '@mmgc/platform';
 import { Alert, Badge, Card, CardBody, EmptyState, Field, Money, PageHeader, Select, Textarea, buttonClass } from '@mmgc/ui';
@@ -21,6 +22,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ l
   const format = await getFormatter();
   const sp = await searchParams;
   const db = getDb();
+  // H (controller 3 Dec): the AI suggests each loan's scheme when it is configured (ANTHROPIC_API_KEY); else the rate match.
+  const ai = getAiProvider(getDb());
+  registerSchemeSuggester(ai ? aiSchemeSuggester(getDb(), (input, loanId) => ai.suggestScheme(input, { actorStaffId: user.actor.staffId, entityType: 'loan', entityId: loanId })) : null);
   const rows = await listImportedLoansWithoutScheme(db, user.actor);
   const concernIds = [...new Set(rows.map((r) => r.concernId))];
   const schemesByConcern = new Map(await Promise.all(concernIds.map(async (c) => [c, await assignableSchemes(db, user.actor, c)] as const)));

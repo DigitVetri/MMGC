@@ -106,6 +106,47 @@ export async function listImportedLoansWithoutScheme(db: DbOrTx, actor: Actor): 
 /** The gold schemes an imported loan of `concernId` may be given: each scheme's latest version, bookable or not (shown why). */
 export async function assignableSchemes(db: DbOrTx, actor: Actor, concernId: string) {
   assertCan(actor, 'importedLoans.assignScheme');
+  return goldSchemesOf(db, concernId);
+}
+
+/**
+ * H (controller 3 Dec, A's NEEDS_CONTEXT 1): the AI scheme suggester — `suggest` is the AI layer's suggestScheme (the
+ * web passes it; lending does not depend on @mmgc/ai). Only the Excel rate, the principal and the company's active, ready
+ * schemes are sent (no name, no CID). Same concern + Excel rate → one call (memo for this suggester). A code not offered,
+ * an AI failure or no fit → the rate-match hint. A suggestion only: never applied, never pre-selected.
+ */
+export function aiSchemeSuggester(
+  db: DbOrTx,
+  suggest: (input: { sheetRateBpsPerMonth: number | null; principalPaise: string; schemes: { code: string; name: string; monthlyRateBps: number | null }[] }, loanId: string)
+    => Promise<{ schemeCode: string | null; reason: string; confidence: number }>,
+): SchemeSuggester {
+  const memo = new Map<string, Promise<SchemeSuggestion | null>>();
+  return (loan) => {
+    const key = `${loan.concernId}:${loan.sheetRateBpsPerMonth ?? 'none'}`;
+    if (!memo.has(key)) {
+      memo.set(key, (async () => {
+        const ready = (await goldSchemesOf(db, loan.concernId)).filter((x) => x.active && x.bookable);
+        if (ready.length === 0) return null;
+        try {
+          const r = await suggest({
+            sheetRateBpsPerMonth: loan.sheetRateBpsPerMonth, principalPaise: loan.principalPaise.toString(),
+            schemes: ready.map((x) => ({ code: x.code, name: x.name, monthlyRateBps: x.monthlyRateBps })),
+          }, loan.loanId);
+          const hit = ready.find((x) => x.code === r.schemeCode);
+          if (hit) {
+            return { schemeId: hit.schemeId, schemeVersion: hit.schemeVersion, why: `AI suggestion: ${hit.code} (${hit.name}, version ${hit.schemeVersion}) — ${r.reason}` };
+          }
+        } catch {
+          // The AI is a hint: on any failure the rate match below is shown (the call is logged by the AI layer).
+        }
+        return rateMatchSuggestion(loan.sheetRateBpsPerMonth, ready);
+      })());
+    }
+    return memo.get(key)!;
+  };
+}
+
+async function goldSchemesOf(db: DbOrTx, concernId: string) {
   const rows = await db.select({ schemeId: schemes.id, code: schemes.code, name: schemes.name, active: schemes.active, version: schemeVersions.version, config: schemeVersions.config })
     .from(schemes).innerJoin(schemeVersions, eq(schemeVersions.schemeId, schemes.id))
     .where(and(eq(schemes.concernId, concernId), eq(schemes.loanType, 'GOLD'))).orderBy(asc(schemes.code), asc(schemeVersions.version));
