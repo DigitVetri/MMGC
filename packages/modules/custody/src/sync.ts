@@ -190,15 +190,18 @@ async function raiseConflictItem(c: StepContext, lot: { id: string; lotNo: strin
 
 /**
  * CONFLICT: the row, the OH item, the MDs' "set it" item while custody.syncConflict is unset, then the SYNC_CONFLICT
- * freeze of each lot involved per the setting (unset → freeze, fail closed; an open freeze stays the only one).
+ * freeze of each lot involved per the setting (unset → freeze, fail closed; an open freeze stays the only one) — for
+ * gold steps only (`freeze: false` for a stale checkpoint).
  */
-async function recordConflict(c: StepContext, lots: { id: string; lotNo: string; branchId: string }[], reason: string, handoverId: string | null = null): Promise<Recorded> {
+async function recordConflict(
+  c: StepContext, lots: { id: string; lotNo: string; branchId: string }[], reason: string, handoverId: string | null = null, o: { freeze: boolean } = { freeze: true },
+): Promise<Recorded> {
   const sorted = [...lots].sort((a, b) => (a.id < b.id ? -1 : 1));
   await lockLots(c.tx, sorted.map((l) => l.id));
   const receivedAt = await insertActionRow(c, { result: 'CONFLICT', reason, lotId: sorted[0]?.id ?? null, handoverId });
   if (sorted[0]) await raiseConflictItem(c, sorted[0]);
   if (!c.settings.syncConflict) await raiseSettingsMissing(c.tx, 'custody.syncConflict');
-  if (c.settings.syncConflictFreezesLot) {
+  if (o.freeze && c.settings.syncConflictFreezesLot) {
     for (const l of sorted) await freezeLotInTx(c.tx, null, { lotId: l.id, cause: 'SYNC_CONFLICT', offlineActionId: c.action.id });
   }
   return { result: 'CONFLICT', reason, handoverId, eventId: null, lotNo: sorted.map((l) => l.lotNo).join(', ') || null, receivedAt };
@@ -315,7 +318,9 @@ async function applyCheckpoint(c: StepContext, a: Extract<FieldAction, { kind: '
     if (e instanceof NotFoundError) return recordRejected(c, null, 'UNKNOWN_LOT');
     throw e;
   }
-  if (carried.notHeld.length) return recordConflict(c, carried.notHeld.map(lotRef), 'LOT_NOT_HELD');
+  // A checkpoint is not a custody movement: a stale one (the lot was handed over since) is recorded for the OH but never
+  // freezes a lot whose record is right (review C-I3).
+  if (carried.notHeld.length) return recordConflict(c, carried.notHeld.map(lotRef), 'LOT_NOT_HELD', null, { freeze: false });
   if (a.payload.geo.status === 'NOT_REQUIRED') return recordRejected(c, null, 'LOCATION_NOT_TAKEN');
   const receivedAt = await insertActionRow(c, { result: 'APPLIED', lotId: null });
   await recordCheckpointInTx(c.tx, c.actor, a.payload, { offlineActionId: a.id, deviceRecordedAt: new Date(a.deviceRecordedAt) });

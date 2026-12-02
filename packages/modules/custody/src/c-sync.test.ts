@@ -232,7 +232,20 @@ describe('conflicts: recorded, sent to the OH, never overwritten; the lot frozen
     const r = await syncOfflineActions(t.db, w.runner.actor, { actions: [deliver(lot.id), cp] });
     expect(r.actions.map((x) => [x.result, x.reason])).toEqual([['CONFLICT', 'LOT_MOVED'], ['CONFLICT', 'LOT_NOT_HELD']]);
     expect(await t.db.select().from(custodyTransitPings).where(eq(custodyTransitPings.offlineActionId, cp.id))).toHaveLength(0);
+    // Frozen by the delivery's conflict (a gold step), not by the checkpoint (see the next test).
     expect(await lotRow(lot.id)).toMatchObject({ location: 'LOCKER', locationId: w.locker2Id, frozen: true });
+  });
+
+  it('a stale checkpoint (the lot was handed over since, legitimately): CONFLICT LOT_NOT_HELD for the OH, but the lot is NOT frozen — a checkpoint is not a movement (review C-I3)', async () => {
+    const lot = await carried();
+    await moveTestGoldLot(t.db, lot.id, { locationId: w.locker2Id, staffId: w.locker2.id }, { giverStaffId: w.runner.id });
+    const cp = checkpoint([lot.id], { kind: 'PING' });
+    const r = await syncOfflineActions(t.db, w.runner.actor, { actions: [cp] });
+    expect(r.actions[0]).toMatchObject({ result: 'CONFLICT', reason: 'LOT_NOT_HELD' });
+    expect(await actionRow(cp.id)).toMatchObject({ result: 'CONFLICT', conflictReason: 'LOT_NOT_HELD', lotId: lot.id });
+    expect(await t.db.select().from(actionItems).where(and(eq(actionItems.dedupeKey, `custody.syncConflict:${cp.id}`), isNull(actionItems.doneAt)))).toHaveLength(1);
+    expect(await lotRow(lot.id)).toMatchObject({ location: 'LOCKER', locationId: w.locker2Id, frozen: false });
+    expect(await openFreeze(lot.id)).toBeUndefined();
   });
 
   it('a delivery while one is already waiting: CONFLICT LOT_HAS_OPEN_HANDOVER', async () => {
