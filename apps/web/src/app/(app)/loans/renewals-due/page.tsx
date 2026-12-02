@@ -1,11 +1,20 @@
-// Owner: 3b track B. Loans at or near maturity (servicing.renewalOfferDaysBeforeMaturity).
-// Contract placeholder: replace the body; keep the requireUser({ permission }) gate and an h1.
+// Owner: 3b track B. Loans at or near maturity (servicing.renewalOfferDaysBeforeMaturity) — the list Stage 6's reminders read later.
 import { getTranslations } from 'next-intl/server';
-import { Stage3bPlaceholder } from '@/components/stage3b-placeholder';
+import { listRenewalsDue } from '@mmgc/lending';
+import { PageHeader } from '@mmgc/ui';
+import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
+import { dayText } from '../top-up/format';
+import { DueList } from './due-list';
 
 export default async function Page() {
-  await requireUser({ permission: 'renewal.request' });
+  const user = await requireUser({ permission: 'renewal.request' });
   const t = await getTranslations('renewal');
-  return <Stage3bPlaceholder title={t('dueTitle')} subtitle={t('dueSubtitle')} />;
+  const rows = await listRenewalsDue(getDb(), user.actor, { pageSize: 500 });
+  return (
+    <div className="space-y-4">
+      <PageHeader title={t('dueTitle')} subtitle={t('dueSubtitle')} />
+      <DueList rows={rows.map((r) => ({ ...r, outstandingPaise: r.outstandingPaise.toString(), maturityText: dayText(r.maturityDate) }))} />
+    </div>
+  );
 }

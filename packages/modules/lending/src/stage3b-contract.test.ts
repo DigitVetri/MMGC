@@ -11,8 +11,8 @@ const pay = (purpose: string) => ({ id: 'p', purpose }) as unknown as PayoutReco
 
 describe('payout purpose dispatcher', () => {
   it('asks each 3b type’s track for its payout terms', async () => {
-    // EMI_LOAN: track E landed (emi-loans.test.ts covers its terms against the database).
-    for (const [type, track] of [['LOAN_TOPUP', 'b'], ['GOLD_PURCHASE', 'd']] as const) {
+    // EMI_LOAN (E) and LOAN_TOPUP (B) landed (emi-loans.test.ts / topup.test.ts cover terms and completion against the database).
+    for (const [type, track] of [['GOLD_PURCHASE', 'd']] as const) {
       await expect(lending.payoutTermsFor(tx, actor, req(type)), type).rejects.toThrow(`not implemented: 3b-${track}`);
     }
     // Track A landed: a CREDIT_REFUND's terms come from its (here unreadable) request data.
@@ -22,7 +22,6 @@ describe('payout purpose dispatcher', () => {
   it('completes each purpose through its track, and refuses a purpose that is not the request type’s', async () => {
     const run = (type: string, purpose: string) =>
       lending.completePayout(tx, actor, { payout: pay(purpose), request: req(type), businessDate: '2026-12-01', referencePhotoKeys: [] });
-    await expect(run('LOAN_TOPUP', 'TOPUP')).rejects.toThrow('not implemented: 3b-b (completeTopUp)');
     await expect(run('GOLD_PURCHASE', 'GOLD_PURCHASE')).rejects.toThrow('not implemented: 3b-d (completePurchase)');
     await expect(run('CREDIT_REFUND', 'REFUND')).rejects.toThrow('refund request’s details could not be read');
     await expect(run('LOAN_TOPUP', 'LOAN_DISBURSAL')).rejects.toThrow('purpose does not match');
@@ -39,8 +38,7 @@ describe('dues provider by loan type', () => {
 
 describe('track stubs (signatures fixed; bodies are the tracks’)', () => {
   const stubs: Record<string, readonly string[]> = {
-    // Track A's bodies have all landed (payments, credit, imported schemes, opening corrections, document jobs).
-    b: ['quoteTopUp', 'listTopUpEligible', 'requestTopUp', 'listRenewalsDue', 'quoteRenewal', 'requestRenewal', 'completeRenewal'],
+    // Tracks A, B, C and E have landed; their bodies are covered by their own tests.
     d: ['startPurchase', 'quotePurchase', 'recordConsent', 'confirmConsent', 'submitPurchase', 'cancelPurchase', 'listPurchases', 'listStock'],
   };
   it('track C is implemented (part release, closing, hand-back): the signatures are still exported', () => {

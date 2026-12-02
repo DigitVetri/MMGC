@@ -1,33 +1,466 @@
-// Owner: 3b track B. Renewal (spec §2.5; answers 1.5 MUST_PAY, 1.6 new number linked): re-value the lot today, new loan under a chosen scheme, unpaid interest per setting (MUST_PAY → A's postPaymentInTx first), C's closeLoanInTx(reason RENEWAL) then the new loan on the same lot (RENEWAL_REPOINT), RENEWAL events on both — the old loan's RENEWAL event before its CLOSURE (DB: nothing follows a closure).
+// Owner: 3b track B. Renewal (spec §2.5; provisional answers 1.5 paid first / never capitalised, 1.6 a new loan number linked to the old one): re-value the lot today, new loan under a chosen scheme, the interest, penal and any principal above the new scheme's eligibility paid first (A's postPaymentInTx), the old loan's RENEWAL OUT, C's closeLoanInTx(reason RENEWAL), then the new loan on the same lot (RENEWAL_REPOINT) starting with its RENEWAL IN — the old loan's RENEWAL event before its CLOSURE (DB: nothing follows a closure).
 // Replace the bodies, keep the signatures (s3b-contracts-report.md appendix). Services (db, actor, input: unknown) validate
 // with parseInput; functions that compose into one business transaction take Tx. I6: callers run them inside
 // gatedAction's transaction; S3 / PDFs only through the document_jobs outbox.
-import { notImplemented3b } from '@mmgc/domain';
-import type { DbOrTx } from '@mmgc/db';
-import type { Actor } from '@mmgc/platform';
+import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import {
+  actionItems, and, concerns, customerEvents, documentJobs, eq, goldLotChanges, isNull, loanEvents, loanGoldRates, loans, max, requests,
+  schemeVersions, schemes, sql, type DbOrTx, type Tx,
+} from '@mmgc/db';
+import {
+  PAYMENT_MODES, SchemeConfigError, addDays, assertBookableSchemeConfig, eligibilityForSchemes, eventColumnsFor, formatINR,
+  isBookableSchemeConfig, paiseString, parseStoredSchemeConfig, renewalPayloadSchema, renewalRequestDataSchema, renewalRequirement, servicingDues,
+  todayIST, valueGold, type ClosingRulesChoice, type GoldValuation, type JewelMeasure, type RenewalDayInterest, type RenewalRefusal,
+  type RenewalRequestData, type SchemeCandidate,
+} from '@mmgc/domain';
+import { ensureServicingAccounts, post, postRenewal } from '@mmgc/ledger';
+import { NO_FINAL_AGREEMENT_MESSAGE, agreementForBooking } from '@mmgc/pdf';
+import {
+  ConflictError, NotFoundError, SETTINGS, StaleEditError, ValidationError, assertCan, branchScope, can, completeActionItemsByDedupeKey,
+  createActionItem, getRequiredSetting, getSetting, getSettingStrict, parseInput, recordAudit, toAuditJson, type Actor,
+} from '@mmgc/platform';
+import { raiseRequest, resubmitRequest } from '@mmgc/workflow';
+import { schemeCandidates } from './appraisal';
+import { closeLoanInTx } from './closing';
+import { nextLoanSubHead } from './loan-series';
+import { postPaymentInTx } from './payments';
+import {
+  engineOptions, fromEngine, loadServicedLoan, loanGold, openGoldLoansWithLot, pinnedScheme, requireLatestRates, type ServicedLoan,
+} from './topup-renewal-shared';
 import type { CompletedRenewal, RenewalDueRow, RenewalQuote } from './types-3b';
 
-/** renewal.request: loans at or within servicing.renewalOfferDaysBeforeMaturity of maturity. */
-export async function listRenewalsDue(_db: DbOrTx, _actor: Actor, _query: { page?: number; pageSize?: number }): Promise<RenewalDueRow[]> {
-  return notImplemented3b('b', 'listRenewalsDue');
+const uuid = (what: string) => z.uuid(`Choose ${what}`);
+const reasonText = z.string().trim().max(500, 'Keep the reason under 500 characters').nullish();
+const quoteInput = z.object({ loanId: uuid('a loan') }).strict();
+const choice = {
+  schemeId: uuid('a scheme'),
+  schemeVersion: z.number().int().min(1),
+  schemeChoiceReason: reasonText,
+  /** The payment the person confirmed on screen (interest + penal + principal over the new eligibility). */
+  expectedRequiredPaymentPaise: paiseString,
+};
+const requestInput = z.object({ loanId: uuid('a loan'), ...choice }).strict();
+const resubmitInput = z.object({ requestId: uuid('a request'), expectedVersion: z.number().int().min(1), ...choice }).strict();
+const completeInput = z.object({
+  requestId: uuid('a request'),
+  /** The payment the counter confirmed (re-worked out today: interest grows by the day). */
+  expectedPaymentPaise: paiseString,
+  /** How the customer pays it (null when nothing is to be paid). */
+  payment: z.object({
+    mode: z.enum(PAYMENT_MODES, 'Choose cash, UPI or bank'),
+    reference: z.string().trim().min(4, 'Enter the UTR / reference (at least 4 characters)').max(64).nullable(),
+    proofDocumentId: z.uuid().nullable(),
+  }).strict().nullable(),
+}).strict();
+
+/** Plain words for the engine's RENEWAL_REFUSALS. */
+export const RENEWAL_REFUSAL_TEXT: Record<RenewalRefusal, string> = {
+  LOAN_CLOSED: 'This loan is closed.',
+  NEW_SCHEME_NOT_ELIGIBLE: 'The gold does not qualify under this scheme at today’s rate.',
+  NOTHING_TO_CARRY: 'This scheme allows nothing on this gold, so there is no principal to carry.',
+};
+
+/** The three renewal settings (required, no default — TBC with MMGC); null while unset, with what to tell the person. */
+async function renewalSettings(db: DbOrTx) {
+  const [scheme, closingRules, dayInterest] = await Promise.all([
+    getSettingStrict(db, 'servicing.renewal.scheme'), getSettingStrict(db, 'servicing.renewal.oldLoanClosingRules'),
+    getSettingStrict(db, 'servicing.renewal.renewalDayInterest'),
+  ]);
+  const notSet = [
+    ...(scheme === null ? [SETTINGS['servicing.renewal.scheme'].notSetMessage!] : []),
+    ...(closingRules === null ? [SETTINGS['servicing.renewal.oldLoanClosingRules'].notSetMessage!] : []),
+    ...(dayInterest === null ? [SETTINGS['servicing.renewal.renewalDayInterest'].notSetMessage!] : []),
+  ];
+  return { scheme, closingRules: closingRules as ClosingRulesChoice | null, dayInterest: dayInterest as RenewalDayInterest | null, notSet };
+}
+
+/** Which scheme versions a renewal may use (servicing.renewal.scheme): any active scheme of the concern, or the loan's own scheme's latest version. */
+async function renewalCandidates(db: DbOrTx, loan: ServicedLoan, rule: 'ANY_ACTIVE' | 'SAME_SCHEME_LATEST_VERSION'): Promise<SchemeCandidate[]> {
+  if (rule === 'ANY_ACTIVE') return schemeCandidates(db, loan.concernId);
+  const pinned = pinnedScheme(loan);
+  const [latest] = await db.select({ version: max(schemeVersions.version) }).from(schemeVersions).where(eq(schemeVersions.schemeId, pinned.schemeId));
+  const [s] = await db.select({ config: schemeVersions.config, code: schemes.code, name: schemes.name, active: schemes.active, concernActive: concerns.active })
+    .from(schemeVersions).innerJoin(schemes, eq(schemes.id, schemeVersions.schemeId)).innerJoin(concerns, eq(concerns.id, schemes.concernId))
+    .where(and(eq(schemeVersions.schemeId, pinned.schemeId), eq(schemeVersions.version, latest!.version!)));
+  try {
+    const stored = parseStoredSchemeConfig(s!.config);
+    return [{
+      schemeId: pinned.schemeId, schemeVersion: latest!.version!, code: s!.code, name: s!.name, active: s!.active && s!.concernActive,
+      bookable: isBookableSchemeConfig(stored), config: stored.config,
+    }];
+  } catch (e) {
+    if (e instanceof SchemeConfigError) return [];
+    throw e;
+  }
+}
+
+type SchemeOption = RenewalQuote['schemes'][number];
+
+function optionFor(loan: ServicedLoan, cand: SchemeCandidate, valuation: GoldValuation, jewels: readonly JewelMeasure[], closingRules: ClosingRulesChoice, asOf: string): SchemeOption {
+  const [el] = eligibilityForSchemes(valuation, jewels, [cand]);
+  const req = fromEngine(() => renewalRequirement(loan.events, pinnedScheme(loan).stored, asOf, {
+    oldLoanClosingRules: closingRules, newEligibility: el!, metalValuePaise: valuation.metalValuePaise, ...engineOptions(loan),
+  }));
+  return {
+    schemeId: cand.schemeId, schemeVersion: cand.schemeVersion, code: cand.code, name: cand.name, eligiblePaise: el!.eligiblePaise,
+    ok: req.ok && el!.eligible, reasons: [...req.reasons, ...el!.reasons.filter((r) => !req.reasons.includes(r as RenewalRefusal))],
+    interestToPayPaise: req.interestToPayPaise, penalToPayPaise: req.penalToPayPaise, principalReductionPaise: req.principalReductionPaise,
+    requiredPaymentPaise: req.requiredPaymentPaise, carriedPrincipalPaise: req.carriedPrincipalPaise, ltvAfterBps: req.ltvAfterBps,
+  };
+}
+
+/** The renewal quote of a loan as of `asOf` (one derivation: the engine's renewalRequirement per allowed scheme). */
+type InternalQuote = RenewalQuote & { lotId: string; goldRateIds: string[] };
+
+async function computeRenewal(db: DbOrTx, loan: ServicedLoan, asOf: string): Promise<InternalQuote> {
+  if (loan.status !== 'OPEN') throw new ValidationError('Only an open loan can be renewed.');
+  pinnedScheme(loan);
+  const gold = await loanGold(db, loan);
+  const rates = await requireLatestRates(db, gold.jewels.map((j) => j.purityPpt), asOf);
+  const valuation = valueGold(gold.jewels, rates.rates);
+  const s = await renewalSettings(db);
+  const options = s.scheme === null || s.closingRules === null ? [] : (await renewalCandidates(db, loan, s.scheme))
+    .map((c) => optionFor(loan, c, valuation, gold.jewels, s.closingRules!, asOf));
+  const dues = fromEngine(() => servicingDues(loan.events, pinnedScheme(loan).stored, asOf, engineOptions(loan)));
+  return {
+    loanId: loan.id, lotId: gold.lotId, asOf, rateDate: rates.rateDate, oldLoanClosingRules: s.closingRules, renewalDayInterest: s.dayInterest,
+    schemes: options,
+    explain: [
+      `Gold: ${valuation.totalNetMg / 1000} g net, worth ${formatINR(valuation.metalValuePaise)} at the approved rate of ${rates.rateDate}`,
+      `Principal ${formatINR(dues.principalPaise)}, interest due ${formatINR(dues.interestDuePaise)}, penal due ${formatINR(dues.penalDuePaise)} today`,
+      'The interest and penal are paid first and never added to the new loan (provisional answer 1.5); the new loan gets a new number linked to this one (1.6).',
+      ...s.notSet,
+    ],
+    goldRateIds: valuation.byPurity.map((p) => p.goldRateId),
+  };
 }
 
 /** renewal.request: schemes and amounts available for `{ loanId }` today (read-only). */
-export async function quoteRenewal(_db: DbOrTx, _actor: Actor, _input: unknown): Promise<RenewalQuote> {
-  return notImplemented3b('b', 'quoteRenewal');
+export async function quoteRenewal(db: DbOrTx, actor: Actor, input: unknown): Promise<RenewalQuote> {
+  const i = parseInput(quoteInput, input);
+  const loan = await loadServicedLoan(db, actor, 'renewal.request', i.loanId);
+  const { lotId: _lot, goldRateIds: _ids, ...quote } = await computeRenewal(db, loan, todayIST());
+  return quote;
 }
 
-/** renewal.request: raises LOAN_RENEWAL (renewalRequestDataSchema). */
-export async function requestRenewal(_db: DbOrTx, _actor: Actor, _input: unknown): Promise<{ requestId: string; ref: string }> {
-  return notImplemented3b('b', 'requestRenewal');
+const MAX_LIST = 500;
+
+/** The renewals-due rows of a branch (null = all) as of `today`, maturity first. */
+async function dueRows(db: DbOrTx, branchId: string | null, today: string): Promise<(RenewalDueRow & { branchId: string })[]> {
+  const days = await getSetting(db, 'servicing.renewalOfferDaysBeforeMaturity');
+  const until = addDays(today, days);
+  const out: (RenewalDueRow & { branchId: string })[] = [];
+  for (const loan of await openGoldLoansWithLot(db, branchId)) {
+    let maturity: string;
+    let outstanding: bigint;
+    try {
+      const d = fromEngine(() => servicingDues(loan.events, pinnedScheme(loan).stored, today, engineOptions(loan)));
+      maturity = d.detail.maturity;
+      outstanding = d.totalPaise;
+    } catch (e) {
+      if (e instanceof ValidationError) continue; // unreadable figures are never listed as ₹0
+      throw e;
+    }
+    if (maturity > until) continue;
+    out.push({ loanId: loan.id, subHead: loan.subHead, customerCid: loan.customerCid, customerName: loan.customerName, maturityDate: maturity, outstandingPaise: outstanding, branchId: loan.branchId });
+  }
+  return out.sort((a, b) => (a.maturityDate === b.maturityDate ? (a.subHead < b.subHead ? -1 : 1) : a.maturityDate < b.maturityDate ? -1 : 1));
 }
 
-/** The approved LOAN_RENEWAL `{ requestId, payment? }` at the counter: one transaction (see the file header). */
-export async function completeRenewal(_db: DbOrTx, _actor: Actor, _input: unknown): Promise<CompletedRenewal> {
-  return notImplemented3b('b', 'completeRenewal');
+/** renewal.request: loans at or within servicing.renewalOfferDaysBeforeMaturity of maturity. */
+export async function listRenewalsDue(db: DbOrTx, actor: Actor, query: { page?: number; pageSize?: number }): Promise<RenewalDueRow[]> {
+  assertCan(actor, 'renewal.request');
+  const rows = await dueRows(db, branchScope(actor, 'renewal.request'), todayIST());
+  const pageSize = Number.isSafeInteger(query.pageSize) && query.pageSize! >= 1 ? Math.min(query.pageSize!, MAX_LIST) : 50;
+  const page = Number.isSafeInteger(query.page) && query.page! >= 1 ? query.page! : 1;
+  return rows.slice((page - 1) * pageSize, page * pageSize).map(({ branchId: _b, ...r }) => r);
 }
 
-/** Worker job renewals-due: renewal.due items for loans entering the window (idempotent per loan). */
-export async function runRenewalsDue(_db: DbOrTx, _now?: Date): Promise<{ raised: number }> {
-  return notImplemented3b('b', 'runRenewalsDue');
+/** What booking the new loan needs, checked before the renewal goes for approval (as the gold-loan journey). */
+async function assertRenewalBookable(db: DbOrTx, loan: ServicedLoan): Promise<void> {
+  const series = (await getSettingStrict(db, 'loan.series')).find((x) => x.concernCode === loan.concernCode && x.loanType === 'GOLD');
+  if (!series) throw new ValidationError(`There is no loan number series for ${loan.concernCode} gold loans, so the new loan could not be numbered. Ask an MD to add one in Settings.`);
+  if (!(await agreementForBooking(db, loan.customerLanguage as 'en'))) throw new ValidationError(NO_FINAL_AGREEMENT_MESSAGE);
+}
+
+async function buildRenewalData(tx: DbOrTx, loan: ServicedLoan, i: z.infer<typeof requestInput> | z.infer<typeof resubmitInput>): Promise<RenewalRequestData> {
+  const oldLoanClosingRules = await getRequiredSetting(tx, 'servicing.renewal.oldLoanClosingRules');
+  const renewalDayInterest = await getRequiredSetting(tx, 'servicing.renewal.renewalDayInterest');
+  await getRequiredSetting(tx, 'servicing.renewal.scheme');
+  await assertRenewalBookable(tx, loan);
+  const today = todayIST();
+  const q = await computeRenewal(tx, loan, today);
+  const opt = q.schemes.find((s) => s.schemeId === i.schemeId && s.schemeVersion === i.schemeVersion);
+  if (!opt) throw new ValidationError('This scheme cannot be used for this renewal. Choose one from the list.', { schemeId: 'Choose a scheme from the list' });
+  if (!opt.ok) {
+    const words = opt.reasons.map((r) => RENEWAL_REFUSAL_TEXT[r as RenewalRefusal] ?? `The scheme refuses this gold (${r}).`).join(' ');
+    throw new ValidationError(words, { schemeId: words });
+  }
+  if (opt.requiredPaymentPaise !== BigInt(i.expectedRequiredPaymentPaise)) {
+    throw new ConflictError(`The amount to pay first changed since the figures were shown: it is now ${formatINR(opt.requiredPaymentPaise)}. Check the figures again.`);
+  }
+  return renewalRequestDataSchema.parse({
+    loanId: loan.id, lotId: q.lotId, concernId: loan.concernId, schemeId: opt.schemeId, schemeVersion: opt.schemeVersion,
+    schemeChoiceReason: i.schemeChoiceReason?.trim() || null, oldLoanClosingRules, renewalDayInterest,
+    interestToPayPaise: opt.interestToPayPaise.toString(), penalToPayPaise: opt.penalToPayPaise.toString(),
+    principalReductionPaise: opt.principalReductionPaise.toString(), requiredPaymentPaise: opt.requiredPaymentPaise.toString(),
+    carriedPrincipalPaise: opt.carriedPrincipalPaise.toString(), eligiblePaise: opt.eligiblePaise.toString(), ltvAfterBps: opt.ltvAfterBps,
+    rateDate: q.rateDate, goldRateIds: q.goldRateIds, asOf: today,
+  });
+}
+
+/**
+ * renewal.request: raises LOAN_RENEWAL (renewalRequestDataSchema). Refused while any of the three renewal settings is unset
+ * (each its own message), without a loan number series or a FINAL agreement for the new loan, for a scheme the setting
+ * does not allow or that refuses the gold, or when the figures moved since the person saw them. F's policy runs in raiseRequest.
+ */
+export async function requestRenewal(db: DbOrTx, actor: Actor, input: unknown): Promise<{ requestId: string; ref: string }> {
+  assertCan(actor, 'renewal.request');
+  const i = parseInput(requestInput, input);
+  return db.transaction(async (tx) => {
+    const loan = await loadServicedLoan(tx, actor, 'renewal.request', i.loanId, { lock: true });
+    const data = await buildRenewalData(tx, loan, i);
+    const r = await raiseRequest(tx, actor, { type: 'LOAN_RENEWAL', customerId: loan.customerId, amountPaise: data.carriedPrincipalPaise, appraisalId: null, loanId: loan.id, data });
+    return { requestId: r.requestId, ref: r.ref };
+  });
+}
+
+/** renewal.request: the raiser sends a RETURNED renewal again (another scheme, re-quoted exactly as on submit). */
+export async function resubmitRenewal(db: DbOrTx, actor: Actor, input: unknown): Promise<{ requestId: string; ref: string }> {
+  assertCan(actor, 'renewal.request');
+  const i = parseInput(resubmitInput, input);
+  return db.transaction(async (tx) => {
+    const [r] = await tx.select().from(requests).where(eq(requests.id, i.requestId));
+    if (!r || r.type !== 'LOAN_RENEWAL' || !r.loanId) throw new NotFoundError('This request was not found.');
+    if (r.version !== i.expectedVersion) throw new StaleEditError();
+    const loan = await loadServicedLoan(tx, actor, 'renewal.request', r.loanId, { lock: true });
+    const data = await buildRenewalData(tx, loan, i);
+    await resubmitRequest(tx, actor, { requestId: r.id, expectedVersion: i.expectedVersion, amountPaise: data.carriedPrincipalPaise, data });
+    return { requestId: r.id, ref: r.ref };
+  });
+}
+
+const RAISE_AGAIN = 'Raise the renewal again so it is approved on today’s figures.';
+export const renewalDueKey = (loanId: string) => `renewal.due:${loanId}`;
+
+/**
+ * A renewal's figures re-worked out on `today` under what was approved (the approved scheme version — bookable, DB 0026 —
+ * and the old loan's closing rule as approved), at the latest approved rate: refused when the gold no longer allows the
+ * approved principal. The payment grows by the day (interest), so it is shown and confirmed at the counter.
+ */
+async function approvedFigures(db: DbOrTx, loan: ServicedLoan, d: RenewalRequestData, today: string) {
+  const gold = await loanGold(db, loan);
+  const rates = await requireLatestRates(db, gold.jewels.map((j) => j.purityPpt), today);
+  const valuation = valueGold(gold.jewels, rates.rates);
+  const [sv] = await db.select({ config: schemeVersions.config, code: schemes.code, name: schemes.name, concernId: schemes.concernId, loanType: schemes.loanType })
+    .from(schemeVersions).innerJoin(schemes, eq(schemes.id, schemeVersions.schemeId))
+    .where(and(eq(schemeVersions.schemeId, d.schemeId), eq(schemeVersions.version, d.schemeVersion)));
+  if (!sv || sv.concernId !== loan.concernId || sv.loanType !== 'GOLD') throw new ValidationError('The approved scheme version is not a gold scheme of this loan’s concern.');
+  let config;
+  try {
+    config = assertBookableSchemeConfig(parseStoredSchemeConfig(sv.config));
+  } catch (e) {
+    if (e instanceof SchemeConfigError) throw new ValidationError(`The approved scheme version cannot take new loans: ${e.message} ${RAISE_AGAIN}`);
+    throw e;
+  }
+  const cand: SchemeCandidate = { schemeId: d.schemeId, schemeVersion: d.schemeVersion, code: sv.code, name: sv.name, active: true, bookable: true, config };
+  const opt = optionFor(loan, cand, valuation, gold.jewels, d.oldLoanClosingRules, today);
+  if (!opt.ok) throw new ValidationError(`${opt.reasons.map((x) => RENEWAL_REFUSAL_TEXT[x as RenewalRefusal] ?? x).join(' ')} ${RAISE_AGAIN}`);
+  const carried = BigInt(d.carriedPrincipalPaise);
+  if (opt.carriedPrincipalPaise !== carried) {
+    throw new ValidationError(`At today’s gold rate the new loan would carry ${formatINR(opt.carriedPrincipalPaise)}, not the approved ${formatINR(carried)}. ${RAISE_AGAIN}`);
+  }
+  return { valuation, config, opt, rateDate: rates.rateDate, scheme: { code: sv.code, name: sv.name } };
+}
+
+/** An approved renewal waiting at the counter (shown on the renewal page): today's figures under what was approved. */
+export interface RenewalAtCounter {
+  requestId: string;
+  ref: string;
+  loanId: string;
+  subHead: string;
+  schemeCode: string;
+  schemeName: string;
+  schemeVersion: number;
+  rateDate: string;
+  interestToPayPaise: bigint;
+  penalToPayPaise: bigint;
+  principalReductionPaise: bigint;
+  requiredPaymentPaise: bigint;
+  carriedPrincipalPaise: bigint;
+  /** Why it cannot be completed today (null = it can): the gold rate moved, a setting, the scheme … */
+  problem: string | null;
+}
+
+/** renewal.request: the approved (COMPLETED) LOAN_RENEWAL of an open loan, not yet carried out, with today's figures; else null. */
+export async function renewalAtCounter(db: DbOrTx, actor: Actor, loanId: string): Promise<RenewalAtCounter | null> {
+  const loan = await loadServicedLoan(db, actor, 'renewal.request', loanId);
+  if (loan.status !== 'OPEN') return null;
+  const [r] = await db.select().from(requests)
+    .where(and(eq(requests.loanId, loan.id), eq(requests.type, 'LOAN_RENEWAL'), eq(requests.status, 'COMPLETED')))
+    .orderBy(sql`${requests.updatedAt} desc`).limit(1);
+  if (!r) return null;
+  const d = renewalRequestDataSchema.safeParse(r.data);
+  if (!d.success) return null;
+  const base = {
+    requestId: r.id, ref: r.ref, loanId: loan.id, subHead: loan.subHead, schemeVersion: d.data.schemeVersion, schemeCode: '', schemeName: '',
+    rateDate: d.data.rateDate, interestToPayPaise: 0n, penalToPayPaise: 0n, principalReductionPaise: 0n, requiredPaymentPaise: 0n,
+    carriedPrincipalPaise: BigInt(d.data.carriedPrincipalPaise), problem: null as string | null,
+  };
+  try {
+    const f = await approvedFigures(db, loan, d.data, todayIST());
+    return {
+      ...base, schemeCode: f.scheme.code, schemeName: f.scheme.name, rateDate: f.rateDate, interestToPayPaise: f.opt.interestToPayPaise,
+      penalToPayPaise: f.opt.penalToPayPaise, principalReductionPaise: f.opt.principalReductionPaise, requiredPaymentPaise: f.opt.requiredPaymentPaise,
+    };
+  } catch (e) {
+    if (e instanceof ValidationError) return { ...base, problem: e.message };
+    throw e;
+  }
+}
+
+/**
+ * The approved LOAN_RENEWAL `{ requestId, payment? }` at the counter: one transaction. Lock order (AM-6): request → old loan
+ * → (A: payment row, credit, counter) → counters (new sub-head) → audit last. In order:
+ *  1. re-worked out today under the approved scheme version and the old loan's closing rule as approved: the gold must
+ *     still allow the approved principal; the payment (interest + penal + principal above the new eligibility — grows by
+ *     the day) must be what the counter confirmed;
+ *  2. A's postPaymentInTx on the old loan for exactly that split (provisional 1.5: paid first, never capitalised);
+ *  3. RENEWAL OUT on the old loan (the carried principal leaves it, naming the new loan), then C's closeLoanInTx
+ *     (reason RENEWAL, closingRules as approved) — the old loan is CLOSED before the new one takes the lot;
+ *  4. the new loan (provisional 1.6: a new sub-head, renewed_from_loan_id, the approved scheme version — bookable, DB
+ *     0026 —, today's gold-rate ids, the FINAL agreement, Q4), its RENEWAL IN (seq 1; renewalDayInterest as approved,
+ *     DB 0027), the lot re-pointed (RENEWAL_REPOINT, Stage 4), the RENEWAL posting (old principal → new);
+ *  5. customer event, the new agreement through the outbox (document_jobs LOAN_AGREEMENT, source the new loan), the
+ *     renewal.due item closed, audit.
+ */
+export async function completeRenewal(db: DbOrTx, actor: Actor, input: unknown): Promise<CompletedRenewal> {
+  assertCan(actor, 'renewal.request');
+  const i = parseInput(completeInput, input);
+  return db.transaction(async (tx) => {
+    const [r] = await tx.select().from(requests).where(eq(requests.id, i.requestId)).for('update');
+    if (!r || r.type !== 'LOAN_RENEWAL' || !can(actor, 'renewal.request', { branchId: r.branchId })) throw new NotFoundError('This request was not found.');
+    if (r.status !== 'COMPLETED') throw new ValidationError('This renewal is not approved yet.');
+    const parsed = renewalRequestDataSchema.safeParse(r.data);
+    if (!parsed.success || r.loanId !== parsed.data.loanId) throw new ValidationError('This renewal request’s details could not be read.');
+    const d = parsed.data;
+    const loan = await loadServicedLoan(tx as Tx, actor, 'renewal.request', d.loanId, { lock: true });
+    if (loan.status === 'CLOSED') throw new ConflictError('This loan has already been renewed or closed.');
+    if (loan.goldLotId !== d.lotId) throw new ValidationError(`This loan’s gold lot changed since the renewal was approved. ${RAISE_AGAIN}`);
+    const today = todayIST();
+
+    // 1. Today's figures under what was approved.
+    const { valuation, config, opt } = await approvedFigures(tx, loan, d, today);
+    const carried = BigInt(d.carriedPrincipalPaise);
+    if (opt.requiredPaymentPaise !== BigInt(i.expectedPaymentPaise)) {
+      throw new ConflictError(`The amount to pay today is ${formatINR(opt.requiredPaymentPaise)}. Check the figures again.`);
+    }
+    const template = await agreementForBooking(tx, loan.customerLanguage as 'en');
+    if (!template) throw new ValidationError(NO_FINAL_AGREEMENT_MESSAGE);
+    const ledgerTransactionIds: string[] = [];
+
+    // 2. Paid first (provisional 1.5): exactly the requirement's split, through track A.
+    const paymentIds: string[] = [];
+    if (opt.requiredPaymentPaise > 0n) {
+      if (!i.payment) throw new ValidationError(`Take the payment of ${formatINR(opt.requiredPaymentPaise)} first.`, { payment: 'Say how the customer pays' });
+      const paid = await postPaymentInTx(tx as Tx, actor, {
+        loanId: loan.id, amountPaise: opt.requiredPaymentPaise.toString(), mode: i.payment.mode, reference: i.payment.mode === 'CASH' ? null : i.payment.reference,
+        proofDocumentId: i.payment.proofDocumentId, businessDate: today, excessChoice: null,
+        expectedSplit: {
+          interestPaise: opt.interestToPayPaise.toString(), penalPaise: opt.penalToPayPaise.toString(), principalPaise: opt.principalReductionPaise.toString(),
+          feesPaise: '0', excessPaise: '0',
+        },
+      });
+      paymentIds.push(paid.paymentId);
+      ledgerTransactionIds.push(...paid.recognitionTransactionIds, paid.ledgerTransactionId);
+    } else if (i.payment) {
+      throw new ValidationError('Nothing is to be paid before this renewal.', { payment: 'Nothing to pay' });
+    }
+
+    // 3. RENEWAL OUT, then the closure (C).
+    const newLoanId = randomUUID();
+    const seqOf = async (loanId: string) => ((await tx.select({ m: max(loanEvents.seq) }).from(loanEvents).where(eq(loanEvents.loanId, loanId)))[0]?.m ?? 0) + 1;
+    const outPayload = renewalPayloadSchema.parse({ direction: 'OUT', requestId: r.id, otherLoanId: newLoanId, principalPaise: carried.toString(), renewalDayInterest: null });
+    const outCols = eventColumnsFor('RENEWAL', outPayload);
+    const [outEv] = await tx.insert(loanEvents).values({
+      loanId: loan.id, seq: await seqOf(loan.id), kind: 'RENEWAL', eventDate: today, principalPaise: outCols.principalPaise, interestPaise: outCols.interestPaise,
+      payload: outPayload, createdBy: actor.staffId,
+    }).returning({ id: loanEvents.id });
+    const closed = await closeLoanInTx(tx as Tx, actor, {
+      loanId: loan.id, asOf: today, reason: 'RENEWAL', closingRules: d.oldLoanClosingRules, adjustmentEventIds: [], paymentIds, requestId: r.id,
+    });
+    if (closed.ledgerTransactionId) ledgerTransactionIds.push(closed.ledgerTransactionId);
+
+    // 4. The new loan on the same lot.
+    const subHead = await nextLoanSubHead(tx, loan.concernCode, 'GOLD');
+    await tx.insert(loans).values({
+      id: newLoanId, customerId: loan.customerId, concernId: loan.concernId, type: 'GOLD', subHead, status: 'OPEN', principalPaise: carried,
+      roiBpsPerMonth: config.interestBasis === 'MONTHLY_RATE' ? config.rateBps : null, loanDate: today, source: 'NATIVE', schemeId: d.schemeId,
+      schemeVersion: d.schemeVersion, appraisalId: null, goldLotId: d.lotId, agreementTemplateId: template.id, renewedFromLoanId: loan.id,
+      createdBy: actor.staffId,
+    });
+    await tx.insert(loanGoldRates).values(valuation.byPurity.map((p) => ({ loanId: newLoanId, purity: p.purityPpt, goldRateId: p.goldRateId })));
+    const inPayload = renewalPayloadSchema.parse({
+      direction: 'IN', requestId: r.id, otherLoanId: loan.id, principalPaise: carried.toString(), renewalDayInterest: d.renewalDayInterest,
+    });
+    const inCols = eventColumnsFor('RENEWAL', inPayload);
+    const [inEv] = await tx.insert(loanEvents).values({
+      loanId: newLoanId, seq: 1, kind: 'RENEWAL', eventDate: today, principalPaise: inCols.principalPaise, interestPaise: inCols.interestPaise,
+      payload: inPayload, createdBy: actor.staffId,
+    }).returning({ id: loanEvents.id });
+    await tx.insert(goldLotChanges).values({
+      lotId: d.lotId, kind: 'RENEWAL_REPOINT', loanFromId: loan.id, loanToId: newLoanId, requestId: r.id, reason: `Loan ${loan.subHead} renewed as ${subHead}`,
+      recordedBy: actor.staffId,
+    });
+    await ensureServicingAccounts(tx, { concernId: loan.concernId, concernCode: loan.concernCode, loanType: 'GOLD' });
+    const posted = await post(tx, actor, postRenewal({
+      loanId: loan.id, subHead: loan.subHead, concernId: loan.concernId, concernCode: loan.concernCode, loanType: 'GOLD', branchId: r.branchId,
+      businessDate: today, newLoanId, newSubHead: subHead, renewalInEventId: inEv!.id, principalPaise: carried,
+    }));
+    ledgerTransactionIds.push(posted.transactionId);
+
+    // 5. Record, documents, items, audit (last).
+    await tx.insert(customerEvents).values({
+      customerId: loan.customerId, kind: 'LOAN_RENEWED', actorStaffId: actor.staffId, entityType: 'loan', entityId: newLoanId,
+      summary: toAuditJson({ fromSubHead: loan.subHead, subHead, principalPaise: carried, paidPaise: opt.requiredPaymentPaise }) as Record<string, unknown>,
+    });
+    await tx.insert(documentJobs).values({ kind: 'LOAN_AGREEMENT', sourceType: 'loan', sourceId: newLoanId, loanId: newLoanId, customerId: loan.customerId });
+    await completeActionItemsByDedupeKey(tx, renewalDueKey(loan.id), actor.staffId);
+    await recordAudit(tx, {
+      actorStaffId: actor.staffId, action: 'loan.renewed', entityType: 'loan', entityId: newLoanId,
+      after: {
+        fromLoanId: loan.id, fromSubHead: loan.subHead, subHead, requestId: r.id, ref: r.ref, schemeId: d.schemeId, schemeVersion: d.schemeVersion,
+        principalPaise: carried, paidPaise: opt.requiredPaymentPaise, paymentIds, oldLoanClosingRules: d.oldLoanClosingRules,
+        renewalDayInterest: d.renewalDayInterest, goldRateIds: valuation.byPurity.map((p) => p.goldRateId), agreementTemplateId: template.id,
+        renewalOutEventId: outEv!.id, renewalInEventId: inEv!.id, closureEventId: closed.closureEventId, ledgerTransactionIds, businessDate: today,
+      },
+      ip: actor.ip,
+    });
+    return { oldLoanId: loan.id, newLoanId, newSubHead: subHead, ledgerTransactionIds };
+  });
+}
+
+/**
+ * Worker job renewals-due (06:45 IST): a `renewal.due` My-actions item (Operations of the loan's branch) for each open
+ * loan entering the window (servicing.renewalOfferDaysBeforeMaturity — operational placeholder 7 — before its maturity,
+ * or past it), one per loan; items of loans closed since are closed. Idempotent: running it twice raises nothing new.
+ * Top-up offers (raiseTopUpOffers) are NOT raised here yet: the contract's action-item kind pattern refuses the
+ * registered kind `topUp.offer` (camelCase first segment) — reported for the controller / H, who run it from this job
+ * once the pattern (or the kind's name) is fixed.
+ */
+export async function runRenewalsDue(db: DbOrTx, now: Date = new Date()): Promise<{ raised: number }> {
+  const today = todayIST(now);
+  let raised = 0;
+  for (const row of await dueRows(db, null, today)) {
+    const item = await createActionItem(db, {
+      kind: 'renewal.due', assigneeRole: 'OPERATIONS', branchId: row.branchId, entityType: 'loan', entityId: row.loanId, href: `/loans/${row.loanId}/renew`,
+      params: { subHead: row.subHead, date: row.maturityDate }, dedupeKey: renewalDueKey(row.loanId),
+    });
+    if (item) raised += 1;
+  }
+  const stale = await db.select({ key: actionItems.dedupeKey }).from(actionItems).innerJoin(loans, sql`${loans.id}::text = ${actionItems.entityId}::text`)
+    .where(and(eq(actionItems.kind, 'renewal.due'), isNull(actionItems.doneAt), eq(loans.status, 'CLOSED')));
+  for (const s of stale) if (s.key) await completeActionItemsByDedupeKey(db, s.key, null);
+  return { raised };
 }
