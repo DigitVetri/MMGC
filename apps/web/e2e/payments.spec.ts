@@ -69,7 +69,7 @@ test('Operations takes a cash payment: split and explanation first, then the rec
   await expect(page.getByText(/This payment was reversed/)).toBeVisible();
 });
 
-test('An imported loan waits for its scheme: an MD assigns it (suggested, not pre-chosen), a second MD confirms, then it is applied', async ({ page }) => {
+test('An imported loan waits for its scheme: one MD assigns it (suggested, not pre-chosen) and it applies at once; every MD is told', async ({ page }) => {
   await loginAs(page, E2E.md1);
   await page.goto(`/loans/${seed.importedLoanId}`);
   const panel = page.getByRole('region', { name: 'Take a payment' });
@@ -85,23 +85,13 @@ test('An imported loan waits for its scheme: an MD assigns it (suggested, not pr
   await select.selectOption(`${seed.schemeId}:1`);
   await card.getByRole('radio', { name: 'The Excel file’s as-of date' }).check();
   await card.getByLabel('Why this scheme').fill('Same rate as the Excel file');
-  await card.getByRole('button', { name: 'Send for a second MD to confirm' }).click();
-  // The card now shows the request waiting for a second MD.
-  await expect(card.getByText(/Request \S+ is waiting for a second MD to confirm\./)).toBeVisible();
-  const requestId = await latestRequestId('IMPORTED_SCHEME_ASSIGN', seed.importedLoanId);
-  await logout(page);
-
-  await loginAs(page, E2E.md2);
-  await approveInPanel(page, requestId);
-  await logout(page);
-
-  await loginAs(page, E2E.md1);
-  await page.goto(`/admin/imported-loans?loan=${seed.importedLoanId}`);
-  const again = page.getByRole('listitem').filter({ has: page.getByRole('link', { name: seed.importedSubHead }) });
-  await again.getByRole('button', { name: 'Apply the scheme to the loan' }).click();
-  await again.getByRole('button', { name: 'Yes, apply it' }).click();
-  // Applied: the loan leaves the waiting list.
+  await card.getByRole('button', { name: 'Assign the scheme' }).click();
+  // Product owner 3 Dec: one MD alone, applied at once — the loan leaves the waiting list.
   await expect(page.getByRole('link', { name: seed.importedSubHead })).toHaveCount(0);
   await page.goto(`/loans/${seed.importedLoanId}`);
   await expect(page.getByText(/has no scheme yet/)).toHaveCount(0);
+  await logout(page);
+  // Every MD is told on their home page.
+  await loginAs(page, E2E.md2);
+  await expect(page.getByText(new RegExp(`An MD assigned scheme .* to imported loan ${seed.importedSubHead}\\. It applies at once\\.`))).toBeVisible();
 });
