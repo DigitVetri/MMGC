@@ -1,7 +1,7 @@
 // Owner: Stage 4 track C (transit). Replace the bodies, keep the signatures.
 // "In transit" is a lot held by a person on the move (gold_lots.location = 'STAFF', plan §9 conflict 3) — not a status.
-// The board (OH / MD) lists those lots with the runner, since when (the event that put the lot with them: server time, or the phone's time for an offline pickup —
-// the person), the last checkpoint of this trip and the value from track D's positionLots (the one valuation).
+// The board (OH / MD) lists those lots with the runner, since when (the event that put the lot with the person: server
+// time, or the phone's time for an offline pickup), the last checkpoint of this trip and the value from track D's positionLots (the one valuation).
 import { custodyTransitPings, goldLots, inArray, sql, type DbOrTx, type Tx } from '@mmgc/db';
 import { recordCheckpointInputSchema, todayIST, type TransitPingKind } from '@mmgc/domain';
 import {
