@@ -11,7 +11,8 @@ const pay = (purpose: string) => ({ id: 'p', purpose }) as unknown as PayoutReco
 
 describe('payout purpose dispatcher', () => {
   it('asks each 3b type’s track for its payout terms', async () => {
-    for (const [type, track] of [['LOAN_TOPUP', 'b'], ['GOLD_PURCHASE', 'd'], ['EMI_LOAN', 'e'], ['CREDIT_REFUND', 'a']] as const) {
+    // EMI_LOAN: track E landed (emi-loans.test.ts covers its terms against the database).
+    for (const [type, track] of [['LOAN_TOPUP', 'b'], ['GOLD_PURCHASE', 'd'], ['CREDIT_REFUND', 'a']] as const) {
       await expect(lending.payoutTermsFor(tx, actor, req(type)), type).rejects.toThrow(`not implemented: 3b-${track}`);
     }
     await expect(lending.payoutTermsFor(tx, actor, req('PAYMENT_REVERSAL'))).rejects.toThrow('This request has no payout.');
@@ -21,7 +22,6 @@ describe('payout purpose dispatcher', () => {
       lending.completePayout(tx, actor, { payout: pay(purpose), request: req(type), businessDate: '2026-12-01', referencePhotoKeys: [] });
     await expect(run('LOAN_TOPUP', 'TOPUP')).rejects.toThrow('not implemented: 3b-b (completeTopUp)');
     await expect(run('GOLD_PURCHASE', 'GOLD_PURCHASE')).rejects.toThrow('not implemented: 3b-d (completePurchase)');
-    await expect(run('EMI_LOAN', 'LOAN_DISBURSAL')).rejects.toThrow('not implemented: 3b-e (bookEmiLoan)');
     await expect(run('CREDIT_REFUND', 'REFUND')).rejects.toThrow('not implemented: 3b-a (completeRefund)');
     await expect(run('LOAN_TOPUP', 'LOAN_DISBURSAL')).rejects.toThrow('purpose does not match');
     expect(() => lending.bookedGoldLoan({ kind: 'REFUND_COMPLETED', loanId: null, ledgerTransactionId: 'x', creditEntryId: 'y' })).toThrow();
@@ -32,7 +32,6 @@ describe('dues provider by loan type', () => {
   it('gold → the servicing engine (contracts part 2); EMI loan types → track E', async () => {
     expect(lending.duesProviderFor('GOLD')).toBe(lending.goldLoanDues);
     for (const t of ['UNSECURED', 'BIKE', 'CAR'] as const) expect(lending.duesProviderFor(t)).toBe(lending.emiLoanDues);
-    await expect(lending.emiLoanDues(tx, 'l', '2026-12-01')).rejects.toThrow('not implemented: 3b-e');
   });
 });
 
@@ -43,7 +42,6 @@ describe('track stubs (signatures fixed; bodies are the tracks’)', () => {
     b: ['quoteTopUp', 'listTopUpEligible', 'requestTopUp', 'listRenewalsDue', 'quoteRenewal', 'requestRenewal', 'completeRenewal'],
     c: ['quotePartRelease', 'requestPartRelease', 'completePartRelease', 'quoteClosing', 'closeLoan', 'startHandback'],
     d: ['startPurchase', 'quotePurchase', 'recordConsent', 'confirmConsent', 'submitPurchase', 'cancelPurchase', 'listPurchases', 'listStock'],
-    e: ['submitEmiLoan', 'quoteForeclosure', 'listEmiOverdue', 'saveVehicle', 'setVehicleStatus'],
   };
   for (const [track, fns] of Object.entries(stubs)) {
     it(`track ${track.toUpperCase()}`, async () => {

@@ -1,5 +1,6 @@
-// Owner: 3b track E. EMI loan postings — pure, balanced. Replace the bodies, keep the signatures.
-import { notImplemented3b, type FeeKind, type LedgerTransactionDraft } from '@mmgc/domain';
+// Owner: 3b track E. EMI loan postings — pure, balanced (isBalanced). Keep the signatures (s3b-contracts-report.md appendix).
+import { accountCode, type FeeKind, type LedgerEntryDraft, type LedgerTransactionDraft } from '@mmgc/domain';
+import { ValidationError } from '@mmgc/platform';
 import type { LoanPostingContext } from './posting-rules-payment';
 
 /**
@@ -12,8 +13,33 @@ export interface EmiDisbursalPostingInput extends LoanPostingContext {
   deductedInterestPaise: bigint;
   sourceAccountCode: string;
 }
-export function postEmiDisbursal(_input: EmiDisbursalPostingInput): LedgerTransactionDraft {
-  return notImplemented3b('e', 'postEmiDisbursal');
+
+/**
+ * DR loan principal (the whole principal) / CR the payout's source account (what the customer receives) / CR interest
+ * income (broken-period interest deducted from the payout — scheme brokenPeriodInterest DEDUCT_FROM_DISBURSAL, earned
+ * at once; the line is left out when 0). Worked example (sample): principal ₹1,00,000, ₹690.41 deducted → DR 1,00,000 /
+ * CR source 99,309.59 / CR interest income 690.41.
+ */
+export function postEmiDisbursal(input: EmiDisbursalPostingInput): LedgerTransactionDraft {
+  if (input.principalPaise <= 0n) throw new ValidationError('An EMI loan pays out more than zero.');
+  if (input.deductedInterestPaise < 0n || input.deductedInterestPaise >= input.principalPaise) {
+    throw new ValidationError('The interest taken from the payout must be less than the loan amount.');
+  }
+  const line = (accountCodeOf: string, side: 'DR' | 'CR', amountPaise: bigint): LedgerEntryDraft => ({
+    accountCode: accountCodeOf, side, amountPaise, loanId: input.loanId, memo: null,
+  });
+  const net = input.principalPaise - input.deductedInterestPaise;
+  const entries = [
+    line(accountCode.loanPrincipal(input.concernCode, input.loanType), 'DR', input.principalPaise),
+    line(input.sourceAccountCode, 'CR', net),
+    ...(input.deductedInterestPaise > 0n
+      ? [{ ...line(accountCode.interestIncome(input.concernCode, input.loanType), 'CR', input.deductedInterestPaise), memo: 'Interest before the first EMI month, taken from the payout' }]
+      : []),
+  ];
+  return {
+    kind: 'DISBURSAL', businessDate: input.businessDate, narration: `EMI loan ${input.subHead} disbursed`,
+    branchId: input.branchId, concernId: input.concernId, loanId: input.loanId, source: { type: 'payout', id: input.payoutId }, entries,
+  };
 }
 
 /** An EMI charge (FEE_CHARGE event): DR fee receivable / CR fee income. kind FEE_CHARGE, source { type: 'loan_event', id }. */
@@ -22,6 +48,16 @@ export interface FeeChargePostingInput extends LoanPostingContext {
   fee: FeeKind;
   amountPaise: bigint;
 }
-export function postFeeCharge(_input: FeeChargePostingInput): LedgerTransactionDraft {
-  return notImplemented3b('e', 'postFeeCharge');
+
+const FEE_NAME: Record<FeeKind, string> = { LATE: 'Late charge', BOUNCE: 'Bounce charge', FORECLOSURE: 'Foreclosure charge' };
+
+export function postFeeCharge(input: FeeChargePostingInput): LedgerTransactionDraft {
+  if (input.amountPaise <= 0n) throw new ValidationError('A charge must be more than zero.');
+  if (input.loanType === 'GOLD') throw new ValidationError('Charges are for EMI loans; a gold loan charges interest and penal.');
+  const line = (code: string, side: 'DR' | 'CR'): LedgerEntryDraft => ({ accountCode: code, side, amountPaise: input.amountPaise, loanId: input.loanId, memo: null });
+  return {
+    kind: 'FEE_CHARGE', businessDate: input.businessDate, narration: `${FEE_NAME[input.fee]} on loan ${input.subHead}`,
+    branchId: input.branchId, concernId: input.concernId, loanId: input.loanId, source: { type: 'loan_event', id: input.loanEventId },
+    entries: [line(accountCode.feeReceivable(input.concernCode, input.loanType), 'DR'), line(accountCode.feeIncome(input.concernCode, input.loanType), 'CR')],
+  };
 }

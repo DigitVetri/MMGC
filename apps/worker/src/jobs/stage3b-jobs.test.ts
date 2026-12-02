@@ -12,8 +12,9 @@ describe('Stage 3b worker jobs (plan §2)', () => {
     ]);
   });
   // Jobs whose track has landed run the real service (covered by that track's tests); the rest are still stubs.
-  const LANDED = new Set(['policies-daily-report']);
+  const LANDED = new Set(['policies-daily-report', 'emi-overdue']);
   it("their bodies are the tracks' services (stubs until each track lands)", async () => {
-    for (const j of STAGE3B_JOBS.filter((x) => !LANDED.has(x.name))) await expect(j.run({} as never)).rejects.toThrow(/not implemented: 3b-[abe]/);
+    // emi-overdue: track E landed (lending emi-loans.test.ts runs it against the database).
+    for (const j of STAGE3B_JOBS.filter((x) => !LANDED.has(x.name))) await expect(j.run({} as never)).rejects.toThrow(/not implemented: 3b-[ab]/);
   });
 });
