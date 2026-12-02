@@ -1,7 +1,7 @@
 'use client';
 // Owner: Stage 4 track C. Open offline sync conflicts (never overwritten): what the runner's phone recorded, why it did
 // not apply, both clocks; the OH records what was found (two-step confirm). The stale step is never applied again.
-import { useEffect, useId, useState } from 'react';
+import { useCallback, useId, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { Alert, Badge, Field, Input } from '@mmgc/ui';
 import { ConfirmButton } from '@/components/confirm-button';
@@ -30,11 +30,14 @@ function ResolveForm({ c, onResolved }: { c: ConflictView; onResolved: (message:
   const t = useTranslations('transit.conflicts');
   const tc = useTranslations('common');
   const id = useId();
-  const { state, pending, clientError, onSubmit } = useFormAction(resolveSyncConflictAction, IDLE as ActionState);
-  // The conflict leaves the list once the page refreshes, so the confirmation is shown by the list, not by this item.
-  useEffect(() => {
-    if (state.status === 'ok' && state.message) onResolved(state.message);
-  }, [state, onResolved]);
+  // The resolved conflict leaves the list in the same refresh that returns the result (this item unmounts before its
+  // own state could show it), so the confirmation is handed to the list as soon as the action returns.
+  const act = useCallback(async (prev: ActionState, fd: FormData): Promise<ActionState> => {
+    const r = await resolveSyncConflictAction(prev, fd);
+    if (r.status === 'ok' && r.message) onResolved(r.message);
+    return r;
+  }, [onResolved]);
+  const { state, pending, clientError, onSubmit } = useFormAction(act, IDLE as ActionState);
   if (state.status === 'ok') return null;
   const error = clientError ?? (state.status === 'error' ? state.message : null);
   return (
