@@ -303,3 +303,6 @@ export async function raiseTopUpOffers(db: DbOrTx, today: string): Promise<numbe
   return raised;
 }
 
+
+// Track B's document generators (the outbox kinds B writes) — re-exported here because the package index is shared.
+export { TRACK_B_DOCUMENT_GENERATORS, renewalAgreementDocument, topUpAddendumDocument, type DocumentJobSource } from './topup-renewal-documents';

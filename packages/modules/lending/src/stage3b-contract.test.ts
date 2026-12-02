@@ -11,7 +11,8 @@ const pay = (purpose: string) => ({ id: 'p', purpose }) as unknown as PayoutReco
 
 describe('payout purpose dispatcher', () => {
   it('asks each 3b type’s track for its payout terms', async () => {
-    for (const [type, track] of [['LOAN_TOPUP', 'b'], ['GOLD_PURCHASE', 'd'], ['EMI_LOAN', 'e'], ['CREDIT_REFUND', 'a']] as const) {
+    // LOAN_TOPUP: track B landed (topup.test.ts covers its terms and completion against the database).
+    for (const [type, track] of [['GOLD_PURCHASE', 'd'], ['EMI_LOAN', 'e'], ['CREDIT_REFUND', 'a']] as const) {
       await expect(lending.payoutTermsFor(tx, actor, req(type)), type).rejects.toThrow(`not implemented: 3b-${track}`);
     }
     await expect(lending.payoutTermsFor(tx, actor, req('PAYMENT_REVERSAL'))).rejects.toThrow('This request has no payout.');
@@ -19,7 +20,6 @@ describe('payout purpose dispatcher', () => {
   it('completes each purpose through its track, and refuses a purpose that is not the request type’s', async () => {
     const run = (type: string, purpose: string) =>
       lending.completePayout(tx, actor, { payout: pay(purpose), request: req(type), businessDate: '2026-12-01', referencePhotoKeys: [] });
-    await expect(run('LOAN_TOPUP', 'TOPUP')).rejects.toThrow('not implemented: 3b-b (completeTopUp)');
     await expect(run('GOLD_PURCHASE', 'GOLD_PURCHASE')).rejects.toThrow('not implemented: 3b-d (completePurchase)');
     await expect(run('EMI_LOAN', 'LOAN_DISBURSAL')).rejects.toThrow('not implemented: 3b-e (bookEmiLoan)');
     await expect(run('CREDIT_REFUND', 'REFUND')).rejects.toThrow('not implemented: 3b-a (completeRefund)');
@@ -40,7 +40,6 @@ describe('track stubs (signatures fixed; bodies are the tracks’)', () => {
   const stubs: Record<string, readonly string[]> = {
     a: ['quotePayment', 'takePayment', 'requestBackdatedPayment', 'requestPaymentReversal', 'reversePayment', 'listReceipts', 'customerCredit',
       'requestAdjustment', 'completeAdjustment', 'requestRefund', 'listImportedLoansWithoutScheme', 'assignImportedScheme', 'applyImportedScheme'],
-    b: ['quoteTopUp', 'listTopUpEligible', 'requestTopUp', 'listRenewalsDue', 'quoteRenewal', 'requestRenewal', 'completeRenewal'],
     c: ['quotePartRelease', 'requestPartRelease', 'completePartRelease', 'quoteClosing', 'closeLoan', 'startHandback'],
     d: ['startPurchase', 'quotePurchase', 'recordConsent', 'confirmConsent', 'submitPurchase', 'cancelPurchase', 'listPurchases', 'listStock'],
     e: ['submitEmiLoan', 'quoteForeclosure', 'listEmiOverdue', 'saveVehicle', 'setVehicleStatus'],

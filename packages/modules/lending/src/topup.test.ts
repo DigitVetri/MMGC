@@ -14,7 +14,7 @@ vi.mock('@mmgc/ledger', async (orig) => ({
   ...(await orig<typeof import('@mmgc/ledger')>()),
   postInterestRecognition: (await import('./test-support/recognition-stand-in')).recognitionStandIn,
 }));
-const { checkPayout, listTopUpEligible, preparePayout, quoteTopUp, requestTopUp, resubmitTopUp } = await import('./index');
+const { checkPayout, listTopUpEligible, preparePayout, quoteTopUp, requestTopUp, resubmitTopUp, topUpAddendumDocument } = await import('./index');
 const { trialBalance } = await import('@mmgc/ledger');
 
 let t: TestDb;
@@ -95,6 +95,14 @@ describe('requestTopUp', () => {
     await expect(requestTopUp(t.db, w.ops.actor, { loanId, amountPaise: '500000', expectedNetPayoutPaise: '350000' })).rejects.toBeInstanceOf(ConflictError);
   });
 
+  it('two people raising a top-up on one loan at the same moment: exactly one request', async () => {
+    const { loanId } = await bookTestLoan(t.db, w, { amountPaise: 6_000_000n, loanDate: daysAgo(25) });
+    const ask = () => requestTopUp(t.db, w.ops.actor, { loanId, amountPaise: '1000000', expectedNetPayoutPaise: '850000' });
+    const out = await Promise.allSettled([ask(), ask()]);
+    expect(out.filter((o) => o.status === 'fulfilled')).toHaveLength(1);
+    expect(await t.db.select().from(requests).where(and(eq(requests.loanId, loanId), eq(requests.type, 'LOAN_TOPUP')))).toHaveLength(1);
+  });
+
   it('a returned top-up is sent again by its raiser with a new amount, re-quoted', async () => {
     const { loanId } = await bookTestLoan(t.db, w, { amountPaise: 6_000_000n, loanDate: daysAgo(25) });
     const r = await requestTopUp(t.db, w.ops.actor, { loanId, amountPaise: '1000000', expectedNetPayoutPaise: '850000' });
@@ -173,6 +181,18 @@ describe('completeTopUp (through checkPayout)', () => {
     // The addendum waits in the outbox (generated after the commit).
     const jobs = await t.db.select().from(documentJobs).where(eq(documentJobs.loanId, a.loanId));
     expect(jobs).toMatchObject([{ kind: 'TOPUP_ADDENDUM', sourceType: 'loan_event', sourceId: tops[0]!.id }]);
+    // A's runner renders it through B's generator: the FINAL addendum, principal ₹60,000 → ₹70,000.
+    const doc = await topUpAddendumDocument(t.db, jobs[0]!);
+    expect(doc).toMatchObject({ kind: 'TOPUP_ADDENDUM', loanId: a.loanId, isDraft: false, source: { type: 'loan_event', id: tops[0]!.id } });
+    expect(Buffer.from(doc.bytes.slice(0, 5)).toString()).toBe('%PDF-');
+  });
+
+  it('two checkers at the same moment: the top-up is booked once', async () => {
+    const a = await approvedTopUp(10);
+    const check = () => checkPayout(t.db, w.acc2.actor, { payoutId: a.payoutId, expectedVersion: a.payout.version });
+    const out = await Promise.allSettled([check(), check()]);
+    expect(out.filter((o) => o.status === 'fulfilled')).toHaveLength(1);
+    expect(await t.db.select().from(loanEvents).where(and(eq(loanEvents.loanId, a.loanId), eq(loanEvents.kind, 'TOP_UP')))).toHaveLength(1);
   });
 
   it('refuses at the payout check when the gold rate fell below what the approval relied on (nothing booked)', async () => {
