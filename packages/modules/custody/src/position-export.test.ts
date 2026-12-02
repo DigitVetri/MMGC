@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { and, auditLog, eq } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { ForbiddenError, ValidationError } from '@mmgc/platform';
-import { approveRate, bookLot, moveTo, setupDWorld, TEST_LABELS, type BookedLot, type DWorld } from './d-test-world';
+import { approveRate, bookLot, moveTo, setupDWorld, TEST_LABELS, type BookedLot, type DWorld } from './test-support/d-world';
 import { exportPosition, gramsCellValue, paiseCellValue } from './position-export';
 
 let t: TestDb;

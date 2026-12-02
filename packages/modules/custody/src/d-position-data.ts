@@ -14,8 +14,12 @@ import type { PurityLine } from './types';
 /** A held lot with its open loan (the insurance check values it by the booking rate or the loan's principal). */
 export type HeldLot = Omit<PositionLotData, 'lines'> & { loanId: string | null; appraisalId: string | null };
 
-/** Every lot still held (status ≠ RELEASED) in one branch or all (null), with its open loan's concern and sub-head. */
-export async function loadHeldLots(db: DbOrTx, branchId: string | null): Promise<HeldLot[]> {
+/**
+ * Every lot still held (status ≠ RELEASED) in one branch or all (null), with its open loan's concern and sub-head.
+ * `onlyInTransit`: only the lots held by a person on the move (location STAFF) — the pickup check runs under C's locks
+ * and compares only the gold on the road, so it never reads the counters and lockers (review I4).
+ */
+export async function loadHeldLots(db: DbOrTx, branchId: string | null, opts: { onlyInTransit?: boolean } = {}): Promise<HeldLot[]> {
   const rows = await db
     .select({
       lotId: goldLots.id, lotNo: goldLots.lotNo, branchId: goldLots.branchId, location: goldLots.location, locationId: goldLots.locationId,
@@ -27,7 +31,9 @@ export async function loadHeldLots(db: DbOrTx, branchId: string | null): Promise
     // One open loan per lot at most (loans_one_open_per_lot).
     .leftJoin(loans, and(eq(loans.goldLotId, goldLots.id), ne(loans.status, 'CLOSED')))
     .leftJoin(staff, eq(staff.id, goldLots.holderStaffId))
-    .where(and(ne(goldLots.status, 'RELEASED'), branchId ? eq(goldLots.branchId, branchId) : undefined))
+    .where(and(
+      ne(goldLots.status, 'RELEASED'), branchId ? eq(goldLots.branchId, branchId) : undefined, opts.onlyInTransit ? eq(goldLots.location, 'STAFF') : undefined,
+    ))
     .orderBy(asc(goldLots.lotNo));
   return rows.map((r) => ({ ...r, holderName: r.location === 'STAFF' ? r.holderName : null }));
 }

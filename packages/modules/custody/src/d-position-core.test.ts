@@ -147,6 +147,21 @@ const lotArb = fc.record({
 const sum = (rows: { netMg: number }[]) => rows.reduce((a, r) => a + r.netMg, 0);
 const sumV = (rows: { valuePaise: bigint | null }[]) => rows.reduce<bigint | null>((a, r) => (a === null || r.valuePaise === null ? null : a + r.valuePaise), 0n);
 
+describe('partial valuation (I2): a group keeps the value of its valued lots and counts the rest', () => {
+  it('10.000 g of 916 at 600_000 → 6_000_000 valued; 1.000 g of 750 with no rate → not valued: at least 6_000_000, 1 lot not valued', () => {
+    const a = lot({ lines: [{ purityPpt: 916, netMg: 10_000, grossMg: 10_000, jewelCount: 1 }] });
+    const b = lot({ lines: [{ purityPpt: 750, netMg: 1_000, grossMg: 1_000, jewelCount: 1 }] });
+    const p = buildGoldPosition({
+      asOf: '2026-12-01', rates: rates(rate(916, 600_000n)), lots: [a, b], locations: [{ id: L1, label: 'L1' }], concernLabels: new Map(),
+      purityLabel: String, importedLoansWithoutLot: 0,
+    });
+    expect(p.total).toMatchObject({ valuePaise: null, valuedPaise: 6_000_000n, unvaluedCount: 1, count: 2, netMg: 11_000 });
+    expect(p.byLocation[0]).toMatchObject({ valuePaise: null, valuedPaise: 6_000_000n, unvaluedCount: 1 });
+    expect(p.byPurity.find((r) => r.key === 'PURITY:916')).toMatchObject({ valuePaise: 6_000_000n, valuedPaise: 6_000_000n, unvaluedCount: 0 });
+    expect(p.byPurity.find((r) => r.key === 'PURITY:750')).toMatchObject({ valuePaise: null, valuedPaise: 0n, unvaluedCount: 1 });
+  });
+});
+
 describe('property: Σ by location = Σ by status = Σ by concern = Σ by purity = total (net mg, count, value)', () => {
   it('holds for random lot sets, with and without rates', () => {
     fc.assert(fc.property(fc.array(lotArb, { maxLength: 40 }), fc.boolean(), (lots, withRates) => {
@@ -166,7 +181,7 @@ describe('property: Σ by location = Σ by status = Σ by concern = Σ by purity
       // Frozen is a flag across places: its net is the frozen lots' net.
       expect(p.frozen.netMg).toBe(lots.filter((l) => l.frozen).reduce((a, l) => a + l.referenceNetMg, 0));
       // The drill-down: the lots behind every number add up to that number (net and value).
-      const rowsAndFilters: [{ netMg: number; valuePaise: bigint | null; count: number }, Parameters<typeof positionLotMatches>[1]][] = [
+      const rowsAndFilters: [{ netMg: number; valuePaise: bigint | null; count: number; valuedPaise: bigint; unvaluedCount: number }, Parameters<typeof positionLotMatches>[1]][] = [
         ...p.byLocation.map((x) => [x, { place: x.key }] as [typeof x, { place: string }]),
         [p.inTransit, { place: 'TRANSIT' }], [p.institutions, { place: 'INSTITUTION' }],
         ...p.byStatus.map((x) => [x, { status: x.key.slice('STATUS:'.length) as GoldLotStatus }] as [typeof x, { status: GoldLotStatus }]),
@@ -180,6 +195,10 @@ describe('property: Σ by location = Σ by status = Σ by concern = Σ by purity
         expect(shares.reduce((a, s) => a + s.netMg, 0)).toBe(row.netMg);
         expect(behind.length).toBe(row.count);
         expect(sumV(shares)).toBe(row.valuePaise);
+        // I2: the valued part (a lower bound when some are not valued) and how many lots behind it are not valued.
+        expect(row.valuedPaise).toBe(shares.reduce((a, x) => a + (x.valuePaise ?? 0n), 0n));
+        expect(row.unvaluedCount).toBe(shares.filter((x) => x.valuePaise === null).length);
+        expect(row.valuePaise).toBe(row.unvaluedCount === 0 ? row.valuedPaise : null);
       }
     }), { numRuns: 200 });
   });

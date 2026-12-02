@@ -9,7 +9,7 @@ import {
 } from '@mmgc/db';
 import { insertTestGoldLot, insertTestScheme, moveTestGoldLot } from '@mmgc/db/testing';
 import { makeStaff, seedBranch, seedConcern, type TestStaff } from '@mmgc/platform/testing';
-import type { PositionExportLabels } from './position-export';
+import type { PositionExportLabels } from '../position-export';
 
 export interface DWorld {
   b1: string;

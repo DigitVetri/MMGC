@@ -101,6 +101,20 @@ describe('savePolicy', () => {
     await expect(savePolicy(t.db, md.actor, { ...base, policyNo: 'EDIT-1', scope: 'IN_TRANSIT', locationIds: null, replacesPolicyId: first }))
       .rejects.toBeInstanceOf(ConflictError);
   });
+  it('an edited policy serves the document it kept, through every later edit; another policy cannot borrow it (I1)', async () => {
+    const io = { ...base, policyNo: 'DOC-1', scope: 'IN_TRANSIT', locationIds: null };
+    const { policyId: first } = await savePolicy(t.db, md.actor, io);
+    const { key } = await uploadPolicyFile(t.db, fakeS3().s3, md.actor, { policyId: first, file: { bytes: PDF, mime: 'application/pdf' } });
+    const { policyId: second } = await savePolicy(t.db, md.actor, { ...io, coverPaise: '600000000', replacesPolicyId: first, fileKey: key });
+    const { policyId: third } = await savePolicy(t.db, md.actor, { ...io, coverPaise: '700000000', replacesPolicyId: second, fileKey: key });
+    for (const id of [first, second, third]) {
+      expect(await policyFileLocation(t.db, accounts.actor, id)).toEqual({ s3Key: key, mime: 'application/pdf', fileName: 'insurance-policy-DOC-1.pdf' });
+    }
+    // A policy outside that chain whose row names the same key is refused (the key's policy must be the row or its ancestor).
+    const { policyId: other } = await savePolicy(t.db, md.actor, { ...io, policyNo: 'DOC-2' });
+    await t.db.update(insurancePolicies).set({ fileKey: key }).where(eq(insurancePolicies.id, other));
+    await expect(policyFileLocation(t.db, md.actor, other)).rejects.toBeInstanceOf(NotFoundError);
+  });
   it('two MDs replacing the same policy at once: one wins, the other is refused (separate connections)', async () => {
     const { policyId } = await savePolicy(t.db, md.actor, { ...base, policyNo: 'RACE-1', scope: 'IN_TRANSIT', locationIds: null });
     const md2 = await makeStaff(t.db, { roles: ['MD'] });

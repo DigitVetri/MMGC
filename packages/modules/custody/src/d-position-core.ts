@@ -6,7 +6,9 @@
 // lines passed in). Value = valueGold of those lines at ONE approved rate date (the latest on or before asOf): a lot has
 // a value only when every purity in it has a rate that day and its lines add up to its reference net (a reference
 // corrected after a freeze cannot be split by purity — that difference is its own "not split by purity" row and is never
-// valued). A group with any lot that has no value has no value (null): a value is never invented or understated.
+// valued). A group with any lot that has no value has no value (null): a value is never invented or understated. Each
+// group also keeps the value of its valued lots and how many have none, so the screen can say "at least ₹X · N lots not
+// valued" instead of only a dash (review I2) — an exact lower bound, never presented as the total.
 import { valueGold, type ApprovedGoldRate, type GoldLotLocation, type GoldLotOwnerKind, type GoldLotStatus } from '@mmgc/domain';
 import type { GoldPosition, PositionTotalsRow, PurityLine } from './types';
 
@@ -50,6 +52,25 @@ export interface LotValuation {
 }
 
 export type ValuedLot = PositionLotData & { valued: LotValuation };
+
+/** A totals row with its valued part: Σ value of the lots (or purity lines) that have one, and how many have none. */
+export interface PositionTotalsRowDetail extends PositionTotalsRow {
+  /** Exact; equals valuePaise when unvaluedCount is 0, otherwise a lower bound of the row's value. */
+  valuedPaise: bigint;
+  unvaluedCount: number;
+}
+
+/** The contract's GoldPosition whose rows also carry their valued part (D's screens read this; contract callers see GoldPosition). */
+export interface GoldPositionDetail extends GoldPosition {
+  total: PositionTotalsRowDetail;
+  byLocation: PositionTotalsRowDetail[];
+  inTransit: PositionTotalsRowDetail;
+  institutions: PositionTotalsRowDetail;
+  byConcern: PositionTotalsRowDetail[];
+  byPurity: PositionTotalsRowDetail[];
+  byStatus: PositionTotalsRowDetail[];
+  frozen: PositionTotalsRowDetail;
+}
 
 const addSafe = (a: number, b: number) => {
   const s = a + b;
@@ -142,14 +163,17 @@ export function lotShare(l: ValuedLot, f: PositionFilter): { netMg: number; valu
 
 // ---------------------------------------------------------------- totals
 
-interface Acc { count: number; netMg: number; valuePaise: bigint | null }
-const acc = (): Acc => ({ count: 0, netMg: 0, valuePaise: 0n });
+interface Acc { count: number; netMg: number; valuedPaise: bigint; unvaluedCount: number }
+const acc = (): Acc => ({ count: 0, netMg: 0, valuedPaise: 0n, unvaluedCount: 0 });
 const addTo = (a: Acc, netMg: number, value: bigint | null) => {
   a.count += 1;
   a.netMg = addSafe(a.netMg, netMg);
-  a.valuePaise = a.valuePaise === null || value === null ? null : a.valuePaise + value;
+  if (value === null) a.unvaluedCount += 1;
+  else a.valuedPaise += value;
 };
-const row = (key: string, label: string, a: Acc): PositionTotalsRow => ({ key, label, count: a.count, netMg: a.netMg, valuePaise: a.valuePaise });
+const row = (key: string, label: string, a: Acc): PositionTotalsRowDetail => ({
+  key, label, count: a.count, netMg: a.netMg, valuePaise: a.unvaluedCount === 0 ? a.valuedPaise : null, valuedPaise: a.valuedPaise, unvaluedCount: a.unvaluedCount,
+});
 
 export interface BuildPositionInput {
   asOf: string;
@@ -163,7 +187,7 @@ export interface BuildPositionInput {
 }
 
 /** The position from one lot list. Σ of any grouping = the total (net mg; count except purity; value when valued). */
-export function buildGoldPosition(i: BuildPositionInput): GoldPosition {
+export function buildGoldPosition(i: BuildPositionInput): GoldPositionDetail {
   const total = acc();
   const frozen = acc();
   const inTransit = acc();

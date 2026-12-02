@@ -177,13 +177,35 @@ export async function uploadPolicyFile(
   return { key };
 }
 
+/** How far back an edited policy's document is looked for (an edit chain longer than this is not followed). */
+const MAX_EDIT_CHAIN = 100;
+
+/**
+ * Whether `key` is the document of this policy: its own exact key, or — an edit keeps the replaced policy's document
+ * (savePolicy) — the exact key of an ancestor reached through replaces_policy_id whose row holds that same key. One
+ * policy row at a time (never Promise.all: `db` may be a transaction).
+ */
+async function ownsPolicyFile(db: DbOrTx, p: { id: string; replacesPolicyId: string | null }, key: string): Promise<boolean> {
+  if (isPolicyFileKey(p.id, key)) return true;
+  let next = p.replacesPolicyId;
+  for (let i = 0; next && i < MAX_EDIT_CHAIN; i++) {
+    const [a] = await db.select({ id: insurancePolicies.id, fileKey: insurancePolicies.fileKey, replacesPolicyId: insurancePolicies.replacesPolicyId })
+      .from(insurancePolicies).where(eq(insurancePolicies.id, next));
+    if (!a || a.fileKey !== key) return false; // every link of the chain kept the same document
+    if (isPolicyFileKey(a.id, key)) return true;
+    next = a.replacesPolicyId;
+  }
+  return false;
+}
+
 /** insurance.view — where a policy's file is (A's getCustodyFile delegates here). NotFound when it has none. */
 export async function policyFileLocation(db: DbOrTx, actor: Actor, policyId: string): Promise<CustodyFileLocation> {
   assertCan(actor, 'insurance.view');
   if (!z.uuid().safeParse(policyId).success) throw notFound();
-  const [p] = await db.select({ id: insurancePolicies.id, policyNo: insurancePolicies.policyNo, fileKey: insurancePolicies.fileKey })
-    .from(insurancePolicies).where(and(eq(insurancePolicies.id, policyId), policyScope(actor)));
-  if (!p || !p.fileKey || !isPolicyFileKey(p.id, p.fileKey)) throw notFound();
+  const [p] = await db.select({
+    id: insurancePolicies.id, policyNo: insurancePolicies.policyNo, fileKey: insurancePolicies.fileKey, replacesPolicyId: insurancePolicies.replacesPolicyId,
+  }).from(insurancePolicies).where(and(eq(insurancePolicies.id, policyId), policyScope(actor)));
+  if (!p || !p.fileKey || !(await ownsPolicyFile(db, p, p.fileKey))) throw notFound();
   const ext = p.fileKey.slice(p.fileKey.lastIndexOf('.') + 1);
   return { s3Key: p.fileKey, mime: EXT_MIME[ext]!, fileName: safeFileName(`insurance-policy-${p.policyNo}.${ext}`, `insurance-policy.${ext}`) };
 }

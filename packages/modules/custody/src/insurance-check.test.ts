@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { actionItems, and, custodyHandovers, eq, insuranceChecks, isNull, loanEvents } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { ForbiddenError } from '@mmgc/platform';
-import { approveRate, bookLot, moveTo, saveSetting, setupDWorld, type BookedLot, type DWorld } from './d-test-world';
+import { approveRate, bookLot, moveTo, saveSetting, setupDWorld, type BookedLot, type DWorld } from './test-support/d-world';
 import { savePolicy, withdrawPolicy } from './insurance';
 import { checkTransitCover, insuranceComparisonNow, runInsuranceCheck } from './insurance-check';
 
@@ -34,6 +34,7 @@ const open = async (dedupeKey: string) =>
 const rowsOn = (day: string) => t.db.select().from(insuranceChecks).where(eq(insuranceChecks.checkDate, day));
 const LOCKER = () => `LOCATION:${w.locker1}`;
 const BRANCH_TRANSIT = () => `TRANSIT:BRANCH:${w.b1}`;
+const COUNTER = () => `LOCATION:${w.counter1}`;
 const policy = (o: Record<string, unknown>) => savePolicy(t.db, w.md.actor, {
   insurer: 'New India', policyNo: `P-${Math.random().toString(36).slice(2, 8)}`, coverPaise: '6000000', scope: 'LOCATIONS', locationIds: [w.locker1],
   validFrom: '2026-04-01', validTo: '2027-03-31', ...o,
@@ -103,26 +104,44 @@ describe('runInsuranceCheck', () => {
     expect(rows.find((x) => x.coverageKey === LOCKER())!.details).toMatchObject({ earlyWarning: true, exceedsCover: true });
   });
 
-  it('no approved rate for some gold → NO_RATE with insurance.checkBlocked naming why; never a partial value', async () => {
-    const E = await bookLot(t.db, w, { jewels: [{ purity: 999, net: 1_000 }] });
+  it('one lot that cannot be valued never hides a breach the valued lots prove (I2); below the cover it stays NO_RATE', async () => {
+    // Locker 1 (cover 5_999_999 since 4 Dec): A is valued 6_000_000; E is a lot whose reference was corrected (jewels 1.000 g of
+    // 916, reference 1.100 g) → not split by purity, so not valued. The valued part alone, 6_000_000 > 5_999_999 → above the cover.
+    const E = await bookLot(t.db, w, { jewels: [{ purity: 916, net: 1_000 }], referenceNetMg: 1_100 });
     await moveTo(t.db, w, E.lotId, { locker: w.locker1 });
+    // Counter 1 (cover 10_000_000): B 500 mg → 300_000 valued; F 1.000 g of 999 has no approved rate → 300_000 ≤ cover: unknown.
+    await bookLot(t.db, w, { jewels: [{ purity: 999, net: 1_000 }] });
     await runInsuranceCheck(t.db, at('2026-12-08'));
-    const [row] = (await rowsOn('2026-12-08')).filter((x) => x.coverageKey === LOCKER());
-    expect(row).toMatchObject({ status: 'NO_RATE', heldValuePaise: null, heldNetMg: 11_000 });
-    expect(row!.details).toMatchObject({ unvalued: { NO_APPROVED_RATE: 1 } });
-    const [item] = await open(`insurance.checkBlocked:${LOCKER()}`);
+    const rows = await rowsOn('2026-12-08');
+    const locker = rows.find((x) => x.coverageKey === LOCKER())!;
+    expect(locker).toMatchObject({ status: 'EXCEEDS_COVER', heldValuePaise: null, heldNetMg: 11_100, coverPaise: 5_999_999n });
+    expect(locker.details).toMatchObject({ exceedsCover: true, valuedPaise: '6000000', unvaluedLots: 1, unvalued: { REFERENCE_CORRECTED: 1 } });
+    expect(await open(`insurance.exceedsCover:${LOCKER()}`)).toHaveLength(1);
+    // The unvalued part is still reported.
+    const [blocked] = await open(`insurance.checkBlocked:${LOCKER()}`);
+    expect(blocked!.params).toMatchObject({ reason: expect.stringContaining('corrected') });
+    const counter = rows.find((x) => x.coverageKey === COUNTER())!;
+    expect(counter).toMatchObject({ status: 'NO_RATE', heldValuePaise: null, heldNetMg: 1_500 });
+    expect(counter.details).toMatchObject({ exceedsCover: false, valuedPaise: '300000', unvaluedLots: 1, unvalued: { NO_APPROVED_RATE: 1 } });
+    const [item] = await open(`insurance.checkBlocked:${COUNTER()}`);
     expect(item!.params).toMatchObject({ reason: expect.stringContaining('no approved gold rate') });
-    expect(await open(`insurance.exceedsCover:${LOCKER()}`)).toEqual([]); // unknown, so not claimed
+    expect(await open(`insurance.exceedsCover:${COUNTER()}`)).toEqual([]); // unknown, so not claimed
   });
 
-  it('valuation basis BOOKING_RATE: the appraisal’s rates; a lot without them cannot be valued', async () => {
+  it('valuation basis BOOKING_RATE: the appraisal’s rates; a lot without them cannot be valued; an open item’s reason follows the cause (m3)', async () => {
     await saveSetting(t.db, 'insurance.check', { valuationBasis: 'METAL_VALUE_BOOKING_RATE', expiryWarningDays: 30, earlyWarningPercentOfCover: null });
     await runInsuranceCheck(t.db, at('2026-12-09'));
     const rows = await rowsOn('2026-12-09');
-    // Transit: C was booked at 600_000 / g → 600_000 paise; the locker holds E (no booking rate) → NO_RATE.
+    // Transit: C was booked at 600_000 / g → 600_000 paise. Locker: A booked at 600_000 / g → 6_000_000 > 5_999_999 although E
+    // has no booking rate → above the cover.
     expect(rows.find((x) => x.coverageKey === 'TRANSIT')).toMatchObject({ heldValuePaise: 600_000n, rateDate: null, status: 'EXCEEDS_COVER' });
-    expect(rows.find((x) => x.coverageKey === LOCKER())).toMatchObject({ status: 'NO_RATE' });
-    expect(rows.find((x) => x.coverageKey === LOCKER())!.details).toMatchObject({ unvalued: { NO_BOOKING_RATE: 1 } });
+    expect(rows.find((x) => x.coverageKey === LOCKER())).toMatchObject({ status: 'EXCEEDS_COVER', heldValuePaise: null });
+    expect(rows.find((x) => x.coverageKey === LOCKER())!.details).toMatchObject({ valuedPaise: '6000000', unvalued: { NO_BOOKING_RATE: 1 } });
+    // Counter 1: B and F were booked without rates → nothing valued; the open item now names the booking rate, not the approved rate.
+    expect(rows.find((x) => x.coverageKey === COUNTER())).toMatchObject({ status: 'NO_RATE' });
+    const [item] = await open(`insurance.checkBlocked:${COUNTER()}`);
+    expect(item!.params).toMatchObject({ reason: expect.stringContaining('booking rate') });
+    expect(String(item!.params.reason)).not.toContain('approved gold rate');
   });
 
   it('valuation basis LOAN_PRINCIPAL_OUTSTANDING: the open loan’s principal (deriveLoanBalances)', async () => {
@@ -151,7 +170,11 @@ describe('runInsuranceCheck', () => {
     const before = (await t.db.select().from(insuranceChecks)).length;
     const live = await insuranceComparisonNow(t.db, w.accounts.actor, at('2026-12-11'));
     expect(live.setting).toBe('SET');
-    expect(live.rows.find((x) => x.key === BRANCH_TRANSIT())).toMatchObject({ status: 'NO_POLICY', heldNetMg: 1_000, heldValuePaise: 600_000n });
+    expect(live.rows.find((x) => x.key === BRANCH_TRANSIT())).toMatchObject({ status: 'NO_POLICY', heldNetMg: 1_000, heldValuePaise: 600_000n, unvaluedLots: 0 });
+    // The valued part and the lots not valued travel with a row that has no full value (the screen shows "at least").
+    expect(live.rows.find((x) => x.key === LOCKER())).toMatchObject({
+      status: 'EXCEEDS_COVER', heldValuePaise: null, valuedPaise: 6_000_000n, unvaluedLots: 1, unvalued: { REFERENCE_CORRECTED: 1 },
+    });
     expect((await t.db.select().from(insuranceChecks)).length).toBe(before);
     await expect(insuranceComparisonNow(t.db, w.banker.actor)).rejects.toBeInstanceOf(ForbiddenError);
   });
@@ -174,6 +197,19 @@ describe('checkTransitCover (after a runner pickup; alert only)', () => {
       .where(and(eq(custodyHandovers.lotId, A.lotId), eq(custodyHandovers.toKind, 'LOCATION')));
     await t.db.transaction(async (tx) => { await checkTransitCover(tx, { handoverId: toLocker!.id, now: at('2026-12-12') }); });
     expect((await rowsOn('2026-12-12')).filter((x) => x.triggerKind === 'PICKUP')).toHaveLength(1);
+  });
+  it('an all-branch transit policy in force: the pickup check counts every branch’s gold on the road (I4 reads only what it needs)', async () => {
+    // Y: 2.000 g of 916 with a runner for branch 2 → 2_000 × 600_000 ÷ 1000 = 1_200_000; with C (600_000) → 1_800_000 > 1_000_000.
+    const Y = await bookLot(t.db, w, { jewels: [{ purity: 916, net: 2_000 }], bookingRates: { 916: rate916 }, branch: 'b2' });
+    await moveTo(t.db, w, Y.lotId, 'RUNNER');
+    await policy({ scope: 'IN_TRANSIT', locationIds: null, coverPaise: '1000000', policyNo: 'TR-ALL' });
+    const [h] = await t.db.select({ id: custodyHandovers.id }).from(custodyHandovers)
+      .where(and(eq(custodyHandovers.lotId, C.lotId), eq(custodyHandovers.toKind, 'STAFF')));
+    await t.db.transaction(async (tx) => { await checkTransitCover(tx, { handoverId: h!.id, now: at('2026-12-13') }); });
+    const rows = (await rowsOn('2026-12-13')).filter((x) => x.triggerKind === 'PICKUP');
+    expect(rows.find((x) => x.coverageKey === 'TRANSIT')).toMatchObject({ heldNetMg: 3_000, heldValuePaise: 1_800_000n, coverPaise: 1_000_000n, status: 'EXCEEDS_COVER' });
+    // Branch 1's own transit coverage still holds only branch 1's gold on the road.
+    expect(rows.find((x) => x.coverageKey === BRANCH_TRANSIT())).toMatchObject({ heldNetMg: 1_000, heldValuePaise: 600_000n });
   });
   it('a failure inside never undoes the pickup: the caller’s transaction commits and the MDs are told', async () => {
     await t.db.transaction(async (tx) => {

@@ -6,7 +6,7 @@ import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { todayIST } from '@mmgc/domain';
 import { ForbiddenError, ValidationError } from '@mmgc/platform';
 import { makeStaff } from '@mmgc/platform/testing';
-import { approveRate, bookLot, flagFrozen, importedLoanWithoutLot, moveTo, setupDWorld, type BookedLot, type DWorld } from './d-test-world';
+import { approveRate, bookLot, flagFrozen, importedLoanWithoutLot, moveTo, setupDWorld, type BookedLot, type DWorld } from './test-support/d-world';
 import { goldPosition, positionLots } from './position';
 import type { GoldPosition } from './types';
 

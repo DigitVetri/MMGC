@@ -3,6 +3,7 @@
 import { and, desc, eq, gte, insuranceChecks, insurancePolicies, staff, type DbOrTx } from '@mmgc/db';
 import { todayIST, type InsuranceCheckStatus, type InsuranceCheckTrigger, type InsuranceScope } from '@mmgc/domain';
 import { assertCan, can, listBranches, type Actor } from '@mmgc/platform';
+import type { CoverageLabelParts } from './d-insurance-core';
 import { scopeLocations } from './d-position-data';
 import { listPolicies } from './insurance';
 import type { PolicyRow } from './types';
@@ -22,11 +23,16 @@ export interface CheckView {
   checkedAt: Date;
   scope: InsuranceScope;
   coverageKey: string;
+  /** The English label stored with the row (fallback); the screen translates `labelParts` when the row has them. */
   label: string;
+  labelParts: CoverageLabelParts | null;
   trigger: InsuranceCheckTrigger;
   triggerRef: string | null;
   heldNetMg: number;
   heldValuePaise: bigint | null;
+  /** The valued part stored with the row (a lower bound when some lots had no value); null for older rows. */
+  valuedPaise: bigint | null;
+  unvaluedLots: number;
   coverPaise: bigint | null;
   rateDate: string | null;
   status: InsuranceCheckStatus;
@@ -49,10 +55,22 @@ export interface InsuranceOverview {
   canManage: boolean;
 }
 
+const LABEL_KINDS = new Set(['TRANSIT_ALL', 'TRANSIT_BRANCH', 'LOCATIONS']);
+/** The stored label parts when they have the expected shape (older rows have none). */
+const labelPartsOf = (v: unknown): CoverageLabelParts | null => {
+  if (typeof v !== 'object' || v === null || !LABEL_KINDS.has((v as { kind?: unknown }).kind as string)) return null;
+  const p = v as CoverageLabelParts;
+  if (p.kind === 'LOCATIONS' && !(Array.isArray(p.names) && p.names.every((n) => n === null || typeof n === 'string'))) return null;
+  if (p.kind === 'TRANSIT_BRANCH' && !(p.branch === null || typeof p.branch === 'string')) return null;
+  return p;
+};
+
 const toView = (r: typeof insuranceChecks.$inferSelect): CheckView => {
   const d = (r.details ?? {}) as Record<string, unknown>;
   return {
     id: r.id, checkDate: r.checkDate, checkedAt: r.checkedAt, scope: r.scope, coverageKey: r.coverageKey, label: typeof d.label === 'string' ? d.label : r.coverageKey,
+    labelParts: labelPartsOf(d.labelParts), valuedPaise: typeof d.valuedPaise === 'string' && /^\d+$/.test(d.valuedPaise) ? BigInt(d.valuedPaise) : null,
+    unvaluedLots: typeof d.unvaluedLots === 'number' && Number.isSafeInteger(d.unvaluedLots) ? d.unvaluedLots : 0,
     trigger: r.triggerKind, triggerRef: r.triggerRef, heldNetMg: r.heldNetMg, heldValuePaise: r.heldValuePaise, coverPaise: r.coverPaise, rateDate: r.rateDate,
     status: r.status, valuationBasis: r.valuationBasis, earlyWarning: d.earlyWarning === true, coveredUntil: typeof d.coveredUntil === 'string' ? d.coveredUntil : null,
     unvalued: (typeof d.unvalued === 'object' && d.unvalued !== null ? d.unvalued : {}) as Record<string, number>,

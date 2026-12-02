@@ -64,6 +64,24 @@ describe('buildCoverages', () => {
     const c = run([pol({})], [lot({}), lot({ heldValuePaise: null, unvaluedReason: 'NO_APPROVED_RATE' }), lot({ heldValuePaise: null, unvaluedReason: 'NO_APPROVED_RATE' })]);
     expect(c[0]).toMatchObject({ heldValuePaise: null, heldNetMg: 3_000, unvalued: { NO_APPROVED_RATE: 2 } });
   });
+  it('the valued lots are kept as a lower bound with the count not valued (I2): 600_000 + 1_200_000 = 1_800_000, 1 lot not valued', () => {
+    const c = run([pol({})], [lot({}), lot({ heldValuePaise: 1_200_000n }), lot({ heldValuePaise: null, unvaluedReason: 'REFERENCE_CORRECTED' })]);
+    expect(c[0]).toMatchObject({ heldValuePaise: null, valuedPaise: 1_800_000n, unvaluedLots: 1, unvalued: { REFERENCE_CORRECTED: 1 } });
+    // Everything valued: the lower bound is the value.
+    expect(run([pol({})], [lot({}), lot({})])[0]).toMatchObject({ heldValuePaise: 1_200_000n, valuedPaise: 1_200_000n, unvaluedLots: 0 });
+  });
+  it('labels come as parts the screen translates (m1); the English label is only the fallback', () => {
+    const lots = [lot({ location: 'STAFF', locationId: null }), lot({ location: 'STAFF', locationId: null, branchId: B2 }), lot({ locationId: L2 })];
+    const gone = '00000000-0000-4000-8000-0000000000ff';
+    const c = run([pol({ locationIds: [L1, gone] }), pol({ scope: 'IN_TRANSIT', locationIds: null, branchId: B1 })], lots);
+    expect(Object.fromEntries(c.map((x) => [x.key, x.labelParts]))).toEqual({
+      [`LOCATIONS:${L1},${gone}`]: { kind: 'LOCATIONS', names: ['Locker 1 (L1)', null] },
+      [`LOCATION:${L2}`]: { kind: 'LOCATIONS', names: ['Locker 2 (L2)'] },
+      [`TRANSIT:BRANCH:${B1}`]: { kind: 'TRANSIT_BRANCH', branch: 'Chennai' },
+      [`TRANSIT:BRANCH:${B2}`]: { kind: 'TRANSIT_BRANCH', branch: 'Madurai' },
+    });
+    expect(run([pol({ scope: 'IN_TRANSIT', locationIds: null })], lots).find((x) => x.key === 'TRANSIT')!.labelParts).toEqual({ kind: 'TRANSIT_ALL' });
+  });
   it('covered until: follows a renewal already saved; the earliest end of layered policies counts', () => {
     const old = pol({ validTo: '2026-12-15' });
     const renewal = pol({ validFrom: '2026-12-16', validTo: '2027-12-15' });

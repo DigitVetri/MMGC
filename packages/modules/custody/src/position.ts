@@ -7,8 +7,8 @@ import type { DbOrTx } from '@mmgc/db';
 import { goldPositionQuerySchema, positionLotsQuerySchema, todayIST } from '@mmgc/domain';
 import { ForbiddenError, ValidationError, assertCan, branchScope, parseInput, type Actor } from '@mmgc/platform';
 import {
-  FIXED_LABELS, UNSPLIT_PURITY_KEY, buildGoldPosition, lotShare, placeKeyOf, positionLotMatches, purityKey, valueLot, type PositionFilter,
-  type PositionLotData, type PositionRates, type ValuedLot,
+  FIXED_LABELS, UNSPLIT_PURITY_KEY, buildGoldPosition, lotShare, placeKeyOf, positionLotMatches, purityKey, valueLot, type GoldPositionDetail,
+  type PositionFilter, type PositionLotData, type PositionRates, type ValuedLot,
 } from './d-position-core';
 import {
   concernLabels, countImportedLoansWithoutLot, latestApprovedRates, loadHeldLots, purityLabeller, scopeLocations, withLines, type ScopeLocation,
@@ -53,7 +53,7 @@ export async function positionSnapshot(db: DbOrTx, branchId: string | null, asOf
   return { branchId, rates, lots, locations, concernLabels: labels, purityLabel, importedLoansWithoutLot: imported };
 }
 
-export const positionFromSnapshot = (s: PositionSnapshot, asOf: string): GoldPosition => buildGoldPosition({
+export const positionFromSnapshot = (s: PositionSnapshot, asOf: string): GoldPositionDetail => buildGoldPosition({
   asOf, rates: s.rates, lots: s.lots, locations: s.locations.map((l) => ({ id: l.id, label: l.label })), concernLabels: s.concernLabels,
   purityLabel: s.purityLabel, importedLoansWithoutLot: s.importedLoansWithoutLot,
 });
@@ -64,6 +64,11 @@ export const positionFromSnapshot = (s: PositionSnapshot, asOf: string): GoldPos
  * total (positionTotals). goldPositionQuerySchema.
  */
 export async function goldPosition(db: DbOrTx, actor: Actor, query: unknown): Promise<GoldPosition> {
+  return goldPositionDetail(db, actor, query);
+}
+
+/** goldPosition with each row's valued part (valuedPaise, unvaluedCount) — what D's screens show (review I2). */
+export async function goldPositionDetail(db: DbOrTx, actor: Actor, query: unknown): Promise<GoldPositionDetail> {
   const q = parseInput(goldPositionQuerySchema, query);
   const branchId = positionBranch(actor, q.branchId);
   checkAsOf(q.asOf);
@@ -88,7 +93,10 @@ export function filterOf(q: PositionLotsFilter): PositionFilter {
   };
 }
 
-/** Where a lot is, for a list row: its counter / locker, "In transit — <person>", or the fixed label. */
+/**
+ * Where a lot is, for a list row: its counter / locker, "In transit — <person>", or the fixed label. English for the
+ * contract's placeLabel; D's screen translates `place` (PositionLotRowDetail) instead (review m1).
+ */
 export function placeLabelOf(l: PositionLotData, locations: readonly ScopeLocation[]): string {
   const k = placeKeyOf(l);
   if (k.startsWith('LOCATION:')) return locations.find((x) => x.id === l.locationId)?.label ?? k;
@@ -96,8 +104,14 @@ export function placeLabelOf(l: PositionLotData, locations: readonly ScopeLocati
   return FIXED_LABELS[k] ?? k;
 }
 
+/** A drill-down row with where the lot is as a key (+ the holder's name in transit), for the screen to translate. */
+export interface PositionLotRowDetail extends PositionLotRow {
+  /** placeKeyOf the lot (LOCATION:<id>, TRANSIT, INSTITUTION, OTHER:<location>); holderName only in transit. */
+  place: { key: string; holderName: string | null };
+}
+
 /** The lots behind one number (every lot when the filter is empty), by lot number; each row is the lot's share of it. */
-export function lotsBehind(s: PositionSnapshot, f: PositionFilter): { lot: ValuedLot; row: PositionLotRow }[] {
+export function lotsBehind(s: PositionSnapshot, f: PositionFilter): { lot: ValuedLot; row: PositionLotRowDetail }[] {
   return s.lots
     .map((l) => ({ ...l, valued: valueLot(l, s.rates) }))
     .filter((l) => positionLotMatches(l, f))
@@ -107,6 +121,7 @@ export function lotsBehind(s: PositionSnapshot, f: PositionFilter): { lot: Value
         lot,
         row: {
           lotId: lot.lotId, lotNo: lot.lotNo, status: lot.status, frozen: lot.frozen, placeLabel: placeLabelOf(lot, s.locations),
+          place: { key: placeKeyOf(lot), holderName: placeKeyOf(lot) === 'TRANSIT' ? lot.holderName : null },
           netMg: share.netMg, valuePaise: share.valuePaise, loanSubHead: lot.loanSubHead,
         },
       };
@@ -115,6 +130,11 @@ export function lotsBehind(s: PositionSnapshot, f: PositionFilter): { lot: Value
 
 /** goldPosition.view — the lots behind one number (positionLotsQuerySchema), 50 a page. */
 export async function positionLots(db: DbOrTx, actor: Actor, query: unknown): Promise<{ rows: PositionLotRow[]; total: number }> {
+  return positionLotsDetail(db, actor, query);
+}
+
+/** positionLots whose rows also say where each lot is as a key (the screen translates it). */
+export async function positionLotsDetail(db: DbOrTx, actor: Actor, query: unknown): Promise<{ rows: PositionLotRowDetail[]; total: number }> {
   const q = parseInput(positionLotsFilterSchema, query);
   const branchId = positionBranch(actor, q.branchId);
   checkAsOf(q.asOf);
@@ -124,4 +144,6 @@ export async function positionLots(db: DbOrTx, actor: Actor, query: unknown): Pr
 }
 
 // The core's keys, for the screen and the export route (exported through this track-owned entry; index.ts is shared).
-export { FIXED_LABELS, POSITION_STATUSES, UNSPLIT_PURITY_KEY, placeKeyOf } from './d-position-core';
+export {
+  FIXED_LABELS, POSITION_STATUSES, UNSPLIT_PURITY_KEY, placeKeyOf, type GoldPositionDetail, type PositionTotalsRowDetail,
+} from './d-position-core';
