@@ -22,7 +22,7 @@ describe('Stage 3b setting keys', () => {
     }
     expect([...STAGE3B_REQUIRED_SETTING_KEYS].sort()).toEqual([
       'ledger.interestRecognition', 'payments.backdate', 'payments.upiVpa', 'purchase.deductionAccounting', 'purchase.deductions',
-      'purchase.shortfall', 'servicing.openingCorrection', 'servicing.renewal.oldLoanClosingRules', 'servicing.renewal.renewalDayInterest',
+      'purchase.rateBasis', 'purchase.shortfall', 'servicing.openingCorrection', 'servicing.renewal.oldLoanClosingRules', 'servicing.renewal.renewalDayInterest',
       'servicing.renewal.scheme', 'servicing.topUp',
     ]);
   });
@@ -40,6 +40,10 @@ describe('Stage 3b setting keys', () => {
     expect(() => parseSettingValue('servicing.renewal.renewalDayInterest', 'NEW_LOAN_ONLY')).toThrow(ValidationError);
     expect(parseSettingValue('servicing.openingCorrection', 'REDERIVED_FROM_IMPORT')).toBe('REDERIVED_FROM_IMPORT');
     expect(() => parseSettingValue('servicing.openingCorrection', 'TYPED_BY_HAND')).toThrow(ValidationError);
+    // D-5 (open, 2 Dec — controller): the purchase rate is the loan's approved gold rate or a separate buying rate; no default.
+    expect(parseSettingValue('purchase.rateBasis', 'APPROVED_GOLD_RATE')).toBe('APPROVED_GOLD_RATE');
+    expect(parseSettingValue('purchase.rateBasis', 'SEPARATE_BUYING_RATE')).toBe('SEPARATE_BUYING_RATE');
+    expect(() => parseSettingValue('purchase.rateBasis', 'LOAN_RATE_LESS_5')).toThrow(ValidationError);
   });
   it('operational placeholders keep a default (listed in the contract report)', () => {
     expect(Object.fromEntries(STAGE3B_PLACEHOLDER_SETTING_KEYS.map((k) => [k, SETTINGS[k].default]))).toEqual({

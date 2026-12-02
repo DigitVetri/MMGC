@@ -106,6 +106,16 @@ export const PURCHASE_DEDUCTION_ACCOUNTING = ['PRICE_REDUCTION', 'FEE_INCOME'] a
 export type PurchaseDeductionAccounting = (typeof PURCHASE_DEDUCTION_ACCOUNTING)[number];
 export const purchaseDeductionAccountingSettingSchema = z.enum(PURCHASE_DEDUCTION_ACCOUNTING, 'Choose how deductions are booked');
 
+/**
+ * purchase.rateBasis — D-5 open (controller, 2 Dec 2026): the rate a gold purchase is valued at. APPROVED_GOLD_RATE = the
+ * daily approved gold rate the loans use (PDF §7.5 "the latest approved rate"); SEPARATE_BUYING_RATE = a buying rate of
+ * its own, which needs a daily rate entry the system does not have yet — a purchase is refused under it until MMGC says
+ * how that rate is set (NEEDS_CONTEXT in the D report). Required, no default.
+ */
+export const PURCHASE_RATE_BASES = ['APPROVED_GOLD_RATE', 'SEPARATE_BUYING_RATE'] as const;
+export type PurchaseRateBasis = (typeof PURCHASE_RATE_BASES)[number];
+export const purchaseRateBasisSettingSchema = z.enum(PURCHASE_RATE_BASES, 'Choose the rate gold is bought at');
+
 /** ledger.interestRecognition — A-11 open (CA): interest income recognised on settlement only, or also at month end. */
 export const INTEREST_RECOGNITION_RULES = ['ON_SETTLEMENT_ONLY', 'ON_SETTLEMENT_AND_MONTH_END'] as const;
 export type InterestRecognitionRule = (typeof INTEREST_RECOGNITION_RULES)[number];
