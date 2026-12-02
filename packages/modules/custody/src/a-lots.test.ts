@@ -131,7 +131,9 @@ describe('findLots (POST)', () => {
     const byNo = await findLots(t.db, banker, { query: c.lot.lotNo });
     expect(byNo.map((r) => r.id)).toEqual([c.lot.id]);
     expect(byNo[0]).toMatchObject({ customerCid: null, customerName: null, loanSubHead: c.subHead });
-    expect((await findLots(t.db, banker, { query: 'sundari' })).map((r) => r.id)).toEqual([c.lot.id]);
+    // Final review minor 8: without customers.view, a name or CID never matches (it would say whose lot it is).
+    expect(await findLots(t.db, banker, { query: 'sundari' })).toEqual([]);
+    expect(await findLots(t.db, banker, { query: c.cid })).toEqual([]);
     expect((await findLots(t.db, w.locker1.actor, { query: c.subHead })).map((r) => r.id)).toEqual([c.lot.id]);
     expect((await findLots(t.db, w.locker1.actor, { query: c.cid })).map((r) => r.id)).toEqual([c.lot.id]);
     expect((await findLots(t.db, w.locker1.actor, { query: 'sundari amm' })).map((r) => r.id)).toEqual([c.lot.id]);

@@ -1,9 +1,9 @@
 // Owner: Stage 4 track A (lot search; global search result kind "Gold lot"). The text always arrives in a POST body
-// (never a URL). Matches the lot number, the loan sub-head, the customer's CID or name; branch-scoped (lotScope). The
+// (never a URL). Matches the lot number, the loan sub-head, and (with customers.view) the customer's CID or name; branch-scoped (lotScope). The
 // customer's CID and name are returned only to people who may see that customer (customers.view for its branch).
 import { and, customers, eq, goldLots, ilike, loans, or, sql, type DbOrTx } from '@mmgc/db';
 import { findLotsInputSchema, normaliseName } from '@mmgc/domain';
-import { assertCan, can, parseInput, type Actor } from '@mmgc/platform';
+import { assertCan, branchScope, can, parseInput, type Actor } from '@mmgc/platform';
 import { lotScope } from './a-common';
 import { lotRows } from './handover';
 import type { FoundLot } from './types';
@@ -17,10 +17,14 @@ export async function findLots(db: DbOrTx, actor: Actor, input: unknown): Promis
   const { query } = parseInput(findLotsInputSchema, input);
   const like = `%${escapeLike(query)}%`;
   const name = normaliseName(query);
+  // The customer's CID / name match only for people who may see that customer (final review minor 8): otherwise a search
+  // by name would still say whose lot it is.
+  const customerScope = can(actor, 'customers.view') ? branchScope(actor, 'customers.view') : undefined;
   const matches = or(
     ilike(goldLots.lotNo, like),
     sql`EXISTS (SELECT 1 FROM ${loans} WHERE ${loans.goldLotId} = ${goldLots.id} AND ${loans.subHead} ILIKE ${like})`,
-    sql`EXISTS (SELECT 1 FROM ${customers} WHERE ${customers.id} = ${goldLots.customerId}
+    customerScope === undefined ? undefined : sql`EXISTS (SELECT 1 FROM ${customers} WHERE ${customers.id} = ${goldLots.customerId}
+      ${customerScope ? sql`AND ${customers.branchId} = ${customerScope}` : sql``}
       AND (${customers.cid} ILIKE ${like}${name ? sql` OR ${customers.nameNormalised} ILIKE ${`%${escapeLike(name)}%`}` : sql``}))`,
   );
   const rows = await lotRows(db, and(matches, lotScope(actor)), MAX);
