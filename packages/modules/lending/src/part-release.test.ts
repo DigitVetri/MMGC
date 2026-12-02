@@ -1,5 +1,5 @@
 // Track C (real DB): part release — quote, request (placeholder OH chain), completion in one transaction, the Stage 4
-// lot change and the release gate. A's postPaymentInTx is replaced by the test stand-in (a stub on this branch).
+// lot change and the release gate. H: the payment stand-in passes through to A's real postPaymentInTx.
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {

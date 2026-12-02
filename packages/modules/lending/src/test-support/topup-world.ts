@@ -62,4 +62,3 @@ export async function bookTestLoan(db: Db, w: PayoutWorld, o: { amountPaise: big
 
 export const daysAgo = (n: number) => addDays(TODAY, -n);
 
-export { recognitionStandIn } from './recognition-stand-in';

@@ -15,27 +15,27 @@ import type { PayoutWorld } from './test-support/payout-world';
 import { TODAY, TOPUP_SCHEME_CONFIG, approveRate, bookTestLoan, daysAgo, setupTopUpWorld } from './test-support/topup-world';
 
 const calls = vi.hoisted(() => ({ payment: [] as Record<string, unknown>[], close: [] as Record<string, unknown>[] }));
-vi.mock('./payments', async (orig) => ({
-  ...(await orig<typeof import('./payments')>()),
-  postPaymentInTx: async (_tx: unknown, _actor: unknown, input: Record<string, unknown>) => {
-    calls.payment.push(input);
-    return { paymentId: randomUUID(), receiptNo: 'GRC-R000001', loanEventId: randomUUID(), ledgerTransactionId: randomUUID(), recognitionTransactionIds: [], creditPaise: 0n, refundRequestId: null, documentJobId: randomUUID() };
-  },
-}));
-vi.mock('./closing', async (orig) => ({
-  ...(await orig<typeof import('./closing')>()),
-  closeLoanInTx: async (tx: Db, actor: { staffId: string }, input: { loanId: string; asOf: string; closingRules: string }) => {
-    calls.close.push(input as unknown as Record<string, unknown>);
-    const { loanEvents: le, loans: l, max: mx, eq: e } = await import('@mmgc/db');
-    const [{ m } = { m: 0 }] = await tx.select({ m: mx(le.seq) }).from(le).where(e(le.loanId, input.loanId));
-    const [ev] = await tx.insert(le).values({
-      loanId: input.loanId, seq: (m ?? 0) + 1, kind: 'CLOSURE', eventDate: input.asOf, principalPaise: 0n, interestPaise: 0n,
-      payload: { reason: 'RENEWAL', closingRules: input.closingRules }, createdBy: actor.staffId,
-    }).returning({ id: le.id });
-    await tx.update(l).set({ status: 'CLOSED' }).where(e(l.id, input.loanId));
-    return { loanId: input.loanId, closureEventId: ev!.id, ledgerTransactionId: null, lotId: null, documentJobId: null };
-  },
-}));
+// H (3b integration): A's postPaymentInTx and C's closeLoanInTx are the REAL functions; the wrappers only record inputs.
+vi.mock('./payments', async (orig) => {
+  const real = await orig<typeof import('./payments')>();
+  return {
+    ...real,
+    postPaymentInTx: async (tx: Parameters<typeof real.postPaymentInTx>[0], actor: Parameters<typeof real.postPaymentInTx>[1], input: Record<string, unknown>) => {
+      calls.payment.push(input);
+      return real.postPaymentInTx(tx, actor, input);
+    },
+  };
+});
+vi.mock('./closing', async (orig) => {
+  const real = await orig<typeof import('./closing')>();
+  return {
+    ...real,
+    closeLoanInTx: async (tx: Parameters<typeof real.closeLoanInTx>[0], actor: Parameters<typeof real.closeLoanInTx>[1], input: Parameters<typeof real.closeLoanInTx>[2]) => {
+      calls.close.push(input as unknown as Record<string, unknown>);
+      return real.closeLoanInTx(tx, actor, input);
+    },
+  };
+});
 const { completeRenewal, listRenewalsDue, quoteRenewal, renewalAgreementDocument, requestRenewal, runRenewalsDue } = await import('./index');
 const { trialBalance } = await import('@mmgc/ledger');
 
@@ -197,6 +197,7 @@ describe('completeRenewal', () => {
     const done = await completeRenewal(t.db, w.ops.actor, { requestId: a.requestId, expectedPaymentPaise: '150000', payment: { mode: 'CASH', reference: null, proofDocumentId: null } });
     expect(calls.payment.at(-1)).toEqual({
       loanId: a.loanId, amountPaise: '150000', mode: 'CASH', reference: null, proofDocumentId: null, businessDate: TODAY, excessChoice: null,
+      settlement: false, // NOT_APPLY: the old loan's ordinary dues (APPLY: the settlement's)
       expectedSplit: { interestPaise: '150000', penalPaise: '0', principalPaise: '0', feesPaise: '0', excessPaise: '0' },
     });
     expect((calls.close.at(-1) as { paymentIds: string[] }).paymentIds).toHaveLength(1);

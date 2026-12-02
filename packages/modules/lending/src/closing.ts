@@ -141,7 +141,7 @@ export async function closeLoan(db: DbOrTx, actor: Actor, input: unknown): Promi
     if (quote.totalPaise > 0n) {
       const p = await postPaymentInTx(tx, actor, {
         loanId: loan.id, amountPaise: quote.totalPaise.toString(), mode: v.mode, reference: v.reference, proofDocumentId: v.proofDocumentId,
-        businessDate: asOf, excessChoice: null,
+        businessDate: asOf, excessChoice: null, settlement: true,
         expectedSplit: {
           interestPaise: quote.interestPaise.toString(), penalPaise: quote.penalPaise.toString(), principalPaise: quote.principalPaise.toString(),
           feesPaise: '0', excessPaise: '0',

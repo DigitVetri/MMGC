@@ -1,6 +1,6 @@
 // Track C (real DB): the hand-back — Stage 4's RETURN_TO_CUSTOMER hand-over started by startHandback (Stage 4's
 // startHandover is registered; a recording fake here, since it is Stage 4 track A's), the release gate for a closed loan,
-// and the slips' data. A's postPaymentInTx is the test stand-in.
+// and the slips' data. A's postPaymentInTx is the real one (H: the stand-in passes through).
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { actionItems, and, eq, type Tx } from '@mmgc/db';

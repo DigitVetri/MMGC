@@ -1,7 +1,7 @@
 // Track B: top-up against the database — quote (worked example), the eligible list moving with the gold rate, the
 // request's refusals, and the payout check booking the TOP_UP once (replay, rate drop, ledger = engine).
-// Track A's postInterestRecognition is a stub on this branch (H wires it): a stand-in posts the difference.
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+// H (3b integration): A's real postInterestRecognition posts the difference.
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { and, documentJobs, eq, ledgerEntries, ledgerTransactions, loanEvents, payouts, requests, settings, type Db } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { servicingDues, parseStoredSchemeConfig, topUpPayloadSchema } from '@mmgc/domain';
@@ -10,10 +10,6 @@ import { decideStep } from '@mmgc/workflow';
 import type { PayoutWorld } from './test-support/payout-world';
 import { TODAY, TOPUP_SCHEME_CONFIG, approveRate, bookTestLoan, daysAgo, setupTopUpWorld } from './test-support/topup-world';
 
-vi.mock('@mmgc/ledger', async (orig) => ({
-  ...(await orig<typeof import('@mmgc/ledger')>()),
-  postInterestRecognition: (await import('./test-support/recognition-stand-in')).recognitionStandIn,
-}));
 const { checkPayout, listTopUpEligible, preparePayout, quoteTopUp, requestTopUp, resubmitTopUp, topUpAddendumDocument } = await import('./index');
 const { trialBalance } = await import('@mmgc/ledger');
 

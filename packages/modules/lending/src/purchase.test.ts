@@ -26,45 +26,14 @@ import { RATE_DATE, goldLoanAtPayout, setupPayoutWorld, type PayoutWorld } from 
 import type { CloseLoanInput } from './types-3b';
 
 const control = vi.hoisted(() => ({ closeCalls: [] as unknown[], today: null as string | null }));
+// H (3b integration): C's closeLoanInTx and A's postInterestRecognition are the REAL functions; the wrapper records inputs.
 vi.mock('./closing', async (importOriginal) => {
   const real = await importOriginal<typeof import('./closing')>();
   return {
     ...real,
-    // C's closeLoanInTx stand-in: what its contract says — a CLOSURE event (reason PURCHASE) and the loan CLOSED.
-    closeLoanInTx: async (tx: Tx, actor: { staffId: string }, input: CloseLoanInput) => {
+    closeLoanInTx: async (tx: Tx, actor: Parameters<typeof real.closeLoanInTx>[1], input: CloseLoanInput) => {
       control.closeCalls.push(input);
-      const d = await import('@mmgc/db');
-      const [last] = await tx.select({ seq: d.loanEvents.seq }).from(d.loanEvents).where(d.eq(d.loanEvents.loanId, input.loanId)).orderBy(d.desc(d.loanEvents.seq)).limit(1);
-      const payload = closurePayloadSchema.parse({ reason: input.reason, closingRules: input.closingRules });
-      const cols = eventColumnsFor('CLOSURE', payload);
-      const [ev] = await tx.insert(d.loanEvents).values({
-        loanId: input.loanId, seq: (last?.seq ?? 0) + 1, kind: 'CLOSURE', eventDate: input.asOf, principalPaise: cols.principalPaise, interestPaise: cols.interestPaise,
-        payload, createdBy: actor.staffId,
-      }).returning({ id: d.loanEvents.id });
-      await tx.update(d.loans).set({ status: 'CLOSED' }).where(d.eq(d.loans.id, input.loanId));
-      return { loanId: input.loanId, closureEventId: ev!.id, ledgerTransactionId: null, lotId: null, documentJobId: null };
-    },
-  };
-});
-vi.mock('@mmgc/ledger', async (importOriginal) => {
-  const real = await importOriginal<typeof import('@mmgc/ledger')>();
-  const { accountCode: ac } = await import('@mmgc/domain');
-  return {
-    ...real,
-    // A's postInterestRecognition stand-in: DR receivable / CR income for a positive difference (sides swap when negative).
-    postInterestRecognition: (i: Parameters<typeof real.postInterestRecognition>[0]) => {
-      const one = (kind: 'INTEREST_CHARGE' | 'PENAL_CHARGE', amount: bigint, rec: string, inc: string) => {
-        const [dr, cr] = amount > 0n ? [rec, inc] : [inc, rec];
-        const a = amount > 0n ? amount : -amount;
-        return {
-          kind, businessDate: i.businessDate, narration: `Recognised on ${i.subHead}`, branchId: i.branchId, concernId: i.concernId, loanId: i.loanId, source: i.source,
-          entries: [{ accountCode: dr, side: 'DR' as const, amountPaise: a, loanId: i.loanId }, { accountCode: cr, side: 'CR' as const, amountPaise: a, loanId: i.loanId }],
-        };
-      };
-      return [
-        ...(i.interestPaise !== 0n ? [one('INTEREST_CHARGE', i.interestPaise, ac.interestReceivable(i.concernCode, i.loanType), ac.interestIncome(i.concernCode, i.loanType))] : []),
-        ...(i.penalPaise !== 0n ? [one('PENAL_CHARGE', i.penalPaise, ac.penalReceivable(i.concernCode, i.loanType), ac.penalIncome(i.concernCode, i.loanType))] : []),
-      ];
+      return real.closeLoanInTx(tx, actor, input);
     },
   };
 });
@@ -383,9 +352,10 @@ describe('the customer’s own loan lot: the loan settled and closed, the lot to
     const { loanId } = await bookedLoan();
     const { purchaseId, requestId } = await toPayout({ source: 'LOAN_LOT', customerId: w.customerId, loanId });
     const { payoutId } = await preparePayout(t.db, w.acc1.actor, { requestId, expectedVersion: (await req(requestId)).version, purpose: 'GOLD_PURCHASE', mode: 'CASH', sourceAccountId: w.cashAccountId });
-    // The counter closes the loan meanwhile (C's closing; here its stand-in in its own transaction).
-    const { closeLoanInTx } = await import('./closing');
-    await t.db.transaction((tx) => closeLoanInTx(tx, w.ops.actor, { loanId, asOf: todayIST(), reason: 'CLOSURE', closingRules: 'APPLY', adjustmentEventIds: [], paymentIds: [], requestId: null }));
+    // The counter closes the loan meanwhile (C's real closing: today's quote paid by UPI, then the CLOSURE).
+    const { closeLoan, quoteClosing } = await import('./index');
+    const cq = await quoteClosing(t.db, w.ops.actor, { loanId });
+    await closeLoan(t.db, w.ops.actor, { loanId, expectedTotalPaise: cq.totalPaise.toString(), mode: 'UPI', reference: `UTR${Date.now()}` });
     const [p] = await t.db.select().from(payouts).where(eq(payouts.id, payoutId));
     await expect(checkPayout(t.db, w.acc2.actor, { payoutId, expectedVersion: p!.version })).rejects.toThrow(/already closed/);
     expect((await row(purchaseId)).status).toBe('SUBMITTED');

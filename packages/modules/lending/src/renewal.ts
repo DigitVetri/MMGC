@@ -368,6 +368,8 @@ export async function completeRenewal(db: DbOrTx, actor: Actor, input: unknown):
       const paid = await postPaymentInTx(tx as Tx, actor, {
         loanId: loan.id, amountPaise: opt.requiredPaymentPaise.toString(), mode: i.payment.mode, reference: i.payment.mode === 'CASH' ? null : i.payment.reference,
         proofDocumentId: i.payment.proofDocumentId, businessDate: today, excessChoice: null,
+        // AM-17 (1): under the old loan's closing rules (APPLY) the interest is the settlement's (settlementQuote).
+        settlement: d.oldLoanClosingRules === 'APPLY',
         expectedSplit: {
           interestPaise: opt.interestToPayPaise.toString(), penalPaise: opt.penalToPayPaise.toString(), principalPaise: opt.principalReductionPaise.toString(),
           feesPaise: '0', excessPaise: '0',

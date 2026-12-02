@@ -1,5 +1,5 @@
-// Track C (real DB): closing at the counter and closeLoanInTx for every reason. A's postPaymentInTx is a stub on this
-// branch, so it is replaced by the test stand-in that writes a real receipt, PAYMENT event and postings (H wires A's).
+// Track C (real DB): closing at the counter and closeLoanInTx for every reason. H (3b integration): the payment stand-in
+// now passes through to A's real postPaymentInTx.
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
@@ -13,17 +13,6 @@ import { fakePostPaymentInTx } from './test-support/fake-payment';
 import { bookedLoan, freezeLot, loanLedgerNet, loanStatus, pledgeOut, setupClosingWorld, type ClosingWorld } from './test-support/closing-world';
 
 vi.mock('./payments', async (importOriginal) => ({ ...(await importOriginal<typeof import('./payments')>()), postPaymentInTx: fakePostPaymentInTx }));
-const dues = vi.hoisted(() => ({ outstanding: 0n }));
-vi.mock('./dues-provider', async (importOriginal) => {
-  const real = await importOriginal<typeof import('./dues-provider')>();
-  return {
-    ...real,
-    // EMI loans' dues are track E's (a stub here): the closing check only needs "owed after the payment".
-    loanDues: async (_db: unknown, loanId: string, asOf: string) => ({
-      loanId, loanType: 'BIKE', asOf, due: [], totalDuePaise: 0n, outstanding: [], totalOutstandingPaise: dues.outstanding, allocationOrder: [], explain: [],
-    }),
-  };
-});
 const { closeLoan, closeLoanInTx, closingView, quoteClosing } = await import('./index');
 
 let t: TestDb;
@@ -149,7 +138,7 @@ describe('closeLoan (counter action)', () => {
 describe('closeLoanInTx (B, D, E call it)', () => {
   const inTx = (input: Parameters<typeof closeLoanInTx>[2]) => t.db.transaction((tx) => closeLoanInTx(tx, w.ops.actor, input));
   const payAll = async (loanId: string, interest: bigint, principal: bigint) => t.db.transaction((tx) => fakePostPaymentInTx(tx, w.ops.actor, {
-    loanId, amountPaise: (interest + principal).toString(), mode: 'CASH', reference: null, proofDocumentId: null, excessChoice: null,
+    loanId, amountPaise: (interest + principal).toString(), mode: 'CASH', reference: null, proofDocumentId: null, excessChoice: null, settlement: true,
     expectedSplit: { interestPaise: interest.toString(), penalPaise: '0', principalPaise: principal.toString(), feesPaise: '0', excessPaise: '0' },
   }));
 
@@ -170,47 +159,21 @@ describe('closeLoanInTx (B, D, E call it)', () => {
       .rejects.toThrow(/closing rules/);
   });
 
-  it('RENEWAL under NOT_APPLY: settled without minimum days; lot left where it is for B to re-point; no slip, no closure posting', async () => {
-    const l = await bookedLoan(t.db, w, 5);
-    // No closing rules: 5 days' interest only (₹450) + ₹90,000.
-    const p = await payAll(l.loanId, 45_000n, 9_000_000n);
-    const r = await inTx({ loanId: l.loanId, asOf: today(), reason: 'RENEWAL', closingRules: 'NOT_APPLY', adjustmentEventIds: [], paymentIds: [p.paymentId], requestId: randomUUID() });
-    expect(r).toMatchObject({ lotId: l.lotId, ledgerTransactionId: null, documentJobId: null });
-    const [lot] = await t.db.select({ status: goldLots.status }).from(goldLots).where(eq(goldLots.id, l.lotId));
-    expect(lot!.status).toBe('UNDER_LOAN');
-    const items = await t.db.select().from(customerChecklistItems).where(eq(customerChecklistItems.loanId, l.loanId));
-    expect(items.find((i) => i.itemCode === 'AADHAAR')!.status).toBe('WITH_US');
-  });
+  // RENEWAL under NOT_APPLY runs end to end (RENEWAL OUT, then closeLoanInTx) in renewal.test.ts on the real A + C paths (H).
 
   it('PURCHASE under the closing rules: settled with the minimum days; lot left for D to move to stock', async () => {
     const l = await bookedLoan(t.db, w, 5);
-    const short = await payAll(l.loanId, 45_000n, 9_000_000n);
+    // H: real A — settlement payments are planned on settlementQuote (₹1,350 minimum-days interest first).
+    const short = await payAll(l.loanId, 135_000n, 8_910_000n);
     await expect(inTx({ loanId: l.loanId, asOf: today(), reason: 'PURCHASE', closingRules: 'APPLY', adjustmentEventIds: [], paymentIds: [short.paymentId], requestId: randomUUID() }))
       .rejects.toThrow(/still owes ₹900.00/);
-    const top = await payAll(l.loanId, 90_000n, 0n);
+    const top = await payAll(l.loanId, 0n, 90_000n);
     const r = await inTx({ loanId: l.loanId, asOf: today(), reason: 'PURCHASE', closingRules: 'APPLY', adjustmentEventIds: [], paymentIds: [short.paymentId, top.paymentId], requestId: randomUUID() });
     expect(r).toMatchObject({ lotId: l.lotId, documentJobId: null });
     expect(await loanStatus(t.db, l.loanId)).toBe('CLOSED');
   });
 
-  it('a loan with no gold lot (an EMI loan — track E’s foreclosure) closes on its dues provider’s figures; lotId null', async () => {
-    const s = await insertTestEmiScheme(t.db, w.concernId, 'BIKE');
-    const [l] = await t.db.insert(loans).values({
-      customerId: w.customerId, concernId: w.concernId, type: 'BIKE', subHead: `BIKE-${randomUUID().slice(0, 6)}`, principalPaise: 10_000_000n, source: 'NATIVE',
-      loanDate: addDays(today(), -40), schemeId: s.schemeId, schemeVersion: s.schemeVersion, createdBy: w.ops.id,
-    }).returning();
-    await t.db.insert(loanEvents).values({
-      loanId: l!.id, seq: 1, kind: 'DISBURSAL', eventDate: addDays(today(), -40), principalPaise: 10_000_000n, createdBy: w.ops.id,
-      payload: { requestId: randomUUID(), payoutId: randomUUID(), mode: 'CASH', ledgerTransactionId: randomUUID() },
-    });
-    dues.outstanding = 50_000n;
-    await expect(inTx({ loanId: l!.id, asOf: today(), reason: 'CLOSURE', closingRules: 'APPLY', adjustmentEventIds: [], paymentIds: [], requestId: null }))
-      .rejects.toThrow(/still owes ₹500.00/);
-    dues.outstanding = 0n;
-    const r = await inTx({ loanId: l!.id, asOf: today(), reason: 'CLOSURE', closingRules: 'APPLY', adjustmentEventIds: [], paymentIds: [], requestId: null });
-    expect(r).toMatchObject({ loanId: l!.id, lotId: null, ledgerTransactionId: null });
-    expect(await loanStatus(t.db, l!.id)).toBe('CLOSED');
-  });
+  // The lot-less closing (an EMI loan's foreclosure) runs on real EMI dues in emi-servicing.integration.test.ts (H).
 
   it('refuses a closing whose books do not match the figures (money never written off silently)', async () => {
     const l = await bookedLoan(t.db, w, 5);
