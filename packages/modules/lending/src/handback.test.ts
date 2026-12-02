@@ -10,6 +10,7 @@ import { ConflictError, ValidationError } from '@mmgc/platform';
 import { decideStep } from '@mmgc/workflow';
 import { requests } from '@mmgc/db';
 import { fakePostPaymentInTx } from './test-support/fake-payment';
+import { uploadedPartReleasePhoto } from './test-support/part-release-photo';
 import { bookedLoan, freezeLot, pledgeOut, setupClosingWorld, type ClosingWorld } from './test-support/closing-world';
 
 vi.mock('./payments', async (importOriginal) => ({ ...(await importOriginal<typeof import('./payments')>()), postPaymentInTx: fakePostPaymentInTx }));
@@ -81,7 +82,7 @@ describe('startHandback', () => {
     const [rq] = await t.db.select({ version: requests.version }).from(requests).where(eq(requests.id, requestId));
     await decideStep(t.db, w.oh.actor, { requestId, expectedVersion: rq!.version, decision: 'APPROVE' });
     const done = await completePartRelease(t.db, w.ops.actor, {
-      requestId, expectedRequiredPaise: '5045000', payment: { mode: 'CASH' }, referencePhotoKeys: [`vault/gold-lots/${l.lotId}/part-release/${requestId}/${randomUUID()}.jpg`],
+      requestId, expectedRequiredPaise: '5045000', payment: { mode: 'CASH' }, referencePhotoKeys: [await uploadedPartReleasePhoto(t.db, w.ops.actor, requestId)],
     });
     const v = await handbackView(t.db, w.locker.actor, l.loanId);
     expect(v.readiness).toMatchObject({ kind: 'JEWELS', requestId, jewels: [{ id: l.chainId, lineNo: 1 }] });

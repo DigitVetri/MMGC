@@ -8,13 +8,16 @@ import {
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { servicingDues, parseStoredSchemeConfig, todayIST } from '@mmgc/domain';
 import { TEST_SCHEME_CONFIG_V2_MMGC } from '@mmgc/db/testing';
-import { ConflictError } from '@mmgc/platform';
+import { ConflictError, NotFoundError, ValidationError } from '@mmgc/platform';
+import { makeStaff, seedBranch } from '@mmgc/platform/testing';
+import { staff } from '@mmgc/db';
 import { decideStep } from '@mmgc/workflow';
 import { fakePostPaymentInTx } from './test-support/fake-payment';
+import { TINY_PNG, fakeS3, putKeys, uploadedPartReleasePhoto } from './test-support/part-release-photo';
 import { bookedLoan, freezeLot, loanLedgerNet, setupClosingWorld, type ClosingWorld } from './test-support/closing-world';
 
 vi.mock('./payments', async (importOriginal) => ({ ...(await importOriginal<typeof import('./payments')>()), postPaymentInTx: fakePostPaymentInTx }));
-const { completePartRelease, partReleaseView, quotePartRelease, requestPartRelease, servicingReleaseGate } = await import('./index');
+const { completePartRelease, partReleaseView, quotePartRelease, requestPartRelease, servicingReleaseGate, uploadPartReleasePhoto } = await import('./index');
 
 let t: TestDb;
 let w: ClosingWorld;
@@ -73,7 +76,7 @@ describe('part release: request → approval → completion', () => {
     await approve(requestId);
     expect((await partReleaseView(t.db, w.ops.actor, l.loanId)).request).toMatchObject({ id: requestId, status: 'COMPLETED' });
 
-    const keys = [photo(l.lotId, requestId)];
+    const keys = [await uploadedPartReleasePhoto(t.db, w.ops.actor, requestId)];
     const done = await completePartRelease(t.db, w.ops.actor, { requestId, expectedRequiredPaise: '5045000', payment: { mode: 'CASH' }, referencePhotoKeys: keys });
     expect(done.paymentId).not.toBeNull();
     // Payment split = the requirement's; PART_RELEASE event after it; Stage 4 lot change; jewels released; new reference.
@@ -115,9 +118,10 @@ describe('part release: request → approval → completion', () => {
     const l = await bookedLoan(t.db, w, 5);
     const { requestId } = await requestPartRelease(t.db, w.ops.actor, { loanId: l.loanId, jewelIds: [l.chainId] });
     await approve(requestId);
+    const key = await uploadedPartReleasePhoto(t.db, w.ops.actor, requestId);
     await freezeLot(t.db, w, l.lotId);
     await expect(requestPartRelease(t.db, w.ops.actor, { loanId: l.loanId, jewelIds: [l.ringId] })).rejects.toThrow(/frozen/);
-    await expect(completePartRelease(t.db, w.ops.actor, { requestId, expectedRequiredPaise: '5045000', payment: { mode: 'CASH' }, referencePhotoKeys: [photo(l.lotId, requestId)] }))
+    await expect(completePartRelease(t.db, w.ops.actor, { requestId, expectedRequiredPaise: '5045000', payment: { mode: 'CASH' }, referencePhotoKeys: [key] }))
       .rejects.toThrow(/frozen/);
     expect(await t.db.select().from(payments).where(eq(payments.loanId, l.loanId))).toHaveLength(0);
     const [chain] = await t.db.select().from(jewels).where(eq(jewels.id, l.chainId));
@@ -128,11 +132,12 @@ describe('part release: request → approval → completion', () => {
     const l = await bookedLoan(t.db, w, 5);
     const { requestId } = await requestPartRelease(t.db, w.ops.actor, { loanId: l.loanId, jewelIds: [l.chainId] });
     await approve(requestId);
+    const key = await uploadedPartReleasePhoto(t.db, w.ops.actor, requestId);
     const pay = t.db.transaction((tx) => fakePostPaymentInTx(tx as Tx, w.acc1.actor, {
       loanId: l.loanId, amountPaise: '45000', mode: 'CASH', reference: null, proofDocumentId: null, excessChoice: null,
       expectedSplit: { interestPaise: '45000', penalPaise: '0', principalPaise: '0', feesPaise: '0', excessPaise: '0' },
     }));
-    const release = completePartRelease(t.db, w.ops.actor, { requestId, expectedRequiredPaise: '5045000', payment: { mode: 'CASH' }, referencePhotoKeys: [photo(l.lotId, requestId)] });
+    const release = completePartRelease(t.db, w.ops.actor, { requestId, expectedRequiredPaise: '5045000', payment: { mode: 'CASH' }, referencePhotoKeys: [key] });
     const [p, r] = await Promise.allSettled([pay, release]);
     expect(p.status).toBe('fulfilled');
     const released = (await t.db.select().from(jewels).where(eq(jewels.id, l.chainId)))[0]!.releasedAt !== null;
@@ -151,6 +156,62 @@ describe('part release: request → approval → completion', () => {
     const l = await bookedLoan(t.db, w, 5);
     await requestPartRelease(t.db, w.ops.actor, { loanId: l.loanId, jewelIds: [l.chainId] });
     await expect(requestPartRelease(t.db, w.ops.actor, { loanId: l.loanId, jewelIds: [l.ringId] })).rejects.toThrow();
+  });
+});
+
+describe('final review P-I1: the reference photos must be this part release’s own uploads', () => {
+  const complete = (requestId: string, keys: string[]) =>
+    completePartRelease(t.db, w.ops.actor, { requestId, expectedRequiredPaise: '5045000', payment: { mode: 'CASH' }, referencePhotoKeys: keys });
+  async function nothingDone(loanId: string, lotId: string, chainId: string) {
+    expect(await t.db.select().from(payments).where(eq(payments.loanId, loanId))).toHaveLength(0);
+    expect((await t.db.select().from(jewels).where(eq(jewels.id, chainId)))[0]!.releasedAt).toBeNull();
+    expect(await t.db.select().from(goldLotChanges).where(and(eq(goldLotChanges.lotId, lotId), eq(goldLotChanges.kind, 'PART_RELEASE')))).toHaveLength(0);
+  }
+
+  it('refuses another lot’s key, another request’s key, a key never uploaded and a duplicate key ("Take the photo again")', async () => {
+    const l = await bookedLoan(t.db, w, 5);
+    const { requestId } = await requestPartRelease(t.db, w.ops.actor, { loanId: l.loanId, jewelIds: [l.chainId] });
+    await approve(requestId);
+    const own = await uploadedPartReleasePhoto(t.db, w.ops.actor, requestId);
+
+    // (a) another lot's key (uploaded for that lot's own part release).
+    const other = await bookedLoan(t.db, w, 5);
+    const o = await requestPartRelease(t.db, w.ops.actor, { loanId: other.loanId, jewelIds: [other.chainId] });
+    await approve(o.requestId);
+    const otherLotKey = await uploadedPartReleasePhoto(t.db, w.ops.actor, o.requestId);
+    // (b) another request's key on the same lot (well formed, under this lot, never uploaded for this request).
+    const otherRequestKey = photo(l.lotId, o.requestId);
+    // (c) a key of this request that was never uploaded.
+    const neverUploaded = photo(l.lotId, requestId);
+    for (const keys of [[otherLotKey], [otherRequestKey], [neverUploaded], [own, own]]) {
+      const e = await complete(requestId, keys).catch((x: unknown) => x);
+      expect(e).toBeInstanceOf(ValidationError);
+      expect((e as Error).message).toMatch(/Take the photo again/);
+    }
+    await nothingDone(l.loanId, l.lotId, l.chainId);
+    // The request's own upload completes it.
+    await expect(complete(requestId, [own])).resolves.toMatchObject({ paymentId: expect.any(String) });
+  });
+
+  it('uploadPartReleasePhoto: not approved → 409, another branch → 404, wrong bytes → 400; the stored key is the request’s', async () => {
+    const l = await bookedLoan(t.db, w, 5);
+    const { requestId } = await requestPartRelease(t.db, w.ops.actor, { loanId: l.loanId, jewelIds: [l.chainId] });
+    process.env.S3_BUCKET_FILES ??= 'test-files';
+    const up = (actor: typeof w.ops.actor, bytes: Uint8Array = TINY_PNG) => uploadPartReleasePhoto(t.db, fakeS3, actor, { requestId, file: { bytes } });
+    await expect(up(w.ops.actor)).rejects.toBeInstanceOf(ConflictError);
+    await approve(requestId);
+    // A real Operations staff member of a second branch.
+    const b2 = await seedBranch(t.db, 'B2');
+    const opsB2 = await makeStaff(t.db, { roles: ['OPERATIONS'], name: 'Ops B2' });
+    await t.db.update(staff).set({ branchId: b2.id }).where(eq(staff.id, opsB2.id));
+    const before = putKeys.length;
+    await expect(up({ ...opsB2.actor, branchId: b2.id })).rejects.toBeInstanceOf(NotFoundError);
+    await expect(up(w.ops.actor, new Uint8Array([1, 2, 3, 4]))).rejects.toBeInstanceOf(ValidationError);
+    expect(putKeys.length).toBe(before);
+    const { key } = await up(w.ops.actor);
+    expect(key.startsWith(`vault/gold-lots/${l.lotId}/part-release/${requestId}/`)).toBe(true);
+    expect(putKeys.at(-1)).toBe(key);
+    expect(await t.db.select().from(auditLog).where(and(eq(auditLog.entityId, requestId), eq(auditLog.action, 'part_release.photo_uploaded')))).toHaveLength(1);
   });
 });
 

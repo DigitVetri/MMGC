@@ -8,7 +8,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
-  and, asc, customerEvents, documentJobs, eq, goldLotChanges, goldLots, inArray, isNull, isUniqueViolation, jewels, loanEvents, max, requests, schemes,
+  and, asc, auditLog, customerEvents, documentJobs, eq, goldLotChanges, goldLots, inArray, isNull, isUniqueViolation, jewels, loanEvents, max, requests, schemes,
   type DbOrTx,
 } from '@mmgc/db';
 import {
@@ -257,6 +257,24 @@ export async function uploadPartReleasePhoto(
   return { key };
 }
 
+/**
+ * Final review P-I1: the photos named at completion must be this part release's own, each uploaded for it
+ * (uploadPartReleasePhoto writes a `part_release.photo_uploaded` audit row with the key), and none named twice. Anything
+ * else (another lot's or request's key, a key never uploaded) would become the lot's custody reference.
+ */
+async function assertPartReleasePhotos(tx: DbOrTx, lotId: string, requestId: string, keys: readonly string[]): Promise<void> {
+  const again = 'Take the photo again: a photo does not belong to this part release.';
+  const prefix = partReleasePhotoPrefix(lotId, requestId);
+  if (new Set(keys).size !== keys.length || keys.some((k) => !k.startsWith(prefix))) {
+    throw new ValidationError(again, { referencePhotoKeys: 'Take the photo again' });
+  }
+  const rows = await tx.select({ after: auditLog.after }).from(auditLog).where(and(
+    eq(auditLog.action, 'part_release.photo_uploaded'), eq(auditLog.entityType, 'request'), eq(auditLog.entityId, requestId),
+  ));
+  const uploaded = new Set(rows.map((x) => (x.after as { key?: unknown } | null)?.key).filter((k): k is string => typeof k === 'string'));
+  if (keys.some((k) => !uploaded.has(k))) throw new ValidationError(again, { referencePhotoKeys: 'Take the photo again' });
+}
+
 // ---------------------------------------------------------------- complete
 
 const completeInput = z.object({
@@ -297,6 +315,7 @@ export async function completePartRelease(db: DbOrTx, actor: Actor, input: unkno
     if (r.status !== 'COMPLETED') throw new ConflictError(`Request ${r.ref} is not approved yet.`);
     const d = partReleaseRequestDataSchema.parse(r.data);
     if (r.loanId !== d.loanId) throw new ValidationError('This request does not match its loan.');
+    await assertPartReleasePhotos(tx, d.lotId, r.id, v.referencePhotoKeys);
     const loan = await loadServicingLoan(tx, d.loanId, { lock: true });
     if (loan.events.some((e) => e.kind === 'PART_RELEASE' && (e.payload as { requestId?: string }).requestId === r.id)) {
       throw new ConflictError(`Part release ${r.ref} is already done.`);
