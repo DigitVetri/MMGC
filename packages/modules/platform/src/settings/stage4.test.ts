@@ -3,9 +3,11 @@
 // alone reads 0 mg in the custody kernel (custodySettings, @mmgc/custody — decision 28 Nov 2026, tested there).
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
-import { settings } from '@mmgc/db';
+import { actionItems, and, eq, isNull, settings } from '@mmgc/db';
 import { CUSTODY_SETTING_KEYS, HIDDEN_SLA_FIELDS, REQUIRED_SETTING_KEYS, SETTINGS, parseSettingValue } from './registry';
-import { SettingNotSetError, getRequiredSetting, getSetting } from './service';
+import { SettingNotSetError, getRequiredSetting, getSetting, updateSetting } from './service';
+import { createActionItem } from '../action-items';
+import { makeStaff } from '../testing/fixtures';
 import { ValidationError } from '../errors';
 
 /** A valid value per key (test values — not MMGC rules). */
@@ -62,5 +64,27 @@ describe('Stage 4 settings while unset', () => {
   it('once an MD saves one, it reads back', async () => {
     await t.db.insert(settings).values({ key: 'custody.transitAlert', version: 1, value: SAMPLE['custody.transitAlert'] });
     expect(await getRequiredSetting(t.db, 'custody.transitAlert')).toEqual({ ohAfterMinutes: 60, mdAfterMinutes: 120 });
+  });
+});
+
+describe('final review minor 1: the MD saving a custody setting closes its "set it in Settings" item at once', () => {
+  let t: TestDb;
+  beforeAll(async () => { t = await createTestDb(); });
+  afterAll(async () => { await t.drop(); });
+  const open = async (key: string) => t.db.select().from(actionItems).where(and(eq(actionItems.dedupeKey, key), isNull(actionItems.doneAt)));
+
+  it('every custody key; insurance.check also clears its "cannot be read" item; other items stay', async () => {
+    const md = await makeStaff(t.db, { roles: ['MD'] });
+    for (const k of CUSTODY_SETTING_KEYS) {
+      await createActionItem(t.db, { kind: 'custody.settingsMissing', assigneeRole: 'MD', href: '/admin/settings', params: { setting: k }, dedupeKey: `custody.settingsMissing:${k}` });
+    }
+    await createActionItem(t.db, { kind: 'insurance.checkBlocked', assigneeRole: 'MD', href: '/admin/settings', params: { reason: 'x' }, dedupeKey: 'insurance.checkBlocked:SETTING' });
+    await createActionItem(t.db, { kind: 'insurance.checkBlocked', assigneeRole: 'MD', href: '/custody/insurance', params: { reason: 'x' }, dedupeKey: 'insurance.checkBlocked:TRANSIT' });
+    for (const k of CUSTODY_SETTING_KEYS) {
+      await updateSetting(t.db, md.actor, k, SAMPLE[k]);
+      expect(await open(`custody.settingsMissing:${k}`), k).toEqual([]);
+    }
+    expect(await open('insurance.checkBlocked:SETTING')).toEqual([]);
+    expect(await open('insurance.checkBlocked:TRANSIT')).toHaveLength(1);
   });
 });
