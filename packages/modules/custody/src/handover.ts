@@ -5,6 +5,7 @@
 // receiver, frozen.
 //
 // Lock order (binding): the hand-over row → the gold lot (lockLot) → freeze rows (kernel) → counters → audit row last.
+// A receipt onto the road also runs D's checkTransitCover (reads + its own check rows / items) before the audit row.
 // Action items are created / closed BEFORE the kernel call: freezeLotInTx writes its audit row (taking the audit-chain
 // lock) as its last step, and after it only rows already locked here are updated.
 import {
@@ -22,6 +23,7 @@ import {
   checkGeo, isRunnerOnly, isUniqueViolation, mayReceiveAt, nextHandoverRef, pendingForMe, raiseLocationUnavailable, requireDevice, staffInfo,
 } from './a-common';
 import { assertLotMovable, custodySettings, lockLot, partyAtLot, recordCustodyEventInTx } from './core';
+import { checkTransitCover } from './insurance-check';
 import type { HandoverRow, LockedLot, LotRow, MyHandovers, ReceivedHandover, StartedHandover } from './types';
 
 const ROW_LIMIT = 200;
@@ -240,6 +242,9 @@ export async function receiveHandover(db: DbOrTx, actor: Actor, input: unknown):
     await tx.update(custodyHandovers).set({
       status, receivedBy: actor.staffId, receivedDeviceId: deviceId, receivedAt: new Date(), receiveEventId: r.eventId, version: sql`${custodyHandovers.version} + 1`,
     }).where(eq(custodyHandovers.id, h.id));
+    // A pickup (the gold went onto the road with a person), online or replayed from the runner's queue: track D's
+    // in-transit cover check, in this transaction, before the audit row — alert only, it never blocks (savepoint inside).
+    if (h.toKind === 'STAFF') await checkTransitCover(tx, { handoverId: h.id });
     await recordAudit(tx, {
       actorStaffId: actor.staffId, action: 'custody.handover_received', entityType: 'custody_handover', entityId: h.id,
       after: {

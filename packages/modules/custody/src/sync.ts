@@ -39,7 +39,6 @@ import {
 } from './c-common';
 import { custodySettings, freezeLotInTx, lockLot, lockLots } from './core';
 import { receiveHandover, startHandover } from './handover';
-import { checkTransitCover } from './insurance-check';
 import { lotsCarriedCheck, recordCheckpointInTx } from './transit';
 import type { CustodySettings, LockedLot, SyncResult, SyncedAction } from './types';
 
@@ -235,8 +234,8 @@ async function applyReceive(c: StepContext, a: Extract<FieldAction, { kind: 'REC
       const receivedAt = await insertActionRow({ ...c, tx: sp }, { result: 'APPLIED', lotId: lot.id, handoverId: h.id });
       const r = await receiveHandover(sp, c.actor, { ...c.rawPayload, clientActionId: a.id, deviceRecordedAt: a.deviceRecordedAt });
       if (gps.alert) await raiseLocationUnavailable(sp, { lotId: lot.id, lotNo: lot.lotNo, branchId: lot.branchId, dedupeSuffix: a.id });
-      // A runner pickup (the gold went onto the road): track D's in-transit cover check — alert only, never blocks.
-      await checkTransitCover(sp, { handoverId: h.id });
+      // A runner pickup: track A's receiveHandover runs D's in-transit cover check in this transaction (integration E),
+      // so the online and offline receipts share one call site.
       return { result: 'APPLIED' as const, reason: null, handoverId: h.id, eventId: r.eventId, lotNo: lot.lotNo, receivedAt };
     });
   } catch (e) {

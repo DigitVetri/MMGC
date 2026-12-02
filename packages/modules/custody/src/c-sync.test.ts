@@ -1,7 +1,7 @@
 // Track C: the offline queue's sync (syncOfflineActions / resolveSyncConflict) against a real DB and the real kernel.
-// Track A's startHandover / receiveHandover are contract stubs until integration: a double that does what the contract
-// says (c-test-handover-double.ts) stands in; track D's checkTransitCover is a spy (alert only, called in the receipt's
-// transaction). Covers: idempotency (replay = no-op, the same action twice at once), device order, skewed clocks, every
+// Integration (E): the steps run through track A's real startHandover / receiveHandover (the test double is gone); a
+// thin wrapper only injects failures for the "not a business refusal" cases. Track D's checkTransitCover is a spy here
+// (alert only, called in the receipt's transaction); c-sync-wired.test.ts runs it for real. Covers: idempotency (replay = no-op, the same action twice at once), device order, skewed clocks, every
 // conflict class (never overwritten, OH item, freeze per custody.syncConflict — unset → freeze), GPS rules, the
 // session's staff and device, a transient failure leaving the action queued, and the OH's resolution.
 import { randomUUID } from 'node:crypto';
@@ -21,16 +21,15 @@ import { atLocation, lotAtCounter, setupCustodyWorld, startRawHandover, withPers
 const handover = vi.hoisted(() => ({ startFails: null as Error | null, receiveFails: null as Error | null }));
 vi.mock('./handover', async (orig) => {
   const real = await orig<typeof import('./handover')>();
-  const d = await import('./c-test-handover-double');
   return {
     ...real,
-    startHandover: vi.fn(async (...a: Parameters<typeof d.doubleStartHandover>) => {
+    startHandover: vi.fn(async (...a: Parameters<typeof real.startHandover>) => {
       if (handover.startFails) throw handover.startFails;
-      return d.doubleStartHandover(...a);
+      return real.startHandover(...a);
     }),
-    receiveHandover: vi.fn(async (...a: Parameters<typeof d.doubleReceiveHandover>) => {
+    receiveHandover: vi.fn(async (...a: Parameters<typeof real.receiveHandover>) => {
       if (handover.receiveFails) throw handover.receiveFails;
-      return d.doubleReceiveHandover(...a);
+      return real.receiveHandover(...a);
     }),
   };
 });
@@ -39,7 +38,7 @@ vi.mock('./insurance-check', async (orig) => ({ ...(await orig<typeof import('./
 
 const { isQueueableFieldLeg, receiveConflict, resolveSyncConflict, startConflict, syncFieldActions, syncOfflineActions, listSyncConflicts } = await import('./sync');
 const { custodyConsistencyViolations, freezeLotInTx } = await import('./core');
-const { doubleReceiveHandover } = await import('./c-test-handover-double');
+const { receiveHandover } = await import('./handover');
 
 let t: TestDb;
 let w: CustodyWorld;
@@ -209,7 +208,7 @@ describe('conflicts: recorded, sent to the OH, never overwritten; the lot frozen
 
   it('a hand-over already received (on another screen): CONFLICT HANDOVER_TAKEN; the earlier receipt stands', async () => {
     const { lot, handoverId } = await pendingToRunner();
-    await doubleReceiveHandover(t.db, w.runner.actor, { handoverId, weighedGrossGrams: '10.250', photoKeys: photo(lot.id, handoverId), geo: GEO });
+    await receiveHandover(t.db, w.runner.actor, { handoverId, weighedGrossGrams: '10.250', photoKeys: photo(lot.id, handoverId), geo: GEO });
     const before = await lotRow(lot.id);
     const r = await syncOfflineActions(t.db, w.runner.actor, { actions: [receive(lot.id, handoverId, { grams: '10.000' })] });
     expect(r.actions[0]).toMatchObject({ result: 'CONFLICT', reason: 'HANDOVER_TAKEN' });
@@ -399,11 +398,11 @@ describe('who may send, the runner-location rule, and what waits', () => {
     }
   });
 
-  it('a failure that is not a business refusal (e.g. a service not there yet): the step stays queued — nothing recorded, the rest not sent; a retry applies it', async () => {
+  it('a failure that is not a business refusal (e.g. the connection dropped): the step stays queued — nothing recorded, the rest not sent; a retry applies it', async () => {
     const { lot, handoverId } = await pendingToRunner();
     const a = receive(lot.id, handoverId);
     const b = checkpoint([lot.id]);
-    handover.receiveFails = new Error('not implemented: s4-a (receiveHandover)');
+    handover.receiveFails = new Error('Connection terminated unexpectedly');
     const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const r = await syncFieldActions(t.db, w.runner.actor, { actions: [a, b] });
     spy.mockRestore();
