@@ -11,9 +11,11 @@ const pay = (purpose: string) => ({ id: 'p', purpose }) as unknown as PayoutReco
 
 describe('payout purpose dispatcher', () => {
   it('asks each 3b type’s track for its payout terms', async () => {
-    // EMI_LOAN (E) and LOAN_TOPUP (B) landed (emi-loans.test.ts / topup.test.ts cover terms and completion against the database).
-    for (const [type, track] of [['GOLD_PURCHASE', 'd']] as const) {
-      await expect(lending.payoutTermsFor(tx, actor, req(type)), type).rejects.toThrow(`not implemented: 3b-${track}`);
+    // Every track has landed (A, B, D, E): each type's terms come from its track, never a stub (their own tests cover them
+    // against the database; here the empty transaction / unreadable data makes each one refuse in its own way).
+    for (const type of ['LOAN_TOPUP', 'GOLD_PURCHASE', 'EMI_LOAN', 'CREDIT_REFUND']) {
+      const failure = await lending.payoutTermsFor(tx, actor, req(type)).then(() => '', (e: unknown) => String(e));
+      expect(failure, type).not.toMatch(/not implemented/);
     }
     // Track A landed: a CREDIT_REFUND's terms come from its (here unreadable) request data.
     await expect(lending.payoutTermsFor(tx, actor, req('CREDIT_REFUND'))).rejects.toThrow('refund request’s details could not be read');
@@ -22,7 +24,10 @@ describe('payout purpose dispatcher', () => {
   it('completes each purpose through its track, and refuses a purpose that is not the request type’s', async () => {
     const run = (type: string, purpose: string) =>
       lending.completePayout(tx, actor, { payout: pay(purpose), request: req(type), businessDate: '2026-12-01', referencePhotoKeys: [] });
-    await expect(run('GOLD_PURCHASE', 'GOLD_PURCHASE')).rejects.toThrow('not implemented: 3b-d (completePurchase)');
+    for (const [type, purpose] of [['LOAN_TOPUP', 'TOPUP'], ['GOLD_PURCHASE', 'GOLD_PURCHASE'], ['EMI_LOAN', 'LOAN_DISBURSAL']] as const) {
+      const failure = await run(type, purpose).then(() => '', (e: unknown) => String(e));
+      expect(failure, type).not.toMatch(/not implemented/);
+    }
     await expect(run('CREDIT_REFUND', 'REFUND')).rejects.toThrow('refund request’s details could not be read');
     await expect(run('LOAN_TOPUP', 'LOAN_DISBURSAL')).rejects.toThrow('purpose does not match');
     expect(() => lending.bookedGoldLoan({ kind: 'REFUND_COMPLETED', loanId: null, ledgerTransactionId: 'x', creditEntryId: 'y' })).toThrow();
@@ -36,22 +41,22 @@ describe('dues provider by loan type', () => {
   });
 });
 
-describe('track stubs (signatures fixed; bodies are the tracks’)', () => {
-  const stubs: Record<string, readonly string[]> = {
-    // Tracks A, B, C and E have landed; their bodies are covered by their own tests.
+describe('track services (signatures fixed by the contract; every track has landed)', () => {
+  const services: Record<string, readonly string[]> = {
+    a: ['quotePayment', 'takePayment', 'requestBackdatedPayment', 'requestPaymentReversal', 'reversePayment', 'listReceipts', 'customerCredit',
+      'requestAdjustment', 'completeAdjustment', 'requestRefund', 'listImportedLoansWithoutScheme', 'assignImportedScheme', 'applyImportedScheme'],
+    b: ['quoteTopUp', 'listTopUpEligible', 'requestTopUp', 'listRenewalsDue', 'quoteRenewal', 'requestRenewal', 'completeRenewal'],
+    c: ['quotePartRelease', 'requestPartRelease', 'completePartRelease', 'quoteClosing', 'closeLoan', 'closeLoanInTx', 'startHandback', 'servicingReleaseGate'],
     d: ['startPurchase', 'quotePurchase', 'recordConsent', 'confirmConsent', 'submitPurchase', 'cancelPurchase', 'listPurchases', 'listStock'],
+    e: ['submitEmiLoan', 'quoteForeclosure', 'listEmiOverdue', 'saveVehicle', 'setVehicleStatus'],
   };
-  it('track C is implemented (part release, closing, hand-back): the signatures are still exported', () => {
-    for (const fn of ['quotePartRelease', 'requestPartRelease', 'completePartRelease', 'quoteClosing', 'closeLoan', 'closeLoanInTx', 'startHandback', 'servicingReleaseGate']) {
-      expect(typeof (lending as unknown as Record<string, unknown>)[fn], fn).toBe('function');
-    }
-  });
-  for (const [track, fns] of Object.entries(stubs)) {
-    it(`track ${track.toUpperCase()}`, async () => {
+  for (const [track, fns] of Object.entries(services)) {
+    it(`track ${track.toUpperCase()}: exported and no longer a stub`, async () => {
       for (const fn of fns) {
         const f = (lending as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>)[fn];
         expect(typeof f, fn).toBe('function');
-        await expect(f!(tx, actor, {}), fn).rejects.toThrow(`not implemented: 3b-${track} (${fn})`);
+        const failure = await Promise.resolve().then(() => f!(tx, actor, {})).then(() => '', (e: unknown) => String(e));
+        expect(failure, fn).not.toMatch(/not implemented/);
       }
     });
   }

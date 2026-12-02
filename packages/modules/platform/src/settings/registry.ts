@@ -5,7 +5,7 @@ import {
   handoverAlertSettingSchema, insuranceCheckSettingSchema, ltvBandsSchema, openingLotsSettingSchema, positivePaiseString as positivePaise,
   runnerLocationSettingSchema, syncConflictSettingSchema, transitAlertSettingSchema, unfreezeSettingSchema, weightToleranceSettingSchema,
   backdateSettingSchema, dailyReportTimeSettingSchema, insuranceReminderDaysSettingSchema, interestRecognitionSettingSchema,
-  purchaseDeductionAccountingSettingSchema, purchaseDeductionsSettingSchema, purchaseShortfallSettingSchema, renewalOfferDaysSettingSchema,
+  purchaseDeductionAccountingSettingSchema, purchaseDeductionsSettingSchema, purchaseRateBasisSettingSchema, purchaseShortfallSettingSchema, renewalOfferDaysSettingSchema,
   renewalOldLoanClosingRulesSettingSchema, renewalSchemeSettingSchema, renewalDayInterestSettingSchema, openingCorrectionSettingSchema, topUpListMinSettingSchema, topUpRulesSchema, upiVpaSettingSchema,
 } from '@mmgc/domain';
 
@@ -288,6 +288,8 @@ export const SETTINGS = {
   'purchase.shortfall': required(purchaseShortfallSettingSchema, 'An MD must choose what happens when a loan is more than the gold is worth, in Settings.'),
   /** D-6 (TBC, CA): deductions as a lower purchase price or as fee income. */
   'purchase.deductionAccounting': required(purchaseDeductionAccountingSettingSchema, 'An MD must choose how purchase deductions are booked, in Settings (ask the CA).'),
+  /** D-5 (open; controller 2 Dec): the purchase rate — the loans' approved gold rate or a separate buying rate (refused until it exists). */
+  'purchase.rateBasis': required(purchaseRateBasisSettingSchema, 'An MD must choose the rate gold is bought at, in Settings.'),
   /** A-11 (TBC, CA): interest income on settlement only, or also at each month end. */
   'ledger.interestRecognition': required(interestRecognitionSettingSchema, 'An MD must choose when interest income is recorded, in Settings (ask the CA).'),
   /** Operational placeholder (not money) until MMGC sets it: list loans in "renewals due" this many days before maturity. */
@@ -311,7 +313,7 @@ export const CUSTODY_SETTING_KEYS = [
 /** Stage 3b: the money rules (each required, no default). */
 export const STAGE3B_REQUIRED_SETTING_KEYS = [
   'payments.backdate', 'payments.upiVpa', 'servicing.topUp', 'servicing.renewal.scheme', 'servicing.renewal.oldLoanClosingRules',
-  'servicing.renewal.renewalDayInterest', 'servicing.openingCorrection', 'purchase.deductions', 'purchase.shortfall', 'purchase.deductionAccounting', 'ledger.interestRecognition',
+  'servicing.renewal.renewalDayInterest', 'servicing.openingCorrection', 'purchase.deductions', 'purchase.shortfall', 'purchase.deductionAccounting', 'purchase.rateBasis', 'ledger.interestRecognition',
 ] as const satisfies readonly (keyof typeof SETTINGS)[];
 /** Stage 3b: operational placeholders (defaults until MMGC sets them; listed in the contract report). */
 export const STAGE3B_PLACEHOLDER_SETTING_KEYS = [

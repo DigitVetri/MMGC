@@ -76,6 +76,7 @@ export const STAGE3B_TEST_SETTINGS: Record<Stage3bRequiredSettingKey, unknown> =
   },
   'purchase.shortfall': 'REFUSE',
   'purchase.deductionAccounting': 'PRICE_REDUCTION',
+  'purchase.rateBasis': 'APPROVED_GOLD_RATE',
   'ledger.interestRecognition': 'ON_SETTLEMENT_ONLY',
 };
 
