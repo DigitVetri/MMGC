@@ -186,7 +186,7 @@ async function lockHandover(tx: Tx, id: string) {
 }
 
 function notPending(h: { ref: string; status: string }): ConflictError {
-  return new ConflictError(h.status === 'CANCELLED' ? `Hand-over ${h.ref} was cancelled by the giver.` : `Hand-over ${h.ref} was already received.`);
+  return new ConflictError(h.status === 'CANCELLED' ? `Hand-over ${h.ref} was cancelled.` : `Hand-over ${h.ref} was already received.`);
 }
 
 /**
@@ -271,13 +271,35 @@ export async function receiveHandover(db: DbOrTx, actor: Actor, input: unknown):
   });
 }
 
-/** The giver cancels a PENDING_RECEIPT hand-over with a reason (cancelHandoverInputSchema); races with receive — one wins. */
+/**
+ * Final review I4: the OH of the branch (custody.verify there) may cancel any waiting hand-over of it — the lot's
+ * branch, or the branch of its counter / locker at either end — so a lot that froze meanwhile, or whose giver is away,
+ * is never stuck until the giver returns. Not cancelled automatically at freeze time: that would lock the hand-over row
+ * after the lot (the binding order is hand-over → lot).
+ */
+export async function mayCancelAsOh(
+  db: DbOrTx, actor: Actor, h: { lotId: string; fromLocationId: string | null; toLocationId: string | null },
+): Promise<boolean> {
+  if (!can(actor, 'custody.verify')) return false;
+  const [lot] = await db.select({ branchId: goldLots.branchId }).from(goldLots).where(eq(goldLots.id, h.lotId));
+  const branchIds = lot ? [lot.branchId] : [];
+  for (const id of [h.fromLocationId, h.toLocationId]) if (id) branchIds.push((await locationRow(db, id)).branchId);
+  return branchIds.some((branchId) => can(actor, 'custody.verify', { branchId }));
+}
+
+/**
+ * Cancels a PENDING_RECEIPT hand-over with a reason (cancelHandoverInputSchema): the giver, or the branch OH (I4, see
+ * mayCancelAsOh; audited with byOh). Races with receive — one wins.
+ */
 export async function cancelHandover(db: DbOrTx, actor: Actor, input: unknown): Promise<{ handoverId: string }> {
-  assertCan(actor, 'custody.handover.give');
+  if (!can(actor, 'custody.handover.give') && !can(actor, 'custody.verify')) assertCan(actor, 'custody.handover.give');
   const v = parseInput(cancelHandoverInputSchema, input);
   return db.transaction(async (tx) => {
     const h = await lockHandover(tx, v.handoverId);
-    if (h.fromStaffId !== actor.staffId) throw new ForbiddenError('Only the person who started this hand-over can cancel it.');
+    const byOh = h.fromStaffId !== actor.staffId;
+    if (byOh && !(await mayCancelAsOh(tx, actor, h))) {
+      throw new ForbiddenError('Only the person who started this hand-over, or the OH of its branch, can cancel it.');
+    }
     if (h.status !== 'PENDING_RECEIPT') throw notPending(h);
     await closeHandoverItems(tx, h.id, actor.staffId);
     await tx.update(custodyHandovers).set({
@@ -285,7 +307,7 @@ export async function cancelHandover(db: DbOrTx, actor: Actor, input: unknown): 
     }).where(eq(custodyHandovers.id, h.id));
     await recordAudit(tx, {
       actorStaffId: actor.staffId, action: 'custody.handover_cancelled', entityType: 'custody_handover', entityId: h.id,
-      after: { ref: h.ref, lotId: h.lotId }, reason: v.reason, ip: actor.ip,
+      after: { ref: h.ref, lotId: h.lotId, ...(byOh ? { byOh: true, giverStaffId: h.fromStaffId } : {}) }, reason: v.reason, ip: actor.ip,
     });
     return { handoverId: h.id };
   });

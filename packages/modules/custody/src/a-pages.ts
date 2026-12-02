@@ -13,7 +13,7 @@ import { ALL_BRANCH_ROLES, NotFoundError, assertCan, can, rolesWith, type Actor 
 import { isRunnerOnly, lotScope, lotVisible, mayReceiveAt, pendingForMe, staffInfo } from './a-common';
 import { custodySettings } from './core';
 import { latestVerificationWeigh, staleVerification, type StaleVerification } from './freeze';
-import { handoverRows, lotRows } from './handover';
+import { handoverRows, lotRows, mayCancelAsOh } from './handover';
 import type { HandoverRow, LotRow } from './types';
 
 const notFound = (what: string) => new NotFoundError(`This ${what} was not found.`);
@@ -28,6 +28,8 @@ export interface HandoverView {
   /** Why this person cannot receive it (a plain reason), when they otherwise could see it. */
   cannotReceiveReason: 'GIVER' | 'SAME_DEVICE' | 'NOT_FOR_YOU' | 'NO_DEVICE' | null;
   canCancel: boolean;
+  /** Final review I4: this person cancels as the branch OH (not the giver), e.g. the lot froze or the giver is away. */
+  cancelAsOh: boolean;
   /** The leg records the phone's location (a STAFF side), and what happens without one (custody.runnerLocation). */
   gpsRequired: boolean;
   runnerLocationRule: 'REFUSE' | 'ALLOW_WITH_REASON_AND_ALERT' | null;
@@ -57,6 +59,7 @@ export async function getHandoverView(db: DbOrTx, actor: Actor, handoverId: stri
     else if (!actor.deviceId) reason = 'NO_DEVICE';
     else if (actor.deviceId === h.giverDeviceId) reason = 'SAME_DEVICE';
   }
+  const cancelAsOh = h.status === 'PENDING_RECEIPT' && h.fromStaffId !== actor.staffId && (await mayCancelAsOh(db, actor, h));
   let received: HandoverView['received'] = null;
   if (h.receiveEventId) {
     const [e] = await db.select({ d: custodyEvents.differenceMg, by: staff.name }).from(custodyEvents).innerJoin(staff, eq(staff.id, custodyEvents.recordedBy))
@@ -71,7 +74,8 @@ export async function getHandoverView(db: DbOrTx, actor: Actor, handoverId: stri
     },
     canReceive: h.status === 'PENDING_RECEIPT' && reason === null && can(actor, 'custody.handover.receive'),
     cannotReceiveReason: reason,
-    canCancel: h.status === 'PENDING_RECEIPT' && h.fromStaffId === actor.staffId,
+    canCancel: h.status === 'PENDING_RECEIPT' && (h.fromStaffId === actor.staffId || cancelAsOh),
+    cancelAsOh,
     gpsRequired: Boolean(leg?.gpsRequired),
     runnerLocationRule: s.runnerLocation?.whenUnavailable ?? null,
     toleranceMg: s.weightToleranceMg,

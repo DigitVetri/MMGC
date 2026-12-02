@@ -217,6 +217,7 @@
       "CANCELLED": "Cancelled: {reason}"
     },
     "cancelTitle": "Cancel this hand-over",
+    "cancelAsOh": "This hand-over is still waiting. As the branch OH you can cancel it with a reason, for example when the lot is frozen or the giver is away.",
     "cancelReason": "Why it is cancelled",
     "cancel": "Cancel hand-over",
     "cancelConfirm": "Yes, cancel it",

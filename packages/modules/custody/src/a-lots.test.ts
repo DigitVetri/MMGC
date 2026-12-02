@@ -372,7 +372,10 @@ describe('screen read models', () => {
     expect(await getHandoverView(t.db, w.appraiser.actor, h.handoverId)).toMatchObject({ canReceive: false, cannotReceiveReason: 'GIVER', canCancel: true });
     expect(await getHandoverView(t.db, { ...w.runner.actor, deviceId: w.appraiser.actor.deviceId }, h.handoverId)).toMatchObject({ canReceive: false, cannotReceiveReason: 'SAME_DEVICE' });
     expect(await getHandoverView(t.db, { ...w.runner.actor, deviceId: null }, h.handoverId)).toMatchObject({ cannotReceiveReason: 'NO_DEVICE' });
-    expect(await getHandoverView(t.db, w.locker1.actor, h.handoverId)).toMatchObject({ canReceive: false, cannotReceiveReason: 'NOT_FOR_YOU' });
+    expect(await getHandoverView(t.db, w.locker1.actor, h.handoverId)).toMatchObject({ canReceive: false, cannotReceiveReason: 'NOT_FOR_YOU', canCancel: false });
+    // Final review I4: the branch OH may cancel a waiting hand-over (shown as the OH's cancel).
+    expect(await getHandoverView(t.db, w.oh.actor, h.handoverId)).toMatchObject({ canCancel: true, cancelAsOh: true });
+    expect(await getHandoverView(t.db, w.appraiser.actor, h.handoverId)).toMatchObject({ cancelAsOh: false });
     await expect(getHandoverView(t.db, b2.person.actor, h.handoverId)).rejects.toBeInstanceOf(NotFoundError);
     await cancelHandover(t.db, w.appraiser.actor, { handoverId: h.handoverId, reason: 'test' });
     expect(await getHandoverView(t.db, w.appraiser.actor, h.handoverId)).toMatchObject({ canReceive: false, canCancel: false, handover: { status: 'CANCELLED', cancelReason: 'test' } });
