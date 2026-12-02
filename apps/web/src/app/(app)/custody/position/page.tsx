@@ -2,7 +2,7 @@
 import { Suspense } from 'react';
 import Link from 'next/link';
 import { getTranslations } from 'next-intl/server';
-import { goldPosition, positionLots, POSITION_PAGE_SIZE, type GoldPosition, type PositionTotalsRow } from '@mmgc/custody';
+import { goldPositionDetail, positionLotsDetail, POSITION_PAGE_SIZE, type GoldPosition, type PositionTotalsRow } from '@mmgc/custody';
 import { isIsoDate, isUuid, todayIST } from '@mmgc/domain';
 import { dayLabel } from '@mmgc/lending';
 import { DomainError, branchScope, listBranches } from '@mmgc/platform';
@@ -24,7 +24,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
   const allBranches = branchScope(user.actor, 'goldPosition.view') === null;
   const branches = allBranches ? await listBranches(db, { activeOnly: true }) : [];
   const branchId = allBranches && sp.branch && isUuid(sp.branch) && branches.some((b) => b.id === sp.branch) ? sp.branch : null;
-  const position = await goldPosition(db, user.actor, { asOf, branchId });
+  const position = await goldPositionDetail(db, user.actor, { asOf, branchId });
 
   const labelOf = (r: PositionTotalsRow) => {
     const k = fixedMessageKey(r.key);
@@ -90,14 +90,20 @@ async function DrillDown({ open, page, asOf, branchId }: { open: string; page?: 
   const q = drillQuery(open);
   if (!q) return <Alert tone="danger">{t('drill.notFound')}</Alert>;
   const p = page && /^[1-9]\d{0,4}$/.test(page) ? Number(page) : 1;
-  let result: Awaited<ReturnType<typeof positionLots>>;
+  let result: Awaited<ReturnType<typeof positionLotsDetail>>;
   try {
-    result = await positionLots(getDb(), user.actor, { ...q, asOf, branchId, page: p });
+    result = await positionLotsDetail(getDb(), user.actor, { ...q, asOf, branchId, page: p });
   } catch (e) {
     if (e instanceof DomainError) return <Alert tone="danger">{t('drill.failed')}</Alert>;
     throw e;
   }
   const pages = Math.max(1, Math.ceil(result.total / POSITION_PAGE_SIZE));
+  // Where a lot is, in goldPosition.json's words (review m1): a counter / locker keeps its name (data).
+  const placeText = (place: { key: string; holderName: string | null }, label: string) => {
+    if (place.key === 'TRANSIT' && place.holderName) return t('drill.inTransitWith', { name: place.holderName });
+    const k = fixedMessageKey(place.key);
+    return k ? t(k) : label;
+  };
   const pageHref = (n: number) => `?${new URLSearchParams({ asOf, ...(branchId ? { branch: branchId } : {}), open, lp: String(n) })}`;
   return (
     <div className="space-y-3">
@@ -115,7 +121,7 @@ async function DrillDown({ open, page, asOf, branchId }: { open: string; page?: 
                 </span>
               </div>
               <dl className="grid grid-cols-2 gap-x-3 gap-y-1">
-                <dt className="text-muted">{t('drill.place')}</dt><dd>{r.placeLabel}</dd>
+                <dt className="text-muted">{t('drill.place')}</dt><dd>{placeText(r.place, r.placeLabel)}</dd>
                 {r.loanSubHead && <><dt className="text-muted">{t('drill.loan')}</dt><dd>{r.loanSubHead}</dd></>}
                 <dt className="text-muted">{t('drill.net')}</dt><dd className="tabular-nums">{gramsText(r.netMg)}</dd>
                 <dt className="text-muted">{t('drill.value')}</dt><dd className="tabular-nums">{r.valuePaise === null ? t('notValued') : rupeesText(r.valuePaise)}</dd>

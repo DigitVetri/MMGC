@@ -6,7 +6,7 @@ import {
   INSURANCE_VALUATION_BASES,
 } from '@mmgc/domain';
 import { messages as all } from '@/i18n/messages';
-import { FIXED_KEYS, fixedMessageKey, SECTIONS, sectionMessageKey } from './position-view-model';
+import { FIXED_KEYS, fixedMessageKey, partialOf, SECTIONS, sectionMessageKey } from './position-view-model';
 
 const messages = all.goldPosition;
 
@@ -36,5 +36,21 @@ describe('position view model ↔ goldPosition messages', () => {
       ...INSURANCE_VALUATION_BASES.map((s) => `insurance.settings.basis.${s}`),
     ];
     for (const k of keys) expect(has(all, k), k).toBe(true);
+  });
+  it('the words of a partly valued line, the home card and a lot in transit exist (I2, m1)', () => {
+    expect(messages.atLeast).toContain('{value}');
+    expect(messages.notValuedCount).toContain('{count');
+    expect(messages.card.atLeast).toContain('{value}');
+    expect(messages.drill.inTransitWith).toContain('{name}');
+  });
+});
+
+describe('a line with only some lots valued (I2)', () => {
+  it('shows the valued part as "at least" with the lots not valued: 6_000_000 paise, 1 lot → ₹60,000.00, 1', () => {
+    expect(partialOf({ valuePaise: null, valuedPaise: 6_000_000n, unvaluedCount: 1 })).toEqual({ atLeast: '₹60,000.00', unvalued: 1 });
+  });
+  it('nothing for a fully valued line, or one where nothing could be valued (the screen says "Not valued")', () => {
+    expect(partialOf({ valuePaise: 6_000_000n, valuedPaise: 6_000_000n, unvaluedCount: 0 })).toBeNull();
+    expect(partialOf({ valuePaise: null, valuedPaise: 0n, unvaluedCount: 2 })).toBeNull();
   });
 });

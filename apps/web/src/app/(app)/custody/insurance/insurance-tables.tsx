@@ -12,6 +12,8 @@ export interface ComparisonRowView {
   label: string;
   held: string;
   heldValue: string | null;
+  /** Why some lots have no value, counted by reason (null when every lot was valued). */
+  unvalued: string | null;
   cover: string | null;
   status: string;
   earlyWarning: boolean;
@@ -39,6 +41,7 @@ export interface CheckRowView {
   label: string;
   held: string;
   heldValue: string | null;
+  unvalued: string | null;
   cover: string | null;
   status: string;
   earlyWarning: boolean;
@@ -47,6 +50,18 @@ export interface CheckRowView {
 export const STATUS_TONE: Record<string, BadgeTone> = {
   OK: 'ok', EXCEEDS_COVER: 'danger', NO_POLICY: 'danger', EXPIRING: 'warn', NO_RATE: 'warn', SETTING_NOT_SET: 'warn',
 };
+
+/** The value held (or "at least …"), the weight, and why some lots have no value (review m7). */
+function HeldCell({ row }: { row: { heldValue: string | null; held: string; unvalued: string | null } }) {
+  const t = useTranslations('insurance.check');
+  return (
+    <div>
+      <p>{row.heldValue ?? <span className="text-muted">{t('notValued')}</span>}</p>
+      <p className="text-xs text-muted">{row.held}</p>
+      {row.unvalued && <p className="text-xs text-muted"><span className="sr-only">{t('unvaluedTitle')}: </span>{row.unvalued}</p>}
+    </div>
+  );
+}
 
 function StatusBadges({ status, earlyWarning }: { status: string; earlyWarning: boolean }) {
   const t = useTranslations('insurance.check');
@@ -73,12 +88,7 @@ export function ComparisonTable({ rows }: { rows: ComparisonRowView[] }) {
     },
     {
       id: 'held', header: t('held'), enableSorting: false, meta: { label: t('held'), align: 'right' },
-      cell: ({ row }) => (
-        <div>
-          <p>{row.original.heldValue ?? <span className="text-muted">{t('notValued')}</span>}</p>
-          <p className="text-xs text-muted">{row.original.held}</p>
-        </div>
-      ),
+      cell: ({ row }) => <HeldCell row={row.original} />,
     },
     { id: 'cover', header: t('cover'), enableSorting: false, meta: { label: t('cover'), align: 'right' }, cell: ({ row }) => row.original.cover ?? '—' },
     {
@@ -104,12 +114,7 @@ export function HistoryTable({ rows }: { rows: CheckRowView[] }) {
     { id: 'coverage', accessorKey: 'label', header: t('coverage'), enableSorting: false, meta: { label: t('coverage') } },
     {
       id: 'held', header: t('held'), enableSorting: false, meta: { label: t('held'), align: 'right' },
-      cell: ({ row }) => (
-        <div>
-          <p>{row.original.heldValue ?? <span className="text-muted">{t('notValued')}</span>}</p>
-          <p className="text-xs text-muted">{row.original.held}</p>
-        </div>
-      ),
+      cell: ({ row }) => <HeldCell row={row.original} />,
     },
     { id: 'cover', header: t('cover'), enableSorting: false, meta: { label: t('cover'), align: 'right' }, cell: ({ row }) => row.original.cover ?? '—' },
     {

@@ -103,7 +103,25 @@
     "coveredUntil": "Covered until {date}",
     "notValued": "Not valued",
     "settingNotSet": "An MD must choose how the gold is valued in Settings before the check can compare anything.",
-    "empty": "Nothing to compare: no gold held and no policy."
+    "empty": "Nothing to compare: no gold held and no policy.",
+    "atLeast": "At least {value} · {count, plural, one {# lot} other {# lots}} not valued",
+    "coverages": {
+      "transitAll": "Gold in transit (all branches)",
+      "transitBranch": "Gold in transit · {branch}",
+      "transitSomeBranch": "Gold in transit · a branch no longer listed",
+      "removedLocker": "a locker no longer listed",
+      "joiner": " + "
+    },
+    "unvaluedTitle": "Why some gold has no value",
+    "unvalued": {
+      "NO_APPROVED_RATE": "{count, plural, one {# lot} other {# lots}}: no approved gold rate for its purity",
+      "REFERENCE_CORRECTED": "{count, plural, one {# lot} other {# lots}}: weight corrected after a check (not split by purity until re-appraised)",
+      "NO_BOOKING_RATE": "{count, plural, one {# lot} other {# lots}}: the rate used at booking is not known",
+      "NO_OPEN_LOAN": "{count, plural, one {# lot} other {# lots}}: no open loan",
+      "BALANCE_UNREADABLE": "{count, plural, one {# lot} other {# lots}}: the loan balance could not be worked out",
+      "SETTING_NOT_SET": "{count, plural, one {# lot} other {# lots}}: the valuation setting is not set",
+      "UNKNOWN": "{count, plural, one {# lot} other {# lots}}: no value (reason not recorded)"
+    }
   },
   "actionItems": {
     "exceedsCover": "Gold held is above the insurance cover ({coverage})",

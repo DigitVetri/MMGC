@@ -3,24 +3,25 @@
 // approved rate (with its date), lots, in transit, frozen, and imported loans not yet in custody — each opens the position.
 import Link from 'next/link';
 import { getTranslations } from 'next-intl/server';
-import { goldPosition, type GoldPosition } from '@mmgc/custody';
+import { goldPositionDetail, type GoldPositionDetail } from '@mmgc/custody';
 import { todayIST } from '@mmgc/domain';
 import { dayLabel } from '@mmgc/lending';
 import { can, type Actor } from '@mmgc/platform';
 import { Card, CardBody, CardHeader, buttonClass } from '@mmgc/ui';
 import { getDb } from '@/server/db';
-import { gramsText, rupeesText } from '../custody/position/_lib/position-view-model';
+import { gramsText, partialOf, rupeesText } from '../custody/position/_lib/position-view-model';
 
 export async function GoldPositionCard({ actor }: { actor: Actor }) {
   if (!can(actor, 'goldPosition.view')) return null;
   const t = await getTranslations('goldPosition.card');
-  let p: GoldPosition | null = null;
+  let p: GoldPositionDetail | null = null;
   try {
-    p = await goldPosition(getDb(), actor, { asOf: todayIST(), branchId: null });
+    p = await goldPositionDetail(getDb(), actor, { asOf: todayIST(), branchId: null });
   } catch (e) {
     // The home page never fails because of the card: name only, no message (it may carry query parameters).
     console.error('[home] gold position card failed', { name: e instanceof Error ? e.name : typeof e });
   }
+  const partial = p ? partialOf(p.total) : null;
   return (
     <Card>
       <CardHeader title={t('title')} actions={<Link href="/custody/position" className={buttonClass('secondary', 'sm')}>{t('open')}</Link>} />
@@ -33,7 +34,10 @@ export async function GoldPositionCard({ actor }: { actor: Actor }) {
             </p>
             <p className="text-sm">
               {p.rateDate === null ? <span className="text-muted">{t('noRate')}</span>
-                : p.total.valuePaise === null ? <span className="text-muted">{t('notValued')}</span>
+                : p.total.valuePaise === null
+                  ? partial
+                    ? <><span className="font-semibold tabular-nums">{t('atLeast', { value: partial.atLeast, count: partial.unvalued })}</span> <span className="text-muted">{t('valueAt', { date: dayLabel(p.rateDate) })}</span></>
+                    : <span className="text-muted">{t('notValued')}</span>
                   : <><span className="font-semibold tabular-nums">{rupeesText(p.total.valuePaise)}</span> <span className="text-muted">{t('valueAt', { date: dayLabel(p.rateDate) })}</span></>}
             </p>
             <ul className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted">

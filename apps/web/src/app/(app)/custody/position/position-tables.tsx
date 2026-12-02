@@ -8,6 +8,18 @@ import { Card, CardHeader, DataTable, SidePanel } from '@mmgc/ui';
 import { useListPanel } from '@/components/use-list-panel';
 import { sectionMessageKey, type LineView, type PositionView } from './_lib/position-view-model';
 
+/** A line with no full value: "At least ₹X" and how many lots are not valued (review I2), or "Not valued". */
+function PartialValue({ line, className = '' }: { line: LineView; className?: string }) {
+  const t = useTranslations('goldPosition');
+  if (!line.partial) return <span className={`text-muted ${className}`}>{t('notValued')}</span>;
+  return (
+    <span className={`inline-block ${className}`}>
+      <span className="block">{t('atLeast', { value: line.partial.atLeast })}</span>
+      <span className="block text-xs font-normal text-muted">{t('notValuedCount', { count: line.partial.unvalued })}</span>
+    </span>
+  );
+}
+
 export function PositionTables({ view, panelTitle, children }: { view: PositionView; panelTitle: string; children: ReactNode }) {
   const t = useTranslations('goldPosition');
   const tc = useTranslations('common');
@@ -26,7 +38,7 @@ export function PositionTables({ view, panelTitle, children }: { view: PositionV
     { id: 'net', accessorKey: 'net', header: t('columns.net'), enableSorting: false, meta: { label: t('columns.net'), align: 'right' } },
     {
       id: 'value', accessorKey: 'value', header: t('columns.value'), enableSorting: false, meta: { label: t('columns.value'), align: 'right' },
-      cell: ({ row }) => row.original.value ?? <span className="text-muted">{t('notValued')}</span>,
+      cell: ({ row }) => row.original.value ?? <PartialValue line={row.original} />,
     },
   ], [t]);
 
@@ -52,7 +64,7 @@ export function PositionTables({ view, panelTitle, children }: { view: PositionV
           </span>
           <span>
             <span className="block text-xs uppercase tracking-wide text-muted">{t('valueLabel')}</span>
-            <span className="block text-2xl font-semibold tabular-nums text-ink">{view.total.value ?? <span className="text-base text-muted">{t('notValued')}</span>}</span>
+            <span className="block text-2xl font-semibold tabular-nums text-ink">{view.total.value ?? <PartialValue line={view.total} className="text-base" />}</span>
           </span>
           <span>
             <span className="block text-xs uppercase tracking-wide text-muted">{t('lotsLabel')}</span>

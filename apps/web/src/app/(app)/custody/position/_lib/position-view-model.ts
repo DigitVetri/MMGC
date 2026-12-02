@@ -1,7 +1,7 @@
 // Owner: Stage 4 track D. Turns the gold position into what the screen shows: translated line labels, grams and
 // rupees as text, and the drill-down id of every number ("<section>.<key>") ↔ the positionLots query behind it.
 import { formatGrams, formatINR, isUuid, GOLD_LOT_STATUSES, type GoldLotStatus } from '@mmgc/domain';
-import type { GoldPosition, PositionTotalsRow } from '@mmgc/custody';
+import type { GoldPositionDetail, PositionTotalsRowDetail } from '@mmgc/custody';
 
 export const SECTIONS = ['loc', 'con', 'pur', 'sta', 'frz', 'tot'] as const;
 export type Section = (typeof SECTIONS)[number];
@@ -29,16 +29,23 @@ export interface LineView {
   net: string;
   /** Rupees, or null when the line has no value. */
   value: string | null;
+  /** When some lots have no value: the valued part in rupees (a lower bound — "at least"), and how many lots are not valued. */
+  partial: { atLeast: string; unvalued: number } | null;
 }
+
+/** The valued part of a row whose full value is unknown (null when it has a value, or when nothing in it could be valued). */
+export const partialOf = (r: Pick<PositionTotalsRowDetail, 'valuePaise' | 'valuedPaise' | 'unvaluedCount'>): LineView['partial'] =>
+  r.valuePaise === null && r.unvaluedCount > 0 && r.valuedPaise > 0n ? { atLeast: rupeesText(r.valuedPaise), unvalued: r.unvaluedCount } : null;
 
 export interface PositionView {
   total: LineView;
   sections: { section: Exclude<Section, 'tot'>; lines: LineView[] }[];
 }
 
-export function positionView(p: GoldPosition, labelOf: (r: PositionTotalsRow) => string): PositionView {
-  const line = (section: Section, r: PositionTotalsRow): LineView => ({
+export function positionView(p: GoldPositionDetail, labelOf: (r: PositionTotalsRowDetail) => string): PositionView {
+  const line = (section: Section, r: PositionTotalsRowDetail): LineView => ({
     id: `${section}.${r.key}`, label: labelOf(r), count: r.count, net: gramsText(r.netMg), value: r.valuePaise === null ? null : rupeesText(r.valuePaise),
+    partial: partialOf(r),
   });
   return {
     total: line('tot', p.total),

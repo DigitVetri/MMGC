@@ -11,7 +11,8 @@
     "inTransit": "In transit: {net}",
     "frozen": "Frozen: {count, plural, one {# lot} other {# lots}}",
     "imported": "{count, plural, one {# imported loan} other {# imported loans}} not yet in custody records",
-    "failed": "The gold position could not be loaded. Open it to try again."
+    "failed": "The gold position could not be loaded. Open it to try again.",
+    "atLeast": "At least {value} · {count, plural, one {# lot} other {# lots}} not valued"
   },
   "filters": {
     "legend": "Show the position",
@@ -97,7 +98,8 @@
     "prevPage": "Previous page",
     "nextPage": "Next page",
     "notFound": "This line was not found. Close the panel and open it again.",
-    "failed": "The lots could not be loaded. Close the panel and try again."
+    "failed": "The lots could not be loaded. Close the panel and try again.",
+    "inTransitWith": "In transit — held by {name}"
   },
   "export": {
     "sheetSummary": "Position",
@@ -108,5 +110,7 @@
     "purities": "Purities (net)",
     "yes": "Yes",
     "failed": "The Excel file could not be made. Try again."
-  }
+  },
+  "atLeast": "At least {value}",
+  "notValuedCount": "{count, plural, one {# lot} other {# lots}} not valued"
 }

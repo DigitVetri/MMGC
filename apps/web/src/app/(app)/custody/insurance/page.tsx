@@ -3,36 +3,39 @@ import { Suspense } from 'react';
 import Link from 'next/link';
 import { getTranslations } from 'next-intl/server';
 import { insuranceComparisonNow, insuranceOverview, type PolicyView } from '@mmgc/custody';
-import { formatINR, formatGrams } from '@mmgc/domain';
+import { formatGrams } from '@mmgc/domain';
 import { dayLabel } from '@mmgc/lending';
 import { Alert, Badge, Card, CardBody, CardHeader, PageHeader, buttonClass } from '@mmgc/ui';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
 import { ComparisonTable, HistoryTable, PolicyList, type CheckRowView, type ComparisonRowView, type PolicyRowView } from './insurance-tables';
 import { PolicyDocumentUpload, PolicyForm, RunCheckForm, WithdrawPolicyForm } from './policy-forms';
+import { coverageLabel, heldValueText, istDayLabel, rupees, unvaluedReasonsText, type CheckT } from './_lib/insurance-view-model';
 
 type SP = Promise<{ open?: string; sort?: string }>;
 
-const rupees = (p: bigint) => formatINR(p, { paise: 'auto' });
 const rupeesInput = (p: bigint) => `${p / 100n}.${String(p % 100n).padStart(2, '0')}`;
 
 export default async function Page({ searchParams }: { searchParams: SP }) {
   const user = await requireUser({ permission: 'insurance.view' });
   const sp = await searchParams;
   const t = await getTranslations('insurance');
+  const tc = (await getTranslations('insurance.check')) as unknown as CheckT;
   const db = getDb();
   const [o, now] = await Promise.all([insuranceOverview(db, user.actor), insuranceComparisonNow(db, user.actor)]);
   const selected = sp.open && sp.open !== 'new' ? o.policies.find((p) => p.id === sp.open) ?? null : null;
   const missing = !!sp.open && sp.open !== 'new' && !selected;
 
   const comparison: ComparisonRowView[] = now.rows.map((r) => ({
-    key: r.key, label: r.label, held: formatGrams(r.heldNetMg), heldValue: r.heldValuePaise === null ? null : rupees(r.heldValuePaise),
+    key: r.key, label: coverageLabel(r.labelParts, r.label, tc), held: formatGrams(r.heldNetMg), heldValue: heldValueText(r, tc),
+    unvalued: r.status === 'SETTING_NOT_SET' ? null : unvaluedReasonsText(r.unvalued, tc),
     cover: r.coverPaise === null ? null : rupees(r.coverPaise), status: r.status, earlyWarning: r.earlyWarning,
     coveredUntil: r.coveredUntil ? dayLabel(r.coveredUntil) : null, policies: r.policyNos.join(', '),
   }));
   const history: CheckRowView[] = o.history.map((c) => ({
-    id: c.id, date: dayLabel(c.checkDate), trigger: c.trigger, triggerRef: c.triggerRef, label: c.label, held: formatGrams(c.heldNetMg),
-    heldValue: c.heldValuePaise === null ? null : rupees(c.heldValuePaise), cover: c.coverPaise === null ? null : rupees(c.coverPaise),
+    id: c.id, date: dayLabel(c.checkDate), trigger: c.trigger, triggerRef: c.triggerRef, label: coverageLabel(c.labelParts, c.label, tc), held: formatGrams(c.heldNetMg),
+    heldValue: heldValueText(c, tc), unvalued: c.status === 'SETTING_NOT_SET' ? null : unvaluedReasonsText(c.unvalued, tc),
+    cover: c.coverPaise === null ? null : rupees(c.coverPaise),
     status: c.status, earlyWarning: c.earlyWarning,
   }));
   const policies: PolicyRowView[] = o.policies.map((p) => ({
@@ -102,7 +105,7 @@ async function PolicyDetail({ policy: p, canManage, locations, branches }: {
       </dl>
       {p.replacesPolicyId && <p className="text-xs text-muted">{t('replaces')}</p>}
       {p.status === 'WITHDRAWN' && p.withdrawnAt && (
-        <Alert tone="info">{t('withdrawnBy', { date: dayLabel(p.withdrawnAt.toISOString().slice(0, 10)), reason: p.withdrawReason ?? '' })}</Alert>
+        <Alert tone="info">{t('withdrawnBy', { date: istDayLabel(p.withdrawnAt), reason: p.withdrawReason ?? '' })}</Alert>
       )}
       <section className="space-y-2">
         <h3 className="text-sm font-semibold">{t('document')}</h3>
