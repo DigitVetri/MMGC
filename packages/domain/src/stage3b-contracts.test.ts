@@ -42,7 +42,15 @@ describe('loan event kinds', () => {
     };
     expect(eventColumnsFor('PAYMENT', payment)).toEqual({ principalPaise: 7000n, interestPaise: 3000n });
     expect(eventColumnsFor('FEE_CHARGE', { feeKind: 'BOUNCE', amountPaise: '50000', instalmentNo: 2 })).toEqual({ principalPaise: 0n, interestPaise: 0n });
-    expect(eventColumnsFor('RENEWAL', { direction: 'IN', requestId: U(2), otherLoanId: U(3), principalPaise: '100000' })).toEqual({ principalPaise: 100000n, interestPaise: 0n });
+    expect(eventColumnsFor('RENEWAL', { direction: 'IN', requestId: U(2), otherLoanId: U(3), principalPaise: '100000', renewalDayInterest: 'OLD_LOAN_ONLY' })).toEqual({ principalPaise: 100000n, interestPaise: 0n });
+    expect(eventColumnsFor('RENEWAL', { direction: 'OUT', requestId: U(2), otherLoanId: U(3), principalPaise: '100000', renewalDayInterest: null })).toEqual({ principalPaise: 100000n, interestPaise: 0n });
+    // Money review M-3 / I-3 (2 Dec): RENEWAL IN names servicing.renewal.renewalDayInterest and an opening correction names
+    // servicing.openingCorrection — required, no default; the other side / other reasons name none.
+    expect(() => eventColumnsFor('RENEWAL', { direction: 'IN', requestId: U(2), otherLoanId: U(3), principalPaise: '100000', renewalDayInterest: null })).toThrow();
+    expect(() => eventColumnsFor('RENEWAL', { direction: 'OUT', requestId: U(2), otherLoanId: U(3), principalPaise: '100000', renewalDayInterest: 'BOTH_LOANS' })).toThrow();
+    expect(() => eventColumnsFor('ADJUSTMENT_OUT', { reason: 'OPENING_CORRECTION', requestId: U(4), principalPaise: '100', interestPaise: '20' })).toThrow();
+    expect(eventColumnsFor('ADJUSTMENT_OUT', { reason: 'OPENING_CORRECTION', requestId: U(4), principalPaise: '100', interestPaise: '20', correctionInterest: 'CATCH_UP_DUE_ON_CORRECTION_DATE' }))
+      .toEqual({ principalPaise: 100n, interestPaise: 20n });
   });
 });
 

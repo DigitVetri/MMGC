@@ -158,13 +158,32 @@ export type PartReleasePayload = z.infer<typeof partReleasePayloadSchema>;
  */
 export const RENEWAL_DIRECTIONS = ['OUT', 'IN'] as const;
 export type RenewalDirection = (typeof RENEWAL_DIRECTIONS)[number];
+/**
+ * TBC with MMGC (money review M-3). Under BOTH_DAYS_CHARGED the old loan charges the renewal day (its last day is charged)
+ * and a new loan charges its first day, so the renewal day is charged twice unless the new loan starts the next day.
+ * Part of setting `servicing.renewal` (required, no default), copied into the RENEWAL IN event so the new loan re-derives
+ * the same figures later.
+ * - OLD_LOAN_ONLY: the renewal day is charged once, on the old loan; under BOTH_DAYS_CHARGED the new loan's interest starts
+ *   the next day (as an imported loan's, MMGC 5.1). Under LOAN_DAY_CHARGED_ASOF_NOT the old loan does not charge it, so the
+ *   new loan starts on the renewal day either way.
+ * - BOTH_LOANS: the new loan starts on the renewal day like any loan (as built on 1 Dec).
+ */
+export const RENEWAL_DAY_INTEREST = ['OLD_LOAN_ONLY', 'BOTH_LOANS'] as const;
+export type RenewalDayInterest = (typeof RENEWAL_DAY_INTEREST)[number];
+
 export const renewalPayloadSchema = z.object({
   direction: z.enum(RENEWAL_DIRECTIONS),
   requestId: z.uuid(),
   /** The other loan: the new loan on OUT, the old loan on IN. */
   otherLoanId: z.uuid(),
   principalPaise: positivePaiseString,
-}).strict();
+  /** IN only (null on OUT): setting servicing.renewal.renewalDayInterest at the time (M-3, TBC). */
+  renewalDayInterest: z.enum(RENEWAL_DAY_INTEREST).nullable(),
+}).strict().superRefine((p, ctx) => {
+  if ((p.direction === 'IN') !== (p.renewalDayInterest !== null)) {
+    ctx.addIssue({ code: 'custom', path: ['renewalDayInterest'], message: 'A renewed loan (IN) says whether the renewal day is charged on it too, and only it' });
+  }
+});
 export type RenewalPayload = z.infer<typeof renewalPayloadSchema>;
 
 /** TBC: does the old loan's settlement on a renewal follow the closing rules (minimum days, closing-only part months)? */
@@ -181,6 +200,7 @@ export const RENEWAL_SCHEME_CHOICES = ['ANY_ACTIVE', 'SAME_SCHEME_LATEST_VERSION
  */
 export const renewalRulesSchema = z.object({
   oldLoanClosingRules: z.enum(CLOSING_RULES, 'Choose whether the closing rules apply to the old loan on a renewal'),
+  renewalDayInterest: z.enum(RENEWAL_DAY_INTEREST, 'Choose whether the renewal day is charged on the old loan only or on both loans'),
   numbering: z.enum(RENEWAL_NUMBERING, 'Choose how a renewed loan is numbered'),
   scheme: z.enum(RENEWAL_SCHEME_CHOICES, 'Choose which schemes a renewal may use'),
 }).strict();
@@ -219,14 +239,50 @@ export const reversalPayloadSchema = z.object({
 }).strict();
 export type ReversalPayload = z.infer<typeof reversalPayloadSchema>;
 
+// ---------- rules the money review (2 Dec) found neither the PDF nor the answers state ----------
+
+/**
+ * TBC with MMGC (money review I-3). How the interest on a corrected opening principal, for the days from the import to the
+ * correction, is charged. The engine always computes it (PDF §10.2: interest is calculated by the system, never by hand);
+ * what MMGC must decide is when it falls due. Setting `servicing.openingCorrection` (contracts branch; required, no
+ * default), copied into every OPENING_CORRECTION adjustment so the loan re-derives the same figures later.
+ * - CATCH_UP_DUE_ON_CORRECTION_DATE: the engine charges the corrected amount from the day interest started (the day after
+ *   the import, MMGC 5.1) to the correction as one catch-up, due on the correction date with no penal on it (like the
+ *   sheet's own pending interest, 5.3). Dues already past keep their amounts, status and penal. A correction down is a
+ *   credit of that interest on the correction date.
+ * - REDERIVED_FROM_IMPORT: the opening balance is re-derived as if the sheet had been right: the corrected principal
+ *   counts from the import, past dues grow or shrink, and a due that becomes short counts as unpaid from its own date
+ *   (penal and repayment history follow).
+ */
+export const OPENING_CORRECTION_INTEREST_RULES = ['CATCH_UP_DUE_ON_CORRECTION_DATE', 'REDERIVED_FROM_IMPORT'] as const;
+export type OpeningCorrectionInterestRule = (typeof OPENING_CORRECTION_INTEREST_RULES)[number];
+
+/**
+ * TBC with MMGC (money review I-2). A part month counted as ONE month at the monthly rate on any settlement
+ * (partMonthCharge ONE_MONTH_AT_MONTHLY_RATE, partMonthAppliesOn ANY_SETTLEMENT) in which an earlier settlement already
+ * charged some days by days (it fell before the threshold). Needs a scheme field (contracts branch: required when that
+ * combination is chosen, no default); until then it is an engine input (`partMonthAfterByDays` in AccrueOptions /
+ * ServicingOptions / LoanBalanceInput) and the engine refuses such a loan (EngineRuleRequiredError) rather than guess.
+ * - MONTH_COSTS_ONE_MONTH: the month costs exactly one month at the monthly rate. Its remaining days share one month less
+ *   what was already charged by days (never below zero). Example: ₹1,00,000 at 3%, ₹1,000 charged by days for 10 days,
+ *   then the month counts as full: the rest costs ₹3,000 − ₹1,000 = ₹2,000.
+ * - DAYS_KEPT_PLUS_MONTHLY_SHARE (as built on 1 Dec): the days already charged keep their by-days price; each remaining
+ *   day costs the monthly rate ÷ the month's days (₹1,000 + 21/31 × ₹3,000 = ₹3,032.26 in a 31-day month; ₹2,928.57 in
+ *   a 28-day one — paying early moves the price either way).
+ */
+export const PART_MONTH_AFTER_BY_DAYS_RULES = ['MONTH_COSTS_ONE_MONTH', 'DAYS_KEPT_PLUS_MONTHLY_SHARE'] as const;
+export type PartMonthAfterByDaysRule = (typeof PART_MONTH_AFTER_BY_DAYS_RULES)[number];
+
 // ---------- ADJUSTMENT_IN / ADJUSTMENT_OUT ----------
 
 /**
  * ADJUSTMENT_IN lowers what the loan owes without counter money: CUSTOMER_CREDIT = the customer's credit applied by an
- * approved adjustment (spec §2.1); OPENING_CORRECTION = an imported opening balance that was too high (3a money I-2);
- * PURCHASE_SETTLEMENT = MMGC buys the pledged gold and nets the loan out of the price (PDF §7.5 — contracts review C1;
- * `requestId` is the GOLD_PURCHASE request, `purchaseId` the gold_purchases row; written with the CLOSURE reason PURCHASE
- * in the same transaction). Columns: principal_paise = split.principalPaise, interest_paise = split.interestPaise.
+ * approved adjustment (spec §2.1); OPENING_CORRECTION = an imported opening balance that was too high (3a money I-2) —
+ * the principal part per `correctionInterest` (I-3, as ADJUSTMENT_OUT); the interest part corrects the sheet's pending
+ * interest, credited on the correction date; PURCHASE_SETTLEMENT = MMGC buys the pledged gold and nets the loan out of
+ * the price (PDF §7.5 — contracts review C1; `requestId` is the GOLD_PURCHASE request, `purchaseId` the gold_purchases
+ * row; written with the CLOSURE reason PURCHASE in the same transaction).
+ * Columns: principal_paise = split.principalPaise, interest_paise = split.interestPaise.
  */
 export const ADJUSTMENT_IN_REASONS = ['CUSTOMER_CREDIT', 'OPENING_CORRECTION', 'PURCHASE_SETTLEMENT'] as const;
 export const adjustmentInPayloadSchema = z.object({
@@ -237,12 +293,17 @@ export const adjustmentInPayloadSchema = z.object({
   /** The gold_purchases row that settles the loan (PURCHASE_SETTLEMENT only). */
   purchaseId: z.uuid().optional(),
   split: splitSchema,
+  /** OPENING_CORRECTION only (null otherwise): setting servicing.openingCorrection at the time (I-3, TBC). */
+  correctionInterest: z.enum(OPENING_CORRECTION_INTEREST_RULES).nullable(),
 }).strict().superRefine((p, ctx) => {
   if ((p.reason === 'CUSTOMER_CREDIT') !== (p.creditEntryId !== null)) {
     ctx.addIssue({ code: 'custom', path: ['creditEntryId'], message: 'A credit adjustment names the credit entry it uses, and only it' });
   }
   if ((p.reason === 'PURCHASE_SETTLEMENT') !== (p.purchaseId !== undefined)) {
     ctx.addIssue({ code: 'custom', path: ['purchaseId'], message: 'A purchase settlement names the gold purchase that settles the loan, and only it' });
+  }
+  if ((p.reason === 'OPENING_CORRECTION') !== (p.correctionInterest !== null)) {
+    ctx.addIssue({ code: 'custom', path: ['correctionInterest'], message: 'An opening-balance correction says how interest on the corrected amount is charged, and only it' });
   }
   if (sum(p.split.interestPaise, p.split.penalPaise, p.split.principalPaise) === 0n) {
     ctx.addIssue({ code: 'custom', path: ['split'], message: 'An adjustment must move some money' });
@@ -251,9 +312,11 @@ export const adjustmentInPayloadSchema = z.object({
 export type AdjustmentInPayload = z.infer<typeof adjustmentInPayloadSchema>;
 
 /**
- * ADJUSTMENT_OUT raises what the loan owes: an imported opening balance that was too low (3a money I-2). Principal grows
- * from its date (interest runs on it); interest is added as charged that day (due at once; no penal on it, like the
- * sheet's own pending interest, MMGC 5.3). Columns: principal_paise = principalPaise, interest_paise = interestPaise.
+ * ADJUSTMENT_OUT raises what the loan owes: an imported opening balance that was too low (3a money I-2). The principal
+ * part is corrected per `correctionInterest` (I-3: the engine computes the interest on it since the import — a catch-up
+ * due on the correction date, or re-derived from the import). `interestPaise` corrects only the sheet's own pending
+ * interest: added as charged on the correction date (due at once; no penal on it, like the sheet's pending interest,
+ * MMGC 5.3). Columns: principal_paise = principalPaise, interest_paise = interestPaise.
  */
 export const ADJUSTMENT_OUT_REASONS = ['OPENING_CORRECTION'] as const;
 export const adjustmentOutPayloadSchema = z.object({
@@ -261,6 +324,8 @@ export const adjustmentOutPayloadSchema = z.object({
   requestId: z.uuid(),
   principalPaise: paiseString,
   interestPaise: paiseString,
+  /** Setting servicing.openingCorrection at the time (I-3, TBC): required, no default. */
+  correctionInterest: z.enum(OPENING_CORRECTION_INTEREST_RULES, 'Choose how interest on the corrected amount since the import is charged'),
 }).strict().refine((p) => p.principalPaise !== '0' || p.interestPaise !== '0', { message: 'An adjustment must move some money', path: ['principalPaise'] });
 export type AdjustmentOutPayload = z.infer<typeof adjustmentOutPayloadSchema>;
 

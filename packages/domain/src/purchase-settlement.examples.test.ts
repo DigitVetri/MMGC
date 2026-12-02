@@ -12,7 +12,7 @@ const S = (over: Partial<SchemeConfigV2Input> = {}) => stored(cfg(over));
 
 const settle = (b: Book, date: string, purchaseId: string, s: { interest: bigint; penal: bigint; principal: bigint }) =>
   b.raw('ADJUSTMENT_IN', date, {
-    reason: 'PURCHASE_SETTLEMENT', requestId: uid(6100), creditEntryId: null, purchaseId,
+    reason: 'PURCHASE_SETTLEMENT', requestId: uid(6100), creditEntryId: null, purchaseId, correctionInterest: null,
     split: { interestPaise: String(s.interest), penalPaise: String(s.penal), principalPaise: String(s.principal) },
   }, { principalPaise: s.principal, interestPaise: s.interest });
 
@@ -37,11 +37,13 @@ describe('gold purchase netting a loan (review C1)', () => {
   });
 
   it('a purchase settlement names its purchase and no credit entry; a credit adjustment names no purchase', () => {
-    const base = { requestId: uid(1), split: { interestPaise: '100', penalPaise: '0', principalPaise: '900' } };
+    const base = { requestId: uid(1), split: { interestPaise: '100', penalPaise: '0', principalPaise: '900' }, correctionInterest: null };
     expect(adjustmentInPayloadSchema.safeParse({ ...base, reason: 'PURCHASE_SETTLEMENT', creditEntryId: null, purchaseId: uid(2) }).success).toBe(true);
     expect(adjustmentInPayloadSchema.safeParse({ ...base, reason: 'PURCHASE_SETTLEMENT', creditEntryId: null }).success).toBe(false);
     expect(adjustmentInPayloadSchema.safeParse({ ...base, reason: 'PURCHASE_SETTLEMENT', creditEntryId: uid(3), purchaseId: uid(2) }).success).toBe(false);
     expect(adjustmentInPayloadSchema.safeParse({ ...base, reason: 'CUSTOMER_CREDIT', creditEntryId: uid(3), purchaseId: uid(2) }).success).toBe(false);
     expect(adjustmentInPayloadSchema.safeParse({ ...base, reason: 'CUSTOMER_CREDIT', creditEntryId: uid(3) }).success).toBe(true);
+    // Money review I-3: only an opening correction names how its interest is charged (servicing.openingCorrection).
+    expect(adjustmentInPayloadSchema.safeParse({ ...base, reason: 'PURCHASE_SETTLEMENT', creditEntryId: null, purchaseId: uid(2), correctionInterest: 'REDERIVED_FROM_IMPORT' }).success).toBe(false);
   });
 });

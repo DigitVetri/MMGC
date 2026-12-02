@@ -2,6 +2,7 @@
 import { isIsoDate } from './dates';
 export { tenureEndDate } from './interest-math';
 import type { LoanEventLike } from './loan-balance';
+import type { PartMonthAfterByDaysRule } from './servicing-events';
 import { assertBookableSchemeConfig, type AnnualToDaily, type InterestBasis, type MonthlyToDaily, type StoredSchemeConfig } from './scheme-v2';
 import { servicingComputation } from './servicing-timeline';
 
@@ -90,6 +91,12 @@ export interface AccrueOptions {
   closing?: boolean;
   /** Required for an imported (OPENING_BALANCE) loan, from its scheme assignment; ignored for native loans. */
   openingAnchor?: OpeningAnchor;
+  /**
+   * Money review I-2 (TBC with MMGC; a scheme field to add in the contracts branch): how a part month counted as one month
+   * at the monthly rate is priced after an earlier settlement charged some of its days by days. No default: when a loan
+   * needs it and it is missing, the engine throws EngineRuleRequiredError (a LoanEventError) instead of guessing.
+   */
+  partMonthAfterByDays?: PartMonthAfterByDaysRule;
 }
 
 /**

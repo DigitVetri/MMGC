@@ -3,12 +3,14 @@
 import type { z } from 'zod';
 import { addDays, isIsoDate } from './dates';
 import type { AccrueOptions, ServicingComputation } from './interest';
-import { computeServicing, type AccrualTimeline, type ClosureMark, type ExtraCharge, type PrincipalChange, type Settlement, type TopUpTranche } from './interest-engine';
+import {
+  computeServicing, type AccrualTimeline, type CatchUp, type ClosureMark, type EngineRules, type ExtraCharge, type PrincipalChange, type Settlement, type TopUpTranche,
+} from './interest-engine';
 import { LoanEventError, openingBalancePayloadSchema, type LoanEventLike } from './loan-balance';
 import type { SchemeConfigV2 } from './scheme-v2';
 import {
   NOT_REVERSIBLE_KINDS, adjustmentInPayloadSchema, adjustmentOutPayloadSchema, closurePayloadSchema, eventColumnsFor, partReleasePayloadSchema,
-  paymentPayloadSchema, renewalPayloadSchema, reversalPayloadSchema, topUpPayloadSchema, type ServicingEventKind,
+  paymentPayloadSchema, renewalPayloadSchema, reversalPayloadSchema, topUpPayloadSchema, type OpeningCorrectionInterestRule, type ServicingEventKind,
 } from './servicing-events';
 
 function parse<T>(schema: z.ZodType<T>, payload: unknown, what: string): T {
@@ -39,7 +41,24 @@ interface Building {
   settlements: Settlement[];
   extraCharges: ExtraCharge[];
   topUps: TopUpTranche[];
+  catchUps: CatchUp[];
   closure: ClosureMark | null;
+}
+
+/**
+ * I-3: an opening-balance correction of the principal by `delta` on `date`. REDERIVED_FROM_IMPORT: the change counts from
+ * the import (a START change at the opening date, known only from the correction date). CATCH_UP_DUE_ON_CORRECTION_DATE:
+ * the change counts from the correction like a top-up / repayment, and the engine charges (or credits) the interest on it
+ * from the day interest started to then as a catch-up on the correction date.
+ */
+function correctPrincipal(t: Building, date: string, seq: number, delta: bigint, rule: OpeningCorrectionInterestRule): void {
+  if (delta === 0n) return;
+  if (rule === 'REDERIVED_FROM_IMPORT') {
+    t.changes.push({ date: t.openedOn, deltaPaise: delta, kind: 'START', recordedOn: date });
+    return;
+  }
+  t.changes.push({ date, deltaPaise: delta, kind: delta > 0n ? 'INCREASE' : 'REPAY' });
+  t.catchUps.push({ date, seq, deltaPaise: delta });
 }
 
 /**
@@ -47,7 +66,9 @@ interface Building {
  * interest from the next day, MMGC 5.1) or a RENEWAL IN (a renewed loan). Reversed events (and the REVERSALs) are left
  * out first; then the servicing events add changes, settlements, charges, top-ups and the closure.
  */
-export function timelineFromEvents(events: readonly LoanEventLike[], anchor: AccrueOptions['openingAnchor']): AccrualTimeline | null {
+export function timelineFromEvents(
+  events: readonly LoanEventLike[], anchor: AccrueOptions['openingAnchor'], dayCount?: SchemeConfigV2['dayCount'],
+): AccrualTimeline | null {
   const sorted = [...events].sort((x, y) => x.seq - y.seq);
   for (const e of sorted) if (!isIsoDate(e.eventDate)) throw new LoanEventError('A loan event has no valid date.');
 
@@ -73,7 +94,7 @@ export function timelineFromEvents(events: readonly LoanEventLike[], anchor: Acc
   let t: Building | null = null;
   const fresh = (start: string, openedOn: string, from: string, minimumDaysFrom: string | null, openingInterestPaise: bigint, change: bigint): Building => ({
     start, openedOn, anchor: from, openingInterestPaise, minimumDaysFrom,
-    changes: change > 0n ? [{ date: openedOn, deltaPaise: change }] : [], settlements: [], extraCharges: [], topUps: [], closure: null,
+    changes: change > 0n ? [{ date: openedOn, deltaPaise: change }] : [], settlements: [], extraCharges: [], topUps: [], catchUps: [], closure: null,
   });
   for (const e of live) {
     if (t?.closure) throw new LoanEventError('This loan is closed: nothing can be recorded after its closure (reverse the closure first).');
@@ -109,8 +130,11 @@ export function timelineFromEvents(events: readonly LoanEventLike[], anchor: Acc
         const p = parse(renewalPayloadSchema, e.payload, 'renewal');
         checkColumns(e, 'RENEWAL');
         if (p.direction === 'IN') {
-          // A renewed loan: like a disbursal of the carried principal; interest is never carried (MMGC 1.5).
-          t = fresh(e.eventDate, e.eventDate, e.eventDate, e.eventDate, 0n, BigInt(p.principalPaise));
+          // A renewed loan: like a disbursal of the carried principal; interest is never carried (MMGC 1.5). M-3: with both
+          // days charged and the renewal day charged on the old loan only, interest starts the next day (months, due dates
+          // and minimum days still count from the renewal date).
+          const nextDay = p.renewalDayInterest === 'OLD_LOAN_ONLY' && dayCount === 'BOTH_DAYS_CHARGED';
+          t = fresh(nextDay ? addDays(e.eventDate, 1) : e.eventDate, e.eventDate, e.eventDate, e.eventDate, 0n, BigInt(p.principalPaise));
         } else {
           t!.changes.push({ date: e.eventDate, deltaPaise: -BigInt(p.principalPaise), kind: 'REPAY' });
         }
@@ -135,13 +159,14 @@ export function timelineFromEvents(events: readonly LoanEventLike[], anchor: Acc
           date: e.eventDate, seq: e.seq, kind: 'ADJUSTMENT', interestPaise: BigInt(p.split.interestPaise), penalPaise: BigInt(p.split.penalPaise),
           principalPaise: principal, label: ADJUSTMENT_LABELS[p.reason],
         });
-        if (principal > 0n) t!.changes.push({ date: e.eventDate, deltaPaise: -principal, kind: 'REPAY' });
+        if (p.reason === 'OPENING_CORRECTION') correctPrincipal(t!, e.eventDate, e.seq, -principal, p.correctionInterest!);
+        else if (principal > 0n) t!.changes.push({ date: e.eventDate, deltaPaise: -principal, kind: 'REPAY' });
         break;
       }
       case 'ADJUSTMENT_OUT': {
         const p = parse(adjustmentOutPayloadSchema, e.payload, 'adjustment');
         checkColumns(e, 'ADJUSTMENT_OUT');
-        if (p.principalPaise !== '0') t!.changes.push({ date: e.eventDate, deltaPaise: BigInt(p.principalPaise), kind: 'INCREASE' });
+        correctPrincipal(t!, e.eventDate, e.seq, BigInt(p.principalPaise), p.correctionInterest);
         if (p.interestPaise !== '0') t!.extraCharges.push({ date: e.eventDate, seq: e.seq, interestPaise: BigInt(p.interestPaise), label: ADJUSTMENT_LABELS[p.reason] });
         break;
       }
@@ -186,7 +211,8 @@ export function timelineFromEvents(events: readonly LoanEventLike[], anchor: Acc
 export function servicingComputation(
   events: readonly LoanEventLike[], config: SchemeConfigV2, asOf: string, opts?: AccrueOptions,
 ): ServicingComputation | null {
-  const timeline = timelineFromEvents(events, opts?.openingAnchor);
+  const timeline = timelineFromEvents(events, opts?.openingAnchor, config.dayCount);
   if (!timeline) return null;
-  return computeServicing(timeline, config, asOf, opts?.closing ?? false);
+  const rules: EngineRules = { partMonthAfterByDays: opts?.partMonthAfterByDays };
+  return computeServicing(timeline, config, asOf, opts?.closing ?? false, rules);
 }

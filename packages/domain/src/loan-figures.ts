@@ -3,6 +3,7 @@
 import { accrue, type Accrual, type OpeningAnchorKind } from './interest';
 import { LoanEventError, openingBalancePayloadSchema, type LoanBalance, type LoanEventLike, type LoanSource } from './loan-balance';
 import { SchemeConfigError, isBookableSchemeConfig, type StoredSchemeConfig } from './scheme-v2';
+import type { PartMonthAfterByDaysRule } from './servicing-events';
 
 export interface LoanBalanceInput {
   source: LoanSource;
@@ -15,6 +16,8 @@ export interface LoanBalanceInput {
   /** The pinned version's stored config could not be read at all. */
   schemeUnreadable?: boolean;
   events: readonly LoanEventLike[];
+  /** Money review I-2 (TBC; becomes a scheme field): see AccrueOptions.partMonthAfterByDays. No default. */
+  partMonthAfterByDays?: PartMonthAfterByDaysRule;
 }
 
 /** Why an imported loan shows its sheet balance (as of the import) instead of an accrued one. */
@@ -62,7 +65,7 @@ function accrued(input: LoanBalanceInput, scheme: StoredSchemeConfig, asOf: stri
     const openingAnchor = input.source !== 'IMPORT' || input.openingAnchor === null ? undefined
       : input.openingAnchor === 'AS_OF_DATE' ? { kind: 'AS_OF_DATE' as const }
         : { kind: 'ORIGINAL_LOAN_DATE' as const, loanDate: input.loanDate ?? '' };
-    const accrual = accrue(input.events, scheme, asOf, openingAnchor ? { openingAnchor } : undefined);
+    const accrual = accrue(input.events, scheme, asOf, { ...(openingAnchor ? { openingAnchor } : {}), partMonthAfterByDays: input.partMonthAfterByDays });
     return { kind: 'ACCRUED', balance: fromAccrual(accrual), accrual };
   } catch (e) {
     if (e instanceof SchemeConfigError) return { kind: 'UNREADABLE', problem: 'NOT_BOOKABLE' };

@@ -271,14 +271,14 @@ describe('loan events (3b kinds)', () => {
     await expect(ev(2, 'PAYMENT', paymentPayload(id, { interest: 300n, principal: 700n }), 700n, 0n)).rejects.toSatisfy(isRaisedException); // interest column missing
     await expect(ev(2, 'PAYMENT', paymentPayload(id, { interest: 300n, principal: 700n }), 1_000n, 0n)).rejects.toSatisfy(isRaisedException);
     await expect(ev(2, 'PAYMENT', paymentPayload(id, { interest: 300n, penal: 50n, principal: 650n }), 650n, 300n)).rejects.toSatisfy(isRaisedException); // no receipt (I5)
-    const credit = { reason: 'CUSTOMER_CREDIT', requestId: crypto.randomUUID(), creditEntryId: crypto.randomUUID(), split: { interestPaise: '300', penalPaise: '50', principalPaise: '650' } };
+    const credit = { reason: 'CUSTOMER_CREDIT', requestId: crypto.randomUUID(), creditEntryId: crypto.randomUUID(), split: { interestPaise: '300', penalPaise: '50', principalPaise: '650' }, correctionInterest: null };
     await expect(ev(2, 'ADJUSTMENT_IN', credit, 650n, 350n)).rejects.toSatisfy(isRaisedException);
     await ev(2, 'ADJUSTMENT_IN', credit, 650n, 300n); // penal stays in the payload
     await expect(ev(3, 'TOP_UP', topUp('5000', '100'), 5_000n, 0n)).rejects.toSatisfy(isRaisedException);
     await expect(ev(3, 'TOP_UP', { ...topUp('5000'), amountPaise: '5000.5' }, 5_000n)).rejects.toSatisfy(isRaisedException);
-    await expect(ev(3, 'ADJUSTMENT_OUT', { reason: 'OPENING_CORRECTION', requestId: crypto.randomUUID(), principalPaise: '100', interestPaise: '20' }, 100n, 0n))
+    await expect(ev(3, 'ADJUSTMENT_OUT', { reason: 'OPENING_CORRECTION', requestId: crypto.randomUUID(), principalPaise: '100', interestPaise: '20', correctionInterest: 'CATCH_UP_DUE_ON_CORRECTION_DATE' }, 100n, 0n))
       .rejects.toSatisfy(isRaisedException);
-    await ev(3, 'ADJUSTMENT_OUT', { reason: 'OPENING_CORRECTION', requestId: crypto.randomUUID(), principalPaise: '100', interestPaise: '20' }, 100n, 20n);
+    await ev(3, 'ADJUSTMENT_OUT', { reason: 'OPENING_CORRECTION', requestId: crypto.randomUUID(), principalPaise: '100', interestPaise: '20', correctionInterest: 'CATCH_UP_DUE_ON_CORRECTION_DATE' }, 100n, 20n);
     await expect(ev(4, 'CLOSURE', closure, 1n)).rejects.toSatisfy(isRaisedException); // a closure moves no money
     await expect(ev(4, 'RENEWAL', { direction: 'SIDEWAYS', requestId: crypto.randomUUID(), otherLoanId: crypto.randomUUID(), principalPaise: '1' }, 1n))
       .rejects.toSatisfy(isRaisedException);
@@ -289,7 +289,7 @@ describe('loan events (3b kinds)', () => {
     const request = crypto.randomUUID();
     const { renewed } = await t.db.transaction(async (tx) => {
       await tx.insert(loanEvents).values({ loanId: old.id, seq: 2, kind: 'RENEWAL', eventDate: '2026-11-30', principalPaise: 1_000_000n,
-        payload: { direction: 'OUT', requestId: request, otherLoanId: crypto.randomUUID(), principalPaise: '1000000' } });
+        payload: { direction: 'OUT', requestId: request, otherLoanId: crypto.randomUUID(), principalPaise: '1000000', renewalDayInterest: null } });
       await tx.update(loans).set({ status: 'CLOSED' }).where(eq(loans.id, old.id));
       const [nl] = await tx.insert(loans).values({
         customerId, concernId, type: 'GOLD', subHead: `GRC T${++n}`, principalPaise: 1_000_000n, source: 'NATIVE', loanDate: '2026-11-30', renewedFromLoanId: old.id, ...gold,
@@ -297,7 +297,7 @@ describe('loan events (3b kinds)', () => {
       return { renewed: nl! };
     });
     const ev = evOn(renewed.id);
-    const into = (otherLoanId: string) => ({ direction: 'IN', requestId: request, otherLoanId, principalPaise: '1000000' });
+    const into = (otherLoanId: string) => ({ direction: 'IN', requestId: request, otherLoanId, principalPaise: '1000000', renewalDayInterest: 'OLD_LOAN_ONLY' });
     await expect(ev(1, 'RENEWAL', into(crypto.randomUUID()), 1_000_000n)).rejects.toSatisfy(isRaisedException); // names another loan
     await expect(ev(2, 'RENEWAL', into(old.id), 1_000_000n)).rejects.toSatisfy(isRaisedException); // not the first event
     await expect(ev(1, 'PAYMENT', paymentPayload(crypto.randomUUID()), 1_000n)).rejects.toSatisfy(isRaisedException); // nothing before the start
@@ -572,7 +572,7 @@ describe('contract review fixes (0025)', () => {
     }).returning();
     const settle = (purchaseId: string, requestId: string) => t.db.insert(loanEvents).values({
       loanId: l.id, seq: 2, kind: 'ADJUSTMENT_IN', eventDate: today(), principalPaise: 1_000_000n,
-      payload: { reason: 'PURCHASE_SETTLEMENT', requestId, creditEntryId: null, purchaseId, split: { interestPaise: '0', penalPaise: '0', principalPaise: '1000000' } },
+      payload: { reason: 'PURCHASE_SETTLEMENT', requestId, creditEntryId: null, purchaseId, split: { interestPaise: '0', penalPaise: '0', principalPaise: '1000000' }, correctionInterest: null },
     });
     await expect(settle(crypto.randomUUID(), r.id)).rejects.toSatisfy(isRaisedException);
     await expect(settle(g!.id, crypto.randomUUID())).rejects.toSatisfy(isRaisedException);

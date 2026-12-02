@@ -5,9 +5,10 @@
 // Every money rule comes from the scheme (config v2) or the caller; nothing is built in. Days are counted half-open
 // internally: a line [from, to) charges the days from `from` up to the day before `to`. The scheme's dayCount decides
 // where charging ends: LOAN_DAY_CHARGED_ASOF_NOT ends before the as-of day, BOTH_DAYS_CHARGED includes it.
-import { LoanEventError } from './loan-balance';
+import { EngineRuleRequiredError, LoanEventError } from './loan-balance';
 import { formatBps } from './percent';
 import type { MonthCountingRule, SchemeConfigV2 } from './scheme-v2';
+import type { PartMonthAfterByDaysRule } from './servicing-events';
 import type { Accrual, AccrualLine, AccrualLineKind, DueItem, DueItemKind, DueItemStatus, OverdueEpisode, ServicingComputation, ServicingDetail } from './interest';
 import {
   ZERO, addMonthsClamped, addR, dayNo, daysInYear, firstOfNextMonth, floorR, formatDay, formatExact, formatSigned, isZeroR,
@@ -30,6 +31,31 @@ export interface PrincipalChange {
    * full on that settlement.
    */
   kind?: 'START' | 'INCREASE' | 'REPAY';
+  /**
+   * The change is known only from this date (an opening-balance correction re-derived from the import, I-3): computing
+   * as of an earlier date leaves it out. Absent: known from `date`.
+   */
+  recordedOn?: string;
+}
+
+/**
+ * I-3 (CATCH_UP_DUE_ON_CORRECTION_DATE): an opening principal corrected by `deltaPaise` on `date`. The change itself is in
+ * `changes` (from the correction, like a top-up / repayment); the engine charges (delta > 0) or credits (delta < 0) the
+ * interest on it from the day interest started to the day the change counts, as a catch-up on `date`.
+ */
+export interface CatchUp {
+  date: string;
+  seq: number;
+  deltaPaise: bigint;
+}
+
+/**
+ * Money rules the scheme does not hold yet (money review, 2 Dec — TBC with MMGC, scheme fields to add in the contracts
+ * branch). No defaults: a loan that needs a missing one is refused (EngineRuleRequiredError).
+ */
+export interface EngineRules {
+  /** I-2: see PART_MONTH_AFTER_BY_DAYS_RULES. Needed only when a month counted as one month had days charged by days. */
+  partMonthAfterByDays?: PartMonthAfterByDaysRule | undefined;
 }
 
 /** Interest and penal settled on a date (3b): a counter payment, a credit adjustment, or interest taken from a top-up. */
@@ -98,6 +124,8 @@ export interface AccrualTimeline {
   topUps?: readonly TopUpTranche[];
   /** 3b: the closure, if any. */
   closure?: ClosureMark | null;
+  /** I-3: opening-principal corrections whose interest since the import is a catch-up on the correction date. */
+  catchUps?: readonly CatchUp[];
 }
 
 // ---------- the loan-month grid (monthCounting) ----------
@@ -155,6 +183,11 @@ interface RawLine {
   pieces: Piece[];
   /** Part of a loan month charged at monthly ÷ its days: the loan month's first day and length. */
   partOf?: { monthStart: number; len: number };
+  /**
+   * I-2 MONTH_COSTS_ONE_MONTH: the rest of a month counted as one month, after `byDays` of its days were charged by days:
+   * the `restDays` left share one month (or `monthDays`/len of one, for an imported loan's first part) less those days.
+   */
+  rest?: { monthStart: number; len: number; monthDays: number; byDays: number; restDays: number };
   /** Text before the arithmetic (penal / part-month notes). */
   prefix: string;
   suffix: string;
@@ -211,6 +244,15 @@ interface Ctx {
   settledMonths: (MonthAtRate & { settledOn: number })[];
   /** Per loan month (its start day): days a settlement charged by days before the month counted as full (and when). */
   chargedByDays: Map<number, { until: number; on: number }>;
+  /**
+   * I-5: increases (top-up, correction) in effect that fell inside a part month a settlement had already charged to its
+   * end on the old principal: that line keeps the old principal (it is never split and re-rounded); the increase is
+   * charged on its own line from the day it counts (`from`) to that month end (`to`), then joins the principal.
+   */
+  splits: { from: number; to: number; delta: bigint; on: number }[];
+  /** The days the interest base changes (changeDays, with each split increase moved to its `to`). */
+  interestChangeDays: number[];
+  rules: EngineRules;
 }
 
 function principalAt(ctx: Ctx, x: number): bigint {
@@ -278,6 +320,11 @@ function buildLines(
       // A part month counted as one month at the monthly rate: each of its days costs monthly ÷ that month's days.
       const monthAtRate = monthsAtRate.find((m) => h0 >= m.from && h0 < m.to)!;
       const { monthStart, len } = monthAtRate;
+      const byDaysUntil = monthAtRate.byDaysUntil ?? monthAtRate.from;
+      if (byDaysUntil > monthAtRate.from && restOfMonthRule(ctx, monthAtRate) === 'MONTH_COSTS_ONE_MONTH') {
+        out.push(restOfMonthLine(ctx, line(h0, h1, base, 0, []), monthAtRate, byDaysUntil));
+        continue;
+      }
       const whole = h0 === monthStart && h1 === monthAtRate.to;
       out.push(line(h0, h1, base, whole ? 1 : 0, [{ count: h1 - h0, den: len, mult: 1n, month: true }],
         whole ? undefined : { monthStart, len }));
@@ -287,6 +334,36 @@ function buildLines(
     }
   }
   return out;
+}
+
+/** I-2: the scheme's rule for the rest of a month counted as one month after days charged by days (no default). */
+function restOfMonthRule(ctx: Ctx, m: MonthAtRate): PartMonthAfterByDaysRule {
+  const rule = ctx.rules.partMonthAfterByDays;
+  if (rule === undefined) {
+    throw new EngineRuleRequiredError('partMonthAfterByDays',
+      `The part month from ${formatDay(m.monthStart)} counts as one month at the monthly rate, and a settlement earlier in it already charged `
+      + `some of its days by days. How the rest of that month is charged is a scheme rule still to be confirmed with MMGC (money review I-2); `
+      + 'set it before this loan can be worked out.');
+  }
+  return rule;
+}
+
+/**
+ * I-2 MONTH_COSTS_ONE_MONTH: the month costs exactly one month at the monthly rate (an imported loan's first part month:
+ * its share of one). The k days already charged by days cost k × the by-days share of a month (÷ 30: 1/30 a day;
+ * × 12 ÷ 365: 12/365 a day); the days left share the rest equally, never below zero. Each day of [line.from, line.to)
+ * costs base × monthly rate × (share of the month − k × by-days share) ÷ days left.
+ */
+function restOfMonthLine(ctx: Ctx, l: RawLine, m: MonthAtRate, byDaysUntil: number): RawLine {
+  const [fn, fd] = ctx.conv === 'DIV_30' ? [1n, 30n] : ctx.conv === 'ANNUAL_365' ? [12n, 365n] : [0n, 0n];
+  if (fd === 0n) throw new RangeError(`A month at the monthly rate needs a day-based conversion, not ${ctx.conv}`);
+  const monthDays = m.to - m.from;
+  const byDays = byDaysUntil - m.from;
+  const restDays = m.to - byDaysUntil;
+  const num = BigInt(monthDays) * fd - BigInt(byDays) * fn * BigInt(m.len);
+  l.pieces = [{ count: l.to - l.from, den: Number(fd) * m.len * restDays, mult: num > 0n ? num : 0n, month: true }];
+  l.rest = { monthStart: m.monthStart, len: m.len, monthDays, byDays, restDays };
+  return l;
 }
 
 const TEN_K = 10_000n;
@@ -352,7 +429,14 @@ function formulaOf(ctx: Ctx, l: RawLine, amount: bigint, exact: Rational): strin
   const R = rateText(ctx, l.rateBps);
   const days = l.to - l.from;
   let arithmetic: string;
-  if (ctx.c.roundingApplies === 'PER_DAY') {
+  if (l.rest) {
+    const { monthStart, len, monthDays, byDays, restDays } = l.rest;
+    const share = monthDays === len ? '1 month' : `${monthDays}/${len} of a month`;
+    const byDaysText = ctx.conv === 'DIV_30' ? '÷ 30' : '× 12 ÷ 365';
+    arithmetic = `${B} × ${R} × (${share} − ${plural(byDays, 'day')} already charged by days ${byDaysText}) × ${days}/${restDays} `
+      + `(${days} of the ${restDays} days left of the month from ${formatDay(monthStart)}: the month costs one month in all)`
+      + (ctx.c.roundingApplies === 'PER_DAY' ? `, each day ${roundingText(ctx)}` : '');
+  } else if (ctx.c.roundingApplies === 'PER_DAY') {
     const parts = l.pieces.map((p) => ({ p, daily: roundR(dailyExact(l, p), ctx.c.roundingMode, ctx.c.roundingTieBreak) }));
     if (parts.length === 1) {
       const { p, daily } = parts[0]!;
@@ -442,12 +526,39 @@ function interestEndFor(ctx: Ctx, chargeEnd: number, closing: boolean, asOf = fa
   };
 }
 
-function interestLines(ctx: Ctx, ie: InterestEnd): RawLine[] {
-  const cuts = [...ctx.changeDays.filter((d) => d < ctx.E), ...dueBoundaries(ctx, ie.end)];
+/** The months priced at the monthly rate on this computation: those settled as one month, and the as-of part month. */
+function monthsFor(ctx: Ctx, ie: InterestEnd): MonthAtRate[] {
+  const months: MonthAtRate[] = ctx.settledMonths.filter((m) => m.monthStart !== ie.monthAtRate?.monthStart);
+  if (ie.monthAtRate) months.push({ ...ie.monthAtRate, byDaysUntil: ctx.chargedByDays.get(ie.monthAtRate.monthStart)?.until });
+  return months;
+}
+
+/** Where interest lines split: base changes, split increases joining the principal, due dates (and tenure ends for penal). */
+function interestCuts(ctx: Ctx, end: number): number[] {
+  const cuts = [...ctx.interestChangeDays.filter((d) => d < ctx.E), ...ctx.splits.map((x) => x.to), ...dueBoundaries(ctx, end)];
   if (ctx.c.penalRateBps > 0 && ctx.c.penalStart === 'AFTER_TENURE_END') cuts.push(...ctx.tenureCuts);
-  const months = ctx.settledMonths.filter((m) => m.monthStart !== ie.monthAtRate?.monthStart);
-  if (ie.monthAtRate) months.push({ ...ie.monthAtRate, byDaysUntil: ctx.chargedByDays.get(ie.monthAtRate.monthStart)?.until, settledOn: ctx.A });
-  return buildLines(ctx, 'INTEREST', ctx.s, ie.end, (x) => rat(x < ctx.E ? principalAt(ctx, x) : ctx.frozenPrincipal), cuts, ctx.c.rateBps, months);
+  return cuts;
+}
+
+/** The interest base on day x: the principal (frozen after the charge end) less the increases on their own line (I-5). */
+function interestBaseAt(ctx: Ctx, x: number): bigint {
+  let p = x < ctx.E ? principalAt(ctx, x) : ctx.frozenPrincipal;
+  for (const sp of ctx.splits) if (x >= sp.from && x < sp.to) p -= sp.delta;
+  return p;
+}
+
+function interestLines(ctx: Ctx, ie: InterestEnd): RawLine[] {
+  const cuts = interestCuts(ctx, ie.end);
+  const months = monthsFor(ctx, ie);
+  const lines = buildLines(ctx, 'INTEREST', ctx.s, ie.end, (x) => rat(interestBaseAt(ctx, x)), cuts, ctx.c.rateBps, months);
+  // I-5: each split increase on its own line to the end of the part month that was already charged without it.
+  for (const sp of ctx.splits) {
+    for (const l of buildLines(ctx, 'INTEREST', Math.max(sp.from, ctx.s), Math.min(sp.to, ie.end), () => rat(sp.delta), cuts, ctx.c.rateBps, months)) {
+      l.prefix = `On the ${formatINR(sp.delta)} added on ${formatDay(sp.on)} (its own line to the end of the part month already charged before it): `;
+      lines.push(l);
+    }
+  }
+  return lines.sort((x, y) => x.from - y.from);
 }
 
 
@@ -478,8 +589,8 @@ interface QueueItem {
   end: Rational;
 }
 
-export function computeAccrual(tl: AccrualTimeline, c: SchemeConfigV2, asOf: string, closing: boolean): Accrual {
-  return computeServicing(tl, c, asOf, closing).accrual;
+export function computeAccrual(tl: AccrualTimeline, c: SchemeConfigV2, asOf: string, closing: boolean, rules: EngineRules = {}): Accrual {
+  return computeServicing(tl, c, asOf, closing, rules).accrual;
 }
 
 /**
@@ -487,7 +598,7 @@ export function computeAccrual(tl: AccrualTimeline, c: SchemeConfigV2, asOf: str
  * on or before it), less what was settled. Interest dues are settled oldest first, so penal on OVERDUE_INTEREST runs on
  * what is still unpaid after the grace days, and penal on the principal runs while an interest due stays overdue.
  */
-export function computeServicing(tl: AccrualTimeline, c: SchemeConfigV2, asOf: string, closingAsked: boolean): ServicingComputation {
+export function computeServicing(tl: AccrualTimeline, c: SchemeConfigV2, asOf: string, closingAsked: boolean, rules: EngineRules = {}): ServicingComputation {
   const opened = tl.openedOn ?? tl.start;
   const O = dayNo(opened);
   const s = dayNo(tl.start);
@@ -504,10 +615,12 @@ export function computeServicing(tl: AccrualTimeline, c: SchemeConfigV2, asOf: s
     c, s, a0, A, E, closing, conv, mult: conv === 'ANNUAL_365' ? 12n : 1n,
     grid: c.monthCounting ? makeGrid(tl.anchor, c.monthCounting) : null,
     changes: [], changeDays: [], frozenPrincipal: 0n, tenureCuts: [], settledMonths: [], chargedByDays: new Map(),
+    splits: [], interestChangeDays: [], rules,
   };
 
   // Principal changes up to the computation date. Same-day increases count before same-day repayments.
-  const dated = tl.changes.map((ch) => ({ day: dayNo(ch.date), delta: ch.deltaPaise, kind: ch.kind ?? 'START' })).filter((ch) => ch.day <= A)
+  const dated = tl.changes.filter((ch) => ch.recordedOn === undefined || dayNo(ch.recordedOn) <= A)
+    .map((ch) => ({ day: dayNo(ch.date), delta: ch.deltaPaise, kind: ch.kind ?? 'START' })).filter((ch) => ch.day <= A)
     .sort((x, y) => x.day - y.day || (x.delta === y.delta ? 0 : x.delta > y.delta ? -1 : 1));
   let running = 0n;
   for (const ch of dated) {
@@ -522,9 +635,24 @@ export function computeServicing(tl: AccrualTimeline, c: SchemeConfigV2, asOf: s
   }));
   // The principal of the last day charged (E − 1): every change in effect by then, and the loan's start (on or before s).
   ctx.frozenPrincipal = dated.reduce((t, ch, i) => (ch.kind === 'START' || ctx.changes[i]!.day <= E - 1 ? t + ch.delta : t), 0n);
-  const net = new Map<number, bigint>();
-  for (const ch of ctx.changes) net.set(ch.day, (net.get(ch.day) ?? 0n) + ch.delta);
-  ctx.changeDays = [...net].filter(([, v]) => v !== 0n).map(([d]) => d);
+  const netDays = (xs: readonly { day: number; delta: bigint }[]) => {
+    const net = new Map<number, bigint>();
+    for (const ch of xs) net.set(ch.day, (net.get(ch.day) ?? 0n) + ch.delta);
+    return [...net].filter(([, v]) => v !== 0n).map(([d]) => d);
+  };
+  ctx.changeDays = netDays(ctx.changes);
+  // I-5: an increase that counts from inside a part month a settlement already charged to its end (on the old principal)
+  // does not split that line: it gets its own line to the month end. In effect only once a day after it is charged.
+  const splitAt = new Set<number>();
+  dated.forEach((ch, i) => {
+    const from = ctx.changes[i]!.day;
+    if (ch.kind !== 'INCREASE' || from > E - 1) return;
+    const to = interestEndFor(ctx, from, false, true).end;
+    if (to <= from) return;
+    ctx.splits.push({ from, to, delta: ch.delta, on: ch.day });
+    splitAt.add(i);
+  });
+  ctx.interestChangeDays = netDays(ctx.changes.filter((_, i) => !splitAt.has(i)));
   // ONE_MONTH_AT_MONTHLY_RATE under a day-based conversion prices a part month differently once it counts as full, so
   // what a servicing event (before the computation date) charged keeps its price: a part month it settled as one month
   // stays one month; days it charged by days, before their month counted as full, stay by days.
@@ -623,6 +751,37 @@ export function computeServicing(tl: AccrualTimeline, c: SchemeConfigV2, asOf: s
   }
   const charged = raw.map((l) => ({ l, ...emit(l) }));
   for (const x of charged) exacts.push(x.exact);
+
+  // 2b. I-3 CATCH_UP_DUE_ON_CORRECTION_DATE: interest on a corrected opening principal from the day interest started to the
+  //     day the correction counts, computed here (PDF §10.2: never by hand) and priced exactly as the loan's own lines.
+  //     Up: added interest due on the correction date (no penal). Down: a credit of that interest on that date.
+  const catchUpAdded: { day: number; val: Rational }[] = [];
+  const catchUpCredits: Settlement[] = [];
+  for (const cu of [...(tl.catchUps ?? [])].filter((x) => dayNo(x.date) <= A).sort((p, q) => dayNo(p.date) - dayNo(q.date) || p.seq - q.seq)) {
+    const d = dayNo(cu.date);
+    const up = cu.deltaPaise > 0n;
+    const amount = up ? cu.deltaPaise : -cu.deltaPaise;
+    const until = up ? chargeEndOf(c, d) : repayEffectiveDay(ctx, d);
+    const xs = buildLines(ctx, 'INTEREST', s, until, () => rat(amount), dueBoundaries(ctx, until), c.rateBps, monthsFor(ctx, ie));
+    if (up) {
+      const done = xs.map((l) => {
+        l.prefix = `Interest on the ${formatINR(amount)} added to the opening principal on ${formatDay(d)}, for the days before the correction (catch-up, due on ${formatDay(d)}): `;
+        return emit(l);
+      });
+      for (const x of done) exacts.push(x.exact);
+      const val = valOf(done);
+      catchUpAdded.push({ day: d, val });
+      queue.push({ kind: 'ADDED_INTEREST', from: s, to: until, due: d, val, cycle: false });
+    } else {
+      const exact = sumR(xs.map((l) => exactOf(l)));
+      const credit = scope === 'PER_STATEMENT' ? roundR(exact, c.roundingMode, c.roundingTieBreak) : xs.reduce((t, l) => t + amountOf(ctx, l), 0n);
+      const how = xs.map((l) => formulaOf(ctx, l, amountOf(ctx, l), exactOf(l))).join('; ');
+      catchUpCredits.push({
+        date: cu.date, seq: cu.seq, kind: 'ADJUSTMENT', interestPaise: credit, penalPaise: 0n, principalPaise: 0n,
+        label: `Interest on the ${formatINR(amount)} taken off the opening principal, for the days before the correction, credited (${how})`,
+      });
+    }
+  }
   // Interest cycles (each falls due on its due date), then the open cycle (not yet due).
   let prev = s;
   for (const b of dueBoundaries(ctx, ie.end)) {
@@ -670,7 +829,10 @@ export function computeServicing(tl: AccrualTimeline, c: SchemeConfigV2, asOf: s
     for (const t of tl.topUps ?? []) {
       const T = dayNo(t.date);
       if (!t.minimumDays || T > A) continue;
-      const from = Math.max(ie.end, floorEnd);
+      // M-7: a top-up not yet charged on any day (it counts from the closing day's charge end) is in neither the loan's
+      // lines nor its floor: its own floor starts where it counts.
+      const counts = chargeEndOf(c, T);
+      const from = counts <= E - 1 ? Math.max(ie.end, floorEnd) : counts;
       const to = T + c.minimumDays;
       if (to <= from) continue;
       const xs = buildLines(ctx, 'MINIMUM_DAYS', from, to, () => rat(t.amountPaise), [], c.rateBps).map((l) => {
@@ -692,20 +854,20 @@ export function computeServicing(tl: AccrualTimeline, c: SchemeConfigV2, asOf: s
   });
 
   // Settlements up to the computation date (interest paid settles the queue oldest first).
-  const settlements = [...(tl.settlements ?? [])].filter((x) => dayNo(x.date) <= A).sort((x, y) => dayNo(x.date) - dayNo(y.date) || x.seq - y.seq);
+  const settlements = [...(tl.settlements ?? []), ...catchUpCredits].filter((x) => dayNo(x.date) <= A).sort((x, y) => dayNo(x.date) - dayNo(y.date) || x.seq - y.seq);
   for (const x of settlements) if (dayNo(x.date) < O) throw new LoanEventError('A payment is dated before the loan started.');
   const pays = settlements.filter((x) => x.interestPaise > 0n).map((x) => ({ day: dayNo(x.date), eff: chargeEndOf(c, dayNo(x.date)), amt: x.interestPaise }));
   const paidBy = (d: number) => pays.reduce((t, p) => (p.day <= d ? t + p.amt : t), 0n);
   const paidEff = (y: number) => pays.reduce((t, p) => (p.eff <= y ? t + p.amt : t), 0n);
-  // PER_STATEMENT: a part of a due left unpaid by less than one rounding unit after a payment of the rounded statement
-  // counts as paid (the statement rounds interest + penal once; its interest can sit below the exact interest by up to
-  // half a unit). Nothing paid towards a due: never.
-  const dust = scope === 'PER_STATEMENT' ? rat(c.roundingMode === 'PAISA' ? 1n : 100n) : ZERO;
+  // PER_STATEMENT: a part of a due left unpaid by at most half a rounding unit after a payment counts as paid (M-1): the
+  // statement rounds interest + penal once, so its interest can sit below the exact interest by up to half a unit (to the
+  // nearest); rounded up (RUPEE_UP) it never does, so nothing is excused. Nothing paid towards a due: never.
+  const dust = scope === 'PER_STATEMENT' && c.roundingMode !== 'RUPEE_UP' ? rat(c.roundingMode === 'PAISA' ? 1n : 100n, 2n) : null;
   const unpaidOf = (it: QueueItem, paid: bigint): Rational => {
     let u = subR(it.end, rat(paid));
     if (u.n <= 0n) return ZERO;
     if (ltR(it.val, u)) u = it.val;
-    else if (ltR(u, it.val) && ltR(u, dust)) return ZERO;
+    else if (dust && ltR(u, it.val) && !ltR(dust, u)) return ZERO;
     return u;
   };
   // A due that rounded to nothing counts as settled only once interest has been paid through it (as 3a: with nothing
@@ -779,7 +941,8 @@ export function computeServicing(tl: AccrualTimeline, c: SchemeConfigV2, asOf: s
         } else {
           const before = charged.filter((x) => x.l.to <= D);
           const val = valOf(before);
-          const end = addR(rat(tl.openingInterestPaise + (tl.extraCharges ?? []).filter((x) => dayNo(x.date) <= D).reduce((u, x) => u + x.interestPaise, 0n)), val);
+          const added = sumR(catchUpAdded.filter((x) => x.day <= D).map((x) => x.val));
+          const end = addR(addR(rat(tl.openingInterestPaise + (tl.extraCharges ?? []).filter((x) => dayNo(x.date) <= D).reduce((u, x) => u + x.interestPaise, 0n)), added), val);
           const it = { val, end } as QueueItem;
           const ge = graceEnd(D);
           if (unpaidOf(it, paidBy(D + g)).n === 0n) return;
@@ -825,7 +988,12 @@ export function computeServicing(tl: AccrualTimeline, c: SchemeConfigV2, asOf: s
     interestPaise += penalPaise;
     penalPaise = 0n;
   }
-  if (interestPaise < 0n) throw new LoanEventError('More interest was settled on this loan than it was ever charged. Reverse the later payment first.');
+  if (interestPaise < 0n) {
+    throw new LoanEventError('More interest was settled on this loan than it was ever charged. Reverse the later payment first'
+      + (tl.catchUps?.some((x) => x.deltaPaise < 0n) || tl.changes.some((x) => x.recordedOn !== undefined && x.deltaPaise < 0n)
+        ? ' (an opening-balance correction down credits interest that was already paid: that excess is the customer’s, as credit or a refund).'
+        : '.'));
+  }
   for (const x of settlements) {
     const kind: AccrualLineKind = x.kind;
     const parts = `interest ${formatINR(x.interestPaise)}, penal ${formatINR(x.penalPaise)}, principal ${formatINR(x.principalPaise)}`;

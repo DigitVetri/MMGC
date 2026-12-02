@@ -3,7 +3,8 @@ import { expect } from 'vitest';
 import type { Accrual } from '../src/interest';
 import type { LoanEventLike } from '../src/loan-balance';
 import {
-  eventColumnsFor, type ClosureReason, type ClosingRulesChoice, type PaymentMode, type RenewalDirection, type ServicingEventKind, type TopUpRules,
+  eventColumnsFor, type ClosureReason, type ClosingRulesChoice, type OpeningCorrectionInterestRule, type PaymentMode, type RenewalDayInterest, type RenewalDirection,
+  type ServicingEventKind, type TopUpRules,
 } from '../src/servicing-events';
 
 /** A deterministic UUID (v4 shape) for test ids. */
@@ -52,8 +53,12 @@ export class Book {
       rule: 'REMAINING_WITHIN_SCHEME_ELIGIBILITY', principalReductionPaise: '0', keptEligiblePaise: '100', goldRateIds: [uid(9001)],
     });
   }
-  renewal(date: string, direction: RenewalDirection, principal: bigint): LoanEventLike {
-    return this.add('RENEWAL', date, { direction, requestId: uid(4000 + this.events.length + 1), otherLoanId: uid(8001), principalPaise: String(principal) });
+  /** `renewalDayInterest` (M-3, TBC): IN only; defaults here to BOTH_LOANS so tests read as before (the payload needs it). */
+  renewal(date: string, direction: RenewalDirection, principal: bigint, renewalDayInterest: RenewalDayInterest = 'BOTH_LOANS'): LoanEventLike {
+    return this.add('RENEWAL', date, {
+      direction, requestId: uid(4000 + this.events.length + 1), otherLoanId: uid(8001), principalPaise: String(principal),
+      renewalDayInterest: direction === 'IN' ? renewalDayInterest : null,
+    });
   }
   close(date: string, reason: ClosureReason = 'CLOSURE', closingRules: ClosingRulesChoice = 'APPLY'): LoanEventLike {
     return this.add('CLOSURE', date, { reason, closingRules });
@@ -64,12 +69,21 @@ export class Book {
   creditIn(date: string, s: Split): LoanEventLike {
     return this.add('ADJUSTMENT_IN', date, {
       reason: 'CUSTOMER_CREDIT', requestId: uid(6000 + this.events.length + 1), creditEntryId: uid(6500 + this.events.length + 1),
-      split: { interestPaise: String(s.interest), penalPaise: String(s.penal), principalPaise: String(s.principal) },
+      split: { interestPaise: String(s.interest), penalPaise: String(s.penal), principalPaise: String(s.principal) }, correctionInterest: null,
     });
   }
-  correctOut(date: string, principal: bigint, interest: bigint): LoanEventLike {
+  /** An imported opening balance that was too low (I-3: `rule` = setting servicing.openingCorrection at the time). */
+  correctOut(date: string, principal: bigint, interest: bigint, rule: OpeningCorrectionInterestRule): LoanEventLike {
     return this.add('ADJUSTMENT_OUT', date, {
       reason: 'OPENING_CORRECTION', requestId: uid(6800 + this.events.length + 1), principalPaise: String(principal), interestPaise: String(interest),
+      correctionInterest: rule,
+    });
+  }
+  /** An imported opening balance that was too high (I-3). */
+  correctIn(date: string, s: Split, rule: OpeningCorrectionInterestRule): LoanEventLike {
+    return this.add('ADJUSTMENT_IN', date, {
+      reason: 'OPENING_CORRECTION', requestId: uid(6900 + this.events.length + 1), creditEntryId: null,
+      split: { interestPaise: String(s.interest), penalPaise: String(s.penal), principalPaise: String(s.principal) }, correctionInterest: rule,
     });
   }
   raw(kind: LoanEventLike['kind'], date: string, payload: unknown, cols: { principalPaise: bigint; interestPaise: bigint }): LoanEventLike {
