@@ -29,7 +29,9 @@ export interface PaymentsWorld {
 let seq = 0;
 const nextSubHead = () => `GRC ${String(9000 + ++seq)}`;
 
-export async function setupPaymentsWorld(db: Db, schemeConfig: unknown = TEST_SCHEME_CONFIG_V2_MMGC): Promise<PaymentsWorld> {
+export async function setupPaymentsWorld(
+  db: Db, schemeConfig: unknown = TEST_SCHEME_CONFIG_V2_MMGC, settingOverrides: Parameters<typeof saveStage3bTestSettings>[2] = {},
+): Promise<PaymentsWorld> {
   const branch = await seedBranch(db);
   const concernId = (await seedConcern(db)).id;
   const [ops, ops2, acc1, acc2, oh, md, md2] = await Promise.all([
@@ -37,7 +39,7 @@ export async function setupPaymentsWorld(db: Db, schemeConfig: unknown = TEST_SC
     makeStaff(db, { roles: ['ACCOUNTS'], name: 'Accounts One' }), makeStaff(db, { roles: ['ACCOUNTS'], name: 'Accounts Two' }),
     makeStaff(db, { roles: ['OH'], name: 'OH One' }), makeStaff(db, { roles: ['MD'], name: 'MD One' }), makeStaff(db, { roles: ['MD'], name: 'MD Two' }),
   ]);
-  await saveStage3bTestSettings(db, md.id);
+  await saveStage3bTestSettings(db, md.id, settingOverrides);
   await updateSetting(db, md.actor, 'approval.limits', { ohMaxPaise: '50000000' });
   const customerId = (await seedCustomer(db, branch.id, 'Kumar Selvam')).id;
   const scheme = await insertTestScheme(db, concernId, schemeConfig);

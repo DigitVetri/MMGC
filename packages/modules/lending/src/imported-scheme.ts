@@ -2,9 +2,20 @@
 // Replace the bodies, keep the signatures (s3b-contracts-report.md appendix). Services (db, actor, input: unknown) validate
 // with parseInput; functions that compose into one business transaction take Tx. I6: callers run them inside
 // gatedAction's transaction; S3 / PDFs only through the document_jobs outbox.
-import { notImplemented3b } from '@mmgc/domain';
-import type { DbOrTx } from '@mmgc/db';
-import type { Actor } from '@mmgc/platform';
+//
+// Product owner, 2 Dec 2026: every old loan is imported; until an MD assigns its scheme, nothing is processed on it
+// (servicing-state assertServiceable refuses with a plain message); an easy "Assign scheme" from the loan and a list of
+// loans waiting for a scheme, with a link to create the scheme when it does not exist yet. The AI suggestion (Stage 10)
+// plugs into `registerSchemeSuggester` — nothing here calls an AI.
+import { z } from 'zod';
+import {
+  and, asc, concerns, customerEvents, customers, eq, inArray, isNull, loanEvents, loans, requests, schemeVersions, schemes, type DbOrTx,
+} from '@mmgc/db';
+import {
+  OPENING_ANCHORS, SchemeConfigError, assertBookableSchemeConfig, importedSchemeAssignRequestDataSchema, parseStoredSchemeConfig,
+} from '@mmgc/domain';
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError, assertCan, branchScope, can, parseInput, recordAudit, toAuditJson, type Actor } from '@mmgc/platform';
+import { raiseRequest } from '@mmgc/workflow';
 
 export interface ImportedLoanRow {
   loanId: string;
@@ -16,19 +27,163 @@ export interface ImportedLoanRow {
   interestPaise: bigint;
   /** An open IMPORTED_SCHEME_ASSIGN request, if any. */
   pendingRequestId: string | null;
+  /** Track A additions. */
+  concernId: string;
+  concernCode: string;
+  /** The sheet's rate (bps per month), as imported — a hint for choosing the scheme, never applied by itself. */
+  sheetRateBpsPerMonth: number | null;
+  loanDate: string | null;
+  /** The pending request's reference and status (PENDING / RETURNED), or a COMPLETED one waiting to be applied. */
+  request: { id: string; ref: string; status: string; schemeId: string; schemeVersion: number; openingAnchor: string } | null;
+  /** Stage 10 hook: an AI suggestion of the scheme (null until a suggester is registered). Never applied without an MD. */
+  suggestion: SchemeSuggestion | null;
 }
 
+/** What a scheme suggester (Stage 10, AI) proposes for one imported loan — shown to the MD as a hint, never applied. */
+export interface SchemeSuggestion {
+  schemeId: string;
+  schemeVersion: number;
+  /** Plain-English reason shown to the MD. */
+  why: string;
+}
+
+/** Stage 10 plugs an AI suggester in here (FakeAiProvider in tests). Default: no suggestion. */
+export type SchemeSuggester = (loan: { loanId: string; concernId: string; sheetRateBpsPerMonth: number | null; principalPaise: bigint }) => Promise<SchemeSuggestion | null>;
+let suggester: SchemeSuggester | null = null;
+export function registerSchemeSuggester(fn: SchemeSuggester | null): void {
+  suggester = fn;
+}
+
+export const IMPORTED_MESSAGES = {
+  notImported: 'Only an imported loan is given a scheme this way.',
+  already: 'This imported loan already has its scheme.',
+  wrongScheme: 'Choose a gold scheme of this loan’s concern.',
+  anchor: 'Choose where interest after the import counts its months from',
+} as const;
+
 /** importedLoans.assignScheme: imported OPEN loans without a scheme yet. */
-export async function listImportedLoansWithoutScheme(_db: DbOrTx, _actor: Actor): Promise<ImportedLoanRow[]> {
-  return notImplemented3b('a', 'listImportedLoansWithoutScheme');
+export async function listImportedLoansWithoutScheme(db: DbOrTx, actor: Actor): Promise<ImportedLoanRow[]> {
+  assertCan(actor, 'importedLoans.assignScheme');
+  const scope = branchScope(actor, 'importedLoans.assignScheme');
+  const rows = await db.select({
+    loanId: loans.id, subHead: loans.subHead, customerCid: customers.cid, customerName: customers.fullName, concernId: loans.concernId,
+    concernCode: concerns.code, sheetRateBpsPerMonth: loans.roiBpsPerMonth, loanDate: loans.loanDate, asOf: loanEvents.eventDate,
+    principalPaise: loanEvents.principalPaise, interestPaise: loanEvents.interestPaise,
+  }).from(loans)
+    .innerJoin(customers, eq(customers.id, loans.customerId)).innerJoin(concerns, eq(concerns.id, loans.concernId))
+    .innerJoin(loanEvents, and(eq(loanEvents.loanId, loans.id), eq(loanEvents.kind, 'OPENING_BALANCE')))
+    .where(and(eq(loans.source, 'IMPORT'), eq(loans.status, 'OPEN'), isNull(loans.schemeId), scope ? eq(customers.branchId, scope) : undefined))
+    .orderBy(asc(concerns.code), asc(loans.subHead)).limit(1000);
+  const ids = rows.map((r) => r.loanId);
+  const reqs = ids.length === 0 ? [] : await db.select({ id: requests.id, ref: requests.ref, status: requests.status, loanId: requests.loanId, data: requests.data })
+    .from(requests)
+    .where(and(eq(requests.type, 'IMPORTED_SCHEME_ASSIGN'), inArray(requests.loanId, ids), inArray(requests.status, ['PENDING', 'RETURNED', 'COMPLETED'])));
+  const out: ImportedLoanRow[] = [];
+  for (const r of rows) {
+    const req = reqs.find((q) => q.loanId === r.loanId);
+    const d = req ? importedSchemeAssignRequestDataSchema.safeParse(req.data) : null;
+    out.push({
+      ...r,
+      pendingRequestId: req && req.status !== 'COMPLETED' ? req.id : null,
+      request: req && d?.success
+        ? { id: req.id, ref: req.ref, status: req.status, schemeId: d.data.schemeId, schemeVersion: d.data.schemeVersion, openingAnchor: d.data.openingAnchor }
+        : null,
+      suggestion: suggester ? await suggester({ loanId: r.loanId, concernId: r.concernId, sheetRateBpsPerMonth: r.sheetRateBpsPerMonth, principalPaise: r.principalPaise }) : null,
+    });
+  }
+  return out;
+}
+
+/** The gold schemes an imported loan of `concernId` may be given: each scheme's latest version, bookable or not (shown why). */
+export async function assignableSchemes(db: DbOrTx, actor: Actor, concernId: string) {
+  assertCan(actor, 'importedLoans.assignScheme');
+  const rows = await db.select({ schemeId: schemes.id, code: schemes.code, name: schemes.name, active: schemes.active, version: schemeVersions.version, config: schemeVersions.config })
+    .from(schemes).innerJoin(schemeVersions, eq(schemeVersions.schemeId, schemes.id))
+    .where(and(eq(schemes.concernId, concernId), eq(schemes.loanType, 'GOLD'))).orderBy(asc(schemes.code), asc(schemeVersions.version));
+  const latest = new Map<string, (typeof rows)[number]>();
+  for (const r of rows) latest.set(r.schemeId, r);
+  return [...latest.values()].map((r) => {
+    let bookable = false;
+    let why: string | null = null;
+    try {
+      assertBookableSchemeConfig(parseStoredSchemeConfig(r.config));
+      bookable = true;
+    } catch (e) {
+      if (!(e instanceof SchemeConfigError)) throw e;
+      why = e.message;
+    }
+    return { schemeId: r.schemeId, schemeVersion: r.version, code: r.code, name: r.name, active: r.active, bookable, why };
+  });
+}
+
+const assignSchema = z.object({
+  loanId: z.uuid(),
+  schemeId: z.uuid('Choose a scheme'),
+  schemeVersion: z.coerce.number().int().min(1, 'Choose a scheme'),
+  // Both have no default (M-1): the MD chooses each.
+  openingAnchor: z.enum(OPENING_ANCHORS, IMPORTED_MESSAGES.anchor),
+  reason: z.string().trim().min(3, 'Say why this scheme (at least 3 characters)').max(500),
+}).strict();
+
+async function assertAssignable(db: DbOrTx, l: { source: string; schemeId: string | null; status: string; concernId: string }, schemeId: string, version: number) {
+  if (l.source !== 'IMPORT') throw new ValidationError(IMPORTED_MESSAGES.notImported);
+  if (l.schemeId !== null) throw new ConflictError(IMPORTED_MESSAGES.already);
+  if (l.status === 'CLOSED') throw new ConflictError('This loan is closed.');
+  const [sv] = await db.select({ config: schemeVersions.config, concernId: schemes.concernId, loanType: schemes.loanType })
+    .from(schemeVersions).innerJoin(schemes, eq(schemes.id, schemeVersions.schemeId))
+    .where(and(eq(schemeVersions.schemeId, schemeId), eq(schemeVersions.version, version)));
+  if (!sv || sv.concernId !== l.concernId || sv.loanType !== 'GOLD') throw new ValidationError(IMPORTED_MESSAGES.wrongScheme, { schemeId: IMPORTED_MESSAGES.wrongScheme });
+  try {
+    // AM-15: a version missing a rule (partMonthAfterByDays) or with assumed rules is refused (the DB refuses it too, 0026).
+    assertBookableSchemeConfig(parseStoredSchemeConfig(sv.config));
+  } catch (e) {
+    if (e instanceof SchemeConfigError) throw new ValidationError(e.message, { schemeId: e.message });
+    throw e;
+  }
 }
 
 /** importedLoans.assignScheme (MD): raises IMPORTED_SCHEME_ASSIGN (scheme version + opening anchor; no default). */
-export async function assignImportedScheme(_db: DbOrTx, _actor: Actor, _input: unknown): Promise<{ requestId: string; ref: string }> {
-  return notImplemented3b('a', 'assignImportedScheme');
+export async function assignImportedScheme(db: DbOrTx, actor: Actor, input: unknown): Promise<{ requestId: string; ref: string }> {
+  assertCan(actor, 'importedLoans.assignScheme');
+  const v = parseInput(assignSchema, input);
+  return db.transaction(async (tx) => {
+    const [l] = await tx.select({ id: loans.id, source: loans.source, schemeId: loans.schemeId, status: loans.status, concernId: loans.concernId, customerId: loans.customerId, branchId: customers.branchId })
+      .from(loans).innerJoin(customers, eq(customers.id, loans.customerId)).where(eq(loans.id, v.loanId));
+    if (!l || !can(actor, 'importedLoans.assignScheme', { branchId: l.branchId })) throw new NotFoundError('This loan was not found.');
+    await assertAssignable(tx, l, v.schemeId, v.schemeVersion);
+    const data = importedSchemeAssignRequestDataSchema.parse({ loanId: l.id, schemeId: v.schemeId, schemeVersion: v.schemeVersion, openingAnchor: v.openingAnchor, reason: v.reason });
+    try {
+      const r = await tx.transaction((sp) => raiseRequest(sp, actor, { type: 'IMPORTED_SCHEME_ASSIGN', customerId: l.customerId, amountPaise: null, loanId: l.id, data }));
+      return { requestId: r.requestId, ref: r.ref };
+    } catch (e) {
+      if (e instanceof ConflictError) throw new ConflictError('A scheme for this loan is already waiting for a second MD to confirm.');
+      throw e;
+    }
+  });
 }
 
 /** The confirmed (COMPLETED) IMPORTED_SCHEME_ASSIGN `{ requestId }`: loans.scheme_id/version/opening_anchor set, event IMPORTED_SCHEME_ASSIGNED, audited. */
-export async function applyImportedScheme(_db: DbOrTx, _actor: Actor, _input: unknown): Promise<{ loanId: string }> {
-  return notImplemented3b('a', 'applyImportedScheme');
+export async function applyImportedScheme(db: DbOrTx, actor: Actor, input: unknown): Promise<{ loanId: string }> {
+  const v = parseInput(z.object({ requestId: z.uuid() }).strict(), input);
+  return db.transaction(async (tx) => {
+    const [r] = await tx.select().from(requests).where(eq(requests.id, v.requestId)).for('update');
+    if (!r || r.type !== 'IMPORTED_SCHEME_ASSIGN') throw new NotFoundError('This request was not found.');
+    if (r.raisedBy !== actor.staffId && !can(actor, 'importedLoans.assignScheme', { branchId: r.branchId })) throw new ForbiddenError();
+    if (r.status !== 'COMPLETED') throw new ConflictError('A second MD has not confirmed this scheme yet.');
+    const d = importedSchemeAssignRequestDataSchema.parse(r.data);
+    const [l] = await tx.select().from(loans).where(eq(loans.id, d.loanId)).for('update');
+    if (!l) throw new NotFoundError('This loan was not found.');
+    await assertAssignable(tx, l, d.schemeId, d.schemeVersion);
+    await tx.update(loans).set({ schemeId: d.schemeId, schemeVersion: d.schemeVersion, openingAnchor: d.openingAnchor }).where(eq(loans.id, l.id));
+    await tx.insert(customerEvents).values({
+      customerId: l.customerId, kind: 'IMPORTED_SCHEME_ASSIGNED', actorStaffId: actor.staffId, entityType: 'loan', entityId: l.id,
+      summary: toAuditJson({ subHead: l.subHead, ref: r.ref, schemeVersion: d.schemeVersion, openingAnchor: d.openingAnchor }) as Record<string, unknown>,
+    });
+    await recordAudit(tx, {
+      actorStaffId: actor.staffId, action: 'loan.imported_scheme_assigned', entityType: 'loan', entityId: l.id,
+      before: { schemeId: null, schemeVersion: null, openingAnchor: null },
+      after: { requestId: r.id, ref: r.ref, schemeId: d.schemeId, schemeVersion: d.schemeVersion, openingAnchor: d.openingAnchor }, reason: d.reason, ip: actor.ip,
+    });
+    return { loanId: l.id };
+  });
 }

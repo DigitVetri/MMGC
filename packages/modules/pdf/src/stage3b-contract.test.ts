@@ -41,9 +41,9 @@ describe('decision 6.2: booking never uses an incomplete FINAL', () => {
     });
     expect(await agreementForBooking(t.db, 'en')).toBeNull();
   });
-  it('the preview of a 3b kind goes to its track renderer (stub until the track lands)', async () => {
+  it('the preview of a 3b kind goes to its track renderer (track A: the payment receipt, always DRAFT)', async () => {
     const md = await makeStaff(t.db, { roles: ['MD'] });
-    await expect(previewTemplate(t.db, md.actor, { kind: 'PAYMENT_RECEIPT', language: 'en', body: '## Receipt\n\nReceived {{amountPaid}}.' }))
-      .rejects.toThrow(/not implemented: 3b-a/);
+    const pdf = await previewTemplate(t.db, md.actor, { kind: 'PAYMENT_RECEIPT', language: 'en', body: '## Receipt\n\nReceived {{amountPaid}}.' });
+    expect(Buffer.from(pdf.slice(0, 5)).toString('latin1')).toBe('%PDF-');
   });
 });
