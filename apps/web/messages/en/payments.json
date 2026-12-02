@@ -4,18 +4,215 @@
   "detailTitle": "Receipt",
   "panel": {
     "title": "Take a payment",
-    "placeholder": "Taking a payment comes with Stage 3b (payments)."
+    "waitingForScheme": "This loan came in from MMGC’s Excel files and has no scheme yet. Nothing can be done on it (payments, interest, closing) until an MD assigns its scheme.",
+    "askMd": "Ask an MD to assign the scheme on the Imported loans page.",
+    "todayLink": "Today’s receipts"
   },
   "credit": {
     "title": "Customer credit",
-    "placeholder": "Credit held for this customer appears here (Stage 3b payments)."
+    "none": "No credit held for this customer.",
+    "inConcern": "Credit in {concern}",
+    "rule": "Credit comes from money paid above what a loan owed. It can be used on one of the customer’s loans (with approval) or refunded.",
+    "status": {
+      "PENDING": "Waiting for approval",
+      "RETURNED": "Returned for changes",
+      "COMPLETED": "Approved"
+    },
+    "adjustmentLine": "{ref}: use credit on loan {loan},",
+    "refundLine": "{ref}: refund,",
+    "apply": "Use the credit on the loan now",
+    "applyConfirm": "Yes, use it",
+    "adjustTitle": "Use credit on a loan",
+    "adjustSubmit": "Ask for approval",
+    "toLoan": "Loan",
+    "chooseLoan": "Choose the loan",
+    "reason": "Reason",
+    "refundTitle": "Refund credit to the customer",
+    "refundSubmit": "Ask for approval",
+    "concern": "Company",
+    "chooseConcern": "Choose the company",
+    "refundMode": "Refund by",
+    "history": "Credit history",
+    "source": {
+      "PAYMENT_EXCESS": "Extra paid",
+      "ADJUSTMENT": "Used on a loan",
+      "REFUND": "Refunded",
+      "REVERSAL": "Payment reversed"
+    },
+    "adjustmentRaised": "Request {ref} sent for approval.",
+    "adjustmentApplied": "The credit is used on the loan.",
+    "refundRaised": "Refund request {ref} sent for approval. Accounts pays it out after approval.",
+    "placeholder": "Credit held for this customer appears here."
   },
   "settings": {
     "title": "Payments",
-    "desc": "How far back a payment may be dated, the UPI id for the receipt QR, when interest income is recorded, and how interest on a corrected opening balance of an imported loan is charged. Each must be set by an MD. (What happens to an overpayment is the customer’s choice at the counter, every time.)"
+    "desc": "How far back a payment may be dated, the UPI id for the receipt QR, when interest income is recorded, and how interest on a corrected opening balance of an imported loan is charged. Each must be set by an MD. (What happens to an overpayment is the customer’s choice at the counter, every time.)",
+    "labels": {
+      "payments_backdate": "How many days back a payment may be dated (with approval)",
+      "payments_upiVpa": "MMGC’s UPI id for the QR on receipts",
+      "ledger_interestRecognition": "When interest income is recorded in the books",
+      "servicing_openingCorrection": "Interest on a corrected opening balance of an imported loan"
+    },
+    "waits": {
+      "payments_backdate": "Until set, back-dated payment requests are refused.",
+      "payments_upiVpa": "Until set, receipts are printed without the UPI QR.",
+      "ledger_interestRecognition": "Until set, interest income is recorded only when it is paid (no month-end entries). Ask your CA.",
+      "servicing_openingCorrection": "Until set, opening-balance corrections are refused."
+    },
+    "options": {
+      "ON_SETTLEMENT_ONLY": "Only when interest is paid or settled",
+      "ON_SETTLEMENT_AND_MONTH_END": "When paid, and also at every month end",
+      "CATCH_UP_DUE_ON_CORRECTION_DATE": "Catch-up interest falls due on the correction date",
+      "REDERIVED_FROM_IMPORT": "Re-work interest from the import date as if the balance had been right"
+    },
+    "notSet": "Not set",
+    "set": "Set",
+    "reason": "Reason for the change (optional)",
+    "save": "Save",
+    "wholeDays": "Enter a whole number of days.",
+    "choose": "Choose one option."
   },
   "actionItems": {
     "backdateApproved": "The back-dated payment {ref} on loan {subHead} is approved. Post it now.",
     "creditHeld": "{customer} has credit of {amount} in {concern}. Use it on a loan or refund it."
+  },
+  "subtitleOn": "Receipts at your branch on {date}.",
+  "modes": {
+    "CASH": "Cash",
+    "UPI": "UPI",
+    "BANK": "Bank transfer"
+  },
+  "buckets": {
+    "INTEREST": "Interest",
+    "PENAL": "Penal interest",
+    "FEES": "Fees",
+    "PRINCIPAL": "Principal",
+    "EXCESS": "Extra (more than the loan owes)"
+  },
+  "form": {
+    "amount": "Amount received (₹)",
+    "amountHint": "In rupees, for example 2500 or 2500.50.",
+    "showSplit": "Show the split",
+    "splitTitle": "How this payment is split",
+    "explain": "Explain these figures",
+    "paysOff": "This amount pays the whole loan off. Close the loan instead, so the closing rules and the hand-back of the gold apply.",
+    "closeLink": "Close loan",
+    "excessLegend": "The customer paid more than the loan owes. Ask the customer what to do with the extra:",
+    "excess": {
+      "CUSTOMER_CREDIT": "Keep it as credit for the customer",
+      "REFUND": "Refund it to the customer"
+    },
+    "excessAgain": "Ask the customer and choose one before you confirm. This is asked every time.",
+    "mode": "How did the customer pay?",
+    "cashBlocked": "Cash of this amount is over MMGC’s cash limit and will be refused. Take it by UPI or bank transfer.",
+    "reference": "UTR / reference",
+    "referenceOptional": "UTR / reference (UPI or bank only)",
+    "referenceHint": "6 to 40 letters or digits, as on the customer’s payment screen. Leave empty for cash.",
+    "bankAccount": "MMGC bank account the money came into",
+    "chooseBank": "Choose the account",
+    "chooseMode": "Choose how",
+    "confirm": "Confirm and record the payment",
+    "posted": "Payment recorded. Receipt {receipt}.",
+    "openReceipt": "Open receipt {receipt}",
+    "quoteFirst": "Show the split first, then confirm."
+  },
+  "list": {
+    "date": "Day",
+    "show": "Show",
+    "total": "Total received",
+    "caption": "Receipts on {date}",
+    "receipt": "Receipt",
+    "loan": "Loan",
+    "customer": "Customer",
+    "mode": "Paid by",
+    "amount": "Amount",
+    "receivedBy": "Received by",
+    "reversed": "Reversed",
+    "empty": "No receipts on this day yet."
+  },
+  "detail": {
+    "heading": "Receipt {receipt}",
+    "loan": "Loan {loan}",
+    "openLoan": "Open the loan",
+    "notFound": "This receipt was not found, or it belongs to another branch.",
+    "back": "Back to today’s receipts",
+    "reversed": "This payment was reversed. The loan owes again what this payment had paid.",
+    "amountTitle": "Amount received",
+    "date": "Date",
+    "mode": "Paid by",
+    "reference": "UTR / reference",
+    "receivedBy": "Received by",
+    "splitTitle": "What it paid",
+    "excessCredit": "Kept as the customer’s credit",
+    "excessRefund": "To be refunded to the customer (held as credit until refunded)"
+  },
+  "receipt": {
+    "title": "Receipt",
+    "download": "Download the receipt (PDF)",
+    "preparing": "The receipt is being prepared",
+    "prepareNow": "Prepare it now",
+    "ready": "The receipt is ready.",
+    "whatsapp": "Send on WhatsApp",
+    "noWhatsapp": "No WhatsApp number on file for this customer."
+  },
+  "wa": {
+    "en": "Dear {name}, we received {amount} on {date} for your gold loan {loan}. Receipt {receipt}. Thank you.",
+    "ta": "அன்புள்ள {name}, உங்கள் நகைக் கடன் {loan}க்கு {date} அன்று {amount} பெற்றுக்கொண்டோம். ரசீது {receipt}. நன்றி."
+  },
+  "reversal": {
+    "title": "Reverse this payment",
+    "desc": "Use this only when the payment was recorded by mistake (wrong loan, wrong amount, money not received). An MD approves; then the payment is undone in the loan and the books.",
+    "reason": "Why it must be reversed",
+    "request": "Ask for the reversal",
+    "raised": "Reversal request {ref} sent for approval.",
+    "waiting": "Reversal request {ref} is waiting for approval.",
+    "apply": "Reverse the payment now",
+    "applyConfirm": "Yes, reverse it",
+    "done": "The payment is reversed."
+  },
+  "backdate": {
+    "title": "Record a payment received on an earlier day",
+    "desc": "For money received on an earlier day that was not recorded then. It needs approval; after that, record it here exactly as approved.",
+    "date": "Day the money was received",
+    "reason": "Why it was not recorded that day",
+    "submit": "Ask for approval",
+    "raised": "Back-dated payment request {ref} sent for approval.",
+    "approvedTitle": "Approved back-dated payments to record",
+    "approvedLine": "{ref}: received on {date} by {mode},",
+    "post": "Record this payment",
+    "postConfirm": "Yes, record it"
+  },
+  "summary": {
+    "title": "Request details",
+    "receipt": "Receipt",
+    "amount": "Amount",
+    "loan": "Loan",
+    "reason": "Reason",
+    "date": "Day received",
+    "mode": "Paid by",
+    "split": "Split as approved",
+    "scheme": "Scheme",
+    "anchor": "Interest after the import counts months from",
+    "anchors": {
+      "AS_OF_DATE": "The Excel file’s as-of date",
+      "ORIGINAL_LOAN_DATE": "The loan’s original date"
+    },
+    "direction": "Correction",
+    "directions": {
+      "UP": "The opening balance was too low: increase it",
+      "DOWN": "The opening balance was too high: reduce it"
+    },
+    "principal": "Principal",
+    "interest": "Interest",
+    "correctionInterestLabel": "Interest on the corrected balance",
+    "correctionInterest": {
+      "CATCH_UP_DUE_ON_CORRECTION_DATE": "Catch-up interest falls due on the correction date",
+      "REDERIVED_FROM_IMPORT": "Re-worked from the import date as if correct from the start"
+    },
+    "reversalEffect": "On approval, the payment is undone in the loan and the books. Interest then counts as if it had not been paid.",
+    "openReceipt": "Open the receipt",
+    "adjustmentEffect": "On approval, this much of the customer’s credit pays the loan (interest first, as the scheme says).",
+    "refundEffect": "On approval, Accounts prepares the refund and a second person checks it before the money is paid.",
+    "assignEffect": "On approval, the loan uses this scheme from the import onwards, and it can then be serviced."
   }
 }
