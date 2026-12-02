@@ -26,9 +26,10 @@ test('part release: tick the chain → ₹50,450.00 needed → OH approves with 
   await expect(quote).toContainText('₹50,450.00');
   await page.getByRole('button', { name: 'Ask for approval' }).click();
   await page.getByRole('button', { name: /Ask for approval — ₹50,450.00/ }).click();
-  const sent = page.getByText(/Part release (REQ\S+|\S+) sent for approval/);
+  // The picker's "sent" message, or — once the page refreshes with the request — its "waiting for approval" notice.
+  const sent = page.getByText(/Part release \S+ (sent for approval|is waiting for approval)/).first();
   await expect(sent).toBeVisible();
-  const ref = /Part release (\S+) sent/.exec((await sent.textContent())!)![1]!;
+  const ref = /Part release (\S+) (sent|is waiting)/.exec((await sent.textContent())!)![1]!;
   await logout(page);
 
   await loginAs(page, E2E.oh);
