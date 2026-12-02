@@ -292,6 +292,22 @@ export async function freezeLotInTx(
 }
 
 /**
+ * Lifts a lot's open freeze for an approved unfreeze request (final review minor 5: only the kernel writes lot state):
+ * the freeze row closed by the request, gold_lots unfrozen and — for an approved reference correction — its new
+ * reference. The caller (decideUnfreeze) has locked the lot and the freeze, checked the two people and written the
+ * REFERENCE_CORRECTION lot change first; the DB guards check the rest. Writes no audit row (the caller's is last).
+ */
+export async function unfreezeLotInTx(tx: Tx, input: {
+  lotId: string; freezeId: string; requestId: string; at: Date; reference: { grossMg: number; netMg: number; photoKeys: string[] } | null;
+}): Promise<void> {
+  await tx.update(goldLotFreezes).set({ unfrozenByRequestId: input.requestId, unfrozenAt: input.at }).where(eq(goldLotFreezes.id, input.freezeId));
+  await tx.update(goldLots).set({
+    frozen: false, frozenReason: null, frozenAt: null, frozenBy: null, version: sql`${goldLots.version} + 1`,
+    ...(input.reference ? { referenceGrossMg: input.reference.grossMg, referenceNetMg: input.reference.netMg, referencePhotoKeys: input.reference.photoKeys } : {}),
+  }).where(eq(goldLots.id, input.lotId));
+}
+
+/**
  * Refuses a move the lot cannot make (call it with the lot locked): RELEASED; a purpose whose stage has not landed
  * (custodyReleaseGate null → "This comes with Stage 3b / 5 / 7"); frozen except a VERIFICATION (the DB also requires the
  * designated OH); a VERIFICATION of a lot that is not frozen; an open hand-over already waiting.

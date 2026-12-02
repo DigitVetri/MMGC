@@ -8,7 +8,7 @@
 // Lock order (binding): gold lot (lockLot) → freeze row → unfreeze request → audit row last.
 import { randomUUID } from 'node:crypto';
 import {
-  actionItems, and, auditLog, custodyEvents, custodyHandovers, desc, eq, goldLotChanges, goldLotFreezes, goldLotUnfreezeRequests, goldLots, gt, isNull,
+  actionItems, and, auditLog, custodyEvents, custodyHandovers, desc, eq, goldLotChanges, goldLotFreezes, goldLotUnfreezeRequests, gt, isNull,
   lockerAuditItems, lockerAudits, sql, type DbOrTx, type Tx,
 } from '@mmgc/db';
 import {
@@ -20,7 +20,7 @@ import {
   type Actor,
 } from '@mmgc/platform';
 import { lotVisible, requireDevice, settingNotSet } from './a-common';
-import { custodySetting, freezeLotInTx, lockLot, recordCustodyEventInTx } from './core';
+import { custodySetting, freezeLotInTx, lockLot, recordCustodyEventInTx, unfreezeLotInTx } from './core';
 import type { FreezeResult, LockedLot, RecordedCustodyEvent, UnfreezeDecisionResult, UnfreezeProposal } from './types';
 
 type Freeze = typeof goldLotFreezes.$inferSelect;
@@ -255,13 +255,12 @@ export async function decideUnfreeze(db: DbOrTx, actor: Actor, input: unknown): 
           unfreezeRequestId: req!.id, reason: req!.referenceCorrectionReason!, recordedBy: req!.proposedBy, confirmedBy: actor.staffId,
         });
       }
-      await tx.update(goldLotFreezes).set({ unfrozenByRequestId: req!.id, unfrozenAt: now }).where(eq(goldLotFreezes.id, freeze.id));
-      await tx.update(goldLots).set({
-        frozen: false, frozenReason: null, frozenAt: null, frozenBy: null, version: sql`${goldLots.version} + 1`,
-        ...(correction ? {
-          referenceGrossMg: req!.proposedReferenceGrossMg!, referenceNetMg: req!.proposedReferenceNetMg!, referencePhotoKeys: req!.proposedReferencePhotoKeys!,
-        } : {}),
-      }).where(eq(goldLots.id, lot.id));
+      await unfreezeLotInTx(tx, {
+        lotId: lot.id, freezeId: freeze.id, requestId: req!.id, at: now,
+        reference: correction
+          ? { grossMg: req!.proposedReferenceGrossMg!, netMg: req!.proposedReferenceNetMg!, photoKeys: req!.proposedReferencePhotoKeys! }
+          : null,
+      });
       for (const role of ['OH', 'MD']) await completeActionItemsByDedupeKey(tx, `custody.lotFrozen:${freeze.id}:${role}`, actor.staffId);
       // R2: the alerts raised on an already-frozen lot — track B's "not found in a surprise audit"
       // (custody.auditMissing:<item>:<role>) and a later staff flag (custody.lotFlagged:<flag>:<role>).
