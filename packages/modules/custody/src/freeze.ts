@@ -7,7 +7,8 @@
 //
 // Lock order (binding): gold lot (lockLot) → freeze row → unfreeze request → audit row last.
 import {
-  and, custodyEvents, custodyHandovers, desc, eq, goldLotChanges, goldLotFreezes, goldLotUnfreezeRequests, goldLots, isNull, sql, type DbOrTx, type Tx,
+  actionItems, and, custodyEvents, custodyHandovers, desc, eq, goldLotChanges, goldLotFreezes, goldLotUnfreezeRequests, goldLots, gt, isNull,
+  lockerAuditItems, lockerAudits, sql, type DbOrTx, type Tx,
 } from '@mmgc/db';
 import {
   decideUnfreezeInputSchema, designateVerificationInputSchema, flagLotInputSchema, isCustodyPhotoKey, proposeUnfreezeInputSchema,
@@ -40,6 +41,30 @@ async function involvedStaff(tx: DbOrTx, freeze: Freeze): Promise<Set<string>> {
     .where(eq(custodyHandovers.id, freeze.handoverId));
   return new Set([h?.giver, h?.receiver].filter((x): x is string => Boolean(x)));
 }
+
+/** Why a verification weighing no longer stands for its lot (R2, re-review of track B): null while it is the latest fact. */
+export type StaleVerification = { kind: 'LATER_WEIGHING' } | { kind: 'NOT_FOUND_IN_AUDIT'; auditRef: string };
+
+/**
+ * R2: a proposal stands on its verification weighing only while nothing newer is known about the lot — no custody event
+ * after it (a later weighing, by audit or verification) and no surprise audit that recorded the lot "not found" after it.
+ * Otherwise the OH must weigh it again and propose on the new weighing; the MD cannot approve the old proposal.
+ * (Today the DB already keeps "not found" from following a verification — a verified lot is with the OH, and MISSING is
+ * only for a lot recorded in the branch's lockers — so the audit check is the backstop if a later stage changes that.)
+ */
+export async function staleVerification(db: DbOrTx, lotId: string, eventId: string): Promise<StaleVerification | null> {
+  const [e] = await db.select({ seq: custodyEvents.seq, at: custodyEvents.createdAt }).from(custodyEvents).where(eq(custodyEvents.id, eventId));
+  if (!e) return { kind: 'LATER_WEIGHING' };
+  const [later] = await db.select({ id: custodyEvents.id }).from(custodyEvents).where(and(eq(custodyEvents.lotId, lotId), gt(custodyEvents.seq, e.seq))).limit(1);
+  if (later) return { kind: 'LATER_WEIGHING' };
+  const [missing] = await db.select({ ref: lockerAudits.ref }).from(lockerAuditItems).innerJoin(lockerAudits, eq(lockerAudits.id, lockerAuditItems.auditId))
+    .where(and(eq(lockerAuditItems.lotId, lotId), eq(lockerAuditItems.result, 'MISSING'), gt(lockerAuditItems.recordedAt, e.at))).limit(1);
+  return missing ? { kind: 'NOT_FOUND_IN_AUDIT', auditRef: missing.ref } : null;
+}
+
+const staleMessage = (lotNo: string, s: StaleVerification) => (s.kind === 'LATER_WEIGHING'
+  ? `Lot ${lotNo} was weighed again after this verification weighing: propose on the latest weighing.`
+  : `Lot ${lotNo} was not found in surprise audit ${s.auditRef} after this weighing: find it and weigh it again.`);
 
 /** custody.freeze.flag — STAFF_FLAG freeze with a note (flagLotInputSchema), through freezeLotInTx. */
 export async function flagLot(db: DbOrTx, actor: Actor, input: unknown): Promise<FreezeResult> {
@@ -137,6 +162,8 @@ export async function proposeUnfreeze(db: DbOrTx, actor: Actor, input: unknown):
     if (!e || e.lotId !== lot.id || e.kind !== 'VERIFICATION_WEIGH' || e.at < freeze.raisedAt) {
       throw new ValidationError('Weigh the lot for verification (after it was frozen) before proposing the unfreeze.', { verificationEventId: 'Weigh it first' });
     }
+    const stale = await staleVerification(tx, lot.id, e.id);
+    if (stale) throw new ValidationError(staleMessage(lot.lotNo, stale), { verificationEventId: 'Weigh it again' });
     const [open] = await tx.select({ id: goldLotUnfreezeRequests.id }).from(goldLotUnfreezeRequests)
       .where(and(eq(goldLotUnfreezeRequests.freezeId, freeze.id), isNull(goldLotUnfreezeRequests.decision)));
     if (open) throw new ConflictError(`An unfreeze of lot ${lot.lotNo} is already waiting for an MD.`);
@@ -188,6 +215,11 @@ export async function decideUnfreeze(db: DbOrTx, actor: Actor, input: unknown): 
       throw new ForbiddenError('You were part of the hand-over that froze this lot, so another MD must decide.');
     }
     const correction = req!.proposedReferenceGrossMg !== null;
+    if (v.decision === 'APPROVE') {
+      // R2: approve only what the proposal stood on; anything newer about the lot needs a new weighing and proposal.
+      const stale = await staleVerification(tx, lot.id, req!.verificationEventId);
+      if (stale) throw new ConflictError(`${staleMessage(lot.lotNo, stale)} Reject this request; the OH proposes again.`);
+    }
     if (v.decision === 'APPROVE' && correction) {
       if (!unfreeze.allowReferenceCorrection) throw new ValidationError('The MDs no longer allow reference corrections: reject this request and ask the OH to propose again.');
       if ((v.note ?? '').length < 3) throw new ValidationError('Write why the reference weight is corrected (at least 3 characters).', { note: 'Write the reason' });
@@ -212,6 +244,10 @@ export async function decideUnfreeze(db: DbOrTx, actor: Actor, input: unknown): 
         } : {}),
       }).where(eq(goldLots.id, lot.id));
       for (const role of ['OH', 'MD']) await completeActionItemsByDedupeKey(tx, `custody.lotFrozen:${freeze.id}:${role}`, actor.staffId);
+      // R2: the "not found in a surprise audit" alerts track B raises on an already-frozen lot (custody.auditMissing:<item>:<role>).
+      const missing = await tx.select({ key: actionItems.dedupeKey }).from(actionItems)
+        .where(and(eq(actionItems.entityId, lot.id), sql`${actionItems.dedupeKey} LIKE 'custody.auditMissing:%'`, isNull(actionItems.doneAt)));
+      for (const { key } of missing) if (key) await completeActionItemsByDedupeKey(tx, key, actor.staffId);
     }
     await recordAudit(tx, {
       actorStaffId: actor.staffId, action: v.decision === 'APPROVE' ? 'custody.unfreeze_approved' : 'custody.unfreeze_rejected', entityType: 'gold_lot',

@@ -4,16 +4,17 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import {
-  actionItems, and, auditLog, createDb, custodyEvents, desc, eq, goldLotChanges, goldLotFreezes, goldLotUnfreezeRequests, goldLots, isNull, settings,
+  actionItems, and, auditLog, createDb, custodyEvents, desc, eq, goldLotChanges, goldLotFreezes, goldLotUnfreezeRequests, goldLots, isNull, lockerAuditItems, settings,
 } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { custodyPhotoS3Key } from '@mmgc/domain';
-import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '@mmgc/platform';
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError, createActionItem } from '@mmgc/platform';
 import { makeStaff } from '@mmgc/platform/testing';
+import { getFreezePage } from './a-pages';
 import { custodyConsistencyViolations } from './core';
 import { decideUnfreeze, designateVerification, flagLot, proposeUnfreeze, weighForVerification } from './freeze';
 import { receiveHandover, startHandover } from './handover';
-import { lotAtCounter, setTolerance, setupCustodyWorld, type CustodyWorld } from './test-support/world';
+import { lotAtCounter, setTolerance, setupCustodyWorld, startedAuditItem, type CustodyWorld } from './test-support/world';
 
 let t: TestDb;
 let w: CustodyWorld;
@@ -163,6 +164,51 @@ describe('proposeUnfreeze / decideUnfreeze', () => {
     const back = await startHandover(t.db, w.oh.actor, { lotId: lot.id, purpose: 'TRANSFER', to: { kind: 'LOCATION', locationId: w.locker1Id, staffId: w.locker1.id }, geo: HERE });
     const r = await receiveHandover(t.db, w.locker1.actor, { handoverId: back.handoverId, weighedGrossGrams: '10.130', photoKeys: [photo(lot.id, back.handoverId)], geo: HERE });
     expect(r.status).toBe('RECEIVED_FROZEN'); // the reference was not corrected: 120 mg light freezes again
+    expect(await custodyConsistencyViolations(t.db)).toEqual([]);
+  });
+
+  it('R2: a proposal whose verification weighing is no longer the latest fact cannot be approved — the MD rejects it, the OH proposes on the new weighing', async () => {
+    const { lot, freezeId } = await frozenWithOh();
+    const note = 'Re-weighed on the branch scale; checking the intake scale calibration.';
+    const vw1 = await weighForVerification(t.db, w.oh.actor, { freezeId, weighedGrossGrams: '10.130', photoKeys: [photo(lot.id, freezeId)], geo: NO_GEO });
+    const p1 = await proposeUnfreeze(t.db, w.oh2.actor, { freezeId, investigationNote: note, verificationEventId: vw1.eventId });
+    // A new fact after the proposal: the lot is weighed again (here 30 mg lighter still).
+    const vw2 = await weighForVerification(t.db, w.oh.actor, { freezeId, weighedGrossGrams: '10.100', photoKeys: [photo(lot.id, freezeId)], geo: NO_GEO });
+    await expect(decideUnfreeze(t.db, w.md.actor, { requestId: p1.requestId, decision: 'APPROVE' })).rejects.toThrow(/weighed again after this verification.*Reject this request/s);
+    // The freeze page tells the MD the same (only Reject is offered for a stale proposal).
+    expect((await getFreezePage(t.db, w.md.actor, freezeId)).requests[0]).toMatchObject({ id: p1.requestId, stale: { kind: 'LATER_WEIGHING' } });
+    expect(await lotRow(lot.id)).toMatchObject({ frozen: true });
+    expect((await t.db.select().from(goldLotUnfreezeRequests).where(eq(goldLotUnfreezeRequests.id, p1.requestId)))[0]).toMatchObject({ decision: null });
+    // The stale proposal is closed by the MD's reject; a new one must name the latest weighing.
+    await decideUnfreeze(t.db, w.md.actor, { requestId: p1.requestId, decision: 'REJECT', note: 'Weighed again since: propose on the latest weighing.' });
+    await expect(proposeUnfreeze(t.db, w.oh2.actor, { freezeId, investigationNote: note, verificationEventId: vw1.eventId })).rejects.toThrow(/weighed again after this verification/);
+    const p2 = await proposeUnfreeze(t.db, w.oh2.actor, { freezeId, investigationNote: note, verificationEventId: vw2.eventId });
+    expect(await decideUnfreeze(t.db, w.md.actor, { requestId: p2.requestId, decision: 'APPROVE' })).toMatchObject({ unfrozen: true });
+    expect(await custodyConsistencyViolations(t.db)).toEqual([]);
+  });
+
+  it('R2: a frozen lot recorded "not found" in a surprise audit unfreezes only after it is found and weighed; the not-found alerts close on unfreeze', async () => {
+    const { lot, freezeId } = await frozenInLocker();
+    const itemId = await startedAuditItem(t.db, w, lot.id, w.locker2);
+    // Track B's markAuditLotMissing on an already-frozen lot: the finding + the OH / MD alerts (no new freeze: one open freeze per lot).
+    const missingAt = new Date();
+    await t.db.update(lockerAuditItems).set({ result: 'MISSING', note: 'Not in locker 1', recordedBy: w.locker2.id, recordedAt: missingAt })
+      .where(eq(lockerAuditItems.id, itemId));
+    for (const role of ['OH', 'MD'] as const) {
+      await createActionItem(t.db, {
+        kind: 'custody.lotFrozen', entityType: 'gold_lot', entityId: lot.id, href: `/custody/lots/${lot.id}`, params: { lotNo: lot.lotNo },
+        assigneeRole: role, ...(role === 'OH' ? { branchId: w.branchId } : {}), dedupeKey: `custody.auditMissing:${itemId}:${role}`,
+      });
+    }
+    // Found: the Locker person hands it to the designated OH, who weighs it on receipt (a VERIFICATION_WEIGH after the "not found").
+    await designateVerification(t.db, w.oh2.actor, { freezeId });
+    const v = await startHandover(t.db, w.locker1.actor, { lotId: lot.id, purpose: 'VERIFICATION', to: { kind: 'STAFF', staffId: w.oh2.id }, geo: HERE });
+    const r = await receiveHandover(t.db, w.oh2.actor, { handoverId: v.handoverId, weighedGrossGrams: '10.200', photoKeys: [photo(lot.id, v.handoverId)], geo: HERE });
+    const p = await proposeUnfreeze(t.db, w.oh.actor, { freezeId, investigationNote: 'Found in locker 2 by mistake; weighed, 50 mg light as at receipt.', verificationEventId: r.eventId });
+    // Still open before the decision; closed with the unfreeze.
+    expect(await openItems(`custody.auditMissing:${itemId}:MD`)).toHaveLength(1);
+    await decideUnfreeze(t.db, w.md.actor, { requestId: p.requestId, decision: 'APPROVE' });
+    for (const role of ['OH', 'MD']) expect(await openItems(`custody.auditMissing:${itemId}:${role}`)).toEqual([]);
     expect(await custodyConsistencyViolations(t.db)).toEqual([]);
   });
 

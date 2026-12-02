@@ -12,7 +12,7 @@ import {
 import { ALL_BRANCH_ROLES, NotFoundError, assertCan, can, rolesWith, type Actor } from '@mmgc/platform';
 import { isRunnerOnly, lotScope, lotVisible, mayReceiveAt, pendingForMe, staffInfo } from './a-common';
 import { custodySettings } from './core';
-import { latestVerificationWeigh } from './freeze';
+import { latestVerificationWeigh, staleVerification, type StaleVerification } from './freeze';
 import { handoverRows, lotRows } from './handover';
 import type { HandoverRow, LotRow } from './types';
 
@@ -157,6 +157,8 @@ export interface FreezePage {
   requests: {
     id: string; proposedByName: string; proposedAt: Date; investigationNote: string; correction: { grossMg: number; netMg: number; photoCount: number; reason: string } | null;
     decision: UnfreezeDecision | null; decidedByName: string | null; decidedAt: Date | null; decisionNote: string | null;
+    /** R2: a pending proposal whose weighing is no longer the latest fact about the lot (the MD may only reject it). */
+    stale: StaleVerification | null;
   }[];
   can: {
     designate: boolean;
@@ -198,16 +200,20 @@ export async function getFreezePage(db: DbOrTx, actor: Actor, freezeId: string):
     investigationNote: goldLotUnfreezeRequests.investigationNote, gross: goldLotUnfreezeRequests.proposedReferenceGrossMg, net: goldLotUnfreezeRequests.proposedReferenceNetMg,
     photos: goldLotUnfreezeRequests.proposedReferencePhotoKeys, reason: goldLotUnfreezeRequests.referenceCorrectionReason, decision: goldLotUnfreezeRequests.decision,
     decidedByName: decider.name, decidedAt: goldLotUnfreezeRequests.decidedAt, decisionNote: goldLotUnfreezeRequests.decisionNote,
+    verificationEventId: goldLotUnfreezeRequests.verificationEventId,
   }).from(goldLotUnfreezeRequests)
     .innerJoin(proposer, eq(proposer.id, goldLotUnfreezeRequests.proposedBy))
     .leftJoin(decider, eq(decider.id, goldLotUnfreezeRequests.decidedBy))
     .where(eq(goldLotUnfreezeRequests.freezeId, f.id)).orderBy(desc(goldLotUnfreezeRequests.proposedAt));
   const s = await custodySettings(db);
   const open = !f.unfrozenAt;
-  const verification = open ? await latestVerificationWeigh(db, { lotId: f.lotId, raisedAt: f.raisedAt }) : null;
+  const latest = open ? await latestVerificationWeigh(db, { lotId: f.lotId, raisedAt: f.raisedAt }) : null;
+  // R2: a weighing a later fact overtook (e.g. "not found" in a surprise audit) cannot carry a proposal.
+  const verification = latest && !(await staleVerification(db, f.lotId, latest.id)) ? latest : null;
   const involved = new Set([f.giver, f.receiver].filter(Boolean));
   const excluded = Boolean(s.unfreeze?.excludeInvolvedStaff) && involved.has(actor.staffId);
   const pending = reqs.find((r) => r.decision === null);
+  const pendingStale = pending && open ? await staleVerification(db, f.lotId, pending.verificationEventId) : null;
   let proposeBlocked: FreezePage['proposeBlocked'] = null;
   if (!s.unfreeze) proposeBlocked = 'SETTING_UNSET';
   else if (excluded) proposeBlocked = 'INVOLVED';
@@ -235,6 +241,7 @@ export async function getFreezePage(db: DbOrTx, actor: Actor, freezeId: string):
       id: r.id, proposedByName: r.proposedByName, proposedAt: r.proposedAt, investigationNote: r.investigationNote,
       correction: r.gross !== null ? { grossMg: r.gross, netMg: r.net!, photoCount: r.photos?.length ?? 0, reason: r.reason ?? '' } : null,
       decision: r.decision, decidedByName: r.decidedByName, decidedAt: r.decidedAt, decisionNote: r.decisionNote,
+      stale: r === pending ? pendingStale : null,
     })),
     can: {
       designate: open && verifyHere && !f.designatedOhId,
