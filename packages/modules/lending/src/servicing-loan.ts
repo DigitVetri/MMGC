@@ -99,7 +99,10 @@ export async function servicingScheme(db: DbOrTx, loan: ServicingLoan): Promise<
   return stored;
 }
 
-/** The engine options of this loan: an imported loan's opening anchor (the MD's choice); never partMonthAfterByDays (AM-15). */
+/**
+ * The engine options of this loan: an imported loan's opening anchor (the MD's choice); never the part-month option
+ * (that rule comes from the scheme version, AM-15).
+ */
 export function servicingOptionsOf(loan: ServicingLoan): ServicingOptions {
   if (loan.source !== 'IMPORT') return {};
   if (loan.openingAnchor === null) {
