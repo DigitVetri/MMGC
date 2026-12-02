@@ -54,7 +54,7 @@ describe('dates and messages', () => {
   it('every reason code the server stores has a message on the phone and on the board', () => {
     const codes = ['HANDOVER_CANCELLED', 'HANDOVER_TAKEN', 'LOT_FROZEN', 'LOT_MOVED', 'REFERENCE_CHANGED', 'LOT_HAS_OPEN_HANDOVER', 'LOT_NOT_HELD',
       'REFUSED_BY_DATABASE', 'NOT_FOR_YOU', 'UNKNOWN_HANDOVER', 'UNKNOWN_LOT', 'NOT_A_FIELD_LEG', 'NEEDS_SIGNAL', 'FORBIDDEN', 'LOCATION_REFUSED',
-      'LOCATION_REASON_MISSING', 'LOCATION_NOT_TAKEN'];
+      'LOCATION_REASON_MISSING', 'LOCATION_NOT_TAKEN', 'PHOTOS_REFUSED'];
     for (const c of codes) {
       expect(field.reasons, c).toHaveProperty(c);
       expect(transit.conflicts.reasons, c).toHaveProperty(c);

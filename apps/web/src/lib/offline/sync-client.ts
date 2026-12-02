@@ -2,6 +2,7 @@
 //  1. each step's photos go up first through track A's POST /custody/photos (multipart: file, lotId, scopeId,
 //     idempotencyKey → { ok, key }); a photo already stored is never sent again (its key is kept on the phone);
 //  2. the steps whose photos are stored go to POST /custody/sync (JSON, same-origin, the session) — at most 50 a time;
+//     a receipt whose photo the server refused for good goes too, flagged `photosRefused` without photos (review C1);
 //  3. a step the server recorded (APPLIED, CONFLICT — sent to the OH —, REJECTED) leaves the queue and its outcome is
 //     kept to show; a step the server holds back (a setting to set, try again) and every later one stay queued.
 // No signal, an ended sign-in or a server error never loses a step: it stays queued and is tried again.
@@ -67,11 +68,16 @@ async function uploadPhoto(doFetch: typeof fetch, photo: QueuedPhoto): Promise<U
   return { ok: false, stop, message: body?.message ?? null, definitive: stop === 'REFUSED' };
 }
 
-/** The step as the server takes it, with the stored photo keys of a receipt. */
-function wireStep(a: QueuedAction, photoKeys: string[]) {
+/**
+ * The step as the server takes it, with the stored photo keys of a receipt. `photosRefused`: the photo route refused this
+ * receipt's photo for good — the step still goes, without photos and flagged, so the server records it (a conflict or a
+ * rejection sent to the OH): gold the runner holds is never left unrecorded (review C1).
+ */
+function wireStep(a: QueuedAction, photoKeys: string[], photosRefused = false) {
   return {
     id: a.id, kind: a.kind, deviceRecordedAt: a.deviceRecordedAt, staffId: a.staffId,
-    payload: a.kind === 'RECEIVE_HANDOVER' ? { ...a.payload, photoKeys } : a.payload,
+    ...(photosRefused ? { photosRefused: true as const } : {}),
+    payload: a.kind === 'RECEIVE_HANDOVER' ? { ...a.payload, photoKeys: photosRefused ? [] : photoKeys } : a.payload,
   };
 }
 
@@ -112,9 +118,15 @@ export async function syncQueue(db: FieldDb, opts: { fetch?: typeof fetch; now?:
         }
       }
       if (stop) break;
+      if (notSent !== null && a.kind === 'RECEIVE_HANDOVER') {
+        // The server refused this receipt's photo for good (e.g. the hand-over is no longer open): the step is still
+        // sent, flagged and without photos, so the server records why (conflict / rejection, the OH told).
+        ready.push(wireStep(a, [], true));
+        continue;
+      }
       if (notSent !== null) {
-        // The server refused this step's photo for good (e.g. the hand-over is no longer open): it cannot be sent as
-        // taken. It leaves the queue with the server's words; the phone tells the runner to tell their OH.
+        // Another step whose photo was refused for good (no such step today: only receipts carry photos): it leaves
+        // the queue with the server's words; the phone tells the runner to tell their OH.
         if (ready.length) break; // send the earlier steps first, keeping the order
         const o = outcome(a, 'NOT_SENT', notSent, now());
         await finishSteps(db, [o]);

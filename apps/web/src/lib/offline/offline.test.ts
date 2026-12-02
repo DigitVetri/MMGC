@@ -189,14 +189,20 @@ describe('sending the queue (sync client)', () => {
     expect((await listQueued(db)).map((x) => x.id)).toEqual([r.id]);
   });
 
-  it('a photo the server refuses for good (409: the hand-over is no longer open) cannot be sent as taken: NOT_SENT with the server\'s words', async () => {
+  it('a photo the server refuses for good (404 / 409: the hand-over is no longer open) never drops the receipt: the step still goes to the server, flagged, without photos, and the server records it (review C1)', async () => {
     const r = await receipt();
     const c = await checkpoint();
-    const s = server(json({ ok: false, message: 'Hand-over HO000001 is no longer waiting.' }, 409), recordAll());
+    const s = server(json({ ok: false, message: 'Hand-over HO000001 is no longer waiting.' }, 409), (req) => {
+      const sent = JSON.parse(String(req.init.body)) as { actions: { id: string; kind: string; photosRefused?: boolean; payload: { photoKeys?: string[] } }[] };
+      return json({ ok: true, actions: sent.actions.map((x) => ({ id: x.id, kind: x.kind, result: x.photosRefused ? 'CONFLICT' : 'APPLIED', reason: x.photosRefused ? 'HANDOVER_CANCELLED' : null, replayed: false })), pending: null });
+    });
     const report = await syncQueue(db, { fetch: s.fetch });
-    expect(report.sent.map((o) => [o.id, o.result, o.reason])).toEqual([
-      [r.id, 'NOT_SENT', 'Hand-over HO000001 is no longer waiting.'], [c.id, 'APPLIED', null],
-    ]);
+    expect(s.calls.map((x) => x.url)).toEqual([PHOTO_URL, SYNC_URL]);
+    const body = JSON.parse(String(s.calls[1]!.init.body)) as { actions: { id: string; photosRefused?: boolean; payload: { photoKeys?: string[] } }[] };
+    expect(body.actions.map((x) => x.id)).toEqual([r.id, c.id]);
+    expect(body.actions[0]).toMatchObject({ photosRefused: true, payload: { photoKeys: [] } });
+    expect(body.actions[1]!.photosRefused).toBeUndefined();
+    expect(report.sent.map((o) => [o.id, o.result, o.reason])).toEqual([[r.id, 'CONFLICT', 'HANDOVER_CANCELLED'], [c.id, 'APPLIED', null]]);
     expect(await countQueued(db)).toBe(0);
   });
 

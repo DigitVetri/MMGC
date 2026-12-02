@@ -152,7 +152,8 @@
     "FORBIDDEN": "You may not do this step.",
     "LOCATION_REFUSED": "The step had no location, and the MD's rule needs one.",
     "LOCATION_REASON_MISSING": "The step had no location and no reason.",
-    "LOCATION_NOT_TAKEN": "The step had no location."
+    "LOCATION_NOT_TAKEN": "The step had no location.",
+    "PHOTOS_REFUSED": "The server refused the photo, so the receipt was not recorded. Tell your OH who has the gold."
   },
   "sync": {
     "failed": "The saved steps could not be read. Reload the page and try again.",

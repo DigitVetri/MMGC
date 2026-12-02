@@ -546,3 +546,43 @@ describe('as the app user (the grants hold for the sync)', () => {
     expect(await custodyConsistencyViolations(t.db)).toEqual([]);
   });
 });
+
+describe('a receipt whose photo the photo route refused for good (review C1): still recorded, never silent', () => {
+  const refused = (lotId: string, handoverId: string) => {
+    const a = receive(lotId, handoverId);
+    return { ...a, photosRefused: true as const, payload: { ...a.payload, photoKeys: [] } };
+  };
+
+  it('the hand-over was cancelled while the runner was offline: CONFLICT HANDOVER_CANCELLED — the row, the OH item, the lot frozen; no custody event', async () => {
+    const { lot, handoverId } = await pendingToRunner();
+    await t.db.update(custodyHandovers).set({ status: 'CANCELLED', cancelledBy: w.locker1.id, cancelledAt: new Date(), cancelReason: 'Runner did not come' })
+      .where(eq(custodyHandovers.id, handoverId));
+    const a = refused(lot.id, handoverId);
+    const r = await syncOfflineActions(t.db, w.runner.actor, { actions: [a] });
+    expect(r.actions[0]).toMatchObject({ result: 'CONFLICT', reason: 'HANDOVER_CANCELLED', eventId: null, handoverId });
+    expect(await actionRow(a.id)).toMatchObject({ result: 'CONFLICT', conflictReason: 'HANDOVER_CANCELLED', lotId: lot.id, resultingHandoverId: handoverId });
+    expect(await openFreeze(lot.id)).toMatchObject({ cause: 'SYNC_CONFLICT', offlineActionId: a.id });
+    expect(await t.db.select().from(actionItems).where(and(eq(actionItems.dedupeKey, `custody.syncConflict:${a.id}`), isNull(actionItems.doneAt)))).toHaveLength(1);
+    expect(await t.db.select().from(custodyEvents).where(eq(custodyEvents.offlineActionId, a.id))).toHaveLength(0);
+    expect(await custodyConsistencyViolations(t.db)).toEqual([]);
+  });
+
+  it('the hand-over is still open (the photo was refused for another reason): REJECTED PHOTOS_REFUSED with the OH item; nothing applied, nothing frozen', async () => {
+    const { lot, handoverId } = await pendingToRunner();
+    const a = refused(lot.id, handoverId);
+    const r = await syncOfflineActions(t.db, w.runner.actor, { actions: [a] });
+    expect(r.actions[0]).toMatchObject({ result: 'REJECTED', reason: 'PHOTOS_REFUSED', eventId: null, handoverId });
+    expect(await t.db.select().from(actionItems).where(and(eq(actionItems.dedupeKey, `custody.syncConflict:${a.id}`), isNull(actionItems.doneAt)))).toHaveLength(1);
+    expect((await t.db.select().from(custodyHandovers).where(eq(custodyHandovers.id, handoverId)))[0]!.status).toBe('PENDING_RECEIPT');
+    expect(await lotRow(lot.id)).toMatchObject({ location: 'LOCKER', frozen: false });
+  });
+
+  it('a flagged step that still carries photo keys, or is not a receipt, is refused as a whole (nothing recorded)', async () => {
+    const { lot, handoverId } = await pendingToRunner();
+    const a = { ...receive(lot.id, handoverId), photosRefused: true as const };
+    await expect(syncOfflineActions(t.db, w.runner.actor, { actions: [a] })).rejects.toBeInstanceOf(ValidationError);
+    const c = { ...checkpoint([lot.id]), photosRefused: true as const };
+    await expect(syncOfflineActions(t.db, w.runner.actor, { actions: [c] })).rejects.toBeInstanceOf(ValidationError);
+    expect(await actionRow(a.id)).toBeUndefined();
+  });
+});

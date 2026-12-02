@@ -71,7 +71,8 @@
       "FORBIDDEN": "The runner may not do this step.",
       "LOCATION_REFUSED": "The step had no location, and the MD's rule needs one.",
       "LOCATION_REASON_MISSING": "The step had no location and no reason.",
-      "LOCATION_NOT_TAKEN": "The step had no location."
+      "LOCATION_NOT_TAKEN": "The step had no location.",
+      "PHOTOS_REFUSED": "A receipt recorded offline whose photo the server refused: not applied. Check who holds the gold."
     }
   },
   "settings": {

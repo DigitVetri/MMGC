@@ -42,9 +42,23 @@ import { receiveHandover, startHandover } from './handover';
 import { lotsCarriedCheck, recordCheckpointInTx } from './transit';
 import type { CustodySettings, LockedLot, SyncResult, SyncedAction } from './types';
 
+/**
+ * A receipt whose photo the photo route refused for good (the hand-over is no longer open to this runner, or the photo
+ * itself was refused): the phone still sends it — flagged, with no photo keys — so it is recorded and the OH told; it is
+ * never applied (review C1). Its payload is the phone's receipt without the photos (handoverId, weight, geo).
+ */
+const photosRefusedReceiveSchema = z.object({
+  id: z.uuid(), kind: z.literal('RECEIVE_HANDOVER'), deviceRecordedAt: z.iso.datetime({ offset: true }), staffId: z.uuid(),
+  photosRefused: z.literal(true),
+  payload: z.looseObject({ handoverId: z.uuid('Choose the hand-over'), photoKeys: z.array(z.string()).max(0, 'A refused receipt carries no photos') }),
+});
+type PhotosRefusedReceive = z.output<typeof photosRefusedReceiveSchema>;
+const regularFieldActionSchema = z.intersection(
+  offlineActionSchema, z.object({ staffId: z.uuid(), photosRefused: z.undefined({ error: 'Only a receipt may be sent without its refused photos' }).optional() }),
+);
 /** A queued step as the phone sends it: the contract's offline action plus the staff member who recorded it. */
-export const fieldActionSchema = z.intersection(offlineActionSchema, z.object({ staffId: z.uuid() }));
-export type FieldAction = OfflineActionInput & { staffId: string };
+export const fieldActionSchema = z.union([photosRefusedReceiveSchema, regularFieldActionSchema]);
+export type FieldAction = (OfflineActionInput & { staffId: string; photosRefused?: undefined }) | PhotosRefusedReceive;
 /** The batch POSTed to /custody/sync: at most 50 steps, in the order the phone recorded them. */
 export const fieldSyncBatchSchema = z.object({ actions: z.array(fieldActionSchema).min(1, 'Nothing to send').max(50, 'Send at most 50 steps at a time') });
 
@@ -63,7 +77,7 @@ export interface FieldSyncResult extends SyncResult {
 export type ConflictReason =
   | 'HANDOVER_CANCELLED' | 'HANDOVER_TAKEN' | 'LOT_FROZEN' | 'LOT_MOVED' | 'REFERENCE_CHANGED' | 'LOT_HAS_OPEN_HANDOVER' | 'LOT_NOT_HELD';
 export type RejectReason = 'NOT_FOR_YOU' | 'UNKNOWN_HANDOVER' | 'UNKNOWN_LOT' | 'NOT_A_FIELD_LEG' | 'NEEDS_SIGNAL' | 'FORBIDDEN'
-  | 'LOCATION_REFUSED' | 'LOCATION_REASON_MISSING' | 'LOCATION_NOT_TAKEN';
+  | 'LOCATION_REFUSED' | 'LOCATION_REASON_MISSING' | 'LOCATION_NOT_TAKEN' | 'PHOTOS_REFUSED';
 
 /**
  * Q9 answer (a), product owner 1 Dec: only the runner's own steps work offline — receiving gold handed over at a counter /
@@ -216,7 +230,23 @@ function locationRule(c: StepContext, gpsRequired: boolean, geo: Parameters<type
   return d;
 }
 
-async function applyReceive(c: StepContext, a: Extract<FieldAction, { kind: 'RECEIVE_HANDOVER' }>): Promise<Recorded> {
+/**
+ * A receipt sent without its refused photos (review C1): never applied. The same checks as a receipt decide what is
+ * recorded — a conflict (cancelled / taken / frozen / moved / reference changed: the OH item and the freeze per
+ * custody.syncConflict) or, when the hand-over would still have been receivable, REJECTED PHOTOS_REFUSED with the OH
+ * item (the runner may hold gold the record does not show). Lock order: hand-over → lot (as applyReceive).
+ */
+async function applyPhotosRefusedReceive(c: StepContext, a: PhotosRefusedReceive): Promise<Recorded> {
+  if (!can(c.actor, 'custody.handover.receive')) return recordRejected(c, null, 'FORBIDDEN');
+  const [h] = await c.tx.select().from(custodyHandovers).where(eq(custodyHandovers.id, a.payload.handoverId)).for('update');
+  if (!h) return recordRejected(c, null, 'UNKNOWN_HANDOVER');
+  const lot = await lockLot(c.tx, h.lotId);
+  const verdict = receiveConflict(h, lot, c.actor.staffId);
+  if (verdict?.result === 'CONFLICT') return recordConflict(c, [lotRef(lot)], verdict.reason, h.id);
+  return recordRejected(c, lotRef(lot), verdict?.reason ?? 'PHOTOS_REFUSED', h.id);
+}
+
+async function applyReceive(c: StepContext, a: Extract<FieldAction, { kind: 'RECEIVE_HANDOVER'; photosRefused?: undefined }>): Promise<Recorded> {
   if (!can(c.actor, 'custody.handover.receive')) return recordRejected(c, null, 'FORBIDDEN');
   const [h] = await c.tx.select().from(custodyHandovers).where(eq(custodyHandovers.id, a.payload.handoverId)).for('update');
   if (!h) return recordRejected(c, null, 'UNKNOWN_HANDOVER');
@@ -309,7 +339,8 @@ async function applyStep(tx: Tx, actor: Actor & { deviceId: string }, action: Fi
   const settings = await custodySettings(tx);
   const c: StepContext = { tx, actor, action, rawPayload, settings };
   const done = await storedOutcome(tx, action.id, actor)
-    ?? await (action.kind === 'RECEIVE_HANDOVER' ? applyReceive(c, action)
+    ?? await (action.photosRefused ? applyPhotosRefusedReceive(c, action)
+      : action.kind === 'RECEIVE_HANDOVER' ? applyReceive(c, action)
       : action.kind === 'START_HANDOVER' ? applyStart(c, action)
         : applyCheckpoint(c, action));
   const deviceAheadOfServer = new Date(action.deviceRecordedAt).getTime() > done.receivedAt.getTime();
