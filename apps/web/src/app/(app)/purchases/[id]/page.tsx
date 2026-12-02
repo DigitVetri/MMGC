@@ -6,7 +6,7 @@ import { getFormatter, getTranslations } from 'next-intl/server';
 import { formatGrams, isUuid } from '@mmgc/domain';
 import { getPurchaseDetail } from '@mmgc/lending';
 import { can } from '@mmgc/platform';
-import { Badge, Card, CardBody, CardHeader, PageHeader, buttonClass } from '@mmgc/ui';
+import { Alert, Badge, Card, CardBody, CardHeader, PageHeader, buttonClass } from '@mmgc/ui';
 import { getDb } from '@/server/db';
 import { documentFileUrl } from '@/server/documents';
 import { requireUser } from '@/server/session';
@@ -18,9 +18,18 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   const user = await requireUser();
   const { id } = await params;
   if (!isUuid(id) || !(['purchase.request', 'stock.view', 'purchase.approve'] as const).some((x) => can(user.actor, x))) notFound();
-  const p = await getPurchaseDetail(getDb(), user.actor, id);
-  if (!p) notFound();
   const t = await getTranslations('purchase');
+  const p = await getPurchaseDetail(getDb(), user.actor, id);
+  // Contract (stage3b-contracts-a11y): an id that does not exist (or is outside the branch) shows an in-page message, not 404.
+  if (!p) {
+    return (
+      <div className="mx-auto max-w-3xl space-y-5">
+        <PageHeader title={t('detailTitle')} />
+        <Alert tone="warn">{t('errors.notFound')}</Alert>
+        <Link href="/purchases" className={buttonClass('secondary')}>{t('title')}</Link>
+      </div>
+    );
+  }
   const format = await getFormatter();
   const day = (d: Date | null) => (d ? format.dateTime(d, { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
   const mayAct = can(user.actor, 'purchase.request', { branchId: p.branchId });
