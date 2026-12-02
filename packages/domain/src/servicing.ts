@@ -10,7 +10,7 @@ import { LoanEventError, type LoanEventLike } from './loan-balance';
 import { computeLtvBps } from './ltv';
 import { formatINR } from './money';
 import { formatBps } from './percent';
-import { assertBookableSchemeConfig, type AllocationBucket, type StoredSchemeConfig } from './scheme-v2';
+import { schemeConfigForAccrual, type AllocationBucket, type StoredSchemeConfig } from './scheme-v2';
 import {
   eligibilityForSchemes, valueGold, type ApprovedGoldRate, type GoldValuation, type JewelMeasure, type SchemeCandidate, type SchemeEligibility,
 } from './appraisal';
@@ -21,7 +21,7 @@ import { servicingComputation } from './servicing-timeline';
 export interface ServicingOptions {
   /** Required for an imported loan (its scheme assignment); ignored for native loans. */
   openingAnchor?: OpeningAnchor;
-  /** Money review I-2 (TBC; scheme field to add): see AccrueOptions.partMonthAfterByDays. No default. */
+  /** Money review I-2: the scheme field wins; see AccrueOptions.partMonthAfterByDays (services never pass it). No default. */
   partMonthAfterByDays?: PartMonthAfterByDaysRule;
 }
 
@@ -42,7 +42,7 @@ export interface ServicingDues {
 }
 
 function state(events: readonly LoanEventLike[], scheme: StoredSchemeConfig, asOf: string, opts: AccrueOptions) {
-  const config = assertBookableSchemeConfig(scheme);
+  const config = schemeConfigForAccrual(scheme);
   if (!isIsoDate(asOf)) throw new RangeError(`Not a date: ${asOf}`);
   const r = servicingComputation(events, config, asOf, opts);
   if (!r) throw new LoanEventError('This loan has no events yet.');

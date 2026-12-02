@@ -171,6 +171,29 @@ describe('SchemeForm (config v2)', () => {
     });
   });
 
+  it('money review I-2: a version saved before partMonthAfterByDays existed lists it as missing; nothing is preselected', async () => {
+    const saved = {
+      schemaVersion: 2, interestBasis: 'MONTHLY_RATE', rateBps: 300, dayCount: 'LOAN_DAY_CHARGED_ASOF_NOT', monthlyToDaily: 'DIV_30', annualToDaily: null,
+      minimumDays: 15, graceDays: 7, penalRateBps: 0, penalBasis: null, penalStart: null, penalFrom: null, partMonthAsFull: { thresholdDays: 15 },
+      partMonthCharge: 'ONE_MONTH_AT_MONTHLY_RATE', partMonthAppliesOn: 'ANY_SETTLEMENT', monthCounting: 'CALENDAR_FROM_LOAN_DATE',
+      interestDueCycle: { kind: 'MONTHLY_ON_LOAN_DAY' }, firstStubCycle: null, roundingMode: 'PAISA', roundingTieBreak: 'HALF_UP',
+      roundingApplies: 'PER_BREAKDOWN_LINE', allocationOrder: ['INTEREST', 'PENAL', 'PRINCIPAL'], loanPerGramPaise: { '916': '650000' }, maxLtvBps: 7500,
+      tenure: { unit: 'MONTHS', count: 12 }, minAmountPaise: null, maxAmountPaise: null, emiMethod: null,
+    };
+    wrap(<SchemeForm mode="version" schemeId="s1" nextVersion={2} loanType="GOLD" config={parseStoredSchemeConfig(saved)} concerns={[]} purities={PURITIES} today="2026-01-15" />);
+    expect(screen.getByText('A rule is missing: choose it')).toBeTruthy();
+    const legend = 'After some days of the month were already charged by day';
+    for (const option of ['The month still costs exactly one month', 'Days already charged, plus the rest at the monthly rate by day']) {
+      expect((within(group(legend)).getByLabelText(option) as HTMLInputElement).checked).toBe(false);
+    }
+    await submit('Save as version 2');
+    expect(addVersion).not.toHaveBeenCalled();
+    pick(legend, 'The month still costs exactly one month');
+    await submit('Save as version 2');
+    expect(addVersion).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String((addVersion.mock.calls[0]![1] as FormData).get('config')))).toMatchObject({ partMonthAfterByDays: 'MONTH_COSTS_ONE_MONTH' });
+  });
+
   it('an unreadable saved version shows why and starts the form empty', () => {
     wrap(<SchemeForm mode="version" schemeId="s1" nextVersion={2} loanType="GOLD" config={null} configError="Scheme settings version 3 is not supported." concerns={[]} purities={PURITIES} today="2026-01-15" />);
     expect(screen.getByText("This scheme's saved settings could not be read")).toBeTruthy();

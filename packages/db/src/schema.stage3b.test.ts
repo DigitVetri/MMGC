@@ -1,4 +1,4 @@
-// Stage 3b contracts: migrations 0023 (DDL) + 0024 (guards, seeds). Every guard is exercised against the database.
+// Stage 3b contracts: migrations 0023 (DDL) + 0024 (guards, seeds) + 0025 (review guards) + 0026 (engine rules). Every guard is exercised against the database.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { and, eq, sql } from 'drizzle-orm';
 import {
@@ -6,7 +6,7 @@ import {
   parseStoredSchemeConfig, type AccountKind,
 } from '@mmgc/domain';
 import {
-  TEST_EMI_SCHEME_CONFIG, TEST_SCHEME_CONFIG_V2_MMGC, assignTestImportedScheme, createTestDb, insertTestEmiScheme, insertTestGoldLot, insertTestScheme, type TestDb,
+  TEST_EMI_SCHEME_CONFIG, TEST_SCHEME_CONFIG_V2, TEST_SCHEME_CONFIG_V2_MMGC, assignTestImportedScheme, createTestDb, insertTestEmiScheme, insertTestGoldLot, insertTestScheme, type TestDb,
 } from './testing';
 import type { DbOrTx } from './client';
 import {
@@ -301,6 +301,12 @@ describe('loan events (3b kinds)', () => {
     await expect(ev(1, 'RENEWAL', into(crypto.randomUUID()), 1_000_000n)).rejects.toSatisfy(isRaisedException); // names another loan
     await expect(ev(2, 'RENEWAL', into(old.id), 1_000_000n)).rejects.toSatisfy(isRaisedException); // not the first event
     await expect(ev(1, 'PAYMENT', paymentPayload(crypto.randomUUID()), 1_000n)).rejects.toSatisfy(isRaisedException); // nothing before the start
+    // 0026 (M-3): the RENEWAL IN records servicing.renewal.renewalDayInterest — never missing, never made up.
+    for (const renewalDayInterest of [null, 'BOTH_DAYS']) {
+      await expect(ev(1, 'RENEWAL', { ...into(old.id), renewalDayInterest }, 1_000_000n)).rejects.toSatisfy(isRaisedException);
+    }
+    const { renewalDayInterest: _r, ...noRule } = into(old.id);
+    await expect(ev(1, 'RENEWAL', noRule, 1_000_000n)).rejects.toSatisfy(isRaisedException);
     const start = await ev(1, 'RENEWAL', into(old.id), 1_000_000n);
     await pay(t.db, renewed.id);
     await expect(ev(3, 'REVERSAL', { reversesEventId: start.id, requestId: crypto.randomUUID(), reason: 'Undo renewal' })).rejects.toSatisfy(isRaisedException);
@@ -577,5 +583,73 @@ describe('contract review fixes (0025)', () => {
     await expect(settle(crypto.randomUUID(), r.id)).rejects.toSatisfy(isRaisedException);
     await expect(settle(g!.id, crypto.randomUUID())).rejects.toSatisfy(isRaisedException);
     await settle(g!.id, r.id);
+  });
+});
+
+describe('engine rules made required by the money review (0026, 2 Dec)', () => {
+  const ONE_MONTH_ON_EVERY_SETTLEMENT = {
+    ...TEST_SCHEME_CONFIG_V2, partMonthAsFull: { thresholdDays: 15 }, partMonthAppliesOn: 'ANY_SETTLEMENT', partMonthCharge: 'ONE_MONTH_AT_MONTHLY_RATE',
+  };
+  const loanUnder = (scheme: { schemeId: string; schemeVersion: number }, source: 'NATIVE' | 'IMPORT' = 'NATIVE', importBatchId?: string) =>
+    t.db.insert(loans).values({
+      customerId, concernId, type: 'GOLD', subHead: `GRC E${++n}`, principalPaise: 100n, source, ...(source === 'NATIVE' ? scheme : { importBatchId }),
+    }).returning().then((r) => r[0]!);
+
+  it('I-2: no new loan or imported-loan assignment under a version missing partMonthAfterByDays; the same scheme with it lends', async () => {
+    const missing = await insertTestScheme(t.db, concernId, ONE_MONTH_ON_EVERY_SETTLEMENT);
+    // The domain agrees: the version reads, but is not bookable.
+    expect(() => assertBookableSchemeConfig(parseStoredSchemeConfig(ONE_MONTH_ON_EVERY_SETTLEMENT))).toThrow();
+    await expect(loanUnder(missing)).rejects.toSatisfy(isRaisedException);
+    for (const rule of ['MONTH_COSTS_ONE_MONTH', 'DAYS_KEPT_PLUS_MONTHLY_SHARE']) {
+      const chosen = await insertTestScheme(t.db, concernId, { ...ONE_MONTH_ON_EVERY_SETTLEMENT, partMonthAfterByDays: rule });
+      expect((await loanUnder(chosen)).schemeVersion).toBe(1);
+    }
+    await expect(loanUnder(await insertTestScheme(t.db, concernId, { ...ONE_MONTH_ON_EVERY_SETTLEMENT, partMonthAfterByDays: 'HALF' })))
+      .rejects.toSatisfy(isRaisedException);
+    // Where the rule does not apply nothing is needed (the standard test scheme).
+    await loanUnder(gold);
+    // An imported loan's one assignment is refused under the version missing it.
+    const md2 = await mkStaff('9000000305', 'MD');
+    const [batch] = await t.db.insert(importBatches).values({
+      fileName: 'e.xlsx', fileSha256: 'e'.repeat(64), s3Key: 'vault/imports/e.xlsx', mime: 'application/vnd.ms-excel', sizeBytes: 1, status: 'COMMITTED',
+      uploadedBy: md, acceptedBy: md, acceptedAt: new Date(), committedBy: md, committedAt: new Date(),
+    }).returning();
+    const imp = await loanUnder(gold, 'IMPORT', batch!.id);
+    await expect(assignTestImportedScheme(t.db, { loanId: imp.id, ...missing, openingAnchor: 'AS_OF_DATE', raisedBy: md, decidedBy: md2 })).rejects.toThrow();
+    await assignTestImportedScheme(t.db, { loanId: imp.id, ...gold, openingAnchor: 'AS_OF_DATE', raisedBy: md, decidedBy: md2 });
+  });
+
+  it('I-3: an opening-balance correction records servicing.openingCorrection; other adjustments record null', async () => {
+    const l = await goldLoan();
+    const ev = (seq: number, kind: 'ADJUSTMENT_IN' | 'ADJUSTMENT_OUT', payload: object, principalPaise: bigint, interestPaise = 0n) =>
+      t.db.insert(loanEvents).values({ loanId: l.id, seq, kind, eventDate: '2026-11-25', principalPaise, interestPaise, payload });
+    const out = (correctionInterest?: unknown) => ({
+      reason: 'OPENING_CORRECTION', requestId: crypto.randomUUID(), principalPaise: '100', interestPaise: '0',
+      ...(correctionInterest === undefined ? {} : { correctionInterest }),
+    });
+    for (const bad of [undefined, null, 'CATCH_UP']) await expect(ev(2, 'ADJUSTMENT_OUT', out(bad), 100n)).rejects.toSatisfy(isRaisedException);
+    await ev(2, 'ADJUSTMENT_OUT', out('REDERIVED_FROM_IMPORT'), 100n);
+    const down = (correctionInterest: unknown) => ({
+      reason: 'OPENING_CORRECTION', requestId: crypto.randomUUID(), creditEntryId: null, split: { interestPaise: '0', penalPaise: '0', principalPaise: '50' },
+      correctionInterest,
+    });
+    await expect(ev(3, 'ADJUSTMENT_IN', down(null), 50n)).rejects.toSatisfy(isRaisedException);
+    await ev(3, 'ADJUSTMENT_IN', down('CATCH_UP_DUE_ON_CORRECTION_DATE'), 50n);
+    const credit = (correctionInterest: unknown) => ({
+      reason: 'CUSTOMER_CREDIT', requestId: crypto.randomUUID(), creditEntryId: crypto.randomUUID(), split: { interestPaise: '0', penalPaise: '0', principalPaise: '10' },
+      correctionInterest,
+    });
+    await expect(ev(4, 'ADJUSTMENT_IN', credit('REDERIVED_FROM_IMPORT'), 10n)).rejects.toSatisfy(isRaisedException);
+    await ev(4, 'ADJUSTMENT_IN', credit(null), 10n);
+  });
+
+  it('M-3: a RENEWAL OUT records null for the renewal-day rule (only the new loan\'s IN carries it)', async () => {
+    const l = await goldLoan();
+    const outEvent = (renewalDayInterest: unknown) => t.db.insert(loanEvents).values({
+      loanId: l.id, seq: 2, kind: 'RENEWAL', eventDate: '2026-11-30', principalPaise: 1_000_000n,
+      payload: { direction: 'OUT', requestId: crypto.randomUUID(), otherLoanId: crypto.randomUUID(), principalPaise: '1000000', renewalDayInterest },
+    });
+    await expect(outEvent('BOTH_LOANS')).rejects.toSatisfy(isRaisedException);
+    await outEvent(null);
   });
 });

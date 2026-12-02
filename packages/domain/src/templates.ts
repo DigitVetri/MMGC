@@ -94,7 +94,7 @@ export const templateBodySchema = z
   .refine(hasOnlyKnownPlaceholders, 'Use only the listed placeholders, each written like {{customerName}}');
 
 /**
- * Decision 6.2 (MMGC answers, 1 Dec 2026): a loan agreement must contain the customer name, loan number, amount and
+ * Decision 6.2 (provisional answers, 1 Dec 2026): a loan agreement must contain the customer name, loan number, amount and
  * jewel list placeholders, in addition to {{schemeTerms}}. A template without them is refused when saved (pdf
  * validateTemplateBody) and never used for booking (agreementForBooking returns null for a latest FINAL that lacks one:
  * the MD must publish a complete agreement).

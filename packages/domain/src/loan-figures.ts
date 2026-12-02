@@ -2,7 +2,7 @@
 // list, the Customer 360, the loans export, the loan page and the opening-balance posting all read it.
 import { accrue, type Accrual, type OpeningAnchorKind } from './interest';
 import { LoanEventError, openingBalancePayloadSchema, type LoanBalance, type LoanEventLike, type LoanSource } from './loan-balance';
-import { SchemeConfigError, isBookableSchemeConfig, type StoredSchemeConfig } from './scheme-v2';
+import { SchemeConfigError, isChargeableSchemeConfig, type StoredSchemeConfig } from './scheme-v2';
 import type { PartMonthAfterByDaysRule } from './servicing-events';
 
 export interface LoanBalanceInput {
@@ -16,7 +16,7 @@ export interface LoanBalanceInput {
   /** The pinned version's stored config could not be read at all. */
   schemeUnreadable?: boolean;
   events: readonly LoanEventLike[];
-  /** Money review I-2 (TBC; becomes a scheme field): see AccrueOptions.partMonthAfterByDays. No default. */
+  /** Money review I-2: the scheme field wins; see AccrueOptions.partMonthAfterByDays (services never pass it). No default. */
   partMonthAfterByDays?: PartMonthAfterByDaysRule;
 }
 
@@ -93,11 +93,13 @@ export function loanBalance(input: LoanBalanceInput, asOf: string): LoanBalanceR
       if (e instanceof LoanEventError) return { kind: 'UNREADABLE', problem: 'EVENTS' };
       throw e;
     }
-    const ready = input.scheme !== null && isBookableSchemeConfig(input.scheme) && input.openingAnchor !== null;
+    // Chargeable, not bookable: a rule added after the version was assigned (I-2, 2 Dec) stops new assignments, not the
+    // loans already under it — the engine refuses exactly those that need the missing rule (EngineRuleRequiredError).
+    const ready = input.scheme !== null && isChargeableSchemeConfig(input.scheme) && input.openingAnchor !== null;
     // Servicing events (3b) on an imported loan need its scheme and anchor: the sheet alone cannot show them.
     if (!ready && input.events.length > 1) return { kind: 'UNREADABLE', problem: 'EVENTS' };
     if (!input.scheme && !input.schemeUnreadable) return { kind: 'IMPORTED', balance: sheet, pending: 'SCHEME_NOT_ASSIGNED' };
-    if (!input.scheme || !isBookableSchemeConfig(input.scheme)) return { kind: 'IMPORTED', balance: sheet, pending: 'NOT_BOOKABLE' };
+    if (!input.scheme || !isChargeableSchemeConfig(input.scheme)) return { kind: 'IMPORTED', balance: sheet, pending: 'NOT_BOOKABLE' };
     if (input.openingAnchor === null) return { kind: 'IMPORTED', balance: sheet, pending: 'IMPORT_ANCHOR' };
     return accrued(input, input.scheme, asOf);
   }

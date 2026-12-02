@@ -46,7 +46,7 @@ export async function currentTemplate(db: DbOrTx, kind: TemplateKind, language: 
 }
 
 /**
- * Decision Q4 (30 Nov 2026): no loan is booked with a draft agreement. Decision 6.2 (MMGC answers, 1 Dec 2026): nor with
+ * Decision Q4 (30 Nov 2026): no loan is booked with a draft agreement. Decision 6.2 (provisional answers, 1 Dec 2026): nor with
  * one that lacks the customer name, loan number, amount and jewel list (and the scheme terms).
  */
 export const NO_FINAL_AGREEMENT_MESSAGE =

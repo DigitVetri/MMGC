@@ -3,7 +3,7 @@ import { isIsoDate } from './dates';
 import { EMI_METHODS_3B } from './emi';
 import { OPENING_ANCHORS } from './interest';
 import { PAYOUT_MODES } from './payout';
-import { CLOSING_RULES, EXCESS_CHOICES, PART_RELEASE_RULE, PAYMENT_MODES, topUpRulesSchema } from './servicing-events';
+import { CLOSING_RULES, EXCESS_CHOICES, PART_RELEASE_RULE, PAYMENT_MODES, RENEWAL_DAY_INTEREST, topUpRulesSchema } from './servicing-events';
 import { PAYMENT_REFERENCE_PATTERN, paymentSplitSchema } from './servicing-payloads';
 import { paiseString, positivePaiseString } from './validators';
 import { APPRAISER_OF_RECORD, RAISER, chainDefinitionSchema, type ChainDefinition, type ChainStep, type RequestType } from './workflow';
@@ -99,6 +99,11 @@ export const renewalRequestDataSchema = z.object({
   schemeChoiceReason: z.string().trim().min(3).max(500).nullable(),
   /** servicing.renewal.oldLoanClosingRules at submit (TBC setting). */
   oldLoanClosingRules: z.enum(CLOSING_RULES),
+  /**
+   * servicing.renewal.renewalDayInterest at submit (money review M-3, 2 Dec; TBC setting, no default): copied into the
+   * new loan's RENEWAL IN payload at completion, so what was approved is what is charged.
+   */
+  renewalDayInterest: z.enum(RENEWAL_DAY_INTEREST),
   interestToPayPaise: paiseString,
   penalToPayPaise: paiseString,
   principalReductionPaise: paiseString,

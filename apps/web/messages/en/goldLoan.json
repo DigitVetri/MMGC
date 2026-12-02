@@ -422,7 +422,9 @@
     "CLOSING_ONLY": "only when the loan is closed",
     "ANY_SETTLEMENT": "on every statement and payment",
     "OWN_CYCLE": "the first part month falls due at its own month end",
-    "FOLD_INTO_NEXT": "the first part month is added to the next month"
+    "FOLD_INTO_NEXT": "the first part month is added to the next month",
+    "MONTH_COSTS_ONE_MONTH": "after days charged by day, the month still costs one month",
+    "DAYS_KEPT_PLUS_MONTHLY_SHARE": "after days charged by day, the rest at the monthly rate by day"
   },
   "lotStatus": {
     "UNDER_LOAN": "Under loan",

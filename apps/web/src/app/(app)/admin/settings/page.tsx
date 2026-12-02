@@ -12,7 +12,7 @@ import { CustodyAuditSettings } from './custody/audit-settings';
 import { CustodyHandoverSettings } from './custody/handover-settings';
 import { CustodyTransitSettings } from './custody/transit-settings';
 import { InsuranceSettings } from './custody/insurance-settings';
-import { DecidedRules } from './servicing/decided-rules';
+import { ProvisionalRules } from './servicing/provisional-rules';
 import { EmiSettings } from './servicing/emi-settings';
 import { PaymentsSettings } from './servicing/payments-settings';
 import { PoliciesSettings } from './servicing/policies-settings';
@@ -74,7 +74,7 @@ export default async function SettingsPage() {
           <InsuranceSettings isSet={isSet} />
         </div>
       ))}
-      {/* Stage 3b: one slot per track with settings (A payments, B top-up + renewal, D purchase, E EMI, F policies; C has none — MMGC decided 1.4). */}
+      {/* Stage 3b: one slot per track with settings (A payments, B top-up + renewal, D purchase, E EMI, F policies; C has none — 1.4 is a provisional rule, below). */}
       {section(t('servicing.title'), t('servicing.desc'), (
         <div className="space-y-6">
           <PaymentsSettings isSet={isSet} />
@@ -82,8 +82,8 @@ export default async function SettingsPage() {
           <PurchaseSettings isSet={isSet} />
           <EmiSettings isSet={isSet} />
           <PoliciesSettings isSet={isSet} />
-          {/* Product owner, 1 Dec 2026: MMGC's decided servicing rules, read-only (no setting rows). */}
-          <DecidedRules />
+          {/* The provisional servicing rules (product owner's answers of 1 Dec 2026, waiting for MMGC), read-only (no setting rows). */}
+          <ProvisionalRules />
         </div>
       ))}
       {/* Checklists have their own editor (one card per request type), owned by the documents module. */}

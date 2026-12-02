@@ -6,7 +6,7 @@ import {
   runnerLocationSettingSchema, syncConflictSettingSchema, transitAlertSettingSchema, unfreezeSettingSchema, weightToleranceSettingSchema,
   backdateSettingSchema, dailyReportTimeSettingSchema, insuranceReminderDaysSettingSchema, interestRecognitionSettingSchema,
   purchaseDeductionAccountingSettingSchema, purchaseDeductionsSettingSchema, purchaseShortfallSettingSchema, renewalOfferDaysSettingSchema,
-  renewalOldLoanClosingRulesSettingSchema, renewalSchemeSettingSchema, topUpListMinSettingSchema, topUpRulesSchema, upiVpaSettingSchema,
+  renewalOldLoanClosingRulesSettingSchema, renewalSchemeSettingSchema, renewalDayInterestSettingSchema, openingCorrectionSettingSchema, topUpListMinSettingSchema, topUpRulesSchema, upiVpaSettingSchema,
 } from '@mmgc/domain';
 
 export const TEMPLATE_PLACEHOLDERS = ['name', 'staff', 'company', 'type', 'loan', 'due', 'months'] as const;
@@ -264,9 +264,10 @@ export const SETTINGS = {
   'custody.syncConflict': required(syncConflictSettingSchema, 'An MD must choose whether a sync conflict freezes the lot, in Settings. Until then it does.'),
   /** Q13: how held gold is valued against the cover, the expiry warning, an optional early warning. Unset: SETTING_NOT_SET + MD item. */
   'insurance.check': required(insuranceCheckSettingSchema, 'An MD must set how the insurance check values the gold, in Settings.'),
-  // ---- Stage 3b (servicing, purchase, EMI, policies), plan §2 "Settings" + MMGC answers of 1 Dec 2026. Every money rule
-  // MMGC has not decided is required with NO default. Rules MMGC decided are not settings (servicing-settings.ts lists
-  // them: 1.2 overpayment — the customer chooses each time; 1.3 / 1.4 top-up and part release; 1.5 / 1.6 renewal).
+  // ---- Stage 3b (servicing, purchase, EMI, policies), plan §2 "Settings" + the question-sheet answers of 1 Dec 2026 (the
+  // product owner's provisional answers, waiting for MMGC). Every money rule still TBC is required with NO default. Rules
+  // answered provisionally are built in, not settings (servicing-settings.ts lists them: 1.2 overpayment — the customer
+  // chooses each time; 1.3 / 1.4 top-up and part release; 1.5 / 1.6 renewal).
   /** A-4 (TBC): how many days back a payment may be dated, with the OH's approval. */
   'payments.backdate': required(backdateSettingSchema, 'An MD must set how many days back a payment may be dated, in Settings.'),
   /** A-10 (TBC): MMGC's UPI id for the receipt QR. Unset: the QR is left off with a note (payments still work). */
@@ -277,6 +278,10 @@ export const SETTINGS = {
   'servicing.renewal.scheme': required(renewalSchemeSettingSchema, 'An MD must choose which schemes a renewal may use, in Settings.'),
   /** TBC: whether the old loan settles under the closing rules (minimum days, closing-only part months) on a renewal. */
   'servicing.renewal.oldLoanClosingRules': required(renewalOldLoanClosingRulesSettingSchema, 'An MD must choose whether the closing rules apply to the old loan on a renewal, in Settings.'),
+  /** Money review M-3 (2 Dec, TBC): the renewal day is charged on the old loan only, or on both loans (copied into RENEWAL IN). */
+  'servicing.renewal.renewalDayInterest': required(renewalDayInterestSettingSchema, 'An MD must choose whether the renewal day is charged on the old loan only or on both loans, in Settings.'),
+  /** Money review I-3 (2 Dec, TBC): when interest on a corrected opening balance falls due (copied into every OPENING_CORRECTION adjustment). */
+  'servicing.openingCorrection': required(openingCorrectionSettingSchema, 'An MD must choose how interest on a corrected opening balance is charged, in Settings.'),
   /** D-2 / answer 1.7: the four deduction types are fixed; every amount is TBC (required, each % or fixed). */
   'purchase.deductions': required(purchaseDeductionsSettingSchema, 'An MD must set each gold-purchase deduction (a percentage or a fixed amount) in Settings.'),
   /** D-4 (TBC): the loan owed is more than the gold's net value. */
@@ -306,7 +311,7 @@ export const CUSTODY_SETTING_KEYS = [
 /** Stage 3b: the money rules (each required, no default). */
 export const STAGE3B_REQUIRED_SETTING_KEYS = [
   'payments.backdate', 'payments.upiVpa', 'servicing.topUp', 'servicing.renewal.scheme', 'servicing.renewal.oldLoanClosingRules',
-  'purchase.deductions', 'purchase.shortfall', 'purchase.deductionAccounting', 'ledger.interestRecognition',
+  'servicing.renewal.renewalDayInterest', 'servicing.openingCorrection', 'purchase.deductions', 'purchase.shortfall', 'purchase.deductionAccounting', 'ledger.interestRecognition',
 ] as const satisfies readonly (keyof typeof SETTINGS)[];
 /** Stage 3b: operational placeholders (defaults until MMGC sets them; listed in the contract report). */
 export const STAGE3B_PLACEHOLDER_SETTING_KEYS = [

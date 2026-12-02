@@ -1,6 +1,7 @@
-// Stage 3b settings (plan §2 "Settings"; MMGC answers 1 Dec 2026): every money rule MMGC has not decided (TBC) is a
+// Stage 3b settings (plan §2 "Settings"; provisional answers of 1 Dec 2026): every money rule still to be confirmed (TBC) is a
 // required MD setting with no default — while unset each refuses through getRequiredSetting with its own plain message.
-// Rules MMGC decided (1.2–1.6) are not settings: the engine implements only the decided rule. MMGC's configuration
+// Rules answered provisionally (1.2–1.6, the product owner's answers waiting for MMGC) are not settings: the engine
+// implements only that rule. The configuration
 // answers (2.5, 2.7) are saved by the bootstrap (applyMmgcConfiguration), never by the registry. Operational
 // placeholders keep a default.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -21,10 +22,11 @@ describe('Stage 3b setting keys', () => {
     }
     expect([...STAGE3B_REQUIRED_SETTING_KEYS].sort()).toEqual([
       'ledger.interestRecognition', 'payments.backdate', 'payments.upiVpa', 'purchase.deductionAccounting', 'purchase.deductions',
-      'purchase.shortfall', 'servicing.renewal.oldLoanClosingRules', 'servicing.renewal.scheme', 'servicing.topUp',
+      'purchase.shortfall', 'servicing.openingCorrection', 'servicing.renewal.oldLoanClosingRules', 'servicing.renewal.renewalDayInterest',
+      'servicing.renewal.scheme', 'servicing.topUp',
     ]);
   });
-  it('rules MMGC decided (1.2 overpayment, 1.3 interest clearing, 1.4 part release, 1.5 / 1.6 renewal) are not settings', () => {
+  it('rules answered provisionally (1.2 overpayment, 1.3 interest clearing, 1.4 part release, 1.5 / 1.6 renewal) are not settings', () => {
     for (const k of ['payments.overpayment', 'servicing.interestClearing.topUp', 'servicing.interestClearing.partRelease', 'servicing.partRelease',
       'servicing.renewal.unpaidInterest', 'servicing.renewal.numbering']) expect(Object.keys(SETTINGS), k).not.toContain(k);
   });
@@ -33,6 +35,11 @@ describe('Stage 3b setting keys', () => {
     expect(() => parseSettingValue('servicing.topUp', { tenure: 'KEEP_MATURITY' })).toThrow(ValidationError);
     expect(parseSettingValue('servicing.renewal.oldLoanClosingRules', 'NOT_APPLY')).toBe('NOT_APPLY');
     expect(() => parseSettingValue('servicing.renewal.scheme', 'SAME_SCHEME')).toThrow(ValidationError);
+    // Money review (2 Dec): the engine's own choices, no default — M-3 renewal day, I-3 opening correction.
+    expect(parseSettingValue('servicing.renewal.renewalDayInterest', 'OLD_LOAN_ONLY')).toBe('OLD_LOAN_ONLY');
+    expect(() => parseSettingValue('servicing.renewal.renewalDayInterest', 'NEW_LOAN_ONLY')).toThrow(ValidationError);
+    expect(parseSettingValue('servicing.openingCorrection', 'REDERIVED_FROM_IMPORT')).toBe('REDERIVED_FROM_IMPORT');
+    expect(() => parseSettingValue('servicing.openingCorrection', 'TYPED_BY_HAND')).toThrow(ValidationError);
   });
   it('operational placeholders keep a default (listed in the contract report)', () => {
     expect(Object.fromEntries(STAGE3B_PLACEHOLDER_SETTING_KEYS.map((k) => [k, SETTINGS[k].default]))).toEqual({

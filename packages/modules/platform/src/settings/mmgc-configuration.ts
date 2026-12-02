@@ -1,8 +1,9 @@
-// MMGC's configuration (product owner, "MMGC answers" 1 Dec 2026 — docs/decisions-2026-11-28-later-stages.md, answers 2.5
-// and 2.7, which say "set it in the seed / bootstrap configuration"). These are MMGC's CHOSEN values for required
+// MMGC configuration (the product owner's provisional answers of 1 Dec 2026, waiting for MMGC — docs/decisions-2026-11-28-later-stages.md, answers 2.5
+// and 2.7, which say "set it in the seed / bootstrap configuration"). These are the chosen (provisional) values for required
 // settings, saved by the bootstrap (pnpm db:seed) and used by the dev / E2E seeds. They are not code defaults: the
 // registry keeps each required with no default, an MD can change each in Settings, and the bootstrap never overwrites a
-// value an MD already saved. (The servicing rules MMGC decided — 1.2 to 1.6 — are not settings at all.)
+// value an MD already saved. (The provisional servicing rules — 1.2 to 1.6 — are not settings at all.) 2 Dec 2026: these
+// answers are the product owner's provisional answers; MMGC has still to confirm them.
 import { desc, eq, settings, type DbOrTx } from '@mmgc/db';
 import { recordAudit } from '../audit';
 import { parseSettingValue, type RequiredSettingKey, type SettingValue } from './registry';
@@ -37,7 +38,7 @@ export async function applyMmgcConfiguration(db: DbOrTx, actorStaffId: string | 
       await tx.insert(settings).values({ key, version: 1, value, createdBy: actorStaffId });
       await recordAudit(tx, {
         actorStaffId, action: 'settings.mmgc_configuration', entityType: 'setting', entityId: key, before: null, after: value,
-        reason: 'MMGC answers, 1 Dec 2026',
+        reason: 'Provisional answers (product owner, 1 Dec 2026), waiting for MMGC',
       });
       saved.push(key);
     });

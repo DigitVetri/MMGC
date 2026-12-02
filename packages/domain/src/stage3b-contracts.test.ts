@@ -143,13 +143,15 @@ describe('requests (3b)', () => {
     expect(partReleaseRequestDataSchema.safeParse({ ...pr, keptJewelIds: [U(3)] }).success).toBe(false);
     expect(partReleaseRequestDataSchema.safeParse({ ...pr, keptJewelIds: [] }).success).toBe(false); // releasing all is closing
     const rn = {
-      loanId: U(1), lotId: U(2), concernId: U(3), schemeId: U(4), schemeVersion: 2, schemeChoiceReason: null, oldLoanClosingRules: 'NOT_APPLY',
+      loanId: U(1), lotId: U(2), concernId: U(3), schemeId: U(4), schemeVersion: 2, schemeChoiceReason: null, oldLoanClosingRules: 'NOT_APPLY', renewalDayInterest: 'BOTH_LOANS',
       interestToPayPaise: '3000', penalToPayPaise: '0', principalReductionPaise: '5000', requiredPaymentPaise: '8000', carriedPrincipalPaise: '95000',
       eligiblePaise: '95000', ltvAfterBps: 7400, rateDate: '2026-12-01', goldRateIds: [U(5)], asOf: '2026-12-01',
     };
     expect(renewalRequestDataSchema.safeParse(rn).success).toBe(true);
     expect(renewalRequestDataSchema.safeParse({ ...rn, requiredPaymentPaise: '5000' }).success).toBe(false);
     expect(renewalRequestDataSchema.safeParse({ ...rn, unpaidInterest: 'CAPITALISE' }).success).toBe(false); // never capitalised
+    const { renewalDayInterest: _r, ...noRule } = rn;
+    expect(renewalRequestDataSchema.safeParse(noRule).success).toBe(false); // M-3: required, no default
   });
   it('a back-dated payment: split + excess = amount, a reference for UPI / bank, and the customer’s choice for an excess', () => {
     const b = {

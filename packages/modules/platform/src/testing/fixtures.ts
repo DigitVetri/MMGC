@@ -66,6 +66,8 @@ export const STAGE3B_TEST_SETTINGS: Record<Stage3bRequiredSettingKey, unknown> =
   'servicing.topUp': { tenure: 'KEEP_MATURITY', minimumDaysOnTopUp: 'NOT_APPLY' },
   'servicing.renewal.scheme': 'ANY_ACTIVE',
   'servicing.renewal.oldLoanClosingRules': 'NOT_APPLY',
+  'servicing.renewal.renewalDayInterest': 'BOTH_LOANS',
+  'servicing.openingCorrection': 'CATCH_UP_DUE_ON_CORRECTION_DATE',
   'purchase.deductions': {
     STONE_WEIGHT: { kind: 'PERCENT_OF_VALUE', bps: 100 },
     PURITY_ADJUSTMENT: { kind: 'PERCENT_OF_VALUE', bps: 50 },

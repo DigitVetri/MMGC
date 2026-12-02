@@ -1,6 +1,6 @@
 // Owner: 3a track E. Every money rule of a scheme version (scheme config v2) in plain words, for {{schemeTerms}}.
 // Each enum choice has its own sentence (exhaustive switches), so a new option fails typecheck until it is worded.
-import { formatBps, type AllocationBucket, type SchemeConfigV2 } from '@mmgc/domain';
+import { formatBps, needsPartMonthAfterByDays, type AllocationBucket, type SchemeConfigV2 } from '@mmgc/domain';
 import { pdfDate } from './format';
 
 /**
@@ -24,6 +24,8 @@ export const SCHEME_RULE_WORDING = {
   partMonthAsFull: 'worded',
   partMonthCharge: 'worded',
   partMonthAppliesOn: 'worded',
+  /** Money review I-2 (2 Dec): only for a part month counted as ONE month on any settlement (needsPartMonthAfterByDays). */
+  partMonthAfterByDays: 'worded',
   monthCounting: 'worded',
   interestDueCycle: 'worded',
   firstStubCycle: 'worded',
@@ -113,7 +115,21 @@ function partMonthLine(t: SchemeConfigV2): string {
     case 'EXTEND_TO_MONTH_END_DAYS': cost = ' — the days to the end of that month are charged at the daily rate'; break;
     default: return never(t.partMonthCharge);
   }
-  return `Part months: ${when}, a part month of ${plural(pm.thresholdDays, 'day', 'days')} or more is charged as a full month${cost}. ${rest}`;
+  const line = `Part months: ${when}, a part month of ${plural(pm.thresholdDays, 'day', 'days')} or more is charged as a full month${cost}. ${rest}`;
+  return needsPartMonthAfterByDays(t) ? `${line} ${afterByDaysSentence(t)}` : line;
+}
+
+/** Money review I-2: a part month that counts as one month after an earlier payment in it charged some days by days. */
+function afterByDaysSentence(t: SchemeConfigV2): string {
+  switch (t.partMonthAfterByDays) {
+    case 'MONTH_COSTS_ONE_MONTH':
+      return 'If an earlier payment already charged some days of that month by the day, the month still costs exactly one month in all: the rest of it costs one month less what was already charged (never less than nothing).';
+    case 'DAYS_KEPT_PLUS_MONTHLY_SHARE':
+      return 'If an earlier payment already charged some days of that month by the day, those days keep that charge and each remaining day of the month costs the monthly rate divided by the number of days in that month.';
+    // Not bookable without it (missingSchemeRules): no agreement is printed for such a version.
+    case null: throw new RangeError('A part month counted as one month on every payment needs to say how it is charged after days charged by the day');
+    default: return never(t.partMonthAfterByDays);
+  }
 }
 
 function monthLine(t: SchemeConfigV2): string | null {

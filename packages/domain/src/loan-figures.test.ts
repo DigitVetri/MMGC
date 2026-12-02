@@ -56,6 +56,14 @@ describe('loanBalance: imported loans', () => {
   it('with a scheme but no opening anchor chosen: still the sheet’s balance, waiting for the anchor', () => {
     expect(loanBalance(imported({ scheme: stored(cfg()) }), '2026-12-01')).toMatchObject({ kind: 'IMPORTED', pending: 'IMPORT_ANCHOR' });
   });
+  it('money review I-2: a version missing a rule added later (partMonthAfterByDays) still charges the loans under it', () => {
+    // Not bookable (no new loan or assignment), but chargeable: the engine refuses only a loan that needs the rule.
+    const s = stored(cfg({ monthCounting: 'CALENDAR_FROM_LOAN_DATE', partMonthAsFull: { thresholdDays: 15 }, partMonthAppliesOn: 'ANY_SETTLEMENT',
+      partMonthCharge: 'ONE_MONTH_AT_MONTHLY_RATE' }));
+    expect(s.config.partMonthAfterByDays).toBeNull();
+    expect(loanBalance(imported({ scheme: s, openingAnchor: 'AS_OF_DATE' }), '2026-12-01')).toMatchObject({ kind: 'ACCRUED' });
+    expect(loanBalance(native({ scheme: s }), '2026-12-01')).toMatchObject({ kind: 'ACCRUED' });
+  });
   it('with a scheme that is not bookable: the sheet’s balance, waiting for the MD to choose the rules', () => {
     expect(loanBalance(imported({ scheme: { ...stored(cfg()), assumed: ['dayCount'] }, openingAnchor: 'AS_OF_DATE' }), '2026-12-01'))
       .toMatchObject({ kind: 'IMPORTED', pending: 'NOT_BOOKABLE' });

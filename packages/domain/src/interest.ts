@@ -3,7 +3,7 @@ import { isIsoDate } from './dates';
 export { tenureEndDate } from './interest-math';
 import type { LoanEventLike } from './loan-balance';
 import type { PartMonthAfterByDaysRule } from './servicing-events';
-import { assertBookableSchemeConfig, type AnnualToDaily, type InterestBasis, type MonthlyToDaily, type StoredSchemeConfig } from './scheme-v2';
+import { schemeConfigForAccrual, type AnnualToDaily, type InterestBasis, type MonthlyToDaily, type StoredSchemeConfig } from './scheme-v2';
 import { servicingComputation } from './servicing-timeline';
 
 export { allocatePayment, type AllocationDues, type PaymentAllocation } from './interest-allocation';
@@ -92,9 +92,10 @@ export interface AccrueOptions {
   /** Required for an imported (OPENING_BALANCE) loan, from its scheme assignment; ignored for native loans. */
   openingAnchor?: OpeningAnchor;
   /**
-   * Money review I-2 (TBC with MMGC; a scheme field to add in the contracts branch): how a part month counted as one month
-   * at the monthly rate is priced after an earlier settlement charged some of its days by days. No default: when a loan
-   * needs it and it is missing, the engine throws EngineRuleRequiredError (a LoanEventError) instead of guessing.
+   * Money review I-2 (TBC with MMGC): how a part month counted as one month at the monthly rate is priced after an
+   * earlier settlement charged some of its days by days. Since 2 Dec the scheme field `partMonthAfterByDays` holds it and
+   * wins; this option only stands in for a version saved before the field existed (engine tests) — services never pass
+   * it. No default: when a loan needs it and neither gives it, the engine throws EngineRuleRequiredError.
    */
   partMonthAfterByDays?: PartMonthAfterByDaysRule;
 }
@@ -116,7 +117,7 @@ export interface AccrueOptions {
  * an event after the closure, more settled than owed …).
  */
 export function accrue(events: readonly LoanEventLike[], scheme: StoredSchemeConfig, asOf: string, opts?: AccrueOptions): Accrual {
-  const config = assertBookableSchemeConfig(scheme);
+  const config = schemeConfigForAccrual(scheme);
   if (!isIsoDate(asOf)) throw new RangeError(`Not a date: ${asOf}`);
   const r = servicingComputation(events, config, asOf, opts);
   if (!r) {

@@ -5,8 +5,8 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import {
-  ALLOCATION_BUCKETS, ANNUAL_TO_DAILY, DAY_COUNT_RULES, EMI_METHODS, FIRST_STUB_CYCLES, INTEREST_BASES, PART_MONTH_APPLIES_ON, PART_MONTH_CHARGES, INTEREST_DUE_CYCLE_KINDS, LOAN_TYPES, MONTHLY_TO_DAILY, MONTH_COUNTING_RULES,
-  PENAL_BASES, PENAL_FROM, PENAL_START_RULES, ROUNDING_MODES, ROUNDING_SCOPES, ROUNDING_TIE_BREAKS, TENURE_UNITS,
+  ALLOCATION_BUCKETS, ANNUAL_TO_DAILY, DAY_COUNT_RULES, EMI_METHODS, FIRST_STUB_CYCLES, INTEREST_BASES, PART_MONTH_AFTER_BY_DAYS_RULES, PART_MONTH_APPLIES_ON, PART_MONTH_CHARGES, INTEREST_DUE_CYCLE_KINDS, LOAN_TYPES, MONTHLY_TO_DAILY, MONTH_COUNTING_RULES,
+  PENAL_BASES, PENAL_FROM, PENAL_START_RULES, ROUNDING_MODES, ROUNDING_SCOPES, ROUNDING_TIE_BREAKS, TENURE_UNITS, missingSchemeRules,
   type LoanType, type SchemeConfigV2Field, type StoredSchemeConfig,
 } from '@mmgc/domain';
 import { Alert, Field, Input, Select } from '@mmgc/ui';
@@ -76,6 +76,7 @@ export function SchemeForm({ mode, schemeId, nextVersion, loanType: fixedType, c
   }
   const shown = new Set([
     'interestBasis', 'rate', 'dayCount', 'monthlyToDaily', 'annualToDaily', 'partMonth', 'partMonthDays', 'partMonthAppliesOn', 'partMonthCharge',
+    'partMonthAfterByDays',
     'monthCounting', 'minimumDays', 'graceDays', 'penalRate', 'penalBasis', 'penalStart', 'penalFrom', 'dueKind', 'dueDays', 'firstStubCycle',
     'roundingMode', 'roundingTieBreak', 'roundingApplies',
     'allocation', 'tenureUnit', 'tenureCount', 'minAmount', 'maxAmount',
@@ -102,6 +103,8 @@ export function SchemeForm({ mode, schemeId, nextVersion, loanType: fixedType, c
     </Field>
   );
   const assumed = config?.assumed ?? [];
+  // Rules added after this version was saved (money review, 2 Dec; required, no default): not bookable until chosen.
+  const missing = config && assumed.length === 0 ? missingSchemeRules(config.config) : [];
   const section = 'space-y-4 border-t border-line pt-4';
 
   return (
@@ -118,6 +121,15 @@ export function SchemeForm({ mode, schemeId, nextVersion, loanType: fixedType, c
           <p className="mt-1">{t('upgradeBody')}</p>
           <ul className="mt-1 list-disc pl-5">
             {assumed.map((f: SchemeConfigV2Field) => <li key={f}>{t(`fields.${f}`)}</li>)}
+          </ul>
+        </Alert>
+      )}
+      {missing.length > 0 && (
+        <Alert tone="warn">
+          <p className="font-medium">{t('missingTitle')}</p>
+          <p className="mt-1">{t('missingBody')}</p>
+          <ul className="mt-1 list-disc pl-5">
+            {missing.map((f: SchemeConfigV2Field) => <li key={f}>{t(`fields.${f}`)}</li>)}
           </ul>
         </Alert>
       )}
@@ -156,6 +168,8 @@ export function SchemeForm({ mode, schemeId, nextVersion, loanType: fixedType, c
         {vis.partMonthDays && text('partMonthDays', t('fields.partMonthDays'), t('hints.partMonthDays'), true)}
         {vis.partMonthAppliesOn && choice('partMonthAppliesOn', 'partMonthAppliesOn', PART_MONTH_APPLIES_ON, t('fields.partMonthAppliesOn'))}
         {vis.partMonthCharge && choice('partMonthCharge', 'partMonthCharge', PART_MONTH_CHARGES, t('fields.partMonthCharge'))}
+        {vis.partMonthAfterByDays && choice('partMonthAfterByDays', 'partMonthAfterByDays', PART_MONTH_AFTER_BY_DAYS_RULES,
+          t('fields.partMonthAfterByDays'), t('hints.partMonthAfterByDays'))}
         {text('minimumDays', t('fields.minimumDays'), t('hints.minimumDays'), true)}
       </div>
 

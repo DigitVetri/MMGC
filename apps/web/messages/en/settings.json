@@ -143,10 +143,10 @@
     "title": "Servicing, purchase and EMI loans",
     "desc": "Stage 3b rules. Each money rule must be set by an MD; until then the feature that needs it refuses with a plain message."
   },
-  "decided": {
-    "title": "Decided by MMGC",
-    "desc": "MMGC decided these rules. They are built into the app, so they cannot be changed here.",
-    "on": "Decided by MMGC on {date}",
+  "provisional": {
+    "title": "Provisional servicing rules",
+    "desc": "These rules were set provisionally and are waiting for MMGC's confirmation. They are built into the app, so they cannot be changed here; if MMGC decides differently, the app will be changed.",
+    "on": "Set provisionally on {date} — waiting for MMGC's confirmation.",
     "rules": {
       "overpayment": "Money paid above what is owed: the customer chooses, every time, to keep it as credit (used later through an approved adjustment) or to have it refunded (a two-person payout).",
       "interestClearing": "Interest does not have to be paid first: a top-up pays out after taking the interest and penal due from it. At a part release, the payment goes to interest, then penal, then principal.",

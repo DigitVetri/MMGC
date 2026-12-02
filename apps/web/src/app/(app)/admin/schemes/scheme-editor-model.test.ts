@@ -61,6 +61,33 @@ describe('scheme editor model', () => {
     expect(buildConfig(full({ partMonthAppliesOn: 'ANY_SETTLEMENT' }), 'GOLD', purities).config).toMatchObject({ partMonthAppliesOn: null, partMonthCharge: null });
   });
 
+  it('money review I-2 (TBC with MMGC): one month on every settlement asks how it is charged after days charged by day — no default', () => {
+    const on = full({ partMonth: 'ON', partMonthDays: '5', monthCounting: 'CALENDAR_FROM_LOAN_DATE', partMonthAppliesOn: 'ANY_SETTLEMENT', partMonthCharge: 'ONE_MONTH_AT_MONTHLY_RATE' });
+    expect(visibleFields(on).partMonthAfterByDays).toBe(true);
+    expect(Object.keys(buildConfig(on, 'GOLD', purities).errors)).toEqual(['partMonthAfterByDays']);
+    for (const rule of ['MONTH_COSTS_ONE_MONTH', 'DAYS_KEPT_PLUS_MONTHLY_SHARE'] as const) {
+      const built = buildConfig({ ...on, partMonthAfterByDays: rule }, 'GOLD', purities).config!;
+      expect(built.partMonthAfterByDays).toBe(rule);
+      expect(buildConfig(stateFromStored({ config: built, upgradedFrom: null, assumed: [] }), 'GOLD', purities).config).toEqual(built);
+    }
+    // Asked nowhere else, and stored empty there even if chosen before the MD changed another rule.
+    for (const other of [{ partMonthAppliesOn: 'CLOSING_ONLY' as const }, { partMonthCharge: 'EXTEND_TO_MONTH_END_DAYS' as const },
+      { monthlyToDaily: 'CALENDAR_MONTH_THEN_DAILY' as const }, { partMonth: 'OFF' as const }]) {
+      const s = { ...on, partMonthAfterByDays: 'MONTH_COSTS_ONE_MONTH' as const, ...other };
+      expect(visibleFields(s).partMonthAfterByDays).toBe(false);
+      expect(buildConfig(s, 'GOLD', purities).config?.partMonthAfterByDays).toBeNull();
+    }
+  });
+
+  it('a version saved before the I-2 rule existed shows it empty, for the MD to choose', () => {
+    const chosen = buildConfig(full({ partMonth: 'ON', partMonthDays: '5', monthCounting: 'CALENDAR_FROM_LOAN_DATE', partMonthAppliesOn: 'ANY_SETTLEMENT',
+      partMonthCharge: 'ONE_MONTH_AT_MONTHLY_RATE', partMonthAfterByDays: 'MONTH_COSTS_ONE_MONTH' }), 'GOLD', purities).config!;
+    const stored = parseStoredSchemeConfig({ ...chosen, partMonthAfterByDays: undefined });
+    expect(stored.config.partMonthAfterByDays).toBeNull();
+    expect(stateFromStored(stored).partMonthAfterByDays).toBe('');
+    expect(Object.keys(buildConfig(stateFromStored(stored), 'GOLD', purities).errors)).toEqual(['partMonthAfterByDays']);
+  });
+
   it('dues at each month end ask how the first part month falls due', () => {
     const end = full({ dueKind: 'CALENDAR_MONTH_END', dueDays: '' });
     expect(Object.keys(buildConfig(end, 'GOLD', purities).errors)).toEqual(['firstStubCycle']);

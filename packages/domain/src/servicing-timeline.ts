@@ -213,6 +213,8 @@ export function servicingComputation(
 ): ServicingComputation | null {
   const timeline = timelineFromEvents(events, opts?.openingAnchor, config.dayCount);
   if (!timeline) return null;
-  const rules: EngineRules = { partMonthAfterByDays: opts?.partMonthAfterByDays };
+  // I-2: the scheme's rule (scheme field since 2 Dec). The option only stands in for a version saved before the field
+  // existed (engine tests); production callers never pass it, so such a loan is refused when it needs the rule.
+  const rules: EngineRules = { partMonthAfterByDays: config.partMonthAfterByDays ?? opts?.partMonthAfterByDays };
   return computeServicing(timeline, config, asOf, opts?.closing ?? false, rules);
 }

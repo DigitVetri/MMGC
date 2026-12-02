@@ -1,13 +1,14 @@
 import { z } from 'zod';
 import { UPI_ID_PATTERN } from './payout';
-import { CLOSING_RULES, RENEWAL_SCHEME_CHOICES } from './servicing-events';
+import { CLOSING_RULES, OPENING_CORRECTION_INTEREST_RULES, RENEWAL_DAY_INTEREST, RENEWAL_SCHEME_CHOICES } from './servicing-events';
 import { paiseString, positivePaiseString } from './validators';
 
 /**
- * Stage 3b settings (plan §2 "Settings"; MMGC answers 1 Dec 2026). Every money rule is an MD setting registered with
- * `required(...)` in @mmgc/platform (no default: the feature refuses with a plain message until an MD saves it). A rule
- * MMGC has decided is not a setting (see below); a rule still to be confirmed (TBC) is a required setting with no
- * default. The renewal rules are one key each so each can be saved when MMGC answers it.
+ * Stage 3b settings (plan §2 "Settings"; the question-sheet answers of 1 Dec 2026 — the product owner's provisional
+ * answers, which MMGC has still to confirm). Every money rule is an MD setting registered with `required(...)` in
+ * @mmgc/platform (no default: the feature refuses with a plain message until an MD saves it). A rule answered
+ * provisionally (1.2–1.6) is built in, not a setting (see below); a rule still to be confirmed (TBC) is a required setting
+ * with no default. The renewal rules are one key each so each can be saved when MMGC answers it.
  */
 
 /** payments.backdate — a payment dated before today (IST) needs an approved PAYMENT_BACKDATE request, at most this many days back (A-4 open). */
@@ -20,7 +21,8 @@ export type BackdateSetting = z.output<typeof backdateSettingSchema>;
 export const upiVpaSettingSchema = z.string().trim().regex(UPI_ID_PATTERN, 'Enter a UPI id like mmgc@bank');
 
 /*
- * Decided by MMGC (answers 1 Dec 2026), so NOT settings — the engine (contracts part 2) implements only the decided rule:
+ * Answered provisionally on 1 Dec 2026 (the product owner's answers 1.2–1.6, waiting for MMGC's confirmation), so NOT
+ * settings — the engine (contracts part 2) implements only that rule; if MMGC answers differently it is changed in code:
  * - 1.2 overpayment: the customer chooses credit or a refund at every payment (EXCESS_CHOICES; never defaulted);
  * - 1.3 top-up: the interest and penal due are taken from the new amount (topUpEligibility; payout net of them);
  *   part release: a payment is allocated interest → penal → principal (1.1), so the required payment clears the dues
@@ -28,23 +30,25 @@ export const upiVpaSettingSchema = z.string().trim().regex(UPI_ID_PATTERN, 'Ente
  * - 1.4 part release: what is left stays within 3a's eligibility of the kept jewels (PART_RELEASE_RULE);
  * - 1.5 renewal: unpaid interest and penal are paid first, never capitalised (renewalRequirement);
  * - 1.6 renewal: a new loan number (new sub-head) linked to the old loan (loans.renewed_from_loan_id).
- * Still MMGC's to answer (TBC): servicing.topUp (topUpRulesSchema, servicing-events.ts), servicing.renewal.scheme and
- * servicing.renewal.oldLoanClosingRules (below).
+ * Still MMGC's to answer (TBC): servicing.topUp (topUpRulesSchema, servicing-events.ts), servicing.renewal.scheme,
+ * servicing.renewal.oldLoanClosingRules, and (money review, 2 Dec) servicing.renewal.renewalDayInterest and
+ * servicing.openingCorrection (below).
  */
 
 /**
- * The decided rules, for the Settings page's read-only list (product owner, 1 Dec 2026: show each in plain words with
- * "Decided by MMGC on 1 Dec 2026", never editable, no setting row). `key` names the message settings.decided.rules.<key>;
- * `replaces` lists the setting keys the plan had for the rule (none exists in the registry).
+ * The provisional servicing rules, for the Settings page's read-only list: each in plain words, marked "Set
+ * provisionally on 1 Dec 2026 — waiting for MMGC's confirmation" (2 Dec 2026: these are the product owner's answers,
+ * never to be labelled as MMGC's decisions), never editable, no setting row. `key` names the message
+ * settings.provisional.rules.<key>; `replaces` lists the setting keys the plan had for the rule (none exists in the registry).
  */
-export const MMGC_DECIDED_RULES = [
-  { answer: '1.2', key: 'overpayment', decidedOn: '2026-12-01', replaces: ['payments.overpayment'] },
-  { answer: '1.3', key: 'interestClearing', decidedOn: '2026-12-01', replaces: ['servicing.interestClearing.topUp', 'servicing.interestClearing.partRelease'] },
-  { answer: '1.4', key: 'partRelease', decidedOn: '2026-12-01', replaces: ['servicing.partRelease'] },
-  { answer: '1.5', key: 'renewalInterest', decidedOn: '2026-12-01', replaces: ['servicing.renewal.unpaidInterest'] },
-  { answer: '1.6', key: 'renewalNumbering', decidedOn: '2026-12-01', replaces: ['servicing.renewal.numbering'] },
+export const PROVISIONAL_SERVICING_RULES = [
+  { answer: '1.2', key: 'overpayment', setOn: '2026-12-01', replaces: ['payments.overpayment'] },
+  { answer: '1.3', key: 'interestClearing', setOn: '2026-12-01', replaces: ['servicing.interestClearing.topUp', 'servicing.interestClearing.partRelease'] },
+  { answer: '1.4', key: 'partRelease', setOn: '2026-12-01', replaces: ['servicing.partRelease'] },
+  { answer: '1.5', key: 'renewalInterest', setOn: '2026-12-01', replaces: ['servicing.renewal.unpaidInterest'] },
+  { answer: '1.6', key: 'renewalNumbering', setOn: '2026-12-01', replaces: ['servicing.renewal.numbering'] },
 ] as const;
-export type MmgcDecidedRule = (typeof MMGC_DECIDED_RULES)[number];
+export type ProvisionalServicingRule = (typeof PROVISIONAL_SERVICING_RULES)[number];
 
 /** servicing.renewal.scheme — B-6 open: any active scheme, or the same scheme's latest version (engine RENEWAL_SCHEME_CHOICES). */
 export const renewalSchemeSettingSchema = z.enum(RENEWAL_SCHEME_CHOICES, 'Choose which schemes a renewal may use');
@@ -55,6 +59,22 @@ export type RenewalSchemeRule = (typeof RENEWAL_SCHEME_CHOICES)[number];
  * (minimum days, closing-only part months)? The engine's renewalRequirement takes it as a required input.
  */
 export const renewalOldLoanClosingRulesSettingSchema = z.enum(CLOSING_RULES, 'Choose whether the closing rules apply to the old loan on a renewal');
+
+/**
+ * servicing.renewal.renewalDayInterest — money review M-3 (2 Dec; TBC, required, no default): under BOTH_DAYS_CHARGED
+ * the old loan charges the renewal day, so a new loan starting that day charges it twice unless it starts the next day.
+ * OLD_LOAN_ONLY | BOTH_LOANS (engine RENEWAL_DAY_INTEREST); track B copies it into the RENEWAL IN payload
+ * (`renewalDayInterest`) so the new loan re-derives the same figures after an MD changes the setting.
+ */
+export const renewalDayInterestSettingSchema = z.enum(RENEWAL_DAY_INTEREST, 'Choose whether the renewal day is charged on the old loan only or on both loans');
+
+/**
+ * servicing.openingCorrection — money review I-3 (2 Dec; TBC, required, no default): when the interest on a corrected
+ * imported opening principal (from the day after the import, MMGC 5.1, to the correction) falls due. The engine always
+ * computes it (PDF §10.2); CATCH_UP_DUE_ON_CORRECTION_DATE | REDERIVED_FROM_IMPORT (engine
+ * OPENING_CORRECTION_INTEREST_RULES). Track A copies it into every OPENING_CORRECTION adjustment (`correctionInterest`).
+ */
+export const openingCorrectionSettingSchema = z.enum(OPENING_CORRECTION_INTEREST_RULES, 'Choose how interest on a corrected opening balance is charged');
 
 /**
  * purchase.deductions — answer 1.7: the four deduction TYPES are fixed (stone / non-gold weight, purity adjustment,

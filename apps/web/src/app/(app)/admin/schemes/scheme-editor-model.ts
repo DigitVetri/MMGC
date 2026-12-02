@@ -3,7 +3,7 @@
 import {
   MMGC_STANDARD_SCHEME_CHOICES, monthCountingApplies, parsePercentToBps, parseRupees, schemeConfigV2For,
   type AllocationBucket, type AnnualToDaily, type DayCountRule, type FirstStubCycle, type InterestBasis, type PartMonthAppliesOn,
-  type PartMonthCharge, type InterestDueCycleKind, type LoanType, type MonthCountingRule,
+  type PartMonthAfterByDaysRule, type PartMonthCharge, type InterestDueCycleKind, type LoanType, type MonthCountingRule,
   type MonthlyToDaily, type PenalBasis, type PenalFrom, type PenalStartRule, type RoundingMode, type RoundingScope, type RoundingTieBreak,
   type SchemeConfigV2, type SchemeConfigV2Field, type StoredSchemeConfig, type TenureUnit,
 } from '@mmgc/domain';
@@ -20,6 +20,8 @@ export interface EditorState {
   partMonthDays: string;
   partMonthCharge: Choice<PartMonthCharge>;
   partMonthAppliesOn: Choice<PartMonthAppliesOn>;
+  /** Money review I-2 (TBC with MMGC; 2 Dec): only for a part month counted as ONE month on every settlement. */
+  partMonthAfterByDays: Choice<PartMonthAfterByDaysRule>;
   monthCounting: Choice<MonthCountingRule>;
   minimumDays: string;
   graceDays: string;
@@ -65,7 +67,7 @@ export const withMmgcStandard = (s: EditorState): EditorState => ({ ...s, ...MMG
 
 export const EMPTY_STATE: EditorState = {
   interestBasis: '', rate: '', dayCount: '', monthlyToDaily: '', annualToDaily: '', partMonth: '', partMonthDays: '', partMonthCharge: '',
-  partMonthAppliesOn: '', monthCounting: '', minimumDays: '', graceDays: '', penalRate: '', penalBasis: '', penalStart: '', penalFrom: '',
+  partMonthAppliesOn: '', partMonthAfterByDays: '', monthCounting: '', minimumDays: '', graceDays: '', penalRate: '', penalBasis: '', penalStart: '', penalFrom: '',
   dueKind: '', dueDays: '', firstStubCycle: '',
   roundingMode: '', roundingTieBreak: '', roundingApplies: '', allocation: ['', '', ''], tenureUnit: '', tenureCount: '',
   maxLtv: '', lpg: {}, minAmount: '', maxAmount: '', emiMethod: '',
@@ -101,6 +103,8 @@ export function stateFromStored(stored: StoredSchemeConfig): EditorState {
     partMonthDays: c.partMonthAsFull ? String(c.partMonthAsFull.thresholdDays) : '',
     partMonthCharge: keep('partMonthCharge', c.partMonthCharge),
     partMonthAppliesOn: keep('partMonthAppliesOn', c.partMonthAppliesOn),
+    // Missing on a version saved before 2 Dec (missingSchemeRules): left empty, so the MD must choose it.
+    partMonthAfterByDays: keep('partMonthAfterByDays', c.partMonthAfterByDays),
     monthCounting: keep('monthCounting', c.monthCounting),
     minimumDays: String(c.minimumDays),
     graceDays: String(c.graceDays),
@@ -144,6 +148,12 @@ export function visibleFields(s: EditorState) {
     partMonthAppliesOn: monthly && s.partMonth === 'ON',
     /** Only day-based conversions: under calendar months a whole month already costs the monthly rate. */
     partMonthCharge: monthly && s.partMonth === 'ON' && s.monthlyToDaily !== 'CALENDAR_MONTH_THEN_DAILY',
+    /**
+     * Money review I-2: a part month counted as ONE month at the monthly rate on every settlement — how it is charged
+     * after an earlier settlement charged some of its days by day (needsPartMonthAfterByDays; required, no default).
+     */
+    partMonthAfterByDays: monthly && s.partMonth === 'ON' && s.monthlyToDaily !== 'CALENDAR_MONTH_THEN_DAILY'
+      && s.partMonthCharge === 'ONE_MONTH_AT_MONTHLY_RATE' && s.partMonthAppliesOn === 'ANY_SETTLEMENT',
     firstStubCycle: s.dueKind === 'CALENDAR_MONTH_END',
     /** Rounding each day to a rupee makes small loans pay much more — shown as a warning, not refused. */
     perDayRupeeWarning: s.roundingApplies === 'PER_DAY' && (s.roundingMode === 'RUPEE' || s.roundingMode === 'RUPEE_UP'),
@@ -205,6 +215,7 @@ export function buildConfig(s: EditorState, loanType: LoanType, purities: readon
   const partDays = v.partMonthDays ? whole('partMonthDays', s.partMonthDays) : 0;
   if (v.partMonthAppliesOn) need('partMonthAppliesOn', s.partMonthAppliesOn);
   if (v.partMonthCharge) need('partMonthCharge', s.partMonthCharge);
+  if (v.partMonthAfterByDays) need('partMonthAfterByDays', s.partMonthAfterByDays);
   if (v.monthCounting) need('monthCounting', s.monthCounting);
   const minimumDays = whole('minimumDays', s.minimumDays);
   const graceDays = whole('graceDays', s.graceDays);
@@ -255,6 +266,7 @@ export function buildConfig(s: EditorState, loanType: LoanType, purities: readon
     partMonthAsFull: v.partMonthDays ? { thresholdDays: partDays } : null,
     partMonthCharge: v.partMonthCharge ? s.partMonthCharge : null,
     partMonthAppliesOn: v.partMonthAppliesOn ? s.partMonthAppliesOn : null,
+    partMonthAfterByDays: v.partMonthAfterByDays ? s.partMonthAfterByDays : null,
     monthCounting: v.monthCounting ? s.monthCounting : null,
     interestDueCycle: s.dueKind === 'DAYS' ? { kind: 'DAYS', days: dueDays } : { kind: s.dueKind },
     firstStubCycle: v.firstStubCycle ? s.firstStubCycle : null,

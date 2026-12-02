@@ -48,9 +48,9 @@ for (const u of Object.values(E2E) as E2EUser[]) {
   }).returning();
   await db.insert(staffRoles).values(u.roles.map((role) => ({ staffId: s!.id, role })));
 }
-// MMGC answers (1 Dec 2026): MMGC's configured values — role departments (2.5) and flagged customers = Block (2.7) —
-// saved as the bootstrap saves them (never a code default; specs that need another value save one). The servicing
-// rules MMGC decided (1.2–1.6) are not settings.
+// Question-sheet answers of 1 Dec 2026 (the product owner's provisional answers, waiting for MMGC): the configured values
+// — role departments (2.5) and flagged customers = Block (2.7) — saved as the bootstrap saves them (never a code default;
+// specs that need another value save one). The provisional servicing rules (1.2–1.6) are not settings.
 const [md1] = await db.select({ id: staff.id }).from(staff).where(eq(staff.mobile, E2E.md1.mobile));
 await applyMmgcConfiguration(db, md1!.id);
 await pool.end();

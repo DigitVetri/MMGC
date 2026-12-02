@@ -258,20 +258,11 @@ export const OPENING_CORRECTION_INTEREST_RULES = ['CATCH_UP_DUE_ON_CORRECTION_DA
 export type OpeningCorrectionInterestRule = (typeof OPENING_CORRECTION_INTEREST_RULES)[number];
 
 /**
- * TBC with MMGC (money review I-2). A part month counted as ONE month at the monthly rate on any settlement
- * (partMonthCharge ONE_MONTH_AT_MONTHLY_RATE, partMonthAppliesOn ANY_SETTLEMENT) in which an earlier settlement already
- * charged some days by days (it fell before the threshold). Needs a scheme field (contracts branch: required when that
- * combination is chosen, no default); until then it is an engine input (`partMonthAfterByDays` in AccrueOptions /
- * ServicingOptions / LoanBalanceInput) and the engine refuses such a loan (EngineRuleRequiredError) rather than guess.
- * - MONTH_COSTS_ONE_MONTH: the month costs exactly one month at the monthly rate. Its remaining days share one month less
- *   what was already charged by days (never below zero). Example: ₹1,00,000 at 3%, ₹1,000 charged by days for 10 days,
- *   then the month counts as full: the rest costs ₹3,000 − ₹1,000 = ₹2,000.
- * - DAYS_KEPT_PLUS_MONTHLY_SHARE (as built on 1 Dec): the days already charged keep their by-days price; each remaining
- *   day costs the monthly rate ÷ the month's days (₹1,000 + 21/31 × ₹3,000 = ₹3,032.26 in a 31-day month; ₹2,928.57 in
- *   a 28-day one — paying early moves the price either way).
+ * Money review I-2 (TBC with MMGC): how a part month counted as one month is priced after days charged by days. Since
+ * 2 Dec it is the scheme field `partMonthAfterByDays` (scheme-v2.ts: required, no default, when the scheme counts a part
+ * month as ONE_MONTH_AT_MONTHLY_RATE on ANY_SETTLEMENT); re-exported here for the engine's imports.
  */
-export const PART_MONTH_AFTER_BY_DAYS_RULES = ['MONTH_COSTS_ONE_MONTH', 'DAYS_KEPT_PLUS_MONTHLY_SHARE'] as const;
-export type PartMonthAfterByDaysRule = (typeof PART_MONTH_AFTER_BY_DAYS_RULES)[number];
+export { PART_MONTH_AFTER_BY_DAYS_RULES, type PartMonthAfterByDaysRule } from './scheme-v2';
 
 // ---------- ADJUSTMENT_IN / ADJUSTMENT_OUT ----------
 

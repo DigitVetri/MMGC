@@ -8,8 +8,9 @@
  * Mobiles: SEED_OPS_MOBILE (default 9000000201), SEED_COMPLIANCE_MOBILE (default 9000000202); Stage 3a: SEED_APPRAISER_MOBILE (…203),
  * SEED_ACCOUNTS1_MOBILE (…204), SEED_ACCOUNTS2_MOBILE (…205). Never use in production.
  *
- * MMGC's configuration (answers of 1 Dec 2026: role departments, flagged customers = Block, and the answered Stage 3b
- * rules — MMGC_ANSWERED_SETTINGS) is saved on every run for the settings no MD has saved yet (never overwritten).
+ * The configuration answered on 1 Dec 2026 (the product owner's provisional answers, waiting for MMGC: role departments,
+ * flagged customers = Block — MMGC_ANSWERED_SETTINGS) is saved on every run for the settings no MD has saved yet (never
+ * overwritten). The Stage 3b money rules still TBC are not saved: each stays unset until an MD saves it.
  */
 import { branches, concerns, count, createDb, eq, staff, staffRoles, type Db } from '@mmgc/db';
 import { normalizeMobile, type Department, type Role } from '@mmgc/domain';

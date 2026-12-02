@@ -1,10 +1,10 @@
-// Owner: 3b track A. Settings slot (payments.backdate, payments.upiVpa, ledger.interestRecognition; overpayment is MMGC 1.2 — the customer chooses each time, not a setting): the track's forms (money rules are required with no default —
+// Owner: 3b track A. Settings slot (payments.backdate, payments.upiVpa, ledger.interestRecognition, servicing.openingCorrection; overpayment is MMGC 1.2 — the customer chooses each time, not a setting): the track's forms (money rules are required with no default —
 // show "not set" and what waits for it). Contract placeholder: lists whether each setting is set.
 import { getTranslations } from 'next-intl/server';
 import { Badge } from '@mmgc/ui';
 import type { SettingKey } from '@mmgc/platform';
 
-const KEYS: SettingKey[] = ['payments.backdate', 'payments.upiVpa', 'ledger.interestRecognition'];
+const KEYS: SettingKey[] = ['payments.backdate', 'payments.upiVpa', 'ledger.interestRecognition', 'servicing.openingCorrection'];
 
 export async function PaymentsSettings({ isSet }: { isSet: (key: SettingKey) => boolean }) {
   const t = await getTranslations('payments.settings');

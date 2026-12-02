@@ -151,6 +151,10 @@ describe('a settlement never re-prices what it charged (engine rules derived fro
     expect(() => none.d()).toThrow(EngineRuleRequiredError);
     expect(loanBalance({ source: 'NATIVE', loanDate: '2026-01-01', openingAnchor: null, scheme: s, events: none.b.events }, '2026-01-21'))
       .toMatchObject({ kind: 'UNREADABLE', problem: 'EVENTS' });
+    // Since 2 Dec the scheme field holds the rule (services never pass the option): the same figures, and it wins.
+    expect(servicingDues(none.b.events, S({ ...ONE_MONTH(15), partMonthAfterByDays: 'MONTH_COSTS_ONE_MONTH' }), '2026-01-21').interestDuePaise).toBe(200_000n);
+    expect(servicingDues(none.b.events, S({ ...ONE_MONTH(15), partMonthAfterByDays: 'DAYS_KEPT_PLUS_MONTHLY_SHARE' }), '2026-01-21', { partMonthAfterByDays: 'MONTH_COSTS_ONE_MONTH' })
+      .interestDuePaise).toBe(203_226n);
     // With no payment earlier in the month the rule is not needed: one month = ₹3,000.
     const plain = new Book();
     plain.disburse('2026-01-01', LAKH);

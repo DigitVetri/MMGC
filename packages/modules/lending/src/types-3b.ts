@@ -3,7 +3,7 @@
 // dates YYYY-MM-DD (IST).
 import type {
   ClosingRulesChoice, ClosureReason, EMI_METHODS_3B, ExcessChoice, LoanType, PaymentMode, PayoutPurpose, PurchaseDeductionLine, PurchaseSource,
-  PurchaseStatus, TopUpRules, VehicleStatus,
+  PurchaseStatus, RenewalDayInterest, TopUpRules, VehicleStatus,
 } from '@mmgc/domain';
 import type { payouts, requests } from '@mmgc/db';
 import type { BookedLoan } from './types-3a';
@@ -184,6 +184,11 @@ export interface RenewalQuote {
   rateDate: string;
   /** servicing.renewal.oldLoanClosingRules (TBC; null while unset — the renewal is refused with the setting's message). */
   oldLoanClosingRules: ClosingRulesChoice | null;
+  /**
+   * servicing.renewal.renewalDayInterest (money review M-3, 2 Dec; TBC; null while unset — the renewal is refused with the
+   * setting's message). Recorded in the request data and copied into the new loan's RENEWAL IN payload.
+   */
+  renewalDayInterest: RenewalDayInterest | null;
   /**
    * Schemes the renewal may use (servicing.renewal.scheme) with the engine's renewalRequirement under each: MMGC 1.5 —
    * interest and penal paid first, never capitalised; principal above the new scheme's eligibility repaid.

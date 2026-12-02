@@ -1,4 +1,4 @@
-// Stage 3b contracts in @mmgc/pdf: decision 6.2 (MMGC answers, 1 Dec 2026) — a loan agreement must contain the customer
+// Stage 3b contracts in @mmgc/pdf: decision 6.2 (provisional answers, 1 Dec 2026) — a loan agreement must contain the customer
 // name, loan number, amount and jewel list placeholders (and {{schemeTerms}}); a FINAL saved before the rule is never
 // used for booking. The 3b MD-worded kinds validate their own placeholders; their previews are the tracks' renderers.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
