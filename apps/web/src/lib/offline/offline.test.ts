@@ -7,7 +7,7 @@ import {
   OUTCOMES_KEPT, PHOTO_MAX_BYTES, QueuePhotoError, clearOfflineData, countQueued, enqueueStep, ensureOwner, finishSteps, listOutcomes, listQueued,
   loadSnapshot, photosOf, saveSnapshot,
 } from './queue';
-import { PHOTO_URL, SYNC_BATCH_MAX, SYNC_URL, photoIdempotencyKey, syncQueue } from './sync-client';
+import { PHOTO_URL, SYNC_BATCH_MAX, SYNC_URL, photoIdempotencyKey, signOutOfflineData, syncQueue } from './sync-client';
 
 const RUNNER = randomUUID();
 const LOT = randomUUID();
@@ -89,15 +89,37 @@ describe('the queue (IndexedDB)', () => {
     expect(kept[0]!.label).toBe(`L${OUTCOMES_KEPT + 2}`);
   });
 
-  it('belongs to the signed-in person: another staff member signing in here removes the previous person\'s data first', async () => {
+  it('belongs to the signed-in person: another staff member signing in here never removes the previous person\'s unsent steps (review C-I2) — the phone stays theirs until they send them', async () => {
     expect(await ensureOwner(db, RUNNER)).toBe(0);
     await checkpoint();
     await saveSnapshot(db, { lots: ['LOT000001'] });
     expect(await ensureOwner(db, RUNNER)).toBe(0);
     expect(await countQueued(db)).toBe(1);
-    expect(await ensureOwner(db, randomUUID())).toBe(1);
-    expect(await countQueued(db)).toBe(0);
+    const other = randomUUID();
+    // Another person: the previous runner's step is kept (and counted, so the app blocks field work on this phone).
+    expect(await ensureOwner(db, other)).toBe(1);
+    expect(await countQueued(db)).toBe(1);
+    expect((await listQueued(db))[0]!.staffId).toBe(RUNNER);
+    // Once the previous runner has sent everything, the next person takes the phone over: their old snapshot goes.
+    await finishSteps(db, [{ id: (await listQueued(db))[0]!.id, kind: 'CHECKPOINT', label: 'x', result: 'APPLIED', reason: null, at: new Date().toISOString() }]);
+    expect(await ensureOwner(db, other)).toBe(0);
     expect(await loadSnapshot(db)).toBeNull();
+    expect(await ensureOwner(db, other)).toBe(0);
+  });
+
+  it('sign-out sends what it can first; unsent gold steps stay on the phone for their owner (never dropped), everything else goes', async () => {
+    await ensureOwner(db, RUNNER);
+    const a = await checkpoint();
+    await saveSnapshot(db, { any: 1 });
+    // No signal at sign-out: the step stays, the snapshot and outcomes go.
+    await signOutOfflineData({ open: () => openFieldDb(name), fetch: (async () => { throw new TypeError('Failed to fetch'); }) as unknown as typeof fetch });
+    expect((await listQueued(db)).map((x) => x.id)).toEqual([a.id]);
+    expect(await loadSnapshot(db)).toBeNull();
+    // With a signal: sent, then everything is cleared.
+    await signOutOfflineData({ open: () => openFieldDb(name), fetch: server(recordAll()).fetch });
+    expect(await countQueued(db)).toBe(0);
+    expect(await listOutcomes(db)).toEqual([]);
+    await expect(signOutOfflineData({ open: () => Promise.reject(new Error('blocked')) })).resolves.toBeUndefined();
   });
 
   it('sign-out clears everything (steps, photos, snapshot, outcomes, owner); blocked storage is not an error', async () => {

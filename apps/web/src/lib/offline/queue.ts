@@ -1,6 +1,6 @@
 // Owner: Stage 4 track C. The runner's offline queue: add a step (with its photos) in one IndexedDB transaction, list
 // them in the order done, remove the ones the server has recorded, keep the last outcomes, and clear everything at
-// sign-out or when another staff member signs in on this phone.
+// sign-out (unsent steps excepted: they stay for their owner) or when another staff member takes the phone over.
 import { META, openFieldDb, type FieldDb, type QueuedAction, type QueuedPhoto, type SyncOutcome } from './db';
 
 /** How many finished steps the phone keeps to show ("sent", "sent to the OH"). */
@@ -102,17 +102,27 @@ export async function clearQueue(db: FieldDb): Promise<void> {
 }
 
 /**
- * The phone belongs to whoever is signed in: when another staff member's data is here (a shared phone, or a sign-out
- * that did not reach this page), it is removed first — their steps could never be sent by this person anyway (the
- * server refuses another person's steps). Returns how many queued steps were removed.
+ * The phone belongs to whoever is signed in — but another person's unsent gold steps are never removed (review C-I2:
+ * they record gold that physically moved). While the previous person's steps wait, this returns how many, and the field
+ * app blocks field work on this phone until that person signs in here and sends them (the server refuses another
+ * person's steps anyway). With nothing of theirs waiting, the new person takes the phone over: the old snapshot and
+ * outcomes go. Returns the number of the previous person's steps still waiting (0 = the phone is this person's).
  */
 export async function ensureOwner(db: FieldDb, staffId: string): Promise<number> {
   const owner = (await db.get('meta', META.owner)) as string | undefined;
   if (owner === staffId) return 0;
-  const dropped = await db.count('actions');
+  const theirs = (await listQueued(db)).filter((a) => a.staffId !== staffId).length;
+  if (theirs > 0) return theirs;
   await clearQueue(db);
   await db.put('meta', staffId, META.owner);
-  return dropped;
+  return 0;
+}
+
+/** Sign-out with steps still waiting: keep the steps, their photos and the owner; drop the snapshot and the outcomes. */
+export async function clearAllButQueued(db: FieldDb): Promise<void> {
+  const owner = await db.get('meta', META.owner);
+  await db.clear('meta');
+  if (owner !== undefined) await db.put('meta', owner, META.owner);
 }
 
 /**

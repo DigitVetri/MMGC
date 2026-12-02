@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 const logout = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock('@/app/(auth)/login/actions', () => ({ logoutAction: logout }));
 const clearOffline = vi.hoisted(() => vi.fn(async () => {}));
-vi.mock('@/lib/offline/queue', () => ({ clearOfflineData: clearOffline }));
+vi.mock('@/lib/offline/sync-client', () => ({ signOutOfflineData: clearOffline }));
 
 import { SignOutForm } from './sign-out';
 
@@ -27,7 +27,7 @@ describe('SignOutForm', () => {
 });
 
 describe('SignOutForm and the field app (Stage 4 integration)', () => {
-  it('removes the offline queue and tells the service worker to forget /field, and signs out only after that', async () => {
+  it('sends / keeps the offline queue (signOutOfflineData) and tells the service worker to forget /field, and signs out only after that', async () => {
     logout.mockClear();
     let finishClear: () => void = () => {};
     clearOffline.mockImplementationOnce(() => new Promise<void>((r) => { finishClear = r; }));

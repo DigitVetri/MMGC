@@ -16,7 +16,7 @@
     "sendNow": "Send now",
     "sending": "Sending…",
     "allSent": "Everything is sent.",
-    "previousRemoved": "{count, plural, one {# unsent step of the previous person on this phone was removed.} other {# unsent steps of the previous person on this phone were removed.}}",
+    "previousWaiting": "{count, plural, one {# unsent field step of another person is on this phone.} other {# unsent field steps of another person are on this phone.}} They record gold that moved: that person must sign in here and send them. Until then this phone cannot save field steps.",
     "storageBlocked": "This phone does not allow saving steps for later (private browsing or storage turned off). You can work only with a signal.",
     "stopped": {
       "OFFLINE": "No signal. The steps stay on this phone and are sent when the signal comes back.",

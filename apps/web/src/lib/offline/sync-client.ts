@@ -7,7 +7,8 @@
 //     kept to show; a step the server holds back (a setting to set, try again) and every later one stay queued.
 // No signal, an ended sign-in or a server error never loses a step: it stays queued and is tried again.
 import type { FieldDb, QueuedAction, QueuedPhoto, SyncOutcome } from './db';
-import { finishSteps, listQueued, photosOf, setPhotoKey } from './queue';
+import { openFieldDb } from './db';
+import { clearAllButQueued, clearQueue, finishSteps, listQueued, photosOf, setPhotoKey } from './queue';
 
 export const SYNC_URL = '/custody/sync';
 export const PHOTO_URL = '/custody/photos';
@@ -166,4 +167,24 @@ export async function syncQueue(db: FieldDb, opts: { fetch?: typeof fetch; now?:
     if (!done.length) return { sent, stopped: { reason: 'TRY_AGAIN', message: null }, remaining: queued.length };
   }
   return { sent, stopped: { reason: 'TRY_AGAIN', message: null }, remaining: (await listQueued(db)).length };
+}
+
+/**
+ * Sign-out (review C-I2): first send what can be sent; steps still waiting (no signal) stay on the phone with their
+ * photos and owner — gold that moved is never dropped — and the next person on this phone is blocked from field work
+ * until the owner signs in and sends them. Everything else (snapshot, outcomes) goes. Never throws.
+ */
+export async function signOutOfflineData(opts: { open?: () => Promise<FieldDb>; fetch?: typeof fetch } = {}): Promise<void> {
+  let db: FieldDb | null = null;
+  try {
+    db = await (opts.open ?? (() => openFieldDb()))();
+    const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    if (!offline && (await listQueued(db)).length) await syncQueue(db, { fetch: opts.fetch });
+    if ((await listQueued(db)).length) await clearAllButQueued(db);
+    else await clearQueue(db);
+  } catch {
+    // Blocked or unavailable storage: nothing was stored.
+  } finally {
+    db?.close();
+  }
 }

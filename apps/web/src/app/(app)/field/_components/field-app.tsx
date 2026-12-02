@@ -53,7 +53,7 @@ export function FieldApp({ initial, hasDevice }: { initial: FieldSnapshot; hasDe
   const dbRef = useRef<FieldDb | null>(null);
   const initialRef = useRef(initial);
   const syncingRef = useRef(false);
-  const [storage, setStorage] = useState<'LOADING' | 'READY' | 'BLOCKED'>('LOADING');
+  const [storage, setStorage] = useState<'LOADING' | 'READY' | 'BLOCKED' | 'OTHER_PERSON'>('LOADING');
   const [snapshot, setSnapshot] = useState(initial);
   const [queued, setQueued] = useState<QueuedAction[]>([]);
   const [outcomes, setOutcomes] = useState<SyncOutcome[]>([]);
@@ -64,7 +64,7 @@ export function FieldApp({ initial, hasDevice }: { initial: FieldSnapshot; hasDe
   const [view, setView] = useState<View>({ name: 'home' });
   const [flash, setFlash] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
-  const [removed, setRemoved] = useState(0);
+  const [othersWaiting, setOthersWaiting] = useState(0);
 
   const reload = useCallback(async () => {
     const db = dbRef.current;
@@ -107,7 +107,14 @@ export function FieldApp({ initial, hasDevice }: { initial: FieldSnapshot; hasDe
         const db = await openFieldDb();
         if (!alive) { db.close(); return; }
         dbRef.current = db;
-        setRemoved(await ensureOwner(db, first.staffId));
+        // Another person's unsent steps are on this phone: they are kept, and field work here waits for that person to
+        // sign in and send them (review C-I2).
+        const theirs = await ensureOwner(db, first.staffId);
+        if (theirs > 0) {
+          setOthersWaiting(theirs);
+          setStorage('OTHER_PERSON');
+          return;
+        }
         const stored = await loadSnapshot<FieldSnapshot>(db);
         // Opened without a signal from a stored page: the phone's newer copy (kept after the last send) wins.
         if (stored && stored.staffId === first.staffId && stored.takenAt > first.takenAt) setSnapshot(stored);
@@ -212,7 +219,7 @@ export function FieldApp({ initial, hasDevice }: { initial: FieldSnapshot; hasDe
           {t('status.storageBlocked')} <Link href="/custody" className="underline">{t('openCustody')}</Link>
         </Alert>
       )}
-      {removed > 0 && <Alert tone="info">{t('status.previousRemoved', { count: removed })}</Alert>}
+      {storage === 'OTHER_PERSON' && <Alert tone="danger">{t('status.previousWaiting', { count: othersWaiting })}</Alert>}
       {flash && <Alert tone="ok">{flash}</Alert>}
 
       <Card aria-labelledby="field-status">
