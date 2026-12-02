@@ -4,8 +4,7 @@ import { describe, expect, it } from 'vitest';
 import * as custody from './index';
 
 const STUBS: Record<'a' | 'b' | 'c' | 'd', string[]> = {
-  a: ['startHandover', 'receiveHandover', 'cancelHandover', 'listMyHandovers', 'flagLot', 'designateVerification', 'weighForVerification',
-    'proposeUnfreeze', 'decideUnfreeze', 'getLotPage', 'findLots', 'uploadCustodyPhoto', 'getCustodyFile', 'runHandoverWatch'],
+  a: [], // track A: every function implemented (hand-overs, freeze / unfreeze, lots, search, photos, handover-watch)
   b: ['createLocation', 'renameLocation', 'setLocationActive', 'listLocations', 'lotsAtLocation', 'scheduleAudits', 'startAudit', 'weighAuditLot',
     'markAuditLotMissing', 'countersignAudit', 'completeAudit', 'cancelAudit', 'getAudit', 'listAudits', 'runAuditWatch', 'registerOpeningLot',
     'confirmOpeningLot', 'listImportedLoansWithoutLot'],
