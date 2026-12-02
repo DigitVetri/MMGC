@@ -36,7 +36,7 @@ for (const theme of ['light', 'dark'] as const) {
       const panel = page.getByRole('region', { name: 'Take a payment' });
       await expect(panel).toBeVisible();
       await check(page);
-      await panel.getByLabel('Amount received (₹)').fill('1000');
+      await panel.locator('#pay-amount').fill('1000');
       await panel.getByRole('button', { name: 'Show the split' }).click();
       await expect(panel.getByRole('region', { name: 'How this payment is split' })).toBeVisible();
       await check(page);
