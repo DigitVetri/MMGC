@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
+    "@mmgc/customers": "workspace:*",
     "@mmgc/db": "workspace:*",
     "@mmgc/domain": "workspace:*",
     "@mmgc/lending": "workspace:*",
@@ -21,6 +22,7 @@
   "devDependencies": {
     "@types/pg": "^8.23.1",
     "fast-check": "^4.11.0",
+    "fflate": "^0.8.3",
     "pg": "^8.23.1"
   }
 }
