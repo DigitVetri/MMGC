@@ -1,7 +1,7 @@
 import { and, eq, idempotencyKeys, sql, type DbOrTx, type Tx } from '@mmgc/db';
 import { toAuditJson } from './audit';
 import { keyedHash, sha256Hex } from './crypto';
-import { ConflictError, ValidationError } from './errors';
+import { ConflictError, IdempotencyBusyError, ValidationError } from './errors';
 import type { Actor } from './permissions';
 
 /** Name of the hidden form field useFormAction adds to every submit. */
@@ -35,7 +35,7 @@ export interface IdempotencyOptions {
  *
  * - A repeat after the commit returns the first result as stored — JSON with bigint as string, denylisted keys masked and
  *   Aadhaar/PAN numbers scrubbed (toAuditJson). `fn` never runs again.
- * - A repeat while the first call is still running gets a ConflictError at once (a per-key advisory lock held for the
+ * - A repeat while the first call is still running gets an IdempotencyBusyError (a ConflictError) at once (a per-key advisory lock held for the
  *   transaction), never a second run.
  * - With `payloadHash`, the same key sent with different values is refused (ConflictError).
  * - `result_hash` is the sha256 of the stored (masked) JSON, never of the raw result.
@@ -61,7 +61,7 @@ export async function withIdempotency<T>(
     const lock = await tx.execute<{ locked: boolean }>(
       sql`select pg_try_advisory_xact_lock(hashtext(${actor.staffId}), hashtext(${key})) as locked`,
     );
-    if (!lock.rows[0]?.locked) throw new ConflictError('This is still being saved. Wait a moment, then reload the page.');
+    if (!lock.rows[0]?.locked) throw new IdempotencyBusyError();
     const [row] = await tx
       .select()
       .from(idempotencyKeys)
@@ -71,7 +71,7 @@ export async function withIdempotency<T>(
       if (row.payloadHash !== null && payloadHash !== null && row.payloadHash !== payloadHash) {
         throw new ConflictError('This form was already submitted with different values. Reload and try again.');
       }
-      if (row.completedAt === null) throw new ConflictError('This is still being saved. Wait a moment, then reload the page.');
+      if (row.completedAt === null) throw new IdempotencyBusyError();
       return (row.result ?? undefined) as T;
     }
     const result = await fn(tx);

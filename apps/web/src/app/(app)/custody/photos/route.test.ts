@@ -1,7 +1,7 @@
 // Stage 4 · A — the custody photo route's guards (the service's own checks — sniffed type, size, metadata, scope,
 // exact key — are real-DB tests in @mmgc/custody a-lots.test.ts; the proxy exclusion's path boundary is proxy-matcher.test.ts).
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '@mmgc/platform';
+import { ConflictError, ForbiddenError, IdempotencyBusyError, NotFoundError, ValidationError } from '@mmgc/platform';
 
 vi.mock('server-only', () => ({}));
 vi.mock('next-intl/server', () => ({ getTranslations: async () => (k: string) => k }));
@@ -125,6 +125,11 @@ describe('POST /custody/photos', () => {
       expect(res.status).toBe(status);
       expect(await res.json()).toEqual({ ok: false, message: e.message });
     }
+    // Final review I2: the same photo still being saved by another send is "try again" (503 + Retry-After), not a refusal.
+    custody.uploadCustodyPhoto.mockRejectedValueOnce(new IdempotencyBusyError());
+    const busy = await POST(req(ORIGIN));
+    expect(busy.status).toBe(503);
+    expect(busy.headers.get('retry-after')).toBe('2');
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     custody.uploadCustodyPhoto.mockRejectedValueOnce(Object.assign(new Error('insert into … values (CID0001, Ravi)'), { code: 'XX000' }));
     const res = await POST(req(ORIGIN));

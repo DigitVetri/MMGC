@@ -31,6 +31,16 @@ export class ConflictError extends DomainError {
   }
 }
 
+/**
+ * withIdempotency: another request with the same key is still running (final review I2). A ConflictError for every
+ * caller that treats it as one; upload routes answer it with 503 + Retry-After, since it is "try again", not a refusal.
+ */
+export class IdempotencyBusyError extends ConflictError {
+  constructor() {
+    super('This is still being saved. Wait a moment, then reload the page.');
+  }
+}
+
 /** Optimistic-concurrency failure: the record changed after the editor opened it. */
 export class StaleEditError extends ConflictError {
   constructor() {
