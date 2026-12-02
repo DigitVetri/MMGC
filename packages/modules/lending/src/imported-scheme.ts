@@ -5,8 +5,10 @@
 //
 // Product owner, 2 Dec 2026: every old loan is imported; until an MD assigns its scheme, nothing is processed on it
 // (servicing-state assertServiceable refuses with a plain message); an easy "Assign scheme" from the loan and a list of
-// loans waiting for a scheme, with a link to create the scheme when it does not exist yet. The AI suggestion (Stage 10)
-// plugs into `registerSchemeSuggester` — nothing here calls an AI.
+// loans waiting for a scheme, with a link to create the scheme when it does not exist yet. Each loan shows a suggestion,
+// never applied by itself: until the AI suggester is wired (Stage 10, `registerSchemeSuggester` — it needs an AI purpose
+// the DB does not have yet, see the track report), the suggestion is the one ready scheme of the loan's company whose
+// monthly rate equals the Excel rate (`rateMatchSuggestion`). Nothing here calls an AI.
 import { z } from 'zod';
 import {
   and, asc, concerns, customerEvents, customers, eq, inArray, isNull, loanEvents, loans, requests, schemeVersions, schemes, type DbOrTx,
@@ -47,7 +49,7 @@ export interface SchemeSuggestion {
   why: string;
 }
 
-/** Stage 10 plugs an AI suggester in here (FakeAiProvider in tests). Default: no suggestion. */
+/** Stage 10 plugs an AI suggester in here (FakeAiProvider in tests). Default: the rate match below. */
 export type SchemeSuggester = (loan: { loanId: string; concernId: string; sheetRateBpsPerMonth: number | null; principalPaise: bigint }) => Promise<SchemeSuggestion | null>;
 let suggester: SchemeSuggester | null = null;
 export function registerSchemeSuggester(fn: SchemeSuggester | null): void {
@@ -78,8 +80,10 @@ export async function listImportedLoansWithoutScheme(db: DbOrTx, actor: Actor): 
   const reqs = ids.length === 0 ? [] : await db.select({ id: requests.id, ref: requests.ref, status: requests.status, loanId: requests.loanId, data: requests.data })
     .from(requests)
     .where(and(eq(requests.type, 'IMPORTED_SCHEME_ASSIGN'), inArray(requests.loanId, ids), inArray(requests.status, ['PENDING', 'RETURNED', 'COMPLETED'])));
+  const schemesOf = new Map<string, Awaited<ReturnType<typeof assignableSchemes>>>();
   const out: ImportedLoanRow[] = [];
   for (const r of rows) {
+    if (!suggester && !schemesOf.has(r.concernId)) schemesOf.set(r.concernId, await assignableSchemes(db, actor, r.concernId));
     const req = reqs.find((q) => q.loanId === r.loanId);
     const d = req ? importedSchemeAssignRequestDataSchema.safeParse(req.data) : null;
     out.push({
@@ -88,7 +92,9 @@ export async function listImportedLoansWithoutScheme(db: DbOrTx, actor: Actor): 
       request: req && d?.success
         ? { id: req.id, ref: req.ref, status: req.status, schemeId: d.data.schemeId, schemeVersion: d.data.schemeVersion, openingAnchor: d.data.openingAnchor }
         : null,
-      suggestion: suggester ? await suggester({ loanId: r.loanId, concernId: r.concernId, sheetRateBpsPerMonth: r.sheetRateBpsPerMonth, principalPaise: r.principalPaise }) : null,
+      suggestion: suggester
+        ? await suggester({ loanId: r.loanId, concernId: r.concernId, sheetRateBpsPerMonth: r.sheetRateBpsPerMonth, principalPaise: r.principalPaise })
+        : rateMatchSuggestion(r.sheetRateBpsPerMonth, schemesOf.get(r.concernId) ?? []),
     });
   }
   return out;
@@ -112,8 +118,35 @@ export async function assignableSchemes(db: DbOrTx, actor: Actor, concernId: str
       if (!(e instanceof SchemeConfigError)) throw e;
       why = e.message;
     }
-    return { schemeId: r.schemeId, schemeVersion: r.version, code: r.code, name: r.name, active: r.active, bookable, why };
+    // The monthly rate, for the suggestion (null for a per-year scheme or an unreadable version).
+    let monthlyRateBps: number | null = null;
+    try {
+      const c = parseStoredSchemeConfig(r.config).config;
+      monthlyRateBps = c.interestBasis === 'MONTHLY_RATE' ? c.rateBps : null;
+    } catch (e) {
+      if (!(e instanceof SchemeConfigError)) throw e;
+    }
+    return { schemeId: r.schemeId, schemeVersion: r.version, code: r.code, name: r.name, active: r.active, bookable, why, monthlyRateBps };
   });
+}
+
+/**
+ * The suggestion shown until the AI suggester exists: the one active, ready (bookable) scheme whose monthly rate equals
+ * the Excel rate. None when the Excel has no rate, or when no scheme or more than one matches (the MD chooses). A hint
+ * only — the MD still picks the scheme and the anchor, and a second MD confirms.
+ */
+export function rateMatchSuggestion(
+  sheetRateBpsPerMonth: number | null,
+  schemes: readonly { schemeId: string; schemeVersion: number; code: string; name: string; active: boolean; bookable: boolean; monthlyRateBps: number | null }[],
+): SchemeSuggestion | null {
+  if (sheetRateBpsPerMonth === null) return null;
+  const same = schemes.filter((s) => s.active && s.bookable && s.monthlyRateBps === sheetRateBpsPerMonth);
+  if (same.length !== 1) return null;
+  const s = same[0]!;
+  return {
+    schemeId: s.schemeId, schemeVersion: s.schemeVersion,
+    why: `${s.code} (${s.name}, version ${s.schemeVersion}) is the only ready scheme of this company with the Excel file’s monthly rate.`,
+  };
 }
 
 const assignSchema = z.object({
@@ -186,4 +219,11 @@ export async function applyImportedScheme(db: DbOrTx, actor: Actor, input: unkno
     });
     return { loanId: l.id };
   });
+}
+
+/** A scheme's code and name for a summary line (null when unknown). */
+export async function schemeLabel(db: DbOrTx, schemeId: string): Promise<{ code: string; name: string } | null> {
+  if (!z.uuid().safeParse(schemeId).success) return null;
+  const [s] = await db.select({ code: schemes.code, name: schemes.name }).from(schemes).where(eq(schemes.id, schemeId));
+  return s ?? null;
 }

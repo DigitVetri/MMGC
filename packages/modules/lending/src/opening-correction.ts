@@ -111,3 +111,16 @@ export async function completeOpeningCorrection(db: DbOrTx, actor: Actor, input:
     return { loanEventId: ev!.id, ledgerTransactionId: posted.transactionId };
   });
 }
+
+/** openingCorrection.request: the loan's corrections — waiting for an MD, or approved and not applied yet (the loan page lists them). */
+export async function openingCorrectionsOf(db: DbOrTx, actor: Actor, loanId: string) {
+  assertCan(actor, 'openingCorrection.request');
+  const rows = await db.select({ id: requests.id, ref: requests.ref, status: requests.status, data: requests.data }).from(requests)
+    .where(and(eq(requests.type, 'OPENING_CORRECTION'), eq(requests.loanId, loanId), sql`${requests.status} IN ('PENDING', 'RETURNED', 'COMPLETED')`));
+  const applied = new Set((await db.select({ requestId: sql<string>`${loanEvents.payload}->>'requestId'` }).from(loanEvents)
+    .where(and(eq(loanEvents.loanId, loanId), sql`${loanEvents.payload}->>'reason' = 'OPENING_CORRECTION'`))).map((r) => r.requestId));
+  return rows.filter((r) => !applied.has(r.id)).flatMap((r) => {
+    const d = openingCorrectionRequestDataSchema.safeParse(r.data);
+    return d.success ? [{ requestId: r.id, ref: r.ref, status: r.status, data: d.data }] : [];
+  });
+}

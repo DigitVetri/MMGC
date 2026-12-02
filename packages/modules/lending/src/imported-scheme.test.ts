@@ -8,7 +8,7 @@ import { accountCode } from '@mmgc/domain';
 import { SettingNotSetError } from '@mmgc/platform';
 import { decideStep } from '@mmgc/workflow';
 import {
-  applyImportedScheme, assignImportedScheme, assignableSchemes, listImportedLoansWithoutScheme, registerSchemeSuggester,
+  applyImportedScheme, assignImportedScheme, assignableSchemes, listImportedLoansWithoutScheme, rateMatchSuggestion, registerSchemeSuggester,
 } from './imported-scheme';
 import { completeOpeningCorrection, requestOpeningCorrection } from './opening-correction';
 import { quotePayment, takePayment } from './payments';
@@ -28,6 +28,32 @@ const approve = async (requestId: string, by: PaymentsWorld['md']) => {
   const [r] = await t.db.select().from(requests).where(eq(requests.id, requestId));
   return decideStep(t.db, by.actor, { requestId, expectedVersion: r!.version, decision: 'APPROVE' });
 };
+
+describe('the scheme suggestion (a hint only; product owner 2 Dec)', () => {
+  const s = (o: Partial<Parameters<typeof rateMatchSuggestion>[1][number]>) => ({
+    schemeId: 'a', schemeVersion: 2, code: 'GL2', name: 'Gold 2%', active: true, bookable: true, monthlyRateBps: 200, ...o,
+  });
+  it('names the one active, ready scheme whose monthly rate equals the Excel rate (2% a month = 200 bps)', () => {
+    expect(rateMatchSuggestion(200, [s({}), s({ schemeId: 'b', code: 'GL3', monthlyRateBps: 300 })])).toEqual({
+      schemeId: 'a', schemeVersion: 2, why: 'GL2 (Gold 2%, version 2) is the only ready scheme of this company with the Excel file’s monthly rate.',
+    });
+  });
+  it('suggests nothing when the Excel has no rate, nothing matches, or more than one matches; never a scheme that is not ready or inactive', () => {
+    expect(rateMatchSuggestion(null, [s({})])).toBeNull();
+    expect(rateMatchSuggestion(250, [s({})])).toBeNull();
+    expect(rateMatchSuggestion(200, [s({}), s({ schemeId: 'b' })])).toBeNull();
+    expect(rateMatchSuggestion(200, [s({ bookable: false })])).toBeNull();
+    expect(rateMatchSuggestion(200, [s({ active: false })])).toBeNull();
+    expect(rateMatchSuggestion(200, [s({ monthlyRateBps: null })])).toBeNull();
+  });
+  it('the list uses the rate match while no AI suggester is registered (the test scheme is 3% a month, the sheet 2%: no hint)', async () => {
+    const { loanId } = await importedLoan(t.db, w);
+    const row = (await listImportedLoansWithoutScheme(t.db, w.md.actor)).find((r) => r.loanId === loanId)!;
+    expect(row.sheetRateBpsPerMonth).toBe(200);
+    expect(row.suggestion).toBeNull();
+    expect((await assignableSchemes(t.db, w.md.actor, w.concernId)).find((x) => x.schemeId === w.scheme.schemeId)?.monthlyRateBps).toBe(TEST_SCHEME_CONFIG_V2_MMGC.rateBps);
+  });
+});
 
 describe('assigning a scheme to an imported loan', () => {
   it('lists the loan, refuses servicing until then; MD raises (scheme + anchor, no default), a second MD confirms, apply → serviceable', async () => {

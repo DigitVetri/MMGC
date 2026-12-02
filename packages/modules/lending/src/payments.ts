@@ -656,15 +656,15 @@ export async function paymentDetail(db: DbOrTx, actor: Actor, paymentId: string)
   const row = await getPayment(db, actor, paymentId);
   if (!row) return null;
   const [p] = await db.select().from(payments).where(eq(payments.id, paymentId));
-  const [doc] = await db.select({ documentId: documentJobs.documentId, doneAt: documentJobs.doneAt }).from(documentJobs)
+  const [doc] = await db.select({ jobId: documentJobs.id, documentId: documentJobs.documentId, doneAt: documentJobs.doneAt }).from(documentJobs)
     .where(and(eq(documentJobs.kind, 'PAYMENT_RECEIPT'), eq(documentJobs.sourceType, 'payment'), eq(documentJobs.sourceId, paymentId)));
-  const [rev] = p!.reversedByRequestId ? [] : await db.select({ id: requests.id, ref: requests.ref }).from(requests)
+  const [rev] = p!.reversedByRequestId ? [] : await db.select({ id: requests.id, ref: requests.ref, status: requests.status }).from(requests)
     .where(and(eq(requests.type, 'PAYMENT_REVERSAL'), sql`${requests.data}->>'paymentId' = ${paymentId}`, inArray(requests.status, ['PENDING', 'RETURNED', 'COMPLETED'])))
     .orderBy(desc(requests.raisedAt)).limit(1);
   return {
     ...row, reference: p!.reference, interestPaise: p!.interestPaise, penalPaise: p!.penalPaise, principalPaise: p!.principalPaise, feesPaise: p!.feesPaise,
     excessPaise: p!.excessPaise, excessHandling: p!.excessHandling, customerId: p!.customerId, concernId: p!.concernId,
-    reversedAt: p!.reversedAt, receiptDocumentId: doc?.documentId ?? null, reversalRequest: rev ?? null,
+    reversedAt: p!.reversedAt, receiptDocumentId: doc?.documentId ?? null, receiptJobId: doc?.jobId ?? null, reversalRequest: rev ?? null,
   };
 }
 

@@ -4,7 +4,7 @@
 // gatedAction's transaction; S3 / PDFs only through the document_jobs outbox.
 import { z } from 'zod';
 import {
-  and, asc, concerns, customerCreditEntries, customerEvents, customers, desc, eq, ledgerAccounts, loanEvents, requests, sql, staff, type DbOrTx, type Tx,
+  and, asc, concerns, customerCreditEntries, customerEvents, customers, desc, eq, ledgerAccounts, loanEvents, loans, requests, sql, staff, type DbOrTx, type Tx,
 } from '@mmgc/db';
 import {
   PAYOUT_MODES, adjustmentInPayloadSchema, creditAdjustmentRequestDataSchema, creditRefundRequestDataSchema, formatINR, paymentPlan, positivePaiseString,
@@ -236,3 +236,33 @@ export async function completeRefund(tx: Tx, actor: Actor, input: PayoutCompleti
   return { kind: 'REFUND_COMPLETED', loanId: null, ledgerTransactionId: posted.transactionId, creditEntryId: entry!.id };
 }
 
+
+/**
+ * customers.view: what the Customer 360 credit card shows — balances per concern, recent entries, the customer's open
+ * gold loans (adjustment targets, same concern only), and credit requests still open or approved but not applied.
+ */
+export async function creditPanel(db: DbOrTx, actor: Actor, customerId: string) {
+  const balances = await customerCredit(db, actor, customerId);
+  const customer = await customerInScope(db, actor, customerId, 'customers.view');
+  const [history, openLoans, reqs] = await Promise.all([
+    customerCreditHistory(db, actor, customerId),
+    db.select({ id: loans.id, subHead: loans.subHead, concernId: loans.concernId }).from(loans)
+      .where(and(eq(loans.customerId, customerId), eq(loans.status, 'OPEN'), eq(loans.type, 'GOLD'))).orderBy(asc(loans.subHead)),
+    db.select({ id: requests.id, ref: requests.ref, type: requests.type, status: requests.status, data: requests.data, raisedBy: requests.raisedBy }).from(requests)
+      .where(and(eq(requests.customerId, customerId), sql`${requests.type} IN ('CREDIT_ADJUSTMENT', 'CREDIT_REFUND')`,
+        sql`${requests.status} IN ('PENDING', 'RETURNED', 'COMPLETED')`)).orderBy(desc(requests.raisedAt)).limit(50),
+  ]);
+  const usedIds = new Set((await db.select({ sourceId: customerCreditEntries.sourceId }).from(customerCreditEntries)
+    .where(and(eq(customerCreditEntries.customerId, customerId), eq(customerCreditEntries.source, 'ADJUSTMENT')))).map((r) => r.sourceId));
+  const requestsOpen = reqs.flatMap((r) => {
+    if (r.type === 'CREDIT_ADJUSTMENT') {
+      const d = creditAdjustmentRequestDataSchema.safeParse(r.data);
+      if (!d.success || (r.status === 'COMPLETED' && usedIds.has(r.id))) return [];
+      return [{ id: r.id, ref: r.ref, type: r.type, status: r.status, amountPaise: d.data.amountPaise, loan: openLoans.find((l) => l.id === d.data.toLoanId)?.subHead ?? null }];
+    }
+    const d = creditRefundRequestDataSchema.safeParse(r.data);
+    if (!d.success || r.status === 'COMPLETED') return [];
+    return [{ id: r.id, ref: r.ref, type: r.type, status: r.status, amountPaise: d.data.amountPaise, loan: null }];
+  });
+  return { customer: { cid: customer.cid, branchId: customer.branchId }, balances, history, openLoans, requests: requestsOpen };
+}
