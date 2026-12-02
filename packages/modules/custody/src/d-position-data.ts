@@ -7,7 +7,7 @@ import {
 } from '@mmgc/db';
 import { approvedGoldRatesOn } from '@mmgc/lending';
 import { getSetting } from '@mmgc/platform';
-import { lotPurityBreakdown } from './core';
+import { lotPurityBreakdowns } from './core';
 import type { PositionLotData, PositionRates } from './d-position-core';
 import type { PurityLine } from './types';
 
@@ -38,11 +38,9 @@ export async function loadHeldLots(db: DbOrTx, branchId: string | null, opts: { 
   return rows.map((r) => ({ ...r, holderName: r.location === 'STAFF' ? r.holderName : null }));
 }
 
-/** The kernel's lotPurityBreakdown for each lot (the only source of purity), one lot at a time. */
+/** The kernel's purity lines for each lot (the only source of purity), in bulk (lotPurityBreakdowns — integration E, I4b). */
 export async function purityLinesOf(db: DbOrTx, lotIds: readonly string[]): Promise<Map<string, PurityLine[]>> {
-  const out = new Map<string, PurityLine[]>();
-  for (const id of lotIds) out.set(id, await lotPurityBreakdown(db, id));
-  return out;
+  return lotPurityBreakdowns(db, lotIds);
 }
 
 /** Lots with their purity lines. */

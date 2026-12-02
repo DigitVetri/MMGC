@@ -15,7 +15,6 @@ import {
   SettingUnreadableError, assertCan, completeActionItemsByDedupeKey, createActionItem, getSettingStrict, refreshOpenActionItemParams, type Actor,
 } from '@mmgc/platform';
 import { allBranchTransitInForce, buildCoverages, type CheckLot, type CheckPolicy, type Coverage, type CoverageLabelParts } from './d-insurance-core';
-import { oneQueryAtATime } from './d-one-at-a-time';
 import { valueLot, type PositionLotData } from './d-position-core';
 import { latestApprovedRates, loadHeldLots, scopeLocations, withLines, type HeldLot } from './d-position-data';
 import type { InsuranceCheckRunResult } from './types';
@@ -73,9 +72,9 @@ async function valueByBasis(
     }
     return { values: out, rateDate: null };
   }
-  // LOAN_PRINCIPAL_OUTSTANDING: the open loan's principal still owed (deriveLoanBalances — the one balance reader), its
-  // queries sent one at a time (it uses Promise.all, and `db` may be a transaction — see d-one-at-a-time.ts).
-  const balances = await deriveLoanBalances(oneQueryAtATime(db), lots.flatMap((l) => (l.loanId ? [l.loanId] : [])), day);
+  // LOAN_PRINCIPAL_OUTSTANDING: the open loan's principal still owed (deriveLoanBalances — the one balance reader; it
+  // sends its queries one at a time, so `db` may be a transaction — d-one-connection.test.ts).
+  const balances = await deriveLoanBalances(db, lots.flatMap((l) => (l.loanId ? [l.loanId] : [])), day);
   for (const l of lots) {
     const b = l.loanId ? balances.get(l.loanId) : undefined;
     if (!b) out.set(l.lotId, { value: null, why: 'NO_OPEN_LOAN' });
