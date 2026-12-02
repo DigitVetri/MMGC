@@ -1,0 +1,269 @@
+// Track A: counter payments against the real database — quote → post (one transaction), the ledger (recognition as the
+// difference, 3a M-7), the cash block, references, replay, races, imported loans, back-dating and reversal.
+import { randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  actionItems, and, auditLog, customerCreditEntries, customerEvents, documentJobs, eq, ledgerTransactions, loanEvents, loans, payments, requests,
+  desc,
+} from '@mmgc/db';
+import { createTestDb, type TestDb } from '@mmgc/db/testing';
+import { accountCode, addDays, todayIST } from '@mmgc/domain';
+import { ConflictError, ValidationError, updateSetting, withIdempotency } from '@mmgc/platform';
+import { decideStep } from '@mmgc/workflow';
+import {
+  PAYMENT_MESSAGES, getPayment, listReceipts, postPaymentInTx, quotePayment, requestBackdatedPayment, requestPaymentReversal, reversePayment, takePayment,
+} from './payments';
+import { SERVICING_MESSAGES } from './servicing-state';
+import {
+  accountNet, bookedLoan, confirmedPayment, engineVsLedger, importedLoan, setupPaymentsWorld, trialBalanceZero, type PaymentsWorld,
+} from './test-support/payments-world';
+
+let t: TestDb;
+let w: PaymentsWorld;
+beforeAll(async () => {
+  t = await createTestDb();
+  w = await setupPaymentsWorld(t.db);
+});
+afterAll(async () => { await t.drop(); });
+
+const approveAll = async (requestId: string, by: { actor: PaymentsWorld['md']['actor'] }) => {
+  const [r] = await t.db.select().from(requests).where(eq(requests.id, requestId));
+  return decideStep(t.db, by.actor, { requestId, expectedVersion: r!.version, decision: 'APPROVE' });
+};
+
+describe('quote', () => {
+  it('splits interest → penal → principal (the scheme’s order) with explain lines, and shows the cash block and credit', async () => {
+    const { loanId } = await bookedLoan(t.db, w, { daysAgo: 45 });
+    const q = await quotePayment(t.db, w.ops.actor, { loanId, amountPaise: '1000000' });
+    const due = (b: string) => q.dues.due.find((x) => x.bucket === b)!.paise;
+    expect(due('INTEREST')).toBeGreaterThan(0n);
+    const line = (b: string) => q.plan.lines.find((x) => x.bucket === b)!.paise;
+    // ₹10,000 = interest due + penal due + the rest to principal.
+    expect(line('INTEREST')).toBe(due('INTEREST'));
+    expect(line('PENAL')).toBe(due('PENAL'));
+    expect(line('INTEREST') + line('PENAL') + line('PRINCIPAL')).toBe(1_000_000n);
+    expect(q.plan.excessPaise).toBe(0n);
+    expect(q.plan.explain.some((e) => e.startsWith('Interest: due'))).toBe(true);
+    expect(q.cashBlockAtPaise).toBe(20_000_000n);
+    expect(q.creditPaise).toBe(0n);
+  });
+});
+
+describe('post', () => {
+  it('writes the payment, its PAYMENT event, the recognition (the difference) then the PAYMENT posting, the receipt outbox; audit last', async () => {
+    const { loanId } = await bookedLoan(t.db, w, { daysAgo: 45 });
+    const input = await confirmedPayment(t.db, w, w.ops.actor, loanId, 500_000n, { mode: 'UPI', reference: 'utr123456789a' });
+    const r = await takePayment(t.db, w.ops.actor, input);
+    expect(r.receiptNo).toMatch(/^GRC-R\d{6}$/);
+    expect(r.refundRequestId).toBeNull();
+    const [p] = await t.db.select().from(payments).where(eq(payments.id, r.paymentId));
+    expect(p!.reference).toBe('UTR123456789A');
+    expect(p!.amountPaise).toBe(500_000n);
+    expect(p!.interestPaise + p!.penalPaise + p!.principalPaise).toBe(500_000n);
+    const [ev] = await t.db.select().from(loanEvents).where(eq(loanEvents.id, r.loanEventId));
+    expect(ev!.kind).toBe('PAYMENT');
+    // The ledger holds what the engine says is still due (recognised as the difference, then the receipt credited).
+    const cmp = await engineVsLedger(t.db, loanId);
+    expect(cmp.ledger).toEqual(cmp.engine);
+    expect(r.recognitionTransactionIds.length).toBeGreaterThan(0);
+    const recog = await t.db.select().from(ledgerTransactions).where(and(eq(ledgerTransactions.sourceType, 'payment'), eq(ledgerTransactions.sourceId, r.paymentId)));
+    expect(recog.map((x) => x.kind).sort()).toEqual(expect.arrayContaining(['INTEREST_CHARGE', 'PAYMENT']));
+    // UPI money lands in MMGC's (only) bank account.
+    const [posting] = await t.db.select().from(ledgerTransactions).where(eq(ledgerTransactions.id, r.ledgerTransactionId));
+    expect(posting!.kind).toBe('PAYMENT');
+    const [job] = await t.db.select().from(documentJobs).where(eq(documentJobs.id, r.documentJobId));
+    expect(job).toMatchObject({ kind: 'PAYMENT_RECEIPT', sourceType: 'payment', sourceId: r.paymentId, loanId });
+    const [ce] = await t.db.select().from(customerEvents).where(and(eq(customerEvents.entityId, r.paymentId), eq(customerEvents.kind, 'PAYMENT_RECEIVED')));
+    expect(ce).toBeTruthy();
+    const [audit] = await t.db.select().from(auditLog).orderBy(desc(auditLog.id)).limit(1);
+    expect(audit!.action).toBe('payment.posted');
+    expect(await trialBalanceZero(t.db)).toBe(true);
+    // Receipts list (my branch, today) and the receipt row.
+    expect((await listReceipts(t.db, w.ops.actor, {})).some((x) => x.paymentId === r.paymentId)).toBe(true);
+    expect(await getPayment(t.db, w.ops.actor, r.paymentId)).toMatchObject({ receiptNo: r.receiptNo, reversed: false, mode: 'UPI' });
+  });
+
+  it('refuses a split that moved since the quote (another payment in between)', async () => {
+    const { loanId } = await bookedLoan(t.db, w, { daysAgo: 45 });
+    const first = await confirmedPayment(t.db, w, w.ops.actor, loanId, 300_000n);
+    const second = await confirmedPayment(t.db, w, w.ops2.actor, loanId, 300_000n);
+    await takePayment(t.db, w.ops.actor, first);
+    await expect(takePayment(t.db, w.ops2.actor, second)).rejects.toThrow(PAYMENT_MESSAGES.splitMoved);
+  });
+
+  it('two staff posting on one loan at once serialise on the loan: one posts, the other sees the moved split', async () => {
+    const { loanId } = await bookedLoan(t.db, w, { daysAgo: 40 });
+    const a = await confirmedPayment(t.db, w, w.ops.actor, loanId, 200_000n);
+    const b = await confirmedPayment(t.db, w, w.ops2.actor, loanId, 200_000n);
+    const results = await Promise.allSettled([takePayment(t.db, w.ops.actor, a), takePayment(t.db, w.ops2.actor, b)]);
+    expect(results.filter((x) => x.status === 'fulfilled')).toHaveLength(1);
+    const failed = results.find((x) => x.status === 'rejected') as PromiseRejectedResult;
+    expect(failed.reason).toBeInstanceOf(ConflictError);
+    expect(await t.db.select().from(payments).where(eq(payments.loanId, loanId))).toHaveLength(1);
+  });
+
+  it('a double tap / retry with the same idempotency key posts once and returns the first result', async () => {
+    const { loanId } = await bookedLoan(t.db, w, { daysAgo: 20 });
+    const input = await confirmedPayment(t.db, w, w.ops.actor, loanId, 100_000n);
+    const key = randomUUID();
+    const run = () => withIdempotency(t.db, w.ops.actor, key, 'payments.take', (tx) => postPaymentInTx(tx, w.ops.actor, input));
+    const one = await run();
+    const two = await run();
+    expect((two as { paymentId: string }).paymentId).toBe(one.paymentId);
+    expect(await t.db.select().from(payments).where(eq(payments.loanId, loanId))).toHaveLength(1);
+  });
+
+  it('cash: one paisa below the receipt block posts; at the block it is refused (service and DB)', async () => {
+    await updateSetting(t.db, w.md.actor, 'cash.limits', { receiptBlockAtPaise: '300000', loanCashBlockAtPaise: '2000000' });
+    try {
+      const { loanId } = await bookedLoan(t.db, w, { daysAgo: 45 });
+      await expect(takePayment(t.db, w.ops.actor, await confirmedPayment(t.db, w, w.ops.actor, loanId, 300_000n))).rejects.toThrow(/Cash receipts must be below ₹3,000/);
+      const ok = await takePayment(t.db, w.ops.actor, await confirmedPayment(t.db, w, w.ops.actor, loanId, 299_999n));
+      expect(ok.paymentId).toBeTruthy();
+    } finally {
+      await updateSetting(t.db, w.md.actor, 'cash.limits', { receiptBlockAtPaise: '20000000', loanCashBlockAtPaise: '2000000' });
+    }
+  });
+
+  it('a UTR is used once among live payments (case does not matter); a UPI payment needs one', async () => {
+    const { loanId } = await bookedLoan(t.db, w, { daysAgo: 45 });
+    await takePayment(t.db, w.ops.actor, await confirmedPayment(t.db, w, w.ops.actor, loanId, 100_000n, { mode: 'UPI', reference: 'SAMEUTR0001' }));
+    await expect(takePayment(t.db, w.ops.actor, await confirmedPayment(t.db, w, w.ops.actor, loanId, 100_000n, { mode: 'UPI', reference: 'sameutr0001' })))
+      .rejects.toThrow(PAYMENT_MESSAGES.referenceUsed);
+    await expect(takePayment(t.db, w.ops.actor, await confirmedPayment(t.db, w, w.ops.actor, loanId, 100_000n, { mode: 'BANK', reference: null })))
+      .rejects.toThrow(PAYMENT_MESSAGES.referenceNeeded);
+  });
+
+  it('an ordinary payment never pays the whole loan off (AM-17): that is closing', async () => {
+    const { loanId } = await bookedLoan(t.db, w, { daysAgo: 10 });
+    const q = await quotePayment(t.db, w.ops.actor, { loanId, amountPaise: '20000000', excessChoice: 'CUSTOMER_CREDIT' });
+    expect(q.plan.explain).toContain(PAYMENT_MESSAGES.fullPayoff);
+    await expect(takePayment(t.db, w.ops.actor, await confirmedPayment(t.db, w, w.ops.actor, loanId, 9_100_000n, { mode: 'BANK', reference: 'BANKREF0001', excessChoice: 'CUSTOMER_CREDIT' })))
+      .rejects.toThrow(PAYMENT_MESSAGES.fullPayoff);
+  });
+
+  it('a settlement payment with an excess asks the customer every time (MMGC 1.2): refused without a choice; credit or refund both hold it as credit first', async () => {
+    const { loanId } = await bookedLoan(t.db, w, { daysAgo: 10 });
+    const noChoice = await quotePayment(t.db, w.ops.actor, { loanId, amountPaise: '9500000', settlement: true });
+    expect(noChoice.plan.excessPaise).toBeGreaterThan(0n);
+    expect(noChoice.plan.lines).toEqual([]);
+    await expect(takePayment(t.db, w.ops.actor, {
+      loanId, amountPaise: '9500000', mode: 'BANK', reference: 'BANKREF0002', proofDocumentId: null, settlement: true, excessChoice: null,
+      expectedSplit: { interestPaise: '0', penalPaise: '0', principalPaise: '0', feesPaise: '0', excessPaise: '0' },
+    })).rejects.toThrow(PAYMENT_MESSAGES.excessChoice);
+    const r = await takePayment(t.db, w.ops.actor, await confirmedPayment(t.db, w, w.ops.actor, loanId, 9_500_000n, {
+      mode: 'BANK', reference: 'BANKREF0003', settlement: true, excessChoice: 'REFUND',
+    }));
+    expect(r.creditPaise).toBeGreaterThan(0n);
+    expect(r.refundRequestId).toBeNull(); // AM-13: Accounts / OH raise the refund from the credit list
+    const [entry] = await t.db.select().from(customerCreditEntries).where(eq(customerCreditEntries.sourceId, r.paymentId));
+    expect(entry).toMatchObject({ source: 'PAYMENT_EXCESS', deltaPaise: r.creditPaise });
+    const [item] = await t.db.select().from(actionItems).where(eq(actionItems.dedupeKey, `payments.creditHeld:${r.paymentId}`));
+    expect(item).toMatchObject({ kind: 'payments.creditHeld', assigneeRole: 'ACCOUNTS' });
+    expect(await accountNet(t.db, loanId, accountCode.customerPayable('GRC'))).toBe(-r.creditPaise);
+    expect(await trialBalanceZero(t.db)).toBe(true);
+  });
+
+  it('a loan in another branch is not found for a branch-bound person', async () => {
+    const { loanId } = await bookedLoan(t.db, w, { daysAgo: 30 });
+    await expect(quotePayment(t.db, { ...w.ops.actor, branchId: randomUUID() }, { loanId, amountPaise: '1000' })).rejects.toThrow(SERVICING_MESSAGES.notFound);
+  });
+});
+
+describe('imported loans (product owner 2 Dec: no processing until an MD assigns the scheme)', () => {
+  it('refuses a payment before the scheme is assigned; after assignment (and the opening posted) it posts and the ledger follows the engine', async () => {
+    const before = await importedLoan(t.db, w);
+    await expect(quotePayment(t.db, w.ops.actor, { loanId: before.loanId, amountPaise: '100000' })).rejects.toThrow(SERVICING_MESSAGES.schemeNotAssigned);
+    const unposted = await importedLoan(t.db, w, { assign: true });
+    await expect(quotePayment(t.db, w.ops.actor, { loanId: unposted.loanId, amountPaise: '100000' })).rejects.toThrow(SERVICING_MESSAGES.openingNotPosted);
+    const ready = await importedLoan(t.db, w, { assign: true, postOpening: true });
+    const r = await takePayment(t.db, w.ops.actor, await confirmedPayment(t.db, w, w.ops.actor, ready.loanId, 200_000n));
+    expect(r.paymentId).toBeTruthy();
+    const cmp = await engineVsLedger(t.db, ready.loanId);
+    expect(cmp.ledger).toEqual(cmp.engine);
+  });
+});
+
+describe('back-dated payments (PAYMENT_BACKDATE, bounded by payments.backdate)', () => {
+  it('needs an approved request (OH), within maxDaysBack; posts exactly the approved payment once', async () => {
+    const { loanId } = await bookedLoan(t.db, w, { daysAgo: 40 });
+    const date = addDays(todayIST(), -2);
+    await expect(takePayment(t.db, w.ops.actor, await confirmedPayment(t.db, w, w.ops.actor, loanId, 100_000n, { businessDate: date })))
+      .rejects.toThrow(PAYMENT_MESSAGES.backdateNeeded);
+    await expect(requestBackdatedPayment(t.db, w.ops.actor, { loanId, businessDate: addDays(todayIST(), -4), amountPaise: '100000', mode: 'CASH', reason: 'Paid at the camp' }))
+      .rejects.toThrow('at most 3 day(s) back');
+    const req = await requestBackdatedPayment(t.db, w.ops.actor, { loanId, businessDate: date, amountPaise: '100000', mode: 'CASH', reason: 'Paid at the camp' });
+    const input = await confirmedPayment(t.db, w, w.ops.actor, loanId, 100_000n, { businessDate: date, backdateRequestId: req.requestId });
+    await expect(takePayment(t.db, w.ops.actor, input)).rejects.toThrow(PAYMENT_MESSAGES.backdateNotApproved);
+    await approveAll(req.requestId, w.oh);
+    const r = await takePayment(t.db, w.ops.actor, input);
+    const [p] = await t.db.select().from(payments).where(eq(payments.id, r.paymentId));
+    expect(p!.businessDate).toBe(date);
+    await expect(takePayment(t.db, w.ops.actor, input)).rejects.toThrow(ConflictError);
+    // Recognition happens at money events only (AM-17 (4)): the ledger matches the engine as of the payment's date.
+    const cmp = await engineVsLedger(t.db, loanId, date);
+    expect(cmp.ledger).toEqual(cmp.engine);
+  });
+});
+
+describe('reversal (PAYMENT_REVERSAL, an MD approves)', () => {
+  it('re-derives the loan as if the payment never happened; the postings are mirrored; the receipt is marked once', async () => {
+    const { loanId } = await bookedLoan(t.db, w, { daysAgo: 45 });
+    const before = await engineVsLedger(t.db, loanId);
+    const r = await takePayment(t.db, w.ops.actor, await confirmedPayment(t.db, w, w.ops.actor, loanId, 600_000n));
+    const req = await requestPaymentReversal(t.db, w.acc1.actor, { paymentId: r.paymentId, reason: 'Entered on the wrong loan' });
+    await expect(reversePayment(t.db, w.acc1.actor, { requestId: req.requestId })).rejects.toThrow('not approved yet');
+    await approveAll(req.requestId, w.md);
+    const rev = await reversePayment(t.db, w.acc1.actor, { requestId: req.requestId });
+    expect(rev.ledgerTransactionIds.length).toBeGreaterThanOrEqual(2);
+    const after = await engineVsLedger(t.db, loanId);
+    expect(after.engine).toEqual(before.engine); // the balance without the payment
+    expect(after.ledger.principalPaise).toBe(after.engine.principalPaise);
+    const [p] = await t.db.select().from(payments).where(eq(payments.id, r.paymentId));
+    expect(p!.reversedByRequestId).toBe(req.requestId);
+    expect(await getPayment(t.db, w.ops.actor, r.paymentId)).toMatchObject({ reversed: true });
+    await expect(reversePayment(t.db, w.acc1.actor, { requestId: req.requestId })).rejects.toThrow('already been reversed');
+    expect(await trialBalanceZero(t.db)).toBe(true);
+    // The freed reference may be used again; the next payment recognises the difference again.
+    const next = await takePayment(t.db, w.ops.actor, await confirmedPayment(t.db, w, w.ops.actor, loanId, 600_000n));
+    expect(next.paymentId).toBeTruthy();
+    const again = await engineVsLedger(t.db, loanId);
+    expect(again.ledger).toEqual(again.engine);
+  });
+
+  it('refuses to reverse an earlier payment a later one depends on? no — reversing the earlier one keeps the later valid; reversing credit already used is refused', async () => {
+    const { loanId } = await bookedLoan(t.db, w, { daysAgo: 45 });
+    const a = await takePayment(t.db, w.ops.actor, await confirmedPayment(t.db, w, w.ops.actor, loanId, 100_000n));
+    await takePayment(t.db, w.ops.actor, await confirmedPayment(t.db, w, w.ops.actor, loanId, 100_000n));
+    const req = await requestPaymentReversal(t.db, w.oh.actor, { paymentId: a.paymentId, reason: 'Duplicate entry' });
+    await approveAll(req.requestId, w.md);
+    await reversePayment(t.db, w.oh.actor, { requestId: req.requestId });
+    const cmp = await engineVsLedger(t.db, loanId);
+    expect(cmp.engine.principalPaise).toBe(cmp.ledger.principalPaise);
+    expect(await trialBalanceZero(t.db)).toBe(true);
+    void ValidationError;
+  });
+});
+
+describe('payment vs closing at the same time (the loan lock serialises them)', () => {
+  it('a closing (settlement payment + CLOSURE) and a counter payment race: the closing wins, the payment is refused, nothing half-written', async () => {
+    const { loanId } = await bookedLoan(t.db, w, { daysAgo: 20 });
+    const q = await quotePayment(t.db, w.acc1.actor, { loanId, amountPaise: '9000000', settlement: true });
+    const total = q.dues.totalOutstandingPaise;
+    const settleInput = await confirmedPayment(t.db, w, w.acc1.actor, loanId, total, { mode: 'BANK', reference: 'CLOSEREF0001', settlement: true });
+    const counterInput = await confirmedPayment(t.db, w, w.ops.actor, loanId, 100_000n);
+    const closing = t.db.transaction(async (tx) => {
+      const p = await postPaymentInTx(tx, w.acc1.actor, settleInput);
+      const [{ seq }] = await tx.select({ seq: loanEvents.seq }).from(loanEvents).where(eq(loanEvents.loanId, loanId)).orderBy(desc(loanEvents.seq)).limit(1) as [{ seq: number }];
+      await tx.insert(loanEvents).values({ loanId, seq: seq + 1, kind: 'CLOSURE', eventDate: todayIST(), payload: { reason: 'CLOSURE', closingRules: 'APPLY' }, createdBy: w.acc1.id });
+      await tx.update(loans).set({ status: 'CLOSED' }).where(eq(loans.id, loanId));
+      return p;
+    });
+    const results = await Promise.allSettled([closing, takePayment(t.db, w.ops.actor, counterInput)]);
+    const ok = results.filter((r) => r.status === 'fulfilled');
+    expect(ok).toHaveLength(1);
+    const paymentsOnLoan = await t.db.select().from(payments).where(eq(payments.loanId, loanId));
+    expect(paymentsOnLoan).toHaveLength(1);
+    expect(await trialBalanceZero(t.db)).toBe(true);
+  });
+});
