@@ -89,9 +89,11 @@ export interface StartOptions {
   purposes: HandoverPurpose[];
   fromKind: CustodyPartyKind;
   /** Active counters / lockers it may go to (same branch from a counter / locker; any branch from a person). */
-  locations: { id: string; kind: CustodyLocationKind; name: string; branchCode: string }[];
+  locations: { id: string; kind: CustodyLocationKind; name: string; branchId: string; branchCode: string }[];
   /** People who may receive (active, custody.handover.receive), for a person or a named receiver at a place. */
   people: { id: string; name: string; branchId: string; roles: Role[] }[];
+  /** Per counter / locker: the people who may be named to receive there (its branch, or an all-branch role). */
+  receiversAt: Record<string, string[]>;
   /** Roles that may receive at a counter / locker (anyone with that role there). */
   roles: Role[];
   gpsRequiredFor: Partial<Record<CustodyPartyKind, boolean>>;
@@ -132,11 +134,14 @@ export async function handoverStartOptions(db: DbOrTx, actor: Actor, lotId: stri
     .map((p) => ({ id: p.id, name: p.name, branchId: p.branchId, roles: p.roles })).sort((a, b) => a.name.localeCompare(b.name));
   if (lot!.frozen) people = people.filter((p) => p.id === f?.id);
   const gps = (to: CustodyPartyKind) => HANDOVER_LEGS[purposes[0]!].some((l) => l.from === fromKind && l.to === to && l.gpsRequired);
+  const locations = lot!.frozen ? [] : locs.filter((l) => l.id !== lot!.locationId && (fromKind === 'STAFF' || l.branchId === fromBranch))
+    .map(({ id, kind, name, branchId, branchCode }) => ({ id, kind, name, branchId, branchCode }));
+  const receiversAt = Object.fromEntries(locations.map((l) => [l.id, people.filter((p) => mayReceiveAt(info.get(p.id)!, l.branchId)).map((p) => p.id)]));
   return {
     lot: { ...row, branchId: lot!.branchId, designatedOhId: f?.id ?? null, designatedOhName: f?.name ?? null },
     blocked, purposes, fromKind,
-    locations: lot!.frozen ? [] : locs.filter((l) => l.id !== lot!.locationId && (fromKind === 'STAFF' || l.branchId === fromBranch))
-      .map(({ id, kind, name, branchCode }) => ({ id, kind, name, branchCode })),
+    locations,
+    receiversAt,
     people,
     roles: receiveRoles.filter((r) => !ALL_BRANCH_ROLES.has(r) || r === 'OH'),
     gpsRequiredFor: { LOCATION: gps('LOCATION'), STAFF: gps('STAFF') },
