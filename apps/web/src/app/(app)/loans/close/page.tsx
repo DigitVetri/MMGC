@@ -1,11 +1,17 @@
-// Owner: 3b track C. Find a loan to close (the start screen’s "Close a loan").
-// Contract placeholder: replace the body; keep the requireUser({ permission }) gate and an h1.
+// Owner: 3b track C. Find a loan to close (the start screen's "Close a loan").
 import { getTranslations } from 'next-intl/server';
-import { Stage3bPlaceholder } from '@/components/stage3b-placeholder';
+import { PageHeader } from '@mmgc/ui';
 import { requireUser } from '@/server/session';
+import { FindLoan } from './find-loan';
 
-export default async function Page() {
-  await requireUser({ permission: 'closing.request' });
+export default async function Page({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
+  const user = await requireUser({ permission: 'closing.request' });
+  const { q } = await searchParams;
   const t = await getTranslations('closing');
-  return <Stage3bPlaceholder title={t('title')} subtitle={t('subtitle')} />;
+  return (
+    <div className="mx-auto max-w-3xl space-y-6">
+      <PageHeader title={t('title')} subtitle={t('find.intro')} />
+      <FindLoan actor={user.actor} q={q ?? ''} action="/loans/close" linkLabel="close" path={(id) => `/loans/${id}/close`} />
+    </div>
+  );
 }

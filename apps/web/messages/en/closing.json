@@ -4,7 +4,83 @@
   "handbackTitle": "Hand back gold",
   "actions": {
     "title": "Part release and closing",
-    "placeholder": "Part release, closing and hand-back come with Stage 3b."
+    "partRelease": "Release some jewels",
+    "close": "Close the loan",
+    "handBack": "Hand back the gold",
+    "closedNote": "This loan is closed. Hand back the gold in front of the customer, with a witness.",
+    "lotFrozen": "Lot {lotNo} is frozen: nothing can be released or handed back until an MD approves its unfreeze.",
+    "lotPledged": "The gold is pledged out: it is handed back only after the Banker brings it back."
+  },
+  "find": {
+    "intro": "Find the loan by its number or the customer’s name, then open it.",
+    "search": "Loan number or customer",
+    "searchButton": "Find",
+    "none": "No open loan matches “{q}”.",
+    "open": "Close {subHead}",
+    "results": "Open loans",
+    "customer": "Customer",
+    "loanNo": "Loan number",
+    "loanDate": "Loan date"
+  },
+  "quote": {
+    "heading": "Amount to close today",
+    "validToday": "Valid on {date} only: interest changes every day.",
+    "principal": "Principal",
+    "interest": "Interest to today",
+    "minimumDays": "of which minimum-days interest",
+    "penal": "Penal",
+    "total": "To pay to close",
+    "credit": "Customer’s credit (not taken off)",
+    "creditNote": "The customer has credit. It is never taken off silently: to use it, Accounts or the OH raise a credit adjustment first; then the amount to close goes down.",
+    "explainHeading": "How it is worked out",
+    "loanLine": "Loan {subHead} · {customer} ({cid})",
+    "notAvailable": "This loan cannot be closed here"
+  },
+  "form": {
+    "heading": "Take the payment and close",
+    "mode": "How the customer pays",
+    "modes": {
+      "CASH": "Cash",
+      "UPI": "UPI",
+      "BANK": "Bank transfer"
+    },
+    "reference": "UTR / bank reference",
+    "referenceHint": "Needed for UPI and bank transfers. Never a phone number or UPI ID.",
+    "submit": "Take {amount} and close",
+    "confirm": "Yes, close the loan",
+    "cancel": "Not now",
+    "nothingToPay": "Nothing is left to pay (credit already adjusted).",
+    "closeNoPayment": "Close the loan"
+  },
+  "done": {
+    "closed": "Loan {subHead} is closed. The closure slip is being prepared.",
+    "handBack": "Hand back the gold",
+    "backToLoan": "Back to the loan"
+  },
+  "handback": {
+    "intro": "The gold leaves only by a hand-over to the customer: you photograph it in front of the customer, and a witness receives it on their own phone, weighs it and photographs it.",
+    "whyOwnPhone": "The witness confirms on their own phone (not this one): the custody rules need a second person on a second device.",
+    "lot": "Lot {lotNo}",
+    "reference": "Reference weight: {gross} gross, {net} net",
+    "wholeLot": "The whole lot goes back to the customer (the loan is closed).",
+    "jewels": "These jewels go back to the customer (part release {ref}):",
+    "witness": "Witness (receives it on their own phone)",
+    "witnessHint": "Another person of this branch.",
+    "chooseWitness": "Choose the witness",
+    "submit": "Start the hand-back",
+    "confirm": "Yes, start it",
+    "cancel": "Not now",
+    "started": "Hand-back {ref} started. {witness} now confirms it on their own phone.",
+    "noWitness": "No one else in this branch can receive gold. Ask an OH to add a witness.",
+    "waiting": {
+      "LOAN_OPEN": "This loan is open and nothing has been released from it. Close the loan or complete a part release first.",
+      "FROZEN": "This lot is frozen. Nothing can be handed back until an MD approves its unfreeze.",
+      "PLEDGED_OUT": "The gold is pledged out. The Banker has been asked to bring it back; hand it back after that.",
+      "RELEASED": "This gold has already been handed back.",
+      "HANDOVER_PENDING": "Hand-over {ref} is waiting to be received. Finish or cancel it first.",
+      "NOT_A_LOAN_LOT": "Nothing of this loan is ready to hand back."
+    },
+    "notAvailable": "The hand-back cannot be started here"
   },
   "actionItems": {
     "pledgeReleaseNeeded": "The gold of loan {subHead} (lot {lotNo}) is pledged out. Bring it back before it is released to the customer."

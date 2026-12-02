@@ -1,0 +1,155 @@
+// Track C (real DB): part release — quote, request (placeholder OH chain), completion in one transaction, the Stage 4
+// lot change and the release gate. A's postPaymentInTx is replaced by the test stand-in (a stub on this branch).
+import { randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import {
+  and, auditLog, customerEvents, documentJobs, eq, goldLotChanges, goldLots, jewels, loanEvents, payments, requests, type Tx,
+} from '@mmgc/db';
+import { createTestDb, type TestDb } from '@mmgc/db/testing';
+import { servicingDues, parseStoredSchemeConfig, todayIST } from '@mmgc/domain';
+import { TEST_SCHEME_CONFIG_V2_MMGC } from '@mmgc/db/testing';
+import { ConflictError } from '@mmgc/platform';
+import { decideStep } from '@mmgc/workflow';
+import { fakePostPaymentInTx } from './test-support/fake-payment';
+import { bookedLoan, freezeLot, loanLedgerNet, setupClosingWorld, type ClosingWorld } from './test-support/closing-world';
+
+vi.mock('./payments', async (importOriginal) => ({ ...(await importOriginal<typeof import('./payments')>()), postPaymentInTx: fakePostPaymentInTx }));
+const { completePartRelease, partReleaseView, quotePartRelease, requestPartRelease, servicingReleaseGate } = await import('./index');
+
+let t: TestDb;
+let w: ClosingWorld;
+beforeAll(async () => {
+  t = await createTestDb();
+  w = await setupClosingWorld(t.db);
+});
+afterAll(async () => { await t?.drop(); });
+
+const photo = (lotId: string, requestId: string) => `vault/gold-lots/${lotId}/part-release/${requestId}/${randomUUID()}.jpg`;
+async function approve(requestId: string) {
+  const [r] = await t.db.select({ version: requests.version }).from(requests).where(eq(requests.id, requestId));
+  await decideStep(t.db, w.oh.actor, { requestId, expectedVersion: r!.version, decision: 'APPROVE' });
+}
+
+describe('quotePartRelease (provisional answer 1.4)', () => {
+  it('releasing the chain of a loan booked 5 days ago needs ₹50,450 (worked example), live as jewels are ticked', async () => {
+    const l = await bookedLoan(t.db, w, 5);
+    const q = await quotePartRelease(t.db, w.ops.actor, { loanId: l.loanId, jewelIds: [l.chainId] });
+    // Ring kept: 8 g × ₹7,200 = ₹57,600; smallest of 75% (₹43,200) and 8 g × ₹5,000 (₹40,000) = ₹40,000 allowed.
+    // ₹90,000 − ₹40,000 = ₹50,000 + 5 days' interest ₹450 first = ₹50,450; LTV after 40,000 / 57,600 = 69.44%.
+    expect(q).toMatchObject({
+      ok: true, refusal: null, jewelIds: [l.chainId], keptJewelIds: [l.ringId], rateDate: todayIST(), keptEligiblePaise: 4_000_000n,
+      principalReductionPaise: 5_000_000n, requiredPaymentPaise: 5_045_000n, principalAfterPaise: 4_000_000n, ltvAfterBps: 6944,
+      remainingNetMg: 8_000, remainingValuePaise: 5_760_000n,
+    });
+    expect(q.split).toEqual({ interestPaise: 45_000n, penalPaise: 0n, principalPaise: 5_000_000n });
+    const ring = await quotePartRelease(t.db, w.ops.actor, { loanId: l.loanId, jewelIds: [l.ringId] });
+    expect(ring.requiredPaymentPaise).toBe(3_045_000n);
+  });
+  it('every jewel ticked is a closing (NOTHING_KEPT), a jewel of another lot is refused', async () => {
+    const l = await bookedLoan(t.db, w, 5);
+    const q = await quotePartRelease(t.db, w.ops.actor, { loanId: l.loanId, jewelIds: [l.chainId, l.ringId] });
+    expect(q).toMatchObject({ ok: false, refusal: 'NOTHING_KEPT', requiredPaymentPaise: 0n });
+    expect(q.explain.join(' ')).toMatch(/closing the loan/);
+    await expect(requestPartRelease(t.db, w.ops.actor, { loanId: l.loanId, jewelIds: [l.chainId, l.ringId] })).rejects.toThrow(/closing the loan/);
+    const other = await bookedLoan(t.db, w, 5);
+    await expect(quotePartRelease(t.db, w.ops.actor, { loanId: l.loanId, jewelIds: [other.chainId] })).rejects.toThrow(/not in this loan/);
+  });
+  it('needs partRelease.request (Accounts cannot quote it)', async () => {
+    const l = await bookedLoan(t.db, w, 5);
+    await expect(quotePartRelease(t.db, w.acc1.actor, { loanId: l.loanId, jewelIds: [l.chainId] })).rejects.toThrow();
+  });
+});
+
+describe('part release: request → approval → completion', () => {
+  it('raises LOAN_PART_RELEASE with the quote, approved by an OH, completed at the counter in one transaction', async () => {
+    const l = await bookedLoan(t.db, w, 5);
+    const { requestId } = await requestPartRelease(t.db, w.ops.actor, { loanId: l.loanId, jewelIds: [l.chainId], expectedRequiredPaise: '5045000' });
+    const [r] = await t.db.select().from(requests).where(eq(requests.id, requestId));
+    expect(r).toMatchObject({ type: 'LOAN_PART_RELEASE', status: 'PENDING', loanId: l.loanId, amountPaise: null });
+    expect(r!.data).toMatchObject({ jewelIds: [l.chainId], keptJewelIds: [l.ringId], requiredPaymentPaise: '5045000', lotId: l.lotId });
+    // Not yet approved: refused.
+    await expect(completePartRelease(t.db, w.ops.actor, { requestId, expectedRequiredPaise: '5045000', payment: { mode: 'CASH' }, referencePhotoKeys: [photo(l.lotId, requestId)] }))
+      .rejects.toThrow(/not approved/);
+    await approve(requestId);
+    expect((await partReleaseView(t.db, w.ops.actor, l.loanId)).request).toMatchObject({ id: requestId, status: 'COMPLETED' });
+
+    const keys = [photo(l.lotId, requestId)];
+    const done = await completePartRelease(t.db, w.ops.actor, { requestId, expectedRequiredPaise: '5045000', payment: { mode: 'CASH' }, referencePhotoKeys: keys });
+    expect(done.paymentId).not.toBeNull();
+    // Payment split = the requirement's; PART_RELEASE event after it; Stage 4 lot change; jewels released; new reference.
+    const evs = await t.db.select().from(loanEvents).where(eq(loanEvents.loanId, l.loanId));
+    expect(evs.map((e) => e.kind)).toEqual(['DISBURSAL', 'PAYMENT', 'PART_RELEASE']);
+    expect(evs[2]!.payload).toMatchObject({ requestId, releasedJewelIds: [l.chainId], keptJewelIds: [l.ringId], goldLotChangeId: done.lotChangeId, rule: 'REMAINING_WITHIN_SCHEME_ELIGIBILITY' });
+    const [change] = await t.db.select().from(goldLotChanges).where(eq(goldLotChanges.id, done.lotChangeId));
+    // Lot reference 20.500 g gross / 20.000 g net less the chain 12.500 / 12.000 = 8.000 / 8.000.
+    expect(change).toMatchObject({ kind: 'PART_RELEASE', referenceGrossBeforeMg: 20_500, referenceGrossAfterMg: 8_000, referenceNetBeforeMg: 20_000, referenceNetAfterMg: 8_000, requestId, jewelIds: [l.chainId] });
+    const [lot] = await t.db.select().from(goldLots).where(eq(goldLots.id, l.lotId));
+    expect(lot).toMatchObject({ referenceGrossMg: 8_000, referenceNetMg: 8_000, referencePhotoKeys: keys, status: 'UNDER_LOAN' });
+    const js = await t.db.select().from(jewels).where(eq(jewels.goldLotId, l.lotId));
+    expect(js.find((j) => j.id === l.chainId)).toMatchObject({ releasedByRequestId: requestId });
+    expect(js.find((j) => j.id === l.chainId)!.releasedAt).not.toBeNull();
+    expect(js.find((j) => j.id === l.ringId)!.releasedAt).toBeNull();
+    // What is left: principal ₹40,000 (the engine), books still match the engine.
+    const loanEvs = evs.map((e) => ({ ...e }));
+    expect(servicingDues(loanEvs, parseStoredSchemeConfig(TEST_SCHEME_CONFIG_V2_MMGC), todayIST()).principalPaise).toBe(4_000_000n);
+    expect(await loanLedgerNet(t.db, l.loanId)).toBe(4_000_000n);
+    expect(await t.db.select().from(documentJobs).where(and(eq(documentJobs.sourceId, done.partReleaseEventId), eq(documentJobs.kind, 'PART_RELEASE_SLIP')))).toHaveLength(1);
+    expect(await t.db.select().from(customerEvents).where(and(eq(customerEvents.entityId, l.loanId), eq(customerEvents.kind, 'LOAN_PART_RELEASED')))).toHaveLength(1);
+    expect(await t.db.select().from(auditLog).where(and(eq(auditLog.entityId, l.loanId), eq(auditLog.action, 'loan.part_released')))).toHaveLength(1);
+
+    // The release gate (Stage 4 custodyReleaseGate): the chain may leave to the customer; nothing else, no other purpose.
+    const gate = (jewelIds: string[] | null, purpose: 'RETURN_TO_CUSTOMER' | 'TRANSFER' = 'RETURN_TO_CUSTOMER') =>
+      t.db.transaction((tx) => servicingReleaseGate(tx as Tx, { lotId: l.lotId, purpose, jewelIds }));
+    expect(await gate(null)).toEqual({ requestId, jewelIds: [l.chainId] });
+    expect(await gate([l.chainId])).toEqual({ requestId, jewelIds: [l.chainId] });
+    expect(await gate([l.ringId])).toBeNull();
+    expect(await gate(null, 'TRANSFER')).toBeNull();
+
+    // A replay completes nothing twice.
+    await expect(completePartRelease(t.db, w.ops.actor, { requestId, expectedRequiredPaise: '5045000', payment: { mode: 'CASH' }, referencePhotoKeys: keys }))
+      .rejects.toBeInstanceOf(ConflictError);
+    expect(await t.db.select().from(payments).where(eq(payments.loanId, l.loanId))).toHaveLength(1);
+  });
+
+  it('a frozen lot releases nothing (hard block): the request and the completion are refused', async () => {
+    const l = await bookedLoan(t.db, w, 5);
+    const { requestId } = await requestPartRelease(t.db, w.ops.actor, { loanId: l.loanId, jewelIds: [l.chainId] });
+    await approve(requestId);
+    await freezeLot(t.db, w, l.lotId);
+    await expect(requestPartRelease(t.db, w.ops.actor, { loanId: l.loanId, jewelIds: [l.ringId] })).rejects.toThrow(/frozen/);
+    await expect(completePartRelease(t.db, w.ops.actor, { requestId, expectedRequiredPaise: '5045000', payment: { mode: 'CASH' }, referencePhotoKeys: [photo(l.lotId, requestId)] }))
+      .rejects.toThrow(/frozen/);
+    expect(await t.db.select().from(payments).where(eq(payments.loanId, l.loanId))).toHaveLength(0);
+    const [chain] = await t.db.select().from(jewels).where(eq(jewels.id, l.chainId));
+    expect(chain!.releasedAt).toBeNull();
+  });
+
+  it('a payment and a part release at the same time: the release is refused when the amount moved, never half done', async () => {
+    const l = await bookedLoan(t.db, w, 5);
+    const { requestId } = await requestPartRelease(t.db, w.ops.actor, { loanId: l.loanId, jewelIds: [l.chainId] });
+    await approve(requestId);
+    const pay = t.db.transaction((tx) => fakePostPaymentInTx(tx as Tx, w.acc1.actor, {
+      loanId: l.loanId, amountPaise: '45000', mode: 'CASH', reference: null, proofDocumentId: null, excessChoice: null,
+      expectedSplit: { interestPaise: '45000', penalPaise: '0', principalPaise: '0', feesPaise: '0', excessPaise: '0' },
+    }));
+    const release = completePartRelease(t.db, w.ops.actor, { requestId, expectedRequiredPaise: '5045000', payment: { mode: 'CASH' }, referencePhotoKeys: [photo(l.lotId, requestId)] });
+    const [p, r] = await Promise.allSettled([pay, release]);
+    expect(p.status).toBe('fulfilled');
+    const released = (await t.db.select().from(jewels).where(eq(jewels.id, l.chainId)))[0]!.releasedAt !== null;
+    const evs = await t.db.select({ kind: loanEvents.kind }).from(loanEvents).where(eq(loanEvents.loanId, l.loanId));
+    if (r.status === 'fulfilled') {
+      expect(released).toBe(true);
+      expect(evs.filter((e) => e.kind === 'PART_RELEASE')).toHaveLength(1);
+    } else {
+      expect(r.reason).toBeInstanceOf(ConflictError);
+      expect(released).toBe(false);
+      expect(evs.filter((e) => e.kind === 'PART_RELEASE')).toHaveLength(0);
+    }
+  });
+
+  it('a loan with a request already waiting refuses a second one', async () => {
+    const l = await bookedLoan(t.db, w, 5);
+    await requestPartRelease(t.db, w.ops.actor, { loanId: l.loanId, jewelIds: [l.chainId] });
+    await expect(requestPartRelease(t.db, w.ops.actor, { loanId: l.loanId, jewelIds: [l.ringId] })).rejects.toThrow();
+  });
+});

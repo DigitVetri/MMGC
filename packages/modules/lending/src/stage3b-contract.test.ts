@@ -41,9 +41,13 @@ describe('track stubs (signatures fixed; bodies are the tracks’)', () => {
   const stubs: Record<string, readonly string[]> = {
     // Track A's bodies have all landed (payments, credit, imported schemes, opening corrections, document jobs).
     b: ['quoteTopUp', 'listTopUpEligible', 'requestTopUp', 'listRenewalsDue', 'quoteRenewal', 'requestRenewal', 'completeRenewal'],
-    c: ['quotePartRelease', 'requestPartRelease', 'completePartRelease', 'quoteClosing', 'closeLoan', 'startHandback'],
     d: ['startPurchase', 'quotePurchase', 'recordConsent', 'confirmConsent', 'submitPurchase', 'cancelPurchase', 'listPurchases', 'listStock'],
   };
+  it('track C is implemented (part release, closing, hand-back): the signatures are still exported', () => {
+    for (const fn of ['quotePartRelease', 'requestPartRelease', 'completePartRelease', 'quoteClosing', 'closeLoan', 'closeLoanInTx', 'startHandback', 'servicingReleaseGate']) {
+      expect(typeof (lending as unknown as Record<string, unknown>)[fn], fn).toBe('function');
+    }
+  });
   for (const [track, fns] of Object.entries(stubs)) {
     it(`track ${track.toUpperCase()}`, async () => {
       for (const fn of fns) {
