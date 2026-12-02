@@ -23,7 +23,7 @@ import {
 import {
   checkGeo, isRunnerOnly, isUniqueViolation, uniqueConstraint, mayReceiveAt, nextHandoverRef, pendingForMe, raiseLocationUnavailable, requireDevice, staffInfo,
 } from './a-common';
-import { assertLotMovable, custodySettings, lockLot, partyAtLot, recordCustodyEventInTx } from './core';
+import { assertLotMovable, custodySetting, lockLot, partyAtLot, recordCustodyEventInTx, weighingTolerance } from './core';
 import { checkTransitCover } from './insurance-check';
 import type { HandoverRow, LockedLot, LotRow, MyHandovers, ReceivedHandover, StartedHandover } from './types';
 
@@ -130,7 +130,8 @@ export async function startHandover(db: DbOrTx, actor: Actor, input: unknown): P
       if (!f?.by) throw new ConflictError(`An OH must first choose to verify lot ${lot.lotNo}.`);
       if (v.to.kind !== 'STAFF' || toStaffId !== f.by) throw new ValidationError(`Lot ${lot.lotNo} goes to the OH who chose to verify it.`, { to: 'Choose that OH' });
     }
-    const settings = await custodySettings(tx);
+    // Only what this step needs (final review minor 3).
+    const settings = { runnerLocation: await custodySetting(tx, 'custody.runnerLocation') };
     const geo = checkGeo(leg, v.geo, settings);
     const scope = photoScope(lot.id, v.giverPhotoKeys);
 
@@ -221,7 +222,8 @@ export async function receiveHandover(db: DbOrTx, actor: Actor, input: unknown):
     }
     const leg = findHandoverLeg(h.purpose, h.fromKind, h.toKind);
     if (!leg) throw new ConflictError('This hand-over can no longer be received.');
-    const settings = await custodySettings(tx);
+    // Only what this step needs (final review minor 3).
+    const settings = { runnerLocation: await custodySetting(tx, 'custody.runnerLocation') };
     const geo = checkGeo(leg, v.geo, settings);
     const toKindOfLocation = h.toLocationId ? (await locationRow(tx, h.toLocationId)).kind : null;
     const fromKindOfLocation = h.fromLocationId ? (await locationRow(tx, h.fromLocationId)).kind : null;
@@ -364,7 +366,7 @@ export async function listMyHandovers(db: DbOrTx, actor: Actor): Promise<MyHando
   const toReceive = can(actor, 'custody.handover.receive') ? await handoverRows(db, pendingForMe(actor), now) : [];
   const startedByMe = await handoverRows(db, and(eq(custodyHandovers.fromStaffId, actor.staffId), eq(custodyHandovers.status, 'PENDING_RECEIPT')), now);
   const lotsIHold = await lotRows(db, and(eq(goldLots.holderStaffId, actor.staffId), sql`${goldLots.status} <> 'RELEASED'`));
-  const { toleranceSet } = await custodySettings(db);
+  const { toleranceSet } = await weighingTolerance(db);
   return { toReceive, startedByMe, lotsIHold, toleranceUnset: !toleranceSet };
 }
 

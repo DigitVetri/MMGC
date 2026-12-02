@@ -19,7 +19,7 @@ import {
   FROZEN_LOT_EVENT_KINDS, PURPOSE_STAGE, compareWeight, placeAfter, type CustodyLocationKind, type CustodyParty, type FreezeCause, type HandoverPurpose,
 } from '@mmgc/domain';
 import {
-  ConflictError, NotFoundError, ValidationError, createActionItem, getSettingStrict, isDeviceId, recordAudit, type Actor, type AuditEntryInput,
+  ConflictError, NotFoundError, ValidationError, createActionItem, getSettingStrict, isDeviceId, recordAudit, type Actor, type AuditEntryInput, type SettingKey, type SettingValue,
 } from '@mmgc/platform';
 import type {
   ConsistencyViolation, CustodyEventDraft, CustodySettings, FreezeInput, FreezeResult, LockedLot, PurityLine, RecordedCustodyEvent,
@@ -82,6 +82,20 @@ export async function custodySettings(db: DbOrTx): Promise<CustodySettings> {
   };
 }
 
+/**
+ * One setting, strictly (final review minor 3): a step reads only the settings it needs, so a stored value of an
+ * unrelated setting that no longer validates never blocks it (the setting read still fails closed).
+ */
+export function custodySetting<K extends SettingKey>(db: DbOrTx, key: K): Promise<SettingValue<K>> {
+  return getSettingStrict(db, key);
+}
+
+/** The weighing tolerance alone (every weighing): unset → 0 mg with toleranceSet false; unreadable → SettingUnreadableError. */
+export async function weighingTolerance(db: DbOrTx): Promise<{ weightToleranceMg: number; toleranceSet: boolean }> {
+  const tol = await getSettingStrict(db, 'custody.weightToleranceMg');
+  return { weightToleranceMg: tol ?? 0, toleranceSet: tol !== null };
+}
+
 /** The branch's COUNTER location (every branch gets one from the DB trigger; this creates it if somehow missing). */
 export async function ensureCounterLocation(tx: DbOrTx, branchId: string): Promise<{ id: string }> {
   const find = () => tx.select({ id: custodyLocations.id }).from(custodyLocations)
@@ -107,7 +121,7 @@ export async function recordIntakeInTx(
   if (lot.lastEventSeq !== 0) throw new ValidationError('This gold lot already has its first custody event.');
   if (input.photoKeys.length === 0) throw new ValidationError('Take at least one photo of the whole lot before it is booked.');
   const counter = await ensureCounterLocation(tx, lot.branchId);
-  const { weightToleranceMg } = await custodySettings(tx);
+  const { weightToleranceMg } = await weighingTolerance(tx);
   const cmp = compareWeight(lot.referenceGrossMg, lot.referenceGrossMg, weightToleranceMg);
   const [e] = await tx.insert(custodyEvents).values({
     lotId: lot.id, seq: 1, kind: 'INTAKE', fromKind: 'CUSTOMER', toKind: 'LOCATION', toLocationId: counter.id, toStaffId: input.holderStaffId,
@@ -170,7 +184,7 @@ export async function recordCustodyEventInTx(
   if (lot.frozen && !(FROZEN_LOT_EVENT_KINDS as readonly string[]).includes(draft.kind)) {
     throw new ConflictError(`Lot ${lot.lotNo} is frozen. It can only be weighed for verification or audit until an MD approves its unfreeze.`);
   }
-  const { weightToleranceMg } = await custodySettings(tx);
+  const { weightToleranceMg } = await weighingTolerance(tx);
   const cmp = compareWeight(lot.referenceGrossMg, draft.weighedGrossMg, weightToleranceMg);
   const mismatchNote = draft.photoMismatchNote?.trim() || null;
   const seq = lot.lastEventSeq + 1;
@@ -226,7 +240,7 @@ export async function recordOpeningInTx(
   if (loc.branchId !== lot.branchId || (loc.kind !== 'COUNTER' && loc.kind !== 'LOCKER') || !loc.active) {
     throw new ValidationError('Choose an active counter or locker of the lot\'s branch.');
   }
-  const { weightToleranceMg } = await custodySettings(tx);
+  const { weightToleranceMg } = await weighingTolerance(tx);
   const [e] = await tx.insert(custodyEvents).values({
     lotId: lot.id, seq: 1, kind: 'OPENING', fromKind: 'CUSTOMER', toKind: 'LOCATION', toLocationId: input.locationId, toStaffId: input.holderStaffId,
     weighedGrossMg: lot.referenceGrossMg, weightSource: 'SCALE', referenceGrossMg: lot.referenceGrossMg, referenceNetMg: lot.referenceNetMg,

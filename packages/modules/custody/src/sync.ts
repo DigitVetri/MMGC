@@ -37,7 +37,7 @@ import {
   assertFieldRunner, isRunnerOnly, pgCode, pgConstraint, raiseSettingsMissing, runnerLocationDecision,
   type RunnerLocationDecision,
 } from './c-common';
-import { custodySettings, freezeLotInTx, lockLot, lockLots } from './core';
+import { custodySetting, freezeLotInTx, lockLot, lockLots } from './core';
 import { receiveHandover, startHandover } from './handover';
 import { lotsCarriedCheck, recordCheckpointInTx } from './transit';
 import type { CustodySettings, LockedLot, SyncResult, SyncedAction } from './types';
@@ -154,7 +154,8 @@ interface StepContext {
   action: FieldAction;
   /** The step's payload exactly as the phone sent it (weights as typed grams): what is stored and what A's services parse. */
   rawPayload: Record<string, unknown>;
-  settings: CustodySettings;
+  /** Only the settings a step needs (final review minor 3). */
+  settings: Pick<CustodySettings, 'runnerLocation' | 'syncConflict' | 'syncConflictFreezesLot'>;
 }
 
 interface Recorded {
@@ -340,7 +341,8 @@ async function storedOutcome(tx: DbOrTx, id: string, actor: Actor): Promise<Reco
 
 /** One step, in its own transaction (the idempotency key = the action id). */
 async function applyStep(tx: Tx, actor: Actor & { deviceId: string }, action: FieldAction, rawPayload: Record<string, unknown>): Promise<FieldSyncedAction> {
-  const settings = await custodySettings(tx);
+  const syncConflict = await custodySetting(tx, 'custody.syncConflict');
+  const settings = { runnerLocation: await custodySetting(tx, 'custody.runnerLocation'), syncConflict, syncConflictFreezesLot: syncConflict?.freezeLot ?? true };
   const c: StepContext = { tx, actor, action, rawPayload, settings };
   const done = await storedOutcome(tx, action.id, actor)
     ?? await (action.photosRefused ? applyPhotosRefusedReceive(c, action)

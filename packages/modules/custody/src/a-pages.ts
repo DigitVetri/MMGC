@@ -11,7 +11,7 @@ import {
 } from '@mmgc/domain';
 import { ALL_BRANCH_ROLES, NotFoundError, assertCan, can, rolesWith, type Actor } from '@mmgc/platform';
 import { isRunnerOnly, lotScope, lotVisible, mayReceiveAt, pendingForMe, staffInfo } from './a-common';
-import { custodySettings } from './core';
+import { custodySetting, custodySettings, weighingTolerance } from './core';
 import { latestVerificationWeigh, staleVerification, type StaleVerification } from './freeze';
 import { handoverRows, lotRows, mayCancelAsOh } from './handover';
 import type { HandoverRow, LotRow } from './types';
@@ -50,7 +50,8 @@ export async function getHandoverView(db: DbOrTx, actor: Actor, handoverId: stri
   const [row] = await handoverRows(db, eq(custodyHandovers.id, h.id), new Date(), 1);
   const [lot] = await db.select().from(goldLots).where(eq(goldLots.id, h.lotId));
   const toKind = h.toLocationId ? (await db.select({ k: custodyLocations.kind }).from(custodyLocations).where(eq(custodyLocations.id, h.toLocationId)))[0]?.k ?? null : null;
-  const s = await custodySettings(db);
+  // Only what the screen needs (final review minor 3).
+  const s = { ...(await weighingTolerance(db)), runnerLocation: await custodySetting(db, 'custody.runnerLocation') };
   const leg = findHandoverLeg(h.purpose, h.fromKind, h.toKind);
   let reason: HandoverView['cannotReceiveReason'] = null;
   if (h.status === 'PENDING_RECEIPT') {
@@ -149,7 +150,7 @@ export async function handoverStartOptions(db: DbOrTx, actor: Actor, lotId: stri
     people,
     roles: receiveRoles.filter((r) => !ALL_BRANCH_ROLES.has(r) || r === 'OH'),
     gpsRequiredFor: { LOCATION: gps('LOCATION'), STAFF: gps('STAFF') },
-    runnerLocationRule: (await custodySettings(db)).runnerLocation?.whenUnavailable ?? null,
+    runnerLocationRule: (await custodySetting(db, 'custody.runnerLocation'))?.whenUnavailable ?? null,
   };
 }
 

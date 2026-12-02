@@ -20,7 +20,7 @@ import {
   type Actor,
 } from '@mmgc/platform';
 import { lotVisible, requireDevice, settingNotSet } from './a-common';
-import { custodySettings, freezeLotInTx, lockLot, recordCustodyEventInTx } from './core';
+import { custodySetting, freezeLotInTx, lockLot, recordCustodyEventInTx } from './core';
 import type { FreezeResult, LockedLot, RecordedCustodyEvent, UnfreezeDecisionResult, UnfreezeProposal } from './types';
 
 type Freeze = typeof goldLotFreezes.$inferSelect;
@@ -169,7 +169,7 @@ export async function proposeUnfreeze(db: DbOrTx, actor: Actor, input: unknown):
   assertCan(actor, 'custody.unfreeze.propose');
   const v = parseInput(proposeUnfreezeInputSchema, input);
   return db.transaction(async (tx) => {
-    const { unfreeze } = await custodySettings(tx);
+    const unfreeze = await custodySetting(tx, 'custody.unfreeze');
     if (!unfreeze) throw settingNotSet('custody.unfreeze');
     const { lot, freeze } = await lockFreeze(tx, v.freezeId);
     assertCan(actor, 'custody.unfreeze.propose', { branchId: lot.branchId });
@@ -222,7 +222,7 @@ export async function decideUnfreeze(db: DbOrTx, actor: Actor, input: unknown): 
   assertCan(actor, 'custody.unfreeze.confirm');
   const v = parseInput(decideUnfreezeInputSchema, input);
   return db.transaction(async (tx) => {
-    const { unfreeze } = await custodySettings(tx);
+    const unfreeze = await custodySetting(tx, 'custody.unfreeze');
     if (!unfreeze) throw settingNotSet('custody.unfreeze');
     const [peek] = await tx.select({ freezeId: goldLotUnfreezeRequests.freezeId }).from(goldLotUnfreezeRequests).where(eq(goldLotUnfreezeRequests.id, v.requestId));
     if (!peek) throw new NotFoundError('This unfreeze request was not found.');

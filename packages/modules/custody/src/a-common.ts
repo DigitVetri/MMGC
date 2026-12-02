@@ -154,7 +154,7 @@ export async function nextHandoverRef(db: DbOrTx): Promise<string> {
  * needs the person's reason and the OH is told (custody.locationUnavailable). Returns the geo to record and whether to
  * alert.
  */
-export function checkGeo(leg: HandoverLeg, geo: GeoInput, s: CustodySettings): { geo: GeoInput; alert: boolean } {
+export function checkGeo(leg: HandoverLeg, geo: GeoInput, s: Pick<CustodySettings, 'runnerLocation'>): { geo: GeoInput; alert: boolean } {
   if (!leg.gpsRequired) return { geo: { status: 'NOT_REQUIRED' }, alert: false };
   if (!s.runnerLocation) throw settingNotSet('custody.runnerLocation');
   if (geo.status === 'OK') return { geo, alert: false };
