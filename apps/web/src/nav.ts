@@ -13,6 +13,8 @@ export interface NavItem {
   icon: IconName;
   section: 'work' | 'custody' | 'manage';
   permission?: Permission;
+  /** Shown when the person has any of these (final review I5 / minor 6: confirmers and auditors reach their screens). */
+  anyPermission?: readonly Permission[];
   /** Stage 4: only for these roles too (the runner's /field home). */
   roles?: readonly Role[];
 }
@@ -34,8 +36,8 @@ export const NAV: NavItem[] = [
   { href: '/custody/lots', key: 'custodyLots', icon: 'package', section: 'custody', permission: 'custody.view' },
   { href: '/custody/transit', key: 'custodyTransit', icon: 'truck', section: 'custody', permission: 'goldPosition.view' },
   { href: '/custody/position', key: 'goldPosition', icon: 'chart', section: 'custody', permission: 'goldPosition.view' },
-  { href: '/custody/audits', key: 'custodyAudits', icon: 'audit', section: 'custody', permission: 'custody.audit.view' },
-  { href: '/custody/opening', key: 'custodyOpening', icon: 'archive', section: 'custody', permission: 'custody.opening.register' },
+  { href: '/custody/audits', key: 'custodyAudits', icon: 'audit', section: 'custody', anyPermission: ['custody.audit.view', 'custody.audit.run'] },
+  { href: '/custody/opening', key: 'custodyOpening', icon: 'archive', section: 'custody', anyPermission: ['custody.opening.register', 'custody.opening.confirm'] },
   { href: '/custody/locations', key: 'custodyLocations', icon: 'lock', section: 'custody', permission: 'custody.locations.manage' },
   { href: '/custody/insurance', key: 'insurance', icon: 'shield', section: 'custody', permission: 'insurance.view' },
   { href: '/admin/gold-rates', key: 'goldRates', icon: 'coins', section: 'manage', permission: 'goldRate.propose' },
@@ -52,7 +54,8 @@ export const NAV: NavItem[] = [
 ];
 
 export const navFor = (roles: readonly Role[]) =>
-  NAV.filter((i) => (!i.permission || can(roles, i.permission)) && (!i.roles || i.roles.some((r) => roles.includes(r))));
+  NAV.filter((i) => (!i.permission || can(roles, i.permission)) && (!i.anyPermission || i.anyPermission.some((p) => can(roles, p)))
+    && (!i.roles || i.roles.some((r) => roles.includes(r))));
 
 /** Stage 4: staff whose only role is FIELD_RUNNER land on /field (the phone-first runner home) instead of /. */
 export const landsOnField = (roles: readonly Role[]) => roles.length > 0 && roles.every((r) => r === 'FIELD_RUNNER');

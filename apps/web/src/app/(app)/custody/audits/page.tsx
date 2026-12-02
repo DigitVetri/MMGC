@@ -1,6 +1,7 @@
 // Owner: Stage 4 track B. Surprise audits: due / in progress / done (an audit whose window has not opened is shown only
 // to MDs). Each opens its own page (the phone-first runner, the countersign step or the report).
 import Link from 'next/link';
+import { notFound } from 'next/navigation';
 import { getTranslations } from 'next-intl/server';
 import { custodySettings, listAudits } from '@mmgc/custody';
 import { can, listBranches } from '@mmgc/platform';
@@ -10,7 +11,9 @@ import { requireUser } from '@/server/session';
 import { AuditsTable, type AuditView } from './audits-table';
 
 export default async function Page() {
-  const user = await requireUser({ permission: 'custody.audit.view' });
+  // The Locker person runs audits (custody.audit.run) and reaches them here too (final review minor 6); listAudits scopes.
+  const user = await requireUser();
+  if (!can(user.roles, 'custody.audit.view') && !can(user.roles, 'custody.audit.run')) notFound();
   const t = await getTranslations('audits');
   const db = getDb();
   const [rows, branches, settings] = await Promise.all([

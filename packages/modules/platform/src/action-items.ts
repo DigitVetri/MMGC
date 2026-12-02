@@ -96,6 +96,8 @@ export const ACTION_ITEM_KINDS = {
   'custody.settingsMissing': { manualDone: false },
   /** Q14: imported open gold loans whose gold is not registered yet. */
   'custody.openingToRegister': { manualDone: false },
+  /** Final review I5: a registered opening lot waits for its second person (OH / Compliance); closes on confirm or reject. */
+  'custody.openingToConfirm': { manualDone: false },
   'insurance.exceedsCover': { manualDone: false },
   'insurance.expiring': { manualDone: false },
   'insurance.noPolicy': { manualDone: false },

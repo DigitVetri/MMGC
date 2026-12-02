@@ -95,13 +95,15 @@ function DecideForm({ o, places }: { o: PendingOpening; places: Place[] }) {
   );
 }
 
-export function OpeningBrowser({ candidates, pending, purities, places, me, canConfirm }: {
+export function OpeningBrowser({ candidates, pending, purities, places, me, canConfirm, canRegister = true }: {
   candidates: OpeningCandidate[];
   pending: PendingOpening[];
   purities: { ppt: number; label: string }[];
   places: Place[];
   me: string;
   canConfirm: boolean;
+  /** False for a confirmer who does not register (Compliance): only the pending list is shown. */
+  canRegister?: boolean;
 }) {
   const t = useTranslations();
   const panel = useListPanel();
@@ -143,13 +145,13 @@ export function OpeningBrowser({ candidates, pending, purities, places, me, canC
           )}
         </CardBody>
       </Card>
-      <Card>
+      {canRegister && (<Card>
         <CardHeader title={t('lockers.opening.toRegisterTitle')} />
         <DataTable
           columns={cols} data={candidates} getRowId={(r) => r.loanId} caption={t('lockers.opening.toRegisterTitle')} emptyText={t('lockers.opening.toRegisterEmpty')}
           activeRowId={openId} onRowOpen={(id) => (openId ? replaceOpen(id) : open(id))}
         />
-      </Card>
+      </Card>)}
       <SidePanel
         open={!!openId}
         title={loan ? t('lockers.opening.registerTitle', { subHead: loan.subHead }) : t('lockers.opening.notFound')}

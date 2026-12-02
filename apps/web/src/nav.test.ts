@@ -11,7 +11,8 @@ describe('navFor', () => {
     expect(keys(['OPERATIONS'])).toEqual(['myActions', 'search', 'customers', 'loans', 'approvals', 'complaints', 'custody', 'custodyLots']);
     expect(keys(['COMPLIANCE'])).toEqual([
       'myActions', 'search', 'customers', 'loans', 'approvals', 'complaints', 'custody', 'custodyLots', 'custodyTransit', 'goldPosition', 'custodyAudits',
-      'ledger', 'audit',
+      // Final review I5: Compliance confirms opening lots.
+      'custodyOpening', 'ledger', 'audit',
     ]);
   });
   it('marketing manages referral partners only', () => {
@@ -36,7 +37,8 @@ describe('navFor', () => {
   });
   it('Stage 4: the Gold & custody section — the runner\'s /field home, the Locker\'s lots, audits and opening lots, the OH\'s lockers', () => {
     expect(keys(['FIELD_RUNNER'])).toEqual(['myActions', 'search', 'field', 'custody', 'custodyLots']);
-    expect(keys(['LOCKER'])).toEqual(['myActions', 'search', 'customers', 'loans', 'custody', 'custodyLots', 'custodyOpening']);
+    // Final review minor 6: the Locker person runs audits, so they see the audits list too.
+    expect(keys(['LOCKER'])).toEqual(['myActions', 'search', 'customers', 'loans', 'custody', 'custodyLots', 'custodyAudits', 'custodyOpening']);
     expect(keys(['OH'])).toEqual(expect.arrayContaining(['custody', 'custodyLots', 'custodyTransit', 'goldPosition', 'custodyAudits', 'custodyOpening',
       'custodyLocations', 'insurance']));
     expect(navFor(['OH']).filter((i) => i.section === 'custody').every((i) => i.href.startsWith('/custody'))).toBe(true);
