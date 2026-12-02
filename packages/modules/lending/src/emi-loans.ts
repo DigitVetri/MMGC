@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import {
   and, asc, branches, concerns, customerChecklistItems, customerEvents, customers, desc, documentJobs, documents, emiInstalments, emiSchedules, eq,
-  inArray, isNull, ledgerAccounts, loanEvents, loans, max, ne, payouts, requests, schemeVersions, schemes, vehicles, type DbOrTx, type Tx,
+  inArray, isNull, ledgerAccounts, loanEvents, loans, lte, max, ne, payouts, requests, schemeVersions, schemes, vehicles, type DbOrTx, type Tx,
 } from '@mmgc/db';
 import {
   CHECKLIST_STATUSES, EMI_CONFIG_NEEDED_MESSAGE, EmiRuleRequiredError, EmiScheduleError, SchemeConfigError, buildEmiSchedule, disbursalPayloadSchema,
@@ -368,7 +368,7 @@ export interface EmiLoanState {
 }
 
 /** Loads an EMI loan's schedule (latest version) and its live PAYMENT / FEE_CHARGE events. Not scope-checked: callers are. */
-export async function loadEmiLoan(db: DbOrTx, loanId: string): Promise<EmiLoanState> {
+export async function loadEmiLoan(db: DbOrTx, loanId: string, opts: { upToSeq?: number } = {}): Promise<EmiLoanState> {
   const [l] = await db.select({
     id: loans.id, subHead: loans.subHead, type: loans.type, status: loans.status, customerId: loans.customerId, branchId: customers.branchId,
     concernId: loans.concernId, loanDate: loans.loanDate, principalPaise: loans.principalPaise, schemeId: loans.schemeId, schemeVersion: loans.schemeVersion,
@@ -385,7 +385,10 @@ export async function loadEmiLoan(db: DbOrTx, loanId: string): Promise<EmiLoanSt
   const [rows, events] = await Promise.all([
     db.select().from(emiInstalments).where(and(eq(emiInstalments.loanId, loanId), eq(emiInstalments.scheduleVersion, ver.version))).orderBy(asc(emiInstalments.no)),
     db.select({ id: loanEvents.id, kind: loanEvents.kind, eventDate: loanEvents.eventDate, payload: loanEvents.payload }).from(loanEvents)
-      .where(and(eq(loanEvents.loanId, loanId), inArray(loanEvents.kind, ['PAYMENT', 'FEE_CHARGE', 'REVERSAL']))).orderBy(asc(loanEvents.seq)),
+      .where(and(
+        eq(loanEvents.loanId, loanId), inArray(loanEvents.kind, ['PAYMENT', 'FEE_CHARGE', 'REVERSAL']),
+        opts.upToSeq === undefined ? undefined : lte(loanEvents.seq, opts.upToSeq), // H: the loan as of one event (a receipt's "balance after")
+      )).orderBy(asc(loanEvents.seq)),
   ]);
   // Opening / closing balances are not stored; the domain schedule carries them (rebuilt from the instalments).
   let open = rows.reduce((t, r) => t + r.principalPaise, 0n);

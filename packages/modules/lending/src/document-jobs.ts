@@ -4,14 +4,15 @@
 // gatedAction's transaction; S3 / PDFs only through the document_jobs outbox.
 import { randomBytes } from 'node:crypto';
 import {
-  and, asc, branches, customerCreditEntries, customers, documentJobs, eq, generatedDocuments, inArray, isNull, lte, payments, sql, staff,
+  and, asc, branches, customerCreditEntries, customers, documentJobs, eq, generatedDocuments, inArray, isNull, loanEvents, lte, payments, sql, staff,
   type Db, type DbOrTx,
 } from '@mmgc/db';
-import type { DocumentType } from '@mmgc/domain';
+import { emiDues, type DocumentType } from '@mmgc/domain';
 import {
   currentTemplate, loadBranding, putGeneratedPdf, recordGeneratedPdf, renderDataSha256, renderPaymentReceipt, upiPayUri, type PaymentReceiptData,
 } from '@mmgc/pdf';
 import { completeActionItemsByDedupeKey, createActionItem, errorSummary, getSettingStrict } from '@mmgc/platform';
+import { loadEmiLoan } from './emi-loans';
 import { goldDues, goldEngineState, servicingLoan } from './servicing-state';
 
 /** One generated document for a job: the store input pieces (the runner renders, stores and marks the job done). */
@@ -25,7 +26,9 @@ export interface GeneratedDocument {
 }
 
 /** A track's generator for one document kind (pure reads + render; no writes — the runner stores the PDF). */
-export type DocumentGenerator = (db: DbOrTx, job: { sourceType: string; sourceId: string; loanId: string | null; customerId: string }) => Promise<GeneratedDocument>;
+export type DocumentGenerator = (
+  db: DbOrTx, job: { kind: string; sourceType: string; sourceId: string; loanId: string | null; customerId: string; createdAt: Date },
+) => Promise<GeneratedDocument>;
 
 const GENERATORS = new Map<DocumentType, DocumentGenerator>();
 
@@ -35,6 +38,11 @@ const GENERATORS = new Map<DocumentType, DocumentGenerator>();
  */
 export function registerDocumentGenerator(kind: DocumentType, fn: DocumentGenerator): void {
   GENERATORS.set(kind, fn);
+}
+
+/** The kinds that have a generator (H: every kind a 3b service writes to document_jobs must be here). */
+export function registeredDocumentKinds(): DocumentType[] {
+  return [...GENERATORS.keys()].sort();
 }
 
 /** Failed attempts after which Accounts get a My-actions item (the worker keeps retrying). Operational, not money. */
@@ -56,11 +64,31 @@ export async function paymentReceiptData(db: DbOrTx, paymentId: string): Promise
   let nextDue: PaymentReceiptData['nextDue'] = null;
   if (l.type === 'GOLD') {
     const s = await goldEngineState(db, l);
-    const upTo = s.events.find((e) => e.id === p.p.loanEventId)!.seq;
+    let upTo = s.events.find((e) => e.id === p.p.loanEventId)!.seq;
+    // H: a settlement payment (closing, renewal under the closing rules, part of one transaction with its CLOSURE) is read
+    // with the events of that same transaction up to the CLOSURE — the payment alone over-settles the ordinary dues.
+    const after = s.events.filter((e) => e.seq > upTo);
+    const run: typeof after = [];
+    for (const e of after) {
+      if (e.eventDate !== p.p.businessDate || !['PAYMENT', 'ADJUSTMENT_IN', 'RENEWAL', 'CLOSURE'].includes(e.kind)) break;
+      run.push(e);
+      if (e.kind === 'CLOSURE') { upTo = e.seq; break; }
+    }
     const d = goldDues({ ...s, events: s.events.filter((e) => e.seq <= upTo) }, p.p.businessDate, 'ORDINARY');
     balanceAfter = { principalPaise: d.principalPaise, interestPaise: d.interestDuePaise, penalPaise: d.penalDuePaise, totalPaise: d.totalPaise };
     const next = d.detail.items.find((i) => i.unpaidPaise > 0n && i.dueDate !== null);
     if (next) nextDue = { date: next.dueDate, amountPaise: next.unpaidPaise };
+  } else {
+    // H: an EMI loan's balance after this payment (E's dues with the events up to it — one derivation with the loan page).
+    const [ev] = await db.select({ seq: loanEvents.seq }).from(loanEvents).where(eq(loanEvents.id, p.p.loanEventId));
+    const s = await loadEmiLoan(db, l.id, { upToSeq: ev!.seq });
+    const d = emiDues(s.schedule, s.payments, s.fees, p.p.businessDate, s.config);
+    balanceAfter = {
+      principalPaise: d.principalOutstandingPaise, interestPaise: d.interestDuePaise, penalPaise: 0n,
+      totalPaise: d.principalOutstandingPaise + d.interestDuePaise + d.feesPaise,
+    };
+    if (d.totalDuePaise > 0n) nextDue = { date: p.p.businessDate, amountPaise: d.totalDuePaise };
+    else if (d.next && d.principalOutstandingPaise > 0n) nextDue = { date: d.next.dueDate, amountPaise: d.next.emiPaise };
   }
   const [credit] = await db.select({ s: sql<string>`coalesce(sum(${customerCreditEntries.deltaPaise}), 0)` }).from(customerCreditEntries)
     .where(and(eq(customerCreditEntries.customerId, p.p.customerId), eq(customerCreditEntries.concernId, p.p.concernId),

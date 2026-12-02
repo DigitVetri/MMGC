@@ -22,6 +22,8 @@ export * from './credit';
 export * from './imported-scheme';
 export * from './opening-correction';
 export * from './document-jobs';
+// H: every 3b document kind's generator registered with the outbox runner (side effect; the worker and the web share it).
+import './document-generators';
 export * from './topup';
 export * from './renewal';
 export * from './part-release';

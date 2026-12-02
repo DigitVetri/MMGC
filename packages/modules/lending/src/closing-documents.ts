@@ -3,7 +3,7 @@
 // CLOSURE_SLIP and PART_RELEASE_SLIP, renders with @mmgc/pdf renderClosureSlip (the MD's FINAL CLOSURE_SLIP wording
 // through currentTemplate when there is one; a fixed layout otherwise) and stores it with storeGeneratedPdf.
 import { and, asc, branches, customers, eq, goldLots, inArray, isNull, jewels, loanEvents, loans, payments, requests, type DbOrTx } from '@mmgc/db';
-import { partReleasePayloadSchema, paymentPayloadSchema, servicingDues } from '@mmgc/domain';
+import { emiPaymentPayloadSchema, partReleasePayloadSchema, paymentPayloadSchema, servicingDues } from '@mmgc/domain';
 import type { ClosureSlipData, SlipJewel } from '@mmgc/pdf';
 import { ValidationError } from '@mmgc/platform';
 import { loadServicingLoan, servicingOptionsOf, servicingScheme, withEngine } from './servicing-loan';
@@ -16,7 +16,7 @@ export interface ClosingDocumentJob {
   createdAt: Date;
 }
 
-const BUCKETS = [['principalPaise', 'Principal'], ['interestPaise', 'Interest'], ['penalPaise', 'Penal']] as const;
+const BUCKETS = [['principalPaise', 'Principal'], ['interestPaise', 'Interest'], ['penalPaise', 'Penal'], ['feesPaise', 'Charges']] as const;
 
 export async function closingDocumentData(db: DbOrTx, job: ClosingDocumentJob): Promise<ClosureSlipData> {
   if ((job.kind !== 'CLOSURE_SLIP' && job.kind !== 'PART_RELEASE_SLIP') || job.sourceType !== 'loan_event' || !job.loanId) {
@@ -42,18 +42,21 @@ export async function closingDocumentData(db: DbOrTx, job: ClosingDocumentJob): 
     if (e.kind === 'PAYMENT') settling.push(e);
     if (job.kind === 'PART_RELEASE_SLIP') break;
   }
-  const totals = { principalPaise: 0n, interestPaise: 0n, penalPaise: 0n };
+  const totals = { principalPaise: 0n, interestPaise: 0n, penalPaise: 0n, feesPaise: 0n };
   for (const e of settling) {
-    const p = paymentPayloadSchema.parse(e.payload);
-    totals.principalPaise += BigInt(p.split.principalPaise);
-    totals.interestPaise += BigInt(p.split.interestPaise);
-    totals.penalPaise += BigInt(p.split.penalPaise);
+    // H: an EMI loan's PAYMENT carries charges and no penal (E's emiPaymentPayloadSchema); a gold loan's the engine's.
+    const gold = paymentPayloadSchema.safeParse(e.payload);
+    const split = gold.success ? { ...gold.data.split, feesPaise: '0' } : { ...emiPaymentPayloadSchema.parse(e.payload).split, penalPaise: '0' };
+    totals.principalPaise += BigInt(split.principalPaise);
+    totals.interestPaise += BigInt(split.interestPaise);
+    totals.penalPaise += BigInt(split.penalPaise);
+    totals.feesPaise += BigInt(split.feesPaise);
   }
   const receipts = settling.length
     ? await db.select({ receiptNo: payments.receiptNo }).from(payments).where(inArray(payments.loanEventId, settling.map((e) => e.id)))
     : [];
-  const settlement = settling.length ? BUCKETS.map(([k, label]) => ({ label, paise: totals[k] })) : [];
-  const amount = totals.principalPaise + totals.interestPaise + totals.penalPaise;
+  const settlement = settling.length ? BUCKETS.filter(([k]) => k !== 'feesPaise' || totals.feesPaise > 0n).map(([k, label]) => ({ label, paise: totals[k] })) : [];
+  const amount = totals.principalPaise + totals.interestPaise + totals.penalPaise + totals.feesPaise;
 
   const jewelCols = {
     id: jewels.id, lineNo: jewels.lineNo, description: jewels.description, category: jewels.category, grossMg: jewels.grossMg, netMg: jewels.netMg,
