@@ -380,7 +380,7 @@ and OH, DV 6.191). All Excel exports via `write-excel-file`, audited, permission
 
 ## 15. Decided overnight — for the PO to check
 
-- `ltv.bands` is REQUIRED with 3–4 limits (both the PO's 5 bands and the PDF's 4 bands can be entered); no preset chosen.
+- `ltv.bands` is REQUIRED with exactly 4 limits = 5 bands (PO decision 1 Dec 2026: Safe <90, Watch 90–100, High 100–105, Critical 105–110, High critical 110+; overrides PDF §9.1); the MD enters the limits, none preselected.
 - `risk.ltvScope` REQUIRED: per-loan and per-customer LTV both computed; the setting picks which drives tasks/margin calls.
 - `risk.ltvBasis` REQUIRED (no "principal + interest" default as in the 28 Nov spec).
 - Gold-rate feed not built (PDF names no provider); staff keep proposing, MD approves; `risk.rateMissingAlertAt` DV 10:00.
