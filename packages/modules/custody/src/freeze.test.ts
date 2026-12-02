@@ -1,0 +1,253 @@
+// Stage 4 · A — freeze, verification and the two-person unfreeze against a real database: a staff flag, the OH's
+// designation and verification weighing, the OH's proposal (Q7a), the excluded people (Q7b), the reference correction
+// (Q7c), the MD's decision (proposer ≠ confirmer, service and DB), the unset-setting refusal and a race of two MDs.
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import {
+  actionItems, and, auditLog, createDb, custodyEvents, desc, eq, goldLotChanges, goldLotFreezes, goldLotUnfreezeRequests, goldLots, isNull, settings,
+} from '@mmgc/db';
+import { createTestDb, type TestDb } from '@mmgc/db/testing';
+import { custodyPhotoS3Key } from '@mmgc/domain';
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '@mmgc/platform';
+import { makeStaff } from '@mmgc/platform/testing';
+import { custodyConsistencyViolations } from './core';
+import { decideUnfreeze, designateVerification, flagLot, proposeUnfreeze, weighForVerification } from './freeze';
+import { receiveHandover, startHandover } from './handover';
+import { lotAtCounter, setTolerance, setupCustodyWorld, type CustodyWorld } from './test-support/world';
+
+let t: TestDb;
+let w: CustodyWorld;
+const NO_GEO = { status: 'NOT_REQUIRED' as const };
+const HERE = { status: 'OK' as const, lat: 13.08, lng: 80.27, accuracyM: 10 };
+
+async function saveSetting(db: TestDb, key: string, value: unknown) {
+  const rows = await db.db.select({ v: settings.version }).from(settings).where(eq(settings.key, key));
+  await db.db.insert(settings).values({ key, version: Math.max(0, ...rows.map((r) => r.v)) + 1, value });
+}
+const UNFREEZE_STRICT = { excludeInvolvedStaff: true, allowReferenceCorrection: true };
+
+beforeAll(async () => {
+  t = await createTestDb();
+  w = await setupCustodyWorld(t.db);
+  await setTolerance(t.db, 0);
+  await saveSetting(t, 'custody.runnerLocation', { whenUnavailable: 'REFUSE' });
+  await saveSetting(t, 'custody.unfreeze', UNFREEZE_STRICT);
+});
+afterAll(async () => { await t.drop(); });
+
+const lotRow = async (id: string) => (await t.db.select().from(goldLots).where(eq(goldLots.id, id)))[0]!;
+const photo = (lotId: string, scopeId: string) => custodyPhotoS3Key(lotId, scopeId, randomUUID(), 'image/jpeg');
+const openItems = (dedupeKey: string) => t.db.select().from(actionItems).where(and(eq(actionItems.dedupeKey, dedupeKey), isNull(actionItems.doneAt)));
+const lastAudit = async () => (await t.db.select().from(auditLog).orderBy(desc(auditLog.seq)).limit(1))[0]!;
+
+/** A lot frozen in the OH's hands: counter → locker1 (exact) → OH, received 120 mg light (the E2E story). */
+async function frozenWithOh() {
+  const lot = await lotAtCounter(t.db, w);
+  const a = await startHandover(t.db, w.appraiser.actor, { lotId: lot.id, purpose: 'TRANSFER', to: { kind: 'LOCATION', locationId: w.locker1Id, staffId: w.locker1.id }, geo: NO_GEO });
+  await receiveHandover(t.db, w.locker1.actor, { handoverId: a.handoverId, weighedGrossGrams: '10.250', photoKeys: [photo(lot.id, a.handoverId)], geo: NO_GEO });
+  const b = await startHandover(t.db, w.locker1.actor, { lotId: lot.id, purpose: 'TRANSFER', to: { kind: 'STAFF', staffId: w.oh.id }, geo: HERE });
+  const r = await receiveHandover(t.db, w.oh.actor, { handoverId: b.handoverId, weighedGrossGrams: '10.130', photoKeys: [photo(lot.id, b.handoverId)], geo: HERE });
+  expect(r.status).toBe('RECEIVED_FROZEN');
+  return { lot, freezeId: r.freezeId!, handoverId: b.handoverId };
+}
+
+/** A lot frozen in locker1 (received 50 mg light from the counter), then handed to oh2 for verification. */
+async function frozenInLocker() {
+  const lot = await lotAtCounter(t.db, w);
+  const a = await startHandover(t.db, w.appraiser.actor, { lotId: lot.id, purpose: 'TRANSFER', to: { kind: 'LOCATION', locationId: w.locker1Id, staffId: w.locker1.id }, geo: NO_GEO });
+  const r = await receiveHandover(t.db, w.locker1.actor, { handoverId: a.handoverId, weighedGrossGrams: '10.200', photoKeys: [photo(lot.id, a.handoverId)], geo: NO_GEO });
+  return { lot, freezeId: r.freezeId! };
+}
+
+describe('flagLot', () => {
+  it('a person freezes a lot with a note (STAFF_FLAG): items for the OH and the MDs, audit last; a second flag writes nothing', async () => {
+    const lot = await lotAtCounter(t.db, w);
+    await expect(flagLot(t.db, w.locker1.actor, { lotId: lot.id, note: 'x' })).rejects.toBeInstanceOf(ValidationError);
+    await expect(flagLot(t.db, w.locker1.actor, { lotId: lot.id, note: 'Seal of the pouch torn', photoKeys: [photo(lot.id, randomUUID())] }))
+      .rejects.toThrow(/photos/);
+    const r = await flagLot(t.db, w.locker1.actor, { lotId: lot.id, note: 'Seal of the pouch torn', photoKeys: [photo(lot.id, lot.id)] });
+    expect(r.alreadyFrozen).toBe(false);
+    const [f] = await t.db.select().from(goldLotFreezes).where(eq(goldLotFreezes.id, r.freezeId));
+    expect(f).toMatchObject({ cause: 'STAFF_FLAG', raisedBy: w.locker1.id, note: 'Seal of the pouch torn', eventId: null });
+    expect(await lotRow(lot.id)).toMatchObject({ frozen: true, frozenBy: w.locker1.id, frozenReason: 'Flagged by staff' });
+    expect(await openItems(`custody.lotFrozen:${r.freezeId}:OH`)).toHaveLength(1);
+    expect(await openItems(`custody.lotFrozen:${r.freezeId}:MD`)).toHaveLength(1);
+    expect(await lastAudit()).toMatchObject({ action: 'custody.lot_flagged', entityId: lot.id });
+    const again = await flagLot(t.db, w.oh.actor, { lotId: lot.id, note: 'Also looks odd' });
+    expect(again).toEqual({ freezeId: r.freezeId, alreadyFrozen: true });
+    expect(await t.db.select().from(goldLotFreezes).where(eq(goldLotFreezes.lotId, lot.id))).toHaveLength(1);
+  });
+
+  it('a field runner cannot flag a lot they neither hold nor are due to receive (not found)', async () => {
+    const lot = await lotAtCounter(t.db, w);
+    await expect(flagLot(t.db, w.runner.actor, { lotId: lot.id, note: 'looks wrong' })).rejects.toBeInstanceOf(NotFoundError);
+    await expect(flagLot(t.db, w.md.actor, { lotId: randomUUID(), note: 'looks wrong' })).rejects.toBeInstanceOf(NotFoundError);
+  });
+});
+
+describe('verification', () => {
+  it('an OH designates once (another OH is refused; the same OH again is a no-op); the DB refuses a non-OH designation', async () => {
+    const { freezeId } = await frozenInLocker();
+    await expect(designateVerification(t.db, w.locker1.actor, { freezeId })).rejects.toBeInstanceOf(ForbiddenError);
+    await designateVerification(t.db, w.oh2.actor, { freezeId });
+    await designateVerification(t.db, w.oh2.actor, { freezeId });
+    await expect(designateVerification(t.db, w.oh.actor, { freezeId })).rejects.toThrow(/Another OH/);
+    const [f] = await t.db.select().from(goldLotFreezes).where(eq(goldLotFreezes.id, freezeId));
+    expect(f!.verificationDesignatedBy).toBe(w.oh2.id);
+    const other = await frozenInLocker();
+    await expect(t.db.update(goldLotFreezes).set({ verificationDesignatedBy: w.locker1.id, verificationDesignatedAt: new Date() })
+      .where(eq(goldLotFreezes.id, other.freezeId))).rejects.toMatchObject({ cause: { code: 'P0001' } });
+  });
+
+  it('the OH holding the frozen lot weighs it in place (VERIFICATION_WEIGH, no move) and becomes its verifier; others are refused', async () => {
+    const { lot, freezeId } = await frozenWithOh();
+    await expect(weighForVerification(t.db, w.oh2.actor, { freezeId, weighedGrossGrams: '10.130', photoKeys: [photo(lot.id, freezeId)], geo: NO_GEO }))
+      .rejects.toThrow(/do not hold/);
+    await expect(weighForVerification(t.db, w.oh.actor, { freezeId, weighedGrossGrams: '10.130', photoKeys: [photo(lot.id, randomUUID())], geo: NO_GEO }))
+      .rejects.toThrow(/photos/);
+    const r = await weighForVerification(t.db, w.oh.actor, { freezeId, weighedGrossGrams: '10.130', photoKeys: [photo(lot.id, freezeId)], geo: NO_GEO });
+    expect(r).toMatchObject({ differenceMg: -120, withinTolerance: false, frozen: true, freezeId: null });
+    const [e] = await t.db.select().from(custodyEvents).where(eq(custodyEvents.id, r.eventId));
+    expect(e).toMatchObject({ kind: 'VERIFICATION_WEIGH', handoverId: null, fromKind: 'STAFF', fromStaffId: w.oh.id, toStaffId: w.oh.id });
+    expect(await lotRow(lot.id)).toMatchObject({ location: 'STAFF', holderStaffId: w.oh.id, frozen: true });
+    const [f] = await t.db.select().from(goldLotFreezes).where(eq(goldLotFreezes.id, freezeId));
+    expect(f!.verificationDesignatedBy).toBe(w.oh.id);
+    expect(await t.db.select().from(goldLotFreezes).where(eq(goldLotFreezes.lotId, lot.id))).toHaveLength(1);
+  });
+});
+
+describe('proposeUnfreeze / decideUnfreeze', () => {
+  it('refused while custody.unfreeze is unset (plain message), on its own database', async () => {
+    const t2 = await createTestDb();
+    try {
+      const w2 = await setupCustodyWorld(t2.db);
+      const lot = await lotAtCounter(t2.db, w2);
+      const f = await flagLot(t2.db, w2.locker1.actor, { lotId: lot.id, note: 'Bag torn' });
+      await expect(proposeUnfreeze(t2.db, w2.oh.actor, { freezeId: f.freezeId, investigationNote: 'Checked the CCTV, all fine', verificationEventId: randomUUID() }))
+        .rejects.toThrow('An MD must set the unfreeze rules in Settings before a lot can be unfrozen.');
+      await expect(decideUnfreeze(t2.db, w2.md.actor, { requestId: randomUUID(), decision: 'APPROVE' }))
+        .rejects.toThrow('An MD must set the unfreeze rules in Settings before a lot can be unfrozen.');
+    } finally {
+      await t2.drop();
+    }
+  });
+
+  it('the full story: frozen with the OH → verification weigh → a different OH proposes (the receiver is excluded) → the proposer cannot confirm → an MD approves → movable again', async () => {
+    const { lot, freezeId } = await frozenWithOh();
+    const note = 'Re-weighed on the branch scale and the calibration weight: the scale at intake read 120 mg high.';
+    // No verification weighing after the freeze yet.
+    const intake = (await t.db.select().from(custodyEvents).where(and(eq(custodyEvents.lotId, lot.id), eq(custodyEvents.seq, 1))))[0]!;
+    await expect(proposeUnfreeze(t.db, w.oh2.actor, { freezeId, investigationNote: note, verificationEventId: intake.id })).rejects.toThrow(/Weigh the lot for verification/);
+    const vw = await weighForVerification(t.db, w.oh.actor, { freezeId, weighedGrossGrams: '10.130', photoKeys: [photo(lot.id, freezeId)], geo: NO_GEO });
+    // Q7(b): the OH received the freezing hand-over → excluded from proposing.
+    await expect(proposeUnfreeze(t.db, w.oh.actor, { freezeId, investigationNote: note, verificationEventId: vw.eventId })).rejects.toThrow(/part of the hand-over/);
+    await expect(proposeUnfreeze(t.db, w.oh2.actor, { freezeId, investigationNote: 'too short', verificationEventId: vw.eventId })).rejects.toBeInstanceOf(ValidationError);
+    const p = await proposeUnfreeze(t.db, w.oh2.actor, { freezeId, investigationNote: note, verificationEventId: vw.eventId });
+    expect(await openItems(`custody.unfreezeToDecide:${p.requestId}`)).toHaveLength(1);
+    await expect(proposeUnfreeze(t.db, w.oh2.actor, { freezeId, investigationNote: note, verificationEventId: vw.eventId })).rejects.toThrow(/already waiting/);
+    // The proposer cannot confirm (no MD role → no permission); a person with both roles is refused as the proposer; the DB refuses it too.
+    await expect(decideUnfreeze(t.db, w.oh2.actor, { requestId: p.requestId, decision: 'APPROVE' })).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(decideUnfreeze(t.db, { ...w.oh2.actor, roles: ['OH', 'MD'] }, { requestId: p.requestId, decision: 'APPROVE' }))
+      .rejects.toThrow(/different person/);
+    await expect(t.db.update(goldLotUnfreezeRequests).set({ decidedBy: w.oh2.id, decision: 'APPROVE', decidedAt: new Date() })
+      .where(eq(goldLotUnfreezeRequests.id, p.requestId))).rejects.toMatchObject({ cause: { code: expect.stringMatching(/^(23514|P0001)$/) } });
+    const d = await decideUnfreeze(t.db, w.md.actor, { requestId: p.requestId, decision: 'APPROVE' });
+    expect(d).toEqual({ requestId: p.requestId, decision: 'APPROVE', unfrozen: true, referenceCorrected: false });
+    expect(await lotRow(lot.id)).toMatchObject({ frozen: false, frozenReason: null, referenceGrossMg: 10_250, location: 'STAFF', holderStaffId: w.oh.id });
+    const [f] = await t.db.select().from(goldLotFreezes).where(eq(goldLotFreezes.id, freezeId));
+    expect(f).toMatchObject({ unfrozenByRequestId: p.requestId });
+    for (const k of [`custody.lotFrozen:${freezeId}:OH`, `custody.lotFrozen:${freezeId}:MD`, `custody.unfreezeToDecide:${p.requestId}`]) expect(await openItems(k)).toEqual([]);
+    expect(await lastAudit()).toMatchObject({ action: 'custody.unfreeze_approved', entityId: lot.id });
+    await expect(decideUnfreeze(t.db, w.md.actor, { requestId: p.requestId, decision: 'REJECT', note: 'again' })).rejects.toThrow(/no longer frozen|already decided/);
+    // Movable again: the OH hands it back to the locker.
+    const back = await startHandover(t.db, w.oh.actor, { lotId: lot.id, purpose: 'TRANSFER', to: { kind: 'LOCATION', locationId: w.locker1Id, staffId: w.locker1.id }, geo: HERE });
+    const r = await receiveHandover(t.db, w.locker1.actor, { handoverId: back.handoverId, weighedGrossGrams: '10.130', photoKeys: [photo(lot.id, back.handoverId)], geo: HERE });
+    expect(r.status).toBe('RECEIVED_FROZEN'); // the reference was not corrected: 120 mg light freezes again
+    expect(await custodyConsistencyViolations(t.db)).toEqual([]);
+  });
+
+  it('a reject needs a note and keeps the lot frozen; the OH may propose again', async () => {
+    const { lot, freezeId } = await frozenWithOh();
+    const vw = await weighForVerification(t.db, w.oh.actor, { freezeId, weighedGrossGrams: '10.130', photoKeys: [photo(lot.id, freezeId)], geo: NO_GEO });
+    const p = await proposeUnfreeze(t.db, w.oh2.actor, { freezeId, investigationNote: 'Scale calibrated; no tampering found.', verificationEventId: vw.eventId });
+    await expect(decideUnfreeze(t.db, w.md.actor, { requestId: p.requestId, decision: 'REJECT' })).rejects.toBeInstanceOf(ValidationError);
+    const d = await decideUnfreeze(t.db, w.md.actor, { requestId: p.requestId, decision: 'REJECT', note: 'Check the CCTV of the hand-over first' });
+    expect(d).toMatchObject({ unfrozen: false, referenceCorrected: false });
+    expect(await lotRow(lot.id)).toMatchObject({ frozen: true });
+    expect(await openItems(`custody.lotFrozen:${freezeId}:OH`)).toHaveLength(1);
+    expect(await lastAudit()).toMatchObject({ action: 'custody.unfreeze_rejected', reason: 'Check the CCTV of the hand-over first' });
+    const p2 = await proposeUnfreeze(t.db, w.oh2.actor, { freezeId, investigationNote: 'CCTV checked: pouch never opened.', verificationEventId: vw.eventId });
+    expect(p2.requestId).not.toBe(p.requestId);
+  });
+
+  it('reference correction (Q7c): only when allowed; the MD must write why; the lot change records OH + MD and the new reference', async () => {
+    const { lot, freezeId } = await frozenWithOh();
+    const vw = await weighForVerification(t.db, w.oh.actor, { freezeId, weighedGrossGrams: '10.130', photoKeys: [photo(lot.id, freezeId)], geo: NO_GEO });
+    const correction = { grossGrams: '10.130', netGrams: '9.880', photoKeys: [photo(lot.id, freezeId)], reason: 'Intake scale was 120 mg high (calibration report).' };
+    await expect(proposeUnfreeze(t.db, w.oh2.actor, { freezeId, investigationNote: 'Intake scale out of calibration.', verificationEventId: vw.eventId,
+      referenceCorrection: { ...correction, photoKeys: [photo(lot.id, randomUUID())] } })).rejects.toThrow(/photos/);
+    await expect(proposeUnfreeze(t.db, w.oh2.actor, { freezeId, investigationNote: 'Intake scale out of calibration.', verificationEventId: vw.eventId,
+      referenceCorrection: { ...correction, netGrams: '10.200' } })).rejects.toBeInstanceOf(ValidationError);
+    const p = await proposeUnfreeze(t.db, w.oh2.actor, { freezeId, investigationNote: 'Intake scale out of calibration.', verificationEventId: vw.eventId, referenceCorrection: correction });
+    await expect(decideUnfreeze(t.db, w.md.actor, { requestId: p.requestId, decision: 'APPROVE' })).rejects.toThrow(/Write why/);
+    const d = await decideUnfreeze(t.db, w.md.actor, { requestId: p.requestId, decision: 'APPROVE', note: 'Calibration report seen.' });
+    expect(d).toMatchObject({ unfrozen: true, referenceCorrected: true });
+    expect(await lotRow(lot.id)).toMatchObject({ frozen: false, referenceGrossMg: 10_130, referenceNetMg: 9_880, referencePhotoKeys: correction.photoKeys });
+    const [c] = await t.db.select().from(goldLotChanges).where(eq(goldLotChanges.lotId, lot.id));
+    expect(c).toMatchObject({
+      kind: 'REFERENCE_CORRECTION', referenceGrossBeforeMg: 10_250, referenceGrossAfterMg: 10_130, referenceNetBeforeMg: 10_000, referenceNetAfterMg: 9_880,
+      recordedBy: w.oh2.id, confirmedBy: w.md.id, unfreezeRequestId: p.requestId,
+    });
+    // Now the lot weighs right: back to the locker without a freeze.
+    const back = await startHandover(t.db, w.oh.actor, { lotId: lot.id, purpose: 'TRANSFER', to: { kind: 'LOCATION', locationId: w.locker1Id, staffId: w.locker1.id }, geo: HERE });
+    const r = await receiveHandover(t.db, w.locker1.actor, { handoverId: back.handoverId, weighedGrossGrams: '10.130', photoKeys: [photo(lot.id, back.handoverId)], geo: HERE });
+    expect(r).toMatchObject({ status: 'RECEIVED', differenceMg: 0 });
+    expect(await custodyConsistencyViolations(t.db)).toEqual([]);
+  });
+
+  it('a correction is refused when the MDs do not allow it; the involved-staff rule is off when the MD says so', async () => {
+    await saveSetting(t, 'custody.unfreeze', { excludeInvolvedStaff: false, allowReferenceCorrection: false });
+    try {
+      const { lot, freezeId } = await frozenWithOh();
+      const vw = await weighForVerification(t.db, w.oh.actor, { freezeId, weighedGrossGrams: '10.130', photoKeys: [photo(lot.id, freezeId)], geo: NO_GEO });
+      await expect(proposeUnfreeze(t.db, w.oh.actor, {
+        freezeId, investigationNote: 'Intake scale out of calibration.', verificationEventId: vw.eventId,
+        referenceCorrection: { grossGrams: '10.130', netGrams: '9.880', photoKeys: [photo(lot.id, freezeId)], reason: 'Scale was high' },
+      })).rejects.toThrow(/do not allow/);
+      // The receiver OH may propose now (excludeInvolvedStaff false).
+      const p = await proposeUnfreeze(t.db, w.oh.actor, { freezeId, investigationNote: 'Re-weighed: the difference is real.', verificationEventId: vw.eventId });
+      expect(p.freezeId).toBe(freezeId);
+    } finally {
+      await saveSetting(t, 'custody.unfreeze', UNFREEZE_STRICT);
+    }
+  });
+
+  it('two MDs deciding at once (separate connections): exactly one decision', async () => {
+    const md2 = (await makeStaff(t.db, { roles: ['MD'] })).actor;
+    const { lot, freezeId } = await frozenWithOh();
+    const vw = await weighForVerification(t.db, w.oh.actor, { freezeId, weighedGrossGrams: '10.130', photoKeys: [photo(lot.id, freezeId)], geo: NO_GEO });
+    const p = await proposeUnfreeze(t.db, w.oh2.actor, { freezeId, investigationNote: 'Re-weighed twice; CCTV clean.', verificationEventId: vw.eventId });
+    const a = createDb(t.url, { max: 1 });
+    const b = createDb(t.url, { max: 1 });
+    try {
+      const rs = await Promise.allSettled([
+        decideUnfreeze(a.db, w.md.actor, { requestId: p.requestId, decision: 'APPROVE' }),
+        decideUnfreeze(b.db, md2, { requestId: p.requestId, decision: 'REJECT', note: 'not convinced' }),
+      ]);
+      expect(rs.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      expect((rs.find((r) => r.status === 'rejected') as PromiseRejectedResult).reason).toBeInstanceOf(ConflictError);
+    } finally {
+      await a.pool.end();
+      await b.pool.end();
+    }
+    const [req] = await t.db.select().from(goldLotUnfreezeRequests).where(eq(goldLotUnfreezeRequests.id, p.requestId));
+    expect(req!.decision).not.toBeNull();
+    expect(await custodyConsistencyViolations(t.db)).toEqual([]);
+  });
+
+  it('a hand-made unfreeze is refused by the DB (no approved request in the transaction)', async () => {
+    const { lot } = await frozenWithOh();
+    await expect(t.db.update(goldLots).set({ frozen: false, frozenReason: null, frozenAt: null }).where(eq(goldLots.id, lot.id)))
+      .rejects.toMatchObject({ cause: { code: 'P0001' } });
+  });
+});
