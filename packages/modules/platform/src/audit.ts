@@ -47,8 +47,13 @@ export function isSensitiveKey(key: string): boolean {
   return words.some((w, i) => (w === 'mobile' && words[i + 1] === 'hash') || (NUMBER_PREFIXES.has(w) && NUMBER_WORDS.has(words[i + 1] ?? '')));
 }
 
-/** 12 digits, optionally grouped 4-4-4 by a space or hyphen, not part of a longer number. */
-const AADHAAR_IN_TEXT = /(?<![0-9A-Za-z])\d{4}[ -]?\d{4}[ -]?\d{4}(?![0-9A-Za-z])/g;
+/**
+ * 12 digits, optionally grouped 4-4-4 by a space or hyphen, not part of a longer number — and not part of a UUID
+ * (H, 3b integration: a UUID's last group of 12 Verhoeff-valid digits, or three all-digit middle groups, was masked
+ * about once in 2,900 ids, so a stored result or an action item lost its id): never after 4 hex digits and a hyphen,
+ * never before a hyphen and 4 hex digits.
+ */
+const AADHAAR_IN_TEXT = /(?<![0-9A-Za-z]|[0-9A-Fa-f]{4}-)\d{4}[ -]?\d{4}[ -]?\d{4}(?![0-9A-Za-z]|-[0-9A-Fa-f]{4})/g;
 /** PAN shape (5 letters, 4 digits, 1 letter), not part of a longer code; `_` and `-` are separators (m3: file names). */
 const PAN_IN_TEXT = /(?<![0-9A-Za-z])[A-Za-z]{5}\d{4}[A-Za-z](?![0-9A-Za-z])/g;
 

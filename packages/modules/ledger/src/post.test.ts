@@ -237,7 +237,7 @@ describe('reversal requests (two people)', () => {
     const detail = await getTransaction(t.db, acc.actor, r.reversal!.transactionId);
     expect(detail).toMatchObject({ kind: 'REVERSAL', reason: 'Entered on the wrong day', businessDate: '2026-11-30', postedBy: md.id });
     expect((await listReversalRequests(t.db, md.actor)).find((x) => x.transactionId === orig.transactionId)).toBeUndefined();
-    const audits = await t.db.select().from(auditLog).where(eq(auditLog.entityId, orig.transactionId));
+    const audits = await t.db.select().from(auditLog).where(eq(auditLog.entityId, orig.transactionId)).orderBy(auditLog.seq);
     expect(audits.map((a) => a.action)).toEqual(['ledger.reversal_requested', 'ledger.reversed']);
   });
   it('an MD can reject; the request closes and nothing is posted', async () => {
