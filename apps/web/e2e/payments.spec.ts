@@ -24,7 +24,7 @@ test('Operations takes a cash payment: split and explanation first, then the rec
   await page.goto(`/loans/${seed.loanId}`);
   const panel = page.getByRole('region', { name: 'Take a payment' });
   await expect(panel).toBeVisible();
-  await panel.getByLabel('Amount received (₹)').fill('2000');
+  await panel.locator('#pay-amount').fill('2000');
   await panel.getByRole('button', { name: 'Show the split' }).click();
   const split = panel.getByRole('region', { name: 'How this payment is split' });
   await expect(split.getByText('Interest', { exact: true })).toBeVisible();
@@ -80,7 +80,7 @@ test('An imported loan waits for its scheme: an MD assigns it (suggested, not pr
   await expect(page.getByRole('link', { name: 'Create a scheme' }).first()).toHaveAttribute('href', '/admin/schemes?open=new');
   const card = page.getByRole('listitem').filter({ has: page.getByRole('link', { name: seed.importedSubHead }) });
   await expect(card.getByText(new RegExp(`Suggestion \\(check it before you choose\\): ${seed.schemeCode}`))).toBeVisible();
-  const select = card.getByLabel('Scheme');
+  const select = card.getByLabel('Scheme', { exact: true });
   await expect(select).toHaveValue('');
   await select.selectOption(`${seed.schemeId}:1`);
   await card.getByRole('radio', { name: 'The Excel file’s as-of date' }).check();
