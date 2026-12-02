@@ -1,11 +1,19 @@
-// Owner: 3b track E. EMI loans with an overdue instalment.
-// Contract placeholder: replace the body; keep the requireUser({ permission }) gate and an h1.
+// Owner: 3b track E. EMI loans with an instalment not paid on time (the list Stage 6's queues read later).
 import { getTranslations } from 'next-intl/server';
-import { Stage3bPlaceholder } from '@/components/stage3b-placeholder';
+import { listEmiOverdue } from '@mmgc/lending';
+import { PageHeader } from '@mmgc/ui';
+import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
+import { OverdueList } from './overdue-list';
 
 export default async function Page() {
-  await requireUser({ permission: 'loans.view' });
+  const user = await requireUser({ permission: 'loans.view' });
   const t = await getTranslations('emi');
-  return <Stage3bPlaceholder title={t('overdueTitle')} subtitle={t('overdueSubtitle')} />;
+  const rows = await listEmiOverdue(getDb(), user.actor, { pageSize: 200 });
+  return (
+    <div className="space-y-4">
+      <PageHeader title={t('overdueTitle')} subtitle={t('overdueSubtitle')} />
+      <OverdueList rows={rows.map((r) => ({ ...r, overduePaise: r.overduePaise.toString() }))} />
+    </div>
+  );
 }

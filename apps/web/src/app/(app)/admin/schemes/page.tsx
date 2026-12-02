@@ -43,9 +43,11 @@ export default async function SchemesPage({ searchParams }: { searchParams: SP }
         <SchemeList
           rows={schemes.map((s) => ({
             id: s.id, code: s.code, name: s.name, concernCode: s.concernCode, loanType: s.loanType,
-            interestBasis: s.config?.config.interestBasis ?? null, rateBps: s.config?.config.rateBps ?? null,
+            // Track E: a non-gold scheme shows its EMI rate (per year / month) and "upgrade" until its EMI settings are saved.
+            interestBasis: s.emi ? (s.emi.rateBasis === 'REDUCING_PER_MONTH' ? 'MONTHLY_RATE' : 'ANNUAL_RATE') : s.config?.config.interestBasis ?? null,
+            rateBps: s.emi?.rateBps ?? s.config?.config.rateBps ?? null,
             maxLtvBps: s.config?.config.maxLtvBps ?? null, version: s.version, active: s.active,
-            needsUpgrade: s.config !== null && !isBookableSchemeConfig(s.config), unreadable: s.config === null,
+            needsUpgrade: s.emiNeeded || (s.config !== null && !isBookableSchemeConfig(s.config)), unreadable: s.config === null && s.emi === null && !s.emiNeeded,
           }))}
           panelTitle={sp.open === 'new' ? t('add') : selected?.name ?? (missing ? t('notFoundTitle') : '')}
         >
@@ -60,6 +62,7 @@ export default async function SchemesPage({ searchParams }: { searchParams: SP }
                   formKey={selected.version}
                   mode="version" schemeId={selected.id} nextVersion={selected.version + 1} loanType={selected.loanType}
                   config={selected.config} configError={selected.configError} concerns={concernOptions} purities={purities} today={today}
+                  emi={selected.emi} emiNeeded={selected.emiNeeded}
                 />
               </section>
               <section className="space-y-2">
@@ -69,10 +72,12 @@ export default async function SchemesPage({ searchParams }: { searchParams: SP }
                     <li key={v.version} className="text-muted">
                       {t('versionLine', { version: v.version, name: v.createdByName ?? '—', date: format.dateTime(v.createdAt, { dateStyle: 'medium', timeStyle: 'short' }) })}
                       {' · '}
-                      {v.config
-                        ? t(v.config.config.interestBasis === 'MONTHLY_RATE' ? 'perMonth' : 'perYear', { rate: formatBps(v.config.config.rateBps) })
-                        : t('unreadableBadge')}
-                      {v.config && !isBookableSchemeConfig(v.config) && ` · ${t('upgradeBadge')}`}
+                      {v.emi
+                        ? t(v.emi.rateBasis === 'REDUCING_PER_MONTH' ? 'perMonth' : 'perYear', { rate: formatBps(v.emi.rateBps) })
+                        : v.config
+                          ? t(v.config.config.interestBasis === 'MONTHLY_RATE' ? 'perMonth' : 'perYear', { rate: formatBps(v.config.config.rateBps) })
+                          : t('unreadableBadge')}
+                      {(v.emiNeeded || (v.config && !isBookableSchemeConfig(v.config))) && ` · ${t('upgradeBadge')}`}
                     </li>
                   ))}
                 </ul>
