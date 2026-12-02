@@ -1,4 +1,72 @@
 {
   "title": "Part release",
-  "subtitle": "Release some jewels; the customer pays what the remaining gold needs."
+  "subtitle": "Release some jewels; the customer pays what the remaining gold needs.",
+  "find": {
+    "intro": "Find the loan by its number or the customer’s name, then choose the jewels to release.",
+    "open": "Release jewels of {subHead}"
+  },
+  "pick": {
+    "heading": "Choose the jewels to release",
+    "hint": "The amount needed updates as you tick jewels. Releasing every jewel is closing the loan.",
+    "jewel": "{lineNo}. {description}",
+    "weights": "{net} net · {gross} gross · purity {purity}",
+    "none": "This loan has no jewels left to release.",
+    "updating": "Working out the amount…"
+  },
+  "quote": {
+    "heading": "Payment needed",
+    "required": "To pay before the jewels are released",
+    "split": "Interest {interest} · penal {penal} · principal {principal}",
+    "kept": "Jewels kept",
+    "keptValue": "{net} net, worth {value}",
+    "allowed": "The scheme allows on them",
+    "principalAfter": "Principal left",
+    "ltvAfter": "Loan-to-value after",
+    "rateDate": "Gold rate of {date}",
+    "explain": "How it is worked out",
+    "refused": "These jewels cannot be released"
+  },
+  "request": {
+    "submit": "Ask for approval",
+    "resubmit": "Send again for approval",
+    "sent": "Part release {ref} sent for approval.",
+    "returned": "Request {ref} was sent back. Check the jewels and send it again.",
+    "pendingNoStep": "Part release {ref} is waiting for approval."
+  },
+  "complete": {
+    "heading": "Approved: take the payment and release",
+    "approved": "Part release {ref} is approved for these jewels:",
+    "todayNote": "The amount is worked out again for today (interest changes every day).",
+    "mode": "How the customer pays",
+    "modes": {
+      "CASH": "Cash",
+      "UPI": "UPI",
+      "BANK": "Bank transfer"
+    },
+    "reference": "UTR / bank reference",
+    "referenceHint": "Needed for UPI and bank transfers. Never a phone number or UPI ID.",
+    "photos": "New photos of the jewels kept",
+    "photosHint": "At least one photo of the jewels that stay with the loan. They become the lot’s reference photos.",
+    "photoUploading": "Uploading the photo…",
+    "photoFailed": "The photo could not be saved. Take it again.",
+    "photoTooLarge": "The photo must be at most 10 MB.",
+    "photosTaken": "{count, plural, one {# photo taken} other {# photos taken}}",
+    "needPhoto": "Take at least one photo of the jewels kept.",
+    "submit": "Take {amount} and release",
+    "submitNoPayment": "Release the jewels",
+    "confirm": "Yes, release them",
+    "cancel": "Not now",
+    "done": "The jewels are released from the loan. Hand them back in front of the customer, with a witness.",
+    "handBack": "Hand back the jewels"
+  },
+  "summary": {
+    "release": "Jewels to release",
+    "kept": "Jewels kept",
+    "required": "Payment needed (as of {date})",
+    "principalAfter": "Principal left",
+    "keptEligible": "The scheme allows on the jewels kept",
+    "ltvAfter": "Loan-to-value after",
+    "rateDate": "Gold rate date",
+    "rule": "Rule: the principal left stays within what the scheme allows on the jewels kept (provisional answer 1.4, waiting for MMGC’s confirmation)."
+  }
 }
