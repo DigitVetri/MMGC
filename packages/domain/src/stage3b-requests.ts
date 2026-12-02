@@ -10,7 +10,7 @@ import { APPRAISER_OF_RECORD, RAISER, chainDefinitionSchema, type ChainDefinitio
 
 /**
  * Stage 3b request types (plan §2): requests.data per type (validated by the workflow request-type registry on raise
- * and resubmit) and the placeholder approval chains seeded by migration 0023 (version 1 each; tested equal). The chains
+ * and resubmit) and the placeholder approval chains seeded by migration 0024 (version 1 each; tested equal). The chains
  * are placeholders until MMGC's "MMGC Approvals" screenshots (as 3a); an MD edits them (workflow.manage).
  */
 

@@ -417,6 +417,53 @@ describe('surprise audits', () => {
   });
 });
 
+describe('surprise audits — MOVED (decision 1 Dec, contract amendment 0022)', () => {
+  it('MOVED names the lot\'s last event and only for a lot that left the branch\'s counters / lockers; "Not found" only for a lot that is here; MOVED counts as recorded', async () => {
+    // Three lots in the locker when the audit is planned; after planning, A and C go to the runner, B stays.
+    const [lotA, lotB, lotC] = [await newLot(), await newLot(), await newLot()];
+    for (const l of [lotA, lotB, lotC]) await t.db.transaction((tx) => move(tx, l.id, atCounter(), atLocker()));
+    const seed = randomBytes(16).toString('hex');
+    const now = Date.now();
+    const [a] = await t.db.insert(lockerAudits).values({
+      ref: 'AUD000010', branchId, periodKey: '2026-W50', sampleRule: { frequency: 'WEEKLY' }, seedHash: createHash('sha256').update(seed, 'utf8').digest('hex'),
+      lotsInScope: 3, sampleSize: 3, windowFrom: new Date(now), windowTo: new Date(now + 3_600_000), dueAt: new Date(now + 8 * 3_600_000),
+    }).returning();
+    const items = new Map<string, string>();
+    for (const l of [lotA, lotB, lotC]) {
+      const [i] = await t.db.insert(lockerAuditItems).values({ auditId: a!.id, lotId: l.id, locationId: lockerId }).returning();
+      items.set(l.id, i!.id);
+    }
+    await t.db.update(lockerAudits).set({ status: 'IN_PROGRESS', startedBy: locker1, startedAt: new Date(), startedDeviceId: DEV_A }).where(eq(lockerAudits.id, a!.id));
+    const intakeA = (await t.db.select().from(custodyEvents).where(and(eq(custodyEvents.lotId, lotA.id), eq(custodyEvents.seq, 1))))[0]!;
+    const outA = await t.db.transaction((tx) => move(tx, lotA.id, atLocker(), person(runner)));
+    const outC = await t.db.transaction((tx) => move(tx, lotC.id, atLocker(), person(runner)));
+    const lastB = (await t.db.select().from(custodyEvents).where(and(eq(custodyEvents.lotId, lotB.id), eq(custodyEvents.seq, (await lotRow(lotB.id)).lastEventSeq))))[0]!;
+    const record = (lotId: string, v: Partial<typeof lockerAuditItems.$inferInsert>) =>
+      t.db.update(lockerAuditItems).set({ recordedBy: locker1, recordedAt: new Date(), ...v }).where(eq(lockerAuditItems.id, items.get(lotId)!));
+
+    // CHECK: MOVED ⇔ moved_event_id.
+    await expect(record(lotA.id, { result: 'MOVED' })).rejects.toSatisfy(isCheckViolation);
+    await expect(record(lotA.id, { result: 'MISSING', note: 'Not in the tray', movedEventId: outA.id }))
+      .rejects.toSatisfy((x: unknown) => isCheckViolation(x) || isRaisedException(x)); // the guard's MISSING rule fires before the CHECK
+    // Guard: the lot's LAST event, not an earlier one; a lot still here is never MOVED; only the auditor records it.
+    await expect(record(lotA.id, { result: 'MOVED', movedEventId: intakeA.id })).rejects.toSatisfy(isRaisedException);
+    await expect(record(lotA.id, { result: 'MOVED', movedEventId: outC.id })).rejects.toSatisfy(isRaisedException); // another lot's event
+    await expect(record(lotB.id, { result: 'MOVED', movedEventId: lastB.id })).rejects.toSatisfy(isRaisedException);
+    await expect(record(lotA.id, { result: 'MOVED', movedEventId: outA.id, recordedBy: locker2 })).rejects.toSatisfy(isRaisedException);
+    // "Not found" is for a lot whose record says it is here: refused for a lot the record puts with the runner.
+    await expect(record(lotC.id, { result: 'MISSING', note: 'Not in the tray' })).rejects.toSatisfy(isRaisedException);
+
+    await record(lotA.id, { result: 'MOVED', movedEventId: outA.id });
+    await record(lotC.id, { result: 'MOVED', movedEventId: outC.id });
+    await record(lotB.id, { result: 'MISSING', note: 'Not in the tray' });
+    await expect(t.db.update(lockerAuditItems).set({ movedEventId: outC.id }).where(eq(lockerAuditItems.id, items.get(lotA.id)!))).rejects.toSatisfy(isRaisedException); // once
+    expect((await t.db.select().from(lockerAuditItems).where(eq(lockerAuditItems.id, items.get(lotA.id)!)))[0]).toMatchObject({ result: 'MOVED', movedEventId: outA.id, eventId: null });
+    expect(await lotRow(lotA.id)).toMatchObject({ frozen: false, location: 'STAFF', holderStaffId: runner }); // no freeze
+    // Every item recorded (MOVED counts): the audit may go to the countersign step.
+    await t.db.update(lockerAudits).set({ status: 'AWAITING_COUNTERSIGN' }).where(eq(lockerAudits.id, a!.id));
+  });
+});
+
 describe('Q14 opening lots', () => {
   it('only for an imported open gold loan with no lot; the lines add up; registrar ≠ confirmer on another device', async () => {
     const [batch] = await t.db.insert(importBatches).values({ fileName: 'x.xlsx', fileSha256: 'a'.repeat(64), s3Key: 'vault/imports/x.xlsx', mime: 'application/vnd.ms-excel', sizeBytes: 1, status: 'COMMITTED', uploadedBy: md, acceptedBy: md, acceptedAt: new Date(), committedBy: md, committedAt: new Date() }).returning();

@@ -90,6 +90,8 @@ export const ACTION_ITEM_KINDS = {
   'custody.auditToCountersign': { manualDone: false },
   'custody.auditOverdue': { manualDone: false },
   'custody.auditReport': { manualDone: true },
+  /** A sampled lot moved since its audit was planned (decision 1 Dec): the branch OH checks where it is, then closes it. */
+  'custody.auditLotMoved': { manualDone: true },
   /** Closes when the MD sets the setting. */
   'custody.settingsMissing': { manualDone: false },
   /** Q14: imported open gold loans whose gold is not registered yet. */

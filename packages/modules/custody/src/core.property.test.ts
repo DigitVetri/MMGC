@@ -9,9 +9,9 @@ import fc from 'fast-check';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { and, asc, custodyEvents, custodyLocations, eq, goldLotFreezes, goldLotUnfreezeRequests, goldLots, inArray, isNull, type Tx } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
-import { custodyReplay, positionTotals, type CustodyParty } from '@mmgc/domain';
+import { HANDOVER_PURPOSES, custodyReplay, placeKey, positionTotals, type CustodyParty } from '@mmgc/domain';
 import { ConflictError } from '@mmgc/platform';
-import { custodyConsistencyViolations, lockLot, partyAtLot, recordCustodyEventInTx } from './core';
+import { assertLotMovable, custodyConsistencyViolations, lockLot, partyAtLot, recordCustodyEventInTx } from './core';
 import {
   atLocation, lotAtCounter, markReceived, setTolerance, setupCustodyWorld, startRawHandover, startedAuditItem, withPerson, type CustodyWorld, type Person,
 } from './test-support/world';
@@ -53,7 +53,12 @@ async function handOver(lotId: string, dest: Dest, diff: number): Promise<'moved
       if (giver.id === receiver.id) return 'skipped';
       const from = partyAtLot(lot, giver.id);
       if (lot.frozen) {
-        // Property 2: the kernel refuses (no hand-over row needed to prove it).
+        // Property 2: every purpose but VERIFICATION is refused by the service check and the DB refuses the hand-over row
+        // (savepoint); then the kernel refuses the weighing itself (no hand-over row needed to prove it).
+        for (const p of HANDOVER_PURPOSES.filter((x) => x !== 'VERIFICATION')) {
+          await expect(assertLotMovable(tx, lot, p), p).rejects.toThrow();
+        }
+        await expect(tx.transaction((sp) => startRawHandover(sp, lotId, from, to, giver))).rejects.toThrow();
         await recordCustodyEventInTx(tx, receiver.actor, { lotId, kind: 'HANDOVER', from, to, weighedGrossMg: lot.referenceGrossMg + diff, photoKeys: PHOTO, geo: NO_GEO });
         return 'moved';
       }
@@ -124,9 +129,19 @@ async function checkInvariants(lotIds: string[]): Promise<void> {
     lotId: l.id, location: l.location, locationId: l.locationId, holderStaffId: l.holderStaffId, status: l.status, frozen: l.frozen,
     referenceGrossMg: l.referenceGrossMg, referenceNetMg: l.referenceNetMg,
   })));
-  const sumByPlace = [...totals.byPlace.values()].reduce((s, x) => s + x.netMg, 0);
-  expect(sumByPlace).toBe(lots.reduce((s, l) => s + l.referenceNetMg, 0));
-  expect([...totals.byPlace.values()].reduce((s, x) => s + x.count, 0)).toBe(lots.length);
+  // Σ reference weight by place, from the event trail (replay) = Σ of the lots each place holds (DB), and every lot counted once.
+  const fromEvents = new Map<string, { count: number; grossMg: number; netMg: number }>();
+  for (const l of lots) {
+    const k = placeKey(replay.get(l.id)!.place);
+    const b = fromEvents.get(k) ?? { count: 0, grossMg: 0, netMg: 0 };
+    fromEvents.set(k, { count: b.count + 1, grossMg: b.grossMg + l.referenceGrossMg, netMg: b.netMg + l.referenceNetMg });
+  }
+  expect(totals.byPlace).toEqual(fromEvents);
+  const sum = (k: 'count' | 'grossMg' | 'netMg') => [...totals.byPlace.values()].reduce((s, x) => s + x[k], 0);
+  expect({ count: sum('count'), grossMg: sum('grossMg'), netMg: sum('netMg') }).toEqual({
+    count: lots.length, grossMg: lots.reduce((s, l) => s + l.referenceGrossMg, 0), netMg: lots.reduce((s, l) => s + l.referenceNetMg, 0),
+  });
+  expect(totals.total).toEqual({ count: lots.length, grossMg: sum('grossMg'), netMg: sum('netMg') });
 }
 
 const arbCommand = fc.oneof(

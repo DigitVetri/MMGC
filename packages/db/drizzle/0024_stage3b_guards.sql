@@ -1,5 +1,5 @@
 -- ===== Stage 3b (servicing, gold purchase, EMI loans, policies) contracts: hand-written guards and seeds (plan §2) =====
--- Runs after Stage 4 (0020 / 0021). Comparisons with enum values added in 0022 use ::text (a value added in the same
+-- Runs after Stage 4 (0020 / 0021 / 0022). Comparisons with enum values added in 0023 use ::text (a value added in the same
 -- migration transaction cannot be used as an enum literal). Order: (A) seeds; (B) append-only / never-deleted triggers
 -- (the app user's grants follow them: apps/worker ops/app-db-user.ts appendOnlyGuards); (C) per-table guards; (D) the
 -- deferred checks. Every RAISE is P0001 with a plain message.

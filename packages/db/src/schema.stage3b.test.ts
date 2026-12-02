@@ -1,4 +1,4 @@
-// Stage 3b contracts: migrations 0022 (DDL) + 0023 (guards, seeds). Every guard is exercised against the database.
+// Stage 3b contracts: migrations 0023 (DDL) + 0024 (guards, seeds). Every guard is exercised against the database.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { and, eq, sql } from 'drizzle-orm';
 import {
@@ -439,7 +439,7 @@ describe('Stage 4 lot changes made by 3b', () => {
   });
 });
 
-describe('contract review fixes (0024)', () => {
+describe('contract review fixes (0025)', () => {
   it('I2: an imported loan gets its scheme + anchor once, together, only by its COMPLETED two-person request, under a v2 version', async () => {
     const md2 = await mkStaff('9000000304', 'MD');
     const [batch] = await t.db.insert(importBatches).values({

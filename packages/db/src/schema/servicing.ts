@@ -1,6 +1,6 @@
 // Stage 3b (servicing, gold purchase, EMI loans, policies) — contracts. Every table, CHECK and index of plan §2
 // "Migrations" (renumbered after Stage 4; Stage 4's gold_lot_changes / RETURN_TO_CUSTOMER hand-over replace the planned
-// gold_lot_changes / gold_handbacks). The guards (triggers, grants, seeds) are hand-written in 0023_stage3b_guards.sql.
+// gold_lot_changes / gold_handbacks). The guards (triggers, grants, seeds) are hand-written in 0024_stage3b_guards.sql (review guards: 0025_stage3b_review_guards.sql).
 // Controller-owned: tracks never add migrations.
 import { sql } from 'drizzle-orm';
 import {
