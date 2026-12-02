@@ -5,7 +5,7 @@
 //  2. part release (C) → OH approves → payment at the counter (A) with new photos of the jewels kept → the chain released;
 //  3. renewal (B) → OH approves → payment of the interest first (A) → old loan CLOSED (C) → new loan on the same gold.
 // After each step the whole ledger balances and the loan's books agree with its figures. TEST figures and settings only.
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { and, desc, documentJobs, eq, goldLots, jewels, loans, payments, requests } from '@mmgc/db';
 import { E2E } from './fixtures';
 import { loginAs, logout } from './helpers';
@@ -20,6 +20,12 @@ const utr = () => `UTR${Date.now()}${Math.floor(Math.random() * 1e4)}`;
 const { db, pool } = e2eDb();
 test.afterAll(async () => { await pool.end(); });
 
+/** With more than one MMGC bank account the counter forms ask which one the money came into (the journey's own account). */
+async function chooseBank(scope: Page | Locator) {
+  const bank = scope.getByLabel('MMGC bank account the money came into');
+  if (await bank.count()) await bank.selectOption({ label: 'Current account · IOB ·· 9876' });
+}
+
 const latestRequest = async (loanId: string, type: string) =>
   (await db.select().from(requests).where(and(eq(requests.loanId, loanId), eq(requests.type, type))).orderBy(desc(requests.raisedAt)).limit(1))[0]!;
 
@@ -30,6 +36,7 @@ test('1. close to the day: settlement payment (UPI) → CLOSED → receipt and s
   await expect(page.getByTestId('closing-quote')).toContainText('₹91,350.00');
   await page.getByLabel('How the customer pays').selectOption('UPI');
   await page.getByLabel('UTR / bank reference').fill(utr());
+  await chooseBank(page);
   await page.getByRole('button', { name: 'Take ₹91,350.00 and close' }).click();
   await page.getByRole('button', { name: 'Yes, close the loan' }).click();
   await expect(page.getByText(`Loan ${s.subHead} is closed.`)).toBeVisible();
@@ -78,6 +85,7 @@ test('2. part release: OH approves → payment at the counter with new photos �
   await expect(page.getByText('1 photo taken')).toBeVisible();
   await page.getByLabel('How the customer pays').selectOption('UPI');
   await page.getByLabel('UTR / bank reference').fill(utr());
+  await chooseBank(page);
   await page.getByRole('button', { name: 'Take ₹50,450.00 and release' }).click();
   await page.getByRole('button', { name: 'Yes, release them' }).click();
   await expect(page.getByText('The jewels are released from the loan.')).toBeVisible();
@@ -119,6 +127,7 @@ test('3. renewal: OH approves → the interest is paid first → old loan CLOSED
   await expect(counter.getByText('₹450.00').first()).toBeVisible();
   await counter.getByRole('radio', { name: 'UPI' }).check();
   await counter.getByLabel('UTR / reference').fill(utr());
+  await chooseBank(counter);
   await counter.getByRole('button', { name: 'Take the payment and renew' }).click();
   await page.getByRole('button', { name: 'Yes, renew now' }).click();
   await expect(page.getByText(/Renewed: the new loan is \S+/)).toBeVisible();

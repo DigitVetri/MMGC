@@ -95,5 +95,5 @@ test('An imported loan waits for its scheme: one MD assigns it (suggested, not p
   await logout(page);
   // Every MD is told on their home page.
   await loginAs(page, E2E.md2);
-  await expect(page.getByText(new RegExp(`An MD assigned scheme .* to imported loan ${seed.importedSubHead}\\. It applies at once\\.`))).toBeVisible();
+  await expect(page.getByText(new RegExp(`An MD assigned scheme .* to imported loan ${seed.importedSubHead}\\. It applies at once\\.`)).first()).toBeVisible();
 });

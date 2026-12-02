@@ -13,7 +13,7 @@ test('one MD sets the rate alone: it applies at once and every MD is told (produ
   await logout(page);
 
   await loginAs(page, E2E.md2);
-  await expect(page.getByText(/An MD set the 916 · 22K gold rate for \d+ \w{3} \d{4} at ₹7,240\. It applies at once\./)).toBeVisible();
+  await expect(page.getByText(/An MD set the 916 · 22K gold rate for \d+ \w{3} \d{4} at ₹7,240\. It applies at once\./).first()).toBeVisible();
   await expect(page.getByText('₹7,240').first()).toBeVisible();
 });
 
