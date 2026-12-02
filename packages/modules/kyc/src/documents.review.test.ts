@@ -2,9 +2,9 @@
 import { strFromU8, unzipSync } from 'fflate';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
-import { and, auditLog, customerChecklistItems, customerEvents, customers, documents, eq } from '@mmgc/db';
+import { actionItems, and, auditLog, customerChecklistItems, customerEvents, customers, documents, eq } from '@mmgc/db';
 import { FakeAiProvider } from '@mmgc/ai';
-import { ValidationError } from '@mmgc/platform';
+import { ValidationError, updateSetting } from '@mmgc/platform';
 import { makeStaff, type TestStaff } from '@mmgc/platform/testing';
 import { markChecklistItem } from './checklist';
 import {
@@ -85,6 +85,22 @@ describe('risk flags (I-5)', () => {
     expect(await events(c.id, 'RISK_FLAGS_CHANGED')).toHaveLength(1);
     await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type: 'PASSPORT', file: jpeg(), expiryDate: '2036-11-01' });
     expect(await flags(c.id)).toEqual([]);
+  });
+});
+
+describe('vehicle insurance reminder lead time (final review P-I9)', () => {
+  it('the job reminds a VEHICLE_INSURANCE document vehicles.insuranceReminderDays ahead; other documents stay at 30 days', async () => {
+    const md = await makeStaff(t.db, { roles: ['MD'], name: 'MD Settings' });
+    const c = await newCustomer();
+    const today = '2026-12-01';
+    const ins = await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type: 'VEHICLE_INSURANCE', file: jpeg(), expiryDate: '2027-01-10' }); // 40 days
+    const pass = await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type: 'PASSPORT', file: jpeg(), expiryDate: '2027-01-10' });
+    const item = async (id: string) => (await t.db.select().from(actionItems).where(eq(actionItems.dedupeKey, `documents.expiry:${id}`))).length;
+    await raiseDocumentExpiryAlerts(t.db, today);
+    expect([await item(ins.documentId), await item(pass.documentId)]).toEqual([0, 0]); // the 30-day placeholder
+    await updateSetting(t.db, md.actor, 'vehicles.insuranceReminderDays', 45);
+    await raiseDocumentExpiryAlerts(t.db, today);
+    expect([await item(ins.documentId), await item(pass.documentId)]).toEqual([1, 0]);
   });
 });
 

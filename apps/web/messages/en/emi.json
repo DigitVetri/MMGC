@@ -36,7 +36,9 @@
   },
   "settings": {
     "title": "EMI loans",
-    "desc": "Reminders for vehicle insurance."
+    "desc": "Reminders for vehicle insurance.",
+    "reminderDays": "Insurance reminder (days before expiry)",
+    "reminderDaysHint": "Staff are reminded this many days before a vehicle’s insurance runs out (1 to 120). Until saved, 30 days is used."
   },
   "actionItems": {
     "overdue": "EMI {no} of loan {subHead} ({amount}) was due on {date} and is not paid."
