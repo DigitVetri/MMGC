@@ -3,12 +3,12 @@
 // latest approved gold rate within appraisal.maxRateAgeDays, the engine's refusals as plain messages (AM-15), and what
 // the ledger already holds as the loan's interest / penal receivable (for the difference posting, 3a M-7).
 import {
-  and, asc, concerns, customers, desc, eq, goldRates, inArray, isNull, jewels, ledgerAccounts, ledgerEntries, loanEvents, loans, lte,
+  and, asc, concerns, customers, desc, eq, goldRates, inArray, isNull, jewels, ledgerAccounts, ledgerEntries, loanEvents, loans, lte, requests,
   schemeVersions, schemes, sql, type DbOrTx,
 } from '@mmgc/db';
 import {
   EngineRuleRequiredError, LoanEventError, SchemeConfigError, accountCode, addDays, isChargeableSchemeConfig, parseStoredSchemeConfig,
-  schemeConfigForAccrual, type ApprovedGoldRate, type JewelMeasure, type LoanEventLike, type OpeningAnchor, type SchemeCandidate,
+  schemeConfigForAccrual, valueGold, type ApprovedGoldRate, type JewelMeasure, type LoanEventLike, type OpeningAnchor, type SchemeCandidate,
   type StoredSchemeConfig,
 } from '@mmgc/domain';
 import {
@@ -204,3 +204,46 @@ export async function loanReceivables(db: DbOrTx, loan: Pick<ServicedLoan, 'id' 
 
 /** The next event number of a loan (events are written under the loan's row lock). */
 export const nextSeq = (loan: Pick<ServicedLoan, 'events'>): number => (loan.events.at(-1)?.seq ?? 0) + 1;
+
+/** What an approval summary of a top-up / renewal shows besides the request data: the loan, its scheme, and the gold valued at the request's rates. */
+export interface ServicingSummaryFacts {
+  subHead: string;
+  principalPaise: bigint;
+  scheme: { code: string; name: string; version: number } | null;
+  netMg: number;
+  metalValuePaise: bigint | null;
+  rateDate: string | null;
+}
+
+/** Facts for the approval summaries (no permission check: the Approvals screen already checked the request). */
+export async function servicingSummaryFacts(db: DbOrTx, loanId: string, goldRateIds: readonly string[]): Promise<ServicingSummaryFacts | null> {
+  const [l] = await db.select({ subHead: loans.subHead, principalPaise: loans.principalPaise, goldLotId: loans.goldLotId, schemeId: loans.schemeId, schemeVersion: loans.schemeVersion, code: schemes.code, name: schemes.name })
+    .from(loans).leftJoin(schemes, eq(schemes.id, loans.schemeId)).where(eq(loans.id, loanId));
+  if (!l) return null;
+  const js = l.goldLotId ? await lotJewels(db, l.goldLotId) : [];
+  const rates = goldRateIds.length
+    ? await db.select({ id: goldRates.id, purity: goldRates.purity, rateDate: goldRates.rateDate, ratePaisePerGram: goldRates.ratePaisePerGram }).from(goldRates).where(inArray(goldRates.id, [...goldRateIds]))
+    : [];
+  let metalValuePaise: bigint | null = null;
+  try {
+    if (js.length && rates.length) metalValuePaise = valueGold(js, rates).metalValuePaise;
+  } catch {
+    metalValuePaise = null; // a jewel's purity without one of these rates: the value is not shown rather than guessed
+  }
+  return {
+    subHead: l.subHead, principalPaise: l.principalPaise,
+    scheme: l.schemeId && l.code && l.name && l.schemeVersion !== null ? { code: l.code, name: l.name, version: l.schemeVersion } : null,
+    netMg: js.reduce((t, j) => t + j.netMg, 0), metalValuePaise, rateDate: rates[0]?.rateDate ?? null,
+  };
+}
+
+/** A LOAN_TOPUP / LOAN_RENEWAL request as its own screen resumes it (?request=…): only its raiser's branch sees it. */
+export async function servicingRequestForEdit(db: DbOrTx, actor: Actor, requestId: string, type: 'LOAN_TOPUP' | 'LOAN_RENEWAL') {
+  const permission: Permission = type === 'LOAN_TOPUP' ? 'topup.request' : 'renewal.request';
+  assertCan(actor, permission);
+  const [r] = await db.select({ id: requests.id, ref: requests.ref, type: requests.type, loanId: requests.loanId, version: requests.version, status: requests.status, branchId: requests.branchId, raisedBy: requests.raisedBy, amountPaise: requests.amountPaise })
+    .from(requests).where(eq(requests.id, requestId));
+  const scope = branchScope(actor, permission);
+  if (!r || r.type !== type || !r.loanId || (scope && r.branchId !== scope)) throw new NotFoundError('This request was not found.');
+  return { ...r, loanId: r.loanId, mine: r.raisedBy === actor.staffId };
+}

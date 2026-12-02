@@ -245,6 +245,82 @@ const RAISE_AGAIN = 'Raise the renewal again so it is approved on today’s figu
 export const renewalDueKey = (loanId: string) => `renewal.due:${loanId}`;
 
 /**
+ * A renewal's figures re-worked out on `today` under what was approved (the approved scheme version — bookable, DB 0026 —
+ * and the old loan's closing rule as approved), at the latest approved rate: refused when the gold no longer allows the
+ * approved principal. The payment grows by the day (interest), so it is shown and confirmed at the counter.
+ */
+async function approvedFigures(db: DbOrTx, loan: ServicedLoan, d: RenewalRequestData, today: string) {
+  const gold = await loanGold(db, loan);
+  const rates = await requireLatestRates(db, gold.jewels.map((j) => j.purityPpt), today);
+  const valuation = valueGold(gold.jewels, rates.rates);
+  const [sv] = await db.select({ config: schemeVersions.config, code: schemes.code, name: schemes.name, concernId: schemes.concernId, loanType: schemes.loanType })
+    .from(schemeVersions).innerJoin(schemes, eq(schemes.id, schemeVersions.schemeId))
+    .where(and(eq(schemeVersions.schemeId, d.schemeId), eq(schemeVersions.version, d.schemeVersion)));
+  if (!sv || sv.concernId !== loan.concernId || sv.loanType !== 'GOLD') throw new ValidationError('The approved scheme version is not a gold scheme of this loan’s concern.');
+  let config;
+  try {
+    config = assertBookableSchemeConfig(parseStoredSchemeConfig(sv.config));
+  } catch (e) {
+    if (e instanceof SchemeConfigError) throw new ValidationError(`The approved scheme version cannot take new loans: ${e.message} ${RAISE_AGAIN}`);
+    throw e;
+  }
+  const cand: SchemeCandidate = { schemeId: d.schemeId, schemeVersion: d.schemeVersion, code: sv.code, name: sv.name, active: true, bookable: true, config };
+  const opt = optionFor(loan, cand, valuation, gold.jewels, d.oldLoanClosingRules, today);
+  if (!opt.ok) throw new ValidationError(`${opt.reasons.map((x) => RENEWAL_REFUSAL_TEXT[x as RenewalRefusal] ?? x).join(' ')} ${RAISE_AGAIN}`);
+  const carried = BigInt(d.carriedPrincipalPaise);
+  if (opt.carriedPrincipalPaise !== carried) {
+    throw new ValidationError(`At today’s gold rate the new loan would carry ${formatINR(opt.carriedPrincipalPaise)}, not the approved ${formatINR(carried)}. ${RAISE_AGAIN}`);
+  }
+  return { valuation, config, opt, rateDate: rates.rateDate, scheme: { code: sv.code, name: sv.name } };
+}
+
+/** An approved renewal waiting at the counter (shown on the renewal page): today's figures under what was approved. */
+export interface RenewalAtCounter {
+  requestId: string;
+  ref: string;
+  loanId: string;
+  subHead: string;
+  schemeCode: string;
+  schemeName: string;
+  schemeVersion: number;
+  rateDate: string;
+  interestToPayPaise: bigint;
+  penalToPayPaise: bigint;
+  principalReductionPaise: bigint;
+  requiredPaymentPaise: bigint;
+  carriedPrincipalPaise: bigint;
+  /** Why it cannot be completed today (null = it can): the gold rate moved, a setting, the scheme … */
+  problem: string | null;
+}
+
+/** renewal.request: the approved (COMPLETED) LOAN_RENEWAL of an open loan, not yet carried out, with today's figures; else null. */
+export async function renewalAtCounter(db: DbOrTx, actor: Actor, loanId: string): Promise<RenewalAtCounter | null> {
+  const loan = await loadServicedLoan(db, actor, 'renewal.request', loanId);
+  if (loan.status !== 'OPEN') return null;
+  const [r] = await db.select().from(requests)
+    .where(and(eq(requests.loanId, loan.id), eq(requests.type, 'LOAN_RENEWAL'), eq(requests.status, 'COMPLETED')))
+    .orderBy(sql`${requests.updatedAt} desc`).limit(1);
+  if (!r) return null;
+  const d = renewalRequestDataSchema.safeParse(r.data);
+  if (!d.success) return null;
+  const base = {
+    requestId: r.id, ref: r.ref, loanId: loan.id, subHead: loan.subHead, schemeVersion: d.data.schemeVersion, schemeCode: '', schemeName: '',
+    rateDate: d.data.rateDate, interestToPayPaise: 0n, penalToPayPaise: 0n, principalReductionPaise: 0n, requiredPaymentPaise: 0n,
+    carriedPrincipalPaise: BigInt(d.data.carriedPrincipalPaise), problem: null as string | null,
+  };
+  try {
+    const f = await approvedFigures(db, loan, d.data, todayIST());
+    return {
+      ...base, schemeCode: f.scheme.code, schemeName: f.scheme.name, rateDate: f.rateDate, interestToPayPaise: f.opt.interestToPayPaise,
+      penalToPayPaise: f.opt.penalToPayPaise, principalReductionPaise: f.opt.principalReductionPaise, requiredPaymentPaise: f.opt.requiredPaymentPaise,
+    };
+  } catch (e) {
+    if (e instanceof ValidationError) return { ...base, problem: e.message };
+    throw e;
+  }
+}
+
+/**
  * The approved LOAN_RENEWAL `{ requestId, payment? }` at the counter: one transaction. Lock order (AM-6): request → old loan
  * → (A: payment row, credit, counter) → counters (new sub-head) → audit last. In order:
  *  1. re-worked out today under the approved scheme version and the old loan's closing rule as approved: the gold must
@@ -275,27 +351,8 @@ export async function completeRenewal(db: DbOrTx, actor: Actor, input: unknown):
     const today = todayIST();
 
     // 1. Today's figures under what was approved.
-    const gold = await loanGold(tx, loan);
-    const rates = await requireLatestRates(tx, gold.jewels.map((j) => j.purityPpt), today);
-    const valuation = valueGold(gold.jewels, rates.rates);
-    const [sv] = await tx.select({ config: schemeVersions.config, code: schemes.code, name: schemes.name, concernId: schemes.concernId, loanType: schemes.loanType })
-      .from(schemeVersions).innerJoin(schemes, eq(schemes.id, schemeVersions.schemeId))
-      .where(and(eq(schemeVersions.schemeId, d.schemeId), eq(schemeVersions.version, d.schemeVersion)));
-    if (!sv || sv.concernId !== loan.concernId || sv.loanType !== 'GOLD') throw new ValidationError('The approved scheme version is not a gold scheme of this loan’s concern.');
-    let config;
-    try {
-      config = assertBookableSchemeConfig(parseStoredSchemeConfig(sv.config));
-    } catch (e) {
-      if (e instanceof SchemeConfigError) throw new ValidationError(`The approved scheme version cannot take new loans: ${e.message} ${RAISE_AGAIN}`);
-      throw e;
-    }
-    const cand: SchemeCandidate = { schemeId: d.schemeId, schemeVersion: d.schemeVersion, code: sv.code, name: sv.name, active: true, bookable: true, config };
-    const opt = optionFor(loan, cand, valuation, gold.jewels, d.oldLoanClosingRules, today);
-    if (!opt.ok) throw new ValidationError(`${opt.reasons.map((x) => RENEWAL_REFUSAL_TEXT[x as RenewalRefusal] ?? x).join(' ')} ${RAISE_AGAIN}`);
+    const { valuation, config, opt } = await approvedFigures(tx, loan, d, today);
     const carried = BigInt(d.carriedPrincipalPaise);
-    if (opt.carriedPrincipalPaise !== carried) {
-      throw new ValidationError(`At today’s gold rate the new loan would carry ${formatINR(opt.carriedPrincipalPaise)}, not the approved ${formatINR(carried)}. ${RAISE_AGAIN}`);
-    }
     if (opt.requiredPaymentPaise !== BigInt(i.expectedPaymentPaise)) {
       throw new ConflictError(`The amount to pay today is ${formatINR(opt.requiredPaymentPaise)}. Check the figures again.`);
     }
