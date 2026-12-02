@@ -52,7 +52,7 @@ describe('scheme editor model', () => {
   it('a part month counted as full asks when it applies, and how it is charged unless months are calendar months', () => {
     const on = full({ partMonth: 'ON', partMonthDays: '5', monthCounting: 'CALENDAR_FROM_LOAN_DATE' });
     expect(Object.keys(buildConfig(on, 'GOLD', purities).errors).sort()).toEqual(['partMonthAppliesOn', 'partMonthCharge']);
-    const chosen = buildConfig({ ...on, partMonthAppliesOn: 'CLOSING_ONLY', partMonthCharge: 'ONE_MONTH_AT_MONTHLY_RATE' }, 'GOLD', purities);
+    const chosen = buildConfig({ ...on, partMonthAppliesOn: 'CLOSING_ONLY', partMonthCharge: 'ONE_MONTH_AT_MONTHLY_RATE', partMonthAfterByDays: 'MONTH_COSTS_ONE_MONTH' }, 'GOLD', purities);
     expect(chosen.config).toMatchObject({ partMonthAsFull: { thresholdDays: 5 }, partMonthAppliesOn: 'CLOSING_ONLY', partMonthCharge: 'ONE_MONTH_AT_MONTHLY_RATE' });
     const cal = { ...on, monthlyToDaily: 'CALENDAR_MONTH_THEN_DAILY' as const, partMonthAppliesOn: 'ANY_SETTLEMENT' as const, partMonthCharge: 'ONE_MONTH_AT_MONTHLY_RATE' as const };
     expect(visibleFields(cal).partMonthCharge).toBe(false);
@@ -61,7 +61,7 @@ describe('scheme editor model', () => {
     expect(buildConfig(full({ partMonthAppliesOn: 'ANY_SETTLEMENT' }), 'GOLD', purities).config).toMatchObject({ partMonthAppliesOn: null, partMonthCharge: null });
   });
 
-  it('money review I-2 (TBC with MMGC): one month on every settlement asks how it is charged after days charged by day — no default', () => {
+  it('money review I-2 (TBC with MMGC): one month at the monthly rate asks how it is charged after days charged by day — no default', () => {
     const on = full({ partMonth: 'ON', partMonthDays: '5', monthCounting: 'CALENDAR_FROM_LOAN_DATE', partMonthAppliesOn: 'ANY_SETTLEMENT', partMonthCharge: 'ONE_MONTH_AT_MONTHLY_RATE' });
     expect(visibleFields(on).partMonthAfterByDays).toBe(true);
     expect(Object.keys(buildConfig(on, 'GOLD', purities).errors)).toEqual(['partMonthAfterByDays']);
@@ -71,7 +71,12 @@ describe('scheme editor model', () => {
       expect(buildConfig(stateFromStored({ config: built, upgradedFrom: null, assumed: [] }), 'GOLD', purities).config).toEqual(built);
     }
     // Asked nowhere else, and stored empty there even if chosen before the MD changed another rule.
-    for (const other of [{ partMonthAppliesOn: 'CLOSING_ONLY' as const }, { partMonthCharge: 'EXTEND_TO_MONTH_END_DAYS' as const },
+    // Review C1: only at closing asks too (the payments before the closing charge by the day).
+    const closing = { ...on, partMonthAppliesOn: 'CLOSING_ONLY' as const };
+    expect(visibleFields(closing).partMonthAfterByDays).toBe(true);
+    expect(Object.keys(buildConfig(closing, 'GOLD', purities).errors)).toEqual(['partMonthAfterByDays']);
+    expect(buildConfig({ ...closing, partMonthAfterByDays: 'DAYS_KEPT_PLUS_MONTHLY_SHARE' }, 'GOLD', purities).config?.partMonthAfterByDays).toBe('DAYS_KEPT_PLUS_MONTHLY_SHARE');
+    for (const other of [{ partMonthCharge: 'EXTEND_TO_MONTH_END_DAYS' as const },
       { monthlyToDaily: 'CALENDAR_MONTH_THEN_DAILY' as const }, { partMonth: 'OFF' as const }]) {
       const s = { ...on, partMonthAfterByDays: 'MONTH_COSTS_ONE_MONTH' as const, ...other };
       expect(visibleFields(s).partMonthAfterByDays).toBe(false);
@@ -154,7 +159,7 @@ describe('scheme editor model', () => {
   });
 });
 
-describe('MMGC standard preset (answers 3.1–3.6, 1.1)', () => {
+describe('provisional standard preset (answers 3.1–3.6, 1.1 — waiting for MMGC)', () => {
   it('fills only MMGC’s answered choices and keeps everything else as it was (never preselected: EMPTY_STATE has none)', async () => {
     const { EMPTY_STATE: empty, MMGC_STANDARD_PRESET: preset, withMmgcStandard: apply } = await import('./scheme-editor-model');
     for (const k of Object.keys(preset)) expect(JSON.stringify(empty[k as keyof typeof empty]), k).not.toBe(JSON.stringify(preset[k as keyof typeof preset]));

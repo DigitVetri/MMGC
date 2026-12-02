@@ -3,7 +3,9 @@ import { isIsoDate } from './dates';
 import { EMI_METHODS_3B } from './emi';
 import { OPENING_ANCHORS } from './interest';
 import { PAYOUT_MODES } from './payout';
-import { CLOSING_RULES, EXCESS_CHOICES, PART_RELEASE_RULE, PAYMENT_MODES, RENEWAL_DAY_INTEREST, topUpRulesSchema } from './servicing-events';
+import {
+  CLOSING_RULES, EXCESS_CHOICES, OPENING_CORRECTION_INTEREST_RULES, PART_RELEASE_RULE, PAYMENT_MODES, RENEWAL_DAY_INTEREST, topUpRulesSchema,
+} from './servicing-events';
 import { PAYMENT_REFERENCE_PATTERN, paymentSplitSchema } from './servicing-payloads';
 import { paiseString, positivePaiseString } from './validators';
 import { APPRAISER_OF_RECORD, RAISER, chainDefinitionSchema, type ChainDefinition, type ChainStep, type RequestType } from './workflow';
@@ -206,6 +208,25 @@ export const importedSchemeAssignRequestDataSchema = z.object({
 }).strict();
 export type ImportedSchemeAssignRequestData = z.output<typeof importedSchemeAssignRequestDataSchema>;
 
+/**
+ * OPENING_CORRECTION (track A; spec §2.10, 3a money I-2; product owner 2 Dec 2026 — placeholder until MMGC answers, client
+ * sheet Stage 3 Q46): an imported loan's opening balance was wrong. Raised by Accounts or an MD, approved by a different
+ * MD; the completing service writes ONE ADJUSTMENT_OUT (UP: the sheet was too low) or ADJUSTMENT_IN (DOWN: too high)
+ * with reason OPENING_CORRECTION, repeating `correctionInterest` (setting servicing.openingCorrection at submit — what
+ * was approved is what is charged; the DB checks it, 0027). `principalPaise` corrects the principal (the engine computes
+ * the interest on it since the import, I-3); `interestPaise` corrects only the sheet's own pending interest.
+ */
+export const OPENING_CORRECTION_DIRECTIONS = ['UP', 'DOWN'] as const;
+export const openingCorrectionRequestDataSchema = z.object({
+  loanId: uuid,
+  direction: z.enum(OPENING_CORRECTION_DIRECTIONS, 'Choose whether the opening balance was too low (up) or too high (down)'),
+  principalPaise: paiseString,
+  interestPaise: paiseString,
+  correctionInterest: z.enum(OPENING_CORRECTION_INTEREST_RULES),
+  reason,
+}).strict().refine((d) => d.principalPaise !== '0' || d.interestPaise !== '0', { message: 'A correction must change some money', path: ['principalPaise'] });
+export type OpeningCorrectionRequestData = z.output<typeof openingCorrectionRequestDataSchema>;
+
 /** requests.data schema per 3b type (GOLD_LOAN's is goldLoanRequestDataSchema). */
 export const STAGE3B_REQUEST_DATA_SCHEMAS = {
   LOAN_TOPUP: topUpRequestDataSchema,
@@ -218,6 +239,7 @@ export const STAGE3B_REQUEST_DATA_SCHEMAS = {
   CREDIT_ADJUSTMENT: creditAdjustmentRequestDataSchema,
   CREDIT_REFUND: creditRefundRequestDataSchema,
   IMPORTED_SCHEME_ASSIGN: importedSchemeAssignRequestDataSchema,
+  OPENING_CORRECTION: openingCorrectionRequestDataSchema,
 } as const satisfies Record<Exclude<RequestType, 'GOLD_LOAN'>, z.ZodType>;
 export type Stage3bRequestType = keyof typeof STAGE3B_REQUEST_DATA_SCHEMAS;
 
@@ -246,7 +268,8 @@ const chain = (steps: ChainStep[]): ChainDefinition => chainDefinitionSchema.par
  * LOAN_TOPUP OH ≤ limit / MD > limit → payout · LOAN_PART_RELEASE OH (C-1) · LOAN_RENEWAL OH ≤ / MD > (no payout: a
  * larger new principal is a separate top-up) · GOLD_PURCHASE MD (D-3: one MD) → payout · EMI_LOAN OH ≤ / MD > → payout ·
  * PAYMENT_REVERSAL MD (A-6) · PAYMENT_BACKDATE OH · CREDIT_ADJUSTMENT OH · CREDIT_REFUND OH → payout ·
- * IMPORTED_SCHEME_ASSIGN a second MD (A-12: raised by an MD, so RAISER excludes them).
+ * IMPORTED_SCHEME_ASSIGN a second MD (A-12: raised by an MD, so RAISER excludes them) · OPENING_CORRECTION an MD other
+ * than the raiser (2 Dec, product owner; awaiting MMGC — client sheet Stage 3 Q46).
  */
 export const DEFAULT_STAGE3B_CHAINS: Record<Stage3bRequestType, ChainDefinition> = {
   LOAN_TOPUP: chain([ohUpToLimit, mdAboveLimit, ...payout]),
@@ -259,5 +282,6 @@ export const DEFAULT_STAGE3B_CHAINS: Record<Stage3bRequestType, ChainDefinition>
   CREDIT_ADJUSTMENT: chain([ohAlways]),
   CREDIT_REFUND: chain([ohAlways, ...payout]),
   IMPORTED_SCHEME_ASSIGN: chain([{ ...mdAlways, code: 'MD_CONFIRM' }]),
+  OPENING_CORRECTION: chain([mdAlways]),
 };
 export const DEFAULT_STAGE3B_CHAIN_VERSION = 1;

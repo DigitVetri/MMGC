@@ -1,7 +1,7 @@
 // Owner: 3b engine (contracts part 2). Servicing calculations for gold loans: dues, the closing quote, the payment plan,
 // top-up eligibility, the part-release and renewal requirements, repayment history, interest recognition. Pure and
 // deterministic, bigint paise only. Every figure comes from accrue()'s one derivation (3a I3) — nothing here
-// re-computes interest. Rules MMGC has decided (1 Dec 2026 answers) are built in and cited; rules still to be confirmed
+// re-computes interest. Rules answered provisionally (the product owner's 1 Dec 2026 answers, waiting for MMGC) are built in and cited; rules still to be confirmed
 // are required inputs with no default.
 import { isIsoDate } from './dates';
 import { allocatePayment, type Accrual, type AccrueOptions, type OpeningAnchor, type ServicingDetail } from './interest';

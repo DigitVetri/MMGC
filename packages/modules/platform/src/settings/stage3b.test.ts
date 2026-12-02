@@ -55,7 +55,7 @@ describe('Stage 3b setting keys', () => {
     expect(() => parseSettingValue('purchase.deductions', { STONE_WEIGHT: { kind: 'FIXED', paise: '0' } })).toThrow(ValidationError); // every line
     expect(() => parseSettingValue('payments.upiVpa', 'not a vpa')).toThrow(ValidationError);
   });
-  it("MMGC's answered values are valid settings of their keys", () => {
+  it('the provisionally answered values (2.5, 2.7) are valid settings of their keys', () => {
     for (const [k, v] of Object.entries(MMGC_ANSWERED_SETTINGS)) expect(() => parseSettingValue(k as keyof typeof MMGC_ANSWERED_SETTINGS, v), k).not.toThrow();
     expect(Object.keys(MMGC_ANSWERED_SETTINGS).sort()).toEqual(['customers.flaggedLoanPolicy', 'org.roleDepartments']);
     // 2.6: Field Runner is not in MMGC's list, so it gets no department (never guessed).
@@ -76,7 +76,7 @@ describe('Stage 3b settings in the database', () => {
       expect((err as Error).message, k).toBe(SETTINGS[k].notSetMessage);
     }
   });
-  it("the bootstrap saves MMGC's answers once (audited) and never overwrites an MD's choice", async () => {
+  it("the bootstrap saves the provisional answers once (audited) and never overwrites an MD's choice", async () => {
     const md = await makeStaff(t.db, { roles: ['MD'] });
     await t.db.insert(settings).values({ key: 'customers.flaggedLoanPolicy', version: 1, value: 'WARN', createdBy: md.id });
     const saved = await applyMmgcConfiguration(t.db, md.id);

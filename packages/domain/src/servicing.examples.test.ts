@@ -3,6 +3,7 @@
 // rounding to the paisa (half up), no penal, no minimum days.
 import { describe, expect, it } from 'vitest';
 import { LAKH, cfg, stored } from '../test/interest-helpers';
+import { missingSchemeRules } from './scheme-v2';
 import { Book, KEEP, checkServicingInvariants, uid } from '../test/servicing-helpers';
 import { accrue } from './interest';
 import { EngineRuleRequiredError, LoanEventError } from './loan-balance';
@@ -159,6 +160,25 @@ describe('a settlement never re-prices what it charged (engine rules derived fro
     const plain = new Book();
     plain.disburse('2026-01-01', LAKH);
     expect(servicingDues(plain.events, s, '2026-01-21').interestDuePaise).toBe(300_000n);
+  });
+  it('review C1: only at closing needs the rule too — interest paid mid-month, then closed later in the same loan month', () => {
+    // ₹1,00,000 from 15 Jan 2026 at 3% ÷ 30; a part month of 15+ days counts as ONE month at the monthly rate, only at
+    // closing. Paid 20 Feb (everything due): 15 Jan → 20 Feb by days 36 × ₹100 = ₹3,600 (÷ 30 charges every day by
+    // days; the part month 15 → 20 Feb is not a closing, so by days: ₹500 of it). Closing quote on 5 Mar: the part month
+    // 15 Feb → 15 Mar (28 days) has 18 days (≥ 15), so it counts as one month at ₹3,000.
+    //   MONTH_COSTS_ONE_MONTH: the rest = ₹3,000 − ₹500 = ₹2,500 → the month costs ₹3,000 in all.
+    //   DAYS_KEPT_PLUS_MONTHLY_SHARE: the rest = 23/28 × ₹3,000 = ₹2,464.2857 → ₹2,464.29.
+    const ONE_MONTH_AT_CLOSING = { ...ONE_MONTH(15), partMonthAppliesOn: 'CLOSING_ONLY' as const };
+    const b = new Book();
+    b.disburse('2026-01-15', LAKH);
+    b.pay('2026-02-20', { interest: 360_000n, penal: 0n, principal: 0n });
+    const quote = (rule?: 'MONTH_COSTS_ONE_MONTH' | 'DAYS_KEPT_PLUS_MONTHLY_SHARE') =>
+      settlementQuote(b.events, S({ ...ONE_MONTH_AT_CLOSING, ...(rule ? { partMonthAfterByDays: rule } : {}) }), '2026-03-05', { customerCreditPaise: 0n });
+    expect(quote('MONTH_COSTS_ONE_MONTH').interestDuePaise).toBe(250_000n);
+    expect(quote('DAYS_KEPT_PLUS_MONTHLY_SHARE').interestDuePaise).toBe(246_429n);
+    // Without it the closing is refused, and the scheme says so: not bookable until an MD chooses it (no longer silent).
+    expect(() => quote()).toThrow(EngineRuleRequiredError);
+    expect(missingSchemeRules(cfg(ONE_MONTH_AT_CLOSING))).toEqual(['partMonthAfterByDays']);
   });
   it('per-line rounding: days charged by days keep the line they were rounded in when their month later counts as full', () => {
     // ₹30,900 from 5 Jul 2026 at 0.01% a month ÷ 30 = 10.3 paise a day; dues at each month end; threshold 2 days.
@@ -665,7 +685,7 @@ describe('refusals and records', () => {
     expect(interestToRecognise(450_000n, 300_000n)).toBe(150_000n);
     expect(interestToRecognise(100n, 300n)).toBe(-200n);
   });
-  it('MMGC standard scheme choices (answers 3.1–3.6, 1.1) make a valid scheme with the MD’s own numbers', () => {
+  it('the provisional standard scheme choices (answers 3.1–3.6, 1.1) make a valid scheme with the MD’s own numbers', () => {
     const c = cfg({ ...MMGC_STANDARD_SCHEME_CHOICES, interestDueCycle: { ...MMGC_STANDARD_SCHEME_CHOICES.interestDueCycle }, allocationOrder: [...MMGC_STANDARD_SCHEME_CHOICES.allocationOrder],
       penalRateBps: 200, penalBasis: 'OVERDUE_INTEREST', penalStart: 'AFTER_INTEREST_DUE', roundingMode: 'RUPEE' });
     expect([c.penalFrom, c.roundingApplies, c.roundingTieBreak, c.monthCounting]).toEqual(['GRACE_END', 'PER_STATEMENT', 'HALF_EVEN', 'CALENDAR_FROM_LOAN_DATE']);

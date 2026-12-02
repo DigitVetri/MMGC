@@ -126,8 +126,10 @@ function afterByDaysSentence(t: SchemeConfigV2): string {
       return 'If an earlier payment already charged some days of that month by the day, the month still costs exactly one month in all: the rest of it costs one month less what was already charged (never less than nothing).';
     case 'DAYS_KEPT_PLUS_MONTHLY_SHARE':
       return 'If an earlier payment already charged some days of that month by the day, those days keep that charge and each remaining day of the month costs the monthly rate divided by the number of days in that month.';
-    // Not bookable without it (missingSchemeRules): no agreement is printed for such a version.
-    case null: throw new RangeError('A part month counted as one month on every payment needs to say how it is charged after days charged by the day');
+    // Missing on a version saved before 2 Dec (missingSchemeRules): no new loan is booked under it, but a loan already
+    // booked under it still gets its documents (2 Dec review I1) — they say the rule is not set.
+    case null:
+      return 'If an earlier payment already charged some days of that month by the day, how the rest of that month is charged is not set in this scheme yet.';
     default: return never(t.partMonthAfterByDays);
   }
 }

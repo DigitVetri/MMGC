@@ -55,8 +55,8 @@ describe('scheme terms in plain words', () => {
     for (const on of PART_MONTH_APPLIES_ON) {
       for (const ch of PART_MONTH_CHARGES) {
         const base = { partMonthAsFull: { thresholdDays: 10 }, partMonthAppliesOn: on, partMonthCharge: ch };
-        if (on === 'ANY_SETTLEMENT' && ch === 'ONE_MONTH_AT_MONTHLY_RATE') {
-          for (const r of PART_MONTH_AFTER_BY_DAYS_RULES) add(v({ ...base, partMonthAfterByDays: r }));
+        if (ch === 'ONE_MONTH_AT_MONTHLY_RATE') {
+          for (const r of [...PART_MONTH_AFTER_BY_DAYS_RULES, null]) add(v({ ...base, partMonthAfterByDays: r }));
         } else add(v(base));
       }
       add(v({ monthlyToDaily: 'CALENDAR_MONTH_THEN_DAILY', partMonthAsFull: { thresholdDays: 10 }, partMonthAppliesOn: on, partMonthCharge: null }));
@@ -180,13 +180,16 @@ describe('part months and due dates stay true under every combination', () => {
     const pm = (patch: Partial<SchemeConfigV2>) =>
       schemeTermsLines(v({ partMonthAsFull: { thresholdDays: 10 }, ...patch })).find((l) => l.startsWith('Part months'))!;
     expect(pm({ partMonthAppliesOn: 'CLOSING_ONLY', partMonthCharge: 'ONE_MONTH_AT_MONTHLY_RATE' })).toBe(
-      'Part months: only when the loan is closed, a part month of 10 days or more is charged as a full month — exactly one month at the monthly rate. At other times, and when shorter, a part month is charged only for its days.');
+      'Part months: only when the loan is closed, a part month of 10 days or more is charged as a full month — exactly one month at the monthly rate. At other times, and when shorter, a part month is charged only for its days. If an earlier payment already charged some days of that month by the day, how the rest of that month is charged is not set in this scheme yet.');
     expect(pm({ partMonthAppliesOn: 'ANY_SETTLEMENT', partMonthCharge: 'EXTEND_TO_MONTH_END_DAYS' })).toBe(
       'Part months: at any payment, closing or statement, a part month of 10 days or more is charged as a full month — the days to the end of that month are charged at the daily rate. A shorter part month is charged only for its days.');
     expect(pm({ partMonthAppliesOn: 'ANY_SETTLEMENT', partMonthCharge: 'ONE_MONTH_AT_MONTHLY_RATE', partMonthAfterByDays: 'MONTH_COSTS_ONE_MONTH' })).toBe(
       'Part months: at any payment, closing or statement, a part month of 10 days or more is charged as a full month — exactly one month at the monthly rate. A shorter part month is charged only for its days. If an earlier payment already charged some days of that month by the day, the month still costs exactly one month in all: the rest of it costs one month less what was already charged (never less than nothing).');
-    // Money review I-2: a version without the rule is not bookable, so no agreement is printed for it.
-    expect(() => pm({ partMonthAppliesOn: 'ANY_SETTLEMENT', partMonthCharge: 'ONE_MONTH_AT_MONTHLY_RATE' })).toThrow(RangeError);
+    // Review C1: only at closing needs the rule too (the payments before the closing charge by the day).
+    expect(pm({ partMonthAppliesOn: 'CLOSING_ONLY', partMonthCharge: 'ONE_MONTH_AT_MONTHLY_RATE', partMonthAfterByDays: 'DAYS_KEPT_PLUS_MONTHLY_SHARE' })).toBe(
+      'Part months: only when the loan is closed, a part month of 10 days or more is charged as a full month — exactly one month at the monthly rate. At other times, and when shorter, a part month is charged only for its days. If an earlier payment already charged some days of that month by the day, those days keep that charge and each remaining day of the month costs the monthly rate divided by the number of days in that month.');
+    // Review I1: a loan booked under a version saved before the rule existed still gets its documents; they say it is not set.
+    expect(pm({ partMonthAppliesOn: 'ANY_SETTLEMENT', partMonthCharge: 'ONE_MONTH_AT_MONTHLY_RATE' })).toMatch(/how the rest of that month is charged is not set in this scheme yet\.$/);
     expect(pm({ monthlyToDaily: 'CALENDAR_MONTH_THEN_DAILY', partMonthAppliesOn: 'ANY_SETTLEMENT', partMonthCharge: null })).toBe(
       'Part months: at any payment, closing or statement, a part month of 10 days or more is charged as a full month at the monthly rate. A shorter part month is charged only for its days.');
   });

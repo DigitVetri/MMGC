@@ -106,8 +106,9 @@ describe('scheme config v2', () => {
     expect(issues(monthly({ ...pm, partMonthAppliesOn: 'CLOSING_ONLY' }))).toEqual(['partMonthCharge']);
     for (const charge of ['ONE_MONTH_AT_MONTHLY_RATE', 'EXTEND_TO_MONTH_END_DAYS'] as const) {
       for (const on of ['CLOSING_ONLY', 'ANY_SETTLEMENT'] as const) {
-        // I-2 (2 Dec): one month on every settlement also needs partMonthAfterByDays (tested below).
-        const after = charge === 'ONE_MONTH_AT_MONTHLY_RATE' && on === 'ANY_SETTLEMENT' ? { partMonthAfterByDays: 'MONTH_COSTS_ONE_MONTH' as const } : {};
+        // I-2 (2 Dec; review C1): one month at the monthly rate — on any settlement or only at closing — also needs
+        // partMonthAfterByDays (tested below).
+        const after = charge === 'ONE_MONTH_AT_MONTHLY_RATE' ? { partMonthAfterByDays: 'MONTH_COSTS_ONE_MONTH' as const } : {};
         expect(issues(monthly({ ...pm, partMonthCharge: charge, partMonthAppliesOn: on, ...after }))).toEqual([]);
         expect(issues(monthly({ ...pm, partMonthCharge: charge, partMonthAppliesOn: on, monthlyToDaily: 'ANNUAL_365', ...after }))).toEqual([]);
       }
@@ -323,9 +324,11 @@ describe('money review I-2 (2 Dec): partMonthAfterByDays — required where it a
   // can have charged some of its days by day (TBC with MMGC: MONTH_COSTS_ONE_MONTH | DAYS_KEPT_PLUS_MONTHLY_SHARE).
   const ONE_MONTH = { partMonthAsFull: { thresholdDays: 15 }, partMonthAppliesOn: 'ANY_SETTLEMENT', partMonthCharge: 'ONE_MONTH_AT_MONTHLY_RATE' } as const;
 
-  it('applies only to ONE_MONTH_AT_MONTHLY_RATE on ANY_SETTLEMENT', () => {
+  it('applies to every ONE_MONTH_AT_MONTHLY_RATE scheme, on any settlement or only at closing (review C1)', () => {
     expect(needsPartMonthAfterByDays(monthly(ONE_MONTH))).toBe(true);
-    expect(needsPartMonthAfterByDays(monthly({ ...ONE_MONTH, partMonthAppliesOn: 'CLOSING_ONLY' }))).toBe(false);
+    expect(needsPartMonthAfterByDays(monthly({ ...ONE_MONTH, partMonthAppliesOn: 'CLOSING_ONLY' }))).toBe(true);
+    expect(issues(monthly({ ...ONE_MONTH, partMonthAppliesOn: 'CLOSING_ONLY' }))).toEqual(['partMonthAfterByDays']);
+    expect(issues(monthly({ ...ONE_MONTH, partMonthAppliesOn: 'CLOSING_ONLY', partMonthAfterByDays: 'DAYS_KEPT_PLUS_MONTHLY_SHARE' }))).toEqual([]);
     expect(needsPartMonthAfterByDays(monthly({ ...ONE_MONTH, partMonthCharge: 'EXTEND_TO_MONTH_END_DAYS' }))).toBe(false);
     expect(needsPartMonthAfterByDays(monthly())).toBe(false);
   });
