@@ -1,6 +1,6 @@
 {
-  "id": "5b5ab986-8b47-4fd4-a0ca-f2010395dd5a",
-  "prevId": "4e786dc3-d4ea-4d74-8162-85e17dbb8b58",
+  "id": "4e786dc3-d4ea-4d74-8162-85e17dbb8b58",
+  "prevId": "16098f1e-e887-4dc0-9636-d42e0f861619",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -55,10 +55,10 @@
       "uniqueConstraints": {
         "branches_code_unique": {
           "name": "branches_code_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "code"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -109,10 +109,10 @@
       "uniqueConstraints": {
         "concerns_code_unique": {
           "name": "concerns_code_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "code"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -253,25 +253,25 @@
         "staff_branch_id_branches_id_fk": {
           "name": "staff_branch_id_branches_id_fk",
           "tableFrom": "staff",
+          "tableTo": "branches",
           "columnsFrom": [
             "branch_id"
           ],
-          "tableTo": "branches",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "staff_mobile_unique": {
           "name": "staff_mobile_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "mobile"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -306,15 +306,15 @@
         "staff_roles_staff_id_staff_id_fk": {
           "name": "staff_roles_staff_id_staff_id_fk",
           "tableFrom": "staff_roles",
+          "tableTo": "staff",
           "columnsFrom": [
             "staff_id"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -399,9 +399,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "auth_attempts_at_idx": {
           "name": "auth_attempts_at_idx",
@@ -414,24 +414,24 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "auth_attempts_staff_id_staff_id_fk": {
           "name": "auth_attempts_staff_id_staff_id_fk",
           "tableFrom": "auth_attempts",
+          "tableTo": "staff",
           "columnsFrom": [
             "staff_id"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -488,15 +488,15 @@
         "auth_challenges_staff_id_staff_id_fk": {
           "name": "auth_challenges_staff_id_staff_id_fk",
           "tableFrom": "auth_challenges",
+          "tableTo": "staff",
           "columnsFrom": [
             "staff_id"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -574,24 +574,24 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "passkeys_staff_id_staff_id_fk": {
           "name": "passkeys_staff_id_staff_id_fk",
           "tableFrom": "passkeys",
+          "tableTo": "staff",
           "columnsFrom": [
             "staff_id"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -680,24 +680,24 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "sessions_staff_id_staff_id_fk": {
           "name": "sessions_staff_id_staff_id_fk",
           "tableFrom": "sessions",
+          "tableTo": "staff",
           "columnsFrom": [
             "staff_id"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -809,9 +809,9 @@
             }
           ],
           "isUnique": true,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "audit_log_entity_idx": {
           "name": "audit_log_entity_idx",
@@ -830,9 +830,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "audit_log_actor_idx": {
           "name": "audit_log_actor_idx",
@@ -845,24 +845,24 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "audit_log_actor_staff_id_staff_id_fk": {
           "name": "audit_log_actor_staff_id_staff_id_fk",
           "tableFrom": "audit_log",
+          "tableTo": "staff",
           "columnsFrom": [
             "actor_staff_id"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -912,15 +912,15 @@
         "settings_created_by_staff_id_fk": {
           "name": "settings_created_by_staff_id_fk",
           "tableFrom": "settings",
+          "tableTo": "staff",
           "columnsFrom": [
             "created_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -1024,37 +1024,37 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "gold_rates_proposed_by_staff_id_fk": {
           "name": "gold_rates_proposed_by_staff_id_fk",
           "tableFrom": "gold_rates",
+          "tableTo": "staff",
           "columnsFrom": [
             "proposed_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "gold_rates_decided_by_staff_id_fk": {
           "name": "gold_rates_decided_by_staff_id_fk",
           "tableFrom": "gold_rates",
+          "tableTo": "staff",
           "columnsFrom": [
             "decided_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -1121,28 +1121,28 @@
         "scheme_versions_scheme_id_schemes_id_fk": {
           "name": "scheme_versions_scheme_id_schemes_id_fk",
           "tableFrom": "scheme_versions",
+          "tableTo": "schemes",
           "columnsFrom": [
             "scheme_id"
           ],
-          "tableTo": "schemes",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "scheme_versions_created_by_staff_id_fk": {
           "name": "scheme_versions_created_by_staff_id_fk",
           "tableFrom": "scheme_versions",
+          "tableTo": "staff",
           "columnsFrom": [
             "created_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -1215,25 +1215,25 @@
         "schemes_concern_id_concerns_id_fk": {
           "name": "schemes_concern_id_concerns_id_fk",
           "tableFrom": "schemes",
+          "tableTo": "concerns",
           "columnsFrom": [
             "concern_id"
           ],
-          "tableTo": "concerns",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "schemes_code_unique": {
           "name": "schemes_code_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "code"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -1301,9 +1301,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {},
@@ -1498,64 +1498,64 @@
         "import_batches_mapping_template_id_import_mapping_templates_id_fk": {
           "name": "import_batches_mapping_template_id_import_mapping_templates_id_fk",
           "tableFrom": "import_batches",
+          "tableTo": "import_mapping_templates",
           "columnsFrom": [
             "mapping_template_id"
           ],
-          "tableTo": "import_mapping_templates",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "import_batches_uploaded_by_staff_id_fk": {
           "name": "import_batches_uploaded_by_staff_id_fk",
           "tableFrom": "import_batches",
+          "tableTo": "staff",
           "columnsFrom": [
             "uploaded_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "import_batches_accepted_by_staff_id_fk": {
           "name": "import_batches_accepted_by_staff_id_fk",
           "tableFrom": "import_batches",
+          "tableTo": "staff",
           "columnsFrom": [
             "accepted_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "import_batches_committed_by_staff_id_fk": {
           "name": "import_batches_committed_by_staff_id_fk",
           "tableFrom": "import_batches",
+          "tableTo": "staff",
           "columnsFrom": [
             "committed_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "import_batches_file_sha256_unique": {
           "name": "import_batches_file_sha256_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "file_sha256"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -1686,50 +1686,50 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "import_issues_batch_id_import_batches_id_fk": {
           "name": "import_issues_batch_id_import_batches_id_fk",
           "tableFrom": "import_issues",
+          "tableTo": "import_batches",
           "columnsFrom": [
             "batch_id"
           ],
-          "tableTo": "import_batches",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         },
         "import_issues_row_id_import_rows_id_fk": {
           "name": "import_issues_row_id_import_rows_id_fk",
           "tableFrom": "import_issues",
+          "tableTo": "import_rows",
           "columnsFrom": [
             "row_id"
           ],
-          "tableTo": "import_rows",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         },
         "import_issues_resolved_by_staff_id_fk": {
           "name": "import_issues_resolved_by_staff_id_fk",
           "tableFrom": "import_issues",
+          "tableTo": "staff",
           "columnsFrom": [
             "resolved_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -1798,25 +1798,25 @@
         "import_mapping_templates_created_by_staff_id_fk": {
           "name": "import_mapping_templates_created_by_staff_id_fk",
           "tableFrom": "import_mapping_templates",
+          "tableTo": "staff",
           "columnsFrom": [
             "created_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "import_mapping_templates_name_unique": {
           "name": "import_mapping_templates_name_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "name"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -1909,24 +1909,24 @@
             }
           ],
           "isUnique": true,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "import_rows_batch_id_import_batches_id_fk": {
           "name": "import_rows_batch_id_import_batches_id_fk",
           "tableFrom": "import_rows",
+          "tableTo": "import_batches",
           "columnsFrom": [
             "batch_id"
           ],
-          "tableTo": "import_batches",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -1994,51 +1994,51 @@
         "staff_aliases_staff_id_staff_id_fk": {
           "name": "staff_aliases_staff_id_staff_id_fk",
           "tableFrom": "staff_aliases",
+          "tableTo": "staff",
           "columnsFrom": [
             "staff_id"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "staff_aliases_import_batch_id_import_batches_id_fk": {
           "name": "staff_aliases_import_batch_id_import_batches_id_fk",
           "tableFrom": "staff_aliases",
+          "tableTo": "import_batches",
           "columnsFrom": [
             "import_batch_id"
           ],
-          "tableTo": "import_batches",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "staff_aliases_created_by_staff_id_fk": {
           "name": "staff_aliases_created_by_staff_id_fk",
           "tableFrom": "staff_aliases",
+          "tableTo": "staff",
           "columnsFrom": [
             "created_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "staff_aliases_alias_normalised_unique": {
           "name": "staff_aliases_alias_normalised_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "alias_normalised"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -2158,9 +2158,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "complaints_open_due_idx": {
           "name": "complaints_open_due_idx",
@@ -2173,64 +2173,64 @@
             }
           ],
           "isUnique": false,
-          "with": {},
-          "method": "btree",
           "where": "\"complaints\".\"status\" IN ('OPEN', 'IN_PROGRESS')",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
         "complaints_customer_id_customers_id_fk": {
           "name": "complaints_customer_id_customers_id_fk",
           "tableFrom": "complaints",
+          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
-          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "complaints_owner_staff_id_staff_id_fk": {
           "name": "complaints_owner_staff_id_staff_id_fk",
           "tableFrom": "complaints",
+          "tableTo": "staff",
           "columnsFrom": [
             "owner_staff_id"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "complaints_resolved_by_staff_id_fk": {
           "name": "complaints_resolved_by_staff_id_fk",
           "tableFrom": "complaints",
+          "tableTo": "staff",
           "columnsFrom": [
             "resolved_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "complaints_created_by_staff_id_fk": {
           "name": "complaints_created_by_staff_id_fk",
           "tableFrom": "complaints",
+          "tableTo": "staff",
           "columnsFrom": [
             "created_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -2360,37 +2360,37 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "customer_events_customer_id_customers_id_fk": {
           "name": "customer_events_customer_id_customers_id_fk",
           "tableFrom": "customer_events",
+          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
-          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "customer_events_actor_staff_id_staff_id_fk": {
           "name": "customer_events_actor_staff_id_staff_id_fk",
           "tableFrom": "customer_events",
+          "tableTo": "staff",
           "columnsFrom": [
             "actor_staff_id"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -2468,37 +2468,37 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "customer_notes_customer_id_customers_id_fk": {
           "name": "customer_notes_customer_id_customers_id_fk",
           "tableFrom": "customer_notes",
+          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
-          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "customer_notes_author_staff_id_staff_id_fk": {
           "name": "customer_notes_author_staff_id_staff_id_fk",
           "tableFrom": "customer_notes",
+          "tableTo": "staff",
           "columnsFrom": [
             "author_staff_id"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -2595,10 +2595,10 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"customer_phones\".\"is_primary\"",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "customer_phones_hash_idx": {
           "name": "customer_phones_hash_idx",
@@ -2611,48 +2611,48 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "customer_phones_customer_id_customers_id_fk": {
           "name": "customer_phones_customer_id_customers_id_fk",
           "tableFrom": "customer_phones",
+          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
-          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "customer_phones_created_by_staff_id_fk": {
           "name": "customer_phones_created_by_staff_id_fk",
           "tableFrom": "customer_phones",
+          "tableTo": "staff",
           "columnsFrom": [
             "created_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "customer_phones_customer_phone": {
           "name": "customer_phones_customer_phone",
+          "nullsNotDistinct": false,
           "columns": [
             "customer_id",
             "phone"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -2873,9 +2873,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "customers_name_idx": {
           "name": "customers_name_idx",
@@ -2888,9 +2888,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "customers_dob_idx": {
           "name": "customers_dob_idx",
@@ -2903,9 +2903,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "customers_last4_dob_idx": {
           "name": "customers_last4_dob_idx",
@@ -2924,73 +2924,73 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "customers_branch_id_branches_id_fk": {
           "name": "customers_branch_id_branches_id_fk",
           "tableFrom": "customers",
+          "tableTo": "branches",
           "columnsFrom": [
             "branch_id"
           ],
-          "tableTo": "branches",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "customers_referral_partner_id_referral_partners_id_fk": {
           "name": "customers_referral_partner_id_referral_partners_id_fk",
           "tableFrom": "customers",
+          "tableTo": "referral_partners",
           "columnsFrom": [
             "referral_partner_id"
           ],
-          "tableTo": "referral_partners",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "customers_import_batch_id_import_batches_id_fk": {
           "name": "customers_import_batch_id_import_batches_id_fk",
           "tableFrom": "customers",
+          "tableTo": "import_batches",
           "columnsFrom": [
             "import_batch_id"
           ],
-          "tableTo": "import_batches",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "customers_created_by_staff_id_fk": {
           "name": "customers_created_by_staff_id_fk",
           "tableFrom": "customers",
+          "tableTo": "staff",
           "columnsFrom": [
             "created_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "customers_cid_unique": {
           "name": "customers_cid_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "cid"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -3124,10 +3124,10 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"kyc_secrets\".\"superseded_at\" IS NULL AND \"kyc_secrets\".\"kind\" IN ('AADHAAR', 'PAN')",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "kyc_secrets_lookup_idx": {
           "name": "kyc_secrets_lookup_idx",
@@ -3146,9 +3146,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "kyc_secrets_customer_idx": {
           "name": "kyc_secrets_customer_idx",
@@ -3161,37 +3161,37 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "kyc_secrets_customer_id_customers_id_fk": {
           "name": "kyc_secrets_customer_id_customers_id_fk",
           "tableFrom": "kyc_secrets",
+          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
-          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "kyc_secrets_created_by_staff_id_fk": {
           "name": "kyc_secrets_created_by_staff_id_fk",
           "tableFrom": "kyc_secrets",
+          "tableTo": "staff",
           "columnsFrom": [
             "created_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -3309,37 +3309,37 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "nominees_customer_id_customers_id_fk": {
           "name": "nominees_customer_id_customers_id_fk",
           "tableFrom": "nominees",
+          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
-          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "nominees_created_by_staff_id_fk": {
           "name": "nominees_created_by_staff_id_fk",
           "tableFrom": "nominees",
+          "tableTo": "staff",
           "columnsFrom": [
             "created_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -3393,37 +3393,37 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "note_mentions_note_id_customer_notes_id_fk": {
           "name": "note_mentions_note_id_customer_notes_id_fk",
           "tableFrom": "note_mentions",
+          "tableTo": "customer_notes",
           "columnsFrom": [
             "note_id"
           ],
-          "tableTo": "customer_notes",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         },
         "note_mentions_staff_id_staff_id_fk": {
           "name": "note_mentions_staff_id_staff_id_fk",
           "tableFrom": "note_mentions",
+          "tableTo": "staff",
           "columnsFrom": [
             "staff_id"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -3516,15 +3516,15 @@
         "referral_partners_created_by_staff_id_fk": {
           "name": "referral_partners_created_by_staff_id_fk",
           "tableFrom": "referral_partners",
+          "tableTo": "staff",
           "columnsFrom": [
             "created_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -3631,78 +3631,78 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"loan_events\".\"kind\" = 'OPENING_BALANCE'",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "loan_events_one_reversal_per_event": {
           "name": "loan_events_one_reversal_per_event",
           "columns": [
             {
               "expression": "(\"payload\"->>'reversesEventId')",
-              "isExpression": true,
               "asc": true,
+              "isExpression": true,
               "nulls": "last"
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"loan_events\".\"payload\" ? 'reversesEventId'",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
         "loan_events_loan_id_loans_id_fk": {
           "name": "loan_events_loan_id_loans_id_fk",
           "tableFrom": "loan_events",
+          "tableTo": "loans",
           "columnsFrom": [
             "loan_id"
           ],
-          "tableTo": "loans",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "loan_events_import_batch_id_import_batches_id_fk": {
           "name": "loan_events_import_batch_id_import_batches_id_fk",
           "tableFrom": "loan_events",
+          "tableTo": "import_batches",
           "columnsFrom": [
             "import_batch_id"
           ],
-          "tableTo": "import_batches",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "loan_events_created_by_staff_id_fk": {
           "name": "loan_events_created_by_staff_id_fk",
           "tableFrom": "loan_events",
+          "tableTo": "staff",
           "columnsFrom": [
             "created_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "loan_events_loan_seq": {
           "name": "loan_events_loan_seq",
+          "nullsNotDistinct": false,
           "columns": [
             "loan_id",
             "seq"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -3746,28 +3746,28 @@
         "loan_gold_rates_loan_id_loans_id_fk": {
           "name": "loan_gold_rates_loan_id_loans_id_fk",
           "tableFrom": "loan_gold_rates",
+          "tableTo": "loans",
           "columnsFrom": [
             "loan_id"
           ],
-          "tableTo": "loans",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "loan_gold_rates_gold_rate_id_gold_rates_id_fk": {
           "name": "loan_gold_rates_gold_rate_id_gold_rates_id_fk",
           "tableFrom": "loan_gold_rates",
+          "tableTo": "gold_rates",
           "columnsFrom": [
             "gold_rate_id"
           ],
-          "tableTo": "gold_rates",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -3976,10 +3976,10 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"loans\".\"gold_lot_id\" IS NOT NULL AND \"loans\".\"status\" <> 'CLOSED'",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "loans_one_per_appraisal": {
           "name": "loans_one_per_appraisal",
@@ -3992,10 +3992,10 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"loans\".\"appraisal_id\" IS NOT NULL",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "loans_one_renewal_per_loan": {
           "name": "loans_one_renewal_per_loan",
@@ -4008,10 +4008,10 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"loans\".\"renewed_from_loan_id\" IS NOT NULL",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "loans_customer_idx": {
           "name": "loans_customer_idx",
@@ -4024,180 +4024,180 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "loans_customer_id_customers_id_fk": {
           "name": "loans_customer_id_customers_id_fk",
           "tableFrom": "loans",
+          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
-          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "loans_concern_id_concerns_id_fk": {
           "name": "loans_concern_id_concerns_id_fk",
           "tableFrom": "loans",
+          "tableTo": "concerns",
           "columnsFrom": [
             "concern_id"
           ],
-          "tableTo": "concerns",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "loans_follow_by_staff_id_staff_id_fk": {
           "name": "loans_follow_by_staff_id_staff_id_fk",
           "tableFrom": "loans",
+          "tableTo": "staff",
           "columnsFrom": [
             "follow_by_staff_id"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "loans_support_staff_id_staff_id_fk": {
           "name": "loans_support_staff_id_staff_id_fk",
           "tableFrom": "loans",
+          "tableTo": "staff",
           "columnsFrom": [
             "support_staff_id"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "loans_scheme_id_schemes_id_fk": {
           "name": "loans_scheme_id_schemes_id_fk",
           "tableFrom": "loans",
+          "tableTo": "schemes",
           "columnsFrom": [
             "scheme_id"
           ],
-          "tableTo": "schemes",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "loans_import_batch_id_import_batches_id_fk": {
           "name": "loans_import_batch_id_import_batches_id_fk",
           "tableFrom": "loans",
+          "tableTo": "import_batches",
           "columnsFrom": [
             "import_batch_id"
           ],
-          "tableTo": "import_batches",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "loans_appraisal_id_appraisals_id_fk": {
           "name": "loans_appraisal_id_appraisals_id_fk",
           "tableFrom": "loans",
+          "tableTo": "appraisals",
           "columnsFrom": [
             "appraisal_id"
           ],
-          "tableTo": "appraisals",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "loans_gold_lot_id_gold_lots_id_fk": {
           "name": "loans_gold_lot_id_gold_lots_id_fk",
           "tableFrom": "loans",
+          "tableTo": "gold_lots",
           "columnsFrom": [
             "gold_lot_id"
           ],
-          "tableTo": "gold_lots",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "loans_agreement_template_id_document_template_versions_id_fk": {
           "name": "loans_agreement_template_id_document_template_versions_id_fk",
           "tableFrom": "loans",
+          "tableTo": "document_template_versions",
           "columnsFrom": [
             "agreement_template_id"
           ],
-          "tableTo": "document_template_versions",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "loans_renewed_from_loan_id_loans_id_fk": {
           "name": "loans_renewed_from_loan_id_loans_id_fk",
           "tableFrom": "loans",
+          "tableTo": "loans",
           "columnsFrom": [
             "renewed_from_loan_id"
           ],
-          "tableTo": "loans",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "loans_created_by_staff_id_fk": {
           "name": "loans_created_by_staff_id_fk",
           "tableFrom": "loans",
+          "tableTo": "staff",
           "columnsFrom": [
             "created_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "loans_scheme_version_fk": {
           "name": "loans_scheme_version_fk",
           "tableFrom": "loans",
+          "tableTo": "scheme_versions",
           "columnsFrom": [
             "scheme_id",
             "scheme_version"
           ],
-          "tableTo": "scheme_versions",
           "columnsTo": [
             "scheme_id",
             "version"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "loans_concern_sub_head": {
           "name": "loans_concern_sub_head",
+          "nullsNotDistinct": false,
           "columns": [
             "concern_id",
             "sub_head"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -4304,54 +4304,54 @@
         "customer_checklist_items_customer_id_customers_id_fk": {
           "name": "customer_checklist_items_customer_id_customers_id_fk",
           "tableFrom": "customer_checklist_items",
+          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
-          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "customer_checklist_items_loan_id_loans_id_fk": {
           "name": "customer_checklist_items_loan_id_loans_id_fk",
           "tableFrom": "customer_checklist_items",
+          "tableTo": "loans",
           "columnsFrom": [
             "loan_id"
           ],
-          "tableTo": "loans",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "customer_checklist_items_marked_by_staff_id_fk": {
           "name": "customer_checklist_items_marked_by_staff_id_fk",
           "tableFrom": "customer_checklist_items",
+          "tableTo": "staff",
           "columnsFrom": [
             "marked_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "customer_checklist_items_key": {
           "name": "customer_checklist_items_key",
+          "nullsNotDistinct": true,
           "columns": [
             "customer_id",
             "request_type",
             "item_code",
             "loan_id"
-          ],
-          "nullsNotDistinct": true
+          ]
         }
       },
       "policies": {},
@@ -4551,10 +4551,10 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"documents\".\"superseded_at\" IS NULL AND \"documents\".\"loan_id\" IS NULL\n        AND \"documents\".\"type\" IN ('AADHAAR', 'PAN', 'PASSBOOK', 'CHEQUE', 'PHOTO', 'VOTER_ID', 'DRIVING_LICENCE', 'PASSPORT')",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "documents_one_generated_per_loan": {
           "name": "documents_one_generated_per_loan",
@@ -4573,10 +4573,10 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"documents\".\"superseded_at\" IS NULL AND \"documents\".\"type\" IN ('LOAN_AGREEMENT', 'APPRAISAL_SLIP', 'PAYOUT_RECEIPT')",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "documents_customer_idx": {
           "name": "documents_customer_idx",
@@ -4595,9 +4595,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "documents_expiry_idx": {
           "name": "documents_expiry_idx",
@@ -4610,100 +4610,100 @@
             }
           ],
           "isUnique": false,
-          "with": {},
-          "method": "btree",
           "where": "\"documents\".\"expiry_date\" IS NOT NULL AND \"documents\".\"superseded_at\" IS NULL",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
         "documents_customer_id_customers_id_fk": {
           "name": "documents_customer_id_customers_id_fk",
           "tableFrom": "documents",
+          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
-          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "documents_loan_id_loans_id_fk": {
           "name": "documents_loan_id_loans_id_fk",
           "tableFrom": "documents",
+          "tableTo": "loans",
           "columnsFrom": [
             "loan_id"
           ],
-          "tableTo": "loans",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "documents_supersedes_id_documents_id_fk": {
           "name": "documents_supersedes_id_documents_id_fk",
           "tableFrom": "documents",
+          "tableTo": "documents",
           "columnsFrom": [
             "supersedes_id"
           ],
-          "tableTo": "documents",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "documents_fields_confirmed_by_staff_id_fk": {
           "name": "documents_fields_confirmed_by_staff_id_fk",
           "tableFrom": "documents",
+          "tableTo": "staff",
           "columnsFrom": [
             "fields_confirmed_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "documents_verified_by_staff_id_fk": {
           "name": "documents_verified_by_staff_id_fk",
           "tableFrom": "documents",
+          "tableTo": "staff",
           "columnsFrom": [
             "verified_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "documents_uploaded_by_staff_id_fk": {
           "name": "documents_uploaded_by_staff_id_fk",
           "tableFrom": "documents",
+          "tableTo": "staff",
           "columnsFrom": [
             "uploaded_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "documents_s3_key_unique": {
           "name": "documents_s3_key_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "s3_key"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -4840,10 +4840,10 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"action_items\".\"done_at\" IS NULL AND \"action_items\".\"dedupe_key\" IS NOT NULL",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "action_items_staff_open_idx": {
           "name": "action_items_staff_open_idx",
@@ -4856,10 +4856,10 @@
             }
           ],
           "isUnique": false,
-          "with": {},
-          "method": "btree",
           "where": "\"action_items\".\"done_at\" IS NULL",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "action_items_role_open_idx": {
           "name": "action_items_role_open_idx",
@@ -4872,51 +4872,51 @@
             }
           ],
           "isUnique": false,
-          "with": {},
-          "method": "btree",
           "where": "\"action_items\".\"done_at\" IS NULL",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
         "action_items_assignee_staff_id_staff_id_fk": {
           "name": "action_items_assignee_staff_id_staff_id_fk",
           "tableFrom": "action_items",
+          "tableTo": "staff",
           "columnsFrom": [
             "assignee_staff_id"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "action_items_branch_id_branches_id_fk": {
           "name": "action_items_branch_id_branches_id_fk",
           "tableFrom": "action_items",
+          "tableTo": "branches",
           "columnsFrom": [
             "branch_id"
           ],
-          "tableTo": "branches",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "action_items_done_by_staff_id_fk": {
           "name": "action_items_done_by_staff_id_fk",
           "tableFrom": "action_items",
+          "tableTo": "staff",
           "columnsFrom": [
             "done_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -5039,24 +5039,24 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "ai_calls_actor_staff_id_staff_id_fk": {
           "name": "ai_calls_actor_staff_id_staff_id_fk",
           "tableFrom": "ai_calls",
+          "tableTo": "staff",
           "columnsFrom": [
             "actor_staff_id"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -5136,24 +5136,24 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "idempotency_keys_staff_id_staff_id_fk": {
           "name": "idempotency_keys_staff_id_staff_id_fk",
           "tableFrom": "idempotency_keys",
+          "tableTo": "staff",
           "columnsFrom": [
             "staff_id"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -5211,28 +5211,28 @@
         "appraisal_gold_rates_appraisal_id_appraisals_id_fk": {
           "name": "appraisal_gold_rates_appraisal_id_appraisals_id_fk",
           "tableFrom": "appraisal_gold_rates",
+          "tableTo": "appraisals",
           "columnsFrom": [
             "appraisal_id"
           ],
-          "tableTo": "appraisals",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "appraisal_gold_rates_gold_rate_id_gold_rates_id_fk": {
           "name": "appraisal_gold_rates_gold_rate_id_gold_rates_id_fk",
           "tableFrom": "appraisal_gold_rates",
+          "tableTo": "gold_rates",
           "columnsFrom": [
             "gold_rate_id"
           ],
-          "tableTo": "gold_rates",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -5380,63 +5380,63 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "appraisals_customer_id_customers_id_fk": {
           "name": "appraisals_customer_id_customers_id_fk",
           "tableFrom": "appraisals",
+          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
-          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "appraisals_branch_id_branches_id_fk": {
           "name": "appraisals_branch_id_branches_id_fk",
           "tableFrom": "appraisals",
+          "tableTo": "branches",
           "columnsFrom": [
             "branch_id"
           ],
-          "tableTo": "branches",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "appraisals_appraiser_staff_id_staff_id_fk": {
           "name": "appraisals_appraiser_staff_id_staff_id_fk",
           "tableFrom": "appraisals",
+          "tableTo": "staff",
           "columnsFrom": [
             "appraiser_staff_id"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "appraisals_requested_by_staff_id_fk": {
           "name": "appraisals_requested_by_staff_id_fk",
           "tableFrom": "appraisals",
+          "tableTo": "staff",
           "columnsFrom": [
             "requested_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -5549,49 +5549,49 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"custody_locations\".\"kind\" = 'COUNTER'",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
         "custody_locations_branch_id_branches_id_fk": {
           "name": "custody_locations_branch_id_branches_id_fk",
           "tableFrom": "custody_locations",
+          "tableTo": "branches",
           "columnsFrom": [
             "branch_id"
           ],
-          "tableTo": "branches",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "custody_locations_created_by_staff_id_fk": {
           "name": "custody_locations_created_by_staff_id_fk",
           "tableFrom": "custody_locations",
+          "tableTo": "staff",
           "columnsFrom": [
             "created_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "custody_locations_branch_code": {
           "name": "custody_locations_branch_code",
+          "nullsNotDistinct": false,
           "columns": [
             "branch_id",
             "code"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -5768,9 +5768,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "gold_lots_holder_idx": {
           "name": "gold_lots_holder_idx",
@@ -5783,9 +5783,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "gold_lots_customer_idx": {
           "name": "gold_lots_customer_idx",
@@ -5798,9 +5798,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "gold_lots_branch_idx": {
           "name": "gold_lots_branch_idx",
@@ -5819,99 +5819,99 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "gold_lots_customer_id_customers_id_fk": {
           "name": "gold_lots_customer_id_customers_id_fk",
           "tableFrom": "gold_lots",
+          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
-          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "gold_lots_branch_id_branches_id_fk": {
           "name": "gold_lots_branch_id_branches_id_fk",
           "tableFrom": "gold_lots",
+          "tableTo": "branches",
           "columnsFrom": [
             "branch_id"
           ],
-          "tableTo": "branches",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "gold_lots_location_id_custody_locations_id_fk": {
           "name": "gold_lots_location_id_custody_locations_id_fk",
           "tableFrom": "gold_lots",
+          "tableTo": "custody_locations",
           "columnsFrom": [
             "location_id"
           ],
-          "tableTo": "custody_locations",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "gold_lots_holder_staff_id_staff_id_fk": {
           "name": "gold_lots_holder_staff_id_staff_id_fk",
           "tableFrom": "gold_lots",
+          "tableTo": "staff",
           "columnsFrom": [
             "holder_staff_id"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "gold_lots_frozen_by_staff_id_fk": {
           "name": "gold_lots_frozen_by_staff_id_fk",
           "tableFrom": "gold_lots",
+          "tableTo": "staff",
           "columnsFrom": [
             "frozen_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "gold_lots_created_by_staff_id_fk": {
           "name": "gold_lots_created_by_staff_id_fk",
           "tableFrom": "gold_lots",
+          "tableTo": "staff",
           "columnsFrom": [
             "created_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "gold_lots_lot_no_unique": {
           "name": "gold_lots_lot_no_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "lot_no"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -6117,9 +6117,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "jewels_lot_idx": {
           "name": "jewels_lot_idx",
@@ -6132,74 +6132,74 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "jewels_appraisal_id_appraisals_id_fk": {
           "name": "jewels_appraisal_id_appraisals_id_fk",
           "tableFrom": "jewels",
+          "tableTo": "appraisals",
           "columnsFrom": [
             "appraisal_id"
           ],
-          "tableTo": "appraisals",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "jewels_gold_lot_id_gold_lots_id_fk": {
           "name": "jewels_gold_lot_id_gold_lots_id_fk",
           "tableFrom": "jewels",
+          "tableTo": "gold_lots",
           "columnsFrom": [
             "gold_lot_id"
           ],
-          "tableTo": "gold_lots",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "jewels_released_by_request_id_requests_id_fk": {
           "name": "jewels_released_by_request_id_requests_id_fk",
           "tableFrom": "jewels",
+          "tableTo": "requests",
           "columnsFrom": [
             "released_by_request_id"
           ],
-          "tableTo": "requests",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "jewels_created_by_staff_id_fk": {
           "name": "jewels_created_by_staff_id_fk",
           "tableFrom": "jewels",
+          "tableTo": "staff",
           "columnsFrom": [
             "created_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "jewels_appraisal_line": {
           "name": "jewels_appraisal_line",
+          "nullsNotDistinct": false,
           "columns": [
             "appraisal_id",
             "line_no"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -6311,27 +6311,27 @@
         "document_template_versions_created_by_staff_id_fk": {
           "name": "document_template_versions_created_by_staff_id_fk",
           "tableFrom": "document_template_versions",
+          "tableTo": "staff",
           "columnsFrom": [
             "created_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "document_template_versions_key": {
           "name": "document_template_versions_key",
+          "nullsNotDistinct": false,
           "columns": [
             "kind",
             "language",
             "version"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -6394,28 +6394,28 @@
         "approval_chain_versions_request_type_request_types_code_fk": {
           "name": "approval_chain_versions_request_type_request_types_code_fk",
           "tableFrom": "approval_chain_versions",
+          "tableTo": "request_types",
           "columnsFrom": [
             "request_type"
           ],
-          "tableTo": "request_types",
           "columnsTo": [
             "code"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "approval_chain_versions_created_by_staff_id_fk": {
           "name": "approval_chain_versions_created_by_staff_id_fk",
           "tableFrom": "approval_chain_versions",
+          "tableTo": "staff",
           "columnsFrom": [
             "created_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -6542,75 +6542,75 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "approvals_request_id_requests_id_fk": {
           "name": "approvals_request_id_requests_id_fk",
           "tableFrom": "approvals",
+          "tableTo": "requests",
           "columnsFrom": [
             "request_id"
           ],
-          "tableTo": "requests",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "approvals_decided_by_staff_id_fk": {
           "name": "approvals_decided_by_staff_id_fk",
           "tableFrom": "approvals",
+          "tableTo": "staff",
           "columnsFrom": [
             "decided_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "approvals_raiser_staff_id_staff_id_fk": {
           "name": "approvals_raiser_staff_id_staff_id_fk",
           "tableFrom": "approvals",
+          "tableTo": "staff",
           "columnsFrom": [
             "raiser_staff_id"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "approvals_appraiser_staff_id_staff_id_fk": {
           "name": "approvals_appraiser_staff_id_staff_id_fk",
           "tableFrom": "approvals",
+          "tableTo": "staff",
           "columnsFrom": [
             "appraiser_staff_id"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "approvals_step": {
           "name": "approvals_step",
+          "nullsNotDistinct": false,
           "columns": [
             "request_id",
             "round",
             "step_code"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -6732,39 +6732,39 @@
         "request_history_request_id_requests_id_fk": {
           "name": "request_history_request_id_requests_id_fk",
           "tableFrom": "request_history",
+          "tableTo": "requests",
           "columnsFrom": [
             "request_id"
           ],
-          "tableTo": "requests",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "request_history_actor_staff_id_staff_id_fk": {
           "name": "request_history_actor_staff_id_staff_id_fk",
           "tableFrom": "request_history",
+          "tableTo": "staff",
           "columnsFrom": [
             "actor_staff_id"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "request_history_seq": {
           "name": "request_history_seq",
+          "nullsNotDistinct": false,
           "columns": [
             "request_id",
             "seq"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -7002,10 +7002,10 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"requests\".\"appraisal_id\" IS NOT NULL AND \"requests\".\"status\" IN ('PENDING', 'RETURNED')",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "requests_one_open_servicing_per_loan": {
           "name": "requests_one_open_servicing_per_loan",
@@ -7018,10 +7018,10 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"requests\".\"loan_id\" IS NOT NULL AND \"requests\".\"status\" IN ('PENDING', 'RETURNED') AND \"requests\".\"type\" IN ('LOAN_TOPUP', 'LOAN_PART_RELEASE', 'LOAN_RENEWAL', 'GOLD_PURCHASE')",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "requests_one_open_scheme_assign_per_loan": {
           "name": "requests_one_open_scheme_assign_per_loan",
@@ -7034,26 +7034,26 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"requests\".\"loan_id\" IS NOT NULL AND \"requests\".\"status\" IN ('PENDING', 'RETURNED') AND \"requests\".\"type\" = 'IMPORTED_SCHEME_ASSIGN'",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "requests_one_open_reversal_per_payment": {
           "name": "requests_one_open_reversal_per_payment",
           "columns": [
             {
               "expression": "(\"data\"->>'paymentId')",
-              "isExpression": true,
               "asc": true,
+              "isExpression": true,
               "nulls": "last"
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"requests\".\"status\" IN ('PENDING', 'RETURNED') AND \"requests\".\"type\" = 'PAYMENT_REVERSAL'",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "requests_loan_idx": {
           "name": "requests_loan_idx",
@@ -7066,9 +7066,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "requests_role_pending_idx": {
           "name": "requests_role_pending_idx",
@@ -7087,10 +7087,10 @@
             }
           ],
           "isUnique": false,
-          "with": {},
-          "method": "btree",
           "where": "\"requests\".\"status\" = 'PENDING'",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "requests_staff_pending_idx": {
           "name": "requests_staff_pending_idx",
@@ -7103,10 +7103,10 @@
             }
           ],
           "isUnique": false,
-          "with": {},
-          "method": "btree",
           "where": "\"requests\".\"status\" = 'PENDING'",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "requests_sla_idx": {
           "name": "requests_sla_idx",
@@ -7119,10 +7119,10 @@
             }
           ],
           "isUnique": false,
-          "with": {},
-          "method": "btree",
           "where": "\"requests\".\"status\" = 'PENDING'",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "requests_customer_idx": {
           "name": "requests_customer_idx",
@@ -7135,127 +7135,127 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "requests_type_request_types_code_fk": {
           "name": "requests_type_request_types_code_fk",
           "tableFrom": "requests",
+          "tableTo": "request_types",
           "columnsFrom": [
             "type"
           ],
-          "tableTo": "request_types",
           "columnsTo": [
             "code"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "requests_customer_id_customers_id_fk": {
           "name": "requests_customer_id_customers_id_fk",
           "tableFrom": "requests",
+          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
-          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "requests_branch_id_branches_id_fk": {
           "name": "requests_branch_id_branches_id_fk",
           "tableFrom": "requests",
+          "tableTo": "branches",
           "columnsFrom": [
             "branch_id"
           ],
-          "tableTo": "branches",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "requests_assignee_staff_id_staff_id_fk": {
           "name": "requests_assignee_staff_id_staff_id_fk",
           "tableFrom": "requests",
+          "tableTo": "staff",
           "columnsFrom": [
             "assignee_staff_id"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "requests_appraisal_id_appraisals_id_fk": {
           "name": "requests_appraisal_id_appraisals_id_fk",
           "tableFrom": "requests",
+          "tableTo": "appraisals",
           "columnsFrom": [
             "appraisal_id"
           ],
-          "tableTo": "appraisals",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "requests_loan_id_loans_id_fk": {
           "name": "requests_loan_id_loans_id_fk",
           "tableFrom": "requests",
+          "tableTo": "loans",
           "columnsFrom": [
             "loan_id"
           ],
-          "tableTo": "loans",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "requests_raised_by_staff_id_fk": {
           "name": "requests_raised_by_staff_id_fk",
           "tableFrom": "requests",
+          "tableTo": "staff",
           "columnsFrom": [
             "raised_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "requests_chain_fk": {
           "name": "requests_chain_fk",
           "tableFrom": "requests",
+          "tableTo": "approval_chain_versions",
           "columnsFrom": [
             "type",
             "chain_version"
           ],
-          "tableTo": "approval_chain_versions",
           "columnsTo": [
             "request_type",
             "version"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "requests_ref_unique": {
           "name": "requests_ref_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "ref"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -7397,51 +7397,51 @@
         "ledger_accounts_concern_id_concerns_id_fk": {
           "name": "ledger_accounts_concern_id_concerns_id_fk",
           "tableFrom": "ledger_accounts",
+          "tableTo": "concerns",
           "columnsFrom": [
             "concern_id"
           ],
-          "tableTo": "concerns",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "ledger_accounts_branch_id_branches_id_fk": {
           "name": "ledger_accounts_branch_id_branches_id_fk",
           "tableFrom": "ledger_accounts",
+          "tableTo": "branches",
           "columnsFrom": [
             "branch_id"
           ],
-          "tableTo": "branches",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "ledger_accounts_created_by_staff_id_fk": {
           "name": "ledger_accounts_created_by_staff_id_fk",
           "tableFrom": "ledger_accounts",
+          "tableTo": "staff",
           "columnsFrom": [
             "created_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "ledger_accounts_code_unique": {
           "name": "ledger_accounts_code_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "code"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -7540,9 +7540,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "ledger_entries_loan_idx": {
           "name": "ledger_entries_loan_idx",
@@ -7555,61 +7555,61 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "ledger_entries_transaction_id_ledger_transactions_id_fk": {
           "name": "ledger_entries_transaction_id_ledger_transactions_id_fk",
           "tableFrom": "ledger_entries",
+          "tableTo": "ledger_transactions",
           "columnsFrom": [
             "transaction_id"
           ],
-          "tableTo": "ledger_transactions",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "ledger_entries_account_id_ledger_accounts_id_fk": {
           "name": "ledger_entries_account_id_ledger_accounts_id_fk",
           "tableFrom": "ledger_entries",
+          "tableTo": "ledger_accounts",
           "columnsFrom": [
             "account_id"
           ],
-          "tableTo": "ledger_accounts",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "ledger_entries_loan_id_loans_id_fk": {
           "name": "ledger_entries_loan_id_loans_id_fk",
           "tableFrom": "ledger_entries",
+          "tableTo": "loans",
           "columnsFrom": [
             "loan_id"
           ],
-          "tableTo": "loans",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "ledger_entries_line": {
           "name": "ledger_entries_line",
+          "nullsNotDistinct": false,
           "columns": [
             "transaction_id",
             "line_no"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -7742,10 +7742,10 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"ledger_transactions\".\"kind\" = 'DISBURSAL'",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "ledger_transactions_one_opening_per_source": {
           "name": "ledger_transactions_one_opening_per_source",
@@ -7764,10 +7764,10 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"ledger_transactions\".\"kind\" = 'OPENING_BALANCE'",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "ledger_transactions_one_posting_per_source": {
           "name": "ledger_transactions_one_posting_per_source",
@@ -7792,10 +7792,10 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"ledger_transactions\".\"source_id\" IS NOT NULL AND \"ledger_transactions\".\"kind\" NOT IN ('DISBURSAL', 'REVERSAL', 'ADJUSTMENT', 'OPENING_BALANCE', 'WAIVER')",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "ledger_transactions_loan_idx": {
           "name": "ledger_transactions_loan_idx",
@@ -7808,9 +7808,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "ledger_transactions_date_idx": {
           "name": "ledger_transactions_date_idx",
@@ -7823,93 +7823,93 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "ledger_transactions_branch_id_branches_id_fk": {
           "name": "ledger_transactions_branch_id_branches_id_fk",
           "tableFrom": "ledger_transactions",
+          "tableTo": "branches",
           "columnsFrom": [
             "branch_id"
           ],
-          "tableTo": "branches",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "ledger_transactions_concern_id_concerns_id_fk": {
           "name": "ledger_transactions_concern_id_concerns_id_fk",
           "tableFrom": "ledger_transactions",
+          "tableTo": "concerns",
           "columnsFrom": [
             "concern_id"
           ],
-          "tableTo": "concerns",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "ledger_transactions_loan_id_loans_id_fk": {
           "name": "ledger_transactions_loan_id_loans_id_fk",
           "tableFrom": "ledger_transactions",
+          "tableTo": "loans",
           "columnsFrom": [
             "loan_id"
           ],
-          "tableTo": "loans",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "ledger_transactions_reverses_id_ledger_transactions_id_fk": {
           "name": "ledger_transactions_reverses_id_ledger_transactions_id_fk",
           "tableFrom": "ledger_transactions",
+          "tableTo": "ledger_transactions",
           "columnsFrom": [
             "reverses_id"
           ],
-          "tableTo": "ledger_transactions",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "ledger_transactions_posted_by_staff_id_fk": {
           "name": "ledger_transactions_posted_by_staff_id_fk",
           "tableFrom": "ledger_transactions",
+          "tableTo": "staff",
           "columnsFrom": [
             "posted_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "ledger_transactions_txn_no_unique": {
           "name": "ledger_transactions_txn_no_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "txn_no"
-          ],
-          "nullsNotDistinct": false
+          ]
         },
         "ledger_transactions_reverses_id_unique": {
           "name": "ledger_transactions_reverses_id_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "reverses_id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -8128,26 +8128,26 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"payouts\".\"status\" <> 'CANCELLED'",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "payouts_reference_once": {
           "name": "payouts_reference_once",
           "columns": [
             {
               "expression": "upper(\"reference\")",
-              "isExpression": true,
               "asc": true,
+              "isExpression": true,
               "nulls": "last"
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"payouts\".\"mode\" <> 'CASH' AND \"payouts\".\"status\" <> 'CANCELLED'",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "payouts_status_idx": {
           "name": "payouts_status_idx",
@@ -8166,185 +8166,185 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "payouts_request_id_requests_id_fk": {
           "name": "payouts_request_id_requests_id_fk",
           "tableFrom": "payouts",
+          "tableTo": "requests",
           "columnsFrom": [
             "request_id"
           ],
-          "tableTo": "requests",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "payouts_customer_id_customers_id_fk": {
           "name": "payouts_customer_id_customers_id_fk",
           "tableFrom": "payouts",
+          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
-          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "payouts_branch_id_branches_id_fk": {
           "name": "payouts_branch_id_branches_id_fk",
           "tableFrom": "payouts",
+          "tableTo": "branches",
           "columnsFrom": [
             "branch_id"
           ],
-          "tableTo": "branches",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "payouts_loan_id_loans_id_fk": {
           "name": "payouts_loan_id_loans_id_fk",
           "tableFrom": "payouts",
+          "tableTo": "loans",
           "columnsFrom": [
             "loan_id"
           ],
-          "tableTo": "loans",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "payouts_proof_document_id_documents_id_fk": {
           "name": "payouts_proof_document_id_documents_id_fk",
           "tableFrom": "payouts",
+          "tableTo": "documents",
           "columnsFrom": [
             "proof_document_id"
           ],
-          "tableTo": "documents",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "payouts_source_account_id_ledger_accounts_id_fk": {
           "name": "payouts_source_account_id_ledger_accounts_id_fk",
           "tableFrom": "payouts",
+          "tableTo": "ledger_accounts",
           "columnsFrom": [
             "source_account_id"
           ],
-          "tableTo": "ledger_accounts",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "payouts_beneficiary_kyc_secret_id_kyc_secrets_id_fk": {
           "name": "payouts_beneficiary_kyc_secret_id_kyc_secrets_id_fk",
           "tableFrom": "payouts",
+          "tableTo": "kyc_secrets",
           "columnsFrom": [
             "beneficiary_kyc_secret_id"
           ],
-          "tableTo": "kyc_secrets",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "payouts_beneficiary_upi_secret_id_kyc_secrets_id_fk": {
           "name": "payouts_beneficiary_upi_secret_id_kyc_secrets_id_fk",
           "tableFrom": "payouts",
+          "tableTo": "kyc_secrets",
           "columnsFrom": [
             "beneficiary_upi_secret_id"
           ],
-          "tableTo": "kyc_secrets",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "payouts_prepared_by_staff_id_fk": {
           "name": "payouts_prepared_by_staff_id_fk",
           "tableFrom": "payouts",
+          "tableTo": "staff",
           "columnsFrom": [
             "prepared_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "payouts_checked_by_staff_id_fk": {
           "name": "payouts_checked_by_staff_id_fk",
           "tableFrom": "payouts",
+          "tableTo": "staff",
           "columnsFrom": [
             "checked_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "payouts_cancelled_by_staff_id_fk": {
           "name": "payouts_cancelled_by_staff_id_fk",
           "tableFrom": "payouts",
+          "tableTo": "staff",
           "columnsFrom": [
             "cancelled_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "payouts_ledger_transaction_id_ledger_transactions_id_fk": {
           "name": "payouts_ledger_transaction_id_ledger_transactions_id_fk",
           "tableFrom": "payouts",
+          "tableTo": "ledger_transactions",
           "columnsFrom": [
             "ledger_transaction_id"
           ],
-          "tableTo": "ledger_transactions",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "payouts_ledger_transaction_id_unique": {
           "name": "payouts_ledger_transaction_id_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "ledger_transaction_id"
-          ],
-          "nullsNotDistinct": false
+          ]
         },
         "payouts_request_round": {
           "name": "payouts_request_round",
+          "nullsNotDistinct": false,
           "columns": [
             "request_id",
             "request_round"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -8496,9 +8496,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "generated_documents_one_per_source": {
           "name": "generated_documents_one_per_source",
@@ -8523,87 +8523,87 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"generated_documents\".\"source_id\" IS NOT NULL",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
         "generated_documents_document_id_documents_id_fk": {
           "name": "generated_documents_document_id_documents_id_fk",
           "tableFrom": "generated_documents",
+          "tableTo": "documents",
           "columnsFrom": [
             "document_id"
           ],
-          "tableTo": "documents",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "generated_documents_template_version_id_document_template_versions_id_fk": {
           "name": "generated_documents_template_version_id_document_template_versions_id_fk",
           "tableFrom": "generated_documents",
+          "tableTo": "document_template_versions",
           "columnsFrom": [
             "template_version_id"
           ],
-          "tableTo": "document_template_versions",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "generated_documents_appraisal_id_appraisals_id_fk": {
           "name": "generated_documents_appraisal_id_appraisals_id_fk",
           "tableFrom": "generated_documents",
+          "tableTo": "appraisals",
           "columnsFrom": [
             "appraisal_id"
           ],
-          "tableTo": "appraisals",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "generated_documents_payout_id_payouts_id_fk": {
           "name": "generated_documents_payout_id_payouts_id_fk",
           "tableFrom": "generated_documents",
+          "tableTo": "payouts",
           "columnsFrom": [
             "payout_id"
           ],
-          "tableTo": "payouts",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "generated_documents_generated_by_staff_id_fk": {
           "name": "generated_documents_generated_by_staff_id_fk",
           "tableFrom": "generated_documents",
+          "tableTo": "staff",
           "columnsFrom": [
             "generated_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "generated_documents_document_id_unique": {
           "name": "generated_documents_document_id_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "document_id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -8693,25 +8693,25 @@
             }
           ],
           "isUnique": false,
-          "with": {},
-          "method": "btree",
           "where": "\"loan_document_jobs\".\"done_at\" IS NULL",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
         "loan_document_jobs_loan_id_loans_id_fk": {
           "name": "loan_document_jobs_loan_id_loans_id_fk",
           "tableFrom": "loan_document_jobs",
+          "tableTo": "loans",
           "columnsFrom": [
             "loan_id"
           ],
-          "tableTo": "loans",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -8957,9 +8957,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "custody_events_to_staff_idx": {
           "name": "custody_events_to_staff_idx",
@@ -8972,139 +8972,139 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "custody_events_lot_id_gold_lots_id_fk": {
           "name": "custody_events_lot_id_gold_lots_id_fk",
           "tableFrom": "custody_events",
+          "tableTo": "gold_lots",
           "columnsFrom": [
             "lot_id"
           ],
-          "tableTo": "gold_lots",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "custody_events_handover_id_custody_handovers_id_fk": {
           "name": "custody_events_handover_id_custody_handovers_id_fk",
           "tableFrom": "custody_events",
+          "tableTo": "custody_handovers",
           "columnsFrom": [
             "handover_id"
           ],
-          "tableTo": "custody_handovers",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "custody_events_audit_item_id_locker_audit_items_id_fk": {
           "name": "custody_events_audit_item_id_locker_audit_items_id_fk",
           "tableFrom": "custody_events",
+          "tableTo": "locker_audit_items",
           "columnsFrom": [
             "audit_item_id"
           ],
-          "tableTo": "locker_audit_items",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "custody_events_offline_action_id_custody_offline_actions_id_fk": {
           "name": "custody_events_offline_action_id_custody_offline_actions_id_fk",
           "tableFrom": "custody_events",
+          "tableTo": "custody_offline_actions",
           "columnsFrom": [
             "offline_action_id"
           ],
-          "tableTo": "custody_offline_actions",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "custody_events_from_location_id_custody_locations_id_fk": {
           "name": "custody_events_from_location_id_custody_locations_id_fk",
           "tableFrom": "custody_events",
+          "tableTo": "custody_locations",
           "columnsFrom": [
             "from_location_id"
           ],
-          "tableTo": "custody_locations",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "custody_events_from_staff_id_staff_id_fk": {
           "name": "custody_events_from_staff_id_staff_id_fk",
           "tableFrom": "custody_events",
+          "tableTo": "staff",
           "columnsFrom": [
             "from_staff_id"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "custody_events_to_location_id_custody_locations_id_fk": {
           "name": "custody_events_to_location_id_custody_locations_id_fk",
           "tableFrom": "custody_events",
+          "tableTo": "custody_locations",
           "columnsFrom": [
             "to_location_id"
           ],
-          "tableTo": "custody_locations",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "custody_events_to_staff_id_staff_id_fk": {
           "name": "custody_events_to_staff_id_staff_id_fk",
           "tableFrom": "custody_events",
+          "tableTo": "staff",
           "columnsFrom": [
             "to_staff_id"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "custody_events_recorded_by_staff_id_fk": {
           "name": "custody_events_recorded_by_staff_id_fk",
           "tableFrom": "custody_events",
+          "tableTo": "staff",
           "columnsFrom": [
             "recorded_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "custody_events_lot_seq": {
           "name": "custody_events_lot_seq",
+          "nullsNotDistinct": false,
           "columns": [
             "lot_id",
             "seq"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -9403,10 +9403,10 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"custody_handovers\".\"status\" = 'PENDING_RECEIPT'",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "custody_handovers_to_idx": {
           "name": "custody_handovers_to_idx",
@@ -9425,9 +9425,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "custody_handovers_from_idx": {
           "name": "custody_handovers_from_idx",
@@ -9446,132 +9446,132 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "custody_handovers_lot_id_gold_lots_id_fk": {
           "name": "custody_handovers_lot_id_gold_lots_id_fk",
           "tableFrom": "custody_handovers",
+          "tableTo": "gold_lots",
           "columnsFrom": [
             "lot_id"
           ],
-          "tableTo": "gold_lots",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "custody_handovers_from_location_id_custody_locations_id_fk": {
           "name": "custody_handovers_from_location_id_custody_locations_id_fk",
           "tableFrom": "custody_handovers",
+          "tableTo": "custody_locations",
           "columnsFrom": [
             "from_location_id"
           ],
-          "tableTo": "custody_locations",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "custody_handovers_from_staff_id_staff_id_fk": {
           "name": "custody_handovers_from_staff_id_staff_id_fk",
           "tableFrom": "custody_handovers",
+          "tableTo": "staff",
           "columnsFrom": [
             "from_staff_id"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "custody_handovers_to_location_id_custody_locations_id_fk": {
           "name": "custody_handovers_to_location_id_custody_locations_id_fk",
           "tableFrom": "custody_handovers",
+          "tableTo": "custody_locations",
           "columnsFrom": [
             "to_location_id"
           ],
-          "tableTo": "custody_locations",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "custody_handovers_to_staff_id_staff_id_fk": {
           "name": "custody_handovers_to_staff_id_staff_id_fk",
           "tableFrom": "custody_handovers",
+          "tableTo": "staff",
           "columnsFrom": [
             "to_staff_id"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "custody_handovers_received_by_staff_id_fk": {
           "name": "custody_handovers_received_by_staff_id_fk",
           "tableFrom": "custody_handovers",
+          "tableTo": "staff",
           "columnsFrom": [
             "received_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "custody_handovers_receive_event_id_custody_events_id_fk": {
           "name": "custody_handovers_receive_event_id_custody_events_id_fk",
           "tableFrom": "custody_handovers",
+          "tableTo": "custody_events",
           "columnsFrom": [
             "receive_event_id"
           ],
-          "tableTo": "custody_events",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "custody_handovers_cancelled_by_staff_id_fk": {
           "name": "custody_handovers_cancelled_by_staff_id_fk",
           "tableFrom": "custody_handovers",
+          "tableTo": "staff",
           "columnsFrom": [
             "cancelled_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "custody_handovers_ref_unique": {
           "name": "custody_handovers_ref_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "ref"
-          ],
-          "nullsNotDistinct": false
+          ]
         },
         "custody_handovers_client_action_id_unique": {
           "name": "custody_handovers_client_action_id_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "client_action_id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -9731,9 +9731,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "custody_offline_actions_conflicts_idx": {
           "name": "custody_offline_actions_conflicts_idx",
@@ -9746,64 +9746,64 @@
             }
           ],
           "isUnique": false,
-          "with": {},
-          "method": "btree",
           "where": "\"custody_offline_actions\".\"result\" = 'CONFLICT'",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
         "custody_offline_actions_staff_id_staff_id_fk": {
           "name": "custody_offline_actions_staff_id_staff_id_fk",
           "tableFrom": "custody_offline_actions",
+          "tableTo": "staff",
           "columnsFrom": [
             "staff_id"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "custody_offline_actions_lot_id_gold_lots_id_fk": {
           "name": "custody_offline_actions_lot_id_gold_lots_id_fk",
           "tableFrom": "custody_offline_actions",
+          "tableTo": "gold_lots",
           "columnsFrom": [
             "lot_id"
           ],
-          "tableTo": "gold_lots",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "custody_offline_actions_resulting_handover_id_custody_handovers_id_fk": {
           "name": "custody_offline_actions_resulting_handover_id_custody_handovers_id_fk",
           "tableFrom": "custody_offline_actions",
+          "tableTo": "custody_handovers",
           "columnsFrom": [
             "resulting_handover_id"
           ],
-          "tableTo": "custody_handovers",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "custody_offline_actions_resulting_event_id_custody_events_id_fk": {
           "name": "custody_offline_actions_resulting_event_id_custody_events_id_fk",
           "tableFrom": "custody_offline_actions",
+          "tableTo": "custody_events",
           "columnsFrom": [
             "resulting_event_id"
           ],
-          "tableTo": "custody_events",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -9856,28 +9856,28 @@
         "custody_sync_resolutions_offline_action_id_custody_offline_actions_id_fk": {
           "name": "custody_sync_resolutions_offline_action_id_custody_offline_actions_id_fk",
           "tableFrom": "custody_sync_resolutions",
+          "tableTo": "custody_offline_actions",
           "columnsFrom": [
             "offline_action_id"
           ],
-          "tableTo": "custody_offline_actions",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "custody_sync_resolutions_resolved_by_staff_id_fk": {
           "name": "custody_sync_resolutions_resolved_by_staff_id_fk",
           "tableFrom": "custody_sync_resolutions",
+          "tableTo": "staff",
           "columnsFrom": [
             "resolved_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -10003,37 +10003,37 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "custody_transit_pings_staff_id_staff_id_fk": {
           "name": "custody_transit_pings_staff_id_staff_id_fk",
           "tableFrom": "custody_transit_pings",
+          "tableTo": "staff",
           "columnsFrom": [
             "staff_id"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "custody_transit_pings_offline_action_id_custody_offline_actions_id_fk": {
           "name": "custody_transit_pings_offline_action_id_custody_offline_actions_id_fk",
           "tableFrom": "custody_transit_pings",
+          "tableTo": "custody_offline_actions",
           "columnsFrom": [
             "offline_action_id"
           ],
-          "tableTo": "custody_offline_actions",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -10216,102 +10216,102 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "gold_lot_changes_lot_id_gold_lots_id_fk": {
           "name": "gold_lot_changes_lot_id_gold_lots_id_fk",
           "tableFrom": "gold_lot_changes",
+          "tableTo": "gold_lots",
           "columnsFrom": [
             "lot_id"
           ],
-          "tableTo": "gold_lots",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "gold_lot_changes_loan_from_id_loans_id_fk": {
           "name": "gold_lot_changes_loan_from_id_loans_id_fk",
           "tableFrom": "gold_lot_changes",
+          "tableTo": "loans",
           "columnsFrom": [
             "loan_from_id"
           ],
-          "tableTo": "loans",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "gold_lot_changes_loan_to_id_loans_id_fk": {
           "name": "gold_lot_changes_loan_to_id_loans_id_fk",
           "tableFrom": "gold_lot_changes",
+          "tableTo": "loans",
           "columnsFrom": [
             "loan_to_id"
           ],
-          "tableTo": "loans",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "gold_lot_changes_request_id_requests_id_fk": {
           "name": "gold_lot_changes_request_id_requests_id_fk",
           "tableFrom": "gold_lot_changes",
+          "tableTo": "requests",
           "columnsFrom": [
             "request_id"
           ],
-          "tableTo": "requests",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "gold_lot_changes_unfreeze_request_id_gold_lot_unfreeze_requests_id_fk": {
           "name": "gold_lot_changes_unfreeze_request_id_gold_lot_unfreeze_requests_id_fk",
           "tableFrom": "gold_lot_changes",
+          "tableTo": "gold_lot_unfreeze_requests",
           "columnsFrom": [
             "unfreeze_request_id"
           ],
-          "tableTo": "gold_lot_unfreeze_requests",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "gold_lot_changes_recorded_by_staff_id_fk": {
           "name": "gold_lot_changes_recorded_by_staff_id_fk",
           "tableFrom": "gold_lot_changes",
+          "tableTo": "staff",
           "columnsFrom": [
             "recorded_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "gold_lot_changes_confirmed_by_staff_id_fk": {
           "name": "gold_lot_changes_confirmed_by_staff_id_fk",
           "tableFrom": "gold_lot_changes",
+          "tableTo": "staff",
           "columnsFrom": [
             "confirmed_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -10466,10 +10466,10 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"gold_lot_freezes\".\"unfrozen_at\" IS NULL",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "gold_lot_freezes_lot_idx": {
           "name": "gold_lot_freezes_lot_idx",
@@ -10482,115 +10482,115 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "gold_lot_freezes_lot_id_gold_lots_id_fk": {
           "name": "gold_lot_freezes_lot_id_gold_lots_id_fk",
           "tableFrom": "gold_lot_freezes",
+          "tableTo": "gold_lots",
           "columnsFrom": [
             "lot_id"
           ],
-          "tableTo": "gold_lots",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "gold_lot_freezes_event_id_custody_events_id_fk": {
           "name": "gold_lot_freezes_event_id_custody_events_id_fk",
           "tableFrom": "gold_lot_freezes",
+          "tableTo": "custody_events",
           "columnsFrom": [
             "event_id"
           ],
-          "tableTo": "custody_events",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "gold_lot_freezes_handover_id_custody_handovers_id_fk": {
           "name": "gold_lot_freezes_handover_id_custody_handovers_id_fk",
           "tableFrom": "gold_lot_freezes",
+          "tableTo": "custody_handovers",
           "columnsFrom": [
             "handover_id"
           ],
-          "tableTo": "custody_handovers",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "gold_lot_freezes_audit_item_id_locker_audit_items_id_fk": {
           "name": "gold_lot_freezes_audit_item_id_locker_audit_items_id_fk",
           "tableFrom": "gold_lot_freezes",
+          "tableTo": "locker_audit_items",
           "columnsFrom": [
             "audit_item_id"
           ],
-          "tableTo": "locker_audit_items",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "gold_lot_freezes_offline_action_id_custody_offline_actions_id_fk": {
           "name": "gold_lot_freezes_offline_action_id_custody_offline_actions_id_fk",
           "tableFrom": "gold_lot_freezes",
+          "tableTo": "custody_offline_actions",
           "columnsFrom": [
             "offline_action_id"
           ],
-          "tableTo": "custody_offline_actions",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "gold_lot_freezes_raised_by_staff_id_fk": {
           "name": "gold_lot_freezes_raised_by_staff_id_fk",
           "tableFrom": "gold_lot_freezes",
+          "tableTo": "staff",
           "columnsFrom": [
             "raised_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "gold_lot_freezes_verification_designated_by_staff_id_fk": {
           "name": "gold_lot_freezes_verification_designated_by_staff_id_fk",
           "tableFrom": "gold_lot_freezes",
+          "tableTo": "staff",
           "columnsFrom": [
             "verification_designated_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "gold_lot_freezes_unfrozen_by_request_id_gold_lot_unfreeze_requests_id_fk": {
           "name": "gold_lot_freezes_unfrozen_by_request_id_gold_lot_unfreeze_requests_id_fk",
           "tableFrom": "gold_lot_freezes",
+          "tableTo": "gold_lot_unfreeze_requests",
           "columnsFrom": [
             "unfrozen_by_request_id"
           ],
-          "tableTo": "gold_lot_unfreeze_requests",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -10678,34 +10678,34 @@
         "gold_lot_opening_lines_opening_id_gold_lot_openings_id_fk": {
           "name": "gold_lot_opening_lines_opening_id_gold_lot_openings_id_fk",
           "tableFrom": "gold_lot_opening_lines",
+          "tableTo": "gold_lot_openings",
           "columnsFrom": [
             "opening_id"
           ],
-          "tableTo": "gold_lot_openings",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "gold_lot_opening_lines_line": {
           "name": "gold_lot_opening_lines_line",
+          "nullsNotDistinct": false,
           "columns": [
             "opening_id",
             "line_no"
-          ],
-          "nullsNotDistinct": false
+          ]
         },
         "gold_lot_opening_lines_purity": {
           "name": "gold_lot_opening_lines_purity",
+          "nullsNotDistinct": false,
           "columns": [
             "opening_id",
             "purity_ppt"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -10853,77 +10853,77 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"gold_lot_openings\".\"status\" <> 'REJECTED'",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
         "gold_lot_openings_loan_id_loans_id_fk": {
           "name": "gold_lot_openings_loan_id_loans_id_fk",
           "tableFrom": "gold_lot_openings",
+          "tableTo": "loans",
           "columnsFrom": [
             "loan_id"
           ],
-          "tableTo": "loans",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "gold_lot_openings_branch_id_branches_id_fk": {
           "name": "gold_lot_openings_branch_id_branches_id_fk",
           "tableFrom": "gold_lot_openings",
+          "tableTo": "branches",
           "columnsFrom": [
             "branch_id"
           ],
-          "tableTo": "branches",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "gold_lot_openings_registered_by_staff_id_fk": {
           "name": "gold_lot_openings_registered_by_staff_id_fk",
           "tableFrom": "gold_lot_openings",
+          "tableTo": "staff",
           "columnsFrom": [
             "registered_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "gold_lot_openings_decided_by_staff_id_fk": {
           "name": "gold_lot_openings_decided_by_staff_id_fk",
           "tableFrom": "gold_lot_openings",
+          "tableTo": "staff",
           "columnsFrom": [
             "decided_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "gold_lot_openings_lot_id_gold_lots_id_fk": {
           "name": "gold_lot_openings_lot_id_gold_lots_id_fk",
           "tableFrom": "gold_lot_openings",
+          "tableTo": "gold_lots",
           "columnsFrom": [
             "lot_id"
           ],
-          "tableTo": "gold_lots",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -11066,64 +11066,64 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"gold_lot_unfreeze_requests\".\"decision\" IS NULL",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
         "gold_lot_unfreeze_requests_freeze_id_gold_lot_freezes_id_fk": {
           "name": "gold_lot_unfreeze_requests_freeze_id_gold_lot_freezes_id_fk",
           "tableFrom": "gold_lot_unfreeze_requests",
+          "tableTo": "gold_lot_freezes",
           "columnsFrom": [
             "freeze_id"
           ],
-          "tableTo": "gold_lot_freezes",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "gold_lot_unfreeze_requests_proposed_by_staff_id_fk": {
           "name": "gold_lot_unfreeze_requests_proposed_by_staff_id_fk",
           "tableFrom": "gold_lot_unfreeze_requests",
+          "tableTo": "staff",
           "columnsFrom": [
             "proposed_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "gold_lot_unfreeze_requests_verification_event_id_custody_events_id_fk": {
           "name": "gold_lot_unfreeze_requests_verification_event_id_custody_events_id_fk",
           "tableFrom": "gold_lot_unfreeze_requests",
+          "tableTo": "custody_events",
           "columnsFrom": [
             "verification_event_id"
           ],
-          "tableTo": "custody_events",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "gold_lot_unfreeze_requests_decided_by_staff_id_fk": {
           "name": "gold_lot_unfreeze_requests_decided_by_staff_id_fk",
           "tableFrom": "gold_lot_unfreeze_requests",
+          "tableTo": "staff",
           "columnsFrom": [
             "decided_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -11289,15 +11289,15 @@
             },
             {
               "expression": "coalesce(\"trigger_ref\", '')",
-              "isExpression": true,
               "asc": true,
+              "isExpression": true,
               "nulls": "last"
             }
           ],
           "isUnique": true,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {},
@@ -11440,54 +11440,54 @@
         "insurance_policies_branch_id_branches_id_fk": {
           "name": "insurance_policies_branch_id_branches_id_fk",
           "tableFrom": "insurance_policies",
+          "tableTo": "branches",
           "columnsFrom": [
             "branch_id"
           ],
-          "tableTo": "branches",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "insurance_policies_replaces_policy_id_insurance_policies_id_fk": {
           "name": "insurance_policies_replaces_policy_id_insurance_policies_id_fk",
           "tableFrom": "insurance_policies",
+          "tableTo": "insurance_policies",
           "columnsFrom": [
             "replaces_policy_id"
           ],
-          "tableTo": "insurance_policies",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "insurance_policies_withdrawn_by_staff_id_fk": {
           "name": "insurance_policies_withdrawn_by_staff_id_fk",
           "tableFrom": "insurance_policies",
+          "tableTo": "staff",
           "columnsFrom": [
             "withdrawn_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "insurance_policies_created_by_staff_id_fk": {
           "name": "insurance_policies_created_by_staff_id_fk",
           "tableFrom": "insurance_policies",
+          "tableTo": "staff",
           "columnsFrom": [
             "created_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -11898,72 +11898,72 @@
         "locker_audits_branch_id_branches_id_fk": {
           "name": "locker_audits_branch_id_branches_id_fk",
           "tableFrom": "locker_audits",
+          "tableTo": "branches",
           "columnsFrom": [
             "branch_id"
           ],
-          "tableTo": "branches",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "locker_audits_started_by_staff_id_fk": {
           "name": "locker_audits_started_by_staff_id_fk",
           "tableFrom": "locker_audits",
+          "tableTo": "staff",
           "columnsFrom": [
             "started_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "locker_audits_second_person_id_staff_id_fk": {
           "name": "locker_audits_second_person_id_staff_id_fk",
           "tableFrom": "locker_audits",
+          "tableTo": "staff",
           "columnsFrom": [
             "second_person_id"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "locker_audits_cancelled_by_staff_id_fk": {
           "name": "locker_audits_cancelled_by_staff_id_fk",
           "tableFrom": "locker_audits",
+          "tableTo": "staff",
           "columnsFrom": [
             "cancelled_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "locker_audits_ref_unique": {
           "name": "locker_audits_ref_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "ref"
-          ],
-          "nullsNotDistinct": false
+          ]
         },
         "locker_audits_branch_period": {
           "name": "locker_audits_branch_period",
+          "nullsNotDistinct": false,
           "columns": [
             "branch_id",
             "period_key"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -12103,9 +12103,9 @@
             }
           ],
           "isUnique": true,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "customer_credit_entries_customer_idx": {
           "name": "customer_credit_entries_customer_idx",
@@ -12124,76 +12124,76 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "customer_credit_entries_customer_id_customers_id_fk": {
           "name": "customer_credit_entries_customer_id_customers_id_fk",
           "tableFrom": "customer_credit_entries",
+          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
-          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "customer_credit_entries_concern_id_concerns_id_fk": {
           "name": "customer_credit_entries_concern_id_concerns_id_fk",
           "tableFrom": "customer_credit_entries",
+          "tableTo": "concerns",
           "columnsFrom": [
             "concern_id"
           ],
-          "tableTo": "concerns",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "customer_credit_entries_loan_id_loans_id_fk": {
           "name": "customer_credit_entries_loan_id_loans_id_fk",
           "tableFrom": "customer_credit_entries",
+          "tableTo": "loans",
           "columnsFrom": [
             "loan_id"
           ],
-          "tableTo": "loans",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "customer_credit_entries_ledger_transaction_id_ledger_transactions_id_fk": {
           "name": "customer_credit_entries_ledger_transaction_id_ledger_transactions_id_fk",
           "tableFrom": "customer_credit_entries",
+          "tableTo": "ledger_transactions",
           "columnsFrom": [
             "ledger_transaction_id"
           ],
-          "tableTo": "ledger_transactions",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "customer_credit_entries_created_by_staff_id_fk": {
           "name": "customer_credit_entries_created_by_staff_id_fk",
           "tableFrom": "customer_credit_entries",
+          "tableTo": "staff",
           "columnsFrom": [
             "created_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -12323,9 +12323,9 @@
             }
           ],
           "isUnique": true,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "document_jobs_pending_idx": {
           "name": "document_jobs_pending_idx",
@@ -12338,51 +12338,51 @@
             }
           ],
           "isUnique": false,
-          "with": {},
-          "method": "btree",
           "where": "\"document_jobs\".\"done_at\" IS NULL",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
         "document_jobs_loan_id_loans_id_fk": {
           "name": "document_jobs_loan_id_loans_id_fk",
           "tableFrom": "document_jobs",
+          "tableTo": "loans",
           "columnsFrom": [
             "loan_id"
           ],
-          "tableTo": "loans",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "document_jobs_customer_id_customers_id_fk": {
           "name": "document_jobs_customer_id_customers_id_fk",
           "tableFrom": "document_jobs",
+          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
-          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "document_jobs_document_id_documents_id_fk": {
           "name": "document_jobs_document_id_documents_id_fk",
           "tableFrom": "document_jobs",
+          "tableTo": "documents",
           "columnsFrom": [
             "document_id"
           ],
-          "tableTo": "documents",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -12463,26 +12463,26 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "emi_instalments_schedule_fk": {
           "name": "emi_instalments_schedule_fk",
           "tableFrom": "emi_instalments",
+          "tableTo": "emi_schedules",
           "columnsFrom": [
             "loan_id",
             "schedule_version"
           ],
-          "tableTo": "emi_schedules",
           "columnsTo": [
             "loan_id",
             "version"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -12579,28 +12579,28 @@
         "emi_schedules_loan_id_loans_id_fk": {
           "name": "emi_schedules_loan_id_loans_id_fk",
           "tableFrom": "emi_schedules",
+          "tableTo": "loans",
           "columnsFrom": [
             "loan_id"
           ],
-          "tableTo": "loans",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "emi_schedules_created_by_staff_id_fk": {
           "name": "emi_schedules_created_by_staff_id_fk",
           "tableFrom": "emi_schedules",
+          "tableTo": "staff",
           "columnsFrom": [
             "created_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -12850,10 +12850,10 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"gold_purchases\".\"appraisal_id\" IS NOT NULL AND \"gold_purchases\".\"status\" <> 'CANCELLED'",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "gold_purchases_one_per_loan": {
           "name": "gold_purchases_one_per_loan",
@@ -12866,10 +12866,10 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"gold_purchases\".\"source_loan_id\" IS NOT NULL AND \"gold_purchases\".\"status\" <> 'CANCELLED'",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "gold_purchases_status_idx": {
           "name": "gold_purchases_status_idx",
@@ -12888,211 +12888,211 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "gold_purchases_customer_id_customers_id_fk": {
           "name": "gold_purchases_customer_id_customers_id_fk",
           "tableFrom": "gold_purchases",
+          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
-          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "gold_purchases_branch_id_branches_id_fk": {
           "name": "gold_purchases_branch_id_branches_id_fk",
           "tableFrom": "gold_purchases",
+          "tableTo": "branches",
           "columnsFrom": [
             "branch_id"
           ],
-          "tableTo": "branches",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "gold_purchases_appraisal_id_appraisals_id_fk": {
           "name": "gold_purchases_appraisal_id_appraisals_id_fk",
           "tableFrom": "gold_purchases",
+          "tableTo": "appraisals",
           "columnsFrom": [
             "appraisal_id"
           ],
-          "tableTo": "appraisals",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "gold_purchases_source_loan_id_loans_id_fk": {
           "name": "gold_purchases_source_loan_id_loans_id_fk",
           "tableFrom": "gold_purchases",
+          "tableTo": "loans",
           "columnsFrom": [
             "source_loan_id"
           ],
-          "tableTo": "loans",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "gold_purchases_lot_id_gold_lots_id_fk": {
           "name": "gold_purchases_lot_id_gold_lots_id_fk",
           "tableFrom": "gold_purchases",
+          "tableTo": "gold_lots",
           "columnsFrom": [
             "lot_id"
           ],
-          "tableTo": "gold_lots",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "gold_purchases_consent_document_id_documents_id_fk": {
           "name": "gold_purchases_consent_document_id_documents_id_fk",
           "tableFrom": "gold_purchases",
+          "tableTo": "documents",
           "columnsFrom": [
             "consent_document_id"
           ],
-          "tableTo": "documents",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "gold_purchases_consent_uploaded_by_staff_id_fk": {
           "name": "gold_purchases_consent_uploaded_by_staff_id_fk",
           "tableFrom": "gold_purchases",
+          "tableTo": "staff",
           "columnsFrom": [
             "consent_uploaded_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "gold_purchases_consent_confirmed_by_staff_id_fk": {
           "name": "gold_purchases_consent_confirmed_by_staff_id_fk",
           "tableFrom": "gold_purchases",
+          "tableTo": "staff",
           "columnsFrom": [
             "consent_confirmed_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "gold_purchases_request_id_requests_id_fk": {
           "name": "gold_purchases_request_id_requests_id_fk",
           "tableFrom": "gold_purchases",
+          "tableTo": "requests",
           "columnsFrom": [
             "request_id"
           ],
-          "tableTo": "requests",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "gold_purchases_payout_id_payouts_id_fk": {
           "name": "gold_purchases_payout_id_payouts_id_fk",
           "tableFrom": "gold_purchases",
+          "tableTo": "payouts",
           "columnsFrom": [
             "payout_id"
           ],
-          "tableTo": "payouts",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "gold_purchases_lot_change_id_gold_lot_changes_id_fk": {
           "name": "gold_purchases_lot_change_id_gold_lot_changes_id_fk",
           "tableFrom": "gold_purchases",
+          "tableTo": "gold_lot_changes",
           "columnsFrom": [
             "lot_change_id"
           ],
-          "tableTo": "gold_lot_changes",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "gold_purchases_created_by_staff_id_fk": {
           "name": "gold_purchases_created_by_staff_id_fk",
           "tableFrom": "gold_purchases",
+          "tableTo": "staff",
           "columnsFrom": [
             "created_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "gold_purchases_cancelled_by_staff_id_fk": {
           "name": "gold_purchases_cancelled_by_staff_id_fk",
           "tableFrom": "gold_purchases",
+          "tableTo": "staff",
           "columnsFrom": [
             "cancelled_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "gold_purchases_ref_unique": {
           "name": "gold_purchases_ref_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "ref"
-          ],
-          "nullsNotDistinct": false
+          ]
         },
         "gold_purchases_request_id_unique": {
           "name": "gold_purchases_request_id_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "request_id"
-          ],
-          "nullsNotDistinct": false
+          ]
         },
         "gold_purchases_payout_id_unique": {
           "name": "gold_purchases_payout_id_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "payout_id"
-          ],
-          "nullsNotDistinct": false
+          ]
         },
         "gold_purchases_lot_change_id_unique": {
           "name": "gold_purchases_lot_change_id_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "lot_change_id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -13307,16 +13307,16 @@
           "columns": [
             {
               "expression": "upper(\"reference\")",
-              "isExpression": true,
               "asc": true,
+              "isExpression": true,
               "nulls": "last"
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"payments\".\"mode\" <> 'CASH' AND \"payments\".\"reversed_by_request_id\" IS NULL",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "payments_loan_idx": {
           "name": "payments_loan_idx",
@@ -13335,9 +13335,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "payments_branch_date_idx": {
           "name": "payments_branch_date_idx",
@@ -13356,192 +13356,192 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "payments_concern_id_concerns_id_fk": {
           "name": "payments_concern_id_concerns_id_fk",
           "tableFrom": "payments",
+          "tableTo": "concerns",
           "columnsFrom": [
             "concern_id"
           ],
-          "tableTo": "concerns",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "payments_loan_id_loans_id_fk": {
           "name": "payments_loan_id_loans_id_fk",
           "tableFrom": "payments",
+          "tableTo": "loans",
           "columnsFrom": [
             "loan_id"
           ],
-          "tableTo": "loans",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "payments_customer_id_customers_id_fk": {
           "name": "payments_customer_id_customers_id_fk",
           "tableFrom": "payments",
+          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
-          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "payments_branch_id_branches_id_fk": {
           "name": "payments_branch_id_branches_id_fk",
           "tableFrom": "payments",
+          "tableTo": "branches",
           "columnsFrom": [
             "branch_id"
           ],
-          "tableTo": "branches",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "payments_proof_document_id_documents_id_fk": {
           "name": "payments_proof_document_id_documents_id_fk",
           "tableFrom": "payments",
+          "tableTo": "documents",
           "columnsFrom": [
             "proof_document_id"
           ],
-          "tableTo": "documents",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "payments_received_by_staff_id_fk": {
           "name": "payments_received_by_staff_id_fk",
           "tableFrom": "payments",
+          "tableTo": "staff",
           "columnsFrom": [
             "received_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "payments_backdate_request_id_requests_id_fk": {
           "name": "payments_backdate_request_id_requests_id_fk",
           "tableFrom": "payments",
+          "tableTo": "requests",
           "columnsFrom": [
             "backdate_request_id"
           ],
-          "tableTo": "requests",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "payments_loan_event_id_loan_events_id_fk": {
           "name": "payments_loan_event_id_loan_events_id_fk",
           "tableFrom": "payments",
+          "tableTo": "loan_events",
           "columnsFrom": [
             "loan_event_id"
           ],
-          "tableTo": "loan_events",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "payments_ledger_transaction_id_ledger_transactions_id_fk": {
           "name": "payments_ledger_transaction_id_ledger_transactions_id_fk",
           "tableFrom": "payments",
+          "tableTo": "ledger_transactions",
           "columnsFrom": [
             "ledger_transaction_id"
           ],
-          "tableTo": "ledger_transactions",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "payments_recognition_transaction_id_ledger_transactions_id_fk": {
           "name": "payments_recognition_transaction_id_ledger_transactions_id_fk",
           "tableFrom": "payments",
+          "tableTo": "ledger_transactions",
           "columnsFrom": [
             "recognition_transaction_id"
           ],
-          "tableTo": "ledger_transactions",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "payments_reversed_by_request_id_requests_id_fk": {
           "name": "payments_reversed_by_request_id_requests_id_fk",
           "tableFrom": "payments",
+          "tableTo": "requests",
           "columnsFrom": [
             "reversed_by_request_id"
           ],
-          "tableTo": "requests",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "payments_receipt_no_unique": {
           "name": "payments_receipt_no_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "receipt_no"
-          ],
-          "nullsNotDistinct": false
+          ]
         },
         "payments_loan_event_id_unique": {
           "name": "payments_loan_event_id_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "loan_event_id"
-          ],
-          "nullsNotDistinct": false
+          ]
         },
         "payments_ledger_transaction_id_unique": {
           "name": "payments_ledger_transaction_id_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "ledger_transaction_id"
-          ],
-          "nullsNotDistinct": false
+          ]
         },
         "payments_recognition_transaction_id_unique": {
           "name": "payments_recognition_transaction_id_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "recognition_transaction_id"
-          ],
-          "nullsNotDistinct": false
+          ]
         },
         "payments_reversed_by_request_id_unique": {
           "name": "payments_reversed_by_request_id_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "reversed_by_request_id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -13628,25 +13628,25 @@
         "policies_created_by_staff_id_fk": {
           "name": "policies_created_by_staff_id_fk",
           "tableFrom": "policies",
+          "tableTo": "staff",
           "columnsFrom": [
             "created_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "policies_code_unique": {
           "name": "policies_code_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "code"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -13732,37 +13732,37 @@
             }
           ],
           "isUnique": true,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "policy_versions_policy_id_policies_id_fk": {
           "name": "policy_versions_policy_id_policies_id_fk",
           "tableFrom": "policy_versions",
+          "tableTo": "policies",
           "columnsFrom": [
             "policy_id"
           ],
-          "tableTo": "policies",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "policy_versions_created_by_staff_id_fk": {
           "name": "policy_versions_created_by_staff_id_fk",
           "tableFrom": "policy_versions",
+          "tableTo": "staff",
           "columnsFrom": [
             "created_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -13864,37 +13864,37 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "vehicle_events_vehicle_id_vehicles_id_fk": {
           "name": "vehicle_events_vehicle_id_vehicles_id_fk",
           "tableFrom": "vehicle_events",
+          "tableTo": "vehicles",
           "columnsFrom": [
             "vehicle_id"
           ],
-          "tableTo": "vehicles",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "vehicle_events_created_by_staff_id_fk": {
           "name": "vehicle_events_created_by_staff_id_fk",
           "tableFrom": "vehicle_events",
+          "tableTo": "staff",
           "columnsFrom": [
             "created_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -14049,93 +14049,93 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "vehicles_request_id_requests_id_fk": {
           "name": "vehicles_request_id_requests_id_fk",
           "tableFrom": "vehicles",
+          "tableTo": "requests",
           "columnsFrom": [
             "request_id"
           ],
-          "tableTo": "requests",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "vehicles_loan_id_loans_id_fk": {
           "name": "vehicles_loan_id_loans_id_fk",
           "tableFrom": "vehicles",
+          "tableTo": "loans",
           "columnsFrom": [
             "loan_id"
           ],
-          "tableTo": "loans",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "vehicles_customer_id_customers_id_fk": {
           "name": "vehicles_customer_id_customers_id_fk",
           "tableFrom": "vehicles",
+          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
-          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "vehicles_branch_id_branches_id_fk": {
           "name": "vehicles_branch_id_branches_id_fk",
           "tableFrom": "vehicles",
+          "tableTo": "branches",
           "columnsFrom": [
             "branch_id"
           ],
-          "tableTo": "branches",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "vehicles_created_by_staff_id_fk": {
           "name": "vehicles_created_by_staff_id_fk",
           "tableFrom": "vehicles",
+          "tableTo": "staff",
           "columnsFrom": [
             "created_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "vehicles_request_id_unique": {
           "name": "vehicles_request_id_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "request_id"
-          ],
-          "nullsNotDistinct": false
+          ]
         },
         "vehicles_loan_id_unique": {
           "name": "vehicles_loan_id_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "loan_id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -15025,10 +15025,11 @@
     }
   },
   "schemas": {},
+  "sequences": {},
+  "roles": {},
+  "policies": {},
   "views": {
     "public.ledger_account_balances": {
-      "name": "ledger_account_balances",
-      "schema": "public",
       "columns": {
         "account_id": {
           "name": "account_id",
@@ -15050,13 +15051,12 @@
         }
       },
       "definition": "SELECT a.id AS account_id,\n  COALESCE(SUM(e.amount_paise) FILTER (WHERE e.side = 'DR'), 0)::bigint AS debit_paise,\n  COALESCE(SUM(e.amount_paise) FILTER (WHERE e.side = 'CR'), 0)::bigint AS credit_paise\n  FROM ledger_accounts a LEFT JOIN ledger_entries e ON e.account_id = a.id GROUP BY a.id",
-      "materialized": false,
-      "isExisting": false
+      "name": "ledger_account_balances",
+      "schema": "public",
+      "isExisting": false,
+      "materialized": false
     }
   },
-  "sequences": {},
-  "roles": {},
-  "policies": {},
   "_meta": {
     "columns": {},
     "schemas": {},

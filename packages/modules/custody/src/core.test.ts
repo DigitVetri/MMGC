@@ -13,7 +13,7 @@ import { HANDOVER_PURPOSES } from '@mmgc/domain';
 import { ConflictError, NotFoundError, ValidationError } from '@mmgc/platform';
 import { seedConcern } from '@mmgc/platform/testing';
 import {
-  assertLotMovable, assertLotReleasable, custodyConsistencyViolations, custodyReleaseGate, freezeLotInTx, lockLot, lockLots, lotPurityBreakdown,
+  assertLotMovable, assertLotReleasable, custodyConsistencyViolations, custodyReleaseGate, freezeLotInTx, lockLot, lockLots, lotPurityBreakdown, lotPurityBreakdowns,
   partyAtLot, recordCustodyEventInTx, recordOpeningInTx,
 } from './core';
 import {
@@ -323,6 +323,17 @@ describe('lotPurityBreakdown, recordOpeningInTx (Q14) and assertLotReleasable', 
       { purityPpt: 916, grossMg: 9_000, netMg: 8_500, jewelCount: 2 },
       { purityPpt: 750, grossMg: 3_000, netMg: 3_000, jewelCount: 1 },
     ]);
+  });
+});
+
+describe('lotPurityBreakdowns (bulk, integration E for track D\'s position — I4b)', () => {
+  it('equals lotPurityBreakdown for every lot (jewel lots, a released jewel, an opening lot, a lot with no jewels) and gives an empty list for an unknown id', async () => {
+    const ids = (await t.db.select({ id: goldLots.id }).from(goldLots)).map((r) => r.id);
+    expect(ids.length).toBeGreaterThan(3);
+    const bulk = await lotPurityBreakdowns(t.db, [...ids, MISSING]);
+    for (const id of ids) expect(bulk.get(id), id).toEqual(await lotPurityBreakdown(t.db, id));
+    expect(bulk.get(MISSING)).toEqual([]);
+    expect((await lotPurityBreakdowns(t.db, [])).size).toBe(0);
   });
 });
 

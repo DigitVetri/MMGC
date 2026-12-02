@@ -183,7 +183,7 @@ describe('getLoanPage', () => {
     const scheme = await insertTestScheme(db, grc.id, v1);
     const c = await seedCustomer(db, (await seedBranch(db, 'HO')).id, 'Old Scheme Customer');
     const { loanId } = await seedImportedLoan(db, { customerId: c.id, concernId: grc.id, staffId: md.id, subHead: 'GRC 1000' });
-    // An (old) scheme on an imported loan — a row the 0025 guard now refuses (v2 only, with its anchor, by request); the
+    // An (old) scheme on an imported loan — a row the 0026 guard now refuses (v2 only, with its anchor, by request); the
     // page must still read it safely.
     await forceTestLoanColumns(db, loanId, scheme);
     const p = await getLoanPage(db, md.actor, loanId);
@@ -199,7 +199,7 @@ describe('imported loans and unreadable schemes', () => {
     const scheme = await insertTestScheme(db, grc.id);
     const c = await seedCustomer(db, (await seedBranch(db, 'HO')).id, 'Anchor Customer');
     const { loanId } = await seedImportedLoan(db, { customerId: c.id, concernId: grc.id, staffId: md.id, subHead: 'GRC 1100' });
-    // A scheme without its anchor (a row the 0025 guard refuses; the assign screen sets both) has no balance.
+    // A scheme without its anchor (a row the 0026 guard refuses; the assign screen sets both) has no balance.
     await forceTestLoanColumns(db, loanId, scheme);
     expect((await getLoanDetail(db, md.actor, loanId)).balance).toBeNull();
     const p = await getLoanPage(db, md.actor, loanId);
@@ -259,7 +259,7 @@ describe('getLoanFile (photos)', () => {
       lotNo: 'LOT777001', ownerKind: 'LOAN', customerId: c.id, branchId: ho.id, referenceGrossMg: 1_000, referenceNetMg: 900,
       referencePhotoKeys: ['vault/gold-lots/b/reference/1.jpg'],
     }, { holderStaffId: md.id, alsoInTx: (tx, lot) => tx.update(loans).set({ goldLotId: lot.id }).where(eq(loans.id, loanId)) });
-    // An unreadable scheme on an imported loan: a row the 0025 guard now refuses; the photos must still be served.
+    // An unreadable scheme on an imported loan: a row the 0026 guard now refuses; the photos must still be served.
     await forceTestLoanColumns(db, loanId, broken);
     await expect(getLoanDetail(db, md.actor, loanId)).rejects.toThrow();
     expect(await getLoanFile(db, ops.actor, loanId, { kind: 'lotPhoto', index: 1 })).toEqual({

@@ -52,7 +52,7 @@ export async function checkPolicy(
  *
  * Reads, inside the request's transaction, each policy's current version under the policy's shared advisory lock (AM-6):
  * a pause or change that committed first is seen (the request goes to people); one still running waits for this
- * transaction, so a decision is only ever made under the version that is current when it commits (DB 0025 checks it).
+ * transaction, so a decision is only ever made under the version that is current when it commits (DB 0026 checks it).
  * Only ACTIVE versions decide; the first matching policy (by code) wins. Any condition not met, or any fact that cannot
  * be read (fail closed), leaves the step to people (null).
  */

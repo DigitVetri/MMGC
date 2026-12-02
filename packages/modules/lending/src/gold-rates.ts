@@ -104,7 +104,7 @@ export async function pendingGoldRatesFor(db: DbOrTx, actor: Actor): Promise<Pen
  * goldRate.propose: a new rate for a date and purity. Accounts / an OH propose and an MD (not the proposer) decides.
  * H (product owner 3 Dec): an MD changes money settings alone and it goes live at once — an MD's rate is APPROVED at
  * once (decided by that MD, audited as goldRate.approved with setByMdAlone) and every MD is told in My actions
- * (settings.goldRateSet). The DB allows a self-decision only for an MD (0028 gold_rates_two_person).
+ * (settings.goldRateSet). The DB allows a self-decision only for an MD (0029 gold_rates_two_person).
  */
 export async function proposeGoldRate(
   db: DbOrTx,

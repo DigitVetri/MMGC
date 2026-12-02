@@ -30,7 +30,7 @@ $$;
 --> statement-breakpoint
 CREATE TRIGGER gold_rates_two_person BEFORE INSERT OR UPDATE OF decided_by, proposed_by ON gold_rates FOR EACH ROW EXECUTE FUNCTION gold_rates_two_person();
 --> statement-breakpoint
--- (2) Imported-loan scheme assignment (0025 I2): the guard keeps "assigned once, scheme version and opening anchor
+-- (2) Imported-loan scheme assignment (0026 I2): the guard keeps "assigned once, scheme version and opening anchor
 --     together, under a bookable v2 version" and drops the COMPLETED two-person IMPORTED_SCHEME_ASSIGN requirement (the
 --     service is MD-only, audited, and tells every MD). Requests confirmed before stay valid.
 CREATE OR REPLACE FUNCTION loans_imported_scheme_guard() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$

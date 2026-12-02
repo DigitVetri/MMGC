@@ -326,6 +326,41 @@ export function registerReleaseGate(gate: ReleaseGate): void {
 }
 
 /**
+ * lotPurityBreakdown for many lots in two queries (integration E, for track D's position — one call per lot was correct
+ * but slow for thousands of lots): the confirmed opening lines of opening lots, then the jewels not released of the rest.
+ * The same rules and order as lotPurityBreakdown (purity descending); every id gets an entry ([] when none).
+ */
+export async function lotPurityBreakdowns(db: DbOrTx, lotIds: readonly string[]): Promise<Map<string, PurityLine[]>> {
+  const out = new Map<string, PurityLine[]>();
+  const ids = [...new Set(lotIds)];
+  if (!ids.length) return out;
+  for (const id of ids) out.set(id, []);
+  const openingLines = await db.select({
+    lotId: goldLotOpenings.lotId, purityPpt: goldLotOpeningLines.purityPpt, grossMg: goldLotOpeningLines.grossMg, netMg: goldLotOpeningLines.netMg,
+    jewelCount: goldLotOpeningLines.jewelCount,
+  }).from(goldLotOpeningLines).innerJoin(goldLotOpenings, eq(goldLotOpenings.id, goldLotOpeningLines.openingId))
+    .where(and(inArray(goldLotOpenings.lotId, ids), eq(goldLotOpenings.status, 'CONFIRMED')))
+    .orderBy(asc(goldLotOpenings.lotId), desc(goldLotOpeningLines.purityPpt));
+  const opened = new Set<string>();
+  for (const l of openingLines) {
+    opened.add(l.lotId!);
+    out.get(l.lotId!)!.push({ purityPpt: l.purityPpt, grossMg: l.grossMg, netMg: l.netMg, jewelCount: l.jewelCount });
+  }
+  const rest = ids.filter((id) => !opened.has(id));
+  if (rest.length) {
+    const rows = await db.select({
+      lotId: jewels.goldLotId, purityPpt: jewels.purityPpt, grossMg: sql<string>`sum(${jewels.grossMg})`, netMg: sql<string>`sum(${jewels.netMg})`,
+      jewelCount: sql<string>`count(*)`,
+    }).from(jewels).where(and(inArray(jewels.goldLotId, rest), isNull(jewels.releasedAt)))
+      .groupBy(jewels.goldLotId, jewels.purityPpt).orderBy(asc(jewels.goldLotId), desc(jewels.purityPpt));
+    for (const r of rows) {
+      out.get(r.lotId!)!.push({ purityPpt: r.purityPpt, grossMg: Number(r.grossMg), netMg: Number(r.netMg), jewelCount: Number(r.jewelCount) });
+    }
+  }
+  return out;
+}
+
+/**
  * The release gate: what a later stage authorises for this lot and purpose (3b closure / part release / purchase →
  * RETURN_TO_CUSTOMER; Stage 5 TAKEOVER_COLLECTION; Stage 7 PLEDGE_*). Stage 4 itself authorises nothing: with no gate
  * registered every purpose is null, so those hand-overs are refused ("This comes with Stage …"). The first registered

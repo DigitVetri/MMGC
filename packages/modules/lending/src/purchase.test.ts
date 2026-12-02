@@ -173,7 +173,7 @@ describe('fresh gold: start → consent → approval → payout → stock', () =
     await startPurchase(t.db, w.ops.actor, { source: 'FRESH_APPRAISAL', customerId: w.customerId, appraisalId });
   });
 
-  // N-1 (D report; H migration 0028): a DRAFT (no consent photo yet) may be cancelled; its appraisal is freed.
+  // N-1 (D report; H migration 0029): a DRAFT (no consent photo yet) may be cancelled; its appraisal is freed.
   it('a DRAFT purchase is cancelled and its appraisal freed', async () => {
     const appraisalId = await freshAppraisal();
     const { purchaseId } = await startPurchase(t.db, w.ops.actor, { source: 'FRESH_APPRAISAL', customerId: w.customerId, appraisalId });

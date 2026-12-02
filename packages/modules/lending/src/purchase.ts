@@ -639,7 +639,7 @@ export async function cancelPurchase(db: DbOrTx, actor: Actor, input: unknown): 
           : 'This purchase is waiting for its approval or payout. It can be cancelled after its request is rejected, or closed by an OH or MD on the Approvals screen.');
       }
     }
-    // N-1 (H migration 0028): a DRAFT may be cancelled before any consent photo.
+    // N-1 (H migration 0029): a DRAFT may be cancelled before any consent photo.
     await tx.update(goldPurchases).set({ status: 'CANCELLED', cancelledBy: actor.staffId, cancelledAt: new Date(), cancelReason: v.reason, version: p.version + 1 })
       .where(eq(goldPurchases.id, p.id));
     if (p.appraisalId) {

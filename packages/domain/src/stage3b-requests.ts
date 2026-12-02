@@ -12,7 +12,7 @@ import { APPRAISER_OF_RECORD, RAISER, chainDefinitionSchema, type ChainDefinitio
 
 /**
  * Stage 3b request types (plan §2): requests.data per type (validated by the workflow request-type registry on raise
- * and resubmit) and the placeholder approval chains seeded by migration 0024 (version 1 each; tested equal). The chains
+ * and resubmit) and the placeholder approval chains seeded by migration 0025 (version 1 each; tested equal). The chains
  * are placeholders until MMGC's "MMGC Approvals" screenshots (as 3a); an MD edits them (workflow.manage).
  */
 
@@ -213,7 +213,7 @@ export type ImportedSchemeAssignRequestData = z.output<typeof importedSchemeAssi
  * sheet Stage 3 Q46): an imported loan's opening balance was wrong. Raised by Accounts or an MD, approved by a different
  * MD; the completing service writes ONE ADJUSTMENT_OUT (UP: the sheet was too low) or ADJUSTMENT_IN (DOWN: too high)
  * with reason OPENING_CORRECTION, repeating `correctionInterest` (setting servicing.openingCorrection at submit — what
- * was approved is what is charged; the DB checks it, 0027). `principalPaise` corrects the principal (the engine computes
+ * was approved is what is charged; the DB checks it, 0028). `principalPaise` corrects the principal (the engine computes
  * the interest on it since the import, I-3); `interestPaise` corrects only the sheet's own pending interest.
  */
 export const OPENING_CORRECTION_DIRECTIONS = ['UP', 'DOWN'] as const;

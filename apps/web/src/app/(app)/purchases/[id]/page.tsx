@@ -138,7 +138,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
         </Card>
       )}
 
-      {/* N-1 (H migration 0028): a DRAFT (no signed photo yet) may be cancelled too; its appraisal is freed. */}
+      {/* N-1 (H migration 0029): a DRAFT (no signed photo yet) may be cancelled too; its appraisal is freed. */}
       {mayAct && open && (
         <Card>
           <CardHeader title={t('cancel.title')} />

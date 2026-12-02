@@ -248,7 +248,7 @@ const RAISE_AGAIN = 'Raise the renewal again so it is approved on today’s figu
 export const renewalDueKey = (loanId: string) => `renewal.due:${loanId}`;
 
 /**
- * A renewal's figures re-worked out on `today` under what was approved (the approved scheme version — bookable, DB 0026 —
+ * A renewal's figures re-worked out on `today` under what was approved (the approved scheme version — bookable, DB 0027 —
  * and the old loan's closing rule as approved), at the latest approved rate: refused when the gold no longer allows the
  * approved principal. The payment grows by the day (interest), so it is shown and confirmed at the counter.
  */
@@ -333,8 +333,8 @@ export async function renewalAtCounter(db: DbOrTx, actor: Actor, loanId: string)
  *  3. RENEWAL OUT on the old loan (the carried principal leaves it, naming the new loan), then C's closeLoanInTx
  *     (reason RENEWAL, closingRules as approved) — the old loan is CLOSED before the new one takes the lot;
  *  4. the new loan (provisional 1.6: a new sub-head, renewed_from_loan_id, the approved scheme version — bookable, DB
- *     0026 —, today's gold-rate ids, the FINAL agreement, Q4), its RENEWAL IN (seq 1; renewalDayInterest as approved,
- *     DB 0027), the lot re-pointed (RENEWAL_REPOINT, Stage 4), the RENEWAL posting (old principal → new);
+ *     0027 —, today's gold-rate ids, the FINAL agreement, Q4), its RENEWAL IN (seq 1; renewalDayInterest as approved,
+ *     DB 0028), the lot re-pointed (RENEWAL_REPOINT, Stage 4), the RENEWAL posting (old principal → new);
  *  5. customer event, the new agreement through the outbox (document_jobs LOAN_AGREEMENT, source the new loan), the
  *     renewal.due item closed, audit.
  */

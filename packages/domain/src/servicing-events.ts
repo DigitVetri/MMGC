@@ -14,7 +14,7 @@ import { paiseString, positivePaiseString } from './validators';
 
 /**
  * Event kinds the servicing engine reads: the 3a kinds plus REVERSAL and FEE_CHARGE. Contracts part 1 appended the two
- * at the END of LOAN_EVENT_KINDS / the Postgres enum `loan_event_kind` (migration 0023; enums only grow), so this is an
+ * at the END of LOAN_EVENT_KINDS / the Postgres enum `loan_event_kind` (migration 0024; enums only grow), so this is an
  * alias of the stored kinds.
  */
 export const ENGINE_EVENT_KINDS = LOAN_EVENT_KINDS;

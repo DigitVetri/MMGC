@@ -78,7 +78,7 @@ beforeAll(async () => {
 afterAll(async () => { await t.drop(); });
 beforeEach(() => { policy.decide = null; });
 
-/** A policy with versions 1 … `active` (only the last ACTIVE) — the DB accepts a policy decision only under it (0025, review I3). */
+/** A policy with versions 1 … `active` (only the last ACTIVE) — the DB accepts a policy decision only under it (0026, review I3). */
 async function seedPolicy(code: string, type: 'TOP_UP' | 'REPEAT_CUSTOMER_GOLD_LOAN', active: number) {
   const conditions = type === 'TOP_UP'
     ? { type, requireKycVerified: true, noOverdueMonths: 6, maxLtvAfterBps: 7000, maxAmountPaise: '5000000' }

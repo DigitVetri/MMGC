@@ -2,7 +2,7 @@
 -- (R1) Review C1: partMonthAfterByDays (I-2) is required for EVERY scheme that charges a part month as exactly one month
 --      at the monthly rate — on any settlement or only at closing (under CLOSING_ONLY each payment before the closing
 --      charges its part month by days, and the closing then counts it as one month). Mirrors the domain's widened
---      needsPartMonthAfterByDays; 0026's trigger keeps calling this function.
+--      needsPartMonthAfterByDays; 0027's trigger keeps calling this function.
 -- (R2) Product owner (2 Dec): request type OPENING_CORRECTION with a PLACEHOLDER chain (raise: Accounts or an MD;
 --      approve: an MD other than the raiser) — awaiting MMGC's answer (client sheet Stage 3 Q46).
 -- (R3) Review m6: the copied value is the approved one. A RENEWAL IN names the COMPLETED LOAN_RENEWAL request of the loan it
@@ -25,7 +25,7 @@ INSERT INTO approval_chain_versions (request_type, version, definition, note) VA
   ('OPENING_CORRECTION', 1, '{"schemaVersion":1,"steps":[{"code":"MD_APPROVAL","kind":"APPROVE","permission":"requests.approve.md","assigneeRole":"MD","slaKey":"approvalMd","when":null,"differentFrom":["RAISER","APPRAISER_OF_RECORD"]}]}'::jsonb,
    'Placeholder chain (product owner, 2 Dec 2026) until MMGC answers who approves an opening-balance correction (client sheet Stage 3 Q46). An MD may change it.');
 --> statement-breakpoint
--- (R3) Replaces 0026's function (same trigger): the presence checks as before, plus the link to the approved request.
+-- (R3) Replaces 0027's function (same trigger): the presence checks as before, plus the link to the approved request.
 CREATE OR REPLACE FUNCTION loan_events_engine_rules() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 DECLARE
   p jsonb := NEW.payload;

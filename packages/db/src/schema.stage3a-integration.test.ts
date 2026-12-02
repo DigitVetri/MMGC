@@ -69,7 +69,7 @@ describe('loans.opening_anchor (track A: the MDâ€™s anchor for an imported loanâ
   it('is null until assigned, and only AS_OF_DATE or ORIGINAL_LOAN_DATE', async () => {
     const [l] = await importedLoan('GRC I1');
     expect(l!.openingAnchor).toBeNull();
-    // Stage 3b review I2: assigned only with the scheme, by its approved IMPORTED_SCHEME_ASSIGN request (0025 guard).
+    // Stage 3b review I2: assigned only with the scheme, by its approved IMPORTED_SCHEME_ASSIGN request (0026 guard).
     await expect(t.db.update(loans).set({ openingAnchor: 'AS_OF_DATE' }).where(eq(loans.id, l!.id))).rejects.toSatisfy(isRaisedException);
     await forceTestLoanColumns(t.db, l!.id, { openingAnchor: 'ORIGINAL_LOAN_DATE' });
     await expect(forceTestLoanColumns(t.db, l!.id, { openingAnchor: 'TODAY' as never })).rejects.toSatisfy(isCheckViolation);

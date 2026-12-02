@@ -464,6 +464,41 @@ describe('surprise audits — MOVED (decision 1 Dec, contract amendment 0022)', 
   });
 });
 
+describe('surprise audits — a weighed result is at the audit\'s branch (N2, integration migration 0023)', () => {
+  it('MATCH / MISMATCH names an AUDIT_WEIGH at a counter or locker of the audit\'s branch; one weighed at another branch is refused', async () => {
+    const [b2Locker] = await t.db.insert(custodyLocations).values({ branchId: branch2, kind: 'LOCKER', code: 'N2', name: 'B2 locker', createdBy: md }).returning();
+    const atB2 = (staffId: string | null = locker2): Side => ({ kind: 'LOCATION', locationId: b2Locker!.id, staffId });
+    const [here, away] = [await newLot(), await newLot()];
+    for (const l of [here, away]) await t.db.transaction((tx) => move(tx, l.id, atCounter(), atLocker()));
+    const seed = randomBytes(16).toString('hex');
+    const now = Date.now();
+    const [a] = await t.db.insert(lockerAudits).values({
+      ref: 'AUD000020', branchId, periodKey: '2026-W51', sampleRule: { frequency: 'WEEKLY' }, seedHash: createHash('sha256').update(seed, 'utf8').digest('hex'),
+      lotsInScope: 2, sampleSize: 2, windowFrom: new Date(now), windowTo: new Date(now + 3_600_000), dueAt: new Date(now + 8 * 3_600_000),
+    }).returning();
+    const items = new Map<string, string>();
+    for (const l of [here, away]) {
+      const [i] = await t.db.insert(lockerAuditItems).values({ auditId: a!.id, lotId: l.id, locationId: lockerId }).returning();
+      items.set(l.id, i!.id);
+    }
+    await t.db.update(lockerAudits).set({ status: 'IN_PROGRESS', startedBy: locker1, startedAt: new Date(), startedDeviceId: DEV_A }).where(eq(lockerAudits.id, a!.id));
+    // After planning, `away` goes by a runner to the B2 locker.
+    await t.db.transaction((tx) => move(tx, away.id, atLocker(), person(runner)));
+    await t.db.transaction((tx) => move(tx, away.id, person(runner), atB2()));
+    // Its weighing at the other branch cannot be this audit's result (the service refuses it too: MOVED is the answer).
+    await expect(t.db.transaction(async (tx) => {
+      const e = await move(tx, away.id, atB2(locker1), atB2(locker1), { kind: 'AUDIT_WEIGH', auditItemId: items.get(away.id)!, recordedBy: locker1 });
+      await tx.update(lockerAuditItems).set({ result: 'MATCH', eventId: e.id, recordedBy: locker1, recordedAt: new Date() }).where(eq(lockerAuditItems.id, items.get(away.id)!));
+    })).rejects.toSatisfy(isRaisedException);
+    // The lot still in the audit branch's locker is weighed as usual.
+    await t.db.transaction(async (tx) => {
+      const e = await move(tx, here.id, atLocker(), atLocker(), { kind: 'AUDIT_WEIGH', auditItemId: items.get(here.id)!, recordedBy: locker1 });
+      await tx.update(lockerAuditItems).set({ result: 'MATCH', eventId: e.id, recordedBy: locker1, recordedAt: new Date() }).where(eq(lockerAuditItems.id, items.get(here.id)!));
+    });
+    expect((await t.db.select().from(lockerAuditItems).where(eq(lockerAuditItems.id, items.get(here.id)!)))[0]).toMatchObject({ result: 'MATCH' });
+  });
+});
+
 describe('Q14 opening lots', () => {
   it('only for an imported open gold loan with no lot; the lines add up; registrar ≠ confirmer on another device', async () => {
     const [batch] = await t.db.insert(importBatches).values({ fileName: 'x.xlsx', fileSha256: 'a'.repeat(64), s3Key: 'vault/imports/x.xlsx', mime: 'application/vnd.ms-excel', sizeBytes: 1, status: 'COMMITTED', uploadedBy: md, acceptedBy: md, acceptedAt: new Date(), committedBy: md, committedAt: new Date() }).returning();

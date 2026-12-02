@@ -211,7 +211,7 @@ async function assertAssignable(db: DbOrTx, l: { source: string; schemeId: strin
     .where(and(eq(schemeVersions.schemeId, schemeId), eq(schemeVersions.version, version)));
   if (!sv || sv.concernId !== l.concernId || sv.loanType !== 'GOLD') throw new ValidationError(IMPORTED_MESSAGES.wrongScheme, { schemeId: IMPORTED_MESSAGES.wrongScheme });
   try {
-    // AM-15: a version missing a rule (the I-2 part-month rule) or with assumed rules is refused (the DB refuses it too, 0026).
+    // AM-15: a version missing a rule (the I-2 part-month rule) or with assumed rules is refused (the DB refuses it too, 0027).
     assertBookableSchemeConfig(parseStoredSchemeConfig(sv.config));
   } catch (e) {
     if (e instanceof SchemeConfigError) throw new ValidationError(e.message, { schemeId: e.message });

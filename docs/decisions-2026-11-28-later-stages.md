@@ -151,6 +151,48 @@ setting or scheme field with **no default** (the feature waits for an MD), or it
 - When no GOLD_LOAN document checklist is set up, a request can still be submitted (none required). Should a gold loan be refused until MMGC sets up its checklist (Settings → Document checklists)?
 - Flagged customers (Aadhaar not verified, imported and not yet checked): the MD chooses Block or Warn in Settings; until then such loans are refused.
 
+## Open questions for MMGC (Stage 4)
+Every Stage 4 rule the PDF does not state is a required MD setting with no default: until an MD saves it, the feature waits or refuses with a plain message and the MDs see one "set it in Settings" item per setting. Answers below are recommendations, not decisions; the 1 Dec product-owner answers above are provisional until MMGC confirms.
+
+**Weighing and hand-overs**
+- Weight tolerance in mg (`custody.weightToleranceMg`): unset reads 0 mg, so any difference freezes; recommended: the readability of the scales at every desk, one scale model everywhere.
+- Compare the gross weight at hand-overs, net = gross − the lot's fixed stone weight (built that way; confirm) (`custody.weightToleranceMg`).
+- When an unreceived hand-over reminds the receiver and tells the OH (`custody.handoverAlert`); recommended 10 and 30 minutes.
+- How long booked gold may stay at the counter (`custody.counterToLocker`); recommended "in a locker before closing time"; gold arriving after that time is overdue at once (built; alternative: due the next day).
+- Who holds a newly booked lot until the locker (holder of record at booking; built: the appraiser of record).
+- One whole-lot photo per hand-over is required, more optional; any Locker person of the branch may give from its locker; gold changes branch only through a runner (built that way; confirm).
+
+**Freeze and unfreeze**
+- Unfreeze rules (`custody.unfreeze`): exclude the people involved in the freezing hand-over; allow a reference correction only with the MD's confirmation and a reason.
+- A staff flag on an already-frozen lot is recorded on the audit trail with OH / MD alerts (not in a custody table) (no setting; confirm).
+
+**Runner and offline**
+- Gold in transit alerts (`custody.transitAlert`); recommended the OH after 60 minutes, the MDs after 120.
+- A runner phone with no location (`custody.runnerLocation`); recommended REFUSE when permission is off, allow with a reason and an OH alert when there is no fix.
+- An offline step that no longer matches the server freezes the lot (`custody.syncConflict`; unset = freeze); recommended yes.
+- Confirm that locker rooms have Wi-Fi or mobile signal (staff-to-staff hand-overs need a signal).
+
+**Surprise audits**
+- Frequency, sample, start window, hours to complete (`custody.audit`); recommended weekly, 5 % with at least 5 lots per locker, working hours, the same day.
+- Second person on an audit (`custody.audit.secondPersonRoles`); recommended OH or Compliance.
+- An audit may still be started after its due time, with the OH's overdue item (built; confirm) (`custody.audit`).
+- A branch with no gold in a locker gets no audit record for the period (built; confirm) (`custody.audit`).
+
+**Gold of imported loans (opening lots)**
+- A sheet weight that differs from the opening weighing (`custody.openingLots`); recommended FLAG_TO_OH. The import does not yet map the GOLD MASTERSHEET weight columns.
+- Where an imported loan's gold is kept at confirmation (built: the confirmer chooses the locker).
+
+**Insurance and gold position**
+- Valuation basis, expiry warning days, early warning % (`insurance.check`); recommended the latest approved rate, 30 days, 90 %.
+- A lot whose reference was corrected after a freeze is shown unvalued until re-appraised (built), or valued pro rata by purity (`insurance.check`).
+- Policies naming exactly the same lockers add up; different sets that share a locker are compared each on its own (built; confirm with the insurer) (`insurance.check`).
+- The optional early warning: a flag on the screen only (built), or also an MD item (`insurance.check.earlyWarningPercentOfCover`).
+
+**Access**
+- Role list for custody permissions (give, receive, flag, verify, unfreeze, lockers, audits, insurance, position) as proposed in Q16.
+- Two-step sign-in for Locker staff (not built until answered).
+- Duplicate jewels by description and weight wait for the Stage 10 photo match; identical photos are already flagged.
+
 ## Decisions 3 Dec 2026 (product owner) — applied in Stage 3b integration
 
 - **One MD changes money settings alone, live at once** (no second-MD confirmation): an MD's gold rate is approved at once; an MD assigns an imported loan's scheme and it applies at once. Every MD is told in My actions. Accounts / OH gold-rate proposals still need an MD who is not the proposer. Correction requests (OPENING_CORRECTION) keep their approval (they change one loan's figures, not a setting).

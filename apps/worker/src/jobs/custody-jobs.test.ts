@@ -10,7 +10,11 @@ describe('Stage 4 worker jobs (plan §3.8)', () => {
       ['insurance-check', '0 6 * * *'],
     ]);
   });
-  it('their bodies are the tracks\' services (stubs until each track lands)', async () => {
-    for (const j of CUSTODY_JOBS) await expect(j.run({} as never)).rejects.toThrow(/not implemented: s4-[abcd]/);
+  // Integration (E): every track has landed, so no job body is a contract stub any more.
+  it('every job runs its track\'s real service, not a contract stub', async () => {
+    for (const j of CUSTODY_JOBS) {
+      // A fake db makes the real service fail on its first query; what matters is that it is not the stub's refusal.
+      await expect(j.run({} as never)).rejects.not.toThrow(/not implemented/);
+    }
   });
 });
