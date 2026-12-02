@@ -50,7 +50,8 @@ export const goldRates = pgTable(
   (t) => [
     index('gold_rates_date_purity_idx').on(t.rateDate, t.purity),
     check('gold_rates_positive', sql`${t.ratePaisePerGram} > 0`),
-    check('gold_rates_two_person', sql`${t.decidedBy} IS NULL OR ${t.proposedBy} IS NULL OR ${t.decidedBy} <> ${t.proposedBy}`),
+    // Two people (proposer ≠ decider) unless the proposer is an MD, who sets a rate alone (product owner 3 Dec): trigger
+    // gold_rates_two_person (0028), since a CHECK cannot read staff_roles.
     check('gold_rates_decided_consistent', sql`(${t.status} = 'PROPOSED') = (${t.decidedAt} IS NULL)`),
     // A decided rate always names who decided it; a proposed one never does.
     check('gold_rates_decided_by_consistent', sql`(${t.status} = 'PROPOSED') = (${t.decidedBy} IS NULL)`),

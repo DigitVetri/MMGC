@@ -459,8 +459,7 @@ describe('Stage 4 lot changes made by 3b', () => {
 });
 
 describe('contract review fixes (0025)', () => {
-  it('I2: an imported loan gets its scheme + anchor once, together, only by its COMPLETED two-person request, under a v2 version', async () => {
-    const md2 = await mkStaff('9000000304', 'MD');
+  it('I2 (0028, product owner 3 Dec — one MD alone): an imported loan gets its scheme + anchor once, together, under a v2 version', async () => {
     const [batch] = await t.db.insert(importBatches).values({
       fileName: 'x.xlsx', fileSha256: 'b'.repeat(64), s3Key: 'vault/imports/r.xlsx', mime: 'application/vnd.ms-excel', sizeBytes: 1, status: 'COMMITTED',
       uploadedBy: md, acceptedBy: md, acceptedAt: new Date(), committedBy: md, committedAt: new Date(),
@@ -468,27 +467,25 @@ describe('contract review fixes (0025)', () => {
     const imported = async () => (await t.db.insert(loans).values({
       customerId, concernId, type: 'GOLD', subHead: `GRC I${++n}`, principalPaise: 100n, source: 'IMPORT', importBatchId: batch!.id,
     }).returning())[0]!;
-    const l = await imported();
     const assign = { schemeId: gold.schemeId, schemeVersion: gold.schemeVersion, openingAnchor: 'AS_OF_DATE' as const };
-    await expect(t.db.update(loans).set(assign).where(eq(loans.id, l.id))).rejects.toSatisfy(isRaisedException); // no request
-    // A request still waiting for its confirmation does not count.
-    await request({
-      type: 'IMPORTED_SCHEME_ASSIGN', chainVersion: 1, loanId: l.id, amountPaise: null, currentStep: 'MD_CONFIRM', assigneeRole: 'MD', raisedBy: md,
-      data: { loanId: l.id, ...assign, reason: 'Assign' },
-    });
-    await expect(t.db.update(loans).set(assign).where(eq(loans.id, l.id))).rejects.toSatisfy(isRaisedException);
-    // The scheme alone, or another version than the request's, is refused.
-    const l2 = await imported();
-    await expect(assignTestImportedScheme(t.db, { loanId: l2.id, ...assign, schemeVersion: 9, raisedBy: md, decidedBy: md2 })).rejects.toThrow();
+    // The scheme without the anchor (or the reverse) is refused: both together.
+    const l = await imported();
+    await expect(t.db.update(loans).set({ schemeId: gold.schemeId, schemeVersion: gold.schemeVersion }).where(eq(loans.id, l.id))).rejects.toSatisfy(isRaisedException);
+    // A version without the full interest rules (not v2) is refused.
     const v1 = await insertTestScheme(t.db, concernId, {
       interestMethod: 'MONTHLY', rateBps: 300, monthCounting: 'DAYS_30', partMonth: 'PRO_RATA', minimumDays: 15, graceDays: 7, penalRateBps: 200,
       penalBasis: 'OVERDUE_INTEREST', rounding: 'PAISA', tenureMonths: 12, maxLtvBps: 7500, loanPerGramPaise: { '916': '500000' }, emiMethod: null,
     });
-    await expect(assignTestImportedScheme(t.db, { loanId: l2.id, ...assign, ...v1, raisedBy: md, decidedBy: md2 })).rejects.toThrow(); // not v2
-    await assignTestImportedScheme(t.db, { loanId: l2.id, ...assign, raisedBy: md, decidedBy: md2 });
-    const [after] = await t.db.select().from(loans).where(eq(loans.id, l2.id));
+    await expect(t.db.update(loans).set({ ...assign, ...v1 }).where(eq(loans.id, l.id))).rejects.toSatisfy(isRaisedException);
+    // No request needed any more (the MD-only service applies it at once); assigned once.
+    await t.db.update(loans).set(assign).where(eq(loans.id, l.id));
+    const [after] = await t.db.select().from(loans).where(eq(loans.id, l.id));
     expect(after).toMatchObject(assign);
-    await expect(t.db.update(loans).set({ openingAnchor: 'ORIGINAL_LOAN_DATE' }).where(eq(loans.id, l2.id))).rejects.toSatisfy(isRaisedException); // once
+    await expect(t.db.update(loans).set({ openingAnchor: 'ORIGINAL_LOAN_DATE' }).where(eq(loans.id, l.id))).rejects.toSatisfy(isRaisedException); // once
+    // A request confirmed before 3 Dec is still applied the old way.
+    const l2 = await imported();
+    await assignTestImportedScheme(t.db, { loanId: l2.id, ...assign, raisedBy: md, decidedBy: (await mkStaff('9000000304', 'MD')) });
+    expect((await t.db.select().from(loans).where(eq(loans.id, l2.id)))[0]).toMatchObject(assign);
   });
 
   it('I3: a policy approves only CHECK / APPROVE steps, under the current ACTIVE version of a policy for that request type', async () => {

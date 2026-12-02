@@ -12,7 +12,7 @@ import {
   isCheckViolation, type Tx,
 } from '@mmgc/db';
 import { createTestDb, insertTestScheme, TEST_SCHEME_CONFIG_V2_MMGC, type TestDb } from '@mmgc/db/testing';
-import { accountCode, closurePayloadSchema, eventColumnsFor, isBalanced, todayIST } from '@mmgc/domain';
+import { accountCode, isBalanced, todayIST } from '@mmgc/domain';
 import { ConflictError, TwoPersonViolation, ValidationError, ensureBucket, filesBucket, getObjectBytes, s3FromEnv, updateSetting } from '@mmgc/platform';
 import { STAGE3B_TEST_SETTINGS, makeStaff, saveStage3bTestSettings, type TestStaff } from '@mmgc/platform/testing';
 import { addTemplateVersion } from '@mmgc/pdf';

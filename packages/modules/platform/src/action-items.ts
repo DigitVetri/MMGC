@@ -119,6 +119,10 @@ export const ACTION_ITEM_KINDS = {
   'emi.overdue': { manualDone: false },
   /** F: the daily auto-approval report (to the OH and every MD). */
   'policies.dailyReport': { manualDone: true },
+  /** H (product owner 3 Dec): one MD assigned an imported loan's scheme; every MD is told (a note, closed by hand). */
+  'payments.importedSchemeAssigned': { manualDone: true },
+  /** H (product owner 3 Dec): one MD set a gold rate alone (live at once); every MD is told (a note, closed by hand). */
+  'settings.goldRateSet': { manualDone: true },
   /** A 3b document (receipt, slip, addendum, consent form, foreclosure quote) failed repeatedly; closes when generated. */
   'documents.generationFailed': { manualDone: false },
 } as const satisfies Record<string, { manualDone: boolean }>;
@@ -230,5 +234,5 @@ export const STAGE4_ACTION_ITEM_KINDS = (Object.keys(ACTION_ITEM_KINDS) as Actio
 /** Stage 3b: every servicing / purchase / EMI / policy My-actions kind (registered above). */
 export const STAGE3B_ACTION_ITEM_KINDS = [
   'payments.backdateApproved', 'payments.creditHeld', 'closing.pledgeReleaseNeeded', 'renewal.due', 'renewal.topUpOffer', 'purchase.consentToConfirm',
-  'emi.overdue', 'policies.dailyReport', 'documents.generationFailed',
+  'emi.overdue', 'policies.dailyReport', 'documents.generationFailed', 'payments.importedSchemeAssigned',
 ] as const satisfies readonly ActionItemKind[];

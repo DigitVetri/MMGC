@@ -88,6 +88,8 @@ describe('Stage 3b item kinds (plan §2, adapted to Stage 4)', () => {
     const kinds3b = {
       'payments.backdateApproved': false, 'payments.creditHeld': true, 'closing.pledgeReleaseNeeded': false, 'renewal.due': false,
       'renewal.topUpOffer': true, 'purchase.consentToConfirm': false, 'emi.overdue': false, 'policies.dailyReport': true, 'documents.generationFailed': false,
+      // H (product owner 3 Dec): one MD assigned an imported loan's scheme — a note every MD reads and closes.
+      'payments.importedSchemeAssigned': true,
     } as const;
     expect([...STAGE3B_ACTION_ITEM_KINDS].sort()).toEqual(Object.keys(kinds3b).sort());
     for (const [kind, manualDone] of Object.entries(kinds3b)) expect(ACTION_ITEM_KINDS[kind as keyof typeof ACTION_ITEM_KINDS].manualDone, kind).toBe(manualDone);
@@ -110,6 +112,10 @@ describe('closing by hand (I5)', () => {
         'customer360.mention', 'customers.qrPhotoNotStored', 'documents.rejected',
         // Stage 3b: reminders a person acts on and dismisses (credit held, an opt-in top-up offer, the daily policy report).
         'payments.creditHeld', 'policies.dailyReport', 'renewal.topUpOffer',
+        // H: the note to every MD that an imported loan's scheme was assigned (one MD alone, product owner 3 Dec).
+        'payments.importedSchemeAssigned',
+        // H: the note to every MD that one MD set a gold rate alone (product owner 3 Dec).
+        'settings.goldRateSet',
       ].sort());
     const mention = await createActionItem(t.db, { kind: 'customer360.mention', assigneeStaffId: ops.id, entityType: 'customer', entityId: null });
     expect(await completeActionItem(t.db, ops.actor, mention!.id)).toBe(true);

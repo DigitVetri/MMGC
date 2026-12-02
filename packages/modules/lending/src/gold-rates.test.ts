@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { and, auditLog, goldRates, eq, isCheckViolation, isRaisedException, sql } from '@mmgc/db';
+import { actionItems, and, auditLog, goldRates, eq, isCheckViolation, isRaisedException, sql } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
-import { ConflictError, ForbiddenError, TwoPersonViolation, ValidationError } from '@mmgc/platform';
+import { ConflictError, ForbiddenError, ValidationError } from '@mmgc/platform';
 import { makeStaff } from '@mmgc/platform/testing';
 import { currentGoldRates, decideGoldRate, listGoldRates, pendingGoldRatesFor, proposeGoldRate } from './index';
 
@@ -30,10 +30,26 @@ describe('gold rates', () => {
     expect(cur[0]).toMatchObject({ purity: 916, ratePaisePerGram: 724000n, rateDate: '2026-11-27' });
   });
 
-  it('the proposer can never approve their own rate', async () => {
+  it('H (product owner 3 Dec): an MD sets a rate alone — approved at once, audited, every MD told; nothing waits', async () => {
     const p = await proposeGoldRate(t.db, md1.actor, { rateDate: '2026-11-27', purity: 999, ratePaisePerGram: '790000' }, now);
-    expect((await pendingGoldRatesFor(t.db, md1.actor)).map((r) => r.id)).not.toContain(p.id);
-    await expect(decideGoldRate(t.db, md1.actor, p.id, { decision: 'APPROVE' }, now)).rejects.toThrow(TwoPersonViolation);
+    expect(p.status).toBe('APPROVED');
+    expect((await currentGoldRates(t.db, '2026-11-27')).find((r) => r.purity === 999)).toMatchObject({ ratePaisePerGram: 790000n });
+    expect((await pendingGoldRatesFor(t.db, md2.actor)).map((r) => r.id)).not.toContain(p.id);
+    await expect(decideGoldRate(t.db, md2.actor, p.id, { decision: 'REJECT' }, now)).rejects.toThrow(ConflictError);
+    const [a] = await t.db.select().from(auditLog).where(and(eq(auditLog.entityId, p.id), eq(auditLog.action, 'goldRate.approved')));
+    expect(a).toMatchObject({ actorStaffId: md1.id, after: expect.objectContaining({ setByMdAlone: true }) });
+    const [note] = await t.db.select().from(actionItems).where(and(eq(actionItems.entityId, p.id), eq(actionItems.kind, 'settings.goldRateSet')));
+    expect(note).toMatchObject({ assigneeRole: 'MD', doneAt: null });
+  });
+
+  it('anyone else’s proposal still needs an MD who is not the proposer (service and DB)', async () => {
+    const acc = await makeStaff(t.db, { roles: ['ACCOUNTS', 'OH'], name: 'Proposer' });
+    const p = await proposeGoldRate(t.db, acc.actor, { rateDate: '2026-11-27', purity: 750, ratePaisePerGram: '540000' }, now);
+    expect(p.status).toBe('PROPOSED');
+    await expect(decideGoldRate(t.db, acc.actor, p.id, { decision: 'APPROVE' }, now)).rejects.toThrow(ForbiddenError);
+    // The DB refuses a self-decision by anyone who is not an MD.
+    await expect(t.db.execute(sql`UPDATE gold_rates SET status = 'APPROVED', decided_by = proposed_by, decided_at = now() WHERE id = ${p.id}`))
+      .rejects.toSatisfy(isRaisedException);
     await decideGoldRate(t.db, md2.actor, p.id, { decision: 'APPROVE' }, now);
     await expect(decideGoldRate(t.db, md2.actor, p.id, { decision: 'REJECT' }, now)).rejects.toThrow(ConflictError);
   });

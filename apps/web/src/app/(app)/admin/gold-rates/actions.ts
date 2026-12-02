@@ -20,7 +20,8 @@ export async function proposeRateAction(_p: ActionState, fd: FormData): Promise<
     });
     revalidatePath('/admin/gold-rates');
     revalidatePath('/');
-    return { message: (await getTranslations('goldRates'))('proposed'), data: { changeBps: r.changeBps } };
+    // An MD's rate is live at once (product owner 3 Dec); anyone else's waits for an MD.
+    return { message: (await getTranslations('goldRates'))(r.status === 'APPROVED' ? 'set' : 'proposed'), data: { changeBps: r.changeBps } };
   });
 }
 

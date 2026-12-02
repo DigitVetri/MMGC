@@ -3,9 +3,9 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
-  actionItems, and, auditLog, customerChecklistItems, customerEvents, documentJobs, eq, goldLots, loanEvents, loans, payments, type Tx,
+  actionItems, and, auditLog, customerChecklistItems, customerEvents, documentJobs, eq, goldLots, loanEvents, payments, type Tx,
 } from '@mmgc/db';
-import { createTestDb, insertTestEmiScheme, type TestDb } from '@mmgc/db/testing';
+import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { addDays, todayIST } from '@mmgc/domain';
 import { trialBalance } from '@mmgc/ledger';
 import { ConflictError, ValidationError } from '@mmgc/platform';

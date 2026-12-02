@@ -154,5 +154,8 @@
       "renewalInterest": "Renewal: unpaid interest and penal are paid before the renewal. They are never added to the new loan.",
       "renewalNumbering": "Renewal: the new loan gets a new loan number, linked to the old loan."
     }
+  },
+  "actionItems": {
+    "goldRateSet": "An MD set the {purity} gold rate for {date} at {rate}. It applies at once."
   }
 }

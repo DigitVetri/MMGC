@@ -7,7 +7,7 @@ import { messages } from './messages';
 
 const PARAMS = {
   ref: 'REQ000001', subHead: 'GRC 5970', customer: 'Kumar', amount: '₹1,000.00', concern: 'GRC', lotNo: 'LOT000001', date: '1 Dec 2026', no: 3,
-  count: 2, kind: 'PAYMENT_RECEIPT',
+  count: 2, kind: 'PAYMENT_RECEIPT', scheme: 'GL1 (Gold) v1',
 };
 
 describe('Stage 3b action-item messages', () => {
@@ -20,7 +20,7 @@ describe('Stage 3b action-item messages', () => {
       expect(text, kind).not.toContain('{');
       expect(text, kind).not.toBe(key);
     }
-    expect(STAGE3B_ACTION_ITEM_KINDS).toHaveLength(9);
+    expect(STAGE3B_ACTION_ITEM_KINDS).toHaveLength(10);
   });
   // H: `topUp.offer` was registered but refused at runtime by the pattern (and the DB check) — every kind must match it.
   it('every registered kind matches the kind pattern the service and the DB check enforce', () => {

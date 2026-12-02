@@ -1,4 +1,6 @@
-// Owner: 3b track A. Assign a scheme to imported loans (3a money M-1): MD raises IMPORTED_SCHEME_ASSIGN, a second MD confirms (A-12 open); answer 5.1 — the sheet's pending interest includes the import day.
+// Owner: 3b track A. Assign a scheme to imported loans (3a money M-1): ONE MD assigns it and it applies at once (product
+// owner 3 Dec: one MD changes money settings alone; every MD is told in My actions); answer 5.1 — the sheet's pending
+// interest includes the import day. IMPORTED_SCHEME_ASSIGN requests raised before 3 Dec are still applied by applyImportedScheme.
 // Replace the bodies, keep the signatures (s3b-contracts-report.md appendix). Services (db, actor, input: unknown) validate
 // with parseInput; functions that compose into one business transaction take Tx. I6: callers run them inside
 // gatedAction's transaction; S3 / PDFs only through the document_jobs outbox.
@@ -16,8 +18,9 @@ import {
 import {
   OPENING_ANCHORS, SchemeConfigError, assertBookableSchemeConfig, importedSchemeAssignRequestDataSchema, parseStoredSchemeConfig,
 } from '@mmgc/domain';
-import { ConflictError, ForbiddenError, NotFoundError, ValidationError, assertCan, branchScope, can, parseInput, recordAudit, toAuditJson, type Actor } from '@mmgc/platform';
-import { raiseRequest } from '@mmgc/workflow';
+import {
+  ConflictError, ForbiddenError, NotFoundError, ValidationError, assertCan, branchScope, can, createActionItem, parseInput, recordAudit, toAuditJson, type Actor,
+} from '@mmgc/platform';
 
 export interface ImportedLoanRow {
   loanId: string;
@@ -167,7 +170,7 @@ async function assertAssignable(db: DbOrTx, l: { source: string; schemeId: strin
     .where(and(eq(schemeVersions.schemeId, schemeId), eq(schemeVersions.version, version)));
   if (!sv || sv.concernId !== l.concernId || sv.loanType !== 'GOLD') throw new ValidationError(IMPORTED_MESSAGES.wrongScheme, { schemeId: IMPORTED_MESSAGES.wrongScheme });
   try {
-    // AM-15: a version missing a rule (partMonthAfterByDays) or with assumed rules is refused (the DB refuses it too, 0026).
+    // AM-15: a version missing a rule (the I-2 part-month rule) or with assumed rules is refused (the DB refuses it too, 0026).
     assertBookableSchemeConfig(parseStoredSchemeConfig(sv.config));
   } catch (e) {
     if (e instanceof SchemeConfigError) throw new ValidationError(e.message, { schemeId: e.message });
@@ -175,27 +178,47 @@ async function assertAssignable(db: DbOrTx, l: { source: string; schemeId: strin
   }
 }
 
-/** importedLoans.assignScheme (MD): raises IMPORTED_SCHEME_ASSIGN (scheme version + opening anchor; no default). */
-export async function assignImportedScheme(db: DbOrTx, actor: Actor, input: unknown): Promise<{ requestId: string; ref: string }> {
+/**
+ * importedLoans.assignScheme (MD): assigns the scheme version and the opening anchor (no default) to an imported loan —
+ * applied at once by the one MD (product owner 3 Dec: no second-MD confirmation): loans.scheme_id/version/opening_anchor,
+ * event IMPORTED_SCHEME_ASSIGNED, audit with the reason, and a My-actions note for every MD (payments.importedSchemeAssigned).
+ * Lock order: the loan row (FOR UPDATE) → audit last. Refused while an old (pre-3 Dec) request for the loan is open.
+ */
+export async function assignImportedScheme(db: DbOrTx, actor: Actor, input: unknown): Promise<{ loanId: string }> {
   assertCan(actor, 'importedLoans.assignScheme');
   const v = parseInput(assignSchema, input);
   return db.transaction(async (tx) => {
-    const [l] = await tx.select({ id: loans.id, source: loans.source, schemeId: loans.schemeId, status: loans.status, concernId: loans.concernId, customerId: loans.customerId, branchId: customers.branchId })
-      .from(loans).innerJoin(customers, eq(customers.id, loans.customerId)).where(eq(loans.id, v.loanId));
+    const [l] = await tx.select({
+      id: loans.id, subHead: loans.subHead, source: loans.source, schemeId: loans.schemeId, status: loans.status, concernId: loans.concernId,
+      customerId: loans.customerId, branchId: customers.branchId,
+    }).from(loans).innerJoin(customers, eq(customers.id, loans.customerId)).where(eq(loans.id, v.loanId)).for('update', { of: loans });
     if (!l || !can(actor, 'importedLoans.assignScheme', { branchId: l.branchId })) throw new NotFoundError('This loan was not found.');
     await assertAssignable(tx, l, v.schemeId, v.schemeVersion);
-    const data = importedSchemeAssignRequestDataSchema.parse({ loanId: l.id, schemeId: v.schemeId, schemeVersion: v.schemeVersion, openingAnchor: v.openingAnchor, reason: v.reason });
-    try {
-      const r = await tx.transaction((sp) => raiseRequest(sp, actor, { type: 'IMPORTED_SCHEME_ASSIGN', customerId: l.customerId, amountPaise: null, loanId: l.id, data }));
-      return { requestId: r.requestId, ref: r.ref };
-    } catch (e) {
-      if (e instanceof ConflictError) throw new ConflictError('A scheme for this loan is already waiting for a second MD to confirm.');
-      throw e;
-    }
+    const [open] = await tx.select({ ref: requests.ref }).from(requests)
+      .where(and(eq(requests.loanId, l.id), eq(requests.type, 'IMPORTED_SCHEME_ASSIGN'), inArray(requests.status, ['PENDING', 'RETURNED'])));
+    if (open) throw new ConflictError(`Request ${open.ref} for this loan's scheme is still open. Finish or cancel it first.`);
+    const [sch] = await tx.select({ code: schemes.code, name: schemes.name }).from(schemes).where(eq(schemes.id, v.schemeId));
+    await tx.update(loans).set({ schemeId: v.schemeId, schemeVersion: v.schemeVersion, openingAnchor: v.openingAnchor }).where(eq(loans.id, l.id));
+    await tx.insert(customerEvents).values({
+      customerId: l.customerId, kind: 'IMPORTED_SCHEME_ASSIGNED', actorStaffId: actor.staffId, entityType: 'loan', entityId: l.id,
+      summary: toAuditJson({ subHead: l.subHead, ref: null, schemeVersion: v.schemeVersion, openingAnchor: v.openingAnchor }) as Record<string, unknown>,
+    });
+    // Every MD sees the change in My actions (product owner 3 Dec); a note to read, closed by hand.
+    await createActionItem(tx, {
+      kind: 'payments.importedSchemeAssigned', assigneeRole: 'MD', branchId: null, entityType: 'loan', entityId: l.id, href: `/loans/${l.id}`,
+      params: { subHead: l.subHead, scheme: sch ? `${sch.code} (${sch.name}) v${v.schemeVersion}` : `v${v.schemeVersion}` },
+      dedupeKey: `payments.importedSchemeAssigned:${l.id}`,
+    });
+    await recordAudit(tx, {
+      actorStaffId: actor.staffId, action: 'loan.imported_scheme_assigned', entityType: 'loan', entityId: l.id,
+      before: { schemeId: null, schemeVersion: null, openingAnchor: null },
+      after: { requestId: null, schemeId: v.schemeId, schemeVersion: v.schemeVersion, openingAnchor: v.openingAnchor }, reason: v.reason, ip: actor.ip,
+    });
+    return { loanId: l.id };
   });
 }
 
-/** The confirmed (COMPLETED) IMPORTED_SCHEME_ASSIGN `{ requestId }`: loans.scheme_id/version/opening_anchor set, event IMPORTED_SCHEME_ASSIGNED, audited. */
+/** (Requests raised before 3 Dec only.) The confirmed (COMPLETED) IMPORTED_SCHEME_ASSIGN `{ requestId }`: loans.scheme_id/version/opening_anchor set, event IMPORTED_SCHEME_ASSIGNED, audited. */
 export async function applyImportedScheme(db: DbOrTx, actor: Actor, input: unknown): Promise<{ loanId: string }> {
   const v = parseInput(z.object({ requestId: z.uuid() }).strict(), input);
   return db.transaction(async (tx) => {

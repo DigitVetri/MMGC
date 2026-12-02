@@ -30,5 +30,6 @@
   "notSet": "Not set",
   "effectiveFrom": "from {date}",
   "status": "Status",
-  "noHistory": "No rates in the last 30 days."
+  "noHistory": "No rates in the last 30 days.",
+  "set": "Set. The rate applies at once; every MD is told."
 }

@@ -2,10 +2,9 @@
 // option worked by hand, the one-transaction completion (old loan closed, new sub-head on the same lot, one open loan
 // on the lot, ledger balanced, replay refused) and the renewals-due job. Track A's postPaymentInTx and track C's
 // closeLoanInTx are stubs on this branch (H wires them): stand-ins record what B passes them; C's writes the CLOSURE.
-import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
-  actionItems, and, customers, documentJobs, eq, goldLotChanges, ledgerTransactions, loanEvents, loanGoldRates, loans, requests, sql, type Db,
+  actionItems, and, customers, documentJobs, eq, goldLotChanges, ledgerTransactions, loanEvents, loanGoldRates, loans, requests, sql,
 } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { parseStoredSchemeConfig, servicingDues } from '@mmgc/domain';

@@ -74,7 +74,8 @@
   },
   "actionItems": {
     "backdateApproved": "The back-dated payment {ref} on loan {subHead} is approved. Post it now.",
-    "creditHeld": "{customer} has credit of {amount} in {concern}. Use it on a loan or refund it."
+    "creditHeld": "{customer} has credit of {amount} in {concern}. Use it on a loan or refund it.",
+    "importedSchemeAssigned": "An MD assigned scheme {scheme} to imported loan {subHead}. It applies at once."
   },
   "subtitleOn": "Receipts at your branch on {date}.",
   "modes": {

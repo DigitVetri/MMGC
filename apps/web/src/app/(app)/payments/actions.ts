@@ -183,7 +183,10 @@ export async function assignSchemeAction(_p: ActionState, fd: FormData): Promise
       loanId: str(fd, 'loanId'), schemeId: schemeId ?? '', schemeVersion: version ?? '', openingAnchor: opt(fd, 'openingAnchor') ?? undefined, reason: str(fd, 'reason'),
     });
     revalidatePath('/admin/imported-loans');
-    return { message: t('raised', { ref: r.ref }) };
+    revalidatePath(`/loans/${r.loanId}`);
+    revalidatePath('/');
+    // One MD alone, applied at once (product owner 3 Dec).
+    return { message: t('assigned') };
   });
 }
 

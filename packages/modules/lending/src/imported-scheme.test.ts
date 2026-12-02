@@ -1,14 +1,14 @@
 // Track A: imported loans (3a M-1, I-2; product owner 2 Dec) — listed until an MD assigns a scheme version and the opening
-// anchor (no default), a second MD confirms, then the loan is serviceable; an opening balance is corrected by an approved
+// anchor (no default) — one MD alone, applied at once (product owner 3 Dec), every MD told — then the loan is serviceable; an opening balance is corrected by an approved
 // OPENING_CORRECTION (servicing.openingCorrection copied in, required), never by re-posting.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { auditLog, customerEvents, desc, eq, loanEvents, loans, requests, and } from '@mmgc/db';
+import { actionItems, auditLog, customerEvents, desc, eq, loanEvents, loans, requests, and } from '@mmgc/db';
 import { TEST_SCHEME_CONFIG_V2_MMGC, createTestDb, insertTestScheme, type TestDb } from '@mmgc/db/testing';
 import { accountCode } from '@mmgc/domain';
 import { SettingNotSetError } from '@mmgc/platform';
 import { decideStep } from '@mmgc/workflow';
 import {
-  applyImportedScheme, assignImportedScheme, assignableSchemes, listImportedLoansWithoutScheme, rateMatchSuggestion, registerSchemeSuggester,
+  assignImportedScheme, assignableSchemes, listImportedLoansWithoutScheme, rateMatchSuggestion, registerSchemeSuggester,
 } from './imported-scheme';
 import { completeOpeningCorrection, requestOpeningCorrection } from './opening-correction';
 import { quotePayment, takePayment } from './payments';
@@ -56,7 +56,7 @@ describe('the scheme suggestion (a hint only; product owner 2 Dec)', () => {
 });
 
 describe('assigning a scheme to an imported loan', () => {
-  it('lists the loan, refuses servicing until then; MD raises (scheme + anchor, no default), a second MD confirms, apply → serviceable', async () => {
+  it('lists the loan, refuses servicing until then; ONE MD assigns (scheme + anchor, no default) and it applies at once; every MD is told', async () => {
     const { loanId } = await importedLoan(t.db, w);
     registerSchemeSuggester(async (l) => ({ schemeId: w.scheme.schemeId, schemeVersion: 1, why: `Sheet rate ${l.sheetRateBpsPerMonth} bps` }));
     const listed = (await listImportedLoansWithoutScheme(t.db, w.md.actor)).find((r) => r.loanId === loanId)!;
@@ -68,20 +68,20 @@ describe('assigning a scheme to an imported loan', () => {
     // No default: the anchor must be chosen.
     await expect(assignImportedScheme(t.db, w.md.actor, { loanId, ...w.scheme, reason: 'Matches the sheet' }))
       .rejects.toMatchObject({ fieldErrors: { openingAnchor: expect.stringContaining('Choose where interest') } });
-    const req = await assignImportedScheme(t.db, w.md.actor, { loanId, ...w.scheme, openingAnchor: 'AS_OF_DATE', reason: 'Matches the sheet' });
-    await expect(assignImportedScheme(t.db, w.md.actor, { loanId, ...w.scheme, openingAnchor: 'AS_OF_DATE', reason: 'Again' })).rejects.toThrow('already waiting');
-    // The raiser cannot confirm their own (a second MD does).
-    await expect(approve(req.requestId, w.md)).rejects.toThrow();
-    await expect(applyImportedScheme(t.db, w.md.actor, { requestId: req.requestId })).rejects.toThrow('has not confirmed');
-    await approve(req.requestId, w.md2);
-    expect(await applyImportedScheme(t.db, w.md.actor, { requestId: req.requestId })).toEqual({ loanId });
+    // Only an MD may assign.
+    await expect(assignImportedScheme(t.db, w.ops.actor, { loanId, ...w.scheme, openingAnchor: 'AS_OF_DATE', reason: 'Matches the sheet' })).rejects.toThrow();
+    expect(await assignImportedScheme(t.db, w.md.actor, { loanId, ...w.scheme, openingAnchor: 'AS_OF_DATE', reason: 'Matches the sheet' })).toEqual({ loanId });
     const [l] = await t.db.select().from(loans).where(eq(loans.id, loanId));
     expect(l).toMatchObject({ schemeId: w.scheme.schemeId, schemeVersion: 1, openingAnchor: 'AS_OF_DATE' });
+    expect(await t.db.select().from(requests).where(and(eq(requests.loanId, loanId), eq(requests.type, 'IMPORTED_SCHEME_ASSIGN')))).toHaveLength(0);
     expect(await t.db.select().from(customerEvents).where(and(eq(customerEvents.entityId, loanId), eq(customerEvents.kind, 'IMPORTED_SCHEME_ASSIGNED')))).toHaveLength(1);
     const [a] = await t.db.select().from(auditLog).orderBy(desc(auditLog.id)).limit(1);
-    expect(a!.action).toBe('loan.imported_scheme_assigned');
+    expect(a).toMatchObject({ action: 'loan.imported_scheme_assigned', actorStaffId: w.md.id, reason: 'Matches the sheet' });
+    // Every MD sees it in My actions (one note for the MD role).
+    const [note] = await t.db.select().from(actionItems).where(and(eq(actionItems.entityId, loanId), eq(actionItems.kind, 'payments.importedSchemeAssigned')));
+    expect(note).toMatchObject({ assigneeRole: 'MD', doneAt: null, href: `/loans/${loanId}` });
     expect((await listImportedLoansWithoutScheme(t.db, w.md.actor)).some((r) => r.loanId === loanId)).toBe(false);
-    await expect(applyImportedScheme(t.db, w.md.actor, { requestId: req.requestId })).rejects.toThrow('already has its scheme');
+    await expect(assignImportedScheme(t.db, w.md2.actor, { loanId, ...w.scheme, openingAnchor: 'AS_OF_DATE', reason: 'Again' })).rejects.toThrow('already has its scheme');
     // Serviceable once its opening balance is in the ledger.
     await postLoanOpeningBalance(t.db, null, loanId);
     expect((await quotePayment(t.db, w.ops.actor, { loanId, amountPaise: '1000' })).loanId).toBe(loanId);

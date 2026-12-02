@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import { alias, and, desc, eq, gte, isNull, lte, ne, or, goldRates, staff, type DbOrTx } from '@mmgc/db';
-import { addDays, divHalfUp, isIsoDate, positivePaiseString, todayIST } from '@mmgc/domain';
+import { addDays, divHalfUp, formatINR, isIsoDate, positivePaiseString, todayIST } from '@mmgc/domain';
 import {
-  ConflictError, NotFoundError, ValidationError, assertCan, assertDifferentPeople, can, getSetting, parseInput,
+  ConflictError, NotFoundError, ValidationError, assertCan, assertDifferentPeople, can, createActionItem, getSetting, parseInput,
   recordAudit, type Actor,
 } from '@mmgc/platform';
 
@@ -99,12 +99,18 @@ export async function pendingGoldRatesFor(db: DbOrTx, actor: Actor): Promise<Pen
   });
 }
 
+/**
+ * goldRate.propose: a new rate for a date and purity. Accounts / an OH propose and an MD (not the proposer) decides.
+ * H (product owner 3 Dec): an MD changes money settings alone and it goes live at once — an MD's rate is APPROVED at
+ * once (decided by that MD, audited as goldRate.approved with setByMdAlone) and every MD is told in My actions
+ * (settings.goldRateSet). The DB allows a self-decision only for an MD (0028 gold_rates_two_person).
+ */
 export async function proposeGoldRate(
   db: DbOrTx,
   actor: Actor,
   input: unknown,
   now = new Date(),
-): Promise<{ id: string; previousRatePaise: bigint | null; changeBps: number | null }> {
+): Promise<{ id: string; previousRatePaise: bigint | null; changeBps: number | null; status: 'PROPOSED' | 'APPROVED' }> {
   assertCan(actor, 'goldRate.propose');
   const data = parseInput(proposeSchema, input);
   const today = todayIST(now);
@@ -117,13 +123,30 @@ export async function proposeGoldRate(
   }
   const prev = (await currentGoldRates(db, data.rateDate)).find((r) => r.purity === data.purity) ?? null;
   return db.transaction(async (tx) => {
+    const byMd = can(actor, 'goldRate.approve');
     const [row] = await tx
       .insert(goldRates)
-      .values({ rateDate: data.rateDate, purity: data.purity, ratePaisePerGram: data.ratePaisePerGram, proposedBy: actor.staffId, proposedAt: now, note: data.note ?? null })
+      .values({
+        rateDate: data.rateDate, purity: data.purity, ratePaisePerGram: data.ratePaisePerGram, proposedBy: actor.staffId, proposedAt: now, note: data.note ?? null,
+        ...(byMd ? { status: 'APPROVED' as const, decidedBy: actor.staffId, decidedAt: now } : {}),
+      })
       .returning({ id: goldRates.id });
-    await recordAudit(tx, { actorStaffId: actor.staffId, action: 'goldRate.proposed', entityType: 'goldRate', entityId: row!.id, after: data, ip: actor.ip });
     const previousRatePaise = prev?.ratePaisePerGram ?? null;
-    return { id: row!.id, previousRatePaise, changeBps: rateChangeBps(data.ratePaisePerGram, previousRatePaise) };
+    const changeBps = rateChangeBps(data.ratePaisePerGram, previousRatePaise);
+    if (byMd) {
+      await recordAudit(tx, {
+        actorStaffId: actor.staffId, action: 'goldRate.approved', entityType: 'goldRate', entityId: row!.id,
+        after: { ...data, status: 'APPROVED', setByMdAlone: true, previousRatePaise, changeBps }, reason: data.note ?? null, ip: actor.ip,
+      });
+      const label = purities.find((p) => p.ppt === data.purity)?.label ?? String(data.purity);
+      await createActionItem(tx, {
+        kind: 'settings.goldRateSet', assigneeRole: 'MD', branchId: null, entityType: 'goldRate', entityId: row!.id, href: '/admin/gold-rates',
+        params: { purity: label, date: data.rateDate, rate: formatINR(BigInt(data.ratePaisePerGram)) }, dedupeKey: `settings.goldRateSet:${row!.id}`,
+      });
+    } else {
+      await recordAudit(tx, { actorStaffId: actor.staffId, action: 'goldRate.proposed', entityType: 'goldRate', entityId: row!.id, after: data, ip: actor.ip });
+    }
+    return { id: row!.id, previousRatePaise, changeBps, status: byMd ? 'APPROVED' : 'PROPOSED' };
   });
 }
 
