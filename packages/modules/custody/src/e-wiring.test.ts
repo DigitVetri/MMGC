@@ -141,3 +141,50 @@ describe('B → A: audit "not found" alerts on a frozen lot close with the unfre
     expect(await custodyConsistencyViolations(t2.db)).toEqual([]);
   });
 });
+
+describe('settings (plan §3.6): every required custody setting MMGC has not chosen yet is one MD item, closed once set', () => {
+  // Test values only (not MMGC rules), as apps/web/e2e/stage4-seed.ts.
+  const VALUES: Record<string, unknown> = {
+    'custody.handoverAlert': { receiverAfterMinutes: 10, ohAfterMinutes: 30 },
+    'custody.counterToLocker': { mode: 'WITHIN_MINUTES', minutes: 60 },
+    'custody.unfreeze': { excludeInvolvedStaff: true, allowReferenceCorrection: true },
+    'custody.audit': {
+      frequency: 'WEEKLY', sample: { kind: 'PERCENT_OF_LOTS', value: 5, minimumLots: 2 }, startWindow: { from: '00:00', to: '23:59' },
+      completeWithinHours: 8, secondPersonRoles: ['OH', 'COMPLIANCE'],
+    },
+    'custody.openingLots': { sheetWeightDifference: 'FLAG_TO_OH' },
+    'custody.transitAlert': { ohAfterMinutes: 60, mdAfterMinutes: 120 },
+    'custody.runnerLocation': { whenUnavailable: 'REFUSE' },
+    'custody.syncConflict': { freezeLot: true },
+    'insurance.check': { valuationBasis: 'METAL_VALUE_LATEST_APPROVED_RATE', expiryWarningDays: 30, earlyWarningPercentOfCover: null },
+    'custody.weightToleranceMg': 0,
+  };
+  it('the four watches raise custody.settingsMissing:<key> for each unset key (one each) and close each when the MD saves it', async () => {
+    const t3 = await createTestDb();
+    try {
+      await setupCustodyWorld(t3.db);
+      const { runHandoverWatch } = await import('./handover-watch');
+      const { runAuditWatch } = await import('./audit-watch');
+      const { runTransitWatch } = await import('./transit-watch');
+      const { runInsuranceCheck } = await import('./insurance-check');
+      const runAll = async () => {
+        await runHandoverWatch(t3.db);
+        await runAuditWatch(t3.db);
+        await runTransitWatch(t3.db);
+        await runInsuranceCheck(t3.db);
+      };
+      const openMissing = async () => (await t3.db.select({ key: actionItems.dedupeKey, role: actionItems.assigneeRole }).from(actionItems)
+        .where(and(eq(actionItems.kind, 'custody.settingsMissing'), isNull(actionItems.doneAt)))).map((x) => x.key).sort();
+      await runAll();
+      await runAll(); // idempotent: still one per key
+      // custody.openingLots is asked for only once an imported open gold loan waits for its opening lot (B's watch; this
+      // world has none) — every other key at once.
+      expect(await openMissing()).toEqual(Object.keys(VALUES).filter((k) => k !== 'custody.openingLots').map((k) => `custody.settingsMissing:${k}`).sort());
+      for (const [k, v] of Object.entries(VALUES)) await saveSetting(t3.db, k, v);
+      await runAll();
+      expect(await openMissing()).toEqual([]);
+    } finally {
+      await t3.drop();
+    }
+  });
+});

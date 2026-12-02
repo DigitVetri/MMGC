@@ -34,11 +34,15 @@ export async function runHandoverWatch(db: DbOrTx, now?: Date): Promise<WatchRes
   const at = now ?? new Date();
   const s = await custodySettings(db);
   const result: WatchResult = { raised: 0, closed: 0, waitingForSettings: [] };
-  const values: Record<ASettingKey, unknown> = { 'custody.handoverAlert': s.handoverAlert, 'custody.counterToLocker': s.counterToLocker, 'custody.unfreeze': s.unfreeze };
+  const values: Record<ASettingKey, unknown> = {
+    'custody.handoverAlert': s.handoverAlert, 'custody.counterToLocker': s.counterToLocker, 'custody.unfreeze': s.unfreeze,
+    'custody.weightToleranceMg': s.toleranceSet ? s.weightToleranceMg : null,
+  };
   for (const key of Object.keys(A_SETTING_LABELS) as ASettingKey[]) {
     if (values[key] === null) {
       if (await raiseSettingsMissing(db, key)) result.raised++;
-      result.waitingForSettings.push(key);
+      // The tolerance never makes anything wait: it reads 0 mg while unset (any difference freezes).
+      if (key !== 'custody.weightToleranceMg') result.waitingForSettings.push(key);
     } else {
       result.closed += await closeSettingsMissing(db, key);
     }

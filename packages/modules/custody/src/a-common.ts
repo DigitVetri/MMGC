@@ -19,6 +19,9 @@ export const A_SETTING_LABELS = {
   'custody.handoverAlert': 'when unreceived hand-overs are escalated',
   'custody.counterToLocker': 'when gold at the counter is overdue for the locker',
   'custody.unfreeze': 'the unfreeze rules',
+  // Integration (E): the tolerance reads 0 mg while unset (decision 28 Nov) — every difference freezes — so the MDs are
+  // asked to choose it, like every other custody setting (closed once saved).
+  'custody.weightToleranceMg': 'the weight tolerance (until it is set, any weight difference freezes the lot)',
 } as const;
 export type ASettingKey = keyof typeof A_SETTING_LABELS;
 

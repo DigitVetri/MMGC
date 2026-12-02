@@ -274,9 +274,11 @@ describe('runHandoverWatch (fixed now; worked examples)', () => {
       await startHandover(t2.db, w2.appraiser.actor, { lotId: lot.id, purpose: 'TRANSFER', to: { kind: 'LOCATION', locationId: w2.locker1Id, staffId: w2.locker1.id }, geo: NO_GEO });
       const later = new Date(Date.now() + 10 * 86_400_000);
       const r1 = await runHandoverWatch(t2.db, later);
-      expect(r1).toEqual({ raised: 3, closed: 0, waitingForSettings: ['custody.handoverAlert', 'custody.counterToLocker', 'custody.unfreeze'] });
+      // Integration (E): the unset tolerance is asked for too (it reads 0 mg meanwhile, so nothing waits on it).
+      expect(r1).toEqual({ raised: 4, closed: 0, waitingForSettings: ['custody.handoverAlert', 'custody.counterToLocker', 'custody.unfreeze'] });
       const items = await t2.db.select().from(actionItems).where(isNull(actionItems.doneAt));
-      expect(items.map((i) => i.kind).sort()).toEqual(['custody.handoverPending', 'custody.settingsMissing', 'custody.settingsMissing', 'custody.settingsMissing']);
+      expect(items.map((i) => i.kind).sort()).toEqual(['custody.handoverPending', 'custody.settingsMissing', 'custody.settingsMissing', 'custody.settingsMissing', 'custody.settingsMissing']);
+      expect(items.find((i) => i.dedupeKey === 'custody.settingsMissing:custody.weightToleranceMg')).toMatchObject({ assigneeRole: 'MD' });
       expect(items.find((i) => i.dedupeKey === 'custody.settingsMissing:custody.unfreeze')).toMatchObject({ assigneeRole: 'MD', params: { setting: 'the unfreeze rules' } });
       expect(await runHandoverWatch(t2.db, later)).toMatchObject({ raised: 0, closed: 0 });
       await saveSetting(t2, 'custody.handoverAlert', { receiverAfterMinutes: 10, ohAfterMinutes: 30 });
