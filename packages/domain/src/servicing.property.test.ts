@@ -8,8 +8,10 @@ import { accrue } from './interest';
 import { dayNo, isoOf } from './interest-math';
 import { loanBalance } from './loan-figures';
 import { ROUNDING_MODES } from './money';
-import { ALLOCATION_BUCKETS, ROUNDING_SCOPES, monthCountingApplies, schemeConfigV2Schema, type SchemeConfigV2 } from './scheme-v2';
-import { interestToRecognise, paymentPlan, repaymentHistory, servicingDues, settlementQuote, type ServicingOptions } from './servicing';
+import {
+  ALLOCATION_BUCKETS, ROUNDING_SCOPES, missingSchemeRules, monthCountingApplies, needsPartMonthAfterByDays, schemeConfigV2Schema, type SchemeConfigV2,
+} from './scheme-v2';
+import { interestToRecognise, paymentPlan, renewalRequirement, repaymentHistory, servicingDues, settlementQuote, type ServicingOptions } from './servicing';
 import {
   CLOSING_RULES, OPENING_CORRECTION_INTEREST_RULES, PART_MONTH_AFTER_BY_DAYS_RULES, TOP_UP_MINIMUM_DAYS_RULES, TOP_UP_TENURE_RULES, type TopUpRules,
 } from './servicing-events';
@@ -49,11 +51,13 @@ type Imported = NonNullable<typeof arbImported extends fc.Arbitrary<infer I> ? I
 type Loan = {
   c: SchemeConfigV2; start: string; p: bigint; steps: Step[]; endGap: number; imported: Imported | null;
   partMonthAfterByDays: (typeof PART_MONTH_AFTER_BY_DAYS_RULES)[number];
+  /** Review C1: production passes no engine option — the rule comes from the scheme only. */
+  schemeRuleOnly?: true;
 };
 
-/** The engine options of the loan (an imported loan's opening anchor; the I-2 rule). */
+/** The engine options of the loan (an imported loan's opening anchor; the I-2 rule unless it is the scheme's only). */
 const optsOf = (r: Loan): ServicingOptions => ({
-  partMonthAfterByDays: r.partMonthAfterByDays,
+  ...(r.schemeRuleOnly ? {} : { partMonthAfterByDays: r.partMonthAfterByDays }),
   ...(r.imported === null ? {}
     : { openingAnchor: r.imported.anchor === 'AS_OF_DATE' ? { kind: 'AS_OF_DATE' } : { kind: 'ORIGINAL_LOAN_DATE', loanDate: isoOf(dayNo(r.start) - r.imported.back) } }),
 });
@@ -217,6 +221,33 @@ describe('servicing engine properties', () => {
         const z = servicingDues(b.events, s, asOf, o);
         checkServicingInvariants(z.accrual);
         expect([z.principalPaise, z.interestDuePaise, z.penalDuePaise, z.totalPaise]).toEqual([0n, 0n, 0n, 0n]);
+      }
+    }));
+  });
+
+  it('review C1: a scheme saved with every rule it needs (needsPartMonthAfterByDays) never makes the engine ask for one — no engine option passed', () => {
+    // As production runs: the I-2 rule is set on the scheme exactly when the scheme needs it (as schemeConfigV2For
+    // demands at save), and NO engine option is passed. Half the loans are forced onto a part month charged as one month
+    // at the monthly rate (on any settlement or only at closing) so the case is hit often.
+    const arb = fc.tuple(arbLoan, fc.boolean(), fc.integer({ min: 1, max: 28 }), fc.constantFrom('ANY_SETTLEMENT' as const, 'CLOSING_ONLY' as const))
+      .map(([r, force, threshold, on]): Loan => {
+        const oneMonth = force && r.c.interestBasis === 'MONTHLY_RATE' && r.c.monthlyToDaily !== 'CALENDAR_MONTH_THEN_DAILY'
+          ? withScheme(r.c, { partMonthAsFull: { thresholdDays: threshold }, partMonthCharge: 'ONE_MONTH_AT_MONTHLY_RATE', partMonthAppliesOn: on })
+          : r.c;
+        const c = schemeConfigV2Schema.parse({ ...oneMonth, partMonthAfterByDays: needsPartMonthAfterByDays(oneMonth) ? r.partMonthAfterByDays : null });
+        expect(missingSchemeRules(c)).toEqual([]);
+        return { ...r, c, schemeRuleOnly: true };
+      });
+    const eligibility = { eligible: true, eligiblePaise: 10_000_000_000n, reasons: [] };
+    fc.assert(fc.property(arb, fc.integer({ min: 0, max: 60 }), (r, later) => {
+      const { b, s, d, o } = simulate(r);
+      expect(o.partMonthAfterByDays).toBeUndefined();
+      for (const asOf of [isoOf(d + r.endGap), isoOf(d + r.endGap + later)]) {
+        servicingDues(b.events, s, asOf, o);
+        settlementQuote(b.events, s, asOf, { customerCreditPaise: 0n }, o);
+        for (const oldLoanClosingRules of CLOSING_RULES) {
+          renewalRequirement(b.events, s, asOf, { oldLoanClosingRules, newEligibility: eligibility, metalValuePaise: 20_000_000_000n, ...o });
+        }
       }
     }));
   });

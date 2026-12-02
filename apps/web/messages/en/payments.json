@@ -12,7 +12,7 @@
   },
   "settings": {
     "title": "Payments",
-    "desc": "How far back a payment may be dated, the UPI id for the receipt QR and when interest income is recorded. Each must be set by an MD. (What happens to an overpayment is the customer’s choice at the counter, every time.)"
+    "desc": "How far back a payment may be dated, the UPI id for the receipt QR, when interest income is recorded, and how interest on a corrected opening balance of an imported loan is charged. Each must be set by an MD. (What happens to an overpayment is the customer’s choice at the counter, every time.)"
   },
   "actionItems": {
     "backdateApproved": "The back-dated payment {ref} on loan {subHead} is approved. Post it now.",

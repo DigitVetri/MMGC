@@ -91,10 +91,11 @@ export const PART_MONTH_APPLIES_ON = ['CLOSING_ONLY', 'ANY_SETTLEMENT'] as const
 export type PartMonthAppliesOn = (typeof PART_MONTH_APPLIES_ON)[number];
 
 /**
- * TBC with MMGC (money review I-2). A part month counted as ONE month at the monthly rate on any settlement
- * (partMonthCharge ONE_MONTH_AT_MONTHLY_RATE, partMonthAppliesOn ANY_SETTLEMENT) in which an earlier settlement already
- * charged some days by days (it fell before the threshold). Scheme field `partMonthAfterByDays` (2 Dec: required
- * when that combination is chosen, no default — a version saved before it existed is not bookable until an MD saves it
+ * TBC with MMGC (money review I-2). A part month counted as ONE month at the monthly rate (partMonthCharge
+ * ONE_MONTH_AT_MONTHLY_RATE — on any settlement, or only at closing) in which an earlier settlement already charged some
+ * days by days (it fell before the threshold, or — under CLOSING_ONLY — every payment before the closing charges by
+ * days). Scheme field `partMonthAfterByDays` (2 Dec: required whenever partMonthCharge is ONE_MONTH_AT_MONTHLY_RATE,
+ * whatever partMonthAppliesOn says; no default — a version saved before it existed is not bookable until an MD saves it
  * again). The engine reads it from the scheme; a loan that hits the case without it is refused (EngineRuleRequiredError).
  * - MONTH_COSTS_ONE_MONTH: the month costs exactly one month at the monthly rate. Its remaining days share one month less
  *   what was already charged by days (never below zero). Example: ₹1,00,000 at 3%, ₹1,000 charged by days for 10 days,
@@ -108,13 +109,14 @@ export type PartMonthAfterByDaysRule = (typeof PART_MONTH_AFTER_BY_DAYS_RULES)[n
 const PART_MONTH_AFTER_BY_DAYS_MESSAGE = 'Choose how the rest of a part month is charged after some of its days were charged by days';
 
 /**
- * Whether a scheme needs `partMonthAfterByDays` (I-2): a part month counted as ONE month at the monthly rate on any
- * settlement — only there can an earlier settlement have charged some of its days by days.
+ * Whether a scheme needs `partMonthAfterByDays` (I-2): a part month counted as ONE month at the monthly rate, on any
+ * settlement or only at closing. The engine records days charged by days for every such scheme (interest-engine.ts,
+ * "ONE_MONTH_AT_MONTHLY_RATE … prices a part month differently once it counts as full"): under CLOSING_ONLY each payment
+ * before the closing charges its part month by days, and the closing then counts that month as one month. (2 Dec review
+ * C1: the first cut asked for it only on ANY_SETTLEMENT, so a CLOSING_ONLY loan paid mid-month could never be closed.)
  */
-export function needsPartMonthAfterByDays(
-  c: Pick<z.output<typeof baseV2>, 'partMonthAsFull' | 'partMonthCharge' | 'partMonthAppliesOn'>,
-): boolean {
-  return c.partMonthAsFull !== null && c.partMonthCharge === 'ONE_MONTH_AT_MONTHLY_RATE' && c.partMonthAppliesOn === 'ANY_SETTLEMENT';
+export function needsPartMonthAfterByDays(c: Pick<z.output<typeof baseV2>, 'partMonthAsFull' | 'partMonthCharge'>): boolean {
+  return c.partMonthAsFull !== null && c.partMonthCharge === 'ONE_MONTH_AT_MONTHLY_RATE';
 }
 
 /**
@@ -252,7 +254,7 @@ function v2Rules(c: z.output<typeof baseV2>, ctx: z.RefinementCtx): void {
   // I-2: required only where it applies — that check is at save time (schemeConfigV2For), so versions saved before
   // 2 Dec still read; here only "leave it empty" where it never applies.
   if (!needsPartMonthAfterByDays(c) && c.partMonthAfterByDays !== null) {
-    issue('partMonthAfterByDays', 'This scheme does not count a part month as one month on every settlement, so leave this empty');
+    issue('partMonthAfterByDays', 'This scheme does not charge a part month as exactly one month at the monthly rate, so leave this empty');
   }
   if (c.interestDueCycle.kind === 'CALENDAR_MONTH_END') {
     if (c.firstStubCycle === null) issue('firstStubCycle', 'Choose how the first part month falls due');

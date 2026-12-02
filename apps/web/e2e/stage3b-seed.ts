@@ -1,6 +1,6 @@
 // Stage 3b contracts: E2E seeds for the servicing tracks (plan §2 "Web").
-// seedStage3bSettings(db, overrides): every required Stage 3b setting saved explicitly — MMGC's answer where there is
-// one, else a TEST value (not an MMGC rule; STAGE3B_TEST_SETTINGS in @mmgc/platform/testing). Specs that change one
+// seedStage3bSettings(db, overrides): every required Stage 3b setting saved explicitly — a TEST value (not an MMGC
+// rule; STAGE3B_TEST_SETTINGS in @mmgc/platform/testing). Specs that change one
 // restore it. Pass `null` for a key to leave it as it is.
 import { eq, staff, type Db } from '@mmgc/db';
 import { STAGE3B_TEST_SETTINGS, saveStage3bTestSettings, type Stage3bRequiredSettingKey } from '@mmgc/platform/testing';

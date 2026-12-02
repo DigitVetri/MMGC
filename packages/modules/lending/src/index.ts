@@ -20,6 +20,7 @@ export * from './dues-provider';
 export * from './payments';
 export * from './credit';
 export * from './imported-scheme';
+export * from './opening-correction';
 export * from './document-jobs';
 export * from './topup';
 export * from './renewal';

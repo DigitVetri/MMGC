@@ -84,6 +84,7 @@ export const PERMISSIONS = [
   'policies.pause',
   'policies.report.view',
   'importedLoans.assignScheme',
+  'openingCorrection.request',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -222,6 +223,11 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   'policies.report.view': ['MD', 'OH'],
   /** Assign a scheme to an imported loan (3a money M-1; a second MD confirms). */
   'importedLoans.assignScheme': ['MD'],
+  /**
+   * Ask to correct an imported loan's opening balance (OPENING_CORRECTION; an MD other than the raiser approves). Product
+   * owner 2 Dec 2026, placeholder until MMGC answers (client sheet Stage 3 Q46).
+   */
+  'openingCorrection.request': ['ACCOUNTS', 'MD'],
 };
 
 export interface Actor {

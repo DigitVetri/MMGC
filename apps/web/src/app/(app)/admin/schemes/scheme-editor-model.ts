@@ -47,8 +47,8 @@ export interface EditorState {
 }
 
 /**
- * MMGC answers 3.1–3.6 and 1.1 (1 Dec 2026): MMGC's standard interest choices, applied only when the MD presses
- * "Use MMGC standard" (never preselected). Penal from the end of the grace days; a month = a calendar month from the loan
+ * Provisional answers 3.1–3.6 and 1.1 (the product owner's, 1 Dec 2026 — waiting for MMGC's confirmation): the provisional
+ * standard interest choices, applied only when the MD presses "Use the provisional standard" (never preselected). Penal from the end of the grace days; a month = a calendar month from the loan
  * date; interest due on the loan day each month; rounding once on the total; an exact half to even; payments go to
  * interest, then penal, then principal. 3.3 (29th–31st → the shorter month's last day), 3.7 and 3.8 are built in; the
  * rate, penal rate, grace days, minimum days, rounding mode and 3.9's post-tenure rate stay the MD's to enter.
@@ -62,7 +62,7 @@ export const MMGC_STANDARD_PRESET = {
   allocation: MMGC_STANDARD_SCHEME_CHOICES.allocationOrder,
 } as const satisfies Partial<EditorState>;
 
-/** The state with MMGC's standard choices filled in (everything else kept as the MD left it). */
+/** The state with the provisional standard choices filled in (everything else kept as the MD left it). */
 export const withMmgcStandard = (s: EditorState): EditorState => ({ ...s, ...MMGC_STANDARD_PRESET, allocation: [...MMGC_STANDARD_PRESET.allocation] });
 
 export const EMPTY_STATE: EditorState = {
@@ -149,11 +149,12 @@ export function visibleFields(s: EditorState) {
     /** Only day-based conversions: under calendar months a whole month already costs the monthly rate. */
     partMonthCharge: monthly && s.partMonth === 'ON' && s.monthlyToDaily !== 'CALENDAR_MONTH_THEN_DAILY',
     /**
-     * Money review I-2: a part month counted as ONE month at the monthly rate on every settlement — how it is charged
-     * after an earlier settlement charged some of its days by day (needsPartMonthAfterByDays; required, no default).
+     * Money review I-2: a part month counted as ONE month at the monthly rate (on every settlement or only at closing —
+     * review C1) — how it is charged after an earlier payment charged some of its days by day (needsPartMonthAfterByDays;
+     * required, no default).
      */
     partMonthAfterByDays: monthly && s.partMonth === 'ON' && s.monthlyToDaily !== 'CALENDAR_MONTH_THEN_DAILY'
-      && s.partMonthCharge === 'ONE_MONTH_AT_MONTHLY_RATE' && s.partMonthAppliesOn === 'ANY_SETTLEMENT',
+      && s.partMonthCharge === 'ONE_MONTH_AT_MONTHLY_RATE',
     firstStubCycle: s.dueKind === 'CALENDAR_MONTH_END',
     /** Rounding each day to a rupee makes small loans pay much more — shown as a warning, not refused. */
     perDayRupeeWarning: s.roundingApplies === 'PER_DAY' && (s.roundingMode === 'RUPEE' || s.roundingMode === 'RUPEE_UP'),

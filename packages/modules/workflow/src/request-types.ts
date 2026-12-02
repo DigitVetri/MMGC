@@ -137,6 +137,13 @@ export const REQUEST_TYPE_REGISTRY: Record<RequestType, RequestTypeEntry> = {
     assertDataMatches(data, cols) { sameLoan((data as { loanId: string }).loanId, cols); },
     returnedHref: (id) => `/admin/imported-loans?request=${id}`, resubmit: 'OWN_SERVICE', payoutPurpose: null, owner: '3b-a', completion: { by: 'SERVICE', permission: 'importedLoans.assignScheme' },
   },
+  /** 2 Dec (product owner; placeholder chain awaiting MMGC — client sheet Stage 3 Q46): Accounts or an MD raises, another MD approves. */
+  OPENING_CORRECTION: {
+    type: 'OPENING_CORRECTION', dataSchema: STAGE3B_REQUEST_DATA_SCHEMAS.OPENING_CORRECTION, raisePermission: 'openingCorrection.request',
+    appraisal: 'NONE', loan: 'REQUIRED', amount: 'NONE',
+    assertDataMatches(data, cols) { sameLoan((data as { loanId: string }).loanId, cols); },
+    returnedHref: requestHref, resubmit: 'GENERIC', payoutPurpose: null, owner: '3b-a', completion: { by: 'SERVICE', permission: 'openingCorrection.request' },
+  },
 };
 
 /** The registry entry of a request type (ValidationError for a type the registry does not know). */

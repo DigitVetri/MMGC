@@ -1,4 +1,5 @@
-// Stage 3b contracts: migrations 0023 (DDL) + 0024 (guards, seeds) + 0025 (review guards) + 0026 (engine rules). Every guard is exercised against the database.
+// Stage 3b contracts: migrations 0023 (DDL) + 0024 (guards, seeds) + 0025 (review guards) + 0026 (engine rules) + 0027 (2 Dec
+// re-check: wider I-2, OPENING_CORRECTION, approved values). Every guard is exercised against the database.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { and, eq, sql } from 'drizzle-orm';
 import {
@@ -116,8 +117,16 @@ const request = (over: Partial<typeof requests.$inferInsert>) =>
     assigneeRole: 'OH', stepStartedAt: new Date(), amountPaise: 1000n, raisedBy: ops, ...over,
   }).returning().then((r) => r[0]!);
 
+/** A COMPLETED (approved) request of `type` on `loanId` with `data` (0027 links events to their approved request). */
+const approved = (type: 'LOAN_RENEWAL' | 'OPENING_CORRECTION', loanId: string, data: Record<string, unknown>) =>
+  request({ type, chainVersion: 1, loanId, status: 'COMPLETED', closedAt: new Date(), currentStep: null, assigneeRole: null, stepStartedAt: null,
+    amountPaise: type === 'LOAN_RENEWAL' ? 1000n : null, data });
+/** An approved OPENING_CORRECTION of `loanId` (UP for ADJUSTMENT_OUT, DOWN for ADJUSTMENT_IN) with its correctionInterest. */
+const correction = async (loanId: string, direction: 'UP' | 'DOWN', correctionInterest: string) =>
+  (await approved('OPENING_CORRECTION', loanId, { loanId, direction, principalPaise: '100', interestPaise: '0', correctionInterest, reason: 'Sheet was wrong' })).id;
+
 describe('seeds', () => {
-  it('10 request types with placeholder chains (version 1 = DEFAULT_STAGE3B_CHAINS) and the purchase counter', async () => {
+  it('11 request types with placeholder chains (version 1 = DEFAULT_STAGE3B_CHAINS) and the purchase counter', async () => {
     const types = (await t.db.select().from(requestTypes)).map((r) => r.code);
     for (const [type, chain] of Object.entries(DEFAULT_STAGE3B_CHAINS)) {
       expect(types, type).toContain(type);
@@ -129,7 +138,7 @@ describe('seeds', () => {
   it('the test EMI config is a valid EMI scheme config', () => {
     expect(emiSchemeConfigSchema.safeParse(TEST_EMI_SCHEME_CONFIG).success).toBe(true);
   });
-  it("the MMGC-standard test scheme carries MMGC's standard choices (3.1–3.6, 1.1) and is bookable", () => {
+  it('the provisional-standard test scheme carries the provisional standard choices (3.1–3.6, 1.1) and is bookable', () => {
     expect(TEST_SCHEME_CONFIG_V2_MMGC).toMatchObject(MMGC_STANDARD_SCHEME_CHOICES);
     expect(() => assertBookableSchemeConfig(parseStoredSchemeConfig(TEST_SCHEME_CONFIG_V2_MMGC))).not.toThrow();
   });
@@ -276,9 +285,10 @@ describe('loan events (3b kinds)', () => {
     await ev(2, 'ADJUSTMENT_IN', credit, 650n, 300n); // penal stays in the payload
     await expect(ev(3, 'TOP_UP', topUp('5000', '100'), 5_000n, 0n)).rejects.toSatisfy(isRaisedException);
     await expect(ev(3, 'TOP_UP', { ...topUp('5000'), amountPaise: '5000.5' }, 5_000n)).rejects.toSatisfy(isRaisedException);
-    await expect(ev(3, 'ADJUSTMENT_OUT', { reason: 'OPENING_CORRECTION', requestId: crypto.randomUUID(), principalPaise: '100', interestPaise: '20', correctionInterest: 'CATCH_UP_DUE_ON_CORRECTION_DATE' }, 100n, 0n))
+    const up = await correction(l.id, 'UP', 'CATCH_UP_DUE_ON_CORRECTION_DATE');
+    await expect(ev(3, 'ADJUSTMENT_OUT', { reason: 'OPENING_CORRECTION', requestId: up, principalPaise: '100', interestPaise: '20', correctionInterest: 'CATCH_UP_DUE_ON_CORRECTION_DATE' }, 100n, 0n))
       .rejects.toSatisfy(isRaisedException);
-    await ev(3, 'ADJUSTMENT_OUT', { reason: 'OPENING_CORRECTION', requestId: crypto.randomUUID(), principalPaise: '100', interestPaise: '20', correctionInterest: 'CATCH_UP_DUE_ON_CORRECTION_DATE' }, 100n, 20n);
+    await ev(3, 'ADJUSTMENT_OUT', { reason: 'OPENING_CORRECTION', requestId: up, principalPaise: '100', interestPaise: '20', correctionInterest: 'CATCH_UP_DUE_ON_CORRECTION_DATE' }, 100n, 20n);
     await expect(ev(4, 'CLOSURE', closure, 1n)).rejects.toSatisfy(isRaisedException); // a closure moves no money
     await expect(ev(4, 'RENEWAL', { direction: 'SIDEWAYS', requestId: crypto.randomUUID(), otherLoanId: crypto.randomUUID(), principalPaise: '1' }, 1n))
       .rejects.toSatisfy(isRaisedException);
@@ -286,7 +296,7 @@ describe('loan events (3b kinds)', () => {
 
   it("a renewed loan starts with its RENEWAL IN (seq 1, naming the old loan), which is never reversed; then its terms are frozen", async () => {
     const old = await goldLoan();
-    const request = crypto.randomUUID();
+    const request = (await approved('LOAN_RENEWAL', old.id, { loanId: old.id, renewalDayInterest: 'OLD_LOAN_ONLY' })).id;
     const { renewed } = await t.db.transaction(async (tx) => {
       await tx.insert(loanEvents).values({ loanId: old.id, seq: 2, kind: 'RENEWAL', eventDate: '2026-11-30', principalPaise: 1_000_000n,
         payload: { direction: 'OUT', requestId: request, otherLoanId: crypto.randomUUID(), principalPaise: '1000000', renewalDayInterest: null } });
@@ -307,6 +317,9 @@ describe('loan events (3b kinds)', () => {
     }
     const { renewalDayInterest: _r, ...noRule } = into(old.id);
     await expect(ev(1, 'RENEWAL', noRule, 1_000_000n)).rejects.toSatisfy(isRaisedException);
+    // 0027 (review m6): the value is the approved one, from the approved renewal of the loan it renews.
+    await expect(ev(1, 'RENEWAL', { ...into(old.id), renewalDayInterest: 'BOTH_LOANS' }, 1_000_000n)).rejects.toSatisfy(isRaisedException);
+    await expect(ev(1, 'RENEWAL', { ...into(old.id), requestId: crypto.randomUUID() }, 1_000_000n)).rejects.toSatisfy(isRaisedException);
     const start = await ev(1, 'RENEWAL', into(old.id), 1_000_000n);
     await pay(t.db, renewed.id);
     await expect(ev(3, 'REVERSAL', { reversesEventId: start.id, requestId: crypto.randomUUID(), reason: 'Undo renewal' })).rejects.toSatisfy(isRaisedException);
@@ -606,6 +619,10 @@ describe('engine rules made required by the money review (0026, 2 Dec)', () => {
     }
     await expect(loanUnder(await insertTestScheme(t.db, concernId, { ...ONE_MONTH_ON_EVERY_SETTLEMENT, partMonthAfterByDays: 'HALF' })))
       .rejects.toSatisfy(isRaisedException);
+    // Review C1 (0027): only at closing needs it too.
+    await expect(loanUnder(await insertTestScheme(t.db, concernId, { ...ONE_MONTH_ON_EVERY_SETTLEMENT, partMonthAppliesOn: 'CLOSING_ONLY' })))
+      .rejects.toSatisfy(isRaisedException);
+    await loanUnder(await insertTestScheme(t.db, concernId, { ...ONE_MONTH_ON_EVERY_SETTLEMENT, partMonthAppliesOn: 'CLOSING_ONLY', partMonthAfterByDays: 'MONTH_COSTS_ONE_MONTH' }));
     // Where the rule does not apply nothing is needed (the standard test scheme).
     await loanUnder(gold);
     // An imported loan's one assignment is refused under the version missing it.
@@ -623,14 +640,23 @@ describe('engine rules made required by the money review (0026, 2 Dec)', () => {
     const l = await goldLoan();
     const ev = (seq: number, kind: 'ADJUSTMENT_IN' | 'ADJUSTMENT_OUT', payload: object, principalPaise: bigint, interestPaise = 0n) =>
       t.db.insert(loanEvents).values({ loanId: l.id, seq, kind, eventDate: '2026-11-25', principalPaise, interestPaise, payload });
-    const out = (correctionInterest?: unknown) => ({
-      reason: 'OPENING_CORRECTION', requestId: crypto.randomUUID(), principalPaise: '100', interestPaise: '0',
+    const upReq = await correction(l.id, 'UP', 'REDERIVED_FROM_IMPORT');
+    const out = (correctionInterest?: unknown, requestId = upReq) => ({
+      reason: 'OPENING_CORRECTION', requestId, principalPaise: '100', interestPaise: '0',
       ...(correctionInterest === undefined ? {} : { correctionInterest }),
     });
     for (const bad of [undefined, null, 'CATCH_UP']) await expect(ev(2, 'ADJUSTMENT_OUT', out(bad), 100n)).rejects.toSatisfy(isRaisedException);
+    // 0027 (review m6): the approved request of this loan, its rule and its direction — nothing else.
+    await expect(ev(2, 'ADJUSTMENT_OUT', out('CATCH_UP_DUE_ON_CORRECTION_DATE'), 100n)).rejects.toSatisfy(isRaisedException);
+    await expect(ev(2, 'ADJUSTMENT_OUT', out('REDERIVED_FROM_IMPORT', crypto.randomUUID()), 100n)).rejects.toSatisfy(isRaisedException);
+    await expect(ev(2, 'ADJUSTMENT_OUT', out('REDERIVED_FROM_IMPORT', await correction(l.id, 'DOWN', 'REDERIVED_FROM_IMPORT')), 100n))
+      .rejects.toSatisfy(isRaisedException);
+    await expect(ev(2, 'ADJUSTMENT_OUT', out('REDERIVED_FROM_IMPORT', await correction((await goldLoan()).id, 'UP', 'REDERIVED_FROM_IMPORT')), 100n))
+      .rejects.toSatisfy(isRaisedException);
     await ev(2, 'ADJUSTMENT_OUT', out('REDERIVED_FROM_IMPORT'), 100n);
+    const downReq = await correction(l.id, 'DOWN', 'CATCH_UP_DUE_ON_CORRECTION_DATE');
     const down = (correctionInterest: unknown) => ({
-      reason: 'OPENING_CORRECTION', requestId: crypto.randomUUID(), creditEntryId: null, split: { interestPaise: '0', penalPaise: '0', principalPaise: '50' },
+      reason: 'OPENING_CORRECTION', requestId: downReq, creditEntryId: null, split: { interestPaise: '0', penalPaise: '0', principalPaise: '50' },
       correctionInterest,
     });
     await expect(ev(3, 'ADJUSTMENT_IN', down(null), 50n)).rejects.toSatisfy(isRaisedException);
@@ -640,6 +666,8 @@ describe('engine rules made required by the money review (0026, 2 Dec)', () => {
       correctionInterest,
     });
     await expect(ev(4, 'ADJUSTMENT_IN', credit('REDERIVED_FROM_IMPORT'), 10n)).rejects.toSatisfy(isRaisedException);
+    const { correctionInterest: _c, ...noKey } = credit(null);
+    await expect(ev(4, 'ADJUSTMENT_IN', noKey, 10n)).rejects.toSatisfy(isRaisedException); // the key itself is required (null)
     await ev(4, 'ADJUSTMENT_IN', credit(null), 10n);
   });
 
@@ -650,6 +678,7 @@ describe('engine rules made required by the money review (0026, 2 Dec)', () => {
       payload: { direction: 'OUT', requestId: crypto.randomUUID(), otherLoanId: crypto.randomUUID(), principalPaise: '1000000', renewalDayInterest },
     });
     await expect(outEvent('BOTH_LOANS')).rejects.toSatisfy(isRaisedException);
+    await expect(outEvent(undefined)).rejects.toSatisfy(isRaisedException); // the key itself is required (null)
     await outEvent(null);
   });
 });

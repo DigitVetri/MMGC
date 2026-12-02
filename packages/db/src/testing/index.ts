@@ -74,7 +74,7 @@ export const TEST_SCHEME_CONFIG_V2 = {
 } as const;
 
 /**
- * Stage 3b: TEST_SCHEME_CONFIG_V2 with MMGC's standard choices (answers 3.1–3.6, 1.1 — the scheme editor's "Use MMGC
+ * Stage 3b: TEST_SCHEME_CONFIG_V2 with the provisional standard choices (answers 3.1–3.6, 1.1 — the scheme editor's "Use the provisional
  * standard": penal from grace end, calendar months from the loan date, due on the loan day, rounding once per statement,
  * half to even, interest → penal → principal). The 3b tracks' tests and seeds use it (MMGC: "seeds and E2E use them");
  * 3a tests keep TEST_SCHEME_CONFIG_V2 so their figures do not move. Tested equal to the domain preset (schema.stage3b.test.ts).

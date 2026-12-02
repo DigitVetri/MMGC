@@ -31,7 +31,7 @@ export async function RequestTypeSummary({ requestId, type, data, appraisalId, a
       case 'LOAN_PART_RELEASE': return <PartReleaseSummary {...props} />;
       case 'GOLD_PURCHASE': return <PurchaseSummary {...props} />;
       case 'EMI_LOAN': return <EmiLoanSummary {...props} />;
-      case 'PAYMENT_REVERSAL': case 'PAYMENT_BACKDATE': case 'CREDIT_ADJUSTMENT': case 'CREDIT_REFUND': case 'IMPORTED_SCHEME_ASSIGN':
+      case 'PAYMENT_REVERSAL': case 'PAYMENT_BACKDATE': case 'CREDIT_ADJUSTMENT': case 'CREDIT_REFUND': case 'IMPORTED_SCHEME_ASSIGN': case 'OPENING_CORRECTION':
         return <PaymentRequestSummary {...props} />;
       default: return null;
     }

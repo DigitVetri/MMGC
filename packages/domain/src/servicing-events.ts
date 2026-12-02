@@ -123,7 +123,7 @@ export type TopUpPayload = z.infer<typeof topUpPayloadSchema>;
 // ---------- PART_RELEASE ----------
 
 /**
- * The part-release rule (MMGC 1.4, decided — not a setting): the customer pays enough that the principal left is within
+ * The part-release rule (provisional answer 1.4 — built in, not a setting): the customer pays enough that the principal left is within
  * 3a's eligible amount for the jewels kept (their value at today's approved rate × the scheme's maximum LTV, the per-gram
  * amount and the scheme maximum). The payment itself is a PAYMENT (allocated interest → penal → principal).
  */
@@ -161,7 +161,8 @@ export type RenewalDirection = (typeof RENEWAL_DIRECTIONS)[number];
 /**
  * TBC with MMGC (money review M-3). Under BOTH_DAYS_CHARGED the old loan charges the renewal day (its last day is charged)
  * and a new loan charges its first day, so the renewal day is charged twice unless the new loan starts the next day.
- * Part of setting `servicing.renewal` (required, no default), copied into the RENEWAL IN event so the new loan re-derives
+ * Setting `servicing.renewal.renewalDayInterest` (required, no default), recorded in the LOAN_RENEWAL request data and
+ * copied into the RENEWAL IN event so the new loan re-derives
  * the same figures later.
  * - OLD_LOAN_ONLY: the renewal day is charged once, on the old loan; under BOTH_DAYS_CHARGED the new loan's interest starts
  *   the next day (as an imported loan's, MMGC 5.1). Under LOAN_DAY_CHARGED_ASOF_NOT the old loan does not charge it, so the
@@ -190,21 +191,13 @@ export type RenewalPayload = z.infer<typeof renewalPayloadSchema>;
 export const CLOSING_RULES = ['APPLY', 'NOT_APPLY'] as const;
 export type ClosingRulesChoice = (typeof CLOSING_RULES)[number];
 
-/** Renewal numbering and scheme (TBC — open questions B-4 / B-5): required settings, no default. */
-export const RENEWAL_NUMBERING = ['NEW_SUB_HEAD', 'SAME_NUMBER_WITH_SUFFIX'] as const;
-export const RENEWAL_SCHEME_CHOICES = ['ANY_ACTIVE', 'SAME_SCHEME_LATEST_VERSION'] as const;
-
 /**
- * Setting `servicing.renewal` (required, no default). The unpaid-interest rule is not a setting: MMGC 1.5 decided
- * "must be paid first, never capitalised".
+ * Which schemes a renewal may use (TBC — open question B-6): setting `servicing.renewal.scheme`, required, no default.
+ * The renewal rules are separate settings (AM-2): `servicing.renewal.scheme`, `servicing.renewal.oldLoanClosingRules`,
+ * `servicing.renewal.renewalDayInterest`. Numbering is not a rule to choose: provisional answer 1.6, always a new sub-head.
+ * (The engine's former `renewalRulesSchema` / `RENEWAL_NUMBERING` were never a setting and are removed — 2 Dec review m3.)
  */
-export const renewalRulesSchema = z.object({
-  oldLoanClosingRules: z.enum(CLOSING_RULES, 'Choose whether the closing rules apply to the old loan on a renewal'),
-  renewalDayInterest: z.enum(RENEWAL_DAY_INTEREST, 'Choose whether the renewal day is charged on the old loan only or on both loans'),
-  numbering: z.enum(RENEWAL_NUMBERING, 'Choose how a renewed loan is numbered'),
-  scheme: z.enum(RENEWAL_SCHEME_CHOICES, 'Choose which schemes a renewal may use'),
-}).strict();
-export type RenewalRules = z.infer<typeof renewalRulesSchema>;
+export const RENEWAL_SCHEME_CHOICES = ['ANY_ACTIVE', 'SAME_SCHEME_LATEST_VERSION'] as const;
 
 // ---------- CLOSURE ----------
 
@@ -396,11 +389,12 @@ export function eventColumnsFor(kind: ServicingEventKind, payload: unknown): Eve
 /** Every engine kind is stored (contracts part 1 added REVERSAL and FEE_CHARGE to the enum); kept for the engine's callers. */
 export const isStoredEventKind = (k: EngineEventKind): k is LoanEventKind => (LOAN_EVENT_KINDS as readonly string[]).includes(k);
 
-// ---------- MMGC's standard scheme choices (answers 3.1–3.6, 1.1) ----------
+// ---------- The provisional standard scheme choices (answers 3.1–3.6, 1.1; waiting for MMGC) ----------
 
 /**
- * MMGC's standard interest choices (product owner, 1 Dec 2026, answers 3.1–3.6 and 1.1). The scheme editor offers them
- * as a one-click "MMGC standard" preset — never preselected silently — and seeds / E2E use them. Rate, rounding mode,
+ * The provisional standard interest choices (the product owner's answers 3.1–3.6 and 1.1 of 1 Dec 2026, waiting for
+ * MMGC's confirmation). The scheme editor offers them
+ * as a one-click "Use the provisional standard" preset — never preselected silently — and seeds / E2E use them. Rate, rounding mode,
  * grace / minimum days, penal rate / basis / start and tenure stay the MD's per scheme.
  * Not here (needs a scheme field the schema agent adds): 3.9, a higher overdue rate after the tenure ends (TBC).
  */

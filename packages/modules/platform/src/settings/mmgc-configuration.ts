@@ -25,7 +25,7 @@ export const MMGC_ANSWERED_SETTINGS = {
 export type MmgcAnsweredSettingKey = keyof typeof MMGC_ANSWERED_SETTINGS;
 
 /**
- * Saves each of MMGC's answered settings that is not set yet (version 1), as `actorStaffId` (the bootstrapping MD),
+ * Saves each provisionally answered setting (1 Dec 2026, waiting for MMGC) that is not set yet (version 1), as `actorStaffId` (the bootstrapping MD),
  * audited 'settings.mmgc_configuration'. A value an MD already saved is never overwritten. Returns the keys saved.
  */
 export async function applyMmgcConfiguration(db: DbOrTx, actorStaffId: string | null): Promise<MmgcAnsweredSettingKey[]> {

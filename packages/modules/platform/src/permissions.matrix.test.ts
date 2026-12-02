@@ -84,6 +84,7 @@ const EXPECTED: Record<Permission, readonly Role[]> = {
   'policies.pause': ['MD'],
   'policies.report.view': ['MD', 'OH'],
   'importedLoans.assignScheme': ['MD'],
+  'openingCorrection.request': ['ACCOUNTS', 'MD'],
 };
 
 describe('permission matrix', () => {
