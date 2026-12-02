@@ -38,8 +38,8 @@ describe('dues provider by loan type', () => {
 
 describe('track stubs (signatures fixed; bodies are the tracks’)', () => {
   const stubs: Record<string, readonly string[]> = {
-    a: ['quotePayment', 'takePayment', 'requestBackdatedPayment', 'requestPaymentReversal', 'reversePayment', 'listReceipts', 'customerCredit',
-      'requestAdjustment', 'completeAdjustment', 'requestRefund', 'listImportedLoansWithoutScheme', 'assignImportedScheme', 'applyImportedScheme'],
+    // Track A replaced quotePayment, takePayment, requestBackdatedPayment, requestPaymentReversal, reversePayment, listReceipts.
+    a: ['customerCredit', 'requestAdjustment', 'completeAdjustment', 'requestRefund', 'listImportedLoansWithoutScheme', 'assignImportedScheme', 'applyImportedScheme'],
     b: ['quoteTopUp', 'listTopUpEligible', 'requestTopUp', 'listRenewalsDue', 'quoteRenewal', 'requestRenewal', 'completeRenewal'],
     c: ['quotePartRelease', 'requestPartRelease', 'completePartRelease', 'quoteClosing', 'closeLoan', 'startHandback'],
     d: ['startPurchase', 'quotePurchase', 'recordConsent', 'confirmConsent', 'submitPurchase', 'cancelPurchase', 'listPurchases', 'listStock'],
