@@ -47,6 +47,13 @@ describe('servicingReleaseGate (Stage 4 custodyReleaseGate)', () => {
     expect(await gate(l.lotId)).toEqual({ requestId: null, jewelIds: null });
     expect(await t.db.transaction((tx) => servicingReleaseGate(tx as Tx, { lotId: l.lotId, purpose: 'PLEDGE_DELIVERY', jewelIds: null }))).toBeNull();
   });
+  it('H: @mmgc/custody registers it — the kernel’s custodyReleaseGate gives the same answer for a closed loan', async () => {
+    const { custodyReleaseGate } = await import('@mmgc/custody');
+    const l = await closed();
+    expect(await t.db.transaction((tx) => custodyReleaseGate(tx as Tx, { lotId: l.lotId, purpose: 'RETURN_TO_CUSTOMER', jewelIds: null })))
+      .toEqual({ requestId: null, jewelIds: null });
+    expect(await t.db.transaction((tx) => custodyReleaseGate(tx as Tx, { lotId: l.lotId, purpose: 'PLEDGE_DELIVERY', jewelIds: null }))).toBeNull();
+  });
   it('a closed loan whose lot is pledged out: nothing leaves until it is back', async () => {
     const l = await closed();
     await pledgeOut(t.db, w, l.lotId);

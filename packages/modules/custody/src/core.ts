@@ -311,14 +311,33 @@ export async function lotPurityBreakdown(db: DbOrTx, lotId: string): Promise<Pur
   return rows.map((r) => ({ purityPpt: r.purityPpt, grossMg: Number(r.grossMg), netMg: Number(r.netMg), jewelCount: Number(r.jewelCount) }));
 }
 
+/** A later stage's release check (3b: lending's servicingReleaseGate). */
+export type ReleaseGate = (
+  tx: Tx, input: { lotId: string; purpose: HandoverPurpose; jewelIds: readonly string[] | null },
+) => Promise<ReleaseAuthorisation | null>;
+const releaseGates: ReleaseGate[] = [];
+
+/**
+ * Registers a later stage's release gate. This file never imports @mmgc/lending (see the header), so the package index
+ * (src/index.ts, which may) registers 3b's servicingReleaseGate when @mmgc/custody is loaded. Idempotent.
+ */
+export function registerReleaseGate(gate: ReleaseGate): void {
+  if (!releaseGates.includes(gate)) releaseGates.push(gate);
+}
+
 /**
  * The release gate: what a later stage authorises for this lot and purpose (3b closure / part release / purchase →
- * RETURN_TO_CUSTOMER; Stage 5 TAKEOVER_COLLECTION; Stage 7 PLEDGE_*). Stage 4 authorises nothing: null for every purpose,
- * so those hand-overs are refused ("This comes with Stage …"). 3b / 5 / 7 add their checks here (controller-owned).
+ * RETURN_TO_CUSTOMER; Stage 5 TAKEOVER_COLLECTION; Stage 7 PLEDGE_*). Stage 4 itself authorises nothing: with no gate
+ * registered every purpose is null, so those hand-overs are refused ("This comes with Stage …"). The first registered
+ * gate that authorises wins (3b registers servicingReleaseGate, which answers RETURN_TO_CUSTOMER only).
  */
 export async function custodyReleaseGate(
-  _tx: Tx, _input: { lotId: string; purpose: HandoverPurpose; jewelIds: readonly string[] | null },
+  tx: Tx, input: { lotId: string; purpose: HandoverPurpose; jewelIds: readonly string[] | null },
 ): Promise<ReleaseAuthorisation | null> {
+  for (const gate of releaseGates) {
+    const a = await gate(tx, input);
+    if (a) return a;
+  }
   return null;
 }
 
