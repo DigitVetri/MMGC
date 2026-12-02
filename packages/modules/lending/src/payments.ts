@@ -21,6 +21,7 @@ import {
 } from '@mmgc/platform';
 import { raiseRequest } from '@mmgc/workflow';
 import { duesProviderFor, planPayment } from './dues-provider';
+import { emiSettlementDues } from './emi-loans';
 
 import { stripPhotoMetadata } from './photo-image';
 import {
@@ -128,8 +129,9 @@ async function counterPlan(
       },
     };
   }
-  // Non-gold (EMI) loans: E's dues and allocation (never computed here).
-  const dues = await duesProviderFor(l.type)(db, l.id, asOf);
+  // Non-gold (EMI) loans: E's dues and allocation (never computed here). A settlement (foreclosure) is planned on the
+  // foreclosure quote (AM-17 (1), as the gold closing payment is on settlementQuote).
+  const dues = settlement ? await emiSettlementDues(db, l.id, asOf) : await duesProviderFor(l.type)(db, l.id, asOf);
   const split = planPayment(dues, amountPaise);
   const b = {
     interestPaise: bucket(split, 'INTEREST'), penalPaise: 0n, principalPaise: bucket(split, 'PRINCIPAL'), feesPaise: bucket(split, 'FEES'),
@@ -332,6 +334,7 @@ export async function postPaymentInTx(tx: Tx, actor: Actor, input: unknown): Pro
   const recognised = await recogniseInterestInTx(tx, actor, l, {
     interestPaise: plan.dues.due.find((x) => x.bucket === 'INTEREST')?.paise ?? 0n,
     penalPaise: plan.dues.due.find((x) => x.bucket === 'PENAL')?.paise ?? 0n,
+    feesPaise: plan.dues.due.find((x) => x.bucket === 'FEES')?.paise ?? 0n,
   }, businessDate, { type: 'payment', id: paymentId });
   // 2. The PAYMENT posting (an excess is held as customer credit — CR customer payable — whatever the choice, AM-7 I5).
   await ensureServicingAccounts(tx, { concernId: l.concernId, concernCode: l.concernCode, loanType: l.type });
@@ -691,7 +694,7 @@ export async function runInterestMonthEnd(db: DbOrTx, now: Date = new Date()): P
   if (rule !== 'ON_SETTLEMENT_AND_MONTH_END') return { loans: 0, posted: 0 };
   const month = today.slice(0, 7);
   const open = await db.select({ id: loans.id }).from(loans)
-    .where(and(eq(loans.status, 'OPEN'), eq(loans.type, 'GOLD'), sql`${loans.schemeId} IS NOT NULL`)).orderBy(loans.id);
+    .where(and(eq(loans.status, 'OPEN'), sql`${loans.schemeId} IS NOT NULL`)).orderBy(loans.id);
   let posted = 0;
   for (const { id } of open) {
     try {
@@ -702,9 +705,17 @@ export async function runInterestMonthEnd(db: DbOrTx, now: Date = new Date()): P
         const [done] = await tx.select({ id: ledgerTransactions.id }).from(ledgerTransactions)
           .where(and(eq(ledgerTransactions.sourceType, source.type), eq(ledgerTransactions.sourceId, source.id))).limit(1);
         if (done) return 0;
-        const s = await goldEngineState(tx, l);
-        const d = goldDues(s, today, 'ORDINARY');
-        const r = await recogniseInterestInTx(tx, null, l, { interestPaise: d.interestDuePaise, penalPaise: d.penalDuePaise }, today, source);
+        let due: { interestPaise: bigint; penalPaise: bigint; feesPaise?: bigint };
+        if (l.type === 'GOLD') {
+          const d = goldDues(await goldEngineState(tx, l), today, 'ORDINARY');
+          due = { interestPaise: d.interestDuePaise, penalPaise: d.penalDuePaise };
+        } else {
+          // H: EMI loans — the interest of the instalments due and the charges due, recognised as the difference (E For H 2).
+          const d = await duesProviderFor(l.type)(tx, l.id, today);
+          const of = (b: string) => d.due.find((x) => x.bucket === b)?.paise ?? 0n;
+          due = { interestPaise: of('INTEREST'), penalPaise: 0n, feesPaise: of('FEES') };
+        }
+        const r = await recogniseInterestInTx(tx, null, l, due, today, source);
         return r.transactionIds.length;
       });
       posted += n;

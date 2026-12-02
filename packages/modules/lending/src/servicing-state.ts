@@ -14,7 +14,7 @@ import {
   type AllocationBucket, type ExcessChoice, type LoanEventLike, type LoanType, type PaymentPlan, type ServicingDues, type ServicingOptions,
   type StoredSchemeConfig,
 } from '@mmgc/domain';
-import { post, ensureServicingAccounts, postInterestRecognition, type LoanPostingContext } from '@mmgc/ledger';
+import { post, ensureServicingAccounts, postFeeRecognition, postInterestRecognition, type LoanPostingContext } from '@mmgc/ledger';
 import { ConflictError, NotFoundError, ValidationError, type Actor } from '@mmgc/platform';
 import type { LoanDues, PaymentSplitPlan } from './types-3b';
 
@@ -210,8 +210,10 @@ export function planGoldPayment(dues: LoanDues, amountPaise: bigint, excessChoic
 // ---------- ledger: receivables so far, and recognition as the difference (3a money M-7) ----------
 
 /** What the ledger holds as receivable on this loan (interest, penal): Σ DR − Σ CR of its receivable accounts' lines. */
-export async function ledgerReceivables(db: DbOrTx, l: ServicingLoan): Promise<{ interestPaise: bigint; penalPaise: bigint }> {
-  const codes = [accountCode.interestReceivable(l.concernCode, l.type), accountCode.penalReceivable(l.concernCode, l.type)];
+export async function ledgerReceivables(db: DbOrTx, l: ServicingLoan): Promise<{ interestPaise: bigint; penalPaise: bigint; feesPaise: bigint }> {
+  const codes = [
+    accountCode.interestReceivable(l.concernCode, l.type), accountCode.penalReceivable(l.concernCode, l.type), accountCode.feeReceivable(l.concernCode, l.type),
+  ];
   const rows = await db.select({
     code: ledgerAccounts.code,
     net: sql<string>`coalesce(sum(CASE WHEN ${ledgerEntries.side} = 'DR' THEN ${ledgerEntries.amountPaise} ELSE -${ledgerEntries.amountPaise} END), 0)`,
@@ -220,7 +222,7 @@ export async function ledgerReceivables(db: DbOrTx, l: ServicingLoan): Promise<{
     .where(and(eq(ledgerEntries.loanId, l.id), sql`${ledgerAccounts.code} IN (${sql.join(codes.map((c) => sql`${c}`), sql`, `)})`))
     .groupBy(ledgerAccounts.code);
   const of = (c: string) => BigInt(rows.find((r) => r.code === c)?.net ?? '0');
-  return { interestPaise: of(codes[0]!), penalPaise: of(codes[1]!) };
+  return { interestPaise: of(codes[0]!), penalPaise: of(codes[1]!), feesPaise: of(codes[2]!) };
 }
 
 /** Whether an imported loan's opening balance has been posted (its OPENING_BALANCE event consumed by the ledger). */
@@ -240,15 +242,21 @@ export async function openingBalancePosted(db: DbOrTx, loanId: string): Promise<
  * their transaction ids (interest first). Call inside the business transaction, BEFORE the event's own posting.
  */
 export async function recogniseInterestInTx(
-  tx: Tx, actor: Actor | null, l: ServicingLoan, dues: { interestPaise: bigint; penalPaise: bigint }, businessDate: string,
+  tx: Tx, actor: Actor | null, l: ServicingLoan, dues: { interestPaise: bigint; penalPaise: bigint; feesPaise?: bigint }, businessDate: string,
   source: { type: string; id: string },
-): Promise<{ transactionIds: string[]; interestPaise: bigint; penalPaise: bigint }> {
+): Promise<{ transactionIds: string[]; interestPaise: bigint; penalPaise: bigint; feesPaise: bigint }> {
   const held = await ledgerReceivables(tx, l);
   const interestPaise = interestToRecognise(dues.interestPaise, held.interestPaise);
   const penalPaise = interestToRecognise(dues.penalPaise, held.penalPaise);
-  const drafts = postInterestRecognition({ ...postingContext(l, businessDate), interestPaise, penalPaise, source });
+  // H: EMI charges (late charges are derived, never stored) are recognised the same way — the difference between the
+  // charges due and the fee receivable (stored charges such as a foreclosure charge are already in it). Gold: none.
+  const feesPaise = l.type === 'GOLD' || dues.feesPaise === undefined ? 0n : interestToRecognise(dues.feesPaise, held.feesPaise);
+  const drafts = [
+    ...postInterestRecognition({ ...postingContext(l, businessDate), interestPaise, penalPaise, source }),
+    ...postFeeRecognition({ ...postingContext(l, businessDate), feesPaise, source }),
+  ];
   if (drafts.length > 0) await ensureServicingAccounts(tx, { concernId: l.concernId, concernCode: l.concernCode, loanType: l.type });
   const transactionIds: string[] = [];
   for (const d of drafts) transactionIds.push((await post(tx, actor, d)).transactionId);
-  return { transactionIds, interestPaise, penalPaise };
+  return { transactionIds, interestPaise, penalPaise, feesPaise };
 }

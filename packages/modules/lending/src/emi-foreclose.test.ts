@@ -1,31 +1,27 @@
 // Track E: foreclosure = the foreclosure charge (FEE_CHARGE + posting) + a payment of today's quote (A's postPaymentInTx,
-// split = the quote) + C's closeLoanInTx (CLOSURE), in one transaction. A and C are stubs on this branch (H wires them),
-// so their two calls are replaced here and checked for exactly what E passes them; the rest runs on the database.
+// split = the quote, as a settlement) + C's closeLoanInTx (CLOSURE), in one transaction. H (3b integration): A's and C's
+// real functions run here; closeLoanInTx is wrapped only to record its input and to fail on demand (rollback test).
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { and, documents, eq, ledgerTransactions, loanEvents, requests, type Tx } from '@mmgc/db';
+import { and, documents, eq, ledgerTransactions, loanEvents, loans, payments, requests, type Tx } from '@mmgc/db';
 import { createTestDb, insertTestEmiScheme, type TestDb } from '@mmgc/db/testing';
 import { addDays, emiSchemeConfigSchema, todayIST } from '@mmgc/domain';
 import { ConflictError, updateSetting } from '@mmgc/platform';
 import { decideStep } from '@mmgc/workflow';
 import { setupPayoutWorld, type PayoutWorld } from './test-support/payout-world';
 
-const calls = vi.hoisted(() => ({ payment: [] as unknown[], close: [] as unknown[], failClose: false }));
-vi.mock('./payments', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./payments')>()),
-  postPaymentInTx: async (_tx: unknown, _actor: unknown, input: unknown) => {
-    calls.payment.push(input);
-    return { paymentId: randomUUID(), receiptNo: 'GRC-R000001', loanEventId: randomUUID(), ledgerTransactionId: randomUUID(), recognitionTransactionIds: [], creditPaise: 0n, refundRequestId: null, documentJobId: randomUUID() };
-  },
-}));
-vi.mock('./closing', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./closing')>()),
-  closeLoanInTx: async (_tx: unknown, _actor: unknown, input: unknown) => {
-    if (calls.failClose) throw new Error('closing failed');
-    calls.close.push(input);
-    return { loanId: (input as { loanId: string }).loanId, closureEventId: randomUUID(), ledgerTransactionId: null, lotId: null, documentJobId: null };
-  },
-}));
+const calls = vi.hoisted(() => ({ close: [] as unknown[], failClose: false }));
+vi.mock('./closing', async (importOriginal) => {
+  const real = await importOriginal<typeof import('./closing')>();
+  return {
+    ...real,
+    closeLoanInTx: async (tx: Tx, actor: Parameters<typeof real.closeLoanInTx>[1], input: Parameters<typeof real.closeLoanInTx>[2]) => {
+      if (calls.failClose) throw new Error('closing failed');
+      calls.close.push(input);
+      return real.closeLoanInTx(tx, actor, input);
+    },
+  };
+});
 const { bookEmiLoan, forecloseEmiLoan, preparePayout, quoteForeclosure, submitEmiLoan } = await import('./index');
 
 const CONFIG = emiSchemeConfigSchema.parse({
@@ -69,29 +65,29 @@ beforeAll(async () => {
 afterAll(async () => { await t.drop(); });
 
 describe('forecloseEmiLoan', () => {
-  it('records the ₹1,000 foreclosure charge, pays exactly the quote, then closes the loan — refusing a stale total', async () => {
+  it('refuses a stale total; a failure in the closing rolls the charge and the payment back too (one transaction)', async () => {
     const q = await quoteForeclosure(t.db, w.ops.actor, { loanId });
     // 10 days in, nothing due yet: principal ₹1,00,000 + EMI 1 interest ₹1,000 (TO_NEXT_EMI_DATE) + ₹1,000 charge.
     expect([q.principalPaise, q.interestPaise, q.feesPaise, q.chargePaise, q.totalPaise]).toEqual([10_000_000n, 100_000n, 0n, 100_000n, 10_200_000n]);
     await expect(forecloseEmiLoan(t.db, w.ops.actor, { loanId, expectedTotalPaise: '10199999', mode: 'BANK', reference: 'UTR1', proofDocumentId: null }))
       .rejects.toThrow(ConflictError);
+    calls.failClose = true;
+    await expect(forecloseEmiLoan(t.db, w.ops.actor, { loanId, expectedTotalPaise: '10200000', mode: 'CASH', reference: null, proofDocumentId: null })).rejects.toThrow('closing failed');
+    calls.failClose = false;
+    expect(await t.db.select().from(loanEvents).where(and(eq(loanEvents.loanId, loanId), eq(loanEvents.kind, 'FEE_CHARGE')))).toHaveLength(0);
+    expect(await t.db.select().from(payments).where(eq(payments.loanId, loanId))).toHaveLength(0);
+  });
+
+  it('records the ₹1,000 foreclosure charge, pays exactly the quote as a settlement, then closes the loan', async () => {
     const r = await forecloseEmiLoan(t.db, w.ops.actor, { loanId, expectedTotalPaise: '10200000', mode: 'BANK', reference: 'UTR777777', proofDocumentId: null });
-    expect(calls.payment).toEqual([{
-      loanId, amountPaise: '10200000', mode: 'BANK', reference: 'UTR777777', proofDocumentId: null, excessChoice: null,
-      expectedSplit: { interestPaise: '100000', penalPaise: '0', principalPaise: '10000000', feesPaise: '100000', excessPaise: '0' },
-    }]);
-    expect(calls.close).toEqual([{ loanId, asOf: todayIST(), reason: 'CLOSURE', closingRules: 'APPLY', adjustmentEventIds: [], paymentIds: [expect.any(String)], requestId: null }]);
+    const [p] = await t.db.select().from(payments).where(eq(payments.id, r.payment.paymentId));
+    expect(p).toMatchObject({ loanId, amountPaise: 10_200_000n, mode: 'BANK', reference: 'UTR777777', interestPaise: 100_000n, penalPaise: 0n, principalPaise: 10_000_000n, feesPaise: 100_000n, excessPaise: 0n });
+    expect(calls.close).toEqual([{ loanId, asOf: todayIST(), reason: 'CLOSURE', closingRules: 'APPLY', adjustmentEventIds: [], paymentIds: [r.payment.paymentId], requestId: null }]);
     const [fee] = await t.db.select().from(loanEvents).where(and(eq(loanEvents.loanId, loanId), eq(loanEvents.kind, 'FEE_CHARGE')));
     expect(fee).toMatchObject({ id: r.feeChargeEventId, principalPaise: 0n, interestPaise: 0n, payload: { feeKind: 'FORECLOSURE', amountPaise: '100000', instalmentNo: null } });
     const [posting] = await t.db.select().from(ledgerTransactions).where(and(eq(ledgerTransactions.kind, 'FEE_CHARGE'), eq(ledgerTransactions.sourceId, fee!.id)));
     expect(posting).toMatchObject({ sourceType: 'loan_event', loanId });
-  });
-
-  it('a failure in the closing rolls the charge back too (one transaction)', async () => {
-    const before = await t.db.select().from(loanEvents).where(and(eq(loanEvents.loanId, loanId), eq(loanEvents.kind, 'FEE_CHARGE')));
-    calls.failClose = true;
-    // The quote now counts the recorded charge (charged once): total unchanged.
-    await expect(forecloseEmiLoan(t.db, w.ops.actor, { loanId, expectedTotalPaise: '10200000', mode: 'CASH', reference: null, proofDocumentId: null })).rejects.toThrow('closing failed');
-    expect(await t.db.select().from(loanEvents).where(and(eq(loanEvents.loanId, loanId), eq(loanEvents.kind, 'FEE_CHARGE')))).toHaveLength(before.length);
+    const [l] = await t.db.select({ status: loans.status }).from(loans).where(eq(loans.id, loanId));
+    expect(l!.status).toBe('CLOSED');
   });
 });

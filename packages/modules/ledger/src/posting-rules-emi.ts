@@ -61,3 +61,30 @@ export function postFeeCharge(input: FeeChargePostingInput): LedgerTransactionDr
     entries: [line(accountCode.feeReceivable(input.concernCode, input.loanType), 'DR'), line(accountCode.feeIncome(input.concernCode, input.loanType), 'CR')],
   };
 }
+
+/**
+ * H (3b integration): EMI charges recognised as the DIFFERENCE (3a M-7) at a money event — late charges are derived from
+ * the schedule and the payments and never stored (E), so the ledger books them when a payment (or month end) sees them:
+ * DR fee receivable / CR fee income (negative after a reversal or a back-dated payment: the reverse). kind FEE_CHARGE,
+ * source = the event that recognised them (one per source). Returns no draft for 0.
+ */
+export interface FeeRecognitionInput extends LoanPostingContext {
+  feesPaise: bigint;
+  source: { type: string; id: string };
+}
+
+export function postFeeRecognition(input: FeeRecognitionInput): LedgerTransactionDraft[] {
+  if (input.feesPaise === 0n) return [];
+  if (input.loanType === 'GOLD') throw new ValidationError('Charges are for EMI loans; a gold loan charges interest and penal.');
+  const up = input.feesPaise > 0n;
+  const abs = up ? input.feesPaise : -input.feesPaise;
+  const line = (code: string, side: 'DR' | 'CR'): LedgerEntryDraft => ({ accountCode: code, side, amountPaise: abs, loanId: input.loanId, memo: null });
+  const receivable = accountCode.feeReceivable(input.concernCode, input.loanType);
+  const income = accountCode.feeIncome(input.concernCode, input.loanType);
+  return [{
+    kind: 'FEE_CHARGE', businessDate: input.businessDate,
+    narration: up ? `Charges recognised on loan ${input.subHead}` : `Charges recognised earlier taken back on loan ${input.subHead}`,
+    branchId: input.branchId, concernId: input.concernId, loanId: input.loanId, source: input.source,
+    entries: up ? [line(receivable, 'DR'), line(income, 'CR')] : [line(income, 'DR'), line(receivable, 'CR')],
+  }];
+}

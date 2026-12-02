@@ -440,6 +440,29 @@ export async function emiLoanDues(db: DbOrTx, loanId: string, asOf: string): Pro
   };
 }
 
+/**
+ * H (3b integration): an EMI loan's dues for SETTLING it today (foreclosure, AM-17 (1)) — the foreclosure quote's
+ * figures as LoanDues (charges incl. the foreclosure charge, interest to the quote's rule, all the principal), so A's
+ * postPaymentInTx with `settlement` plans and recognises exactly the quote. Refuses when the quote refuses.
+ */
+export async function emiSettlementDues(db: DbOrTx, loanId: string, asOf: string): Promise<LoanDues> {
+  const s = await loadEmiLoan(db, loanId);
+  let q: EmiForeclosureQuote;
+  try {
+    q = foreclosureQuote(s.schedule, s.payments, s.fees, asOf, s.config);
+  } catch (e) {
+    return plainRuleRefusal(e);
+  }
+  if (!q.allowed) throw new ValidationError(q.refusal ?? 'This loan cannot be closed early yet.');
+  const amounts = { FEES: q.feesPaise + q.chargePaise, INTEREST: q.interestPaise, PRINCIPAL: q.principalPaise };
+  const order = s.config.allocationOrder;
+  const lines = order.map((bucket) => ({ bucket, paise: amounts[bucket] }));
+  return {
+    loanId, loanType: s.loanType, asOf, due: lines, totalDuePaise: q.totalPaise, outstanding: lines.map((x) => ({ ...x })),
+    totalOutstandingPaise: q.totalPaise, allocationOrder: [...order], explain: q.explain,
+  };
+}
+
 /** The loan in the actor's branch scope (loans.view), else NotFound. */
 async function scopedEmiLoan(db: DbOrTx, actor: Actor, loanId: string, permission: 'loans.view' | 'payments.post' = 'loans.view'): Promise<EmiLoanState> {
   assertCan(actor, permission);
@@ -619,6 +642,7 @@ export async function forecloseEmiLoan(db: DbOrTx, actor: Actor, input: unknown)
     }
     const payment = await postPaymentInTx(tx, actor, {
       loanId: s.loanId, amountPaise: q.totalPaise.toString(), mode: v.mode, reference: v.reference, proofDocumentId: v.proofDocumentId, excessChoice: null,
+      settlement: true,
       expectedSplit: {
         interestPaise: q.interestPaise.toString(), penalPaise: '0', principalPaise: q.principalPaise.toString(),
         feesPaise: (q.feesPaise + q.chargePaise).toString(), excessPaise: '0',
