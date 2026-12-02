@@ -11,7 +11,9 @@ describe('proxy matcher', () => {
       '/accounts/payouts', '/accounts/ledger', '/accounts/payouts/proofs', '/accounts/payouts/proof-list',
       // Stage 4 pages keep the proxy's headers; only the two upload routes skip it (path boundary).
       '/custody', '/custody/lots', '/custody/photosets', '/custody/photos-help', '/custody/insurance', '/custody/insurance/uploads',
-      '/custody/lots/7c0a3c3e-0000-4000-8000-000000000001/photos/7c0a3c3e-0000-4000-8000-000000000002/1', '/field']) { // security m10: a path boundary
+      '/custody/lots/7c0a3c3e-0000-4000-8000-000000000001/photos/7c0a3c3e-0000-4000-8000-000000000002/1', '/field',
+      // Stage 3b: the payments pages keep the headers (/payments/proofs is not the upload route).
+      '/payments', '/payments/7c0a3c3e-0000-4000-8000-000000000001', '/payments/proofs']) { // security m10: a path boundary
       expect(matches(p), p).toBe(true);
     }
   });
@@ -20,7 +22,9 @@ describe('proxy matcher', () => {
     // sandboxing CSP (no inline content to nonce).
     for (const p of ['/_next/static/x.js', '/favicon.ico', '/api/documents/upload', '/api/aadhaar/decode', '/admin/import/upload',
       '/accounts/payouts/proof', '/accounts/payouts/proof/7c0a3c3e-0000-4000-8000-000000000001', '/accounts/payouts/proof/lot',
-      '/custody/photos', '/custody/photos/x', '/custody/insurance/upload']) {
+      '/custody/photos', '/custody/photos/x', '/custody/insurance/upload',
+      // Stage 3b (H): the payment proof upload (10 MB).
+      '/payments/proof']) {
       expect(matches(p), p).toBe(false);
     }
   });

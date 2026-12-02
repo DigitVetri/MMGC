@@ -25,8 +25,8 @@ export const config = {
       // next.config's static headers; the payout proof view (same prefix) sends its own sandboxing CSP. The proof prefix
       // ends at a path boundary, so a future page such as /accounts/payouts/proofs still gets the proxy's headers.
       // Stage 4: the custody photo upload (10 MB, track A) and the insurance policy file upload (10 MB, track D), with the
-      // same path boundary.
-      source: '/((?!_next/static|_next/image|favicon.ico|brand/|api/documents/upload|api/aadhaar/decode|admin/import/upload|accounts/payouts/proof(?:/|$)|custody/photos(?:/|$)|custody/insurance/upload(?:/|$)).*)',
+      // same path boundary. Stage 3b (H): the payment proof upload (10 MB), same path boundary.
+      source: '/((?!_next/static|_next/image|favicon.ico|brand/|api/documents/upload|api/aadhaar/decode|admin/import/upload|accounts/payouts/proof(?:/|$)|custody/photos(?:/|$)|custody/insurance/upload(?:/|$)|payments/proof(?:/|$)).*)',
       missing: [
         { type: 'header', key: 'next-router-prefetch' },
         { type: 'header', key: 'purpose', value: 'prefetch' },

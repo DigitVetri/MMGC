@@ -115,7 +115,13 @@
     "confirm": "Confirm and record the payment",
     "posted": "Payment recorded. Receipt {receipt}.",
     "openReceipt": "Open receipt {receipt}",
-    "quoteFirst": "Show the split first, then confirm."
+    "quoteFirst": "Show the split first, then confirm.",
+    "proof": "Proof of the payment (optional)",
+    "proofHint": "A screenshot or PDF of the UPI / bank transfer, at most 10 MB.",
+    "proofFailed": "The proof could not be saved. Try again.",
+    "proofTooLarge": "The proof must be at most 10 MB.",
+    "proofUploading": "Uploading the proof…",
+    "proofSaved": "Proof attached."
   },
   "list": {
     "date": "Day",

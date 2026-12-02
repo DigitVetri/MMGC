@@ -79,7 +79,8 @@ export async function takePaymentAction(_p: ActionState<{ paymentId: string; rec
       throw new ValidationError(t('form.quoteFirst'));
     }
     const r = await takePayment(db, user.actor, {
-      loanId, amountPaise: str(fd, 'amountPaise'), mode: str(fd, 'mode'), reference: opt(fd, 'reference'), proofDocumentId: null,
+      loanId, amountPaise: str(fd, 'amountPaise'), mode: str(fd, 'mode'), reference: opt(fd, 'reference'),
+      proofDocumentId: str(fd, 'mode') === 'CASH' ? null : opt(fd, 'proofDocumentId'),
       excessChoice: opt(fd, 'excessChoice'), expectedSplit, receivingAccountId: opt(fd, 'receivingAccountId'),
     });
     revalidatePath(`/loans/${loanId}`);

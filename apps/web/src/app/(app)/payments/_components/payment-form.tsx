@@ -9,6 +9,7 @@ import { Alert, Field, Input, Money, Select } from '@mmgc/ui';
 import { SubmitButton } from '@/components/submit-button';
 import { useFormAction } from '@/components/use-form-action';
 import { IDLE, type ActionState } from '@/lib/action-state';
+import { IDEMPOTENCY_FIELD, newIdempotencyKey } from '@/lib/idempotency';
 import { quotePaymentAction, takePaymentAction, type QuoteWire } from '../actions';
 
 export interface BankOption { id: string; label: string }
@@ -116,6 +117,7 @@ export function PaymentForm({ loanId, banks, closeHref }: { loanId: string; bank
                       <Field label={t('form.reference')} htmlFor="pay-reference" hint={t('form.referenceHint')} error={fieldError(take.state, 'reference')}>
                         <Input id="pay-reference" name="reference" autoComplete="off" required />
                       </Field>
+                      <ProofField loanId={loanId} />
                       {banks.length > 1 && (
                         <Field label={t('form.bankAccount')} htmlFor="pay-bank" error={fieldError(take.state, 'receivingAccountId')}>
                           <Select id="pay-bank" name="receivingAccountId" required defaultValue="">
@@ -137,5 +139,45 @@ export function PaymentForm({ loanId, banks, closeHref }: { loanId: string; bank
         </section>
       )}
     </div>
+  );
+}
+
+/**
+ * H (track A For H): the optional proof of a UPI / bank payment — uploaded when chosen (POST /payments/proof), its
+ * document id posted with the payment (only its uploader may attach it; the service checks).
+ */
+function ProofField({ loanId }: { loanId: string }) {
+  const t = useTranslations('payments');
+  const [state, setState] = useState<{ kind: 'idle' | 'uploading' } | { kind: 'saved'; documentId: string } | { kind: 'error'; message: string }>({ kind: 'idle' });
+  const onChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setState({ kind: 'uploading' });
+    const body = new FormData();
+    body.set('file', file, file.name);
+    body.set('loanId', loanId);
+    body.set(IDEMPOTENCY_FIELD, newIdempotencyKey());
+    try {
+      const res = await fetch('/payments/proof', { method: 'POST', body, credentials: 'same-origin' });
+      const j = (await res.json().catch(() => null)) as { ok?: boolean; documentId?: string; message?: string } | null;
+      setState(res.ok && j?.ok && j.documentId ? { kind: 'saved', documentId: j.documentId } : { kind: 'error', message: j?.message ?? t('form.proofFailed') });
+    } catch {
+      setState({ kind: 'error', message: t('form.proofFailed') });
+    }
+  };
+  return (
+    <Field label={t('form.proof')} htmlFor="pay-proof" hint={t('form.proofHint')} error={state.kind === 'error' ? state.message : undefined}>
+      <div className="space-y-1">
+        <input id="pay-proof" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={onChange} disabled={state.kind === 'uploading'}
+          className="block min-h-11 text-sm" />
+        {state.kind === 'uploading' && <p className="text-xs text-muted" role="status">{t('form.proofUploading')}</p>}
+        {state.kind === 'saved' && (
+          <>
+            <input type="hidden" name="proofDocumentId" value={state.documentId} />
+            <p className="text-xs text-ok" role="status">{t('form.proofSaved')}</p>
+          </>
+        )}
+      </div>
+    </Field>
   );
 }
