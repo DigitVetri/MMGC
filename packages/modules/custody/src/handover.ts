@@ -6,8 +6,9 @@
 //
 // Lock order (binding): the hand-over row → the gold lot (lockLot) → freeze rows (kernel) → counters → audit row last.
 // A receipt onto the road also runs D's checkTransitCover (reads + its own check rows / items) before the audit row.
-// Action items are created / closed BEFORE the kernel call: freezeLotInTx writes its audit row (taking the audit-chain
-// lock) as its last step, and after it only rows already locked here are updated.
+// Action items are created / closed BEFORE the kernel call. The receipt defers the kernel's freeze audit row
+// (deferFreezeAudit) and writes it after the insurance check, just before its own: the audit-chain lock is taken last
+// (final review I3 — two pickups at once, one freezing, deadlocked otherwise).
 import {
   alias, and, asc, custodyHandovers, custodyLocations, desc, eq, goldLotFreezes, goldLots, inArray, isNull, loans, staff, sql, type DbOrTx, type Tx,
 } from '@mmgc/db';
@@ -247,7 +248,7 @@ export async function receiveHandover(db: DbOrTx, actor: Actor, input: unknown):
       lotId: lot.id, kind: PURPOSE_EVENT_KIND[h.purpose] as 'HANDOVER' | 'VERIFICATION_WEIGH', from, to, weighedGrossMg: v.weighedGrossGrams,
       photoKeys: v.photoKeys, photoMismatchNote: mismatchNote, handoverId: h.id, offlineActionId: v.clientActionId,
       deviceRecordedAt: v.deviceRecordedAt ? new Date(v.deviceRecordedAt) : null, geo: geo.geo,
-    });
+    }, { deferFreezeAudit: true });
     // RECEIVED_FROZEN exactly when this weighing did not match (the DB checks the same equivalence).
     const status = !r.withinTolerance || mismatchNote !== null ? 'RECEIVED_FROZEN' as const : 'RECEIVED' as const;
     await tx.update(custodyHandovers).set({
@@ -256,6 +257,8 @@ export async function receiveHandover(db: DbOrTx, actor: Actor, input: unknown):
     // A pickup (the gold went onto the road with a person), online or replayed from the runner's queue: track D's
     // in-transit cover check, in this transaction, before the audit row — alert only, it never blocks (savepoint inside).
     if (h.toKind === 'STAFF') await checkTransitCover(tx, { handoverId: h.id });
+    // The audit chain last (final review I3): the freeze's row (deferred by the kernel), then the receipt's.
+    if (r.freezeAudit) await recordAudit(tx, r.freezeAudit);
     await recordAudit(tx, {
       actorStaffId: actor.staffId, action: 'custody.handover_received', entityType: 'custody_handover', entityId: h.id,
       after: {
