@@ -46,6 +46,22 @@ export async function currentTemplate(db: DbOrTx, kind: TemplateKind, language: 
 }
 
 /**
+ * The MD's latest FINAL version of `kind` in the customer's language, else the latest FINAL in English; null when there is
+ * none. Final review P-I6: a newer DRAFT never hides a FINAL (currentTemplate returns the highest version, drafts
+ * included), and a Tamil draft never hides the English FINAL. Render with the row's own `language`.
+ */
+export async function latestFinalTemplate(db: DbOrTx, kind: TemplateKind, language: CustomerLanguage): Promise<TemplateVersionRow | null> {
+  for (const lang of language === 'en' ? (['en'] as const) : ([language, 'en'] as const)) {
+    const [row] = await selectRows(db)
+      .where(and(eq(documentTemplateVersions.kind, kind), eq(documentTemplateVersions.language, lang), eq(documentTemplateVersions.isDraft, false)))
+      .orderBy(desc(documentTemplateVersions.version))
+      .limit(1);
+    if (row) return row;
+  }
+  return null;
+}
+
+/**
  * Decision Q4 (30 Nov 2026): no loan is booked with a draft agreement. Decision 6.2 (provisional answers, 1 Dec 2026): nor with
  * one that lacks the customer name, loan number, amount and jewel list (and the scheme terms).
  */

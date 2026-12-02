@@ -9,7 +9,7 @@ import {
 } from '@mmgc/db';
 import { emiDues, type DocumentType } from '@mmgc/domain';
 import {
-  currentTemplate, loadBranding, putGeneratedPdf, recordGeneratedPdf, renderDataSha256, renderPaymentReceipt, upiPayUri, type PaymentReceiptData,
+  latestFinalTemplate, loadBranding, putGeneratedPdf, recordGeneratedPdf, renderDataSha256, renderPaymentReceipt, upiPayUri, type PaymentReceiptData,
 } from '@mmgc/pdf';
 import { completeActionItemsByDedupeKey, createActionItem, errorSummary, getSettingStrict } from '@mmgc/platform';
 import { loadEmiLoan } from './emi-loans';
@@ -116,9 +116,8 @@ export async function paymentReceiptData(db: DbOrTx, paymentId: string): Promise
 registerDocumentGenerator('PAYMENT_RECEIPT', async (db, job) => {
   const { data, language } = await paymentReceiptData(db, job.sourceId);
   // The MD's latest FINAL receipt wording in the customer's language (else English); none yet → the fixed layout, DRAFT note.
-  const template = await currentTemplate(db, 'PAYMENT_RECEIPT', language);
-  const final = template && !template.isDraft ? template : null;
-  const bytes = await renderPaymentReceipt(data, final, { language, draft: false, branding: await loadBranding(db) });
+  const final = await latestFinalTemplate(db, 'PAYMENT_RECEIPT', language);
+  const bytes = await renderPaymentReceipt(data, final, { language: final?.language ?? language, draft: false, branding: await loadBranding(db) });
   const [p] = await db.select({ receivedBy: payments.receivedBy }).from(payments).where(eq(payments.id, job.sourceId));
   return {
     bytes, isDraft: false, templateVersionId: final?.id ?? null, dataSha256: renderDataSha256({ data, templateVersionId: final?.id ?? null }),

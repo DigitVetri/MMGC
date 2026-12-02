@@ -5,7 +5,7 @@ import { ConflictError, ForbiddenError, StaleEditError, ValidationError } from '
 import { makeStaff } from '@mmgc/platform/testing';
 import { pdfText } from './pdf-text.test-util';
 import {
-  addTemplateVersion, agreementForBooking, currentTemplate, listTemplateVersions, loadBranding, previewTemplate, templateVersionById, validateTemplateBody,
+  addTemplateVersion, agreementForBooking, currentTemplate, latestFinalTemplate, listTemplateVersions, loadBranding, previewTemplate, templateVersionById, validateTemplateBody,
 } from './templates';
 
 let t: TestDb;
@@ -151,5 +151,28 @@ describe('preview', () => {
     const b = await loadBranding(t.db);
     expect(b.companyLegalName).toBe('Max O Max Gold Consulting Pvt. Ltd.');
     expect(b.logoPng?.slice(0, 4)).toEqual(new Uint8Array([0x89, 0x50, 0x4e, 0x47]));
+  });
+});
+
+describe('latestFinalTemplate (final review P-I6): a newer draft never hides the FINAL; a Tamil draft never hides the English FINAL', () => {
+  it('FINAL v1 + draft v2 → v1; Tamil draft only + English FINAL → the English FINAL; Tamil FINAL → Tamil', async () => {
+    const own = await createTestDb();
+    try {
+      const md2 = await makeStaff(own.db, { roles: ['MD'], name: 'MD Two' });
+      const add = (language: 'en' | 'ta', version: number, isDraft: boolean) => own.db.insert(documentTemplateVersions)
+        .values({ kind: 'PAYMENT_RECEIPT', language, version, body: `## Receipt v${version}\n\nReceived {{amountPaid}}.`, isDraft, createdBy: md2.id })
+        .returning({ id: documentTemplateVersions.id }).then((r) => r[0]!.id);
+      expect(await latestFinalTemplate(own.db, 'PAYMENT_RECEIPT', 'en')).toBeNull();
+      const v1 = await add('en', 1, false);
+      await add('en', 2, true);
+      expect((await currentTemplate(own.db, 'PAYMENT_RECEIPT', 'en'))!.version).toBe(2); // what the generators used to read
+      expect(await latestFinalTemplate(own.db, 'PAYMENT_RECEIPT', 'en')).toMatchObject({ id: v1, version: 1, isDraft: false, language: 'en' });
+      await add('ta', 1, true);
+      expect(await latestFinalTemplate(own.db, 'PAYMENT_RECEIPT', 'ta')).toMatchObject({ id: v1, language: 'en' });
+      const ta2 = await add('ta', 2, false);
+      expect(await latestFinalTemplate(own.db, 'PAYMENT_RECEIPT', 'ta')).toMatchObject({ id: ta2, language: 'ta' });
+    } finally {
+      await own.drop();
+    }
   });
 });
