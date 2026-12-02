@@ -7,19 +7,19 @@
 // loan CLOSED; DR receivable / CR income for the difference). Everything else is real.
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
-  actionItems, and, appraisalGoldRates, appraisals, auditLog, custodyEvents, customerEvents, documentJobs, documents, eq, goldLotChanges, goldLotFreezes,
+  actionItems, and, appraisalGoldRates, appraisals, auditLog, custodyEvents, customerEvents, customers, documentJobs, documents, eq, goldLotChanges, goldLotFreezes,
   goldLots, goldPurchases, goldRates, jewels, ledgerAccounts, ledgerEntries, ledgerTransactions, loanEvents, loans, payouts, requests, settings, sql,
   isCheckViolation, type Tx,
 } from '@mmgc/db';
 import { createTestDb, insertTestScheme, TEST_SCHEME_CONFIG_V2_MMGC, type TestDb } from '@mmgc/db/testing';
 import { accountCode, isBalanced, todayIST } from '@mmgc/domain';
-import { ConflictError, TwoPersonViolation, ValidationError, ensureBucket, filesBucket, getObjectBytes, s3FromEnv, updateSetting } from '@mmgc/platform';
+import { ConflictError, NotFoundError, TwoPersonViolation, ValidationError, ensureBucket, filesBucket, getObjectBytes, s3FromEnv, updateSetting } from '@mmgc/platform';
 import { STAGE3B_TEST_SETTINGS, makeStaff, saveStage3bTestSettings, type TestStaff } from '@mmgc/platform/testing';
 import { addTemplateVersion } from '@mmgc/pdf';
 import { decideStep } from '@mmgc/workflow';
 import {
-  cancelPurchase, checkPayout, confirmConsent, getPurchaseDetail, listPurchases, listStock, loanSettlementOn, payoutProofPrefix, preparePayout, quotePurchase, recordConsent,
-  startPurchase, submitPurchase, uploadConsentPhoto,
+  cancelPurchase, checkPayout, confirmConsent, findPurchaseCustomer, getPurchaseDetail, listPurchaseRows, listPurchases, listStock, loanSettlementOn, payoutProofPrefix,
+  preparePayout, purchaseIdOfRequest, purchaseSources, quotePurchase, recordConsent, startPurchase, submitPurchase, uploadConsentPhoto,
 } from './index';
 import { completePurchase, generatePurchaseDocument, purchaseDocumentJobId } from './purchase';
 import { RATE_DATE, goldLoanAtPayout, setupPayoutWorld, type PayoutWorld } from './test-support/payout-world';
@@ -385,6 +385,32 @@ describe('the customer’s own loan lot: the loan settled and closed, the lot to
     } finally {
       await saveStage3bTestSettings(t.db, w.md.id);
     }
+  });
+});
+
+// The screens' lookups: the customer by CID (POST body) or id, the list rows with names, the request → purchase link.
+describe('screen lookups', () => {
+  it('finds the seller by CID (typed loosely) or id; a bad CID or another customer number is refused in plain words', async () => {
+    const cid = `CID${700_000 + Math.floor(Math.random() * 99_999)}`;
+    const [c] = await t.db.insert(customers).values({ cid, branchId: w.branchId, fullName: 'Lakshmi R', nameNormalised: 'lakshmi r' }).returning();
+    const typed = ` ${cid.slice(3).replace(/^/, 'cid ')} `; // "cid 7xxxxx" with spaces and lower case
+    expect(await findPurchaseCustomer(t.db, w.ops.actor, typed)).toMatchObject({ id: c!.id, cid, fullName: 'Lakshmi R' });
+    expect((await findPurchaseCustomer(t.db, w.ops.actor, c!.id)).cid).toBe(cid);
+    await expect(findPurchaseCustomer(t.db, w.ops.actor, 'not a cid')).rejects.toBeInstanceOf(ValidationError);
+    await expect(findPurchaseCustomer(t.db, w.ops.actor, 'CID999999999')).rejects.toBeInstanceOf(NotFoundError);
+    await expect(findPurchaseCustomer(t.db, w.acc1.actor, cid)).rejects.toThrow(); // Accounts cannot start a purchase
+    // A new customer has nothing to sell yet.
+    expect(await purchaseSources(t.db, w.ops.actor, c!.id)).toEqual({ appraisals: [], loans: [] });
+  });
+
+  it('list rows carry the seller’s CID and name; a GOLD_PURCHASE request leads back to its purchase (never a bad id)', async () => {
+    const { purchaseId, requestId } = await toPayout({ source: 'FRESH_APPRAISAL', customerId: w.customerId, appraisalId: await freshAppraisal() });
+    const [cust] = await t.db.select().from(customers).where(eq(customers.id, w.customerId));
+    const mine = (await listPurchaseRows(t.db, w.ops.actor, {})).find((r) => r.id === purchaseId);
+    expect(mine).toMatchObject({ customerCid: cust!.cid, customerName: 'Kumar S', status: 'SUBMITTED' });
+    expect(await purchaseIdOfRequest(t.db, w.ops.actor, requestId)).toBe(purchaseId);
+    expect(await purchaseIdOfRequest(t.db, w.ops.actor, 'nope')).toBeNull();
+    expect(await purchaseIdOfRequest(t.db, w.ops.actor, crypto.randomUUID())).toBeNull();
   });
 });
 
