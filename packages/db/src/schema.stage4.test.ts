@@ -209,6 +209,21 @@ describe('freeze: same transaction as the weighing; hard block while frozen; unf
       await freeze(tx, lot.id, w.id, 0);
     })).rejects.toSatisfy((x: unknown) => isRaisedException(x) || isCheckViolation(x));
   });
+  it('final review minor 4 (0023): an out-of-tolerance or photo-flagged weighing leaves the lot frozen at commit, or the transaction is refused', async () => {
+    const lot = await newLot();
+    await t.db.transaction((tx) => move(tx, lot.id, atCounter(), atLocker(), { weighed: 10_250 }));
+    // 100 mg light at tolerance 0, the lot left unfrozen: refused at commit.
+    await expect(t.db.transaction((tx) => move(tx, lot.id, atLocker(), person(runner), { weighed: 10_150 }))).rejects.toSatisfy(isRaisedException);
+    // A photo mismatch within tolerance, unfrozen: refused too.
+    await expect(t.db.transaction((tx) => move(tx, lot.id, atLocker(), person(runner), { weighed: 10_250, photoMismatch: true }))).rejects.toSatisfy(isRaisedException);
+    expect((await lotRow(lot.id)).lastEventSeq).toBe(2);
+    // With its freeze in the same transaction: accepted.
+    await t.db.transaction(async (tx) => {
+      const e = await move(tx, lot.id, atLocker(), person(runner), { weighed: 10_150 });
+      await freeze(tx, lot.id, e.id, -100);
+    });
+    expect(await lotRow(lot.id)).toMatchObject({ frozen: true, lastEventSeq: 3 });
+  });
   it('a frozen lot: no hand-over, no move, no release / pledge / sale, no owner change, no jewel release; only the OH it was designated to', async () => {
     const lot = await newLot();
     const f = await t.db.transaction(async (tx) => {
