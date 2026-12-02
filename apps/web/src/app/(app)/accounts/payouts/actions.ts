@@ -4,10 +4,8 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { getTranslations } from 'next-intl/server';
 import {
-  BRANCH_CASH, attachPayoutProof, cancelPayout, checkPayout, ensurePayoutCashAccount, generateLoanDocuments, preparePayout,
+  BRANCH_CASH, attachPayoutProof, cancelPayout, checkPayout, ensurePayoutCashAccount, generateLoanDocuments, payoutPurposeOfRequest, preparePayout,
 } from '@mmgc/lending';
-import { eq, requests } from '@mmgc/db';
-import { requestTypeEntry } from '@mmgc/workflow';
 import type { ActionState } from '@/lib/action-state';
 import { gatedAction, str, strs } from '@/server/action';
 
@@ -20,11 +18,11 @@ export async function preparePayoutAction(_p: ActionState, fd: FormData): Promis
     let sourceAccountId = str(fd, mode === 'CASH' ? 'sourceCash' : 'sourceBank');
     if (mode === 'CASH' && sourceAccountId === BRANCH_CASH) sourceAccountId = (await ensurePayoutCashAccount(db, u.actor, str(fd, 'requestId'))).id;
     // The purpose is the request type's (registry): LOAN_DISBURSAL, TOPUP, GOLD_PURCHASE or REFUND (Stage 3b).
-    const [request] = await db.select({ type: requests.type }).from(requests).where(eq(requests.id, str(fd, 'requestId')));
+    const purpose = await payoutPurposeOfRequest(db, str(fd, 'requestId'));
     await preparePayout(db, u.actor, {
       requestId: str(fd, 'requestId'),
       expectedVersion: str(fd, 'expectedVersion'),
-      purpose: (request && requestTypeEntry(request.type).payoutPurpose) ?? 'LOAN_DISBURSAL',
+      purpose: purpose ?? 'LOAN_DISBURSAL',
       mode,
       sourceAccountId,
       reference: str(fd, 'reference') || null,

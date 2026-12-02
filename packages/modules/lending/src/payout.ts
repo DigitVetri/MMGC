@@ -7,7 +7,7 @@ import {
 } from '@mmgc/db';
 import {
   PAYOUT_MODES, PAYOUT_PURPOSES, REQUEST_TYPES, chainDefinitionSchema, maskUpiId, formatINR, todayIST,
-  type ChainStep, type PayoutMode,
+  type ChainStep, type PayoutMode, type PayoutPurpose,
 } from '@mmgc/domain';
 import { ensureBranchCashAccount, payoutSourceAccounts } from '@mmgc/ledger';
 import {
@@ -25,6 +25,17 @@ import type { PayoutCompletion } from './types-3b';
 
 /** Stage 3b: the request types whose chains pay out (registry payoutPurpose). */
 const PAYOUT_REQUEST_TYPES = REQUEST_TYPES.filter((t) => REQUEST_TYPE_REGISTRY[t].payoutPurpose !== null);
+
+/**
+ * The payout purpose the prepare form sends for a request (registry payoutPurpose by its type: GOLD_LOAN / EMI_LOAN →
+ * LOAN_DISBURSAL, LOAN_TOPUP → TOPUP, GOLD_PURCHASE → GOLD_PURCHASE, CREDIT_REFUND → REFUND); null when the request is
+ * not found or its type pays nothing out (preparePayout then refuses with its own message).
+ */
+export async function payoutPurposeOfRequest(db: DbOrTx, requestId: string): Promise<PayoutPurpose | null> {
+  if (!z.uuid().safeParse(requestId).success) return null;
+  const [r] = await db.select({ type: requests.type }).from(requests).where(eq(requests.id, requestId));
+  return r ? requestTypeEntry(r.type).payoutPurpose : null;
+}
 
 type S3 = Parameters<typeof putObject>[0];
 
