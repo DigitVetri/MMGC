@@ -416,11 +416,14 @@ export async function listSyncConflicts(db: DbOrTx, actor: Actor): Promise<SyncC
     .from(custodyOfflineActions)
     .leftJoin(goldLots, eq(goldLots.id, custodyOfflineActions.lotId))
     .leftJoin(custodySyncResolutions, eq(custodySyncResolutions.offlineActionId, custodyOfflineActions.id))
-    .where(and(sql`${custodyOfflineActions.result} <> 'APPLIED'`, isNull(custodySyncResolutions.offlineActionId)))
+    .where(and(
+      sql`${custodyOfflineActions.result} <> 'APPLIED'`, isNull(custodySyncResolutions.offlineActionId),
+      // Branch-scoped people see their branch's lots (a step with no lot is for the all-branch roles).
+      ...(scope === null ? [] : [eq(goldLots.branchId, scope)]),
+    ))
     .orderBy(desc(custodyOfflineActions.receivedAt))
     .limit(200);
   return rows
-    .filter((r) => scope === null || r.lotBranchId === scope)
     .map(({ lotBranchId: _b, ...r }) => ({
       ...r, result: r.result as SyncConflictRow['result'], lotFrozen: r.lotFrozen ?? false,
       deviceAheadOfServer: r.deviceRecordedAt.getTime() > r.receivedAt.getTime(),

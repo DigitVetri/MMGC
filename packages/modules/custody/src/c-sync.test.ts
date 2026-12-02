@@ -15,7 +15,7 @@ import {
 import { createTestDb, moveTestGoldLot, type TestDb } from '@mmgc/db/testing';
 import { custodyPhotoS3Key } from '@mmgc/domain';
 import { ConflictError, ForbiddenError, ValidationError, newDeviceId, type Actor } from '@mmgc/platform';
-import { makeStaff } from '@mmgc/platform/testing';
+import { makeStaff, seedBranch } from '@mmgc/platform/testing';
 import { atLocation, lotAtCounter, setupCustodyWorld, startRawHandover, withPerson, type CustodyWorld, type Person } from './test-support/world';
 
 const handover = vi.hoisted(() => ({ startFails: null as Error | null, receiveFails: null as Error | null }));
@@ -467,6 +467,16 @@ describe('the OH resolves a conflict (resolveSyncConflict / listSyncConflicts)',
     await syncOfflineActions(t.db, w.runner.actor, { actions: [a] });
     const open = await listSyncConflicts(t.db, w.oh.actor);
     expect(open.find((c) => c.id === a.id)).toMatchObject({ lotNo: lot.lotNo, kind: 'RECEIVE_HANDOVER', result: 'CONFLICT', reason: 'HANDOVER_CANCELLED', runnerName: expect.any(String), lotFrozen: true });
+    // Branch-scoped in the query (OH is an all-branch role): a Locker person of the lot's branch sees it, one of another
+    // branch does not, and neither may resolve it; a field runner has no such list.
+    const elsewhere = await seedBranch(t.db, `S${Math.floor(Math.random() * 900 + 100)}`);
+    const lockerStaff = await makeStaff(t.db, { roles: ['LOCKER'] });
+    const lockerHere: Actor = { ...lockerStaff.actor, branchId: (await lotRow(lot.id)).branchId };
+    const lockerElsewhere: Actor = { ...lockerStaff.actor, branchId: elsewhere.id };
+    expect((await listSyncConflicts(t.db, lockerHere)).some((c) => c.id === a.id)).toBe(true);
+    expect((await listSyncConflicts(t.db, lockerElsewhere)).some((c) => c.id === a.id)).toBe(false);
+    await expect(resolveSyncConflict(t.db, lockerHere, { offlineActionId: a.id, note: 'Not mine' })).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(listSyncConflicts(t.db, w.runner.actor)).rejects.toBeInstanceOf(ForbiddenError);
     const before = await lotRow(lot.id);
     await expect(resolveSyncConflict(t.db, w.md.actor, { offlineActionId: a.id, note: 'Checked' })).rejects.toBeInstanceOf(ForbiddenError);
     await expect(resolveSyncConflict(t.db, w.oh.actor, { offlineActionId: a.id, note: 'x' })).rejects.toBeInstanceOf(ValidationError);
