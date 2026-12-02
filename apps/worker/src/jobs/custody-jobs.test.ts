@@ -11,7 +11,7 @@ describe('Stage 4 worker jobs (plan §3.8)', () => {
     ]);
   });
   // Each track adds its job here when its service lands (as with contract.test.ts): the body is then no longer a stub.
-  const LANDED = new Set(['custody-handover-watch']);
+  const LANDED = new Set(['custody-handover-watch', 'custody-audit-watch']);
   it('their bodies are the tracks\' services (stubs until each track lands)', async () => {
     for (const j of CUSTODY_JOBS.filter((x) => !LANDED.has(x.name))) {
       await expect(j.run({} as never)).rejects.toThrow(/not implemented: s4-[abcd]/);
