@@ -34,6 +34,7 @@
     "auditDue": "Surprise audit {ref} is due",
     "auditToCountersign": "Countersign surprise audit {ref}",
     "auditOverdue": "Surprise audit {ref} is overdue",
+    "auditLotMoved": "Lot {lotNo} moved after surprise audit {ref} was planned: check where it is",
     "auditReport": "Surprise audit {ref} is complete. Read the report",
     "settingsMissing": "An MD must set {setting} in Settings",
     "openingToRegister": "Register the gold of imported loan {subHead}"
