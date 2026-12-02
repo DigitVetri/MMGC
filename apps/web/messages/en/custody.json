@@ -255,6 +255,7 @@
     "noVerifier": "No OH has chosen to verify it yet.",
     "designate": "I will verify this lot",
     "designated": "You are verifying this lot. Ask the person holding it to hand it to you.",
+    "designatedHolding": "You are verifying this lot. You hold it: weigh it below.",
     "handToVerifier": "Hand it to {name} for verification",
     "weighTitle": "Weigh it for verification",
     "weighHint": "You hold this lot: weigh the whole lot and photograph it.",
@@ -291,8 +292,12 @@
     "waiting": "Waiting for an MD to decide.",
     "stale": {
       "LATER_WEIGHING": "The lot was weighed again after this proposal. Reject it; the OH proposes again on the latest weighing.",
-      "NOT_FOUND_IN_AUDIT": "The lot was not found in surprise audit {ref} after this proposal. Reject it; the lot must be found and weighed again."
+      "NOT_FOUND_IN_AUDIT": "The lot was not found in surprise audit {ref} after this proposal. Reject it; the lot must be found and weighed again.",
+      "FLAGGED_AFTER": "Someone flagged the lot after this proposal. Reject it; the OH looks into the flag, weighs the lot again and proposes again."
     },
+    "laterFlags": "Flagged again while frozen",
+    "laterFlag": "{name} on {at}",
+    "laterFlagSystem": "On {at}",
     "decideTitle": "Decide",
     "decideNote": "Your note",
     "decideNoteHint": "Required to reject, and to approve a reference correction.",

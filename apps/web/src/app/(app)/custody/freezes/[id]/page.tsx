@@ -42,7 +42,7 @@ export default async function Page({ params, searchParams }: {
   return (
     <div className="space-y-6">
       <PageHeader title={`${t('freezeTitle')} ${lot.lotNo}`} subtitle={t('freeze.summary', { lotNo: lot.lotNo, at: istDayTime(f.raisedAt) })} />
-      {flash.designated && <Alert tone="ok">{t('freeze.designated')}</Alert>}
+      {flash.designated && <Alert tone="ok">{p.can.weigh ? t('freeze.designatedHolding') : t('freeze.designated')}</Alert>}
       {flash.weighed && <Alert tone="ok">{t('freeze.weighed')}</Alert>}
       {flash.proposed && <Alert tone="ok">{t('freeze.proposed')}</Alert>}
       {flash.approved && <Alert tone="ok">{t('freeze.approved')}</Alert>}
@@ -68,6 +68,14 @@ export default async function Page({ params, searchParams }: {
             <div><dt className="text-muted">{t('lot.place')}</dt><dd>{lotPlace(t, lot)}</dd></div>
             <div><dt className="text-muted">{t('lot.referenceGross')}</dt><dd className="tabular-nums">{grams(lot.referenceGrossMg)} · {t('lot.referenceNet')} {grams(lot.referenceNetMg)}</dd></div>
             {open && <div><dt className="text-muted">{t('freeze.verifier')}</dt><dd>{f.designatedOhName ?? t('freeze.noVerifier')}</dd></div>}
+            {p.laterFlags.length > 0 && (
+              <div className="sm:col-span-2"><dt className="text-muted">{t('freeze.laterFlags')}</dt>
+                <dd><ul className="space-y-1">
+                  {p.laterFlags.map((fl, i) => (
+                    <li key={i}><span className="text-muted">{fl.byName ? t('freeze.laterFlag', { name: fl.byName, at: istDayTime(fl.at) }) : t('freeze.laterFlagSystem', { at: istDayTime(fl.at) })}:</span> {fl.note}</li>
+                  ))}
+                </ul></dd></div>
+            )}
           </dl>
           <p className="mt-3"><Link href={`/custody/lots/${lot.id}`} className="inline-flex min-h-11 items-center underline">{t('lotTitle')} {lot.lotNo}</Link></p>
         </CardBody>

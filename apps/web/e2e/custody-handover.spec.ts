@@ -60,7 +60,7 @@ test('two phones: counter → locker → OH (mismatch freezes) → verification 
   const a = appraiser.page;
   await a.goto(`/custody/handovers/new?lot=${lot.lotId}`);
   await expect(a.getByRole('heading', { level: 1, name: 'Hand over gold' })).toBeVisible();
-  await a.getByLabel('Counter or locker').selectOption({ label: 'HO · Locker L1' });
+  await a.getByLabel('Counter or locker', { exact: true }).selectOption({ label: 'HO · Locker L1' });
   await a.getByLabel('Who receives it there').selectOption({ label: E2E.locker1.name });
   await a.getByRole('button', { name: 'Start hand-over' }).click();
   await a.getByRole('button', { name: 'Yes, start it' }).click();
@@ -88,7 +88,7 @@ test('two phones: counter → locker → OH (mismatch freezes) → verification 
   // 3. Latha hands it to the OH (a person: the phone's location is recorded).
   await l.getByRole('link', { name: 'Hand over this lot' }).click();
   await l.getByLabel('To a person').check();
-  await l.getByLabel('Person').selectOption({ label: `${E2E.oh.name} · OH` });
+  await l.getByLabel('Person', { exact: true }).selectOption({ label: `${E2E.oh.name} · OH` });
   await expect(l.getByText(/Location recorded/)).toBeVisible();
   await l.getByRole('button', { name: 'Start hand-over' }).click();
   await l.getByRole('button', { name: 'Yes, start it' }).click();
