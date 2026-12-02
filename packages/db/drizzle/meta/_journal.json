@@ -162,6 +162,13 @@
       "when": 1796110627001,
       "tag": "0022_stage4_audit_moved",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796110628001,
+      "tag": "0023_stage4_integration",
+      "breakpoints": true
     }
   ]
 }

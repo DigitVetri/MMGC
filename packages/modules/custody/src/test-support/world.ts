@@ -95,12 +95,20 @@ export async function startedAuditItem(db: Db, w: CustodyWorld, lotId: string, a
   const now = Date.now();
   const day = String(++auditN % 28 + 1).padStart(2, '0');
   const month = String(Math.floor(auditN / 28) % 12 + 1).padStart(2, '0');
+  const [lot] = await db.select().from(goldLots).where(eq(goldLots.id, lotId));
+  // The setting snapshot an audit carries (B's AuditSampleSnapshot): test values, not MMGC rules.
+  const sampleRule = {
+    setting: {
+      frequency: 'DAILY', sample: { kind: 'LOTS_PER_LOCKER', value: 1, minimumLots: 0 }, startWindow: { from: '00:00', to: '23:59' },
+      completeWithinHours: 8, secondPersonRoles: ['COMPLIANCE'],
+    },
+    lockersOnly: true, population: [{ locationId: lot!.locationId!, lotIds: [lotId], sampleSize: 1 }],
+  };
   const [a] = await db.insert(lockerAudits).values({
-    ref: `AUD${randomInt(100_000_000, 999_999_999)}`, branchId: w.branchId, periodKey: `${2100 + randomInt(0, 800)}-${month}-${day}`, sampleRule: {},
+    ref: `AUD${randomInt(100_000_000, 999_999_999)}`, branchId: w.branchId, periodKey: `${2100 + randomInt(0, 800)}-${month}-${day}`, sampleRule,
     seedHash: createHash('sha256').update(seed, 'utf8').digest('hex'), lotsInScope: 1, sampleSize: 1,
     windowFrom: new Date(now - 60_000), windowTo: new Date(now + 3_600_000), dueAt: new Date(now + 8 * 3_600_000),
   }).returning();
-  const [lot] = await db.select().from(goldLots).where(eq(goldLots.id, lotId));
   const [item] = await db.insert(lockerAuditItems).values({ auditId: a!.id, lotId, locationId: lot!.locationId! }).returning();
   await db.update(lockerAudits).set({ status: 'IN_PROGRESS', startedBy: auditor.id, startedAt: new Date(), startedDeviceId: auditor.actor.deviceId })
     .where(eq(lockerAudits.id, a!.id));
