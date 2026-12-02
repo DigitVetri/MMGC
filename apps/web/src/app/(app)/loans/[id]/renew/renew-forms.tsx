@@ -48,7 +48,7 @@ export function RenewalRequestForm({ loanId, options, resubmit }: {
     );
   }
   const error = clientError ?? (state.status === 'error' ? state.message : null);
-  const reason = (r: string) => (t.has(`reasons.${r}`) ? t(`reasons.${r}` as 'reasons.LOAN_CLOSED') : r);
+  const reason = (r: string) => (t.has(`reasons.${r}`) ? t(`reasons.${r}` as 'reasons.LOAN_CLOSED') : t('reasons.other'));
   return (
     <form method="post" onSubmit={onSubmit} className="space-y-4">
       <input type="hidden" name="loanId" value={loanId} />
