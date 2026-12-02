@@ -12,6 +12,7 @@ describe('Stage 3b worker jobs (plan §2)', () => {
     ]);
   });
   it("their bodies are the tracks' services (stubs until each track lands)", async () => {
-    for (const j of STAGE3B_JOBS) await expect(j.run({} as never)).rejects.toThrow(/not implemented: 3b-[abef]/);
+    // emi-overdue: track E landed (lending emi-loans.test.ts runs it against the database).
+    for (const j of STAGE3B_JOBS.filter((x) => x.name !== 'emi-overdue')) await expect(j.run({} as never)).rejects.toThrow(/not implemented: 3b-[abf]/);
   });
 });
