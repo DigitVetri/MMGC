@@ -64,9 +64,11 @@ test('Operations takes a cash payment: split and explanation first, then the rec
   await page.goto(`/payments/${paymentId}`);
   await page.getByRole('button', { name: 'Reverse the payment now' }).click();
   await page.getByRole('button', { name: 'Yes, reverse it' }).click();
-  await expect(page.getByText('The payment is reversed.')).toBeVisible();
+  // The page re-renders as reversed (the reversal card is gone), also after a reload.
+  await expect(page.getByText(/This payment was reversed/)).toBeVisible();
   await page.reload();
   await expect(page.getByText(/This payment was reversed/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Ask for the reversal' })).toHaveCount(0);
 });
 
 test('An imported loan waits for its scheme: an MD assigns it (suggested, not pre-chosen), a second MD confirms, then it is applied', async ({ page }) => {
