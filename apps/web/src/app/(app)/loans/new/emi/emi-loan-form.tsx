@@ -30,7 +30,7 @@ export function EmiLoanForm({
   documentsOnFile: DocumentType[];
 }) {
   const t = useTranslations('emi.book');
-  const tl = useTranslations('loanTypes');
+  const tl = useTranslations('emi.loanTypeNames');
   const [loanType, setLoanType] = useState<EmiType | ''>('');
   const [schemeId, setSchemeId] = useState('');
   const [amount, setAmount] = useState('');

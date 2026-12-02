@@ -11,7 +11,7 @@ import { dayText } from '../../loans/new/emi/emi-format';
 export async function EmiLoanSummary({ requestId, type, data, actor }: { requestId: string; type: string; data: unknown; actor: Actor }) {
   if (type !== 'EMI_LOAN') return null;
   const t = await getTranslations('emi.summary');
-  const tl = await getTranslations('loanTypes');
+  const tl = await getTranslations('emi.loanTypeNames');
   const d = emiLoanRequestDataSchema.safeParse(data);
   if (!d.success) return <Alert tone="danger">{t('unreadable')}</Alert>;
   const db = getDb();

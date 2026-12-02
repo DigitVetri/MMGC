@@ -3,6 +3,11 @@
   "subtitle": "Loans repaid by monthly instalments (EMI).",
   "overdueTitle": "EMI overdue",
   "overdueSubtitle": "EMI loans with an instalment not paid on time.",
+  "loanTypeNames": {
+    "UNSECURED": "Unsecured loan",
+    "BIKE": "Bike loan",
+    "CAR": "Car loan"
+  },
   "schedule": {
     "title": "EMI schedule",
     "version": "Schedule version {version}",

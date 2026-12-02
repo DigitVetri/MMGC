@@ -135,8 +135,10 @@ test('a late EMI shows its late charge; the overdue list; the vehicle status; th
   const schedule = page.getByTestId('emi-schedule');
   await expect(schedule.locator('table tbody tr').first().getByText('Paid')).toBeVisible();
   await expect(schedule.getByText('Overdue').first()).toBeVisible();
-  await schedule.getByText('How this is worked out').click();
-  await expect(schedule.getByText(/Late charge ₹500 for EMI 2: not paid within 3 grace day\(s\)/)).toBeVisible();
+  // The foreclosure quote (inside the same section) explains the same late charge: look in the dues explanation only.
+  const duesExplain = schedule.locator('details').filter({ hasText: 'How this is worked out' });
+  await duesExplain.getByText('How this is worked out').click();
+  await expect(duesExplain.getByText(/Late charge ₹500 for EMI 2: not paid within 3 grace day\(s\)/)).toBeVisible();
   const fc = page.getByTestId('emi-foreclosure');
   await fc.getByText('How the quote is worked out').click();
   await expect(fc.getByText(/Foreclosure charge 2% of ₹/)).toBeVisible();
@@ -150,7 +152,8 @@ test('a late EMI shows its late charge; the overdue list; the vehicle status; th
   await expect(vehicle.getByText('Say where the vehicle is kept')).toBeVisible();
   await vehicle.getByLabel('Where it is kept', { exact: true }).fill('Branch yard');
   await vehicle.getByRole('button', { name: 'Save the status' }).click();
-  await expect(vehicle.getByText('Parked with us')).toBeVisible();
+  // The status badge (the status select also lists "Parked with us" as an option).
+  await expect(vehicle.locator('span').filter({ hasText: /^Parked with us$/ })).toBeVisible();
 
   await page.goto('/loans/emi-overdue');
   await expect(page.getByRole('heading', { level: 1, name: 'EMI overdue' })).toBeVisible();

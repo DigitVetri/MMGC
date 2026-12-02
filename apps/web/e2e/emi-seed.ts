@@ -12,7 +12,7 @@ import { E2E_DATABASE_URL, E2E_ENCRYPTION_KEY, E2E_LOOKUP_KEY } from './env';
 import { E2E, type E2EUser } from './fixtures';
 import { ensureFinalAgreement } from './agreement-seed';
 
-export const EMI_CID = 'CID00090401';
+export const EMI_CID = 'CID9501';
 export const EMI_SCHEME_CODE = 'E2EBIKE';
 export const EMI_SCHEME_CONFIG = {
   schemaVersion: 3, kind: 'EMI', method: 'REDUCING', rateBps: 1200, rateBasis: 'REDUCING_PER_ANNUM', tenureMonths: { min: 3, max: 36 },
