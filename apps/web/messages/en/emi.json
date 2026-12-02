@@ -8,6 +8,13 @@
     "BIKE": "Bike loan",
     "CAR": "Car loan"
   },
+  "repayment": {
+    "title": "How the customer pays the EMIs",
+    "counter": "At the branch counter by cash, UPI or bank transfer, on or before each due date.",
+    "autoDebitLabel": "Automatic bank debit (optional):",
+    "autoDebit": "each EMI can be taken from the customer's bank account on its due date. Offer it to the customer and tell them it is their choice; if they want it, Accounts sets it up with their bank.",
+    "noCheques": "Cheques and post-dated cheques are not accepted."
+  },
   "schedule": {
     "title": "EMI schedule",
     "version": "Schedule version {version}",
@@ -181,7 +188,7 @@
       "lateAmount": "",
       "lateRate": "",
       "lateGraceDays": "Days after the due date before the charge applies.",
-      "bounceCharge": "For a cheque or auto-debit that fails.",
+      "bounceCharge": "For an automatic bank debit that fails (only customers who chose automatic debit). Cheques are not accepted.",
       "bounceAmount": "",
       "foreclosureAfter": "0 means any time.",
       "foreclosureCharge": "",
@@ -296,11 +303,11 @@
       "bounceCharge": {
         "NONE": {
           "label": "No bounce charge",
-          "help": "EMIs are collected at the counter."
+          "help": "Nothing extra when an automatic bank debit fails."
         },
         "FIXED": {
           "label": "A fixed amount",
-          "help": "Charged when a cheque or auto-debit fails."
+          "help": "Charged when an automatic bank debit fails."
         }
       },
       "foreclosureCharge": {

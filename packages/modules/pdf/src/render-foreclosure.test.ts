@@ -23,6 +23,11 @@ describe('renderForeclosureQuote', () => {
     }
     expect(t.flat).not.toContain('DRAFT');
   });
+  it('says how to pay (product owner, 3 Dec 2026): cash, UPI or bank transfer; no cheques', async () => {
+    const t = await pdfText(await renderForeclosureQuote(data, null, opts()));
+    expect(t.flat).toContain('Pay by cash, UPI or bank transfer.');
+    expect(t.flat).toContain('Cheques are not accepted.');
+  });
   it('a quote before the allowed EMIs says why; the preview is a DRAFT with sample data', async () => {
     const t = await pdfText(await renderForeclosureQuote({ ...data, allowed: false, refusal: 'This loan can be closed early after 3 EMI(s) are paid.' }, null, opts()));
     expect(t.flat).toContain('Not yet possible');

@@ -73,6 +73,10 @@ test('Operations books a bike loan with its vehicle; the OH approves; two Accoun
   await page.getByLabel('Tenure (months)').fill('12');
   // ₹50,000 at 1% a month for 12 months: 50,000 × 0.01 × 1.01^12 ÷ (1.01^12 − 1) = ₹4,442.44.
   await expect(page.getByText(/EMI ₹4,442\.44 a month/)).toBeVisible();
+  // Product owner, 3 Dec 2026: automatic bank debit is optional and offered prominently; no cheques.
+  const howToPay = page.getByRole('region', { name: 'How the customer pays the EMIs' });
+  await expect(howToPay.getByText('Automatic bank debit (optional):')).toBeVisible();
+  await expect(howToPay.getByText('Cheques and post-dated cheques are not accepted.')).toBeVisible();
   await page.getByLabel('Registration number').fill(`TN 38 ZX ${run}`);
   await page.getByLabel('Year made').fill('2025');
   await page.getByLabel('Make').fill('TVS');
@@ -125,6 +129,7 @@ test('Operations books a bike loan with its vehicle; the OH approves; two Accoun
   await expect(schedule.locator('table tbody tr')).toHaveCount(12);
   await expect(schedule.getByText('Not due yet').first()).toBeVisible();
   await expect(page.getByTestId('vehicle-section').getByText(`TN38ZX${run}`)).toBeVisible();
+  await expect(schedule.getByTestId('emi-repayment-note').getByText('Automatic bank debit (optional):')).toBeVisible();
   await expect(page.getByTestId('emi-foreclosure').getByText('To close today')).toBeVisible();
   await logout(page);
 });

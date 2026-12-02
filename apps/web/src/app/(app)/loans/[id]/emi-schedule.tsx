@@ -9,6 +9,7 @@ import { Alert, Badge, Money, type BadgeTone } from '@mmgc/ui';
 import { getDb } from '@/server/db';
 import { dayText } from '../new/emi/emi-format';
 import { ForeclosurePrint } from './emi-foreclosure-print';
+import { EmiRepaymentNote } from '../new/emi/repayment-note';
 
 type Status = 'PAID' | 'OVERDUE' | 'DUE' | 'UPCOMING';
 const TONE: Record<Status, BadgeTone> = { PAID: 'ok', OVERDUE: 'danger', DUE: 'warn', UPCOMING: 'neutral' };
@@ -71,6 +72,8 @@ export async function EmiScheduleSection({ actor, page }: { actor: Actor; page: 
           </details>
         </div>
       )}
+
+      {!closed && <EmiRepaymentNote />}
 
       <table className="hidden w-full text-sm sm:table">
         <caption className="sr-only">{t('schedule.caption')}</caption>

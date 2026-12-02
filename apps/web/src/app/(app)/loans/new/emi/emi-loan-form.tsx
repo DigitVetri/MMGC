@@ -12,6 +12,7 @@ import { useFormAction } from '@/components/use-form-action';
 import { IDLE, type ActionState } from '@/lib/action-state';
 import { submitEmiLoanAction } from './actions';
 import { dayText } from './emi-format';
+import { EmiRepaymentNote } from './repayment-note';
 import { EMPTY_VEHICLE, VehicleFields, vehicleInput, type InsuranceDocOption, type VehicleFormState } from './vehicle-fields';
 
 type EmiType = 'UNSECURED' | 'BIKE' | 'CAR';
@@ -125,6 +126,7 @@ export function EmiLoanForm({
               </div>
             )}
           </section>
+          <EmiRepaymentNote />
           {needsVehicle && (
             <div className="space-y-2">
               <VehicleFields value={vehicle} onChange={setVehicle} docs={insuranceDocs} errors={fe} formatDate={dayText} />

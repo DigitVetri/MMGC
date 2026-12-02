@@ -55,6 +55,9 @@ export async function renderForeclosureQuote(data: ForeclosureQuoteData, _templa
   if (!data.allowed && data.refusal) paragraph(doc, `Not yet possible: ${data.refusal}`, { color: COLORS.draft });
   heading(doc, 'How it is worked out');
   bullets(doc, data.explain);
+  // Product owner, 3 Dec 2026: MMGC takes cash, UPI and bank transfer only.
+  heading(doc, 'How to pay');
+  paragraph(doc, 'Pay by cash, UPI or bank transfer. Cheques are not accepted.');
   paragraph(doc, `This quote is valid on ${pdfDate(data.asOf)} only. Generated ${pdfDateTime(data.generatedAt)}.`, { color: COLORS.muted, size: 9 });
   return finishDoc(doc, opts, meta);
 }
