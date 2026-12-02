@@ -6,8 +6,9 @@
 // written note (Q7c). While custody.unfreeze is unset, unfreezing is refused (the MD's item comes from the watch job).
 //
 // Lock order (binding): gold lot (lockLot) → freeze row → unfreeze request → audit row last.
+import { randomUUID } from 'node:crypto';
 import {
-  actionItems, and, custodyEvents, custodyHandovers, desc, eq, goldLotChanges, goldLotFreezes, goldLotUnfreezeRequests, goldLots, gt, isNull,
+  actionItems, and, auditLog, custodyEvents, custodyHandovers, desc, eq, goldLotChanges, goldLotFreezes, goldLotUnfreezeRequests, goldLots, gt, isNull,
   lockerAuditItems, lockerAudits, sql, type DbOrTx, type Tx,
 } from '@mmgc/db';
 import {
@@ -43,11 +44,12 @@ async function involvedStaff(tx: DbOrTx, freeze: Freeze): Promise<Set<string>> {
 }
 
 /** Why a verification weighing no longer stands for its lot (R2, re-review of track B): null while it is the latest fact. */
-export type StaleVerification = { kind: 'LATER_WEIGHING' } | { kind: 'NOT_FOUND_IN_AUDIT'; auditRef: string };
+export type StaleVerification = { kind: 'LATER_WEIGHING' } | { kind: 'NOT_FOUND_IN_AUDIT'; auditRef: string } | { kind: 'FLAGGED_AFTER' };
 
 /**
  * R2: a proposal stands on its verification weighing only while nothing newer is known about the lot — no custody event
- * after it (a later weighing, by audit or verification) and no surprise audit that recorded the lot "not found" after it.
+ * after it (a later weighing, by audit or verification), no surprise audit that recorded the lot "not found" after it and
+ * no staff flag raised on the (already frozen) lot after it.
  * Otherwise the OH must weigh it again and propose on the new weighing; the MD cannot approve the old proposal.
  * (Today the DB already keeps "not found" from following a verification — a verified lot is with the OH, and MISSING is
  * only for a lot recorded in the branch's lockers — so the audit check is the backstop if a later stage changes that.)
@@ -59,12 +61,17 @@ export async function staleVerification(db: DbOrTx, lotId: string, eventId: stri
   if (later) return { kind: 'LATER_WEIGHING' };
   const [missing] = await db.select({ ref: lockerAudits.ref }).from(lockerAuditItems).innerJoin(lockerAudits, eq(lockerAudits.id, lockerAuditItems.auditId))
     .where(and(eq(lockerAuditItems.lotId, lotId), eq(lockerAuditItems.result, 'MISSING'), gt(lockerAuditItems.recordedAt, e.at))).limit(1);
-  return missing ? { kind: 'NOT_FOUND_IN_AUDIT', auditRef: missing.ref } : null;
+  if (missing) return { kind: 'NOT_FOUND_IN_AUDIT', auditRef: missing.ref };
+  const [flag] = await db.select({ seq: auditLog.seq }).from(auditLog)
+    .where(and(eq(auditLog.entityType, 'gold_lot'), eq(auditLog.entityId, lotId), eq(auditLog.action, 'custody.lot_flagged'), gt(auditLog.at, e.at))).limit(1);
+  return flag ? { kind: 'FLAGGED_AFTER' } : null;
 }
 
-const staleMessage = (lotNo: string, s: StaleVerification) => (s.kind === 'LATER_WEIGHING'
-  ? `Lot ${lotNo} was weighed again after this verification weighing: propose on the latest weighing.`
-  : `Lot ${lotNo} was not found in surprise audit ${s.auditRef} after this weighing: find it and weigh it again.`);
+const staleMessage = (lotNo: string, s: StaleVerification) => {
+  if (s.kind === 'LATER_WEIGHING') return `Lot ${lotNo} was weighed again after this verification weighing: propose on the latest weighing.`;
+  if (s.kind === 'NOT_FOUND_IN_AUDIT') return `Lot ${lotNo} was not found in surprise audit ${s.auditRef} after this weighing: find it and weigh it again.`;
+  return `Lot ${lotNo} was flagged by staff after this weighing: look into the flag and weigh it again.`;
+};
 
 /** custody.freeze.flag — STAFF_FLAG freeze with a note (flagLotInputSchema), through freezeLotInTx. */
 export async function flagLot(db: DbOrTx, actor: Actor, input: unknown): Promise<FreezeResult> {
@@ -80,7 +87,19 @@ export async function flagLot(db: DbOrTx, actor: Actor, input: unknown): Promise
       throw new ValidationError('Those photos do not belong to this lot. Take them again.', { photoKeys: 'Take the photos again' });
     }
     const r = await freezeLotInTx(tx, actor, { lotId: lot.id, cause: 'STAFF_FLAG', note: v.note });
-    if (r.alreadyFrozen) return r;
+    if (r.alreadyFrozen) {
+      // R2: a flag on an already-frozen lot is a new fact about it, never lost: the note goes on the audit row, the OH and
+      // the MDs are told (closed with the unfreeze), and an unfreeze cannot be approved on a weighing made before it.
+      const flagId = randomUUID();
+      const item = { kind: 'custody.lotFrozen', entityType: 'gold_lot', entityId: lot.id, href: `/custody/freezes/${r.freezeId}`, params: { lotNo: lot.lotNo } };
+      await createActionItem(tx, { ...item, assigneeRole: 'OH', branchId: lot.branchId, dedupeKey: `custody.lotFlagged:${flagId}:OH` });
+      await createActionItem(tx, { ...item, assigneeRole: 'MD', dedupeKey: `custody.lotFlagged:${flagId}:MD` });
+      await recordAudit(tx, {
+        actorStaffId: actor.staffId, action: 'custody.lot_flagged', entityType: 'gold_lot', entityId: lot.id,
+        after: { freezeId: r.freezeId, lotNo: lot.lotNo, alreadyFrozen: true, photoKeys: v.photoKeys }, reason: v.note, ip: actor.ip,
+      });
+      return r;
+    }
     await recordAudit(tx, {
       actorStaffId: actor.staffId, action: 'custody.lot_flagged', entityType: 'gold_lot', entityId: lot.id,
       after: { freezeId: r.freezeId, lotNo: lot.lotNo, photoKeys: v.photoKeys }, ip: actor.ip,
@@ -244,9 +263,12 @@ export async function decideUnfreeze(db: DbOrTx, actor: Actor, input: unknown): 
         } : {}),
       }).where(eq(goldLots.id, lot.id));
       for (const role of ['OH', 'MD']) await completeActionItemsByDedupeKey(tx, `custody.lotFrozen:${freeze.id}:${role}`, actor.staffId);
-      // R2: the "not found in a surprise audit" alerts track B raises on an already-frozen lot (custody.auditMissing:<item>:<role>).
-      const missing = await tx.select({ key: actionItems.dedupeKey }).from(actionItems)
-        .where(and(eq(actionItems.entityId, lot.id), sql`${actionItems.dedupeKey} LIKE 'custody.auditMissing:%'`, isNull(actionItems.doneAt)));
+      // R2: the alerts raised on an already-frozen lot — track B's "not found in a surprise audit"
+      // (custody.auditMissing:<item>:<role>) and a later staff flag (custody.lotFlagged:<flag>:<role>).
+      const missing = await tx.select({ key: actionItems.dedupeKey }).from(actionItems).where(and(
+        eq(actionItems.entityId, lot.id), isNull(actionItems.doneAt),
+        sql`(${actionItems.dedupeKey} LIKE 'custody.auditMissing:%' OR ${actionItems.dedupeKey} LIKE 'custody.lotFlagged:%')`,
+      ));
       for (const { key } of missing) if (key) await completeActionItemsByDedupeKey(tx, key, actor.staffId);
     }
     await recordAudit(tx, {

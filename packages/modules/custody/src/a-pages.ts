@@ -2,8 +2,8 @@
 // (verification and the two-person unfreeze), the frozen lots, and the photos of a lot. Read-only; every function
 // checks custody.view and the lot's scope (NotFound outside it). Ids, numbers and staff names only — no customer data.
 import {
-  alias, and, asc, custodyEvents, custodyHandovers, custodyLocations, desc, eq, goldLotFreezes, goldLotUnfreezeRequests, goldLots, inArray, isNull, jewels,
-  staff, staffRoles, branches, type DbOrTx,
+  alias, and, asc, auditLog, custodyEvents, custodyHandovers, custodyLocations, desc, eq, goldLotFreezes, goldLotUnfreezeRequests, goldLots, inArray, isNull, jewels,
+  sql, staff, staffRoles, branches, type DbOrTx,
 } from '@mmgc/db';
 import {
   HANDOVER_LEGS, STAGE4_PURPOSES, findHandoverLeg, isUuid, type CustodyLocationKind, type CustodyPartyKind, type FreezeCause, type HandoverPurpose,
@@ -157,6 +157,8 @@ export interface FreezePage {
     designatedOhId: string | null; designatedOhName: string | null; handoverRef: string | null; handoverId: string | null;
   };
   lot: LotRow & { holderStaffId: string | null };
+  /** Staff flags raised on the lot while this freeze was open (R2: each is a new fact; the note is kept on its audit row). */
+  laterFlags: { at: Date; byName: string | null; note: string | null }[];
   /** The latest verification weighing after the freeze (the proposal names it). */
   verification: { eventId: string; at: Date; weighedGrossMg: number; differenceMg: number } | null;
   requests: {
@@ -210,6 +212,13 @@ export async function getFreezePage(db: DbOrTx, actor: Actor, freezeId: string):
     .innerJoin(proposer, eq(proposer.id, goldLotUnfreezeRequests.proposedBy))
     .leftJoin(decider, eq(decider.id, goldLotUnfreezeRequests.decidedBy))
     .where(eq(goldLotUnfreezeRequests.freezeId, f.id)).orderBy(desc(goldLotUnfreezeRequests.proposedAt));
+  const flagger = alias(staff, 'flagger');
+  const laterFlags = await db.select({ at: auditLog.at, byName: flagger.name, note: auditLog.reason }).from(auditLog)
+    .leftJoin(flagger, eq(flagger.id, auditLog.actorStaffId))
+    .where(and(
+      eq(auditLog.entityType, 'gold_lot'), eq(auditLog.entityId, f.lotId), eq(auditLog.action, 'custody.lot_flagged'),
+      sql`${auditLog.after}->>'freezeId' = ${f.id}`, sql`${auditLog.after}->>'alreadyFrozen' = 'true'`,
+    )).orderBy(asc(auditLog.seq));
   const s = await custodySettings(db);
   const open = !f.unfrozenAt;
   const latest = open ? await latestVerificationWeigh(db, { lotId: f.lotId, raisedAt: f.raisedAt }) : null;
@@ -241,6 +250,7 @@ export async function getFreezePage(db: DbOrTx, actor: Actor, freezeId: string):
       designatedOhId: f.designatedOhId, designatedOhName: f.designatedOhName, handoverRef: f.handoverRef, handoverId: f.handoverId,
     },
     lot: { ...row!, holderStaffId: lot!.holder },
+    laterFlags,
     verification: verification ? { eventId: verification.id, at: verification.at, weighedGrossMg: verification.weighedGrossMg, differenceMg: verification.differenceMg } : null,
     requests: reqs.map((r) => ({
       id: r.id, proposedByName: r.proposedByName, proposedAt: r.proposedAt, investigationNote: r.investigationNote,

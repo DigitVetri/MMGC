@@ -4,7 +4,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import {
-  actionItems, and, auditLog, createDb, custodyEvents, desc, eq, goldLotChanges, goldLotFreezes, goldLotUnfreezeRequests, goldLots, isNull, lockerAuditItems, settings,
+  actionItems, and, auditLog, createDb, custodyEvents, desc, eq, goldLotChanges, goldLotFreezes, goldLotUnfreezeRequests, goldLots, isNull, lockerAuditItems, settings, sql, staff,
 } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { custodyPhotoS3Key } from '@mmgc/domain';
@@ -39,6 +39,7 @@ afterAll(async () => { await t.drop(); });
 const lotRow = async (id: string) => (await t.db.select().from(goldLots).where(eq(goldLots.id, id)))[0]!;
 const photo = (lotId: string, scopeId: string) => custodyPhotoS3Key(lotId, scopeId, randomUUID(), 'image/jpeg');
 const openItems = (dedupeKey: string) => t.db.select().from(actionItems).where(and(eq(actionItems.dedupeKey, dedupeKey), isNull(actionItems.doneAt)));
+const nameOf = async (id: string) => (await t.db.select({ name: staff.name }).from(staff).where(eq(staff.id, id)))[0]!.name;
 const lastAudit = async () => (await t.db.select().from(auditLog).orderBy(desc(auditLog.seq)).limit(1))[0]!;
 
 /** A lot frozen in the OH's hands: counter → locker1 (exact) → OH, received 120 mg light (the E2E story). */
@@ -61,7 +62,7 @@ async function frozenInLocker() {
 }
 
 describe('flagLot', () => {
-  it('a person freezes a lot with a note (STAFF_FLAG): items for the OH and the MDs, audit last; a second flag writes nothing', async () => {
+  it('a person freezes a lot with a note (STAFF_FLAG): items for the OH and the MDs, audit last; a second flag adds no freeze but is recorded', async () => {
     const lot = await lotAtCounter(t.db, w);
     await expect(flagLot(t.db, w.locker1.actor, { lotId: lot.id, note: 'x' })).rejects.toBeInstanceOf(ValidationError);
     await expect(flagLot(t.db, w.locker1.actor, { lotId: lot.id, note: 'Seal of the pouch torn', photoKeys: [photo(lot.id, randomUUID())] }))
@@ -77,6 +78,12 @@ describe('flagLot', () => {
     const again = await flagLot(t.db, w.oh.actor, { lotId: lot.id, note: 'Also looks odd' });
     expect(again).toEqual({ freezeId: r.freezeId, alreadyFrozen: true });
     expect(await t.db.select().from(goldLotFreezes).where(eq(goldLotFreezes.lotId, lot.id))).toHaveLength(1);
+    // R2: the second flag is a new fact — its note on the audit row, the OH and the MDs told, shown on the freeze page.
+    expect(await lastAudit()).toMatchObject({ action: 'custody.lot_flagged', entityId: lot.id, actorStaffId: w.oh.id, reason: 'Also looks odd',
+      after: { freezeId: r.freezeId, alreadyFrozen: true } });
+    const flagged = await t.db.select().from(actionItems).where(and(eq(actionItems.entityId, lot.id), sql`${actionItems.dedupeKey} LIKE 'custody.lotFlagged:%'`, isNull(actionItems.doneAt)));
+    expect(flagged.map((i) => i.assigneeRole).sort()).toEqual(['MD', 'OH']);
+    expect((await getFreezePage(t.db, w.md.actor, r.freezeId)).laterFlags).toMatchObject([{ byName: await nameOf(w.oh.id), note: 'Also looks odd' }]);
   });
 
   it('a field runner cannot flag a lot they neither hold nor are due to receive (not found)', async () => {
@@ -210,6 +217,57 @@ describe('proposeUnfreeze / decideUnfreeze', () => {
     await decideUnfreeze(t.db, w.md.actor, { requestId: p.requestId, decision: 'APPROVE' });
     for (const role of ['OH', 'MD']) expect(await openItems(`custody.auditMissing:${itemId}:${role}`)).toEqual([]);
     expect(await custodyConsistencyViolations(t.db)).toEqual([]);
+  });
+
+  it('R2: a staff flag on the frozen lot after the proposal blocks the approve until the lot is weighed again; its alerts close on unfreeze', async () => {
+    const { lot, freezeId } = await frozenWithOh();
+    const note = 'Re-weighed on the branch scale; checking the intake scale calibration.';
+    const vw1 = await weighForVerification(t.db, w.oh.actor, { freezeId, weighedGrossGrams: '10.130', photoKeys: [photo(lot.id, freezeId)], geo: NO_GEO });
+    const p1 = await proposeUnfreeze(t.db, w.oh2.actor, { freezeId, investigationNote: note, verificationEventId: vw1.eventId });
+    await new Promise((r) => setTimeout(r, 5)); // the flag's transaction starts after the weighing's (timestamps compared)
+    expect(await flagLot(t.db, w.locker1.actor, { lotId: lot.id, note: 'A stone looked loose when I handed it over' })).toMatchObject({ alreadyFrozen: true });
+    await expect(decideUnfreeze(t.db, w.md.actor, { requestId: p1.requestId, decision: 'APPROVE' })).rejects.toThrow(/flagged by staff after this weighing.*Reject this request/s);
+    const page = await getFreezePage(t.db, w.md.actor, freezeId);
+    expect(page.requests[0]).toMatchObject({ id: p1.requestId, stale: { kind: 'FLAGGED_AFTER' } });
+    expect(page.laterFlags).toMatchObject([{ byName: await nameOf(w.locker1.id), note: 'A stone looked loose when I handed it over' }]);
+    expect(page.verification).toBeNull(); // the old weighing cannot carry a new proposal
+    await decideUnfreeze(t.db, w.md.actor, { requestId: p1.requestId, decision: 'REJECT', note: 'Flagged since: look into it and weigh again.' });
+    await expect(proposeUnfreeze(t.db, w.oh2.actor, { freezeId, investigationNote: note, verificationEventId: vw1.eventId })).rejects.toThrow(/flagged by staff/);
+    const vw2 = await weighForVerification(t.db, w.oh.actor, { freezeId, weighedGrossGrams: '10.130', photoKeys: [photo(lot.id, freezeId)], geo: NO_GEO });
+    const p2 = await proposeUnfreeze(t.db, w.oh2.actor, { freezeId, investigationNote: `${note} Stone checked: tight.`, verificationEventId: vw2.eventId });
+    expect(await decideUnfreeze(t.db, w.md.actor, { requestId: p2.requestId, decision: 'APPROVE' })).toMatchObject({ unfrozen: true });
+    expect(await t.db.select().from(actionItems).where(and(eq(actionItems.entityId, lot.id), sql`${actionItems.dedupeKey} LIKE 'custody.lotFlagged:%'`, isNull(actionItems.doneAt))))
+      .toEqual([]);
+    expect(await custodyConsistencyViolations(t.db)).toEqual([]);
+  });
+
+  it('R2 backstop: a "not found" recorded after the proposal blocks the approve (and a new proposal on that weighing); the MD rejects it', async () => {
+    // Today the DB guard keeps a MISSING finding from following a verification (the verified lot is with the OH, and
+    // "not found" is only for a lot the record puts in the branch's lockers). The service check is the backstop if a
+    // later stage changes that, so this test records the finding with the item guard switched off for one statement.
+    const { lot, freezeId } = await frozenInLocker();
+    const itemId = await startedAuditItem(t.db, w, lot.id, w.locker2);
+    await designateVerification(t.db, w.oh2.actor, { freezeId });
+    const v = await startHandover(t.db, w.locker1.actor, { lotId: lot.id, purpose: 'VERIFICATION', to: { kind: 'STAFF', staffId: w.oh2.id }, geo: HERE });
+    const r = await receiveHandover(t.db, w.oh2.actor, { handoverId: v.handoverId, weighedGrossGrams: '10.200', photoKeys: [photo(lot.id, v.handoverId)], geo: HERE });
+    const note = 'Weighed on receipt; 50 mg light as at intake, checking the intake scale.';
+    const p = await proposeUnfreeze(t.db, w.oh.actor, { freezeId, investigationNote: note, verificationEventId: r.eventId });
+    // The surprise audit records the lot "not found" after the proposal.
+    await t.db.transaction(async (tx) => {
+      await tx.execute(sql`ALTER TABLE locker_audit_items DISABLE TRIGGER locker_audit_items_guard`);
+      await tx.update(lockerAuditItems).set({ result: 'MISSING', note: 'Not in locker 1', recordedBy: w.locker2.id, recordedAt: new Date(Date.now() + 1000) })
+        .where(eq(lockerAuditItems.id, itemId));
+      await tx.execute(sql`ALTER TABLE locker_audit_items ENABLE TRIGGER locker_audit_items_guard`);
+    });
+    await expect(decideUnfreeze(t.db, w.md.actor, { requestId: p.requestId, decision: 'APPROVE' }))
+      .rejects.toThrow(/was not found in surprise audit .* after this weighing.*Reject this request/s);
+    expect(await lotRow(lot.id)).toMatchObject({ frozen: true });
+    expect((await getFreezePage(t.db, w.md.actor, freezeId)).requests[0]).toMatchObject({ id: p.requestId, stale: { kind: 'NOT_FOUND_IN_AUDIT' } });
+    await expect(proposeUnfreeze(t.db, w.oh.actor, { freezeId, investigationNote: note, verificationEventId: r.eventId }))
+      .rejects.toThrow(/not found in surprise audit/);
+    expect(await decideUnfreeze(t.db, w.md.actor, { requestId: p.requestId, decision: 'REJECT', note: 'Not found since: find it and weigh it again.' }))
+      .toMatchObject({ unfrozen: false });
+    expect(await lotRow(lot.id)).toMatchObject({ frozen: true });
   });
 
   it('a reject needs a note and keeps the lot frozen; the OH may propose again', async () => {
