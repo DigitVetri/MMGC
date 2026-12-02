@@ -9,7 +9,7 @@ const STUBS: Record<'a' | 'b' | 'c' | 'd', string[]> = {
   b: ['createLocation', 'renameLocation', 'setLocationActive', 'listLocations', 'lotsAtLocation', 'scheduleAudits', 'startAudit', 'weighAuditLot',
     'markAuditLotMissing', 'countersignAudit', 'completeAudit', 'cancelAudit', 'getAudit', 'listAudits', 'runAuditWatch', 'registerOpeningLot',
     'confirmOpeningLot', 'listImportedLoansWithoutLot'],
-  c: ['recordCheckpoint', 'listInTransit', 'syncOfflineActions', 'resolveSyncConflict', 'listMyCarriedLots', 'runTransitWatch'],
+  c: [],
   d: ['goldPosition', 'positionLots', 'exportPosition', 'savePolicy', 'withdrawPolicy', 'listPolicies', 'uploadPolicyFile', 'policyFileLocation',
     'runInsuranceCheck', 'checkTransitCover'],
 };
