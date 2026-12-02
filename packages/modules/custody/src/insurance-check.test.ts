@@ -141,7 +141,7 @@ describe('runInsuranceCheck', () => {
     expect(rows.find((x) => x.coverageKey === COUNTER())).toMatchObject({ status: 'NO_RATE' });
     const [item] = await open(`insurance.checkBlocked:${COUNTER()}`);
     expect(item!.params).toMatchObject({ reason: expect.stringContaining('booking rate') });
-    expect(String(item!.params.reason)).not.toContain('approved gold rate');
+    expect(String((item!.params as Record<string, unknown>).reason)).not.toContain('approved gold rate');
   });
 
   it('valuation basis LOAN_PRINCIPAL_OUTSTANDING: the open loan’s principal (deriveLoanBalances)', async () => {
