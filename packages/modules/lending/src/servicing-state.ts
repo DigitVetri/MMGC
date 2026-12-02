@@ -121,7 +121,7 @@ export async function pinnedScheme(db: DbOrTx, l: ServicingLoan): Promise<Stored
   }
 }
 
-/** The engine options of a loan: an imported loan's opening anchor (its scheme assignment). Never partMonthAfterByDays (AM-15). */
+/** The engine options of a loan: an imported loan's opening anchor (its scheme assignment). Never the engine-test option for the I-2 part-month rule (AM-15): the scheme version holds it. */
 export function servicingOptions(l: ServicingLoan): ServicingOptions {
   if (l.source !== 'IMPORT' || l.openingAnchor === null) return {};
   return {

@@ -12,6 +12,8 @@ describe('Stage 3b worker jobs (plan §2)', () => {
     ]);
   });
   it("their bodies are the tracks' services (stubs until each track lands)", async () => {
-    for (const j of STAGE3B_JOBS) await expect(j.run({} as never)).rejects.toThrow(/not implemented: 3b-[abef]/);
+    // Landed (real bodies, tested in their tracks): track A's documents-generate and interest-month-end.
+    const LANDED = new Set(['documents-generate', 'interest-month-end']);
+    for (const j of STAGE3B_JOBS.filter((x) => !LANDED.has(x.name))) await expect(j.run({} as never)).rejects.toThrow(/not implemented: 3b-[abef]/);
   });
 });
