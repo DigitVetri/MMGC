@@ -174,6 +174,16 @@ export async function raiseLocationUnavailable(
   });
 }
 
+/** The constraint name of the first unique violation (23505) in the cause chain, if any. */
+export function uniqueConstraint(e: unknown): string | undefined {
+  let cur: unknown = e;
+  for (let depth = 0; depth < 5 && typeof cur === 'object' && cur !== null; depth++) {
+    if ((cur as { code?: unknown }).code === '23505') return (cur as { constraint?: string }).constraint;
+    cur = (cur as { cause?: unknown }).cause;
+  }
+  return undefined;
+}
+
 /** Postgres unique violation (23505) anywhere in the cause chain. */
 export function isUniqueViolation(e: unknown): boolean {
   let cur: unknown = e;

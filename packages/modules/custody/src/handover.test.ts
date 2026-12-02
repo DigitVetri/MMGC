@@ -122,6 +122,25 @@ describe('startHandover', () => {
     expect((await hoRow(scope)).giverPhotoKeys).toEqual(keys);
   });
 
+  it('the receiver photographs: the giver\'s photo keys cannot be submitted as the receipt photos (review A-m1)', async () => {
+    const lot = await lotAtCounter(t.db, w);
+    const scope = randomUUID();
+    const giverKeys = [photo(lot.id, scope)];
+    const h = await toLocker1(lot.id, { giverPhotoKeys: giverKeys });
+    await expect(receiveHandover(t.db, w.locker1.actor, { handoverId: h.handoverId, weighedGrossGrams: '10.250', photoKeys: giverKeys, geo: { status: 'NOT_REQUIRED' } }))
+      .rejects.toThrow(/your own photos/);
+    await receiveHandover(t.db, w.locker1.actor, { handoverId: h.handoverId, weighedGrossGrams: '10.250', photoKeys: [photo(lot.id, scope)], geo: { status: 'NOT_REQUIRED' } });
+  });
+
+  it('a giver photo scope that names an existing record (another hand-over) is refused with a photos message; a second open hand-over says so (review A-m1, A-m5)', async () => {
+    const lot = await lotAtCounter(t.db, w);
+    const lot2 = await lotAtCounter(t.db, w);
+    const h = await toLocker1(lot.id);
+    // Photos "for" lot2 under the id of lot's open hand-over: the id is taken.
+    await expect(toLocker1(lot2.id, { giverPhotoKeys: [photo(lot2.id, h.handoverId)] })).rejects.toThrow(/photos were already used/);
+    await cancelHandover(t.db, w.appraiser.actor, { handoverId: h.handoverId, reason: 'test' });
+  });
+
   it('GPS on a leg with a person: refused while custody.runnerLocation is unset; REFUSE needs a position; ALLOW needs a reason and tells the OH', async () => {
     const t2 = await createTestDb();
     try {

@@ -20,7 +20,7 @@ import {
   recordAudit, rolesWith, type Actor,
 } from '@mmgc/platform';
 import {
-  checkGeo, isRunnerOnly, isUniqueViolation, mayReceiveAt, nextHandoverRef, pendingForMe, raiseLocationUnavailable, requireDevice, staffInfo,
+  checkGeo, isRunnerOnly, isUniqueViolation, uniqueConstraint, mayReceiveAt, nextHandoverRef, pendingForMe, raiseLocationUnavailable, requireDevice, staffInfo,
 } from './a-common';
 import { assertLotMovable, custodySettings, lockLot, partyAtLot, recordCustodyEventInTx } from './core';
 import { checkTransitCover } from './insurance-check';
@@ -148,7 +148,14 @@ export async function startHandover(db: DbOrTx, actor: Actor, input: unknown): P
       }).returning({ id: custodyHandovers.id });
       id = h!.id;
     } catch (e) {
-      if (isUniqueViolation(e)) throw new ConflictError('These photos were already used for another hand-over. Take them again.');
+      // Name the clash (review A-m5): the photo scope (the new id) is taken, another hand-over of this lot started at the
+      // same moment, or the same offline step was applied by a concurrent send.
+      if (isUniqueViolation(e)) {
+        const c = uniqueConstraint(e);
+        if (c === 'custody_handovers_one_open_per_lot') throw new ConflictError(`Lot ${lot.lotNo} already has a hand-over waiting to be received.`);
+        if (c?.includes('client_action')) throw new ConflictError('This offline step is being applied by another send. Try again.');
+        throw new ConflictError('These photos were already used for another hand-over. Take them again.');
+      }
       throw e;
     }
 
@@ -206,6 +213,10 @@ export async function receiveHandover(db: DbOrTx, actor: Actor, input: unknown):
     const lot = await lockLot(tx, h.lotId);
     if (!v.photoKeys.every((k) => isCustodyPhotoKey(lot.id, h.id, k)) || new Set(v.photoKeys).size !== v.photoKeys.length) {
       throw new ValidationError('Those photos do not belong to this hand-over. Take them again.', { photoKeys: 'Take the photos again' });
+    }
+    // The receiver photographs (review A-m1): the giver's photos share the hand-over's scope but are never the receipt's.
+    if (v.photoKeys.some((k) => h.giverPhotoKeys.includes(k))) {
+      throw new ValidationError('Take your own photos of the lot: the giver\'s photos cannot be used for the receipt.', { photoKeys: 'Take your own photos' });
     }
     const leg = findHandoverLeg(h.purpose, h.fromKind, h.toKind);
     if (!leg) throw new ConflictError('This hand-over can no longer be received.');
