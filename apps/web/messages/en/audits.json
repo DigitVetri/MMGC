@@ -85,11 +85,6 @@
     "missingAlreadyFrozen": "Saved as not found. The lot was already frozen; the OH and MDs are told it is missing.",
     "moved": "Saved as moved. The OH is asked to check where the lot is."
   },
-  "photos": {
-    "failed": "The photo could not be saved. Try again.",
-    "uploading": "Saving the photo…",
-    "taken": "{count, plural, one {# photo} other {# photos}} taken."
-  },
   "run": {
     "lotOf": "Lot {index} of {total} still to check",
     "inLocker": "In {name}",

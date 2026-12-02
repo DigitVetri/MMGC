@@ -4,21 +4,16 @@
 // the OH is told, the lot is frozen (custody.syncConflict on) and the OH records what was found on the transit board;
 // gold on the road past the OH's limit raises the OH's item (the watch run with a fixed `now`).
 //
-// Until integration (E), track A's startHandover / receiveHandover and POST /custody/photos are contract stubs:
-//  - this spec answers /custody/photos in the browser (context.route) with a key for the lot and hand-over the phone
-//    sent — E removes `mockCustodyPhotos` once A's route is merged;
-//  - the delivery step needs A's startHandover: while it is a stub, the step stays queued ("could not be sent now"),
-//    which is what the phone must do when the server cannot apply a step; once A has landed (A_LANDED) the spec checks
-//    that the delivery hand-over exists. E extends it: locker2 receives it on A's screen → the lot is at the B2 locker.
+// Integration (E): track A's services and POST /custody/photos are real (no browser mock); the delivery ends with
+// locker2 receiving it on A's screen on their own phone → the lot is in the B2 locker.
 import { randomInt, randomUUID } from 'node:crypto';
 import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import {
   actionItems, and, createDb, custodyHandovers, custodyLocations, custodyOfflineActions, custodyTransitPings, eq, goldLotFreezes, goldLots, isNull, staff,
   type Db,
 } from '@mmgc/db';
-import { runTransitWatch, startHandover } from '@mmgc/custody';
+import { runTransitWatch } from '@mmgc/custody';
 import { custodyConsistencyViolations } from '@mmgc/custody/kernel';
-import { custodyPhotoS3Key } from '@mmgc/domain';
 import { E2E_DATABASE_URL } from './env';
 import { E2E } from './fixtures';
 import { loginAs } from './helpers';
@@ -33,15 +28,12 @@ const JPEG = Buffer.from(
 
 let db: Db;
 let end: () => Promise<void>;
-let A_LANDED = false;
 
 test.beforeAll(async () => {
   const c = createDb(E2E_DATABASE_URL, { max: 2 });
   db = c.db;
   end = () => c.pool.end();
   await seedStage4Settings(db);
-  // Track A's service is a stub until integration: probe it once (a stub throws "not implemented: s4-a").
-  A_LANDED = await startHandover({} as never, {} as never, {}).then(() => true, (e: unknown) => !String(e).includes('not implemented'));
 });
 test.afterAll(async () => {
   expect(await custodyConsistencyViolations(db)).toEqual([]);
@@ -59,15 +51,6 @@ async function runnerPhone(browser: Browser): Promise<{ context: BrowserContext;
   await loginAs(page, E2E.runner);
   await expect(page).toHaveURL(/\/field$/);
   return { context, page };
-}
-
-/** Answers /custody/photos (a contract stub until E) with the key A's route will make for this lot and hand-over. */
-async function mockCustodyPhotos(context: BrowserContext) {
-  await context.route('**/custody/photos', async (route) => {
-    const body = route.request().postDataBuffer()?.toString('latin1') ?? '';
-    const field = (name: string) => new RegExp(`name="${name}"\\r\\n\\r\\n([^\\r]+)`).exec(body)?.[1] ?? '';
-    await route.fulfill({ json: { ok: true, key: custodyPhotoS3Key(field('lotId'), field('scopeId'), randomUUID(), 'image/jpeg') } });
-  });
 }
 
 const queued = (page: Page) => page.getByTestId('field-queued');
@@ -118,19 +101,33 @@ test('offline: a checkpoint and a delivery are saved on the phone and sent in or
     const [cp] = await db.select().from(custodyOfflineActions).where(eq(custodyOfflineActions.id, ping!.offlineActionId!));
     expect(cp).toMatchObject({ kind: 'CHECKPOINT', result: 'APPLIED' });
 
-    if (A_LANDED) {
-      await expect(queued(page)).toHaveText('Nothing waiting to send');
-      const [h] = await db.select().from(custodyHandovers)
-        .where(and(eq(custodyHandovers.lotId, lot.lotId), eq(custodyHandovers.status, 'PENDING_RECEIPT')));
-      expect(h).toMatchObject({ toKind: 'LOCATION', toLocationId: locker!.id, fromStaffId: await staffId(E2E.runner.mobile) });
-      expect(h!.clientActionId).not.toBeNull();
-    } else {
-      // Track A's startHandover is still a stub: the delivery is kept on the phone, never lost or half-applied.
-      await expect(queued(page)).toHaveText('1 step waiting to send');
-      await expect(page.getByText(/could not be sent now/)).toBeVisible();
-      expect(await db.select().from(custodyHandovers)
-        .where(and(eq(custodyHandovers.lotId, lot.lotId), eq(custodyHandovers.status, 'PENDING_RECEIPT')))).toHaveLength(0);
+    await expect(queued(page)).toHaveText('Nothing waiting to send');
+    const [h] = await db.select().from(custodyHandovers)
+      .where(and(eq(custodyHandovers.lotId, lot.lotId), eq(custodyHandovers.status, 'PENDING_RECEIPT')));
+    expect(h).toMatchObject({ toKind: 'LOCATION', toLocationId: locker!.id, fromStaffId: await staffId(E2E.runner.mobile) });
+    expect(h!.clientActionId).not.toBeNull();
+
+    // 3. Locker2 (branch B2) receives the delivery on A's screen, on their own phone: weight + photo → the B2 locker.
+    const l2ctx = await browser.newContext({
+      viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, geolocation: CHENNAI, permissions: ['geolocation'],
+    });
+    try {
+      const l2 = await l2ctx.newPage();
+      await loginAs(l2, E2E.locker2);
+      await l2.goto(`/custody/handovers/${h!.id}`);
+      await expect(l2.getByRole('heading', { level: 1, name: `Receive gold ${h!.ref}` })).toBeVisible();
+      await l2.getByLabel('Weight on the scale (grams)').fill((lot.referenceGrossMg / 1000).toFixed(3));
+      await expect(l2.getByText('Difference: 0.000 g · Matches within the tolerance.')).toBeVisible();
+      await l2.getByLabel('Your photos of the whole lot').setInputFiles({ name: 'lot.jpg', mimeType: 'image/jpeg', buffer: JPEG });
+      await expect(l2.getByText('1 photo taken')).toBeVisible();
+      await l2.getByRole('button', { name: 'Confirm receipt' }).click();
+      await l2.getByRole('button', { name: 'Yes, I have it' }).click();
+      await expect(l2.getByText(`Received. Lot ${lot.lotNo} is now with you.`)).toBeVisible();
+    } finally {
+      await l2ctx.close();
     }
+    expect((await db.select().from(goldLots).where(eq(goldLots.id, lot.lotId)))[0])
+      .toMatchObject({ location: 'LOCKER', locationId: locker!.id, holderStaffId: await staffId(E2E.locker2.mobile), frozen: false });
   } finally {
     await context.close();
   }
@@ -148,7 +145,6 @@ test('conflict: an offline receipt of a hand-over cancelled meanwhile is never a
   }).returning();
 
   const { context, page } = await runnerPhone(browser);
-  await mockCustodyPhotos(context);
   try {
     const card = page.getByRole('listitem').filter({ hasText: lot.lotNo });
     await expect(card.getByText(h!.ref)).toBeVisible();

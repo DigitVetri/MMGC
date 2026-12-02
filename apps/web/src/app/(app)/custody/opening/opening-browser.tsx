@@ -12,7 +12,7 @@ import { SubmitButton } from '@/components/submit-button';
 import { useFormAction } from '@/components/use-form-action';
 import { useListPanel } from '@/components/use-list-panel';
 import { IDLE, type ActionState } from '@/lib/action-state';
-import { PhotoCapture } from '../audits/_components/photo-capture';
+import { PhotoCapture } from '../_components/photo-capture';
 import { istDayTime } from '../audits/_components/dates';
 import { decideOpeningAction, registerOpeningAction } from './actions';
 

@@ -10,7 +10,7 @@ import { ConfirmButton } from '@/components/confirm-button';
 import { SubmitButton } from '@/components/submit-button';
 import { useFormAction } from '@/components/use-form-action';
 import { IDLE, type ActionState } from '@/lib/action-state';
-import { PhotoCapture } from '../_components/photo-capture';
+import { PhotoCapture } from '../../_components/photo-capture';
 import { cancelAuditAction, countersignAction, markMissingAction, markMovedAction, startAuditAction, weighAuditLotAction } from '../actions';
 
 const fieldErrors = (s: ActionState) => (s.status === 'error' ? s.fieldErrors ?? {} : {});

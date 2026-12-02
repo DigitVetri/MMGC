@@ -4,14 +4,11 @@
 // ours 50 mg light (frozen at once) → Compliance countersigns in a second context → the report shows the seed, which
 // hashes to the committed seed hash, and the results.
 //
-// Photos: track A's POST /custody/photos is a contract stub (501) until integration (E); this spec answers that route
-// in the browser with a well-formed custody photo key (custodyPhotoS3Key(lotId, scopeId, …)) so the audit flow can be
-// driven now. E removes the route mock once the real upload lands.
+// Photos go through track A's real POST /custody/photos (integration E; no browser mock).
 import { createHash, randomInt, randomUUID } from 'node:crypto';
-import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test, type Browser, type Page } from '@playwright/test';
 import { and, createDb, custodyLocations, eq, goldLotFreezes, goldLots, lockerAudits, branches, staff } from '@mmgc/db';
 import { moveTestGoldLot } from '@mmgc/db/testing';
-import { custodyPhotoS3Key } from '@mmgc/domain';
 import { E2E_DATABASE_URL, E2E_LOOKUP_KEY } from './env';
 import { E2E } from './fixtures';
 import { loginAs } from './helpers';
@@ -28,21 +25,8 @@ const AUDIT_E2E = {
   completeWithinHours: 8, secondPersonRoles: ['COMPLIANCE'],
 };
 
-/** Answers /custody/photos (a contract stub until E) with a key for the lot and scope the form sent. */
-async function mockCustodyPhotos(context: BrowserContext) {
-  await context.route('**/custody/photos', async (route) => {
-    const body = route.request().postDataBuffer()?.toString('latin1') ?? '';
-    const field = (name: string) => new RegExp(`name="${name}"\\r\\n\\r\\n([0-9a-f-]{36})`).exec(body)?.[1];
-    const lotId = field('lotId');
-    const scopeId = field('scopeId');
-    if (!lotId || !scopeId) return route.fulfill({ status: 400, json: { ok: false, message: 'bad photo form' } });
-    return route.fulfill({ status: 200, json: { ok: true, key: custodyPhotoS3Key(lotId, scopeId, randomUUID(), 'image/jpeg') } });
-  });
-}
-
 async function signedIn(browser: Browser, user: (typeof E2E)[keyof typeof E2E], phone = false): Promise<Page> {
   const context = await browser.newContext(phone ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } : { viewport: { width: 1440, height: 900 } });
-  await mockCustodyPhotos(context);
   const page = await context.newPage();
   await loginAs(page, user);
   return page;
@@ -128,7 +112,7 @@ test('lockers and a surprise audit: MD adds lockers, locker1 audits on a phone (
       }
       const ref = /gross ([\d,]+\.\d{3}) g/.exec((await lk.getByText(/^Reference: gross/).textContent()) ?? '')![1]!.replace(/,/g, '');
       await lk.getByLabel('Photos of the whole lot').setInputFiles({ name: 'lot.png', mimeType: 'image/png', buffer: PNG });
-      await expect(lk.getByText('1 photo taken.')).toBeVisible();
+      await expect(lk.getByText('1 photo taken')).toBeVisible();
       const weight = lk.getByLabel('Gross weight on the scale (g)');
       if (lotNo === light.lotNo) {
         await weight.fill('10.200'); // 10.200 g − 10.250 g = −50 mg; the tolerance is 0 mg → freeze
