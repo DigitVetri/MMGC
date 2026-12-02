@@ -37,6 +37,7 @@ import {
 import { cancelRequest, raiseRequest } from '@mmgc/workflow';
 import { approvedGoldRatesOn, dayLabel } from './appraisal';
 import { closeLoanInTx } from './closing';
+import { normaliseCidInput } from './gold-loan';
 import { currentGoldRates } from './gold-rates';
 import { nextGoldLotNo } from './loan-series';
 import { safeFileName } from './payout';
@@ -701,6 +702,23 @@ export async function listPurchases(db: DbOrTx, actor: Actor, query: { status?: 
   return rows.map(toView);
 }
 
+/** The list screen's rows: the purchase views with the customer's CID and name (same scope as listPurchases). */
+export async function listPurchaseRows(db: DbOrTx, actor: Actor, query: { status?: string }): Promise<(PurchaseView & { customerCid: string; customerName: string })[]> {
+  const views = await listPurchases(db, actor, query);
+  if (views.length === 0) return [];
+  const names = await db.select({ id: customers.id, cid: customers.cid, name: customers.fullName }).from(customers)
+    .where(inArray(customers.id, [...new Set(views.map((v) => v.customerId))]));
+  const by = new Map(names.map((n) => [n.id, n]));
+  return views.map((v) => ({ ...v, customerCid: by.get(v.customerId)?.cid ?? '', customerName: by.get(v.customerId)?.name ?? '' }));
+}
+
+/** The purchase a GOLD_PURCHASE request was raised for (the registry's returnedHref lands on /purchases?request=). */
+export async function purchaseIdOfRequest(db: DbOrTx, actor: Actor, requestId: string): Promise<string | null> {
+  if (!z.uuid().safeParse(requestId).success) return null;
+  const [p] = await db.select({ id: goldPurchases.id }).from(goldPurchases).where(eq(goldPurchases.requestId, requestId));
+  return p && (await getPurchase(db, actor, p.id)) ? p.id : null;
+}
+
 /** The purchase page: the stored figures plus who, what and where (names, the loan, the jewels, the request, the documents). */
 export interface PurchaseDetail extends PurchaseView {
   version: number;
@@ -754,6 +772,21 @@ export async function getPurchaseDetail(db: DbOrTx, actor: Actor, purchaseId: st
     consentFormDocumentId: gen.find((g) => g.kind === 'PURCHASE_CONSENT')?.documentId ?? null,
     slipDocumentId: gen.find((g) => g.kind === 'PURCHASE_SLIP')?.documentId ?? null,
   };
+}
+
+/** The customer of a new purchase, by uuid or CID (normaliseCidInput), within the actor's purchase.request branch scope. */
+export async function findPurchaseCustomer(db: DbOrTx, actor: Actor, idOrCid: string): Promise<{ id: string; cid: string; fullName: string; branchName: string }> {
+  assertCan(actor, 'purchase.request');
+  const scope = branchScope(actor, 'purchase.request');
+  const key = idOrCid.trim();
+  const byId = z.uuid().safeParse(key).success;
+  const cid = byId ? null : normaliseCidInput(key);
+  if (!byId && !cid) throw new ValidationError('Enter the customer’s CID, like CID0187.', { cid: 'Enter a CID like CID0187' });
+  const [c] = await db.select({ id: customers.id, cid: customers.cid, fullName: customers.fullName, branchName: branches.name }).from(customers)
+    .innerJoin(branches, eq(branches.id, customers.branchId))
+    .where(and(cid ? eq(customers.cid, cid) : eq(customers.id, key), scope ? eq(customers.branchId, scope) : undefined));
+  if (!c) throw new NotFoundError('No customer with this CID in your branch. Check the number.');
+  return c;
 }
 
 /** What the new-purchase screen offers for a customer: completed appraisals not yet used, and open gold loans with their gold in custody. */
