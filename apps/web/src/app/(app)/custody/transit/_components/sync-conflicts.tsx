@@ -1,7 +1,7 @@
 'use client';
 // Owner: Stage 4 track C. Open offline sync conflicts (never overwritten): what the runner's phone recorded, why it did
 // not apply, both clocks; the OH records what was found (two-step confirm). The stale step is never applied again.
-import { useId } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { Alert, Badge, Field, Input } from '@mmgc/ui';
 import { ConfirmButton } from '@/components/confirm-button';
@@ -26,12 +26,16 @@ function reasonKey(reason: string): string | null {
   return /^[A-Z_]+$/.test(reason) ? reason : null;
 }
 
-function ResolveForm({ c }: { c: ConflictView }) {
+function ResolveForm({ c, onResolved }: { c: ConflictView; onResolved: (message: string) => void }) {
   const t = useTranslations('transit.conflicts');
   const tc = useTranslations('common');
   const id = useId();
   const { state, pending, clientError, onSubmit } = useFormAction(resolveSyncConflictAction, IDLE as ActionState);
-  if (state.status === 'ok') return <Alert tone="ok">{state.message}</Alert>;
+  // The conflict leaves the list once the page refreshes, so the confirmation is shown by the list, not by this item.
+  useEffect(() => {
+    if (state.status === 'ok' && state.message) onResolved(state.message);
+  }, [state, onResolved]);
+  if (state.status === 'ok') return null;
   const error = clientError ?? (state.status === 'error' ? state.message : null);
   return (
     <form method="post" onSubmit={onSubmit} className="space-y-2">
@@ -50,8 +54,12 @@ function ResolveForm({ c }: { c: ConflictView }) {
 
 export function SyncConflicts({ conflicts, canResolve }: { conflicts: ConflictView[]; canResolve: boolean }) {
   const t = useTranslations('transit.conflicts');
-  if (!conflicts.length) return <p className="text-sm text-muted">{t('empty')}</p>;
+  const [resolved, setResolved] = useState<string | null>(null);
+  const done = resolved && <Alert tone="ok">{resolved}</Alert>;
+  if (!conflicts.length) return <>{done}<p className="text-sm text-muted">{t('empty')}</p></>;
   return (
+    <>
+    {done}
     <ul className="space-y-3">
       {conflicts.map((c) => {
         const key = reasonKey(c.reason);
@@ -69,10 +77,11 @@ export function SyncConflicts({ conflicts, canResolve }: { conflicts: ConflictVi
               {t('phoneTime', { time: c.phoneTime })} · {t('serverTime', { time: c.serverTime })}
               {c.clockAhead && <> · <span className="text-warn-ink">{t('clockAhead')}</span></>}
             </p>
-            {canResolve ? <ResolveForm c={c} /> : <p className="text-xs text-muted">{t('onlyOh')}</p>}
+            {canResolve ? <ResolveForm c={c} onResolved={setResolved} /> : <p className="text-xs text-muted">{t('onlyOh')}</p>}
           </li>
         );
       })}
     </ul>
+    </>
   );
 }
