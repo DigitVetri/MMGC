@@ -61,7 +61,20 @@
     "explain": "How the quote is worked out",
     "validToday": "Valid today only: the amount changes tomorrow and with every payment.",
     "print": "Print the quote",
-    "printQueued": "The quote is being prepared. It appears with the loan's documents in a minute."
+    "printQueued": "The quote is being prepared. It appears with the loan's documents in a minute.",
+    "payTitle": "Take the payment and close the loan",
+    "mode": "How the customer pays",
+    "modes": {
+      "CASH": "Cash",
+      "UPI": "UPI",
+      "BANK": "Bank transfer"
+    },
+    "reference": "UTR / bank reference",
+    "referenceHint": "Needed for UPI and bank transfers. Never a phone number or UPI ID.",
+    "submit": "Take {amount} and close the loan",
+    "confirm": "Yes, close the loan",
+    "cancel": "Not now",
+    "done": "Loan {subHead} is closed early. The receipt and the closure slip are being prepared."
   },
   "book": {
     "back": "Back to services",

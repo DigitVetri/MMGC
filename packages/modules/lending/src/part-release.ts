@@ -268,6 +268,8 @@ const completeInput = z.object({
     mode: z.enum(PAYMENT_MODES, 'Choose how the customer pays'),
     reference: z.string().trim().max(60).nullable().default(null),
     proofDocumentId: z.uuid().nullable().default(null),
+    /** H: UPI / bank — the MMGC bank account the money came into (needed when MMGC has more than one). */
+    receivingAccountId: z.uuid('Choose MMGC’s bank account').nullable().default(null),
   }).strict().nullable(),
   /** New reference photos of the jewels kept (uploadPartReleasePhoto). */
   referencePhotoKeys: z.array(z.string().regex(/^vault\/gold-lots\/[0-9a-f-]{36}\/part-release\/[0-9a-f-]{36}\/[0-9a-f-]{36}\.(jpg|png|webp)$/, 'Take the photo again'))
@@ -318,7 +320,7 @@ export async function completePartRelease(db: DbOrTx, actor: Actor, input: unkno
     if (required > 0n) {
       const p = await postPaymentInTx(tx, actor, {
         loanId: loan.id, amountPaise: required.toString(), mode: v.payment!.mode, reference: v.payment!.reference, proofDocumentId: v.payment!.proofDocumentId,
-        businessDate: asOf, excessChoice: null,
+        businessDate: asOf, excessChoice: null, receivingAccountId: v.payment!.receivingAccountId,
         expectedSplit: {
           interestPaise: c.quote.split.interestPaise.toString(), penalPaise: c.quote.split.penalPaise.toString(),
           principalPaise: c.quote.split.principalPaise.toString(), feesPaise: '0', excessPaise: '0',

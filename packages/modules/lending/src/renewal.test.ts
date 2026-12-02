@@ -196,7 +196,7 @@ describe('completeRenewal', () => {
     const done = await completeRenewal(t.db, w.ops.actor, { requestId: a.requestId, expectedPaymentPaise: '150000', payment: { mode: 'CASH', reference: null, proofDocumentId: null } });
     expect(calls.payment.at(-1)).toEqual({
       loanId: a.loanId, amountPaise: '150000', mode: 'CASH', reference: null, proofDocumentId: null, businessDate: TODAY, excessChoice: null,
-      settlement: false, // NOT_APPLY: the old loan's ordinary dues (APPLY: the settlement's)
+      settlement: false, receivingAccountId: null, // NOT_APPLY: the old loan's ordinary dues (APPLY: the settlement's)
       expectedSplit: { interestPaise: '150000', penalPaise: '0', principalPaise: '0', feesPaise: '0', excessPaise: '0' },
     });
     expect((calls.close.at(-1) as { paymentIds: string[] }).paymentIds).toHaveLength(1);

@@ -173,19 +173,14 @@ describe('fresh gold: start → consent → approval → payout → stock', () =
     await startPurchase(t.db, w.ops.actor, { source: 'FRESH_APPRAISAL', customerId: w.customerId, appraisalId });
   });
 
-  // Contract gap N-1 (NEEDS_CONTEXT, D report): CHECK gold_purchases_status lets only a DRAFT be without a consent photo,
-  // so a DRAFT cannot be CANCELLED. Until the controller's migration lands this is refused in plain words; then this
-  // test starts to fail — turn it into a plain `it`.
-  it.fails('a DRAFT purchase is cancelled and its appraisal freed (needs the contract migration N-1)', async () => {
+  // N-1 (D report; H migration 0028): a DRAFT (no consent photo yet) may be cancelled; its appraisal is freed.
+  it('a DRAFT purchase is cancelled and its appraisal freed', async () => {
     const appraisalId = await freshAppraisal();
     const { purchaseId } = await startPurchase(t.db, w.ops.actor, { source: 'FRESH_APPRAISAL', customerId: w.customerId, appraisalId });
     await cancelPurchase(t.db, w.ops.actor, { purchaseId, expectedVersion: 1, reason: 'Customer changed mind' });
     expect((await row(purchaseId)).status).toBe('CANCELLED');
-  });
-  it('until then a DRAFT cancel is refused in plain words (nothing changes)', async () => {
-    const { purchaseId } = await startPurchase(t.db, w.ops.actor, { source: 'FRESH_APPRAISAL', customerId: w.customerId, appraisalId: await freshAppraisal() });
-    await expect(cancelPurchase(t.db, w.ops.actor, { purchaseId, expectedVersion: 1, reason: 'Customer changed mind' })).rejects.toThrow(/after its signed consent photo/);
-    expect((await row(purchaseId)).status).toBe('DRAFT');
+    const [a] = await t.db.select({ status: appraisals.status }).from(appraisals).where(eq(appraisals.id, appraisalId));
+    expect(a!.status).toBe('COMPLETED');
   });
 
   it('consent: the uploader never confirms their own photo (service and DB); the printed form or someone else’s photo is refused', async () => {

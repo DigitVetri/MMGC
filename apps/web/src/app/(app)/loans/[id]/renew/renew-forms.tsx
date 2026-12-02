@@ -11,6 +11,7 @@ import { SubmitButton } from '@/components/submit-button';
 import { useFormAction } from '@/components/use-form-action';
 import { IDLE, type ActionState } from '@/lib/action-state';
 import { completeRenewalAction, sendRenewalAction } from './actions';
+import { ReceivingBankField, type BankOption } from '@/components/receiving-bank-field';
 
 export interface SchemeOptionView {
   key: string;
@@ -88,7 +89,7 @@ export function RenewalRequestForm({ loanId, options, resubmit }: {
   );
 }
 
-export function RenewalCounterForm({ requestId, paymentPaise }: { requestId: string; paymentPaise: string }) {
+export function RenewalCounterForm({ requestId, paymentPaise, banks = [] }: { requestId: string; paymentPaise: string; banks?: readonly BankOption[] }) {
   const t = useTranslations('renewal.counter');
   const [mode, setMode] = useState<'CASH' | 'UPI' | 'BANK' | ''>('');
   const { state, pending, clientError, onSubmit } = useFormAction(completeRenewalAction, IDLE as ActionState<{ newLoanId: string; newSubHead: string }>);
@@ -122,6 +123,7 @@ export function RenewalCounterForm({ requestId, paymentPaise }: { requestId: str
               <Input id="renewal-reference" name="reference" autoComplete="off" className="max-w-xs" />
             </Field>
           )}
+          {mode && mode !== 'CASH' && <ReceivingBankField id="renewal-bank" banks={banks} />}
         </>
       )}
       {error && <Alert tone="danger">{error}</Alert>}

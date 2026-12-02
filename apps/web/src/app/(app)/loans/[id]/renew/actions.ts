@@ -31,7 +31,10 @@ export async function completeRenewalAction(
     const t = await getTranslations('renewal.counter');
     const expected = str(fd, 'expectedPaymentPaise');
     const mode = str(fd, 'mode');
-    const payment = expected === '0' ? null : { mode: mode as 'CASH' | 'UPI' | 'BANK', reference: str(fd, 'reference') || null, proofDocumentId: null };
+    const payment = expected === '0' ? null : {
+      mode: mode as 'CASH' | 'UPI' | 'BANK', reference: str(fd, 'reference') || null, proofDocumentId: null,
+      receivingAccountId: mode === 'CASH' ? null : str(fd, 'receivingAccountId') || null,
+    };
     const r = await completeRenewal(db, u.actor, { requestId: str(fd, 'requestId'), expectedPaymentPaise: expected, payment });
     return { data: { newLoanId: r.newLoanId, newSubHead: r.newSubHead }, message: t('done', { subHead: r.newSubHead }) };
   });

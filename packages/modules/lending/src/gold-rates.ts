@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { alias, and, desc, eq, gte, isNull, lte, ne, or, goldRates, staff, type DbOrTx } from '@mmgc/db';
 import { addDays, divHalfUp, formatINR, isIsoDate, positivePaiseString, todayIST } from '@mmgc/domain';
+import { dayLabel } from './appraisal';
 import {
   ConflictError, NotFoundError, ValidationError, assertCan, assertDifferentPeople, can, createActionItem, getSetting, parseInput,
   recordAudit, type Actor,
@@ -141,7 +142,7 @@ export async function proposeGoldRate(
       const label = purities.find((p) => p.ppt === data.purity)?.label ?? String(data.purity);
       await createActionItem(tx, {
         kind: 'settings.goldRateSet', assigneeRole: 'MD', branchId: null, entityType: 'goldRate', entityId: row!.id, href: '/admin/gold-rates',
-        params: { purity: label, date: data.rateDate, rate: formatINR(BigInt(data.ratePaisePerGram)) }, dedupeKey: `settings.goldRateSet:${row!.id}`,
+        params: { purity: label, date: dayLabel(data.rateDate), rate: formatINR(BigInt(data.ratePaisePerGram)) }, dedupeKey: `settings.goldRateSet:${row!.id}`,
       });
     } else {
       await recordAudit(tx, { actorStaffId: actor.staffId, action: 'goldRate.proposed', entityType: 'goldRate', entityId: row!.id, after: data, ip: actor.ip });

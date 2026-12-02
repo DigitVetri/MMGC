@@ -1,6 +1,6 @@
 // Owner: 3a track C (Workflow engine). Replace the bodies, keep the signatures.
 import {
-  actionItems, alias, and, appraisals, approvals, asc, count, customerEvents, customers, desc, eq, inArray, isNull, isUniqueViolation, ne,
+  actionItems, alias, and, appraisals, approvals, asc, count, customerEvents, customers, desc, eq, inArray, isNull, isUniqueViolation, loans, ne,
   or, payouts, requestHistory, requests, sql, staff, staffRoles, type DbOrTx, type Tx,
 } from '@mmgc/db';
 import { isUuid } from '@mmgc/domain';
@@ -438,6 +438,15 @@ export async function decideStep(db: DbOrTx, actor: Actor, input: unknown): Prom
     if (inp.decision === 'APPROVE') {
       const ctx = await recheckedContext(tx, r, chain, step, index);
       u = await approveAndMove(tx, actor, r, chain, step, index, now, ctx, reason);
+      // H (track A's For H): an approved back-dated payment waits at the counter — its raiser is told to post it (the
+      // item closes when the payment is posted).
+      if (u.status === 'COMPLETED' && r.type === 'PAYMENT_BACKDATE' && r.loanId) {
+        const [l] = await tx.select({ subHead: loans.subHead }).from(loans).where(eq(loans.id, r.loanId));
+        await createActionItem(tx, {
+          kind: 'payments.backdateApproved', assigneeStaffId: r.raisedBy, branchId: r.branchId, entityType: 'request', entityId: r.id,
+          href: `/loans/${r.loanId}`, params: { ref: r.ref, subHead: l?.subHead ?? '' }, dedupeKey: `payments.backdateApproved:${r.id}`,
+        });
+      }
     } else {
       const decision = inp.decision === 'RETURN' ? 'RETURNED' : 'REJECTED';
       await tx.insert(approvals).values({ requestId: r.id, round: r.round, stepCode: step.code, stepKind: step.kind, decision, decidedBy: actor.staffId, raiserStaffId: r.raisedBy, reason });

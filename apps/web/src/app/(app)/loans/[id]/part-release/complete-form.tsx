@@ -10,6 +10,7 @@ import { ConfirmButton } from '@/components/confirm-button';
 import { useFormAction } from '@/components/use-form-action';
 import { IDEMPOTENCY_FIELD, newIdempotencyKey } from '@/lib/idempotency';
 import { IDLE, type ActionState } from '@/lib/action-state';
+import { ReceivingBankField, type BankOption } from '@/components/receiving-bank-field';
 import { completePartReleaseAction } from './actions';
 
 /** Scales a camera photo down to at most 1600 px (JPEG) before upload: small enough for any connection. */
@@ -27,7 +28,9 @@ async function shrink(file: File): Promise<Blob> {
   }
 }
 
-export function CompleteForm({ loanId, requestId, requiredPaise, canHandBack }: { loanId: string; requestId: string; requiredPaise: string; canHandBack: boolean }) {
+export function CompleteForm({ loanId, requestId, requiredPaise, canHandBack, banks = [] }: {
+  loanId: string; requestId: string; requiredPaise: string; canHandBack: boolean; banks?: readonly BankOption[];
+}) {
   const t = useTranslations('partRelease.complete');
   const [mode, setMode] = useState<'CASH' | 'UPI' | 'BANK'>('CASH');
   const [reference, setReference] = useState('');
@@ -39,7 +42,10 @@ export function CompleteForm({ loanId, requestId, requiredPaise, canHandBack }: 
       if (keys.length === 0) throw new Error(t('needPhoto'));
       fd.set('input', JSON.stringify({
         requestId, expectedRequiredPaise: requiredPaise, referencePhotoKeys: keys,
-        payment: needsPayment ? { mode, reference: mode === 'CASH' ? null : reference.trim() || null, proofDocumentId: null } : null,
+        payment: needsPayment ? {
+          mode, reference: mode === 'CASH' ? null : reference.trim() || null, proofDocumentId: null,
+          receivingAccountId: mode === 'CASH' ? null : String(fd.get('receivingAccountId') ?? '') || null,
+        } : null,
       }));
     },
   });
@@ -95,6 +101,7 @@ export function CompleteForm({ loanId, requestId, requiredPaise, canHandBack }: 
               <Input id="pr-ref" value={reference} onChange={(e) => setReference(e.target.value)} autoComplete="off" required maxLength={60} />
             </Field>
           )}
+          {mode !== 'CASH' && <ReceivingBankField id="pr-bank" banks={banks} />}
         </div>
       )}
       {(clientError || state.status === 'error') && <Alert tone="danger">{clientError ?? (state.status === 'error' ? state.message : '')}</Alert>}

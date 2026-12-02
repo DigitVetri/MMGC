@@ -8,6 +8,7 @@ import { DomainError, can } from '@mmgc/platform';
 import { Alert, Money, PageHeader } from '@mmgc/ui';
 import { toAccrualWire } from '@/lib/accrual-wire';
 import { getDb } from '@/server/db';
+import { receivingBanks } from '@/server/receiving-banks';
 import { requireUser } from '@/server/session';
 import { ExplainDrawer } from '../explain-drawer';
 import { CloseForm } from './close-form';
@@ -69,7 +70,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
         <h2 id="close-form-h" className="font-semibold">{t('form.heading')}</h2>
         <CloseForm
           loanId={view.loan.id} subHead={view.loan.subHead} totalPaise={q.totalPaise.toString()} totalText={formatINR(q.totalPaise, { paise: 'always' })}
-          canHandBack={can(user.roles, 'custody.handover.give')}
+          canHandBack={can(user.roles, 'custody.handover.give')} banks={await receivingBanks(getDb(), user.actor.branchId ?? '')}
         />
       </section>
     </div>

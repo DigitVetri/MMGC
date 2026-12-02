@@ -7,6 +7,7 @@ import { partReleaseView, quotePartRelease, type PartReleaseView } from '@mmgc/l
 import { DomainError, can } from '@mmgc/platform';
 import { Alert, PageHeader } from '@mmgc/ui';
 import { getDb } from '@/server/db';
+import { receivingBanks } from '@/server/receiving-banks';
 import { requireUser } from '@/server/session';
 import { CompleteForm } from './complete-form';
 import { dayText } from './day-text';
@@ -60,7 +61,8 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
           {q.problem && <Alert tone="warn">{q.problem}</Alert>}
           {q.value && <QuoteView quote={toQuoteWire(q.value)} rateDateText={dayText(q.value.rateDate)} />}
           {q.value?.ok && !view.lot?.frozen && (
-            <CompleteForm loanId={view.loan.id} requestId={r.id} requiredPaise={q.value.requiredPaymentPaise.toString()} canHandBack={can(user.roles, 'custody.handover.give')} />
+            <CompleteForm loanId={view.loan.id} requestId={r.id} requiredPaise={q.value.requiredPaymentPaise.toString()} canHandBack={can(user.roles, 'custody.handover.give')}
+              banks={await receivingBanks(db, user.actor.branchId ?? '')} />
           )}
         </section>
       </div>

@@ -16,7 +16,7 @@ import {
 } from '@mmgc/domain';
 import { ensureBranchCashAccount, ensureCustomerPayableAccount, ensureServicingAccounts, post, postPayment, reverse } from '@mmgc/ledger';
 import {
-  ConflictError, ForbiddenError, NotFoundError, ValidationError, assertCan, branchScope, can, createActionItem, deleteObjects, filesBucket,
+  ConflictError, ForbiddenError, NotFoundError, ValidationError, assertCan, branchScope, can, completeActionItemsByDedupeKey, createActionItem, deleteObjects, filesBucket,
   getRequiredSetting, getSettingStrict, parseInput, putObject, recordAudit, sniffDocumentMime, toAuditJson, type Actor,
 } from '@mmgc/platform';
 import { raiseRequest } from '@mmgc/workflow';
@@ -378,6 +378,8 @@ export async function postPaymentInTx(tx: Tx, actor: Actor, input: unknown): Pro
       dedupeKey: `payments.creditHeld:${paymentId}`,
     });
   }
+  // H: the approved back-dated payment is posted — its My-actions item closes.
+  if (backdate) await completeActionItemsByDedupeKey(tx, `payments.backdateApproved:${backdate.request.id}`, actor.staffId);
   await tx.insert(customerEvents).values({
     customerId: l.customerId, kind: 'PAYMENT_RECEIVED', actorStaffId: actor.staffId, entityType: 'payment', entityId: paymentId,
     summary: toAuditJson({ receiptNo, subHead: l.subHead, amountPaise, mode: v.mode, businessDate }) as Record<string, unknown>,

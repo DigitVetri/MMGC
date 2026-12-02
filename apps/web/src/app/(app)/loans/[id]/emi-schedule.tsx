@@ -1,13 +1,15 @@
 // Owner: 3b track E. EMI schedule, what is due now (explained) and today's foreclosure quote of a non-gold loan.
 // Contract slot (mounted by the loan page — the page file is the controller's): keep the export and props.
 import { getTranslations } from 'next-intl/server';
-import { todayIST } from '@mmgc/domain';
+import { formatINR, todayIST } from '@mmgc/domain';
 import { DomainError, can, type Actor } from '@mmgc/platform';
 import { emiLoanDues, emiSchedule, quoteForeclosure, type LoanDues, type LoanPageData } from '@mmgc/lending';
 import type { EmiForeclosureQuote } from '@mmgc/domain';
 import { Alert, Badge, Money, type BadgeTone } from '@mmgc/ui';
 import { getDb } from '@/server/db';
 import { dayText } from '../new/emi/emi-format';
+import { receivingBanks } from '@/server/receiving-banks';
+import { EmiForecloseForm } from './emi-foreclose-form';
 import { ForeclosurePrint } from './emi-foreclosure-print';
 import { EmiRepaymentNote } from '../new/emi/repayment-note';
 
@@ -134,6 +136,12 @@ export async function EmiScheduleSection({ actor, page }: { actor: Actor; page: 
               </details>
               <p className="text-xs text-muted">{t('foreclosure.validToday')}</p>
               {can(actor, 'loans.view') && <ForeclosurePrint loanId={loanId} />}
+              {quote.value.allowed && can(actor, 'payments.post', { branchId: page.loan.branchId }) && (
+                <EmiForecloseForm
+                  loanId={loanId} totalPaise={quote.value.totalPaise.toString()} totalText={formatINR(quote.value.totalPaise, { paise: 'always' })}
+                  banks={await receivingBanks(db, actor.branchId ?? '')}
+                />
+              )}
             </>
           )}
         </div>

@@ -8,6 +8,7 @@ import { quoteRenewal, renewalAtCounter, servicingRequestForEdit, type RenewalAt
 import { DomainError } from '@mmgc/platform';
 import { Alert, Money, PageHeader, buttonClass } from '@mmgc/ui';
 import { getDb } from '@/server/db';
+import { receivingBanks } from '@/server/receiving-banks';
 import { requireUser } from '@/server/session';
 import { dayText } from '../../top-up/format';
 import { RenewalCounterForm, RenewalRequestForm } from './renew-forms';
@@ -48,13 +49,13 @@ export default async function Page({ params, searchParams }: { params: Params; s
         </Alert>
       )}
       {problem && <Alert tone="danger"><strong>{t('cannotQuote')}.</strong> {problem}</Alert>}
-      {counter && <Counter counter={counter} />}
+      {counter && <Counter counter={counter} banks={await receivingBanks(db, user.actor.branchId ?? '')} />}
       {quote && <Quote quote={quote} loanId={id} resubmit={resubmit} />}
     </div>
   );
 }
 
-async function Counter({ counter }: { counter: RenewalAtCounter }) {
+async function Counter({ counter, banks }: { counter: RenewalAtCounter; banks: Awaited<ReturnType<typeof receivingBanks>> }) {
   const t = await getTranslations('renewal.counter');
   const rows: [string, React.ReactNode][] = [
     [t('scheme'), `${counter.schemeCode} · ${counter.schemeName} (v${counter.schemeVersion})`],
@@ -74,7 +75,7 @@ async function Counter({ counter }: { counter: RenewalAtCounter }) {
             {rows.map(([k, v]) => <div key={k}><dt className="text-muted">{k}</dt><dd className="tabular-nums">{v}</dd></div>)}
           </dl>
           {counter.requiredPaymentPaise === 0n && <p className="text-sm">{t('nothing')}</p>}
-          <RenewalCounterForm requestId={counter.requestId} paymentPaise={counter.requiredPaymentPaise.toString()} />
+          <RenewalCounterForm requestId={counter.requestId} paymentPaise={counter.requiredPaymentPaise.toString()} banks={banks} />
         </>
       )}
     </section>

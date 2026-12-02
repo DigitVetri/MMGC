@@ -1,11 +1,19 @@
--- Stage 3b integration (H, 3 Dec 2026). Product owner 3 Dec: ONE MD changes money settings (schemes, rates, limits) alone and
--- it goes live at once — no second-MD confirmation. Two guards required a second person where the actor is an MD.
+-- Stage 3b integration (H, 3 Dec 2026). Every DDL line here is justified in .superpowers/sdd/stage3b/h-integration-report.md.
 --
+-- Product owner 3 Dec: ONE MD changes money settings (schemes, rates, limits) alone and it goes live at once — no
+-- second-MD confirmation. Two guards required a second person where the actor is an MD.
 -- (1) Gold rates: the CHECK gold_rates_two_person (decided_by <> proposed_by) becomes a trigger that still refuses a
 --     self-decision, except when the proposer holds the MD role (an MD sets the rate alone; Accounts / OH proposals
 --     still need an MD who is not the proposer).
+-- (3) Track D N-1: a DRAFT gold purchase (no consent photo yet) may be CANCELLED (the CHECK let only a DRAFT lack the photo,
+--     so a stuck DRAFT kept its appraisal USED for good).
 --> statement-breakpoint
-ALTER TABLE "gold_rates" DROP CONSTRAINT "gold_rates_two_person";
+ALTER TABLE "gold_rates" DROP CONSTRAINT "gold_rates_two_person";--> statement-breakpoint
+ALTER TABLE "gold_purchases" DROP CONSTRAINT "gold_purchases_status";--> statement-breakpoint
+ALTER TABLE "gold_purchases" ADD CONSTRAINT "gold_purchases_status" CHECK (("gold_purchases"."status" IN ('DRAFT', 'CANCELLED') OR "gold_purchases"."consent_document_id" IS NOT NULL)
+      AND ("gold_purchases"."status" NOT IN ('CONSENT_CONFIRMED', 'SUBMITTED', 'COMPLETED') OR "gold_purchases"."consent_confirmed_by" IS NOT NULL)
+      AND ("gold_purchases"."status" NOT IN ('SUBMITTED', 'COMPLETED') OR "gold_purchases"."request_id" IS NOT NULL)
+      AND ("gold_purchases"."status" <> 'COMPLETED' OR ("gold_purchases"."lot_id" IS NOT NULL AND "gold_purchases"."lot_change_id" IS NOT NULL AND ("gold_purchases"."payout_id" IS NOT NULL OR "gold_purchases"."net_payable_paise" = 0))));
 --> statement-breakpoint
 CREATE FUNCTION gold_rates_two_person() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 BEGIN

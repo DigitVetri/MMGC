@@ -12,7 +12,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
   and, appraisals, asc, branches, counters, customerEvents, customers, desc, documentJobs, documents, eq, generatedDocuments, goldLotChanges, goldLots,
-  goldPurchases, inArray, isNull, jewels, ledgerAccounts, ledgerEntries, loanEvents, loans, payouts, requests, schemeVersions, sql, violatedConstraint, type Db, type DbOrTx, type Tx,
+  goldPurchases, inArray, isNull, jewels, ledgerAccounts, ledgerEntries, loanEvents, loans, payouts, requests, schemeVersions, sql, type Db, type DbOrTx, type Tx,
 } from '@mmgc/db';
 import {
   EngineRuleRequiredError, LoanEventError, PURCHASE_DEDUCTION_CODES, SchemeConfigError, addDays, adjustmentInPayloadSchema, appraisalValuationSchema,
@@ -638,17 +638,9 @@ export async function cancelPurchase(db: DbOrTx, actor: Actor, input: unknown): 
           : 'This purchase is waiting for its approval or payout. It can be cancelled after its request is rejected, or closed by an OH or MD on the Approvals screen.');
       }
     }
-    try {
-      await tx.update(goldPurchases).set({ status: 'CANCELLED', cancelledBy: actor.staffId, cancelledAt: new Date(), cancelReason: v.reason, version: p.version + 1 })
-        .where(eq(goldPurchases.id, p.id));
-    } catch (e) {
-      // Contract gap (D report NEEDS_CONTEXT N-1): CHECK gold_purchases_status lets only a DRAFT be without a consent
-      // photo, so a DRAFT cannot become CANCELLED until the controller's migration allows it.
-      if (p.status === 'DRAFT' && violatedConstraint(e) === 'gold_purchases_status') {
-        throw new ConflictError('A purchase can be cancelled only after its signed consent photo is recorded. Record the photo first, or leave the purchase as it is (ask IT).');
-      }
-      throw e;
-    }
+    // N-1 (H migration 0028): a DRAFT may be cancelled before any consent photo.
+    await tx.update(goldPurchases).set({ status: 'CANCELLED', cancelledBy: actor.staffId, cancelledAt: new Date(), cancelReason: v.reason, version: p.version + 1 })
+      .where(eq(goldPurchases.id, p.id));
     if (p.appraisalId) {
       const [a] = await tx.select({ status: appraisals.status, version: appraisals.version }).from(appraisals).where(eq(appraisals.id, p.appraisalId)).for('update');
       if (a?.status === 'USED') {

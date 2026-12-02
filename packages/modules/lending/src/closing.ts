@@ -117,6 +117,8 @@ const closeInput = z.object({
   mode: z.enum(PAYMENT_MODES, 'Choose how the customer pays'),
   reference: z.string().trim().max(60).nullable().default(null),
   proofDocumentId: z.uuid().nullable().default(null),
+  /** H: UPI / bank — the MMGC bank account the money came into (needed when MMGC has more than one). */
+  receivingAccountId: z.uuid('Choose MMGC’s bank account').nullable().default(null),
 }).strict();
 
 /**
@@ -139,7 +141,7 @@ export async function closeLoan(db: DbOrTx, actor: Actor, input: unknown): Promi
     if (quote.totalPaise > 0n) {
       const p = await postPaymentInTx(tx, actor, {
         loanId: loan.id, amountPaise: quote.totalPaise.toString(), mode: v.mode, reference: v.reference, proofDocumentId: v.proofDocumentId,
-        businessDate: asOf, excessChoice: null, settlement: true,
+        businessDate: asOf, excessChoice: null, settlement: true, receivingAccountId: v.receivingAccountId,
         expectedSplit: {
           interestPaise: quote.interestPaise.toString(), penalPaise: quote.penalPaise.toString(), principalPaise: quote.principalPaise.toString(),
           feesPaise: '0', excessPaise: '0',

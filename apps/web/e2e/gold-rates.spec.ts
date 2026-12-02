@@ -13,7 +13,7 @@ test('one MD sets the rate alone: it applies at once and every MD is told (produ
   await logout(page);
 
   await loginAs(page, E2E.md2);
-  await expect(page.getByText(/An MD set the 916 · 22K gold rate for .* at ₹7,240\.00\. It applies at once\./)).toBeVisible();
+  await expect(page.getByText(/An MD set the 916 · 22K gold rate for \d+ \w{3} \d{4} at ₹7,240\. It applies at once\./)).toBeVisible();
   await expect(page.getByText('₹7,240').first()).toBeVisible();
 });
 
@@ -40,20 +40,21 @@ test('the approver sees the change from the current rate, with a warning when it
   await loginAs(page, E2E.oh);
   await page.goto('/admin/gold-rates');
   await page.getByLabel('Purity').selectOption('916');
-  await page.getByLabel('Rate per gram (₹)').fill('7,602');
+  // The current 916 rate is ₹7,300 (the OH's proposal approved above): +5 % is ₹7,665.
+  await page.getByLabel('Rate per gram (₹)').fill('7,665');
   await page.getByRole('button', { name: 'Propose rate' }).click();
   await expect(page.getByText('Change from current rate: +5%')).toBeVisible();
   await logout(page);
 
   await loginAs(page, E2E.md2);
   await page.goto('/admin/gold-rates');
-  const row = page.getByRole('listitem').filter({ hasText: '₹7,602' }).filter({ hasText: 'Proposed by' }).first();
+  const row = page.getByRole('listitem').filter({ hasText: '₹7,665' }).filter({ hasText: 'Proposed by' }).first();
   await expect(row.getByText('Change from current rate: +5%')).toBeVisible();
   await expect(row.getByText('This is a big change. Check the figure carefully before you approve it.')).toBeVisible();
   await expect(row.getByRole('button', { name: 'Approve' })).toBeVisible();
   await row.getByRole('button', { name: 'Reject' }).click();
   await row.getByRole('button', { name: 'Reject this rate' }).click();
-  await expect(page.getByRole('listitem').filter({ hasText: '₹7,602' }).filter({ hasText: 'Proposed by' })).toHaveCount(0);
+  await expect(page.getByRole('listitem').filter({ hasText: '₹7,665' }).filter({ hasText: 'Proposed by' })).toHaveCount(0);
 });
 
 test('Enter in the reason box does not approve; rejecting needs its own step', async ({ page }) => {

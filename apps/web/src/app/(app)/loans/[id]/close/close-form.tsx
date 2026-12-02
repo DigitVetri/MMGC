@@ -7,10 +7,11 @@ import { Alert, Field, Input, Select, buttonClass } from '@mmgc/ui';
 import { ConfirmButton } from '@/components/confirm-button';
 import { useFormAction } from '@/components/use-form-action';
 import { IDLE, type ActionState } from '@/lib/action-state';
+import { ReceivingBankField, type BankOption } from '@/components/receiving-bank-field';
 import { closeLoanAction } from './actions';
 
-export function CloseForm({ loanId, subHead, totalPaise, totalText, canHandBack }: {
-  loanId: string; subHead: string; totalPaise: string; totalText: string; canHandBack: boolean;
+export function CloseForm({ loanId, subHead, totalPaise, totalText, canHandBack, banks = [] }: {
+  loanId: string; subHead: string; totalPaise: string; totalText: string; canHandBack: boolean; banks?: readonly BankOption[];
 }) {
   const t = useTranslations('closing');
   const [mode, setMode] = useState<'CASH' | 'UPI' | 'BANK'>('CASH');
@@ -46,6 +47,7 @@ export function CloseForm({ loanId, subHead, totalPaise, totalText, canHandBack 
               <Input id="close-ref" name="reference" autoComplete="off" required maxLength={60} />
             </Field>
           )}
+          {mode !== 'CASH' && <ReceivingBankField id="close-bank" banks={banks} />}
         </div>
       )}
       {nothing && <input type="hidden" name="mode" value="CASH" />}

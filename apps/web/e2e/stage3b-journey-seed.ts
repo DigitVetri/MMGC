@@ -5,7 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import { desc, eq, ledgerEntries, loans, schemes, settings, sql, staff, type Db } from '@mmgc/db';
 import { accountCode, addDays, todayIST } from '@mmgc/domain';
-import { ensureBranchCashAccount, ensureLoanAccounts, post, postDisbursal } from '@mmgc/ledger';
+import { ensureAccount, ensureBranchCashAccount, ensureLoanAccounts, post, postDisbursal } from '@mmgc/ledger';
 import { ensureFinalAgreement } from './agreement-seed';
 import { E2E } from './fixtures';
 import { seedServicingLoan, type ServicingLoanSeed } from './part-release-closing-seed';
@@ -30,6 +30,9 @@ export async function seedJourneyLoan(db: Db): Promise<JourneyLoan> {
     .from(loans).where(eq(loans.id, s.loanId));
   const [sch] = await db.select({ code: schemes.code }).from(schemes).where(eq(schemes.id, l!.schemeId!));
   await ensureBranchCashAccount(db, l!.branchId);
+  // UPI / bank payments need MMGC's bank account in the ledger (the same one the payout specs use: one account, so the
+  // counter forms need no account choice).
+  await ensureAccount(db, { code: 'BANK:E2EMAIN', name: 'Current account', type: 'ASSET', kind: 'BANK', bankName: 'IOB', bankAccountLast4: '9876' });
   await ensureLoanAccounts(db, { concernId: l!.concernId, concernCode: 'GRC', loanType: 'GOLD' });
   await post(db, null, postDisbursal({
     loanId: s.loanId, subHead: s.subHead, concernId: l!.concernId, concernCode: 'GRC', loanType: 'GOLD', branchId: l!.branchId,

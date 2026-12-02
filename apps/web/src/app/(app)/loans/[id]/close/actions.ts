@@ -14,6 +14,7 @@ export async function closeLoanAction(_p: ActionState, fd: FormData): Promise<Ac
     const reference = str(fd, 'reference').trim();
     await closeLoan(db, u.actor, {
       loanId, expectedTotalPaise: str(fd, 'expectedTotalPaise'), mode, reference: mode === 'CASH' || reference === '' ? null : reference,
+      receivingAccountId: mode === 'CASH' ? null : str(fd, 'receivingAccountId') || null,
     });
     revalidatePath(`/loans/${loanId}`);
     return { message: (await getTranslations('closing.done'))('closed', { subHead: str(fd, 'subHead') }) };

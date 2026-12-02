@@ -1,5 +1,5 @@
 {
-  "id": "89cb8eb0-dc34-4067-85c4-c4f2153ad525",
+  "id": "3ae87ddc-fdad-4496-97d3-868bdf7d2327",
   "prevId": "d0467042-58ce-4f8c-af4d-356f4219ba1c",
   "version": "7",
   "dialect": "postgresql",
@@ -13127,7 +13127,7 @@
         },
         "gold_purchases_status": {
           "name": "gold_purchases_status",
-          "value": "(\"gold_purchases\".\"status\" IN ('DRAFT') OR \"gold_purchases\".\"consent_document_id\" IS NOT NULL)\n      AND (\"gold_purchases\".\"status\" NOT IN ('CONSENT_CONFIRMED', 'SUBMITTED', 'COMPLETED') OR \"gold_purchases\".\"consent_confirmed_by\" IS NOT NULL)\n      AND (\"gold_purchases\".\"status\" NOT IN ('SUBMITTED', 'COMPLETED') OR \"gold_purchases\".\"request_id\" IS NOT NULL)\n      AND (\"gold_purchases\".\"status\" <> 'COMPLETED' OR (\"gold_purchases\".\"lot_id\" IS NOT NULL AND \"gold_purchases\".\"lot_change_id\" IS NOT NULL AND (\"gold_purchases\".\"payout_id\" IS NOT NULL OR \"gold_purchases\".\"net_payable_paise\" = 0)))"
+          "value": "(\"gold_purchases\".\"status\" IN ('DRAFT', 'CANCELLED') OR \"gold_purchases\".\"consent_document_id\" IS NOT NULL)\n      AND (\"gold_purchases\".\"status\" NOT IN ('CONSENT_CONFIRMED', 'SUBMITTED', 'COMPLETED') OR \"gold_purchases\".\"consent_confirmed_by\" IS NOT NULL)\n      AND (\"gold_purchases\".\"status\" NOT IN ('SUBMITTED', 'COMPLETED') OR \"gold_purchases\".\"request_id\" IS NOT NULL)\n      AND (\"gold_purchases\".\"status\" <> 'COMPLETED' OR (\"gold_purchases\".\"lot_id\" IS NOT NULL AND \"gold_purchases\".\"lot_change_id\" IS NOT NULL AND (\"gold_purchases\".\"payout_id\" IS NOT NULL OR \"gold_purchases\".\"net_payable_paise\" = 0)))"
         },
         "gold_purchases_cancelled": {
           "name": "gold_purchases_cancelled",

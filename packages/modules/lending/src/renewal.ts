@@ -52,6 +52,8 @@ const completeInput = z.object({
     mode: z.enum(PAYMENT_MODES, 'Choose cash, UPI or bank'),
     reference: z.string().trim().min(4, 'Enter the UTR / reference (at least 4 characters)').max(64).nullable(),
     proofDocumentId: z.uuid().nullable(),
+    /** H: UPI / bank — the MMGC bank account the money came into (needed when MMGC has more than one). */
+    receivingAccountId: z.uuid('Choose MMGC’s bank account').nullable().optional(),
   }).strict().nullable(),
 }).strict();
 
@@ -367,7 +369,7 @@ export async function completeRenewal(db: DbOrTx, actor: Actor, input: unknown):
       if (!i.payment) throw new ValidationError(`Take the payment of ${formatINR(opt.requiredPaymentPaise)} first.`, { payment: 'Say how the customer pays' });
       const paid = await postPaymentInTx(tx as Tx, actor, {
         loanId: loan.id, amountPaise: opt.requiredPaymentPaise.toString(), mode: i.payment.mode, reference: i.payment.mode === 'CASH' ? null : i.payment.reference,
-        proofDocumentId: i.payment.proofDocumentId, businessDate: today, excessChoice: null,
+        proofDocumentId: i.payment.proofDocumentId, businessDate: today, excessChoice: null, receivingAccountId: i.payment.receivingAccountId ?? null,
         // AM-17 (1): under the old loan's closing rules (APPLY) the interest is the settlement's (settlementQuote).
         settlement: d.oldLoanClosingRules === 'APPLY',
         expectedSplit: {

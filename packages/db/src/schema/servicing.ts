@@ -195,7 +195,8 @@ export const goldPurchases = pgTable(
     check('gold_purchases_consent_confirm', sql`(${t.consentConfirmedBy} IS NULL) = (${t.consentConfirmedAt} IS NULL)
       AND (${t.consentConfirmedBy} IS NULL OR ${t.consentDocumentId} IS NOT NULL)`),
     check('gold_purchases_two_person', sql`${t.consentConfirmedBy} IS NULL OR ${t.consentConfirmedBy} <> ${t.consentUploadedBy}`),
-    check('gold_purchases_status', sql`(${t.status} IN ('DRAFT') OR ${t.consentDocumentId} IS NOT NULL)
+    // H (D's N-1): a DRAFT may be CANCELLED before any consent photo.
+    check('gold_purchases_status', sql`(${t.status} IN ('DRAFT', 'CANCELLED') OR ${t.consentDocumentId} IS NOT NULL)
       AND (${t.status} NOT IN ('CONSENT_CONFIRMED', 'SUBMITTED', 'COMPLETED') OR ${t.consentConfirmedBy} IS NOT NULL)
       AND (${t.status} NOT IN ('SUBMITTED', 'COMPLETED') OR ${t.requestId} IS NOT NULL)
       AND (${t.status} <> 'COMPLETED' OR (${t.lotId} IS NOT NULL AND ${t.lotChangeId} IS NOT NULL AND (${t.payoutId} IS NOT NULL OR ${t.netPayablePaise} = 0)))`),

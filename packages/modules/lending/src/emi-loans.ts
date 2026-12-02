@@ -603,6 +603,8 @@ const forecloseInput = z.object({
   mode: z.enum(['CASH', 'UPI', 'BANK'], 'Choose how the customer pays'),
   reference: z.string().trim().max(60).nullable(),
   proofDocumentId: z.uuid().nullable(),
+  /** H: UPI / bank — the MMGC bank account the money came into (needed when MMGC has more than one). */
+  receivingAccountId: z.uuid('Choose MMGC’s bank account').nullable().optional(),
 }).strict();
 
 /**
@@ -645,7 +647,7 @@ export async function forecloseEmiLoan(db: DbOrTx, actor: Actor, input: unknown)
     }
     const payment = await postPaymentInTx(tx, actor, {
       loanId: s.loanId, amountPaise: q.totalPaise.toString(), mode: v.mode, reference: v.reference, proofDocumentId: v.proofDocumentId, excessChoice: null,
-      settlement: true,
+      settlement: true, receivingAccountId: v.receivingAccountId ?? null,
       expectedSplit: {
         interestPaise: q.interestPaise.toString(), penalPaise: '0', principalPaise: q.principalPaise.toString(),
         feesPaise: (q.feesPaise + q.chargePaise).toString(), excessPaise: '0',

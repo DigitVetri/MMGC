@@ -196,7 +196,11 @@ describe('back-dated payments (PAYMENT_BACKDATE, bounded by payments.backdate)',
     const input = await confirmedPayment(t.db, w, w.ops.actor, loanId, 100_000n, { businessDate: date, backdateRequestId: req.requestId });
     await expect(takePayment(t.db, w.ops.actor, input)).rejects.toThrow(PAYMENT_MESSAGES.backdateNotApproved);
     await approveAll(req.requestId, w.oh);
+    // H: the raiser is told the approved back-dated payment waits to be posted; posting it closes the item.
+    const item = async () => (await t.db.select().from(actionItems).where(eq(actionItems.dedupeKey, `payments.backdateApproved:${req.requestId}`)))[0];
+    expect(await item()).toMatchObject({ kind: 'payments.backdateApproved', assigneeStaffId: w.ops.id, doneAt: null, href: `/loans/${loanId}` });
     const r = await takePayment(t.db, w.ops.actor, input);
+    expect((await item())!.doneAt).not.toBeNull();
     const [p] = await t.db.select().from(payments).where(eq(payments.id, r.paymentId));
     expect(p!.businessDate).toBe(date);
     await expect(takePayment(t.db, w.ops.actor, input)).rejects.toThrow(ConflictError);

@@ -5,7 +5,7 @@ import {
   ledgerTransactions, loanDocumentJobs, loanEvents, loanGoldRates, loans, payouts, requestHistory, requests, schemeVersions, settings, sql, goldRates,
   isCheckViolation, isRaisedException,
 } from '@mmgc/db';
-import { createTestDb, type TestDb } from '@mmgc/db/testing';
+import { TEST_SCHEME_CONFIG_V2_MMGC, createTestDb, insertTestScheme, type TestDb } from '@mmgc/db/testing';
 import { addDays, todayIST } from '@mmgc/domain';
 import {
   ConflictError, ForbiddenError, NotFoundError, SettingNotSetError, SettingUnreadableError, StaleEditError, TwoPersonViolation, ValidationError, updateSetting,
@@ -19,6 +19,7 @@ import {
 } from './index';
 import { BOOK_DATE, RATE_DATE, goldLoanAtPayout, setupPayoutWorld, type PayoutWorld } from './test-support/payout-world';
 import { bookedGoldLoan } from './payout-completion';
+import { SCHEME_RULE_MISSING_AT_PAYOUT } from './booking';
 
 // Track C's real completePayoutStep (integration: the contract-time shim is gone). `control.failCheck` makes the
 // PAYOUT_CHECK step fail, to prove the whole booking rolls back.
@@ -531,6 +532,17 @@ describe('bookGoldLoan refusals (inside the check)', () => {
     await preparePayout(t.db, w.acc1.actor, cash(r.requestId, r.version));
     const p = await payoutOf(r.requestId);
     await expect(checkPayout(t.db, w.acc2.actor, { payoutId: p.id, expectedVersion: p.version })).rejects.toBeInstanceOf(ValidationError);
+  });
+  it('AM-15 (H): a request approved under a version now missing the I-2 rule is refused at the check with the plain counter message', async () => {
+    const r = await goldLoanAtPayout(t.db, w);
+    const missing = await insertTestScheme(t.db, w.concernId, {
+      ...TEST_SCHEME_CONFIG_V2_MMGC, partMonthAsFull: { thresholdDays: 1 }, partMonthCharge: 'ONE_MONTH_AT_MONTHLY_RATE', partMonthAppliesOn: 'ANY_SETTLEMENT', partMonthAfterByDays: null,
+    });
+    const req = await requestOf(r.requestId);
+    await t.db.update(requests).set({ data: { ...(req.data as object), schemeId: missing.schemeId, schemeVersion: missing.schemeVersion } }).where(eq(requests.id, r.requestId));
+    await preparePayout(t.db, w.acc1.actor, cash(r.requestId, r.version));
+    const p = await payoutOf(r.requestId);
+    await expect(checkPayout(t.db, w.acc2.actor, { payoutId: p.id, expectedVersion: p.version })).rejects.toThrow(SCHEME_RULE_MISSING_AT_PAYOUT);
   });
   it('a sub-head already used by an imported loan is skipped', async () => {
     const [series] = await t.db.select().from(settings).where(eq(settings.key, 'loan.series')).orderBy(desc(settings.version));
