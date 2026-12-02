@@ -64,7 +64,8 @@ test('the MD sees who approves what, saves a chain version and the role departme
   await expect(page.getByText('Appraiser check → OH approval → Prepare payout → Check payout').first()).toBeVisible();
   const current = Number(/Version (\d+) \(current\)/.exec((await page.getByText(/Version \d+ \(current\)/).first().textContent()) ?? '')?.[1]);
 
-  const editor = page.getByRole('form', { name: 'Change the chain' });
+  // One chain editor per request type: this journey changes the gold-loan chain.
+  const editor = page.getByRole('form', { name: 'Change the chain' }).filter({ has: page.locator('#note-GOLD_LOAN') });
   await editor.getByLabel('What changed and why').fill('E2E: saved unchanged');
   await editor.getByRole('button', { name: 'Save as a new version' }).click();
   await editor.getByRole('button', { name: 'Yes, save the new version' }).click();

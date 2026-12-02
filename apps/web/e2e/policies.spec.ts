@@ -79,7 +79,7 @@ test('MD creates a top-up policy; it approves a matching top-up with evidence; a
   const table = page.getByRole('region', { name: 'Requests approved or routed by a policy' });
   await expect(table.getByRole('link', { name: `Open the request ${approved.ref}` })).toBeVisible();
   await expect(table.getByRole('link', { name: `Open the request ${toPeople.ref}` })).toHaveCount(0);
-  await table.getByText(`Show what ${approved.ref} was checked against`).click();
+  await table.locator('summary', { hasText: `Show what ${approved.ref} was checked against` }).click();
   await expect(table.getByRole('region', { name: `Show what ${approved.ref} was checked against` })).toContainText('No overdue interest');
 });
 

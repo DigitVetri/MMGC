@@ -114,6 +114,6 @@ export const goldLoanRequest = (customerId: string, appraisalId: string, amountP
   },
 });
 
-export const TOP_UP_TEST: PolicyConditions = { type: 'TOP_UP', requireKycVerified: true, noOverdueMonths: 1, maxLtvAfterBps: 7000, maxAmountPaise: '5000000' };
-export const RENEWAL_TEST: PolicyConditions = { type: 'RENEWAL', cleanHistoryMonths: 1, maxLtvBps: 7000 };
-export const REPEAT_TEST: PolicyConditions = { type: 'REPEAT_CUSTOMER_GOLD_LOAN', minClosedLoans: 2, maxAmountPaise: '60000000', maxLtvBps: 7500 };
+export const TOP_UP_TEST: Extract<PolicyConditions, { type: 'TOP_UP' }> = { type: 'TOP_UP', requireKycVerified: true, noOverdueMonths: 1, maxLtvAfterBps: 7000, maxAmountPaise: '5000000' };
+export const RENEWAL_TEST: Extract<PolicyConditions, { type: 'RENEWAL' }> = { type: 'RENEWAL', cleanHistoryMonths: 1, maxLtvBps: 7000 };
+export const REPEAT_TEST: Extract<PolicyConditions, { type: 'REPEAT_CUSTOMER_GOLD_LOAN' }> = { type: 'REPEAT_CUSTOMER_GOLD_LOAN', minClosedLoans: 2, maxAmountPaise: '60000000', maxLtvBps: 7500 };

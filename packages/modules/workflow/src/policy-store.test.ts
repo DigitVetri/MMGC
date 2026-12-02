@@ -5,7 +5,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { actionItems, and, auditLog, count, eq, isRaisedException, ilike, policies, policyVersions, requests } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
-import { addDays, todayIST } from '@mmgc/domain';
+import { addDays, todayIST, type PolicyConditions } from '@mmgc/domain';
 import { ConflictError, ForbiddenError, StaleEditError, ValidationError } from '@mmgc/platform';
 import { makeStaff, seedBranch, type TestStaff } from '@mmgc/platform/testing';
 import {
@@ -39,7 +39,7 @@ beforeAll(async () => {
 });
 afterAll(async () => { await t.drop(); });
 
-const save = (code: string, conditions = TOP_UP_TEST, expectedVersion = 0, actor = md.actor, reason = 'Small top-ups for clean loans') =>
+const save = (code: string, conditions: PolicyConditions = TOP_UP_TEST, expectedVersion = 0, actor = md.actor, reason = 'Small top-ups for clean loans') =>
   savePolicyVersion(t.db, actor, { code, type: conditions.type, conditions, reason, expectedVersion });
 
 describe('create and change (MD only, versioned, audited)', () => {

@@ -39,7 +39,7 @@ for (const theme of ['light', 'dark'] as const) {
     test('daily report with an auto-approval and its evidence open', async ({ page }) => {
       await page.goto('/policies/report');
       await expect(page.getByRole('heading', { level: 1, name: 'Auto-approval report' })).toBeVisible();
-      await page.getByText(`Show what ${seeded.ref} was checked against`).click();
+      await page.locator('summary', { hasText: `Show what ${seeded.ref} was checked against` }).click();
       await expect(page.getByRole('region', { name: `Show what ${seeded.ref} was checked against` })).toBeVisible();
       await check(page);
     });
