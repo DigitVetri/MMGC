@@ -4,7 +4,8 @@
   "dueTitle": "Renewals due",
   "dueSubtitle": "Loans at or near maturity.",
   "actionItems": {
-    "due": "Loan {subHead} reaches maturity on {date}. Offer a renewal or close it."
+    "due": "Loan {subHead} reaches maturity on {date}. Offer a renewal or close it.",
+    "topUpOffer": "{customer} can top up loan {subHead} by up to {amount}."
   },
   "loanTitle": "Renew loan {subHead}",
   "loanSubtitle": "{customer} · a new loan number on the same gold (provisional rule 1.6)",

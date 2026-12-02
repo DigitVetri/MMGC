@@ -281,12 +281,12 @@ export async function completeTopUp(tx: Tx, actor: Actor, input: PayoutCompletio
 
 // ---------------------------------------------------------------- top-up offers (opt-in customers only)
 
-/** One offer per loan per month at most (operational placeholder, not a money rule): `topUp.offer:<loanId>:<YYYY-MM>`. */
-export const topUpOfferKeyPrefix = (loanId: string) => `topUp.offer:${loanId}:`;
+/** One offer per loan per month at most (operational placeholder, not a money rule): `renewal.topUpOffer:<loanId>:<YYYY-MM>`. */
+export const topUpOfferKeyPrefix = (loanId: string) => `renewal.topUpOffer:${loanId}:`;
 const monthOf = (iso: string) => iso.slice(0, 7);
 
 /**
- * Raises a `topUp.offer` My-actions item (Operations of the loan's branch) for each listed loan whose customer opted in
+ * Raises a `renewal.topUpOffer` My-actions item (Operations of the loan's branch) for each listed loan whose customer opted in
  * to offers (Stage 2 marketing opt-in) — no message is sent by 3b. Idempotent per loan and month.
  */
 export async function raiseTopUpOffers(db: DbOrTx, today: string): Promise<number> {
@@ -294,7 +294,7 @@ export async function raiseTopUpOffers(db: DbOrTx, today: string): Promise<numbe
   for (const { row, loan } of await eligibleRows(db, null, today)) {
     if (!loan.marketingOptIn) continue;
     const item = await createActionItem(db, {
-      kind: 'topUp.offer', assigneeRole: 'OPERATIONS', branchId: loan.branchId, entityType: 'loan', entityId: loan.id, href: `/loans/${loan.id}/top-up`,
+      kind: 'renewal.topUpOffer', assigneeRole: 'OPERATIONS', branchId: loan.branchId, entityType: 'loan', entityId: loan.id, href: `/loans/${loan.id}/top-up`,
       params: { customer: loan.customerName, subHead: loan.subHead, amount: formatINR(row.maxTopUpPaise) }, dedupeKey: topUpOfferKeyPrefix(loan.id) + monthOf(today),
     });
     if (item) raised += 1;

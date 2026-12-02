@@ -36,9 +36,6 @@
     "topUp": "Top up",
     "renew": "Renew"
   },
-  "actionItems": {
-    "offer": "{customer} can top up loan {subHead} by up to {amount}."
-  },
   "loanTitle": "Top up loan {subHead}",
   "loanSubtitle": "{customer} · the gold re-valued at the latest approved rate",
   "startText": "A top-up starts from the loan. Open a loan from the top-up eligible list, or find it in Loans.",

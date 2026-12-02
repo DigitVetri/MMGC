@@ -238,12 +238,16 @@ describe('renewals due', () => {
     expect(await t.db.select().from(actionItems).where(and(eq(actionItems.entityId, far.loanId), eq(actionItems.kind, 'renewal.due')))).toEqual([]);
   });
 
-  // CONTRACT BUG (reported): platform's action-item kind pattern /^[a-z0-9]+\.…/ refuses the registered kind `topUp.offer`.
-  // This test documents it and flips to passing once the pattern (or the kind's name) is fixed — then make it `it`.
-  it.fails('raises a top-up offer only for customers who opted in (blocked: the kind `topUp.offer` is refused by the contract pattern)', async () => {
+  // H: the kind is `renewal.topUpOffer` (the platform pattern and the DB check refuse a camelCase first segment such as
+  // `topUp.offer`); the renewals-due job raises the offers, once per loan and month, for opted-in customers only.
+  it('raises a top-up offer only for customers who opted in, from the renewals-due job, once per loan and month', async () => {
     const { raiseTopUpOffers } = await import('./topup');
+    const optedOut = await bookTestLoan(t.db, w, { amountPaise: 3_000_000n, loanDate: daysAgo(3) });
+    expect(await raiseTopUpOffers(t.db, TODAY)).toBe(0);
     await t.db.update(customers).set({ marketingOptIn: true, marketingOptInAt: new Date(), marketingOptInSource: 'COUNTER' }).where(eq(customers.id, w.customerId));
-    await bookTestLoan(t.db, w, { amountPaise: 3_000_000n, loanDate: daysAgo(3) });
-    expect(await raiseTopUpOffers(t.db, TODAY)).toBeGreaterThanOrEqual(1);
+    await runRenewalsDue(t.db, new Date(`${TODAY}T03:00:00Z`));
+    const offers = await t.db.select().from(actionItems).where(and(eq(actionItems.entityId, optedOut.loanId), eq(actionItems.kind, 'renewal.topUpOffer')));
+    expect(offers).toMatchObject([{ assigneeRole: 'OPERATIONS', href: `/loans/${optedOut.loanId}/top-up`, doneAt: null }]);
+    expect(await raiseTopUpOffers(t.db, TODAY)).toBe(0);
   });
 });

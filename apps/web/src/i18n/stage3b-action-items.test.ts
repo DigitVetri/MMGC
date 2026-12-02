@@ -2,7 +2,7 @@
 // block with the params the contract names (the home page shows '<namespace>.actionItems.<key>').
 import { createTranslator } from 'next-intl';
 import { describe, expect, it } from 'vitest';
-import { STAGE3B_ACTION_ITEM_KINDS } from '@mmgc/platform';
+import { ACTION_ITEM_KINDS, ACTION_ITEM_KIND_PATTERN, STAGE3B_ACTION_ITEM_KINDS } from '@mmgc/platform';
 import { messages } from './messages';
 
 const PARAMS = {
@@ -21,5 +21,9 @@ describe('Stage 3b action-item messages', () => {
       expect(text, kind).not.toBe(key);
     }
     expect(STAGE3B_ACTION_ITEM_KINDS).toHaveLength(9);
+  });
+  // H: `topUp.offer` was registered but refused at runtime by the pattern (and the DB check) — every kind must match it.
+  it('every registered kind matches the kind pattern the service and the DB check enforce', () => {
+    for (const kind of Object.keys(ACTION_ITEM_KINDS)) expect(kind, kind).toMatch(ACTION_ITEM_KIND_PATTERN);
   });
 });

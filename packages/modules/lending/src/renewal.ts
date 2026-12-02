@@ -23,6 +23,7 @@ import {
 import { raiseRequest, resubmitRequest } from '@mmgc/workflow';
 import { schemeCandidates } from './appraisal';
 import { closeLoanInTx } from './closing';
+import { raiseTopUpOffers } from './topup';
 import { nextLoanSubHead } from './loan-series';
 import { postPaymentInTx } from './payments';
 import {
@@ -445,11 +446,10 @@ export async function completeRenewal(db: DbOrTx, actor: Actor, input: unknown):
  * Worker job renewals-due (06:45 IST): a `renewal.due` My-actions item (Operations of the loan's branch) for each open
  * loan entering the window (servicing.renewalOfferDaysBeforeMaturity — operational placeholder 7 — before its maturity,
  * or past it), one per loan; items of loans closed since are closed. Idempotent: running it twice raises nothing new.
- * Top-up offers (raiseTopUpOffers) are NOT raised here yet: the contract's action-item kind pattern refuses the
- * registered kind `topUp.offer` (camelCase first segment) — reported for the controller / H, who run it from this job
- * once the pattern (or the kind's name) is fixed.
+ * The same run raises the top-up offers (raiseTopUpOffers: `renewal.topUpOffer`, opted-in customers only, once per loan and
+ * month; no message is sent by 3b).
  */
-export async function runRenewalsDue(db: DbOrTx, now: Date = new Date()): Promise<{ raised: number }> {
+export async function runRenewalsDue(db: DbOrTx, now: Date = new Date()): Promise<{ raised: number; offers: number }> {
   const today = todayIST(now);
   let raised = 0;
   for (const row of await dueRows(db, null, today)) {
@@ -462,5 +462,6 @@ export async function runRenewalsDue(db: DbOrTx, now: Date = new Date()): Promis
   const stale = await db.select({ key: actionItems.dedupeKey }).from(actionItems).innerJoin(loans, sql`${loans.id}::text = ${actionItems.entityId}::text`)
     .where(and(eq(actionItems.kind, 'renewal.due'), isNull(actionItems.doneAt), eq(loans.status, 'CLOSED')));
   for (const s of stale) if (s.key) await completeActionItemsByDedupeKey(db, s.key, null);
-  return { raised };
+  const offers = await raiseTopUpOffers(db, today);
+  return { raised, offers };
 }

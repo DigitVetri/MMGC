@@ -35,7 +35,8 @@ export interface ActionItemRow {
   manualDone: boolean;
 }
 
-const KIND_RE = /^[a-z0-9]+\.[A-Za-z0-9_.]+$/;
+/** The kind pattern (the DB check action_items_kind repeats it). */
+export const ACTION_ITEM_KIND_PATTERN = /^[a-z0-9]+\.[A-Za-z0-9_.]+$/;
 
 /**
  * Every My-actions item kind, and whether a person may close it by hand (I5). Reminders a person can act on and then
@@ -111,7 +112,7 @@ export const ACTION_ITEM_KINDS = {
   /** B: a loan is due for renewal (closes when renewed or closed). */
   'renewal.due': { manualDone: false },
   /** B: a customer can top up (opt-in offers only). */
-  'topUp.offer': { manualDone: true },
+  'renewal.topUpOffer': { manualDone: true },
   /** D: a consent photo waits for a second person to confirm it. */
   'purchase.consentToConfirm': { manualDone: false },
   /** E: an EMI instalment is overdue (closes when paid). */
@@ -129,7 +130,7 @@ export const isManuallyCompletable = (kind: string): boolean => isRegisteredKind
 
 /** Raises a My-actions item. Returns null when an open item with the same dedupeKey already exists. */
 export async function createActionItem(db: DbOrTx, input: ActionItemInput): Promise<{ id: string } | null> {
-  if (!KIND_RE.test(input.kind)) throw new Error(`Bad action item kind: ${input.kind}`);
+  if (!ACTION_ITEM_KIND_PATTERN.test(input.kind)) throw new Error(`Bad action item kind: ${input.kind}`);
   if (!isRegisteredKind(input.kind)) throw new Error(`Action item kind ${input.kind} is not registered in ACTION_ITEM_KINDS`);
   if (!input.assigneeStaffId && !input.assigneeRole) throw new Error('An action item needs a person or a role');
   const [row] = await db
@@ -228,6 +229,6 @@ export const STAGE4_ACTION_ITEM_KINDS = (Object.keys(ACTION_ITEM_KINDS) as Actio
 
 /** Stage 3b: every servicing / purchase / EMI / policy My-actions kind (registered above). */
 export const STAGE3B_ACTION_ITEM_KINDS = [
-  'payments.backdateApproved', 'payments.creditHeld', 'closing.pledgeReleaseNeeded', 'renewal.due', 'topUp.offer', 'purchase.consentToConfirm',
+  'payments.backdateApproved', 'payments.creditHeld', 'closing.pledgeReleaseNeeded', 'renewal.due', 'renewal.topUpOffer', 'purchase.consentToConfirm',
   'emi.overdue', 'policies.dailyReport', 'documents.generationFailed',
 ] as const satisfies readonly ActionItemKind[];

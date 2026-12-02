@@ -87,7 +87,7 @@ describe('Stage 3b item kinds (plan §2, adapted to Stage 4)', () => {
   it('every servicing / purchase / EMI / policy kind is registered; credit held, top-up offers and the daily report are dismissible', () => {
     const kinds3b = {
       'payments.backdateApproved': false, 'payments.creditHeld': true, 'closing.pledgeReleaseNeeded': false, 'renewal.due': false,
-      'topUp.offer': true, 'purchase.consentToConfirm': false, 'emi.overdue': false, 'policies.dailyReport': true, 'documents.generationFailed': false,
+      'renewal.topUpOffer': true, 'purchase.consentToConfirm': false, 'emi.overdue': false, 'policies.dailyReport': true, 'documents.generationFailed': false,
     } as const;
     expect([...STAGE3B_ACTION_ITEM_KINDS].sort()).toEqual(Object.keys(kinds3b).sort());
     for (const [kind, manualDone] of Object.entries(kinds3b)) expect(ACTION_ITEM_KINDS[kind as keyof typeof ACTION_ITEM_KINDS].manualDone, kind).toBe(manualDone);
@@ -109,7 +109,7 @@ describe('closing by hand (I5)', () => {
         'appraisal.completed', 'appraisal.duplicatePhoto', 'custody.auditLotMoved', 'custody.auditReport', 'custody.locationUnavailable', 'customer360.complaintOverdue',
         'customer360.mention', 'customers.qrPhotoNotStored', 'documents.rejected',
         // Stage 3b: reminders a person acts on and dismisses (credit held, an opt-in top-up offer, the daily policy report).
-        'payments.creditHeld', 'policies.dailyReport', 'topUp.offer',
+        'payments.creditHeld', 'policies.dailyReport', 'renewal.topUpOffer',
       ].sort());
     const mention = await createActionItem(t.db, { kind: 'customer360.mention', assigneeStaffId: ops.id, entityType: 'customer', entityId: null });
     expect(await completeActionItem(t.db, ops.actor, mention!.id)).toBe(true);
