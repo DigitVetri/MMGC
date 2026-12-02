@@ -15,13 +15,20 @@ import {
   eligibilityForSchemes, valueGold, type ApprovedGoldRate, type GoldValuation, type JewelMeasure, type SchemeCandidate, type SchemeEligibility,
 } from './appraisal';
 import type { IneligibleReason } from './gold';
-import type { ClosingRulesChoice, ExcessChoice, ExcessHandling, PaymentMode, PaymentPayload } from './servicing-events';
+import type { ClosingRulesChoice, ExcessChoice, ExcessHandling, PartMonthAfterByDaysRule, PaymentMode, PaymentPayload } from './servicing-events';
 import { servicingComputation } from './servicing-timeline';
 
 export interface ServicingOptions {
   /** Required for an imported loan (its scheme assignment); ignored for native loans. */
   openingAnchor?: OpeningAnchor;
+  /** Money review I-2 (TBC; scheme field to add): see AccrueOptions.partMonthAfterByDays. No default. */
+  partMonthAfterByDays?: PartMonthAfterByDaysRule;
 }
+
+/** The engine options of a servicing call (one place, so every figure passes the same rules). */
+const engineOpts = (opts: ServicingOptions, closing?: boolean): AccrueOptions => ({
+  openingAnchor: opts.openingAnchor, partMonthAfterByDays: opts.partMonthAfterByDays, ...(closing === undefined ? {} : { closing }),
+});
 
 /** A loan's dues as of a date: what accrue() says is still owed, with the due items and overdue episodes. */
 export interface ServicingDues {
@@ -52,7 +59,7 @@ const duesOf = (asOf: string, accrual: Accrual, detail: ServicingDetail): Servic
  * the overdue episodes. The same derivation as loanBalance (one way per case).
  */
 export function servicingDues(events: readonly LoanEventLike[], scheme: StoredSchemeConfig, asOf: string, opts: ServicingOptions = {}): ServicingDues {
-  const r = state(events, scheme, asOf, { openingAnchor: opts.openingAnchor });
+  const r = state(events, scheme, asOf, engineOpts(opts));
   return duesOf(asOf, r.accrual, r.detail);
 }
 
@@ -86,7 +93,7 @@ export function settlementQuote(
   events: readonly LoanEventLike[], scheme: StoredSchemeConfig, asOf: string, credits: CustomerCredit, opts: ServicingOptions = {},
 ): SettlementQuote {
   if (credits.customerCreditPaise < 0n) throw new RangeError('A credit balance cannot be negative.');
-  const r = state(events, scheme, asOf, { openingAnchor: opts.openingAnchor, closing: true });
+  const r = state(events, scheme, asOf, engineOpts(opts, true));
   if (r.detail.closedOn !== null) throw new LoanEventError('This loan is already closed.');
   const dues = duesOf(asOf, r.accrual, r.detail);
   const minimumDaysPaise = r.accrual.breakdown.filter((l) => l.kind === 'MINIMUM_DAYS').reduce((t, l) => t + l.amountPaise, 0n);
@@ -236,9 +243,26 @@ export interface TopUpEligibility {
 }
 
 /**
+ * MMGC question 3-S2 (money review I-4, OPEN): what a top-up takes from the new amount. MMGC 1.3 says "interest due"; the
+ * product owner's provisional reading (built) is interest AND penal due. THIS IS THE ONE PLACE TO SWITCH: set it to
+ * ['INTEREST'] for interest only — the payout, the DUES_NOT_COVERED refusal, the explain line and the TOP_UP payload's
+ * `settled` (written from settleInterestPaise / settlePenalPaise) all follow it, and the engine re-derives from whatever
+ * `settled` recorded, so loans already topped up keep their figures.
+ */
+export const TOP_UP_SETTLES: readonly ('INTEREST' | 'PENAL')[] = ['INTEREST', 'PENAL'];
+
+/** The dues a top-up settles from the new amount, per TOP_UP_SETTLES. */
+export function topUpDeduction(dues: Pick<PlanDues, 'interestDuePaise' | 'penalDuePaise'>): { interestPaise: bigint; penalPaise: bigint } {
+  return {
+    interestPaise: TOP_UP_SETTLES.includes('INTEREST') ? dues.interestDuePaise : 0n,
+    penalPaise: TOP_UP_SETTLES.includes('PENAL') ? dues.penalDuePaise : 0n,
+  };
+}
+
+/**
  * How much more the gold supports (PDF §7.4, §9.1): 3a's eligibility at today's approved rate minus the outstanding
- * principal. MMGC 1.3: interest need not be cleared first — the interest and penal due are taken from the new amount, so
- * the payout is the top-up less them (it must stay above zero). The new principal is the old principal + the top-up.
+ * principal. MMGC 1.3: interest need not be cleared first — the dues in TOP_UP_SETTLES (interest and penal, as built;
+ * question 3-S2) are taken from the new amount, so the payout is the top-up less them (it must stay above zero). The new principal is the old principal + the top-up.
  */
 export function topUpEligibility(input: TopUpInput): TopUpEligibility {
   const { eligibility: e, dues } = input;
@@ -253,8 +277,8 @@ export function topUpEligibility(input: TopUpInput): TopUpEligibility {
     if (input.requestedPaise <= 0n) throw new RangeError('A top-up must be more than zero.');
     if (maxTopUpPaise > 0n && input.requestedPaise > maxTopUpPaise) reasons.push('ABOVE_MAXIMUM');
   }
-  const settle = dues.interestDuePaise + dues.penalDuePaise;
-  const netPayoutPaise = topUpPaise - settle;
+  const settle = topUpDeduction(dues);
+  const netPayoutPaise = topUpPaise - settle.interestPaise - settle.penalPaise;
   if (topUpPaise > 0n && netPayoutPaise <= 0n) reasons.push('DUES_NOT_COVERED');
   const newPrincipalPaise = dues.principalPaise + topUpPaise;
   const ltvAfterBps = computeLtvBps(newPrincipalPaise, input.metalValuePaise);
@@ -262,12 +286,14 @@ export function topUpEligibility(input: TopUpInput): TopUpEligibility {
     `Eligible for this gold today: ${formatINR(e.eligiblePaise)}`,
     `Principal outstanding: ${formatINR(dues.principalPaise)}`,
     `Largest top-up: ${formatINR(e.eligiblePaise)} − ${formatINR(dues.principalPaise)} = ${formatINR(maxTopUpPaise)}`,
-    `Top-up ${formatINR(topUpPaise)} − interest due ${formatINR(dues.interestDuePaise)} − penal due ${formatINR(dues.penalDuePaise)} = payout ${formatINR(netPayoutPaise)}`,
+    TOP_UP_SETTLES.includes('PENAL')
+      ? `Top-up ${formatINR(topUpPaise)} − interest due ${formatINR(settle.interestPaise)} − penal due ${formatINR(settle.penalPaise)} = payout ${formatINR(netPayoutPaise)}`
+      : `Top-up ${formatINR(topUpPaise)} − interest due ${formatINR(settle.interestPaise)} = payout ${formatINR(netPayoutPaise)} (penal due ${formatINR(dues.penalDuePaise)} stays on the loan)`,
     `New principal: ${formatINR(dues.principalPaise)} + ${formatINR(topUpPaise)} = ${formatINR(newPrincipalPaise)}${ltvAfterBps === null ? '' : ` (LTV ${formatBps(ltvAfterBps)})`}`,
   ];
   return {
     eligible: reasons.length === 0, reasons, eligibleTotalPaise: e.eligiblePaise, maxTopUpPaise, topUpPaise,
-    settleInterestPaise: dues.interestDuePaise, settlePenalPaise: dues.penalDuePaise, netPayoutPaise, newPrincipalPaise, ltvAfterBps, lines,
+    settleInterestPaise: settle.interestPaise, settlePenalPaise: settle.penalPaise, netPayoutPaise, newPrincipalPaise, ltvAfterBps, lines,
   };
 }
 
@@ -347,6 +373,7 @@ export interface RenewalInput {
   newEligibility: EligibilityFigures;
   metalValuePaise: bigint;
   openingAnchor?: OpeningAnchor;
+  partMonthAfterByDays?: PartMonthAfterByDaysRule;
 }
 
 export const RENEWAL_REFUSALS = ['LOAN_CLOSED', 'NEW_SCHEME_NOT_ELIGIBLE', 'NOTHING_TO_CARRY'] as const;
@@ -380,7 +407,7 @@ export interface RenewalRequirement {
 export function renewalRequirement(
   events: readonly LoanEventLike[], scheme: StoredSchemeConfig, asOf: string, input: RenewalInput,
 ): RenewalRequirement {
-  const r = state(events, scheme, asOf, { openingAnchor: input.openingAnchor, closing: input.oldLoanClosingRules === 'APPLY' });
+  const r = state(events, scheme, asOf, engineOpts(input, input.oldLoanClosingRules === 'APPLY'));
   const dues = duesOf(asOf, r.accrual, r.detail);
   const reasons: RenewalRefusal[] = [];
   if (r.detail.closedOn !== null) reasons.push('LOAN_CLOSED');
@@ -434,7 +461,7 @@ export function repaymentHistory(
   events: readonly LoanEventLike[], scheme: StoredSchemeConfig, asOf: string, months: number, opts: ServicingOptions = {},
 ): RepaymentHistory {
   if (!Number.isInteger(months) || months < 1 || months > 120) throw new RangeError('Months must be a whole number from 1 to 120.');
-  const r = state(events, scheme, asOf, { openingAnchor: opts.openingAnchor });
+  const r = state(events, scheme, asOf, engineOpts(opts));
   const windowFrom = addMonthsClamped(asOf, -months);
   const inWindow = r.detail.overdue.filter((o) => o.overdueFrom <= asOf && (o.settledOn === null || o.settledOn > windowFrom));
   return {

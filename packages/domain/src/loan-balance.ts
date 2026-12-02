@@ -64,3 +64,15 @@ export class LoanEventError extends Error {
     this.name = 'LoanEventError';
   }
 }
+
+/**
+ * A money rule the loan needs and nobody has given yet (money review, 2 Dec: rules the PDF and MMGC's answers do not
+ * state are explicit inputs with no default). The engine refuses rather than guess; loanBalance shows UNREADABLE EVENTS.
+ * `rule` names the missing input (e.g. 'partMonthAfterByDays').
+ */
+export class EngineRuleRequiredError extends LoanEventError {
+  constructor(readonly rule: string, message: string) {
+    super(message);
+    this.name = 'EngineRuleRequiredError';
+  }
+}

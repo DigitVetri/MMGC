@@ -23,6 +23,11 @@ export const EMI_ALLOCATION_BUCKETS = ['FEES', 'INTEREST', 'PRINCIPAL'] as const
 export type EmiAllocationBucket = (typeof EMI_ALLOCATION_BUCKETS)[number];
 
 const bps = z.number().int().min(0).max(100_000);
+/**
+ * M-4: with a fixed EMI day, the first EMI day at least this many days after the loan date always leaves a full first EMI
+ * month (one month before it is on or after the loan date: no month is longer than 31 days, and days 1–28 never clamp).
+ */
+export const FIXED_DAY_MIN_GAP_DAYS = 31;
 const graceDays = z.number().int().min(0).max(366);
 
 export const emiSchemeConfigSchema = z.object({
@@ -37,7 +42,12 @@ export const emiSchemeConfigSchema = z.object({
     z.object({ kind: z.literal('SAME_DAY_AS_DISBURSAL') }).strict(),
     z.object({ kind: z.literal('FIXED_DAY_OF_MONTH'), day: z.number().int().min(1).max(28) }).strict(),
   ], 'Choose the EMI day'),
-  /** When the first EMI falls due: one month after the loan date, or the first EMI day at least `days` after it. */
+  /**
+   * When the first EMI falls due: one month after the loan date, or the first EMI day at least `days` after it. With a
+   * fixed EMI day the gap must be at least 31 days (money review M-4): a first EMI month that would start before the loan
+   * date needs a "short first period" rule MMGC has not given, so such a scheme is refused when it is saved, not at the
+   * counter.
+   */
   firstEmi: z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('ONE_MONTH_AFTER') }).strict(),
     z.object({ kind: z.literal('NEXT_EMI_DAY_AFTER_MIN_GAP'), days: z.number().int().min(1).max(62) }).strict(),
@@ -85,6 +95,9 @@ export const emiSchemeConfigSchema = z.object({
   if (c.emiDay.kind === 'FIXED_DAY_OF_MONTH' && c.firstEmi.kind === 'ONE_MONTH_AFTER') {
     issue('firstEmi', 'With a fixed EMI day, say how many days at least come before the first EMI');
   }
+  if (c.emiDay.kind === 'FIXED_DAY_OF_MONTH' && c.firstEmi.kind === 'NEXT_EMI_DAY_AFTER_MIN_GAP' && c.firstEmi.days < FIXED_DAY_MIN_GAP_DAYS) {
+    issue('firstEmi', `With a fixed EMI day, the first EMI must be at least ${FIXED_DAY_MIN_GAP_DAYS} days after the loan date (a first period shorter than a month is not supported)`);
+  }
   if (c.rounding.mode === 'RUPEE_UP' ? c.rounding.tieBreak !== null : c.rounding.tieBreak === null) {
     issue('rounding', c.rounding.mode === 'RUPEE_UP' ? 'Rounding up has no halves to break' : 'Choose what happens to an exact half when rounding');
   }
@@ -124,8 +137,11 @@ export interface EmiSchedule {
   lines: string[];
 }
 
+/** Why a schedule is refused (the property tests accept only TOO_SMALL_FOR_ROUNDING as a refusal of a valid input). */
+export type EmiRefusal = 'AMOUNT' | 'TENURE' | 'FIRST_EMI_TOO_SOON' | 'TOO_SMALL_FOR_ROUNDING';
+
 export class EmiScheduleError extends Error {
-  constructor(message: string) {
+  constructor(message: string, readonly code: EmiRefusal) {
     super(message);
     this.name = 'EmiScheduleError';
   }
@@ -143,20 +159,27 @@ function exactEmi(p: bigint, a: bigint, b: bigint, n: number): Rational {
   return rat(p * a * up, b * (up - down));
 }
 
-function dueDates(c: EmiSchemeConfig, start: string, n: number): string[] {
+/**
+ * The EMI due dates and the day the first EMI month starts (one month before the first EMI). I-1 (money review): for
+ * SAME_DAY_AS_DISBURSAL the months are counted from the loan date itself (k months after it, the shorter month's last day
+ * when it has no such day — MMGC 3.3), never by stepping back from a clamped due date: a loan of 31 Jan has its first EMI
+ * on 28 Feb and its first EMI month starts on 31 Jan (no broken days), not on 28 Jan.
+ */
+function dueDates(c: EmiSchemeConfig, start: string, n: number): { dates: string[]; firstMonthStart: string } {
   const earliest = c.firstEmi.kind === 'ONE_MONTH_AFTER' ? null : dayNo(start) + c.firstEmi.days;
   if (c.emiDay.kind === 'SAME_DAY_AS_DISBURSAL') {
     // The loan's day each month (a shorter month uses its last day, as the gold engine's months — MMGC 3.3).
     let k = 1;
     while (earliest !== null && dayNo(addMonthsClamped(start, k)) < earliest) k++;
-    return Array.from({ length: n }, (_, i) => addMonthsClamped(start, k + i));
+    return { dates: Array.from({ length: n }, (_, i) => addMonthsClamped(start, k + i)), firstMonthStart: addMonthsClamped(start, k - 1) };
   }
-  // A fixed day (1–28, in every month): the first such day at least the minimum gap after the loan date.
+  // A fixed day (1–28, in every month): the first such day at least the minimum gap after the loan date. Days 1–28
+  // never clamp, so one month before the first EMI is exact.
   const day = c.emiDay.day;
   let x = earliest!;
   while (Number(isoOf(x).slice(8, 10)) !== day) x++;
   const first = isoOf(x);
-  return Array.from({ length: n }, (_, i) => addMonthsClamped(first, i));
+  return { dates: Array.from({ length: n }, (_, i) => addMonthsClamped(first, i)), firstMonthStart: addMonthsClamped(first, -1) };
 }
 
 /** The regular schedule from a first-instalment principal adjustment `adj` (0 for LAST_INSTALMENT). */
@@ -194,21 +217,21 @@ export function buildEmiSchedule(terms: EmiTerms): EmiSchedule {
   const c = emiSchemeConfigSchema.parse(terms.config);
   const { principalPaise: p, tenureMonths: n } = terms;
   if (!isIsoDate(terms.disbursedOn)) throw new RangeError(`Not a date: ${terms.disbursedOn}`);
-  if (p <= 0n) throw new EmiScheduleError('The loan amount must be more than zero.');
+  if (p <= 0n) throw new EmiScheduleError('The loan amount must be more than zero.', 'AMOUNT');
   if (!Number.isInteger(n) || n < c.tenureMonths.min || n > c.tenureMonths.max) {
-    throw new EmiScheduleError(`Choose a tenure of ${c.tenureMonths.min} to ${c.tenureMonths.max} months.`);
+    throw new EmiScheduleError(`Choose a tenure of ${c.tenureMonths.min} to ${c.tenureMonths.max} months.`, 'TENURE');
   }
-  if (c.minAmountPaise !== null && p < BigInt(c.minAmountPaise)) throw new EmiScheduleError(`The scheme lends at least ${formatINR(BigInt(c.minAmountPaise))}.`);
-  if (c.maxAmountPaise !== null && p > BigInt(c.maxAmountPaise)) throw new EmiScheduleError(`The scheme lends at most ${formatINR(BigInt(c.maxAmountPaise))}.`);
+  if (c.minAmountPaise !== null && p < BigInt(c.minAmountPaise)) throw new EmiScheduleError(`The scheme lends at least ${formatINR(BigInt(c.minAmountPaise))}.`, 'AMOUNT');
+  if (c.maxAmountPaise !== null && p > BigInt(c.maxAmountPaise)) throw new EmiScheduleError(`The scheme lends at most ${formatINR(BigInt(c.maxAmountPaise))}.`, 'AMOUNT');
   const round = (r: Rational) => roundR(r, c.rounding.mode, c.rounding.tieBreak);
   const { a, b } = monthlyRate(c);
   const e = round(exactEmi(p, a, b, n));
-  const dates = dueDates(c, terms.disbursedOn, n);
+  const { dates, firstMonthStart } = dueDates(c, terms.disbursedOn, n);
 
   // Broken period: from the loan date to the start of the first EMI month (one month before the first due date).
-  const firstMonthStart = addMonthsClamped(dates[0]!, -1);
   const days = dayNo(firstMonthStart) - dayNo(terms.disbursedOn);
-  if (days < 0) throw new EmiScheduleError('The first EMI must be at least one month after the loan date.');
+  // Unreachable for a config the schema accepts (M-4); kept as a guard, never a silent short month.
+  if (days < 0) throw new EmiScheduleError('The first EMI must be at least one month after the loan date.', 'FIRST_EMI_TOO_SOON');
   let bpi = 0n;
   const bp = c.brokenPeriodInterest;
   if (bp.kind !== 'NONE' && days > 0) {
@@ -235,7 +258,7 @@ export function buildEmiSchedule(terms: EmiTerms): EmiSchedule {
   let o = p;
   const instalments: EmiInstalment[] = rows.map((r, i) => {
     if (r.principal < 0n || r.principal > r.opening) {
-      throw new EmiScheduleError('This loan is too small for the scheme’s rounding: an instalment would not repay principal.');
+      throw new EmiScheduleError('This loan is too small for the scheme’s rounding: an instalment would not repay principal.', 'TOO_SMALL_FOR_ROUNDING');
     }
     const extra = i === 0 && bp.kind === 'ADD_TO_FIRST_EMI' ? bpi : 0n;
     const row = { no: i + 1, dueDate: dates[i]!, openingPaise: o, interestPaise: r.interest + extra, principalPaise: r.principal,
