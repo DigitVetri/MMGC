@@ -4,7 +4,7 @@
 // completed report reveals the seed from which anyone re-derives the sample.
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { actionItems, and, auditLog, custodyEvents, eq, goldLotFreezes, goldLots, isNull, lockerAuditItems, lockerAudits, settings } from '@mmgc/db';
+import { actionItems, and, auditLog, custodyEvents, custodyLocations, eq, goldLotFreezes, goldLots, isNull, lockerAuditItems, lockerAudits, settings } from '@mmgc/db';
 import { createTestDb, insertTestGoldLot, moveTestGoldLot, type TestDb } from '@mmgc/db/testing';
 import { auditSeedHash, custodyPhotoS3Key, type AuditSetting } from '@mmgc/domain';
 import { ConflictError, ForbiddenError, createActionItem, type Actor } from '@mmgc/platform';
@@ -13,7 +13,7 @@ import {
   auditMovedLots, cancelAudit, completeAudit, countersignAudit, getAudit, markAuditLotMissing, markAuditLotMoved, rederiveAuditSample, scheduleAuditsWith, startAudit, weighAuditLot,
   type AuditSampleSnapshot,
 } from './audits';
-import { DEFAULT_AUDIT_REPORT_LABELS, auditPopulation, auditReportSheets } from './b-audit-report';
+import { DEFAULT_AUDIT_REPORT_LABELS, auditPopulation, auditReportSheets, auditRunSheet, istDayLabel } from './b-audit-report';
 import { custodyConsistencyViolations, freezeLotInTx } from './core';
 import { createLocation } from './locations';
 
@@ -235,6 +235,8 @@ describe('review fixes: moved lots, missing frozen lots, heavy side, cancel in p
     const sheets = auditReportSheets(done, await auditPopulation(t.db, md.actor, a.id), DEFAULT_AUDIT_REPORT_LABELS, moved);
     const cells = sheets[0]!.data.map((r) => r.map((c) => (c && typeof c === 'object' && 'value' in c ? String(c.value) : '')).join('|'));
     expect(cells).toContain('Moved since the audit was planned');
+    // N1: the date is the lot's last custody event (it may be a later weigh, not the move), and is labelled so.
+    expect(cells).toContain('Lot|Sampled in|Where it is now (custody record)|Last custody event');
     expect(cells.some((c) => c.startsWith(`${lot!.lotNo}|Locker 1|With `))).toBe(true);
     expect(cells.some((c) => c.startsWith(`${lot!.lotNo}|Locker 1|Moved since planned`))).toBe(true);
     expect(await custodyConsistencyViolations(t.db)).toEqual([]);
@@ -285,5 +287,33 @@ describe('review fixes: moved lots, missing frozen lots, heavy side, cancel in p
     expect(l!.frozen).toBe(true);
     expect(await t.db.select().from(goldLotFreezes).where(and(eq(goldLotFreezes.id, w.freezeId!), isNull(goldLotFreezes.unfrozenAt)))).toHaveLength(1);
     expect(await custodyConsistencyViolations(t.db)).toEqual([]);
+  });
+
+  it('R1: a sampled lot moved within the branch (to the counter) since planning: the run sheet says where its record puts it now, and it is weighed there', async () => {
+    const lotId = await lotInLocker();
+    const a = await startedAudit('2026-09-22T04:30:00Z', 16); // 2026-W39
+    const [counter] = await t.db.select({ id: custodyLocations.id, name: custodyLocations.name }).from(custodyLocations)
+      .where(and(eq(custodyLocations.branchId, branchId), eq(custodyLocations.kind, 'COUNTER')));
+    await moveTestGoldLot(t.db, lotId, { locationId: counter!.id, staffId: md.id }, { giverStaffId: locker.id }); // to the counter after planning
+    const it1 = itemFor(a, lotId);
+    expect(it1.locationName).toBe('Locker 1'); // the item keeps the sampled locker
+    const sheet = await auditRunSheet(t.db, dev(locker, 'lk'), a.id);
+    const row = sheet!.lots.find((l) => l.itemId === it1.id)!;
+    // Still in this branch, so not MOVED — but the runner must not send the auditor to Locker 1.
+    expect(row).toMatchObject({ movedTo: null, nowAt: { kind: 'COUNTER', locationName: counter!.name } });
+    // Every other sampled lot is still where it was sampled: no nowAt.
+    expect(sheet!.lots.filter((l) => l.nowAt !== null).map((l) => l.itemId)).toEqual([it1.id]);
+    const r = await weighAuditLot(t.db, dev(locker, 'lk'), { auditItemId: it1.id, weighedGrossGrams: '10.250', photoKeys: photo(lotId, it1.id) });
+    expect(r).toMatchObject({ differenceMg: 0, frozen: false });
+    const [ev] = await t.db.select().from(custodyEvents).where(eq(custodyEvents.id, r.eventId));
+    expect(ev).toMatchObject({ kind: 'AUDIT_WEIGH', fromLocationId: counter!.id, toLocationId: counter!.id });
+  });
+});
+
+describe('report dates', () => {
+  it('istDayLabel uses the month names passed in (the route passes them from messages); IST day: 1 Dec 20:00 UTC = 2 Dec 01:30 IST', () => {
+    const at = new Date('2026-12-01T20:00:00Z');
+    expect(istDayLabel(at)).toBe('2 Dec 2026');
+    expect(istDayLabel(at, ['M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M10', 'M11', 'M12'])).toBe('2 M12 2026');
   });
 });

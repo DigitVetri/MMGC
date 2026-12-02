@@ -345,9 +345,8 @@ export async function markAuditLotMissing(db: DbOrTx, actor: Actor, input: unkno
     const f = await freezeLotInTx(tx, actor, { lotId: item.lotId, cause: 'AUDIT_MISSING', auditItemId: item.id, note: i.note });
     if (f.alreadyFrozen) {
       // The kernel wrote nothing (the lot's open freeze stays): tell the OH and the MDs that the frozen lot is now missing.
-      const [lot] = await tx.select({ lotNo: goldLots.lotNo }).from(goldLots).where(eq(goldLots.id, item.lotId));
       const alert = {
-        kind: 'custody.lotFrozen', entityType: 'gold_lot', entityId: item.lotId, href: `/custody/audits/${a.id}`, params: { lotNo: lot!.lotNo },
+        kind: 'custody.lotFrozen', entityType: 'gold_lot', entityId: item.lotId, href: `/custody/audits/${a.id}`, params: { lotNo: lot.lotNo },
       };
       await createActionItem(tx, { ...alert, assigneeRole: 'OH', branchId: a.branchId, dedupeKey: missingKey(item.id, 'OH') });
       await createActionItem(tx, { ...alert, assigneeRole: 'MD', dedupeKey: missingKey(item.id, 'MD') });
@@ -412,7 +411,12 @@ export interface AuditMovedLot {
   toBranchCode: string | null;
   /** The person holding it (STAFF), or the holder at the location. */
   toStaffName: string | null;
-  movedAt: Date;
+  /**
+   * When the named event was recorded. It is the lot's last custody event when MOVED was recorded, which may be a later
+   * weigh (another branch's audit, a verification weigh) rather than the move itself — so it is shown as the last custody
+   * event, not as the date of the move.
+   */
+  lastEventAt: Date;
 }
 
 /** The audit's MOVED lots (visibility as getAudit: none while its list is hidden). */
@@ -422,7 +426,7 @@ export async function auditMovedLots(db: DbOrTx, actor: Actor, auditId: string):
   const sampledLoc = alias(custodyLocations, 'sampled_loc');
   const rows = await db.select({
     itemId: lockerAuditItems.id, lotNo: goldLots.lotNo, sampledAt: sampledLoc.name, toKind: custodyEvents.toKind, toLocationName: custodyLocations.name,
-    toBranchCode: branches.code, toStaffName: staff.name, movedAt: custodyEvents.createdAt,
+    toBranchCode: branches.code, toStaffName: staff.name, lastEventAt: custodyEvents.createdAt,
   })
     .from(lockerAuditItems)
     .innerJoin(goldLots, eq(goldLots.id, lockerAuditItems.lotId))
@@ -449,7 +453,7 @@ export async function countersignAudit(db: DbOrTx, actor: Actor, input: unknown)
     }
     if (a.startedBy === actor.staffId) throw new TwoPersonViolation('run an audit and countersign it');
     if (a.startedDeviceId === deviceId) throw new ValidationError('Countersign on your own phone, not the phone the audit was run on.');
-    if (a.status === 'IN_PROGRESS' || a.status === 'SCHEDULED') throw new ValidationError('Every sampled lot must be weighed or marked missing before the audit is countersigned.');
+    if (a.status === 'IN_PROGRESS' || a.status === 'SCHEDULED') throw new ValidationError('Every sampled lot must be weighed, marked missing or recorded as moved before the audit is countersigned.');
     if (a.status !== 'AWAITING_COUNTERSIGN' || a.secondPersonId) {
       if (a.secondPersonId === actor.staffId) return;
       throw new ConflictError('This audit has already been countersigned or closed.');

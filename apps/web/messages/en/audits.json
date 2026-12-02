@@ -93,6 +93,9 @@
   "run": {
     "lotOf": "Lot {index} of {total} still to check",
     "inLocker": "In {name}",
+    "sampledIn": "Sampled in {name}",
+    "nowAt": "Now at {name} (moved after the audit was planned)",
+    "nowAtHint": "Weigh it where its custody record puts it now.",
     "reference": "Reference: gross {gross} · net {net}",
     "toleranceUnset": "The MDs have not set a weight tolerance yet, so any difference freezes the lot.",
     "weighLabel": "Weigh lot {lotNo}",
@@ -109,6 +112,7 @@
     "save": "Save the weight",
     "whereLooked": "Not found? Say where you looked",
     "notFoundHint": "The lot is frozen at once and the OH and MDs are told.",
+    "notFoundHintNowAt": "Its record puts it at {name}: look there first. If it is not there, the lot is frozen at once and the OH and MDs are told.",
     "notFound": "Not found",
     "notFoundConfirm": "Yes, it is not here",
     "allRecorded": "Every lot is recorded. The second person countersigns next.",
@@ -161,7 +165,7 @@
     "moved": {
       "title": "Moved since the audit was planned",
       "sampledIn": "Sampled in {name}",
-      "now": "Now {place}, since {date}"
+      "now": "Now {place} · last custody event {date}"
     }
   },
   "excel": {
@@ -193,11 +197,25 @@
     "movedSection": "Moved since the audit was planned",
     "sampledIn": "Sampled in",
     "whereNow": "Where it is now (custody record)",
-    "movedOn": "Moved on",
+    "lastEventOn": "Last custody event",
     "placeAt": "{name} ({branch})",
     "placeWith": "With {name}",
     "placeCustomer": "Returned to the customer",
-    "placeInstitution": "At an institution"
+    "placeInstitution": "At an institution",
+    "months": [
+      "Jan",
+      "Feb",
+      "Mar",
+      "Apr",
+      "May",
+      "Jun",
+      "Jul",
+      "Aug",
+      "Sep",
+      "Oct",
+      "Nov",
+      "Dec"
+    ]
   },
   "place": {
     "at": "at {name} ({branch})",

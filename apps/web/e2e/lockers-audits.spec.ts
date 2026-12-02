@@ -9,7 +9,7 @@
 // driven now. E removes the route mock once the real upload lands.
 import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
-import { and, createDb, eq, goldLotFreezes, goldLots, lockerAudits, branches, staff } from '@mmgc/db';
+import { and, createDb, custodyLocations, eq, goldLotFreezes, goldLots, lockerAudits, branches, staff } from '@mmgc/db';
 import { moveTestGoldLot } from '@mmgc/db/testing';
 import { custodyPhotoS3Key } from '@mmgc/domain';
 import { E2E_DATABASE_URL, E2E_LOOKUP_KEY } from './env';
@@ -71,6 +71,7 @@ test('lockers and a surprise audit: MD adds lockers, locker1 audits on a phone (
     const light = await seedBookedLotAt(db, { at: 'LOCKER', lockerCode: codeA });
     const ok = await seedBookedLotAt(db, { at: 'LOCKER', lockerCode: codeB });
     const away = await seedBookedLotAt(db, { at: 'LOCKER', lockerCode: codeB });
+    const shelved = await seedBookedLotAt(db, { at: 'LOCKER', lockerCode: codeB });
     await seedStage4Settings(db, { 'custody.audit': AUDIT_E2E });
 
     // The MD opens locker A: the lot is listed with its weight; a locker holding gold cannot be switched off.
@@ -92,6 +93,10 @@ test('lockers and a surprise audit: MD adds lockers, locker1 audits on a phone (
     const [runner] = await db.select().from(staff).where(eq(staff.mobile, E2E.runner.mobile));
     const [locker1] = await db.select().from(staff).where(eq(staff.mobile, E2E.locker1.mobile));
     await moveTestGoldLot(db, away.lotId, { staffId: runner!.id }, { giverStaffId: locker1!.id });
+    // …and another is re-shelved within the branch (locker B → locker A): still here, so it is weighed where it is now.
+    const [lockerA] = await db.select().from(custodyLocations).where(and(eq(custodyLocations.branchId, ho!.id), eq(custodyLocations.code, codeA)));
+    const [md1] = await db.select().from(staff).where(eq(staff.mobile, E2E.md1.mobile));
+    await moveTestGoldLot(db, shelved.lotId, { locationId: lockerA!.id, staffId: md1!.id }, { giverStaffId: locker1!.id });
 
     // 4. locker1 on a phone: "due by" only, then start → one lot per screen.
     const lk = await signedIn(browser, E2E.locker1, true);
@@ -112,6 +117,14 @@ test('lockers and a surprise audit: MD adds lockers, locker1 audits on a phone (
         await lk.getByRole('button', { name: 'Record as moved' }).click();
         await expect(lk.getByText(`Lot ${lotNo} saved as moved since the audit was planned. The OH will check it.`).or(allDone)).toBeVisible();
         continue;
+      }
+      if (lotNo === shelved.lotNo) {
+        // R1: both places — where it was sampled, and where its record puts it now.
+        const nowAt = lk.getByTestId('audit-now-at');
+        await expect(nowAt.getByText(`Sampled in Audit locker B ${run}`)).toBeVisible();
+        await expect(nowAt.getByText(`Now at Audit locker A ${run} (moved after the audit was planned)`)).toBeVisible();
+        await expect(lk.getByText(`In Audit locker B ${run}`, { exact: true })).toHaveCount(0);
+        await expect(lk.getByText(`Its record puts it at Audit locker A ${run}: look there first.`, { exact: false })).toBeVisible();
       }
       const ref = /gross ([\d,]+\.\d{3}) g/.exec((await lk.getByText(/^Reference: gross/).textContent()) ?? '')![1]!.replace(/,/g, '');
       await lk.getByLabel('Photos of the whole lot').setInputFiles({ name: 'lot.png', mimeType: 'image/png', buffer: PNG });
@@ -135,6 +148,7 @@ test('lockers and a surprise audit: MD adds lockers, locker1 audits on a phone (
     expect(frozen).toMatchObject({ frozen: true, location: 'LOCKER', locationId: light.locationId });
     expect((await db.select().from(goldLotFreezes).where(eq(goldLotFreezes.lotId, light.lotId)))[0]).toMatchObject({ cause: 'AUDIT_MISMATCH', differenceMg: -50 });
     expect((await db.select().from(goldLots).where(eq(goldLots.id, ok.lotId)))[0]!.frozen).toBe(false);
+    expect((await db.select().from(goldLots).where(eq(goldLots.id, shelved.lotId)))[0]).toMatchObject({ frozen: false, location: 'LOCKER', locationId: lockerA!.id });
 
     // 5. Compliance countersigns on their own device; the audit completes and the seed is revealed.
     const cp = await signedIn(browser, E2E.compliance);
@@ -152,7 +166,7 @@ test('lockers and a surprise audit: MD adds lockers, locker1 audits on a phone (
     await expect(cp.getByRole('listitem').filter({ hasText: ok.lotNo }).getByText('Matches')).toBeVisible();
     // The moved lot: its own section, where the custody record puts it now; no freeze.
     await expect(cp.getByTestId('audit-moved').getByText(away.lotNo)).toBeVisible();
-    await expect(cp.getByTestId('audit-moved').getByText(new RegExp(`^Now with ${E2E.runner.name}, since `))).toBeVisible();
+    await expect(cp.getByTestId('audit-moved').getByText(new RegExp(`^Now with ${E2E.runner.name} · last custody event `))).toBeVisible();
     expect((await db.select().from(goldLots).where(eq(goldLots.id, away.lotId)))[0]!.frozen).toBe(false);
     // The population behind the seed is shown once revealed, and the sample re-derives from it.
     await expect(cp.getByTestId('audit-rederived')).toHaveText('Matches the lots audited');

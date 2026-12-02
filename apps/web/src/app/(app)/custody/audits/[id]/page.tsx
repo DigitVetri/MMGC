@@ -33,7 +33,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
     auditRunSheet(db, user.actor, id), auditActions(db, user.actor, id), listBranches(db), auditPopulation(db, user.actor, id),
     auditMovedLots(db, user.actor, id),
   ]);
-  const moved = movedLots.map((m) => ({ ...m, movedOn: istDay(m.movedAt) }));
+  const moved = movedLots.map((m) => ({ ...m, lastEventOn: istDay(m.lastEventAt) }));
   const branch = branches.find((b) => b.id === audit.branchId);
   const recorded = audit.items?.filter((i) => i.result !== null).length ?? 0;
   return (

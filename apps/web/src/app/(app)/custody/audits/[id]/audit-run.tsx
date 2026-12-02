@@ -89,7 +89,9 @@ function WeighForm({ auditId, item, referenceGrossMg, toleranceMg, onSubmitted }
   );
 }
 
-function MissingForm({ auditId, item, onSubmitted }: { auditId: string; item: AuditItemRow; onSubmitted: (itemId: string) => void }) {
+function MissingForm({ auditId, item, nowAt, onSubmitted }: {
+  auditId: string; item: AuditItemRow; nowAt: AuditRunLot['nowAt']; onSubmitted: (itemId: string) => void;
+}) {
   const t = useTranslations('audits.run');
   const tc = useTranslations('common');
   const { state, pending, onSubmit } = useFormAction(markMissingAction, IDLE as ActionState);
@@ -98,7 +100,10 @@ function MissingForm({ auditId, item, onSubmitted }: { auditId: string; item: Au
     <form method="post" onSubmit={(e) => { onSubmitted(item.id); onSubmit(e); }} className="space-y-3 rounded-lg border border-line p-3">
       <input type="hidden" name="auditId" value={auditId} />
       <input type="hidden" name="auditItemId" value={item.id} />
-      <Field label={t('whereLooked')} htmlFor={`m-${item.id}`} hint={t('notFoundHint')} error={fe.note}>
+      <Field
+        label={t('whereLooked')} htmlFor={`m-${item.id}`} error={fe.note}
+        hint={nowAt ? t('notFoundHintNowAt', { name: nowAt.locationName }) : t('notFoundHint')}
+      >
         <Textarea id={`m-${item.id}`} name="note" rows={2} />
       </Field>
       <ConfirmButton resetKey={item.id} pending={pending} label={t('notFound')} confirmLabel={t('notFoundConfirm')} cancelLabel={tc('cancel')} />
@@ -168,7 +173,18 @@ export function AuditRunner({ auditId, items, sheet }: { auditId: string; items:
           <div className="space-y-1">
             <p className="text-sm text-muted tabular-nums">{t('lotOf', { index: idx + 1, total: open.length })}</p>
             <h2 id="audit-lot" className="font-mono text-3xl font-semibold">{current.lotNo}</h2>
-            <p className="text-sm">{t('inLocker', { name: current.locationName })}</p>
+            {ref?.nowAt ? (
+              // Moved within the branch after the audit was planned (to the counter or another locker): both places.
+              <div className="space-y-2" data-testid="audit-now-at">
+                <p className="text-sm text-muted">{t('sampledIn', { name: current.locationName })}</p>
+                <Alert tone="warn">
+                  <span className="block font-medium">{t('nowAt', { name: ref.nowAt.locationName })}</span>
+                  <span className="block">{t('nowAtHint')}</span>
+                </Alert>
+              </div>
+            ) : (
+              <p className="text-sm">{t('inLocker', { name: current.locationName })}</p>
+            )}
             {ref && <p className="text-base tabular-nums">{t('reference', { gross: formatGrams(ref.referenceGrossMg), net: formatGrams(ref.referenceNetMg) })}</p>}
           </div>
           {ref?.movedTo ? (
@@ -176,7 +192,7 @@ export function AuditRunner({ auditId, items, sheet }: { auditId: string; items:
           ) : (
             <>
               <WeighForm key={current.id} auditId={auditId} item={current} referenceGrossMg={ref?.referenceGrossMg ?? 0} toleranceMg={sheet.toleranceMg} onSubmitted={setLastSent} />
-              <MissingForm key={`m:${current.id}`} auditId={auditId} item={current} onSubmitted={setLastSent} />
+              <MissingForm key={`m:${current.id}`} auditId={auditId} item={current} nowAt={ref?.nowAt ?? null} onSubmitted={setLastSent} />
             </>
           )}
           {open.length > 1 && (
@@ -230,7 +246,7 @@ export function CancelAuditForm({ auditId }: { auditId: string }) {
 const RESULT_TONE = { MATCH: 'ok', MISMATCH: 'danger', MISSING: 'danger', MOVED: 'warn' } as const;
 
 export function AuditReport({ audit, population, moved }: {
-  audit: AuditDetail; population: AuditPopulation | null; moved: (AuditMovedLot & { movedOn: string })[];
+  audit: AuditDetail; population: AuditPopulation | null; moved: (AuditMovedLot & { lastEventOn: string })[];
 }) {
   const t = useTranslations('audits');
   const place = usePlaceText();
@@ -262,7 +278,7 @@ export function AuditReport({ audit, population, moved }: {
                 <li key={m.itemId} className="px-3 py-2 text-sm">
                   <span className="font-mono font-medium">{m.lotNo}</span>
                   <span className="block text-xs text-muted">{t('report.moved.sampledIn', { name: m.sampledAt })}</span>
-                  <span className="block">{t('report.moved.now', { place: place({ kind: m.toKind, locationName: m.toLocationName, branchCode: m.toBranchCode, staffName: m.toStaffName }), date: m.movedOn })}</span>
+                  <span className="block">{t('report.moved.now', { place: place({ kind: m.toKind, locationName: m.toLocationName, branchCode: m.toBranchCode, staffName: m.toStaffName }), date: m.lastEventOn })}</span>
                 </li>
               ))}
             </ul>

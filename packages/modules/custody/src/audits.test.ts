@@ -144,7 +144,7 @@ describe('scheduleAudits', () => {
   });
 
   it('countersign: refused before every lot is recorded; never by the auditor (service) — the DB refuses it too', async () => {
-    await expect(countersignAudit(t.db, dev(oh, 'oh'), { auditId })).rejects.toThrow(/weighed or marked missing/);
+    await expect(countersignAudit(t.db, dev(oh, 'oh'), { auditId })).rejects.toThrow(/weighed, marked missing or recorded as moved/);
     await expect(countersignAudit(t.db, dev(locker, 'l9'), { auditId })).rejects.toBeInstanceOf(ForbiddenError);
     // An audit started by someone holding both roles: they still cannot countersign their own audit.
     const both = await scheduleAuditsWith(t.db, new Date('2026-11-17T04:30:00Z'), { ...first, newAuditId: ids(5) });

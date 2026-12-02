@@ -16,6 +16,12 @@ export interface AuditRunLot {
   referenceNetMg: number;
   /** Where the custody record puts the lot when it is no longer at a counter / locker of the audit's branch (null = here). */
   movedTo: { kind: 'COUNTER' | 'LOCKER' | 'STAFF' | 'INSTITUTION' | 'CUSTOMER'; locationName: string | null; branchCode: string | null; staffName: string | null } | null;
+  /**
+   * Where the custody record puts the lot when it is still at a counter / locker of the audit's branch but not the one it
+   * was sampled in (moved to the counter or re-shelved after the audit was planned): the auditor weighs it there. Null when
+   * it is where it was sampled, or when it has left the branch (movedTo).
+   */
+  nowAt: { kind: 'COUNTER' | 'LOCKER'; locationName: string } | null;
 }
 
 export interface AuditRunSheet {
@@ -32,6 +38,7 @@ export async function auditRunSheet(db: DbOrTx, actor: Actor, auditId: string): 
   const rows = a.items.length
     ? await db.select({
       itemId: lockerAuditItems.id, referenceGrossMg: goldLots.referenceGrossMg, referenceNetMg: goldLots.referenceNetMg, location: goldLots.location,
+      sampledLocationId: lockerAuditItems.locationId, locationId: goldLots.locationId,
       locationName: custodyLocations.name, locationKind: custodyLocations.kind, branchId: custodyLocations.branchId, branchCode: branches.code, staffName: staff.name,
     })
       .from(lockerAuditItems).innerJoin(goldLots, eq(goldLots.id, lockerAuditItems.lotId))
@@ -42,10 +49,12 @@ export async function auditRunSheet(db: DbOrTx, actor: Actor, auditId: string): 
     : [];
   const s = await custodySettings(db);
   const lots = rows.map((r) => {
-    const here = (r.location === 'COUNTER' || r.location === 'LOCKER') && r.branchId === a.branchId;
+    // At a counter / locker of the audit's branch (the kind), or null when the record puts it anywhere else.
+    const hereAt = (r.location === 'COUNTER' || r.location === 'LOCKER') && r.branchId === a.branchId ? r.location : null;
     return {
       itemId: r.itemId, referenceGrossMg: r.referenceGrossMg, referenceNetMg: r.referenceNetMg,
-      movedTo: here ? null : { kind: r.location, locationName: r.locationName, branchCode: r.branchCode, staffName: r.staffName },
+      movedTo: hereAt ? null : { kind: r.location, locationName: r.locationName, branchCode: r.branchCode, staffName: r.staffName },
+      nowAt: hereAt && r.locationId !== r.sampledLocationId ? { kind: hereAt, locationName: r.locationName ?? '—' } : null,
     };
   });
   return { lots, toleranceMg: s.weightToleranceMg, toleranceUnset: !s.toleranceSet };
@@ -128,7 +137,10 @@ export interface AuditReportLabels {
   movedSection: string;
   sampledIn: string;
   whereNow: string;
-  movedOn: string;
+  /** The date column of the MOVED section: the last custody event of the lot (AuditMovedLot.lastEventAt). */
+  lastEventOn: string;
+  /** Short month names, January first (the dates in the report: "1 Dec 2026"). */
+  months: readonly string[];
   /** Where a MOVED lot is now: a counter / locker (with its branch), a person, the customer, an institution. */
   place: { at: string; with: string; customer: string; institution: string };
   lotId: string;
@@ -147,15 +159,15 @@ export const DEFAULT_AUDIT_REPORT_LABELS: AuditReportLabels = {
   lot: 'Lot', locker: 'Locker', result: 'Result',
   results: { MATCH: 'Matches', MISMATCH: 'Differs — frozen', MISSING: 'Not found — frozen', MOVED: 'Moved since planned', NONE: 'Not recorded' },
   differenceMg: 'Difference (mg)', countersigned: 'Countersigned', movedSection: 'Moved since the audit was planned', sampledIn: 'Sampled in',
-  whereNow: 'Where it is now (custody record)', movedOn: 'Moved on',
+  whereNow: 'Where it is now (custody record)', lastEventOn: 'Last custody event',
+  months: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
   place: { at: '{name} ({branch})', with: 'With {name}', customer: 'Returned to the customer', institution: 'At an institution' }, lotId: 'Lot id', rank: 'sha256(seed:lot id)', inSample: 'Sampled', yes: 'Yes', no: 'No',
 };
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-/** "1 Dec 2026" (IST). */
-export function istDayLabel(at: Date): string {
+/** "1 Dec 2026" (IST), with the month names the caller passes (the route's, from messages). */
+export function istDayLabel(at: Date, months: readonly string[] = DEFAULT_AUDIT_REPORT_LABELS.months): string {
   const [y, m, d] = todayIST(at).split('-').map(Number) as [number, number, number];
-  return `${d} ${MONTHS[m - 1]} ${y}`;
+  return `${d} ${months[m - 1] ?? m} ${y}`;
 }
 
 /** Where a MOVED lot is now, in words ({name} / {branch} filled from the record). */
@@ -196,8 +208,8 @@ export function auditReportSheets(
     ...(moved.length ? [
       [],
       [bold(l.movedSection)],
-      [l.lot, l.sampledIn, l.whereNow, l.movedOn].map(bold),
-      ...moved.map((m) => [{ value: m.lotNo }, { value: m.sampledAt }, { value: movedPlaceText(m, l.place) }, { value: istDayLabel(m.movedAt) }]),
+      [l.lot, l.sampledIn, l.whereNow, l.lastEventOn].map(bold),
+      ...moved.map((m) => [{ value: m.lotNo }, { value: m.sampledAt }, { value: movedPlaceText(m, l.place) }, { value: istDayLabel(m.lastEventAt, l.months) }]),
     ] : []),
   ];
   const sheets: Sheet<Buffer>[] = [{ data: report, sheet: l.sheetReport, columns: [{ width: 28 }, { width: 22 }, { width: 26 }, { width: 16 }, { width: 14 }] }];
