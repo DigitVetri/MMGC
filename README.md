@@ -99,6 +99,21 @@ This compose file is for local / VPS-dev use. It binds web to `127.0.0.1:3200` a
 - **Database:** migrations 0015–0019. 0018 adds the opening anchor of imported loans, the loan-documents outbox (`loan_document_jobs`) and unique business references on payouts (`request_round`), booked loans (one per appraisal) and disbursal postings. 0019 (final review) adds the customer's saved UPI ids (KYC vault), the payment proof rule (uploaded by the preparer, never the checker), one live payout per UTR, one opening-balance posting per loan event, one generated document per loan and kind, and freezes a booked loan's terms. **0019 has no backfill:** it needs a database with no Stage 3a payouts, opening-balance postings or test loans — reset dev / staging / E2E databases before migrating (production holds no Stage 3a rows yet).
 - **Worker job** `ledger.opening-balances`: "Post opening balances" on the Ledger page queues a run; the worker posts each imported loan in its own short transaction and the page shows the progress.
 
+## Stage 4: gold custody
+
+- **Settings an MD must choose before custody alerts and audits run** (no defaults; each unset one is an MD item in My actions, closed once saved; Settings → Custody):
+  - `custody.weightToleranceMg` — the weight tolerance in mg. **Unset reads 0 mg**: hand-overs keep working and any difference freezes the lot (decision 28 Nov); the screens say so.
+  - `custody.handoverAlert` (reminders and the OH alert for unreceived hand-overs) and `custody.counterToLocker` (gold left at the counter) — until set, no escalation.
+  - `custody.unfreeze` — **unfreezing is refused** until set.
+  - `custody.audit` — **no surprise audits are created** until set; `custody.openingLots` — opening lots of imported gold loans are refused until set (asked for once such a loan waits).
+  - `custody.transitAlert` — gold in transit is listed on the board but raises no alert until set (`sla.hours.goldInTransit` is no longer read); `custody.runnerLocation` — **runner legs are refused** (and offline steps wait on the phone) until set; `custody.syncConflict` — unset freezes the lot on an offline conflict (fail closed).
+  - `insurance.check` — the daily check records "setting not set" until set.
+  The open questions behind each are in `docs/decisions-2026-11-28-later-stages.md` → "Open questions for MMGC (Stage 4)".
+- **Uploads and the reverse proxy:** `/custody/photos` (hand-over, audit, verification and flag photos) and `/custody/insurance/upload` (policy documents) take up to 10 MB each (about 10.3 MB with the form). Both are left out of the Next proxy (path boundary) and count bytes themselves; the nginx `client_max_body_size 21m` above covers them. `/custody/sync` (the runner's queued steps, JSON, at most 50 a call) stays inside the proxy.
+- **Service worker (runner phones):** `/sw.js` is registered from `/field` with scope `/`, but caches only the `/field` page and `/_next/static` build files — never an API, route handler, redirect, error or other-origin response, and nothing with customer data. Serve `/sw.js` from the app origin (no CDN rewrite) so the scope stays valid; a new deploy takes over on the next reload. Sign-out sends any queued runner steps first, removes the phone's field data, and tells the worker to forget `/field`; unsent steps stay on the phone for their owner (another person cannot use the field app there until they are sent).
+- **Worker jobs:** `custody-handover-watch` and `custody-transit-watch` (every 5 minutes), `custody-audit-watch` (hourly at :20) and `insurance-check` (06:00 IST).
+- **Database:** migrations 0020–0023 (0023: a weighed surprise-audit result must be at the audit's branch). The custody record is append-only and guarded in the database; `custodyConsistencyViolations` (in `@mmgc/custody/kernel`) is checked after every E2E run.
+
 ## Production notes
 
 - **Storage:** use AWS S3 with the buckets (`S3_BUCKET_FILES`, `S3_BUCKET_BACKUPS`) pre-provisioned and **versioning enabled**. Leave `S3_ENDPOINT` unset and give the app an IAM identity limited to those buckets.
