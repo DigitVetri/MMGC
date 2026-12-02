@@ -6,7 +6,7 @@ import * as custody from './index';
 const STUBS: Record<'a' | 'b' | 'c' | 'd', string[]> = {
   a: [], // track A: every function implemented (hand-overs, freeze / unfreeze, lots, search, photos, handover-watch)
   b: [], // track B: every function implemented (locations, audits, audit-watch, opening)
-  c: ['recordCheckpoint', 'listInTransit', 'syncOfflineActions', 'resolveSyncConflict', 'listMyCarriedLots', 'runTransitWatch'],
+  c: [], // track C: every function implemented (checkpoints, transit, sync, conflicts, transit-watch)
   d: ['goldPosition', 'positionLots', 'exportPosition', 'savePolicy', 'withdrawPolicy', 'listPolicies', 'uploadPolicyFile', 'policyFileLocation',
     'runInsuranceCheck', 'checkTransitCover'],
 };
