@@ -5,7 +5,7 @@
 //   unfreeze closes (R2); the same freeze carries one custody.lotFrozen item per role.
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { actionItems, and, eq, insuranceChecks, isNull } from '@mmgc/db';
+import { actionItems, and, createDb, eq, goldLotFreezes, insuranceChecks, isNull } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { custodyPhotoS3Key, todayIST } from '@mmgc/domain';
 import { newDeviceId, type Actor } from '@mmgc/platform';
@@ -187,4 +187,53 @@ describe('settings (plan §3.6): every required custody setting MMGC has not cho
       await t3.drop();
     }
   });
+});
+
+describe('lock order across tracks (plan §3.3): a receipt, an audit weigh and a staff flag on one lot at once never deadlock', () => {
+  it('three people on three connections, repeated: no deadlock (40P01); every outcome is a result or a plain refusal; the custody record stays consistent', async () => {
+    const t4 = await createTestDb();
+    try {
+      const cw = await setupCustodyWorld(t4.db);
+      await setTolerance(t4.db, 0);
+      await saveSetting(t4.db, 'custody.runnerLocation', { whenUnavailable: 'REFUSE' });
+      const NO_GEO = { status: 'NOT_REQUIRED' as const };
+      const { weighAuditLot } = await import('./audits');
+      const { flagLot } = await import('./freeze');
+      const { moveTestGoldLot } = await import('@mmgc/db/testing');
+      const conns = [createDb(t4.url, { max: 1 }), createDb(t4.url, { max: 1 }), createDb(t4.url, { max: 1 })];
+      try {
+        for (let round = 0; round < 6; round++) {
+          const lot = await lotAtCounter(t4.db, cw);
+          await moveTestGoldLot(t4.db, lot.id, { locationId: cw.locker1Id, staffId: cw.locker1.id }, { giverStaffId: cw.appraiser.id });
+          // locker1 hands it to locker2 (same branch, locker to locker); locker2 also runs a surprise audit that sampled it.
+          const h = await startHandover(t4.db, cw.locker1.actor, {
+            lotId: lot.id, purpose: 'TRANSFER', to: { kind: 'LOCATION', locationId: cw.locker2Id, staffId: cw.locker2.id, role: null }, geo: NO_GEO,
+          });
+          const itemId = await startedAuditItem(t4.db, cw, lot.id, cw.locker2);
+          const ops = [
+            () => receiveHandover(conns[0]!.db, cw.locker2.actor, { handoverId: h.handoverId, weighedGrossGrams: '10.250', photoKeys: photo(lot.id, h.handoverId), geo: NO_GEO }),
+            () => weighAuditLot(conns[1]!.db, cw.locker2.actor, { auditItemId: itemId, weighedGrossGrams: round % 2 ? '10.250' : '10.200', photoKeys: photo(lot.id, itemId) }),
+            () => flagLot(conns[2]!.db, cw.oh.actor, { lotId: lot.id, note: 'Pouch seal looks different' }),
+          ];
+          const order = round % 3 === 0 ? ops : round % 3 === 1 ? [ops[2]!, ops[0]!, ops[1]!] : [ops[1]!, ops[2]!, ops[0]!];
+          const settled = await Promise.allSettled(order.map((f) => f()));
+          for (const s of settled) {
+            if (s.status === 'rejected') {
+              const err = s.reason as { code?: string; cause?: { code?: string }; name?: string; message?: string };
+              expect(err.code ?? err.cause?.code, String(err.message)).not.toBe('40P01');
+              expect(['ConflictError', 'ValidationError', 'ForbiddenError', 'NotFoundError'], String(err.message)).toContain(err.name);
+            }
+          }
+          const freezes = await t4.db.select().from(goldLotFreezes).where(and(eq(goldLotFreezes.lotId, lot.id), isNull(goldLotFreezes.unfrozenAt)));
+          expect(freezes.length).toBeLessThanOrEqual(1);
+          expect(freezes.length).toBe(1); // the staff flag always lands (on its own or on the open freeze)
+        }
+        expect(await custodyConsistencyViolations(t4.db)).toEqual([]);
+      } finally {
+        for (const c of conns) await c.pool.end();
+      }
+    } finally {
+      await t4.drop();
+    }
+  }, 120_000);
 });
