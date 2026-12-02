@@ -129,3 +129,17 @@ test('the audit page shows the nightly check instead of walking the chain', asyn
   await expect(page.getByText(/Nightly audit check on .*: no tampering found\./)).toBeVisible();
   await sql(`DELETE FROM system_job_runs WHERE job = 'audit.verify'`); // leave the page as other specs expect it
 });
+
+test('Stage 4: /sw.js (the runner phones\' service worker) is served from the app as JavaScript with the security headers, and caches no personal data', async ({ page }) => {
+  const res = await page.request.get('/sw.js');
+  expect(res.status()).toBe(200);
+  const h = res.headers();
+  expect(h['content-type']).toMatch(/javascript/);
+  expect(h['x-content-type-options']).toBe('nosniff');
+  expect(h['x-frame-options']).toBe('DENY');
+  expect(h['content-security-policy']).toContain("default-src 'self'");
+  // The worker's own rules: only /field and the build's static files are kept on the phone (sw.test.ts covers each case).
+  const body = await res.text();
+  expect(body).toContain("'/field'");
+  expect(body).toContain('/_next/static/');
+});

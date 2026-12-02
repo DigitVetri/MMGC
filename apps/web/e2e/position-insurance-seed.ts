@@ -17,7 +17,7 @@ export async function withE2eDb<T>(fn: (db: Db) => Promise<T>): Promise<T> {
 }
 
 /** An approved 916 rate for today (₹6,000.00 / g) unless one exists. */
-async function ensureTodayRate(db: Db): Promise<void> {
+export async function ensureTodayRate(db: Db): Promise<void> {
   const today = todayIST();
   const has = await db.select({ id: goldRates.id }).from(goldRates).where(and(eq(goldRates.rateDate, today), eq(goldRates.purity, 916), eq(goldRates.status, 'APPROVED')));
   if (has.length) return;
