@@ -58,7 +58,7 @@ Product-owner answers to the Stage 4 (gold custody) open questions (`s4-open-que
 - 2.6 The 14 roles are still to be confirmed with MMGC; the current list stays.
 - 2.7 Flagged customers (KYC incomplete or not verified): **Block** new loans (`customers.flaggedLoanPolicy` = BLOCK, saved by the bootstrap).
 
-**Interest and penal (scheme fields)** — MMGC's standard choices; the scheme editor offers them as one "Use MMGC standard" button (never preselected); seeds and E2E use them.
+**Interest and penal (scheme fields)** — the provisional standard choices (waiting for MMGC); the scheme editor offers them as one "Use the provisional standard" button (never preselected); seeds and E2E use them.
 - 3.1 Penal runs from the end of the grace days (GRACE_END). 3.2 One month = a calendar month from the loan date. 3.3 A loan dated the 29th–31st uses the last day of a shorter month (as built). 3.4 Interest falls due on the loan day each month. 3.5 Rounding once on the total (PER_STATEMENT). 3.6 An exact half rounds to even. 3.7 "Both days charged" with a part-month threshold above 1 day: 15 Jan → 15 Feb = 32 days, the scheme's normal rule (as built). 3.8 Minimum days on closing = interest for the minimum period − interest already charged (as built).
 - 3.9 After the tenure ends, overdue interest is charged at **a higher rate**; the rate is TBC — a required scheme field with no default (to be added with the servicing engine; until then no scheme can say it).
 
@@ -150,3 +150,59 @@ setting or scheme field with **no default** (the feature waits for an MD), or it
 - A scheme-choice reason is required only when a recommendation exists and another scheme is chosen (product owner, 30 Nov) — recorded.
 - When no GOLD_LOAN document checklist is set up, a request can still be submitted (none required). Should a gold loan be refused until MMGC sets up its checklist (Settings → Document checklists)?
 - Flagged customers (Aadhaar not verified, imported and not yet checked): the MD chooses Block or Warn in Settings; until then such loans are refused.
+
+## Decisions 3 Dec 2026 (product owner) — applied in Stage 3b integration
+
+- **One MD changes money settings alone, live at once** (no second-MD confirmation): an MD's gold rate is approved at once; an MD assigns an imported loan's scheme and it applies at once. Every MD is told in My actions. Accounts / OH gold-rate proposals still need an MD who is not the proposer. Correction requests (OPENING_CORRECTION) keep their approval (they change one loan's figures, not a setting).
+- **No cheques** as a payment mode anywhere (cash, UPI, bank transfer). A cancelled cheque stays only as a KYC proof of the bank account.
+- **One company** (AP, GRC, MAX are brands); **Excel only** (no Google Sheets); **renewal = a new loan number linked to the old one**.
+
+## Open questions for MMGC (Stage 3b)
+
+Each is a required setting or scheme field with no default (the feature refuses with a plain message until an MD sets it), or a rule built on the recommended option and listed here to confirm.
+
+**Payments**
+- UTR checks: post a UPI / bank payment at once, or hold it until Accounts confirm the bank statement? (built: post at once) — A-3.
+- Cash receipts block: per receipt, or all cash from one person in a day? (built: per receipt) — `cash.limits`.
+- Refund modes for customer credit: own bank / UPI only, or also cash? — CREDIT_REFUND payout.
+- Receipt and WhatsApp receipt wording, English and Tamil (receipts print "DRAFT wording" until an MD publishes a FINAL template) — template `PAYMENT_RECEIPT`.
+- MMGC's UPI id for the receipt QR — `payments.upiVpa`.
+- Interest income at month end as well as at payments (**CA**) — `ledger.interestRecognition`.
+- Who raises a counter refund the customer asked for (Accounts / OH today) — S-10.
+- Opening-balance correction: who raises / approves (placeholder: Accounts or MD raises, another MD approves) and how its interest is charged — chain `OPENING_CORRECTION`, `servicing.openingCorrection`.
+
+**Top-up and renewal**
+- Top-up: keep the maturity or restart the tenure; minimum days on the topped-up amount — `servicing.topUp`.
+- Top-up takes the penal due from the payout as well as the interest (built) — S-2.
+- Renewal: which schemes; old loan under the closing rules; renewal day charged on one loan or both — `servicing.renewal.scheme`, `servicing.renewal.oldLoanClosingRules`, `servicing.renewal.renewalDayInterest`.
+- Approval limit for top-ups / renewals (built: the gold-loan OH limit) — `approval.limits`.
+
+**Part release and closing**
+- Part release approval (placeholder: one OH step) and the payment rule (built: the kept jewels must cover what is still owed; LTV on principal only — or principal + interest?) — chain `LOAN_PART_RELEASE`.
+- Closing: the rounding difference a closing may clear to the rounding account (₹0 = none) — `closing.roundingTolerancePaise`.
+- Closing quote valid for its day only; hand-back witness = another staff member of the branch on their own phone (built) — C-4, C-5.
+
+**Gold purchase**
+- Deductions (each % or fixed), and whether stone / purity deductions apply when the appraisal already measured them — `purchase.deductions`, S-8.
+- A loan larger than the gold's net value: refuse, or the customer pays the difference — `purchase.shortfall`.
+- Deductions in the books: lower price or fee income (**CA**) — `purchase.deductionAccounting`.
+- Buying rate: the loans' approved rate, or a separate buying rate — `purchase.rateBasis`.
+- One MD or two MDs approve a purchase (placeholder: one MD who did not raise it) — chain `GOLD_PURCHASE`.
+- Consent-form wording, English and Tamil — template `PURCHASE_CONSENT`.
+
+**EMI loans**
+- Percentage late charge: how a part month is counted (refused until set) — scheme field `lateCharge`.
+- Foreclosure "interest to the foreclosure date" between EMI dates: by days on the outstanding principal or the whole month (refused between EMI dates until set) — scheme field `foreclosure`.
+- Bike / car limit as a % of the vehicle's value, or the scheme maximum only — scheme `maxAmountPaise`.
+- Processing / documentation fee, insurance, GST on EMI loans (**CA**) — not built.
+- Hypothecation on the RC before payout or tracked after (built: after) — vehicle record.
+
+**Auto-approval policies**
+- Which policies and numbers to start with (none exist until an MD saves one) — `/admin/policies`.
+- "No overdue" over N months for a loan younger than N months (built: not proven clean, people decide); only this loan or every loan of the customer (built: this loan); "KYC verified" also refuses an expired document? — F-6, F-7, F-8.
+- Daily report time and recipients (placeholder 08:00, OH and every MD) — `policies.dailyReportTime`.
+
+**Engine rules to confirm (CA)**
+- A due paid in full on its date counts as paid when the dues fall at the calendar month end (two rare configurations) — S-1 / S-2 of the engine report.
+- Penal after the tenure end on overdue interest uses an approximate queue position (rare) — engine deviation 7.
+- A higher rate after the tenure (3.9) needs a scheme field — S-7.
