@@ -244,7 +244,11 @@ export async function openingBalancePosted(db: DbOrTx, loanId: string): Promise<
 export async function recogniseInterestInTx(
   tx: Tx, actor: Actor | null, l: ServicingLoan, dues: { interestPaise: bigint; penalPaise: bigint; feesPaise?: bigint }, businessDate: string,
   source: { type: string; id: string },
-): Promise<{ transactionIds: string[]; interestPaise: bigint; penalPaise: bigint; feesPaise: bigint }> {
+): Promise<{
+  transactionIds: string[]; interestPaise: bigint; penalPaise: bigint; feesPaise: bigint;
+  /** M2 I-1: the first INTEREST_CHARGE / PENAL_CHARGE posted (a payment names it; a charge-only recognition names none). */
+  interestTransactionId: string | null;
+}> {
   const held = await ledgerReceivables(tx, l);
   const interestPaise = interestToRecognise(dues.interestPaise, held.interestPaise);
   const penalPaise = interestToRecognise(dues.penalPaise, held.penalPaise);
@@ -257,6 +261,11 @@ export async function recogniseInterestInTx(
   ];
   if (drafts.length > 0) await ensureServicingAccounts(tx, { concernId: l.concernId, concernCode: l.concernCode, loanType: l.type });
   const transactionIds: string[] = [];
-  for (const d of drafts) transactionIds.push((await post(tx, actor, d)).transactionId);
-  return { transactionIds, interestPaise, penalPaise, feesPaise };
+  let interestTransactionId: string | null = null;
+  for (const d of drafts) {
+    const id = (await post(tx, actor, d)).transactionId;
+    transactionIds.push(id);
+    if (interestTransactionId === null && (d.kind === 'INTEREST_CHARGE' || d.kind === 'PENAL_CHARGE')) interestTransactionId = id;
+  }
+  return { transactionIds, interestPaise, penalPaise, feesPaise, interestTransactionId };
 }

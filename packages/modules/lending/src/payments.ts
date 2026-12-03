@@ -356,7 +356,8 @@ export async function postPaymentInTx(tx: Tx, actor: Actor, input: unknown): Pro
       reference, proofDocumentId: v.proofDocumentId ?? null, amountPaise, interestPaise: b.interestPaise, penalPaise: b.penalPaise,
       principalPaise: b.principalPaise, feesPaise: b.feesPaise, excessPaise: b.excessPaise, excessHandling: b.excessPaise > 0n ? excessChoice : null,
       receivedBy: actor.staffId, backdateRequestId: backdate?.request.id ?? null, loanEventId: event!.id, ledgerTransactionId: posted.transactionId,
-      recognitionTransactionId: recognised.transactionIds[0] ?? null,
+      // M2 I-1: the interest / penal recognition (the DB checks its kind) — a late charge alone is a FEE_CHARGE, named by none.
+      recognitionTransactionId: recognised.interestTransactionId,
     });
   } catch (e) {
     if (isUniqueViolation(e)) throw new ValidationError(PAYMENT_MESSAGES.referenceUsed, { reference: PAYMENT_MESSAGES.referenceUsed });
