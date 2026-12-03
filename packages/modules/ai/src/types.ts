@@ -5,12 +5,17 @@ export const DOCUMENT_SCHEMAS = {
   PAN_CARD: { label: 'PAN card', fields: ['name', 'fatherName', 'dob', 'pan'] },
   PASSBOOK: { label: 'bank passbook front page', fields: ['accountHolderName', 'bankName', 'branchName', 'ifsc', 'accountNumber'] },
   CHEQUE: { label: 'cancelled cheque', fields: ['accountHolderName', 'bankName', 'branchName', 'ifsc', 'accountNumber'] },
+  /** Stage 5: a gold-loan receipt / pledge card of another lender (weights in grams, amounts in rupees, as printed). */
+  LENDER_RECEIPT: {
+    label: 'gold loan receipt of another lender',
+    fields: ['lenderName', 'lenderLoanNo', 'loanDate', 'grossWeightGrams', 'netWeightGrams', 'itemCount', 'loanAmountRupees', 'closingAmountRupees'],
+  },
 } as const satisfies Record<string, { label: string; fields: readonly string[] }>;
 export type DocumentSchemaName = keyof typeof DOCUMENT_SCHEMAS;
 export const DOCUMENT_SCHEMA_NAMES = Object.keys(DOCUMENT_SCHEMAS) as DocumentSchemaName[];
 
 /** Why the document is being read (shapes the instruction; never changes what is returned). */
-export type DocumentReadPurpose = 'REGISTRATION' | 'DOCUMENT_UPLOAD';
+export type DocumentReadPurpose = 'REGISTRATION' | 'DOCUMENT_UPLOAD' | 'LENDER_RECEIPT';
 
 export interface AiImage {
   mediaType: 'image/jpeg' | 'image/png' | 'image/webp' | 'application/pdf';

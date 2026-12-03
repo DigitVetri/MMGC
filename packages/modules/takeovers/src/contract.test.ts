@@ -13,7 +13,7 @@ const CONTRACT: Record<'a' | 'b' | 'c' | 'd' | 'e', string[]> = {
   e: ['takeoverIntelligence', 'exportTakeoverIntelligence', 'recordOpeningTakeover', 'confirmOpeningTakeover', 'rejectOpeningTakeover', 'listOpeningTakeovers'],
 };
 /** Still stubs (tracks remove their names here as they implement them). */
-const STUBBED: Record<'a' | 'b' | 'c' | 'd' | 'e', string[]> = structuredClone(CONTRACT);
+const STUBBED: Record<'a' | 'b' | 'c' | 'd' | 'e', string[]> = { ...structuredClone(CONTRACT), a: [] }; // A implemented
 
 const fn = (name: string) => (takeovers as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>)[name];
 
