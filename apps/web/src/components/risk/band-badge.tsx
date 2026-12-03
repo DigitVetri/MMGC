@@ -1,9 +1,9 @@
-// Stage 6 · A: a risk band as a badge — the colour climbs with the band (the top band is danger).
+// Stage 6 · A: a risk band as a badge — the colour climbs with the band (the top band is severe, the one below danger).
 import { Badge, type BadgeTone } from '@mmgc/ui';
 
 export function bandTone(band: number, bandCount: number): BadgeTone {
   if (band <= 0) return 'ok';
-  if (band >= bandCount - 1) return 'danger';
+  if (band >= bandCount - 1) return 'severe';
   return band >= bandCount - 2 ? 'danger' : 'warn';
 }
 

@@ -113,6 +113,10 @@ export const PERMISSIONS = [
   'risk.view',
   'risk.stressTest',
   'risk.revalue',
+  // Stage 6 · B: the morning list
+  'collection.view.own',
+  'collection.view.all',
+  'collection.assign',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -287,6 +291,11 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   'risk.view': ['MD', 'OH', 'COLLECTION', 'ACCOUNTS', 'COMPLIANCE'],
   'risk.stressTest': ['MD', 'OH'],
   'risk.revalue': ['MD', 'OH'],
+  // Spec §6: a collector sees their own list; MD/OH everything (the collection head too, by the department-head flag in the
+  // service); OH (and the collection head, in the service) move customers between collectors (DV 6.088).
+  'collection.view.own': ['COLLECTION'],
+  'collection.view.all': ['MD', 'OH'],
+  'collection.assign': ['OH'],
 };
 
 export interface Actor {

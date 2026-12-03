@@ -124,3 +124,51 @@ export const BAND_TASK_CLOSE_REASONS = ['MOVED_DOWN', 'MOVED_UP', 'ACTION_LOGGED
 export type BandTaskCloseReason = (typeof BAND_TASK_CLOSE_REASONS)[number];
 export const BAND_SUBJECT_KINDS = ['LOAN', 'CUSTOMER'] as const;
 export type BandSubjectKind = (typeof BAND_SUBJECT_KINDS)[number];
+
+// ---------------------------------------------------------------- Stage 6 · B: the collector's morning list
+
+/** Why a customer is on today's list (C adds PROMISE / BROKEN / CALL_BACK rows). */
+export const LIST_REASONS = ['DUE', 'OVERDUE', 'BAND', 'PROMISE', 'BROKEN', 'CALL_BACK'] as const;
+export type ListReason = (typeof LIST_REASONS)[number];
+
+/** DV 6.092–6.098: the morning list (DigitalVetri defaults, MD may change). */
+export const collectionListSchema = z.object({
+  readyBy: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Enter a time like 08:00'),
+  joinAfterDueDays: z.number().int().min(0).max(90),
+  emiJoinAfterDays: z.number().int().min(0).max(90),
+  capPerCollector: z.number().int().min(1).max(500),
+  contactEveryDays: z.number().int().min(1).max(60),
+  visitAfterCalls: z.number().int().min(1).max(20),
+  visitAfterDays: z.number().int().min(1).max(365),
+  weights: z.object({ amountPct: z.number().int().min(0).max(100), daysPct: z.number().int().min(0).max(100), ltvPct: z.number().int().min(0).max(100) }).strict()
+    .refine((w) => w.amountPct + w.daysPct + w.ltvPct === 100, 'The three weights must add up to 100'),
+}).strict();
+export type CollectionListSettings = z.infer<typeof collectionListSchema>;
+export const COLLECTION_LIST_DV: CollectionListSettings = {
+  readyBy: '08:00', joinAfterDueDays: 1, emiJoinAfterDays: 3, capPerCollector: 40, contactEveryDays: 7, visitAfterCalls: 3, visitAfterDays: 30,
+  weights: { amountPct: 34, daysPct: 33, ltvPct: 33 },
+};
+
+export interface ScoreInput { key: string; amountPaise: bigint; daysOverdue: number; ltvBps: number | null }
+
+/**
+ * DV 6.094 / 6.095: a 0–10 000 risk score. Each part is the customer's value over the day's largest (amount, days, LTV);
+ * weighted by the settings. A customer with no gold LTV (non-gold loans only) is scored on amount and days, their weights
+ * scaled up to 100. Pure; the list sorts by score, highest first (ties: more days, then the key).
+ */
+export function riskScores(rows: readonly ScoreInput[], w: CollectionListSettings['weights']): Map<string, { scoreBps: number; amountPart: number; daysPart: number; ltvPart: number | null }> {
+  const maxA = rows.reduce((m, r) => (r.amountPaise > m ? r.amountPaise : m), 0n);
+  const maxD = rows.reduce((m, r) => Math.max(m, r.daysOverdue), 0);
+  const maxL = rows.reduce((m, r) => Math.max(m, r.ltvBps ?? 0), 0);
+  const out = new Map<string, { scoreBps: number; amountPart: number; daysPart: number; ltvPart: number | null }>();
+  for (const r of rows) {
+    const a = maxA > 0n ? Number((r.amountPaise * 10_000n) / maxA) : 0;
+    const d = maxD > 0 ? Math.round((r.daysOverdue * 10_000) / maxD) : 0;
+    const l = r.ltvBps === null ? null : maxL > 0 ? Math.round((r.ltvBps * 10_000) / maxL) : 0;
+    const score = l === null
+      ? (w.amountPct + w.daysPct === 0 ? 0 : Math.round((a * w.amountPct + d * w.daysPct) / (w.amountPct + w.daysPct)))
+      : Math.round((a * w.amountPct + d * w.daysPct + l * w.ltvPct) / 100);
+    out.set(r.key, { scoreBps: score, amountPart: a, daysPart: d, ltvPart: l });
+  }
+  return out;
+}

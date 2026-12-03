@@ -18,6 +18,6 @@ describe('Stage 6 messages', () => {
     }
   });
   it('loads the Stage 6 namespaces', () => {
-    for (const ns of ['risk', 'dashboard']) expect(NAMESPACES, ns).toContain(ns);
+    for (const ns of ['risk', 'dashboard', 'collection']) expect(NAMESPACES, ns).toContain(ns);
   });
 });

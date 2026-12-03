@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LTV_BAND_PRESETS, bandMove, customerLtv, ltvBandsSchemaV2, owedFor, riskBandOf, stressTest, topBandOf, valueForLtv } from './risk';
+import { COLLECTION_LIST_DV, LTV_BAND_PRESETS, bandMove, collectionListSchema, customerLtv, ltvBandsSchemaV2, owedFor, riskBandOf, riskScores, stressTest, topBandOf, valueForLtv } from './risk';
 
 const five = LTV_BAND_PRESETS.PO_FIVE;
 
@@ -57,5 +57,23 @@ describe('gold-fall stress test', () => {
     expect(stressTest([{ loanId: 'a', valuePaise: 12_500_000n, owedPaise: 10_000_000n }], 3000, five)[0]).toMatchObject({ stressedLtvBps: 11_429, stressedBand: 4 });
     expect(stressTest([{ loanId: 'a', valuePaise: 12_500_000n, owedPaise: 10_000_000n }], 1000, null)[0]).toMatchObject({ band: null, stressedBand: null });
     expect(() => stressTest([], 0, five)).toThrow();
+  });
+});
+
+describe('riskScores (DV 6.094 / 6.095)', () => {
+  const w = { amountPct: 34, daysPct: 33, ltvPct: 33 };
+  it('scores each part against the day\'s largest; non-gold customers on amount and days only', () => {
+    const s = riskScores([
+      { key: 'a', amountPaise: 10_000_000n, daysOverdue: 60, ltvBps: 11_000 }, // largest of all: 10 000
+      { key: 'b', amountPaise: 5_000_000n, daysOverdue: 30, ltvBps: 5_500 }, // half of each: 5 000
+      { key: 'c', amountPaise: 10_000_000n, daysOverdue: 30, ltvBps: null }, // (10 000 × 34 + 5 000 × 33) / 67 = 7 537
+    ], w);
+    expect(s.get('a')!.scoreBps).toBe(10_000);
+    expect(s.get('b')!.scoreBps).toBe(5_000);
+    expect(s.get('c')).toEqual({ scoreBps: 7_537, amountPart: 10_000, daysPart: 5_000, ltvPart: null });
+  });
+  it('the list settings refuse weights that do not add up to 100', () => {
+    expect(collectionListSchema.safeParse(COLLECTION_LIST_DV).success).toBe(true);
+    expect(collectionListSchema.safeParse({ ...COLLECTION_LIST_DV, weights: { amountPct: 50, daysPct: 50, ltvPct: 50 } }).success).toBe(false);
   });
 });

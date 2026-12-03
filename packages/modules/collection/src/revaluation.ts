@@ -11,8 +11,9 @@ import {
   type LtvBandsV2, type LtvBasis, type LtvScope, type RevaluationTrigger,
 } from '@mmgc/domain';
 import { lotPurityBreakdowns } from '@mmgc/custody';
+import { currentCollector } from './lists';
 import { loanDues } from '@mmgc/lending';
-import { assertCan, createActionItem, getSetting, getSettingStrict, type Actor } from '@mmgc/platform';
+import { assertCan, completeActionItemsByDedupeKey, createActionItem, getSetting, getSettingStrict, type Actor } from '@mmgc/platform';
 
 /** The live gold loans (not closed). */
 const live = and(eq(loans.type, 'GOLD'), ne(loans.status, 'CLOSED'));
@@ -49,6 +50,7 @@ export async function revalueLoansInTx(tx: Tx, input: { loanIds: readonly string
     await createActionItem(tx, { kind: 'risk.settingsMissing', assigneeRole: 'MD', entityType: 'setting', params: { setting: 'risk.ltvBasis' }, dedupeKey: 'risk.settingsMissing:risk.ltvBasis', href: '/admin/settings#risk' });
     return result;
   }
+  await completeActionItemsByDedupeKey(tx, 'risk.settingsMissing:risk.ltvBasis');
   const today = todayIST(input.now);
   let customerIds: string[] | null = null;
   if (input.loanIds) {
@@ -105,6 +107,7 @@ export async function revalueLoansInTx(tx: Tx, input: { loanIds: readonly string
     }).onConflictDoNothing().returning({ id: loanRevaluations.id });
     if (!row) { result.skipped++; continue; }
     result.written++;
+    if (f.value !== null) await completeActionItemsByDedupeKey(tx, `risk.valueUnknown:${f.id}`);
     if (f.value === null) {
       result.valueUnknown++;
       await createActionItem(tx, { kind: 'risk.valueUnknown', assigneeRole: 'OH', branchId: f.branchId, entityType: 'loan', entityId: f.id, href: `/loans/${f.id}`, params: { loanNo: f.loanNo }, dedupeKey: `risk.valueUnknown:${f.id}` });
@@ -165,7 +168,10 @@ async function raiseBandItems(tx: Tx, i: { taskId: string; customerId: string; b
   const params = BAND_PARAMS(i);
   const href = `/customers/${i.customerId}`;
   const key = (k: string) => `${k}:${i.taskId}${round ? `:${round}` : ''}`;
-  if (round === 0) await createActionItem(tx, { kind: 'risk.bandTask', assigneeRole: 'COLLECTION', branchId: i.branchId, entityType: 'risk_band_task', entityId: i.taskId, href, params, dedupeKey: key('risk.bandTask') });
+  // B: the customer's own collector gets the task; without one, the collection team of the branch.
+  const collector = await currentCollector(tx, i.customerId);
+  const to = collector ? { assigneeStaffId: collector } : { assigneeRole: 'COLLECTION' as const, branchId: i.branchId };
+  if (round === 0) await createActionItem(tx, { kind: 'risk.bandTask', ...to, entityType: 'risk_band_task', entityId: i.taskId, href, params, dedupeKey: key('risk.bandTask') });
   const top = topBandOf(i.bands);
   if (i.band >= top - 1) {
     const heads = await tx.select({ id: staff.id }).from(staff).where(and(eq(staff.department, 'COLLECTION'), eq(staff.isDepartmentHead, true), eq(staff.active, true)));
@@ -206,6 +212,9 @@ export async function runRevaluation(db: DbOrTx, now = new Date()): Promise<Reva
   // One revaluation covers every pending approval (the latest rates are read at once).
   const r = await db.transaction((tx) => revalueLoansInTx(tx, { loanIds: null, trigger: 'RATE_APPROVED', now }));
   if (r.waitingForSettings) return { ...total, ...r };
+  // A rate approved for today clears today's "no rate approved" alert.
+  const [todays] = await db.select({ id: goldRates.id }).from(goldRates).where(and(eq(goldRates.status, 'APPROVED'), eq(goldRates.rateDate, todayIST(now)))).limit(1);
+  if (todays) await completeActionItemsByDedupeKey(db, `risk.rateMissing:${todayIST(now)}`);
   await db.update(revaluationOutbox).set({ processedAt: now }).where(and(inArray(revaluationOutbox.id, pending.map((p) => p.id)), isNull(revaluationOutbox.processedAt)));
   return { ...r, processed: pending.length };
 }
@@ -263,7 +272,7 @@ export async function runBandTaskRepeat(db: DbOrTx, now = new Date()): Promise<{
       await tx.update(riskBandTasks).set({ lastRemindedAt: now }).where(eq(riskBandTasks.id, t.id));
       await raiseBandItems(tx, { taskId: t.id, customerId: t.customerId, branchId: t.branchId, band: t.band, ltvBps: t.ltvBps, bands, loanNo: loanNo ?? '—' }, Math.max(1, round));
       await createActionItem(tx, {
-        kind: 'risk.bandTask', assigneeRole: 'COLLECTION', branchId: t.branchId, entityType: 'risk_band_task', entityId: t.id, href: `/customers/${t.customerId}`,
+        kind: 'risk.bandTask', ...(await (async () => { const c = await currentCollector(tx, t.customerId); return c ? { assigneeStaffId: c } : { assigneeRole: 'COLLECTION' as const, branchId: t.branchId }; })()), entityType: 'risk_band_task', entityId: t.id, href: `/customers/${t.customerId}`,
         params: BAND_PARAMS({ bands, band: t.band, ltvBps: t.ltvBps, loanNo: loanNo ?? '—' }), dedupeKey: `risk.bandTask:${t.id}`,
       });
     });

@@ -56,5 +56,6 @@
   "lenders": "Lenders",
   "bankAccounts": "Bank accounts",
   "dashboard": "Dashboard",
-  "riskBands": "Risk bands"
+  "riskBands": "Risk bands",
+  "collection": "Collection list"
 }

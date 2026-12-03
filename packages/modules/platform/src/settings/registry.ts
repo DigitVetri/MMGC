@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { parseInput } from '../errors';
 import {
   BEST_FIT_RULES, CUSTOMER_LANGUAGES, DEPARTMENTS, DOCUMENT_TYPES, LOAN_TYPES, ROLES, auditSettingSchema, counterToLockerSettingSchema,
-  handoverAlertSettingSchema, insuranceCheckSettingSchema, ltvBandsSchemaV2, ltvBasisSchema, ltvScopeSchema, riskOperationsSchema, RISK_OPERATIONS_DV, openingLotsSettingSchema, positivePaiseString as positivePaise,
+  handoverAlertSettingSchema, insuranceCheckSettingSchema, ltvBandsSchemaV2, ltvBasisSchema, ltvScopeSchema, riskOperationsSchema, RISK_OPERATIONS_DV, collectionListSchema, COLLECTION_LIST_DV, openingLotsSettingSchema, positivePaiseString as positivePaise,
   runnerLocationSettingSchema, syncConflictSettingSchema, transitAlertSettingSchema, unfreezeSettingSchema, weightToleranceSettingSchema,
   backdateSettingSchema, dailyReportTimeSettingSchema, insuranceReminderDaysSettingSchema, interestRecognitionSettingSchema,
   purchaseDeductionAccountingSettingSchema, purchaseDeductionsSettingSchema, purchaseRateBasisSettingSchema, purchaseShortfallSettingSchema, renewalOfferDaysSettingSchema,
@@ -74,6 +74,8 @@ export const SETTINGS = {
   'risk.ltvScope': required(ltvScopeSchema, 'Whether bands apply per loan or per customer is not set. An MD must set it in Settings → LTV risk bands.'),
   /** Stage 6: DigitalVetri defaults (DV 6.009, 6.011, 6.021) — "change in Settings". */
   'risk.operations': def(riskOperationsSchema, RISK_OPERATIONS_DV),
+  // Stage 6 · B (DV 6.092–6.098): the collector's morning list.
+  'collection.list': def(collectionListSchema, COLLECTION_LIST_DV),
   /**
    * The OH approves loan requests up to ohMaxPaise; above it the MD approves. Required, no default (Stage 3a
    * integration: the Stage 1 ₹2,00,000 was an assumed MMGC number) — raising a request is refused until an MD sets it.
@@ -417,7 +419,7 @@ export const STAGE5_REQUIRED_CHECKLISTS = ['TAKEOVER', 'TAKEOVER_FUNDING'] as co
 /** Stage 6: the collection and live-gold-value rules (each required, no default; spec §7). Grows with each Stage 6 part. */
 export const STAGE6_REQUIRED_SETTING_KEYS = ['ltv.bands', 'risk.ltvBasis', 'risk.ltvScope'] as const satisfies readonly (keyof typeof SETTINGS)[];
 /** Stage 6: DigitalVetri defaults (seeded through def — editable, move no money). */
-export const STAGE6_DV_SETTING_KEYS = ['risk.operations'] as const satisfies readonly (keyof typeof SETTINGS)[];
+export const STAGE6_DV_SETTING_KEYS = ['risk.operations', 'collection.list'] as const satisfies readonly (keyof typeof SETTINGS)[];
 /** Stage 3b: operational placeholders (defaults until MMGC sets them; listed in the contract report). */
 export const STAGE3B_PLACEHOLDER_SETTING_KEYS = [
   'servicing.renewalOfferDaysBeforeMaturity', 'servicing.topUpListMinPaise', 'vehicles.insuranceReminderDays', 'policies.dailyReportTime',

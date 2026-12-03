@@ -120,6 +120,9 @@ describe('closing by hand (I5)', () => {
         'takeover.recoveryHandOff', 'ledger.bankAccountUnavailable',
         // Stage 5 (DV 5.072 / 5.100): the lapsed-approval and lawyer's-letter alerts — no system condition says they were acted on.
         'takeover.approvalLapsed', 'takeover.lawyerLetter',
+        // Stage 6: notices a person reads and closes — the collection head's copy of a band task, the top-band alert, the
+        // morning list of band changes, yesterday's unfinished list.
+        'risk.bandTaskCopy', 'risk.topBand', 'risk.bandChanges', 'collection.carriedOver',
       ].sort());
     const mention = await createActionItem(t.db, { kind: 'customer360.mention', assigneeStaffId: ops.id, entityType: 'customer', entityId: null });
     expect(await completeActionItem(t.db, ops.actor, mention!.id)).toBe(true);

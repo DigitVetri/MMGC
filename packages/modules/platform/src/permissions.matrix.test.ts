@@ -112,6 +112,9 @@ const EXPECTED: Record<Permission, readonly Role[]> = {
   'risk.view': ['MD', 'OH', 'COLLECTION', 'ACCOUNTS', 'COMPLIANCE'],
   'risk.stressTest': ['MD', 'OH'],
   'risk.revalue': ['MD', 'OH'],
+  'collection.view.own': ['COLLECTION'],
+  'collection.view.all': ['MD', 'OH'],
+  'collection.assign': ['OH'],
 };
 
 describe('permission matrix', () => {

@@ -176,13 +176,15 @@ export const ACTION_ITEM_KINDS = {
   /** PDF §9.1 / DV 6.020: a loan entered the top band — to the OH and the MDs (a notice). */
   'risk.topBand': { manualDone: true },
   /** A required risk setting (ltv.bands, risk.ltvBasis, risk.ltvScope) is not set: revaluation waits (MDs). */
-  'risk.settingsMissing': { manualDone: true },
+  'risk.settingsMissing': { manualDone: false },
   /** DV 6.009: no gold rate approved by the set time — yesterday's rate stays (MDs). */
-  'risk.rateMissing': { manualDone: true },
+  'risk.rateMissing': { manualDone: false },
   /** DV 6.005: a live gold loan has no net weight — "value unknown", listed for correction (OH). */
-  'risk.valueUnknown': { manualDone: true },
+  'risk.valueUnknown': { manualDone: false },
   /** DV 6.022: the morning list of band changes since yesterday (MDs and OH). */
   'risk.bandChanges': { manualDone: true },
+  // Stage 6 · B: yesterday's list not finished → the collection head (DV 6.105); a notice they close.
+  'collection.carriedOver': { manualDone: true },
   /** C: a TAKEOVER_LOSS request waits for the MD(s). */
   'takeover.lossToDecide': { manualDone: false },
   /** C: an approved loss is handed to legal recovery (until Stage 6's openRecoveryCaseFromTakeover). */
@@ -340,5 +342,5 @@ export const STAGE5_ACTION_ITEM_KINDS = [
 ] as const satisfies readonly ActionItemKind[];
 /** Stage 6 · live gold value. */
 export const STAGE6_ACTION_ITEM_KINDS = [
-  'risk.bandTask', 'risk.bandTaskCopy', 'risk.topBand', 'risk.settingsMissing', 'risk.rateMissing', 'risk.valueUnknown', 'risk.bandChanges',
+  'risk.bandTask', 'risk.bandTaskCopy', 'risk.topBand', 'risk.settingsMissing', 'risk.rateMissing', 'risk.valueUnknown', 'risk.bandChanges', 'collection.carriedOver',
 ] as const satisfies readonly ActionItemKind[];

@@ -182,6 +182,42 @@ export function RiskOperationsForm({ value, meta }: { value: { rateMissingAlertA
   );
 }
 
+/** Stage 6 · B (DV 6.092–6.098): the collectors' morning list. DigitalVetri defaults. */
+export function CollectionListForm({ value, meta }: { value: { readyBy: string; joinAfterDueDays: number; emiJoinAfterDays: number; capPerCollector: number; contactEveryDays: number; visitAfterCalls: number; visitAfterDays: number; weights: { amountPct: number; daysPct: number; ltvPct: number } }; meta: SettingMeta }) {
+  const t = useTranslations('collection.settings');
+  const n = (fd: FormData, k: string) => Number(s(fd, k));
+  const build = (fd: FormData) => ({
+    readyBy: s(fd, 'readyBy'), joinAfterDueDays: n(fd, 'joinAfterDueDays'), emiJoinAfterDays: n(fd, 'emiJoinAfterDays'), capPerCollector: n(fd, 'capPerCollector'),
+    contactEveryDays: n(fd, 'contactEveryDays'), visitAfterCalls: n(fd, 'visitAfterCalls'), visitAfterDays: n(fd, 'visitAfterDays'),
+    weights: { amountPct: n(fd, 'amountPct'), daysPct: n(fd, 'daysPct'), ltvPct: n(fd, 'ltvPct') },
+  });
+  const num = (k: keyof typeof value & string, v: number) => (
+    <Field key={k} label={t(k)} htmlFor={`cl-${k}`}><Input id={`cl-${k}`} name={k} type="number" min={0} defaultValue={v} /></Field>
+  );
+  return (
+    <Shell settingKey="collection.list" meta={meta} build={build}>
+      <p className="text-xs text-muted">{t('dvDefault')}</p>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Field label={t('readyBy')} htmlFor="cl-readyBy"><Input id="cl-readyBy" name="readyBy" type="time" defaultValue={value.readyBy} /></Field>
+        {num('joinAfterDueDays', value.joinAfterDueDays)}
+        {num('emiJoinAfterDays', value.emiJoinAfterDays)}
+        {num('capPerCollector', value.capPerCollector)}
+        {num('contactEveryDays', value.contactEveryDays)}
+        {num('visitAfterCalls', value.visitAfterCalls)}
+        {num('visitAfterDays', value.visitAfterDays)}
+      </div>
+      <fieldset className="space-y-2">
+        <legend className="text-sm font-medium">{t('weights')}</legend>
+        <div className="grid gap-4 sm:grid-cols-3">
+          {(['amountPct', 'daysPct', 'ltvPct'] as const).map((k) => (
+            <Field key={k} label={t(k)} htmlFor={`cl-${k}`}><Input id={`cl-${k}`} name={k} type="number" min={0} max={100} defaultValue={value.weights[k]} /></Field>
+          ))}
+        </div>
+      </fieldset>
+    </Shell>
+  );
+}
+
 /** Required, no default (Stage 3a): empty with a warning until an MD sets it; loan requests are refused meanwhile. */
 export function ApprovalLimitsForm({ value, meta }: { value: { ohMaxPaise: string } | null; meta: SettingMeta }) {
   const t = useTranslations('settings.approval');

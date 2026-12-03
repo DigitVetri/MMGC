@@ -1,5 +1,5 @@
 // Stage 6 · live gold value (PDF §9.1): revaluations (append-only), the outbox a gold-rate approval writes, and band tasks.
-// Guards in the hand-written migration 0036_stage6_risk_guards.sql.
+// Guards are appended by hand to the generated migration 0035_stage6_risk.sql.
 import { sql } from 'drizzle-orm';
 import { bigint, boolean, check, customType, date, index, integer, jsonb, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { BAND_SUBJECT_KINDS, BAND_TASK_CLOSE_REASONS, REVALUATION_TRIGGERS } from '@mmgc/domain';
