@@ -37,7 +37,8 @@
     "kind": {
       "START_HANDOVER": "Delivery started offline",
       "RECEIVE_HANDOVER": "Receipt recorded offline",
-      "CHECKPOINT": "Checkpoint recorded offline"
+      "CHECKPOINT": "Checkpoint recorded offline",
+      "COLLECTION": "Collection from a lender"
     },
     "CONFLICT": "Conflict",
     "REJECTED": "Not applied",

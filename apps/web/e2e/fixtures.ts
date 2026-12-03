@@ -60,4 +60,10 @@ export const E2E = {
    */
   md3: { name: 'Mohan MD', mobile: '9000000024', pin: '482915', roles: ['MD'], totpSecret: 'NBSWY3DPO5XXE3DE' },
   witness: { name: 'Wilson Operations', mobile: '9000000025', pin: '482915', roles: ['OPERATIONS'] },
+  /**
+   * Stage 5 users (contracts): a second appraiser for the re-appraisal by a different appraiser (DV 5.117). The rest of
+   * the takeover cast exists: operations (raise), oh (approve, lender approval, opening confirm), md1 / md3 (MD steps,
+   * loss), accounts1 / accounts2 (lender payouts, accounts, repayments, opening record), compliance, runner, locker1.
+   */
+  appraiser2: { name: 'Aruna Appraiser', mobile: '9000000026', pin: '482915', roles: ['APPRAISER'], totpSecret: 'MFZHAZLSONQXEZLT' },
 } satisfies Record<string, E2EUser>;

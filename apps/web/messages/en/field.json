@@ -132,7 +132,8 @@
     "kind": {
       "START_HANDOVER": "Delivery",
       "RECEIVE_HANDOVER": "Receipt",
-      "CHECKPOINT": "Checkpoint"
+      "CHECKPOINT": "Checkpoint",
+      "COLLECTION": "Collection from a lender"
     }
   },
   "reasons": {

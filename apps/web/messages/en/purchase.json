@@ -17,7 +17,8 @@
   },
   "source": {
     "FRESH_APPRAISAL": "Fresh gold (appraised)",
-    "LOAN_LOT": "Gold of the customer's loan"
+    "LOAN_LOT": "Gold of the customer's loan",
+    "TAKEOVER_LOT": "Gold of a takeover"
   },
   "deduction": {
     "STONE_WEIGHT": "Stone / non-gold weight",

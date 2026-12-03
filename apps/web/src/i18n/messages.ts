@@ -38,6 +38,15 @@ import audits from '../../messages/en/audits.json';
 import custody from '../../messages/en/custody.json';
 import field from '../../messages/en/field.json';
 import goldPosition from '../../messages/en/goldPosition.json';
+// Stage 5 (takeovers)
+import lenders from '../../messages/en/lenders.json';
+import moneyAtRisk from '../../messages/en/moneyAtRisk.json';
+import takeover from '../../messages/en/takeover.json';
+import takeoverConversion from '../../messages/en/takeoverConversion.json';
+import takeoverFunding from '../../messages/en/takeoverFunding.json';
+import takeoverPayouts from '../../messages/en/takeoverPayouts.json';
+import takeoverReports from '../../messages/en/takeoverReports.json';
+import takeovers from '../../messages/en/takeovers.json';
 import insurance from '../../messages/en/insurance.json';
 import lockers from '../../messages/en/lockers.json';
 import transit from '../../messages/en/transit.json';
@@ -59,13 +68,16 @@ import vehicles from '../../messages/en/vehicles.json';
  * appraisal (B), workflow (C), payout + ledger (D), pdf (E), goldLoan (F). Stage 4: custody (A; its actionItems block is the
  * contract's), lockers + audits (B), field + transit (C), insurance (D; actionItems block is the contract's) + goldPosition (D).
  * Stage 3b (actionItems blocks are the contract's): payments + importedLoans (A), topUp + renewal (B), partRelease + closing
- * (C), purchase (D), emi + vehicles (E), policies (F). */
+ * (C), purchase (D), emi + vehicles (E), policies (F). Stage 5: takeover (contract: actionItems only), takeovers + lenders (A;
+ * lenders' actionItems block is the contract's), takeoverPayouts + moneyAtRisk (B), takeoverConversion (C), takeoverFunding (D),
+ * takeoverReports (E); ledger.actionItems.bankAccountUnavailable (contract). */
 export const messages = {
   common, errors, nav, roles, departments, loanTypes, auth, account, home, search, staff, org, settings, schemes, goldRates, audit,
   aadhaar, customers, registration, documents, customer360, relationships, import: importNs, security,
   interest, appraisal, workflow, payout, ledger, pdf, goldLoan,
   custody, lockers, audits, field, transit, insurance, goldPosition,
   payments, importedLoans, topUp, renewal, partRelease, closing, purchase, emi, vehicles, policies,
+  takeover, takeovers, lenders, takeoverPayouts, moneyAtRisk, takeoverConversion, takeoverFunding, takeoverReports,
 };
 
 export type Messages = typeof messages;

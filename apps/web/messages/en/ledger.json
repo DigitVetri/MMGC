@@ -2,7 +2,8 @@
   "title": "Ledger",
   "subtitle": "Every rupee that moves, in balanced entries that are never edited.",
   "actionItems": {
-    "reversalRequested": "Reversal of posting {txnNo} asked for: {reason}"
+    "reversalRequested": "Reversal of posting {txnNo} asked for: {reason}",
+    "bankAccountUnavailable": "MMGC account {account} was marked unavailable: {reason}"
   },
   "trialBalance": "Trial balance",
   "totalDebits": "Total debits",
@@ -50,7 +51,13 @@
     "PART_RELEASE": "Part release",
     "CLOSURE": "Closure",
     "RENEWAL": "Renewal",
-    "GOLD_PURCHASE": "Gold purchase"
+    "GOLD_PURCHASE": "Gold purchase",
+    "REFUND": "Refund",
+    "FEE_CHARGE": "Fee charged",
+    "TAKEOVER_PAYOUT": "Takeover — lender paid",
+    "TAKEOVER_CONVERSION": "Takeover converted",
+    "TAKEOVER_FUNDING_REPAYMENT": "Takeover funding repaid",
+    "TAKEOVER_LOSS": "Takeover loss"
   },
   "reversedBadge": "Reversed",
   "pageOf": "Page {page} of {pages}",

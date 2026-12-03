@@ -1,0 +1,10 @@
+{
+  "title": "Lender payouts",
+  "bankAccountsTitle": "MMGC bank accounts",
+  "bankAccountsSubtitle": "Mark an account unavailable when it is frozen or cannot be used; payouts never use it.",
+  "summaryTitle": "Takeover approval summary",
+  "settings": {
+    "title": "Payouts and escalation",
+    "desc": "Approval limits, branch cash, payment modes, overpay tolerance, escalation, operations."
+  }
+}

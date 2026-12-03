@@ -9,7 +9,7 @@ const nextConfig: NextConfig = {
   outputFileTracingRoot: path.join(process.cwd(), '../..'),
   transpilePackages: [
     '@mmgc/domain', '@mmgc/db', '@mmgc/platform', '@mmgc/lending', '@mmgc/ui', '@mmgc/ai', '@mmgc/customers', '@mmgc/kyc', '@mmgc/imports',
-    '@mmgc/workflow', '@mmgc/ledger', '@mmgc/pdf', '@mmgc/custody',
+    '@mmgc/workflow', '@mmgc/ledger', '@mmgc/pdf', '@mmgc/custody', '@mmgc/takeovers',
   ],
   // T1 (Aadhaar QR): pdf.js loads its worker and @napi-rs/canvas (native) at run time; the QR/JPEG 2000 decoders are
   // wasm/asm.js builds — all are loaded from node_modules rather than bundled.

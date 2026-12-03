@@ -1,0 +1,8 @@
+{
+  "title": "Lenders",
+  "subtitle": "Other lenders customers come from, and new lenders that repay MMGC.",
+  "detailTitle": "Lender",
+  "actionItems": {
+    "accountToVerify": "Verify the payment account of {lender} (second Accounts person)"
+  }
+}

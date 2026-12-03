@@ -10,6 +10,7 @@ import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
 import { loadCustomerPage } from '../customers/list-rows';
 import { searchGoldLots, type GlobalSearchLot } from './gold-lot-results';
+import { searchTakeoverResults, type GlobalSearchTakeover } from './takeover-results';
 
 export interface GlobalSearchCustomer {
   id: string;
@@ -27,6 +28,8 @@ export interface GlobalSearchResult {
   staff: { id: string; name: string; mobile: string; roles: Role[] }[];
   /** Stage 4 slot: gold lots (track A). */
   lots?: GlobalSearchLot[];
+  /** Stage 5 slot: takeovers (track A renders them). */
+  takeovers?: GlobalSearchTakeover[];
 }
 
 const GLOBAL_SEARCH_LIMIT = 20;
@@ -49,6 +52,7 @@ export async function globalSearchAction(input: { q: string }): Promise<ActionSt
       can(user.roles, 'search.staff') ? listStaff(db, { q, includeInactive: true }) : Promise.resolve([]),
       searchGoldLots(db, user.actor, q),
     ]);
+    const takeovers = await searchTakeoverResults(db, user.actor, q);
     return {
       data: {
         customers: (customers?.rows ?? []).slice(0, GLOBAL_SEARCH_LIMIT).map((c) => ({
@@ -57,6 +61,7 @@ export async function globalSearchAction(input: { q: string }): Promise<ActionSt
         customersTotal: customers?.total ?? 0,
         staff: staff.slice(0, GLOBAL_SEARCH_LIMIT).map((s) => ({ id: s.id, name: s.name, mobile: s.mobile, roles: s.roles })),
         lots: lots.slice(0, GLOBAL_SEARCH_LIMIT),
+        takeovers: takeovers.slice(0, GLOBAL_SEARCH_LIMIT),
       },
     };
   });

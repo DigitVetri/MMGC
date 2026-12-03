@@ -251,6 +251,9 @@ importers:
       '@mmgc/platform':
         specifier: workspace:*
         version: link:../../packages/modules/platform
+      '@mmgc/takeovers':
+        specifier: workspace:*
+        version: link:../../packages/modules/takeovers
       '@mmgc/ui':
         specifier: workspace:*
         version: link:../../packages/ui

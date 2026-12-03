@@ -1,0 +1,22 @@
+{
+  "title": "Takeovers",
+  "subtitle": "Loans at other lenders that MMGC pays off and takes over.",
+  "newTitle": "New takeover",
+  "newSubtitle": "Customer, lender loans and receipts, estimate, then submit for approval.",
+  "detailTitle": "Takeover",
+  "receiptRoute": {
+    "tooLarge": "The photo is too large. Take it again at a lower size.",
+    "notAllowed": "You cannot add receipts to this takeover."
+  },
+  "settings": {
+    "title": "Lenders and receipts",
+    "desc": "Lender kinds, eligibility, money limits, estimate, loan terms, AI reading of receipts, referral commission, lists."
+  },
+  "start": {
+    "option": "Takeover",
+    "hint": "Pay off a gold loan at another lender and bring the gold to MMGC."
+  },
+  "search": {
+    "group": "Takeovers"
+  }
+}

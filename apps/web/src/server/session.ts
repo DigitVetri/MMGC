@@ -32,7 +32,8 @@ export const getCurrentUser = cache(async (): Promise<SessionContext | null> => 
  * The actor carries the request's client IP so every audit row records it.
  */
 export async function requireUser(
-  opts: { permission?: Permission; allowPending?: boolean; forAction?: boolean } = {},
+  /** anyPermission (Stage 5): the person holds at least one of these (screens shared by two-person roles). */
+  opts: { permission?: Permission; anyPermission?: readonly Permission[]; allowPending?: boolean; forAction?: boolean } = {},
 ): Promise<CurrentUser> {
   const user = await getCurrentUser();
   if (!user) redirect('/login');
@@ -41,7 +42,7 @@ export async function requireUser(
     if (user.staff.pinIsStarter) redirect('/account/pin');
     if (user.mfaRequired && !user.staff.totpEnabled) redirect('/account/2fa');
   }
-  if (opts.permission && !can(user.roles, opts.permission)) {
+  if ((opts.permission && !can(user.roles, opts.permission)) || (opts.anyPermission && !opts.anyPermission.some((p) => can(user.roles, p)))) {
     if (opts.forAction) throw new ForbiddenError();
     notFound();
   }

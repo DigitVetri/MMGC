@@ -1,0 +1,10 @@
+{
+  "title": "Collection and conversion",
+  "settings": {
+    "title": "Collection and conversion",
+    "desc": "Collection, transit safety, weight tolerance, shortfall, fee, gap days, lender charges, back-out, loss approval."
+  },
+  "fieldCard": {
+    "title": "Collect from lender"
+  }
+}

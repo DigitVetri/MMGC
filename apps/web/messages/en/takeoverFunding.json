@@ -1,0 +1,12 @@
+{
+  "title": "Takeover funding",
+  "subtitle": "MMGC funds the release; the new lender repays MMGC.",
+  "settings": {
+    "title": "Takeover funding",
+    "desc": "Switch, charge, who pays it, commitment and hand-over, late handling."
+  },
+  "start": {
+    "option": "Takeover funding",
+    "hint": "Fund the release so the customer moves the loan to a new lender."
+  }
+}

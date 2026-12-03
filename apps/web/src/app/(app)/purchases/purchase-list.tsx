@@ -12,7 +12,7 @@ export interface PurchaseRowView {
   id: string;
   ref: string;
   status: 'DRAFT' | 'CONSENT_UPLOADED' | 'CONSENT_CONFIRMED' | 'SUBMITTED' | 'COMPLETED' | 'CANCELLED';
-  source: 'FRESH_APPRAISAL' | 'LOAN_LOT';
+  source: 'FRESH_APPRAISAL' | 'LOAN_LOT' | 'TAKEOVER_LOT';
   customerName: string;
   customerCid: string;
   /** paise as a string (server → client). */

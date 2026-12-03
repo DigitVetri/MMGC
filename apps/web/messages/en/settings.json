@@ -157,5 +157,12 @@
   },
   "actionItems": {
     "goldRateSet": "An MD set the {purity} gold rate for {date} at {rate}. It applies at once."
+  },
+  "takeovers": {
+    "title": "Takeovers",
+    "desc": "Takeover and takeover-funding rules. MMGC has not chosen them yet: each must be set by an MD, and until then the step that needs it waits with a plain message.",
+    "set": "Set",
+    "notSet": "Not set",
+    "comingSoon": "The form for these settings is being built in Stage 5."
   }
 }
