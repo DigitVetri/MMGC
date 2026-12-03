@@ -59,7 +59,12 @@ export interface CustodySettings {
  */
 export interface CustodyEventDraft {
   lotId: string;
-  kind: Extract<CustodyEventKind, 'HANDOVER' | 'AUDIT_WEIGH' | 'VERIFICATION_WEIGH' | 'RELEASE_TO_CUSTOMER'>;
+  /**
+   * Stage 5: COLLECTION = a takeover lot's first event, recorded by the runner at the lender (from EXTERNAL_LENDER to the
+   * runner — no hand-over), compared at `toleranceOverrideMg`; RELEASE_TO_LENDER = the receipt of a
+   * TAKEOVER_FUNDING_DELIVERY hand-over (to EXTERNAL_LENDER; the lot is RELEASED when the weighing matches).
+   */
+  kind: Extract<CustodyEventKind, 'HANDOVER' | 'AUDIT_WEIGH' | 'VERIFICATION_WEIGH' | 'RELEASE_TO_CUSTOMER' | 'COLLECTION' | 'RELEASE_TO_LENDER'>;
   from: CustodyParty;
   to: CustodyParty;
   /** The scale's gross reading (whole mg). */
@@ -74,6 +79,11 @@ export interface CustodyEventDraft {
   offlineActionId?: string | null;
   deviceRecordedAt?: Date | null;
   geo: GeoInput;
+  /**
+   * Stage 5, COLLECTION only (required there, refused for every other kind): the tolerance in mg, computed by track C
+   * from takeover.collectionTolerance (domain collectionToleranceMg — the lower of mg and % of the receipt gross).
+   */
+  toleranceOverrideMg?: number | null;
 }
 
 export interface RecordedCustodyEvent {

@@ -70,6 +70,7 @@ async function insertPosting(
       sourceId: draft.source?.id ?? null,
       reversesId: draft.reversesId ?? null,
       reason: draft.reason?.trim() || null,
+      takeoverId: draft.takeoverId ?? null,
       postedBy,
     })
     .returning({ id: ledgerTransactions.id, txnNo: ledgerTransactions.txnNo });
@@ -609,6 +610,17 @@ export async function ensureCustomerPayableAccount(db: DbOrTx, c: { concernId: s
   return { id, code };
 }
 
+/**
+ * Stage 5: the takeover receivable of a concern (asset) — Dr when a lender is paid, Cr when converted / repaid. Created on
+ * first use (0031 cannot seed a value added to account_kind in the same migration run). Every posting touching it names
+ * its takeover (ledger_transactions.takeover_id — DB).
+ */
+export async function ensureTakeoverReceivableAccount(db: DbOrTx, c: { concernId: string; concernCode: string }): Promise<{ id: string; code: string }> {
+  const code = accountCode.takeoverReceivable(c.concernCode);
+  const { id } = await ensureAccount(db, { code, name: `${c.concernCode} — takeover receivable`, type: 'ASSET', kind: 'TAKEOVER_RECEIVABLE', concernId: c.concernId });
+  return { id, code };
+}
+
 /** Stage 3b: MMGC's own gold at a branch (purchases, D). */
 export async function ensureStockGoldAccount(db: DbOrTx, branchId: string): Promise<{ id: string; code: string }> {
   const [b] = await db.select({ code: branches.code, name: branches.name }).from(branches).where(eq(branches.id, branchId));
@@ -650,6 +662,8 @@ export async function payoutSourceAccounts(db: DbOrTx, branchId: string): Promis
     .from(ledgerAccounts)
     .where(and(
       eq(ledgerAccounts.active, true),
+      // Stage 5 (PO v6 stage5 Q1): an account Accounts marked unavailable is never offered.
+      eq(ledgerAccounts.unavailable, false),
       or(and(eq(ledgerAccounts.kind, 'CASH'), eq(ledgerAccounts.branchId, branchId)), eq(ledgerAccounts.kind, 'BANK')),
     ))
     .orderBy(asc(ledgerAccounts.kind), asc(ledgerAccounts.name));

@@ -184,7 +184,15 @@ export async function recordCustodyEventInTx(
   if (lot.frozen && !(FROZEN_LOT_EVENT_KINDS as readonly string[]).includes(draft.kind)) {
     throw new ConflictError(`Lot ${lot.lotNo} is frozen. It can only be weighed for verification or audit until an MD approves its unfreeze.`);
   }
-  const { weightToleranceMg } = await weighingTolerance(tx);
+  const hasOverride = draft.toleranceOverrideMg !== undefined && draft.toleranceOverrideMg !== null;
+  if (hasOverride !== (draft.kind === 'COLLECTION')) {
+    throw new ValidationError(draft.kind === 'COLLECTION'
+      ? 'A collection from a lender is compared at the takeover collection tolerance; it is missing.'
+      : 'Only a collection from a lender uses its own tolerance.');
+  }
+  if (draft.kind === 'COLLECTION') await assertCollectionAllowed(tx, actor, lot, draft);
+  const weightToleranceMg = hasOverride ? draft.toleranceOverrideMg! : (await weighingTolerance(tx)).weightToleranceMg;
+  if (!Number.isSafeInteger(weightToleranceMg) || weightToleranceMg < 0) throw new ValidationError('The tolerance must be whole milligrams.');
   const cmp = compareWeight(lot.referenceGrossMg, draft.weighedGrossMg, weightToleranceMg);
   const mismatchNote = draft.photoMismatchNote?.trim() || null;
   const seq = lot.lastEventSeq + 1;
@@ -204,9 +212,11 @@ export async function recordCustodyEventInTx(
   }).returning({ id: custodyEvents.id });
   const toKind = draft.to.kind === 'LOCATION' && draft.to.locationId ? (await locationKind(tx, draft.to.locationId)).kind : null;
   const place = placeAfter(draft.to, toKind);
-  await tx.update(goldLots).set({ ...place, lastEventSeq: seq, version: sql`${goldLots.version} + 1` }).where(eq(goldLots.id, lot.id));
-
   const mismatch = !cmp.withinTolerance || mismatchNote !== null;
+  // Stage 5: a matching delivery to the new lender releases the lot (a mismatch freezes it instead, at the lender's side).
+  const released = draft.kind === 'RELEASE_TO_LENDER' && !mismatch && !lot.frozen ? { status: 'RELEASED' as const } : {};
+  await tx.update(goldLots).set({ ...place, ...released, lastEventSeq: seq, version: sql`${goldLots.version} + 1` }).where(eq(goldLots.id, lot.id));
+
   let freezeId: string | null = null;
   let freezeAudit: AuditEntryInput | undefined;
   if (mismatch && !lot.frozen) {
@@ -222,6 +232,21 @@ export async function recordCustodyEventInTx(
     eventId: e!.id, seq, differenceMg: cmp.differenceMg, toleranceMg: weightToleranceMg, withinTolerance: cmp.withinTolerance,
     frozen: lot.frozen || mismatch, freezeId, ...(freezeAudit ? { freezeAudit } : {}),
   };
+}
+
+/**
+ * Stage 5: a COLLECTION is a TAKEOVER lot's first event, recorded by the runner (on their device) who then holds it, from
+ * the external lender (no hand-over), and only when a later stage's release gate authorises TAKEOVER_COLLECTION for this
+ * lot (track C's takeoverReleaseGate: the takeover is paid and the lot is its own). The DB repeats each rule.
+ */
+async function assertCollectionAllowed(tx: Tx, actor: Actor, lot: LockedLot, draft: CustodyEventDraft): Promise<void> {
+  if (lot.lastEventSeq !== 0 || lot.ownerKind !== 'TAKEOVER') throw new ValidationError('A collection from a lender is a takeover lot\'s first event.');
+  if (draft.from.kind !== 'EXTERNAL_LENDER' || draft.to.kind !== 'STAFF' || draft.to.staffId !== actor.staffId || draft.handoverId) {
+    throw new ValidationError('The runner who collects the gold records it, from the lender to themselves.');
+  }
+  if (!(await custodyReleaseGate(tx, { lotId: lot.id, purpose: 'TAKEOVER_COLLECTION', jewelIds: null }))) {
+    throw new ValidationError('This takeover is not ready for its gold to be collected.');
+  }
 }
 
 /**
@@ -460,5 +485,5 @@ export async function custodyConsistencyViolations(db: DbOrTx): Promise<Consiste
 export function partyAtLot(lot: LockedLot, staffAtLocation: string | null): CustodyParty {
   if (lot.location === 'COUNTER' || lot.location === 'LOCKER') return { kind: 'LOCATION', locationId: lot.locationId, staffId: staffAtLocation };
   if (lot.location === 'STAFF') return { kind: 'STAFF', locationId: null, staffId: lot.holderStaffId };
-  return { kind: lot.location === 'CUSTOMER' ? 'CUSTOMER' : 'INSTITUTION', locationId: null, staffId: null };
+  return { kind: lot.location === 'CUSTOMER' || lot.location === 'EXTERNAL_LENDER' ? lot.location : 'INSTITUTION', locationId: null, staffId: null };
 }

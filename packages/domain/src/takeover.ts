@@ -790,3 +790,11 @@ export const DEFAULT_STAGE5_CHAINS: Record<TakeoverRequestType, ChainDefinition>
 /** takeover.lossApproval as a chain limit: BOTH_MDS → 0 (always a second MD), ONE_MD → the largest amount (never). */
 export const LOSS_APPROVAL_NEVER_PAISE = 999_999_999_999_999n;
 export const lossSecondMdAbovePaise = (rule: 'ONE_MD' | 'BOTH_MDS'): bigint => (rule === 'BOTH_MDS' ? 0n : LOSS_APPROVAL_NEVER_PAISE);
+
+/** Stage 5 tracks (A lenders / receipts / raise, B payouts / money at risk, C collection / conversion, D funding, E reports). */
+export const STAGE5_TRACKS = ['a', 'b', 'c', 'd', 'e'] as const;
+export type Stage5Track = (typeof STAGE5_TRACKS)[number];
+/** Contract stubs: the owning track replaces the body and keeps the signature exactly (s5-contracts-report.md appendix). */
+export function notImplemented5(track: Stage5Track, fn: string): never {
+  throw new Error(`not implemented: s5-${track} (${fn})`);
+}

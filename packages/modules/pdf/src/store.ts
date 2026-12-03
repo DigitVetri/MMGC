@@ -33,6 +33,9 @@ const FILE_LABEL: Record<TemplateKind, string> = {
   // Stage 3b
   PAYMENT_RECEIPT: 'receipt', CLOSURE_SLIP: 'closure-slip', TOPUP_ADDENDUM: 'top-up-addendum', PURCHASE_CONSENT: 'purchase-consent-form',
   PURCHASE_SLIP: 'purchase-slip', PART_RELEASE_SLIP: 'part-release-slip', FORECLOSURE_QUOTE: 'foreclosure-quote',
+  // Stage 5 (renderers: A undertaking + authority letter, B acknowledgement, D funded-takeover papers)
+  TAKEOVER_UNDERTAKING: 'takeover-undertaking', LENDER_AUTHORITY_LETTER: 'lender-authority-letter', TAKEOVER_ACK: 'takeover-acknowledgement',
+  FUNDED_TAKEOVER_AGREEMENT: 'funded-takeover-agreement', NEW_LENDER_COMMITMENT: 'new-lender-commitment',
 };
 /** The 3a kinds are one current per loan; every other (3b) kind records its source instead. */
 const ONE_PER_LOAN_KINDS: readonly TemplateKind[] = ['LOAN_AGREEMENT', 'APPRAISAL_SLIP', 'PAYOUT_RECEIPT'];

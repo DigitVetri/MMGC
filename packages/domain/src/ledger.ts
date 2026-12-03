@@ -103,6 +103,8 @@ export const accountCode = {
   suspense: () => 'SUSPENSE',
   feeIncome: (concernCode: string, loanType: LoanType) => `FEE_INCOME:${concernCode}:${loanType}`,
   customerPayable: (concernCode: string) => `CUSTOMER_PAYABLE:${concernCode}`,
+  /** Stage 5: money paid to other lenders for a concern's customers (TAKEOVER_RECEIVABLE:GRC). */
+  takeoverReceivable: (concernCode: string) => `TAKEOVER_RECEIVABLE:${concernCode}`,
   rounding: (concernCode: string) => `ROUNDING:${concernCode}`,
   gstPayable: (concernCode: string) => `GST_PAYABLE:${concernCode}`,
   stockGold: (branchCode: string) => `STOCK_GOLD:${branchCode}`,
@@ -138,6 +140,8 @@ export interface LedgerTransactionDraft {
   source?: { type: string; id: string } | null;
   /** REVERSAL only: the transaction it reverses, and why. */
   reversesId?: string | null;
+  /** Stage 5: the takeover this posting belongs to (required for TAKEOVER_* kinds and TAKEOVER_RECEIVABLE lines — DB). */
+  takeoverId?: string | null;
   reason?: string | null;
   entries: LedgerEntryDraft[];
 }
