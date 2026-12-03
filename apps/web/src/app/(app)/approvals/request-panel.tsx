@@ -36,9 +36,15 @@ export async function RequestPanel({ r, people, roles, actor }: { r: RequestDeta
           <Badge tone={r.status === 'PENDING' ? 'gold' : r.status === 'COMPLETED' ? 'ok' : r.status === 'RETURNED' ? 'warn' : 'neutral'}>{t(`status.${r.status}`)}</Badge>
         </p>
         <p className="text-sm">
-          <Link href={`/customers/${r.customerCid}`} className="inline-flex min-h-11 items-center font-medium text-accent underline-offset-2 hover:underline">
-            {r.customerName} · {r.customerCid}
-          </Link>
+          {r.customerCid ? (
+            <Link href={`/customers/${r.customerCid}`} className="inline-flex min-h-11 items-center font-medium text-accent underline-offset-2 hover:underline">
+              {r.customerName} · {r.customerCid}
+            </Link>
+          ) : r.subjectType === 'IPM_MEMBER' && r.subjectId ? (
+            <Link href={`/funding/ipm-members/${r.subjectId}`} className="inline-flex min-h-11 items-center font-medium text-accent underline-offset-2 hover:underline">
+              {r.customerName}
+            </Link>
+          ) : r.customerName}
         </p>
         <p className="text-sm text-muted">{t('panel.raisedBy', { name: r.raisedByName, date: when(r.raisedAt) })}</p>
         <p className="text-xs text-muted">{t('panel.round', { round: r.round })} · {t('panel.chainVersion', { version: r.chainVersion })}</p>

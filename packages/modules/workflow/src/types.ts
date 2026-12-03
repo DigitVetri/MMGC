@@ -1,4 +1,4 @@
-import type { ChainDefinition, RequestAction, RequestStatus, RequestType, Role, StepDecision, StepKind } from '@mmgc/domain';
+import type { ChainDefinition, RequestAction, RequestStatus, RequestSubjectType, RequestType, Role, StepDecision, StepKind } from '@mmgc/domain';
 
 /** Server-side paging (same shape as @mmgc/customers). */
 export interface PageQuery<SortId extends string = string> {
@@ -30,7 +30,9 @@ export interface ChainVersionRow {
  */
 export interface RaiseRequestInput {
   type: RequestType;
-  customerId: string;
+  /** The customer the request is about — or, for a Stage 7 type, `subject` instead (exactly one of the two). */
+  customerId?: string;
+  subject?: { type: Exclude<RequestSubjectType, 'CUSTOMER'>; id: string };
   amountPaise: string | null;
   appraisalId?: string | null;
   loanId?: string | null;
@@ -93,9 +95,13 @@ export interface RequestSummary {
   assigneeRole: Role | null;
   assigneeStaffId: string | null;
   assigneeName: string | null;
-  customerId: string;
-  customerCid: string;
+  /** null for a request about something else (Stage 7: an IPM member …; subjectType says what). */
+  customerId: string | null;
+  customerCid: string | null;
+  /** The customer's name, or the subject's (an IPM member's) when the request is not about a customer. */
   customerName: string;
+  subjectType: RequestSubjectType;
+  subjectId: string | null;
   branchId: string;
   amountPaise: bigint | null;
   raisedBy: string;
@@ -184,7 +190,7 @@ export type PolicyDecision =
 export interface PolicyRequestView {
   id: string;
   type: string;
-  customerId: string;
+  customerId: string | null;
   branchId: string;
   amountPaise: bigint | null;
   stepCode: string;

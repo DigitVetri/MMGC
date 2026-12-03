@@ -15,7 +15,7 @@ export interface NavItem {
   href: string;
   key: string;
   icon: IconName;
-  section: 'work' | 'takeovers' | 'custody' | 'manage';
+  section: 'work' | 'takeovers' | 'custody' | 'funding' | 'manage';
   permission?: Permission;
   /** Shown when the person has any of these (final review I5 / minor 6: confirmers and auditors reach their screens). */
   anyPermission?: readonly Permission[];
@@ -59,6 +59,9 @@ export const NAV: NavItem[] = [
   { href: '/takeovers/intelligence', key: 'takeoverIntelligence', icon: 'lightbulb', section: 'takeovers', permission: 'takeover.intelligence.view' },
   { href: '/takeovers/opening', key: 'takeoverOpening', icon: 'history', section: 'takeovers', anyPermission: ['takeover.opening.record', 'takeover.opening.confirm'] },
   { href: '/lenders', key: 'lenders', icon: 'landmark', section: 'takeovers', anyPermission: ['lenders.add', 'lenders.manage', 'lenderAccounts.record', 'lenderAccounts.verify'] },
+  // Stage 7: "Funding" — IPM members and institutions (A); pledges, investors, treasury follow.
+  { href: '/funding/ipm-members', key: 'ipmMembers', icon: 'users', section: 'funding', permission: 'ipm.view' },
+  { href: '/funding/institutions', key: 'institutions', icon: 'landmark', section: 'funding', permission: 'institutions.view' },
   { href: '/accounts/bank-accounts', key: 'bankAccounts', icon: 'wallet', section: 'manage', permission: 'bankAccounts.setUnavailable' },
   // Stage 4: "Gold & custody" (plan §3.9). The runner's phone-first home is /field (FIELD_RUNNER lands there).
   { href: '/field', key: 'field', icon: 'mapPin', section: 'custody', permission: 'custody.view', roles: ['FIELD_RUNNER'] },

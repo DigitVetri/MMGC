@@ -1,0 +1,5 @@
+// @mmgc/funding — Stage 7: IPM members, institutions and rate cards (A); pledges, optimiser, investors, treasury follow.
+export * from './ipm-members';
+export * from './ipm-accounts';
+export * from './institutions';
+export * from './files';

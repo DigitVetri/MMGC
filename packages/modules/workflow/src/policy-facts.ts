@@ -83,7 +83,7 @@ async function loanOf(db: DbOrTx, r: PolicyFactsRequest, loanId: string) {
 export async function gatherPolicyFacts(
   db: DbOrTx, r: PolicyFactsRequest, conditions: PolicyConditions, asOf: string,
 ): Promise<PolicyFacts | null> {
-  if (r.amountPaise === null) return null;
+  if (r.amountPaise === null || r.customerId === null) return null;
   const who = await customerFacts(db, r.customerId);
   if (!who) return null;
   const base = { amountPaise: r.amountPaise, ...who };

@@ -16,7 +16,8 @@ export interface ApprovalRow {
   currentStep: string | null;
   assigneeRole: Role | null;
   assigneeName: string | null;
-  customerCid: string;
+  /** null for a request about an IPM member (Stage 7); the name is then the member's. */
+  customerCid: string | null;
   customerName: string;
   amountPaise: string | null;
   /** Minutes the current step has been waiting (server clock), null when not waiting. */

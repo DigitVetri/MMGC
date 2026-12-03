@@ -3,7 +3,7 @@
 // is resubmitted, the raise permission and the payout purpose). GOLD_LOAN keeps its exact 3a behaviour. The approval
 // screen's per-type summary is the web slot `approvals/summaries/<type>.tsx` (lending cannot be imported here).
 import {
-  REQUEST_TYPES, STAGE3B_REQUEST_DATA_SCHEMAS, STAGE5_REQUEST_DATA_SCHEMAS, goldLoanRequestDataSchema, waiverRequestDataSchema, type PayoutPurpose, type RequestType,
+  REQUEST_TYPES, STAGE3B_REQUEST_DATA_SCHEMAS, STAGE5_REQUEST_DATA_SCHEMAS, goldLoanRequestDataSchema, ipmMemberChangeDataSchema, waiverRequestDataSchema, type PayoutPurpose, type RequestType,
 } from '@mmgc/domain';
 import { ValidationError, parseInput, type Permission } from '@mmgc/platform';
 import type { z } from 'zod';
@@ -35,7 +35,7 @@ export interface RequestTypeEntry {
   /** What the chain's payout steps pay (null: the chain has no payout). Used by preparePayout and the payout dispatcher. */
   payoutPurpose: PayoutPurpose | null;
   /** The track that owns the type's services (contract report §9). */
-  owner: '3a' | '3b-a' | '3b-b' | '3b-c' | '3b-d' | '3b-e' | 's5-a' | 's5-b' | 's5-c' | 's5-d' | 's6-f';
+  owner: '3a' | '3b-a' | '3b-b' | '3b-c' | '3b-d' | '3b-e' | 's5-a' | 's5-b' | 's5-c' | 's5-d' | 's6-f' | 's7-a';
   /**
    * Who finishes the work once the chain is COMPLETED (review m3). PAYOUT: the payout check completes it
    * (completePayout). SERVICE: the type's own completing service (reversePayment, postPaymentInTx with the back-date,
@@ -188,6 +188,13 @@ export const REQUEST_TYPE_REGISTRY: Record<RequestType, RequestTypeEntry> = {
     },
     returnedHref: requestHref, resubmit: 'GENERIC', payoutPurpose: null, owner: 's6-f', completion: { by: 'SERVICE', permission: 'payments.post' },
   },
+  // Stage 7 · A: about an IPM member (subject), not a customer. The amount is the member's total limit (the chain reads
+  // ipm.approvals); the Banker applies it once approved (applyIpmMemberChange).
+  IPM_MEMBER_CHANGE: {
+    type: 'IPM_MEMBER_CHANGE', dataSchema: ipmMemberChangeDataSchema, raisePermission: 'ipm.manage', appraisal: 'NONE', loan: 'NONE', amount: 'REQUIRED',
+    assertDataMatches(data, cols) { sameAmount({ amountPaise: (data as { limits: { outstandingCapPaise: string } }).limits.outstandingCapPaise }, cols, 'member\'s total limit'); },
+    returnedHref: requestHref, resubmit: 'GENERIC', payoutPurpose: null, owner: 's7-a', completion: { by: 'SERVICE', permission: 'ipm.manage' },
+  },
 };
 
 /** The registry entry of a request type (ValidationError for a type the registry does not know). */
@@ -204,6 +211,7 @@ export function completeHrefFor(type: string, r: { id: string; loanId: string | 
     case 'OPENING_CORRECTION': return r.loanId ? `/loans/${r.loanId}#payment` : requestHref(r.id);
     case 'CREDIT_ADJUSTMENT': return r.loanId ? `/loans/${r.loanId}` : requestHref(r.id);
     case 'IMPORTED_SCHEME_ASSIGN': return `/admin/imported-loans?request=${r.id}`;
+    case 'IPM_MEMBER_CHANGE': { const m = (r.data as { memberId?: unknown } | null)?.memberId; return typeof m === 'string' ? `/funding/ipm-members/${m}` : requestHref(r.id); }
     default: return requestHref(r.id);
   }
 }

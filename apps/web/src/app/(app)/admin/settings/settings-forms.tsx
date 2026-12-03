@@ -814,3 +814,50 @@ export function RecoveryAfterSaleForm({ value, meta }: { value: { surplusRefundD
     </Shell>
   );
 }
+
+/** Stage 7 · A (S7-Q1, PDF §17 — required): whether MMGC pledges gold at all, with which kinds of lender, on whose advice. */
+export function PledgingEnabledForm({ value, meta }: { value: { enabled: boolean; allowedInstitutionTypes: string[]; advisorNote: string } | null; meta: SettingMeta }) {
+  const t = useTranslations('funding.settings');
+  const build = (fd: FormData) => ({ enabled: s(fd, 'plEnabled') === 'yes', allowedInstitutionTypes: fd.getAll('plTypes').map(String), advisorNote: s(fd, 'plNote') });
+  return (
+    <Shell settingKey="pledging.enabled" meta={meta} build={build}>
+      <fieldset className="space-y-1">
+        <legend className="text-sm font-medium">{t('pledging')}</legend>
+        {value === null && <p className="text-xs text-muted">{t('notSet')}</p>}
+        {(['yes', 'no'] as const).map((k) => (
+          <label key={k} className="flex min-h-11 items-center gap-2 text-sm">
+            <input type="radio" name="plEnabled" value={k} required defaultChecked={value !== null && value.enabled === (k === 'yes')} /> {t(`pledging_${k}`)}
+          </label>
+        ))}
+      </fieldset>
+      <fieldset className="space-y-1">
+        <legend className="text-sm font-medium">{t('types')}</legend>
+        {(['BANK', 'NBFC', 'PAWN_BROKER'] as const).map((k) => (
+          <label key={k} className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" name="plTypes" value={k} defaultChecked={value?.allowedInstitutionTypes.includes(k)} /> {t(`type.${k}`)}</label>
+        ))}
+      </fieldset>
+      <Field label={t('advisorNote')} htmlFor="pl-note" hint={t('advisorHint')}><Textarea id="pl-note" name="plNote" rows={2} maxLength={1000} defaultValue={value?.advisorNote ?? ''} required /></Field>
+    </Shell>
+  );
+}
+
+/** Stage 7 · A (7#8 — required): who approves adding an IPM member or raising their limits; how a cut is made. */
+export function IpmApprovalsForm({ value, meta }: { value: { ohMaxPaise: string; oneMdMaxPaise: string; cutLimit: 'SAME_AS_RAISE' | 'IMMEDIATE_BY_OH_OR_MD' } | null; meta: SettingMeta }) {
+  const t = useTranslations('funding.settings');
+  const build = (fd: FormData) => ({ ohMaxPaise: paise(fd, 'ipmOh'), oneMdMaxPaise: paise(fd, 'ipmMd'), cutLimit: s(fd, 'ipmCut') });
+  return (
+    <Shell settingKey="ipm.approvals" meta={meta} build={build}>
+      {value === null && <p className="text-xs text-muted">{t('notSet')}</p>}
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label={t('ohMax')} htmlFor="ipm-oh"><Input id="ipm-oh" name="ipmOh" inputMode="decimal" required defaultValue={value ? rupees(value.ohMaxPaise) : ''} /></Field>
+        <Field label={t('oneMdMax')} htmlFor="ipm-md" hint={t('oneMdHint')}><Input id="ipm-md" name="ipmMd" inputMode="decimal" required defaultValue={value ? rupees(value.oneMdMaxPaise) : ''} /></Field>
+      </div>
+      <fieldset className="space-y-1">
+        <legend className="text-sm font-medium">{t('cut')}</legend>
+        {(['SAME_AS_RAISE', 'IMMEDIATE_BY_OH_OR_MD'] as const).map((k) => (
+          <label key={k} className="flex min-h-11 items-center gap-2 text-sm"><input type="radio" name="ipmCut" value={k} required defaultChecked={value?.cutLimit === k} /> {t(`cut_${k}`)}</label>
+        ))}
+      </fieldset>
+    </Shell>
+  );
+}

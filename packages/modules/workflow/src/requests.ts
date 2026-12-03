@@ -1,11 +1,11 @@
 // Owner: 3a track C (Workflow engine). Replace the bodies, keep the signatures.
 import {
-  actionItems, alias, and, appraisals, approvals, asc, count, customerEvents, customers, desc, eq, inArray, isNull, isUniqueViolation, loans, ne,
+  actionItems, alias, and, appraisals, approvals, asc, count, customerEvents, customers, desc, ipmMembers, eq, inArray, isNull, isUniqueViolation, loans, ne,
   or, payouts, requestHistory, requests, sql, staff, staffRoles, type DbOrTx, type Tx,
 } from '@mmgc/db';
 import { isUuid } from '@mmgc/domain';
 import {
-  REQUEST_STATUSES, REQUEST_TYPES, ROLES, lossSecondMdAbovePaise, positivePaiseString,
+  REQUEST_STATUSES, REQUEST_SUBJECT_TYPES, REQUEST_TYPES, ROLES, lossSecondMdAbovePaise, positivePaiseString,
   type ChainDefinition, type ChainStep, type CustomerEventKind, type RequestAction, type RequestStatus, type RequestType, type Role, type StepKind,
   type StepLimitSetting,
 } from '@mmgc/domain';
@@ -34,13 +34,15 @@ const version = z.number().int().min(1);
 const raiseSchema = z
   .object({
     type: z.enum(REQUEST_TYPES),
-    customerId: uuid,
+    customerId: uuid.optional(),
+    subject: z.object({ type: z.enum(REQUEST_SUBJECT_TYPES).exclude(['CUSTOMER']), id: uuid }).strict().optional(),
     amountPaise: positivePaiseString.nullable(),
     appraisalId: uuid.nullable().optional(),
     loanId: uuid.nullable().optional(),
     data: z.unknown(),
   })
-  .strict();
+  .strict()
+  .refine((v) => (v.customerId === undefined) !== (v.subject === undefined), { message: 'Choose who the request is about', path: ['customerId'] });
 
 const decideSchema = z
   .object({
@@ -174,6 +176,8 @@ async function stepContext(tx: DbOrTx, chain: ChainDefinition, amountPaise: bigi
     // with no default (integration), so while no MD has set it SettingNotSetError refuses in plain words.
     if (key === 'approval.limits.ohMaxPaise') limits[key] = BigInt((await getRequiredSetting(tx, 'approval.limits')).ohMaxPaise);
     else if (key === 'waivers.approvals.ohMaxPaise') limits[key] = BigInt((await getRequiredSetting(tx, 'waivers.approvals')).ohMaxPaise);
+    else if (key === 'ipm.approvals.ohMaxPaise') limits[key] = BigInt((await getRequiredSetting(tx, 'ipm.approvals')).ohMaxPaise);
+    else if (key === 'ipm.approvals.oneMdMaxPaise') limits[key] = BigInt((await getRequiredSetting(tx, 'ipm.approvals')).oneMdMaxPaise);
     else limits[key] = await takeoverStepLimit(tx, key);
   }
   return { amountPaise, limits };
@@ -271,9 +275,33 @@ async function closeAssigneeItems(tx: DbOrTx, key: string, doneBy: string | null
     )));
 }
 
-async function customerName(tx: DbOrTx, customerId: string): Promise<string> {
-  const [c] = await tx.select({ name: customers.fullName }).from(customers).where(eq(customers.id, customerId));
-  return c?.name ?? '';
+/** The name shown with a request: its customer's, or (Stage 7) its subject's — an IPM member's. */
+async function customerName(tx: DbOrTx, customerId: string | null, subjectId?: string | null): Promise<string> {
+  if (customerId) {
+    const [c] = await tx.select({ name: customers.fullName }).from(customers).where(eq(customers.id, customerId));
+    return c?.name ?? '';
+  }
+  if (!subjectId) return '';
+  const [m] = await tx.select({ name: ipmMembers.fullName }).from(ipmMembers).where(eq(ipmMembers.id, subjectId));
+  return m?.name ?? '';
+}
+
+/** The branch of a Stage 7 subject (a request about it is raised and scoped there). */
+async function subjectBranch(tx: DbOrTx, subject: { type: string; id: string }): Promise<string | null> {
+  if (subject.type === 'IPM_MEMBER') {
+    const [m] = await tx.select({ branchId: ipmMembers.branchId }).from(ipmMembers).where(eq(ipmMembers.id, subject.id));
+    return m?.branchId ?? null;
+  }
+  return null;
+}
+
+/**
+ * Stage 7: requests.customer_id is null for a request about something else (an IPM member …). Code that handles a
+ * customer's request (every Stage 3–6 type) reads its customer through this — never silently without one.
+ */
+export function requestCustomerId(r: { customerId: string | null }): string {
+  if (!r.customerId) throw new Error('workflow: this request is not about a customer');
+  return r.customerId;
 }
 
 export const requestHref = (requestId: string) => `/approvals?open=${requestId}`;
@@ -291,7 +319,7 @@ async function raiseStepItem(tx: DbOrTx, r: RequestRow, s: StateUpdate, round: n
   const key = stepPendingKey(r.id, round, s.currentStep);
   const base = {
     kind: 'workflow.stepPending', branchId: r.branchId, entityType: 'request', entityId: r.id, href: requestHref(r.id),
-    params: stepParams(r.ref, s.currentStep, await customerName(tx, r.customerId)), dueAt: s.slaDueAt,
+    params: stepParams(r.ref, s.currentStep, await customerName(tx, r.customerId, r.subjectId)), dueAt: s.slaDueAt,
   };
   // Final review M3: a step reassigned after its deadline passed also gives the new people the level-1 reminder (the
   // deadline belongs to the step, so it is not restarted; escalation will not send level 1 again).
@@ -318,6 +346,7 @@ async function raiseStepItem(tx: DbOrTx, r: RequestRow, s: StateUpdate, round: n
 }
 
 async function customerEvent(tx: DbOrTx, r: RequestRow, kind: CustomerEventKind, actorStaffId: string | null, summary: Record<string, unknown>) {
+  if (!r.customerId) return; // Stage 7: a request about an IPM member, a pledge … is on no customer's timeline.
   await tx.insert(customerEvents).values({
     customerId: r.customerId, kind, actorStaffId, entityType: 'request', entityId: r.id,
     summary: (toAuditJson({ ref: r.ref, type: r.type, ...summary }) as Record<string, unknown>) ?? {},
@@ -350,7 +379,7 @@ async function raiseToCompleteItem(tx: DbOrTx, u: RequestRow): Promise<void> {
   await createActionItem(tx, {
     kind: 'workflow.toComplete', assigneeStaffId: u.raisedBy, branchId: u.branchId, entityType: 'request', entityId: u.id,
     href: completeHrefFor(u.type, { id: u.id, loanId: u.loanId, data: u.data }),
-    params: { ref: u.ref, type: u.type, customer: await customerName(tx, u.customerId) }, dedupeKey: toCompleteItemKey(u.id),
+    params: { ref: u.ref, type: u.type, customer: await customerName(tx, u.customerId, u.subjectId) }, dedupeKey: toCompleteItemKey(u.id),
   });
 }
 
@@ -423,8 +452,16 @@ export async function raiseRequest(db: DbOrTx, actor: Actor, input: unknown): Pr
   assertRequestShape(inp.type, data, { amountPaise: inp.amountPaise, appraisalId, loanId: inp.loanId ?? null });
   try {
     return await db.transaction(async (tx) => {
-      const [c] = await tx.select({ id: customers.id, branchId: customers.branchId }).from(customers).where(eq(customers.id, inp.customerId));
-      if (!c || !can(actor, raisePermission, { branchId: c.branchId })) throw new NotFoundError('This customer was not found.');
+      let c: { id: string | null; branchId: string };
+      if (inp.customerId) {
+        const [cust] = await tx.select({ id: customers.id, branchId: customers.branchId }).from(customers).where(eq(customers.id, inp.customerId));
+        if (!cust || !can(actor, raisePermission, { branchId: cust.branchId })) throw new NotFoundError('This customer was not found.');
+        c = cust;
+      } else {
+        const branchId = await subjectBranch(tx, inp.subject!);
+        if (!branchId || !can(actor, raisePermission, { branchId })) throw new NotFoundError('This record was not found.');
+        c = { id: null, branchId };
+      }
       const chainRow = await getChain(tx, inp.type);
       const chain = chainRow.definition;
       const amount = inp.amountPaise === null ? null : BigInt(inp.amountPaise);
@@ -437,6 +474,7 @@ export async function raiseRequest(db: DbOrTx, actor: Actor, input: unknown): Pr
         .insert(requests)
         .values({
           ref, type: inp.type, chainVersion: chainRow.version, customerId: c.id, branchId: c.branchId, status: 'PENDING', round: 1,
+          subjectType: inp.subject?.type ?? 'CUSTOMER', subjectId: inp.subject?.id ?? null,
           currentStep: first.step.code, assigneeRole: first.step.assigneeRole, amountPaise: amount, data: data as Record<string, unknown>,
           appraisalId, loanId: inp.loanId ?? null, raisedBy: actor.staffId, raisedAt: now, stepStartedAt: now,
         })
@@ -453,7 +491,7 @@ export async function raiseRequest(db: DbOrTx, actor: Actor, input: unknown): Pr
       await customerEvent(tx, u, 'REQUEST_RAISED', actor.staffId, { amountPaise: inp.amountPaise });
       await recordAudit(tx, {
         actorStaffId: actor.staffId, action: 'request.raised', entityType: 'request', entityId: r.id,
-        after: { ref, type: inp.type, chainVersion: chainRow.version, customerId: c.id, amountPaise: inp.amountPaise, appraisalId, step: u.currentStep, status: u.status },
+        after: { ref, type: inp.type, chainVersion: chainRow.version, customerId: c.id, subject: inp.subject ?? null, amountPaise: inp.amountPaise, appraisalId, step: u.currentStep, status: u.status },
         ip: actor.ip,
       });
       return { ...transition(u), ref };
@@ -541,7 +579,7 @@ export async function decideStep(db: DbOrTx, actor: Actor, input: unknown): Prom
       if (decision === 'RETURNED') {
         await createActionItem(tx, {
           kind: 'workflow.returned', assigneeStaffId: r.raisedBy, branchId: r.branchId, entityType: 'request', entityId: r.id,
-          href: returnedHref(r), params: stepParams(r.ref, step.code, await customerName(tx, r.customerId)),
+          href: returnedHref(r), params: stepParams(r.ref, step.code, await customerName(tx, r.customerId, r.subjectId)),
           dedupeKey: `workflow.returned:${r.id}:${r.round}`,
         });
       }
@@ -900,7 +938,8 @@ const assignee = alias(staff, 'assignee');
 const summaryColumns = {
   id: requests.id, ref: requests.ref, type: requests.type, status: requests.status, round: requests.round, currentStep: requests.currentStep,
   assigneeRole: requests.assigneeRole, assigneeStaffId: requests.assigneeStaffId, assigneeName: assignee.name, customerId: requests.customerId,
-  customerCid: customers.cid, customerName: customers.fullName, branchId: requests.branchId, amountPaise: requests.amountPaise,
+  customerCid: customers.cid, customerName: sql<string>`coalesce(${customers.fullName}, ${ipmMembers.fullName}, '')`, branchId: requests.branchId, amountPaise: requests.amountPaise,
+  subjectType: requests.subjectType, subjectId: requests.subjectId,
   raisedBy: requests.raisedBy, raisedByName: raiser.name, raisedAt: requests.raisedAt, stepStartedAt: requests.stepStartedAt,
   slaDueAt: requests.slaDueAt, escalationLevel: requests.escalationLevel, version: requests.version, chainVersion: requests.chainVersion,
 };
@@ -956,7 +995,8 @@ export async function listRequests(db: DbOrTx, actor: Actor, query: RequestListQ
     db
       .select({ ...summaryColumns, currentStepKind: currentStepKindSql })
       .from(requests)
-      .innerJoin(customers, eq(customers.id, requests.customerId))
+      .leftJoin(customers, eq(customers.id, requests.customerId))
+      .leftJoin(ipmMembers, and(eq(requests.subjectType, 'IPM_MEMBER'), eq(ipmMembers.id, requests.subjectId)))
       .innerJoin(raiser, eq(raiser.id, requests.raisedBy))
       .leftJoin(assignee, eq(assignee.id, requests.assigneeStaffId))
       .where(where)
@@ -976,7 +1016,8 @@ export async function getRequest(db: DbOrTx, actor: Actor, requestId: string): P
   const [row] = await db
     .select({ ...summaryColumns, currentStepKind: currentStepKindSql, data: requests.data, appraisalId: requests.appraisalId, loanId: requests.loanId })
     .from(requests)
-    .innerJoin(customers, eq(customers.id, requests.customerId))
+    .leftJoin(customers, eq(customers.id, requests.customerId))
+    .leftJoin(ipmMembers, and(eq(requests.subjectType, 'IPM_MEMBER'), eq(ipmMembers.id, requests.subjectId)))
     .innerJoin(raiser, eq(raiser.id, requests.raisedBy))
     .leftJoin(assignee, eq(assignee.id, requests.assigneeStaffId))
     .where(and(eq(requests.id, requestId), scope ? eq(requests.branchId, scope) : undefined));

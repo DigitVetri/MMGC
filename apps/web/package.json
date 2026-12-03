@@ -14,6 +14,7 @@
     "@cornerstonejs/codec-openjpeg": "^1.3.6",
     "@mmgc/ai": "workspace:*",
     "@mmgc/collection": "workspace:*",
+    "@mmgc/funding": "workspace:*",
     "@mmgc/custody": "workspace:*",
     "@mmgc/customers": "workspace:*",
     "@mmgc/db": "workspace:*",

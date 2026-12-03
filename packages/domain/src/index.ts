@@ -42,3 +42,4 @@ export * from './takeover';
 export * from './waivers';
 export * from './margin-calls';
 export * from './recovery';
+export * from './funding-ipm';
