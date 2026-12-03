@@ -11,11 +11,11 @@
  * scheme terms are DEMO VALUES for the presentation, not MMGC's rules (MMGC's MDs choose those).
  */
 import { execFileSync } from 'node:child_process';
-import { randomInt } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import sharp from 'sharp';
-import { branches, concerns, count, createDb, customers, desc, documentTemplateVersions, and, eq, requests, staff, staffRoles, takeovers, ledgerAccounts, takeoverLenderLoans, lenderPaymentAccounts } from '@mmgc/db';
+import { branches, concerns, count, createDb, customers, desc, documentTemplateVersions, and, eq, requests, staff, staffRoles, takeovers, ledgerAccounts, takeoverLenderLoans, lenderPaymentAccounts, loans } from '@mmgc/db';
 import { accountCode, addDays, todayIST, type Department, type Role } from '@mmgc/domain';
 import {
   createBranch, createConcern, createStaff, encryptSecret, ensureBucket, filesBucket, hashPin, newTotpSecret, recordAudit, s3FromEnv,
@@ -26,6 +26,7 @@ import { FakeAiProvider } from '@mmgc/ai';
 import {
   addLender, addLenderLoan, approveLender, confirmReceipt, recordEnquiry, recordLenderAccount, startTakeover, storeLenderAccountProof, storeReceipt,
   submitTakeover, verifyLenderAccount, decideTakeoverLines, prepareLenderPayout, uploadLenderPayoutProof, checkLenderPayout,
+  recordLenderConfirmation, startCollection, storeCollectionPhoto, recordCollection, startReappraisal, convertToLoan, confirmConversion,
 } from '@mmgc/takeovers';
 import { createLocation, receiveHandover, startHandover, uploadCustodyPhoto } from '@mmgc/custody';
 import {
@@ -736,7 +737,7 @@ async function seedTakeovers(who: Record<string, Person>) {
 
   // Two customers of the counter's branch with KYC marked verified directly (sample only: the demo has no UIDAI key, so the
   // Aadhaar QR cannot be verified here; in the real app KYC is verified through the Customer screens).
-  const branchCustomers = await db.select({ id: customers.id, name: customers.fullName }).from(customers).where(eq(customers.branchId, ops.branchId)).limit(3);
+  const branchCustomers = await db.select({ id: customers.id, name: customers.fullName }).from(customers).where(eq(customers.branchId, ops.branchId)).limit(4);
   for (const c of branchCustomers) await db.update(customers).set({ riskFlags: [] }).where(eq(customers.id, c.id));
   const [grc] = await db.select({ id: concerns.id }).from(concerns).where(eq(concerns.code, 'GRC'));
   const start = (customerId: string) => startTakeover(db, ops, { customerId, branchId: ops.branchId, concernId: grc!.id, expectedOutcome: 'LOAN', referralPartnerId: null, switchReasonCode: 'LOWER_INTEREST', switchReasonNote: null });
@@ -784,6 +785,34 @@ async function seedTakeovers(who: Record<string, Person>) {
   const paidPayout = await approveAndPrepare(b.takeoverId, 'SBIN526112233');
   await checkLenderPayout(db, acc2, { payoutId: paidPayout, version: 2 });
   step(`Takeover ${b.ref}: approved by the OH, lender paid (prepared by S. Karthik, checked by V. Priya); money at risk open`);
+
+  // Stage 5 C: S. Karthik records Kaveri's confirmation; M. Arun sends D. Ganesh; he collects on his phone (18.420 g against
+  // the receipt's 18.400 g — within tolerance); P. Devi re-appraises; M. Arun prepares the loan; V. Priya confirms → booked,
+  // money at risk closed. TKO000004 (below) waits for D. Ganesh to collect (sign in as him to try the phone form).
+  const runner: Actor = { ...who.s12!.actor, deviceId: newDeviceId() };
+  const appraiserP = who.s4!.actor;
+  const sendRunner = async (takeoverId: string) => {
+    const lines = await db.select({ id: takeoverLenderLoans.id }).from(takeoverLenderLoans).where(eq(takeoverLenderLoans.takeoverId, takeoverId));
+    for (const l of lines) await recordLenderConfirmation(db, acc1, { lenderLoanId: l.id, note: 'Lender confirmed by phone' });
+    await startCollection(db, ops, { takeoverId, runnerStaffId: runner.staffId, secondStaffId: null });
+  };
+  await sendRunner(b.takeoverId);
+  const lotId = randomUUID();
+  const { key: lotPhoto } = await storeCollectionPhoto(db, s3, runner, { takeoverId: b.takeoverId, lotId, file: { bytes: await jewelPhoto('CHAIN', 'Collected lot') } });
+  await recordCollection(db, runner, { takeoverId: b.takeoverId, lotId, weighedGrossMg: 18_420, photoKeys: [lotPhoto], weighedOutside: false, clientActionId: null, deviceRecordedAt: null });
+  const { appraisalId: ra } = await startReappraisal(db, ops, { takeoverId: b.takeoverId, appraiserStaffId: appraiserP.staffId });
+  for (const j of [{ d: 'Chain', c: 'CHAIN', g: 12_400, st: 300 }, { d: 'Bangle', c: 'BANGLE', g: 6_000, st: 0 }] as const) {
+    const { jewelId } = await addJewel(db, appraiserP, ra, { description: j.d, category: j.c, grossMg: j.g, stoneMg: j.st, declaredPurityPpt: 916, testedPurityPpt: 916, purityPpt: 916, testMethod: 'XRF', purityOverrideReason: null, huid: null });
+    await addJewelPhoto(db, appraiserP, jewelId, { bytes: await jewelPhoto(j.c, j.d), mime: 'image/png' });
+  }
+  const done = await completeAppraisal(db, appraiserP, ra, await appraisalVersion(ra));
+  const grcSchemes = new Set((await db.query.schemes.findMany({ where: (x, { eq: e }) => e(x.concernId, grc!.id), columns: { id: true } })).map((x) => x.id));
+  const pick = done.eligibility!.schemes.find((x) => x.eligible && grcSchemes.has(x.schemeId))!;
+  const jewelIds = (await db.query.jewels.findMany({ where: (j, { eq: e }) => e(j.appraisalId, ra), columns: { id: true } })).map((j) => j.id);
+  const prepared = await convertToLoan(db, ops, { takeoverId: b.takeoverId, appraisalId: ra, jewelIds, schemeId: pick.schemeId, schemeVersion: pick.schemeVersion, extraCashPaise: '0' });
+  const conv = await confirmConversion(db, acc2, { conversionDraftId: prepared.conversionId });
+  const [newLoan] = await db.select({ subHead: loans.subHead }).from(loans).where(eq(loans.id, conv.loanId!));
+  step(`Takeover ${b.ref}: lender confirmed → D. Ganesh collected 18.420 g → P. Devi re-appraised → loan ${newLoan!.subHead} booked (prepared by M. Arun, confirmed by V. Priya); money at risk closed`);
   const c3 = await start(branchCustomers[2]!.id);
   const cl = await addLenderLoan(db, ops, { takeoverId: c3.takeoverId, lenderId: kaveri, lenderLoanNo: 'KGF/2026/0733', loanDate: '2026-09-20', rateBpsPerMonth: 180, grossMg: 15_200, netMg: 14_800, itemCount: 2, closingPaise: P(58_000), lenderChargesPaise: P(200), jewels: [] });
   void cl;
@@ -791,6 +820,14 @@ async function seedTakeovers(who: Record<string, Person>) {
   await submitTakeover(db, ops, { takeoverId: c3.takeoverId, version: t3!.version });
   await approveAndPrepare(c3.takeoverId, 'SBIN526119988');
   step(`Takeover ${c3.ref}: approved; lender payout prepared by S. Karthik — waits for V. Priya to check it`);
+  const c4 = await start(branchCustomers[3]!.id);
+  await addLenderLoan(db, ops, { takeoverId: c4.takeoverId, lenderId: kaveri, lenderLoanNo: 'KGF/2026/0801', loanDate: '2026-10-12', rateBpsPerMonth: 190, grossMg: 10_500, netMg: 10_200, itemCount: 1, closingPaise: P(42_000), lenderChargesPaise: P(150), jewels: [] });
+  const [t4] = await db.select({ version: takeovers.version }).from(takeovers).where(eq(takeovers.id, c4.takeoverId));
+  await submitTakeover(db, ops, { takeoverId: c4.takeoverId, version: t4!.version });
+  const p4 = await approveAndPrepare(c4.takeoverId, 'SBIN526117777');
+  await checkLenderPayout(db, acc2, { payoutId: p4, version: 2 });
+  await sendRunner(c4.takeoverId);
+  step(`Takeover ${c4.ref}: lender paid and confirmed; D. Ganesh is sent to collect the gold (receipt 10.500 g)`);
   await recordEnquiry(db, ops, { customerId: null, branchId: ops.branchId, lenderId: null, lenderName: 'Hill Town Finance (sample)', amountPaise: P(60_000), dropReasonCode: 'GOLD_VALUE_TOO_LOW', note: null });
 }
 
