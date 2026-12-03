@@ -4,7 +4,7 @@ import { useTranslations } from 'next-intl';
 import { Alert, Button, Field, Input, Select, Textarea } from '@mmgc/ui';
 import { useFormAction } from '@/components/use-form-action';
 import { IDLE, type ActionState } from '@/lib/action-state';
-import { openRecoveryCaseAction, recordRecoveryStepAction, recordRecoveryValuationAction } from './actions';
+import { approveRecoverySaleAction, openRecoveryCaseAction, recordRecoveryStepAction, recordRecoveryValuationAction } from './actions';
 
 function useForm(action: typeof openRecoveryCaseAction) {
   const f = useFormAction(action, IDLE as ActionState);
@@ -92,6 +92,20 @@ export function RecoveryValuationForm({ caseId, kinds, appraisers, max }: { case
       <Field label={t('detail.note')} htmlFor="rv-note"><Textarea id="rv-note" name="note" rows={2} maxLength={1000} /></Field>
       {f.banner}
       <Button type="submit" variant="secondary" disabled={f.pending}>{t('detail.valueSubmit')}</Button>
+    </form>
+  );
+}
+
+export function ApproveSaleForm({ caseId }: { caseId: string }) {
+  const t = useTranslations('recovery.detail');
+  const f = useForm(approveRecoverySaleAction);
+  if (f.state.status === 'ok') return <Alert tone="ok">{f.state.message}</Alert>;
+  return (
+    <form method="post" onSubmit={f.onSubmit} className="space-y-3">
+      <input type="hidden" name="caseId" value={caseId} />
+      <Field label={t('note')} htmlFor="ra-note"><Textarea id="ra-note" name="note" rows={2} maxLength={1000} /></Field>
+      {f.banner}
+      <Button type="submit" variant="danger" disabled={f.pending}>{t('approveSale')}</Button>
     </form>
   );
 }

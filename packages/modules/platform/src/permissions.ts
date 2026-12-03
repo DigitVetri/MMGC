@@ -141,6 +141,7 @@ export const PERMISSIONS = [
   'recovery.view',
   'recovery.open',
   'recovery.manage',
+  'recovery.approveSale',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -338,6 +339,7 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   'recovery.view': ['MD', 'OH', 'COLLECTION'],
   'recovery.open': ['MD', 'OH'],
   'recovery.manage': ['MD', 'OH'],
+  'recovery.approveSale': ['MD'],
 };
 
 export interface Actor {

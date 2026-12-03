@@ -82,3 +82,16 @@ export const recoveryValuations = pgTable(
     check('recovery_valuations_appraiser', sql`(${t.valuerKind} = 'APPRAISER') = (${t.valuerStaffId} IS NOT NULL)`),
   ],
 );
+
+/** 6.177: each MD's approval of a case's sale (one, or two different MDs, per recovery.saleApproval). Append-only. */
+export const recoverySaleApprovals = pgTable(
+  'recovery_sale_approvals',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    caseId: uuid('case_id').notNull().references(() => recoveryCases.id),
+    mdStaffId: uuid('md_staff_id').notNull().references(() => staff.id),
+    note: text('note'),
+    approvedAt: ts('approved_at').notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('recovery_sale_approvals_once').on(t.caseId, t.mdStaffId)],
+);

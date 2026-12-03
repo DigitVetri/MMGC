@@ -8,8 +8,8 @@ export const RECOVERY_STEP_KINDS = [
 ] as const;
 export type RecoveryStepKind = (typeof RECOVERY_STEP_KINDS)[number];
 export const RECOVERY_NOTICE_KINDS = ['FIRST_NOTICE', 'SECOND_NOTICE', 'FINAL_NOTICE', 'NEWSPAPER_NOTICE'] as const satisfies readonly RecoveryStepKind[];
-/** Steps E2b records (the sale and its money): a case waits at them until then. */
-export const RECOVERY_LATER_STEPS = ['MD_APPROVAL', 'SALE', 'SURPLUS_OR_SHORTFALL'] as const satisfies readonly RecoveryStepKind[];
+/** Steps a later release records (the sale and its money): a case waits at them until then. MD_APPROVAL is recorded by the MDs' approval. */
+export const RECOVERY_LATER_STEPS = ['SALE', 'SURPLUS_OR_SHORTFALL'] as const satisfies readonly RecoveryStepKind[];
 export const RECOVERY_STATUSES = ['OPEN', 'PAUSED', 'SOLD', 'REDEEMED', 'CLOSED', 'CANCELLED'] as const;
 export type RecoveryStatus = (typeof RECOVERY_STATUSES)[number];
 export const RECOVERY_LIVE = ['OPEN', 'PAUSED'] as const;
@@ -51,6 +51,10 @@ export const recoveryOpeningSchema = z.object({
   scope: z.enum(['THIS_LOAN', 'ALL_OVERDUE', 'ALL_LOANS'], 'Choose which loans go into recovery'),
 }).strict();
 export type RecoveryOpening = z.infer<typeof recoveryOpeningSchema>;
+
+/** 6.177 — required: one MD, or both MDs, approve the sale of a customer's gold (the MD_APPROVAL step). */
+export const recoverySaleApprovalSchema = z.enum(['ONE_MD', 'BOTH_MDS'], 'Choose who approves the sale');
+export const saleApprovalsNeeded = (v: z.infer<typeof recoverySaleApprovalSchema>): number => (v === 'BOTH_MDS' ? 2 : 1);
 
 /** 6.157 — required: how notices are delivered (each notice is recorded with one of these). */
 export const recoveryNoticeDeliverySchema = z.array(z.enum(NOTICE_DELIVERY_MODES)).min(1, 'Choose how notices are delivered').max(NOTICE_DELIVERY_MODES.length);

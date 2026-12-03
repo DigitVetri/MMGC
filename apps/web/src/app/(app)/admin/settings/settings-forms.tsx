@@ -749,3 +749,17 @@ export function RecoveryValuationForm({ value, meta }: { value: { valuers: 'APPR
     </Shell>
   );
 }
+
+/** Stage 6 · E2 (6.177 — required): one MD or both MDs approve the sale. */
+export function RecoverySaleApprovalForm({ value, meta }: { value: 'ONE_MD' | 'BOTH_MDS' | null; meta: SettingMeta }) {
+  const t = useTranslations('recovery.settings');
+  return (
+    <Shell settingKey="recovery.saleApproval" meta={meta} build={(fd) => s(fd, 'rsApproval')}>
+      <fieldset className="space-y-1">
+        <legend className="text-sm font-medium">{t('saleApproval')}</legend>
+        {value === null && <p className="text-xs text-muted">{t('notSet')}</p>}
+        {(['ONE_MD', 'BOTH_MDS'] as const).map((k) => <label key={k} className="flex min-h-11 items-center gap-2 text-sm"><input type="radio" name="rsApproval" value={k} required defaultChecked={value === k} /> {t(k)}</label>)}
+      </fieldset>
+    </Shell>
+  );
+}

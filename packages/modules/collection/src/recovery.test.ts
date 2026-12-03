@@ -9,7 +9,7 @@ import { bookedLoan, setupPaymentsWorld, type PaymentsWorld } from '@mmgc/lendin
 import { ConflictError, ForbiddenError, ValidationError, updateSetting } from '@mmgc/platform';
 import { makeStaff, type TestStaff } from '@mmgc/platform/testing';
 import {
-  listRecoveryCases, liveRecoveryCaseOf, openRecoveryCase, recordRecoveryStep, recordRecoveryValuation, recoveryCaseDetail, runRecoveryWatch,
+  approveRecoverySale, listRecoveryCases, liveRecoveryCaseOf, openRecoveryCase, recordRecoveryStep, recordRecoveryValuation, recoveryCaseDetail, runRecoveryWatch,
 } from './recovery';
 
 let t: TestDb;
@@ -71,9 +71,24 @@ describe('recovery cases (PDF §10.1 step 8)', () => {
     await recordRecoveryValuation(t.db, w.oh.actor, { caseId: c!.id, valuerKind: 'INDEPENDENT', valuerName: 'S. Rajan, valuer', valuePaise: '9500000', valuedOn: day(-2) });
     await recordRecoveryStep(t.db, w.oh.actor, { caseId: c!.id, kind: 'VALUATION', doneOn: day(-1) });
     const d = await recoveryCaseDetail(t.db, w.md.actor, c!.id);
-    expect(d).toMatchObject({ reservePaise: 8_550_000n, laterStep: true, next: { kind: 'MD_APPROVAL' } });
+    expect(d).toMatchObject({ reservePaise: 8_550_000n, laterStep: false, next: { kind: 'MD_APPROVAL' } });
     expect(d!.steps.map((x) => x.kind)).toEqual(['FIRST_NOTICE', 'FINAL_NOTICE', 'VALUATION']);
-    await expect(recordRecoveryStep(t.db, w.oh.actor, { caseId: c!.id, kind: 'MD_APPROVAL', doneOn: day(0) })).rejects.toThrow(/sale of the gold/);
+    await expect(recordRecoveryStep(t.db, w.oh.actor, { caseId: c!.id, kind: 'MD_APPROVAL', doneOn: day(0) })).rejects.toThrow(/approving the sale/);
+  });
+
+  it('the sale needs both MDs (per the rules): one approval waits for the other; then the case waits at the sale', async () => {
+    const [c] = (await listRecoveryCases(t.db, w.md.actor, { live: true })).filter((x) => x.loanId === a);
+    await expect(approveRecoverySale(t.db, w.md.actor, { caseId: c!.id })).rejects.toThrow(/in Settings/);
+    await updateSetting(t.db, w.md.actor, 'recovery.saleApproval', 'BOTH_MDS');
+    await expect(approveRecoverySale(t.db, w.oh.actor, { caseId: c!.id })).rejects.toBeInstanceOf(ForbiddenError);
+    expect(await approveRecoverySale(t.db, w.md.actor, { caseId: c!.id, note: 'Notices proved' })).toEqual({ approvals: 1, needed: 2, stepRecorded: false });
+    await expect(approveRecoverySale(t.db, w.md.actor, { caseId: c!.id })).rejects.toThrow(/other MD/);
+    const mdItems = (await t.db.select().from(actionItems).where(eq(actionItems.kind, 'collection.recoveryStep'))).filter((i) => i.entityId === c!.id && i.assigneeRole === 'MD');
+    expect(mdItems).toHaveLength(1);
+    expect(await approveRecoverySale(t.db, w.md2.actor, { caseId: c!.id })).toEqual({ approvals: 2, needed: 2, stepRecorded: true });
+    const d = await recoveryCaseDetail(t.db, w.oh.actor, c!.id);
+    expect(d).toMatchObject({ next: { kind: 'SALE' }, laterStep: true });
+    expect(d!.saleApprovals.map((x) => x.name)).toEqual(['MD One', 'MD Two']);
   });
 
   it('the customer redeems the other loan: its case closes as REDEEMED and its step item with it', async () => {

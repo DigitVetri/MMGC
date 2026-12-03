@@ -3,7 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import { getTranslations } from 'next-intl/server';
 import { parseRupees } from '@mmgc/domain';
-import { openRecoveryCase, recordRecoveryStep, recordRecoveryValuation } from '@mmgc/collection';
+import { approveRecoverySale, openRecoveryCase, recordRecoveryStep, recordRecoveryValuation } from '@mmgc/collection';
 import { ValidationError } from '@mmgc/platform';
 import type { ActionState } from '@/lib/action-state';
 import { gatedAction, str } from '@/server/action';
@@ -42,5 +42,15 @@ export async function recordRecoveryValuationAction(_p: ActionState, fd: FormDat
     });
     revalidatePath(`/collection/recovery/${caseId}`);
     return { message: (await getTranslations('recovery.detail'))('valued') };
+  });
+}
+
+export async function approveRecoverySaleAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: 'recovery.approveSale', idempotency: { form: fd, action: 'recovery.approveSale' } }, async (u, db) => {
+    const caseId = str(fd, 'caseId');
+    const r = await approveRecoverySale(db, u.actor, { caseId, note: opt(fd, 'note') });
+    revalidatePath(`/collection/recovery/${caseId}`);
+    const t = await getTranslations('recovery.detail');
+    return { message: r.stepRecorded ? t('saleApproved') : t('saleApprovedWaiting', { left: r.needed - r.approvals }) };
   });
 }

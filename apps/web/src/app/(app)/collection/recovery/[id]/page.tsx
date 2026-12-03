@@ -9,7 +9,7 @@ import { can } from '@mmgc/platform';
 import { Alert, Badge, PageHeader, buttonClass } from '@mmgc/ui';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
-import { RecoveryStepForm, RecoveryValuationForm } from '../forms';
+import { ApproveSaleForm, RecoveryStepForm, RecoveryValuationForm } from '../forms';
 
 export const dynamic = 'force-dynamic';
 
@@ -78,7 +78,22 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
         </section>
       )}
 
-      {manage && d.next && (
+      {d.status === 'OPEN' && d.next?.kind === 'MD_APPROVAL' && (
+        <section className="space-y-2 rounded-xl border border-line bg-surface p-4">
+          <h2 className="font-semibold">{t('detail.next', { step: t('step.MD_APPROVAL') })}</h2>
+          {d.saleApprovalsNeeded === null ? <Alert tone="warn">{t('detail.saleRuleMissing')}</Alert> : (
+            <p className="text-sm text-muted">{t('detail.saleApprovals', { done: d.saleApprovals.length, needed: d.saleApprovalsNeeded })}</p>
+          )}
+          {d.saleApprovals.length > 0 && (
+            <ul className="list-disc pl-5 text-sm">{d.saleApprovals.map((a) => <li key={a.mdStaffId}>{t('detail.approvedBy', { name: a.name, when: when(a.approvedAt) })}{a.note ? ` — ${a.note}` : ''}</li>)}</ul>
+          )}
+          {d.reservePaise !== null && <p className="text-sm font-medium">{t('detail.reserve', { pct: formatBps(d.valuationRule.reservePriceBps), amount: formatINR(d.reservePaise) })}</p>}
+          {d.next.earliest && d.next.earliest > today ? <p className="text-sm text-muted">{t('detail.earliest', { date: d.next.earliest })}</p>
+            : d.saleApprovalsNeeded !== null && can(user.actor, 'recovery.approveSale', { branchId: d.branchId }) && !d.saleApprovals.some((a) => a.mdStaffId === user.actor.staffId) && <ApproveSaleForm caseId={d.id} />}
+        </section>
+      )}
+
+      {manage && d.next && d.next.kind !== 'MD_APPROVAL' && (
         <section className="space-y-2 rounded-xl border border-line bg-surface p-4">
           <h2 className="font-semibold">{t('detail.next', { step: stepName(d.next.kind, d.next.name) })}</h2>
           {d.laterStep ? <Alert tone="info">{t('detail.laterStep')}</Alert>

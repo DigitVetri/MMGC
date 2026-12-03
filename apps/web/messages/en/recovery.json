@@ -74,7 +74,7 @@
     "note": "Note",
     "submit": "Record the step",
     "recorded": "Step recorded.",
-    "laterStep": "The case waits here: the MDs' approval, the sale and the surplus or shortfall come with the next release.",
+    "laterStep": "The case waits here: the sale and the surplus or shortfall come with the next release.",
     "valuations": "Valuations",
     "valuationLine": "{valuer} · {name} · {value} on {date}",
     "reserve": "Reserve price ({pct} of the lower valuation): {amount}",
@@ -88,7 +88,13 @@
     "valued": "Valuation recorded.",
     "closed": "Closed {when}",
     "openLoan": "Open the loan",
-    "marginCall": "From margin call"
+    "marginCall": "From margin call",
+    "approveSale": "Approve the sale of the gold",
+    "saleApproved": "Sale approved. The case now waits for the sale.",
+    "saleApprovedWaiting": "Approved. {left, plural, one {One more MD approves} other {# more MDs approve}} next.",
+    "saleApprovals": "{done} of {needed} MD approvals",
+    "approvedBy": "Approved by {name}, {when}",
+    "saleRuleMissing": "An MD must set who approves a sale (Settings → Recovery) first."
   },
   "settings": {
     "title": "Recovery",
@@ -112,6 +118,9 @@
     "INDEPENDENT": "An independent valuer",
     "BOTH": "Both",
     "reserve": "Reserve price: at least (%) of the valuation",
-    "choose": "Choose…"
+    "choose": "Choose…",
+    "saleApproval": "Who approves the sale of a customer's gold",
+    "ONE_MD": "One MD",
+    "BOTH_MDS": "Both MDs"
   }
 }

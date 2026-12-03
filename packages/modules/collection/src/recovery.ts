@@ -5,12 +5,12 @@
 // The customer redeeming (the loan closing) closes the case. The sale and its money are E2b: a case waits at MD_APPROVAL.
 import { z } from 'zod';
 import {
-  and, asc, counters, customers, desc, eq, inArray, loans, marginCalls, recoveryCases, recoverySteps, recoveryValuations, sql, staff, staffRoles,
+  and, asc, counters, customers, desc, eq, inArray, loans, marginCalls, recoveryCases, recoverySaleApprovals, recoverySteps, recoveryValuations, sql, staff, staffRoles,
   type DbOrTx,
 } from '@mmgc/db';
 import {
   NOTICE_DELIVERY_MODES, RECOVERY_LATER_STEPS, RECOVERY_LIVE, RECOVERY_NOTICE_KINDS, VALUER_KINDS, addDays, nextStepOf, recoveryNoticeDeliverySchema,
-  recoveryProcessSchema, recoveryValuationSchema, reservePricePaise, todayIST, valuersNeeded, type NoticeDeliveryMode, type RecoveryProcess,
+  recoveryProcessSchema, recoveryValuationSchema, reservePricePaise, saleApprovalsNeeded, todayIST, valuersNeeded, type NoticeDeliveryMode, type RecoveryProcess,
   type RecoveryStatus, type RecoveryValuation,
 } from '@mmgc/domain';
 import { overdueItems } from '@mmgc/lending';
@@ -45,7 +45,7 @@ async function raiseStepItem(tx: DbOrTx, c: { id: string; ref: string; branchId:
   const next = nextStepOf(process, done, addDays);
   if (!next) return;
   await createActionItem(tx, {
-    kind: 'collection.recoveryStep', assigneeRole: 'OH', branchId: c.branchId, entityType: 'recovery_case', entityId: c.id, href: `/collection/recovery/${c.id}`,
+    kind: 'collection.recoveryStep', assigneeRole: next.kind === 'MD_APPROVAL' ? 'MD' : 'OH', branchId: c.branchId, entityType: 'recovery_case', entityId: c.id, href: `/collection/recovery/${c.id}`,
     params: { ref: c.ref, loanNo: c.loanNo, step: next.kind, date: next.earliest ?? todayIST() }, dedupeKey: `collection.recoveryStep:${c.id}:${next.index}`,
   });
 }
@@ -137,6 +137,7 @@ export async function recordRecoveryStep(db: DbOrTx, actor: Actor, input: unknow
     const next = nextStepOf(c.snap.process, done, addDays);
     if (!next) throw new ConflictError('Every step of this case is recorded.');
     if (next.kind !== v.kind) throw new ConflictError('The case has moved on: reload and record the step it shows.');
+    if (next.kind === 'MD_APPROVAL') throw new ConflictError('The MDs record this step by approving the sale.');
     if ((RECOVERY_LATER_STEPS as readonly string[]).includes(next.kind)) throw new ConflictError('This step comes with the sale of the gold (built next).');
     if (v.doneOn > todayIST()) throw new ValidationError('A step is recorded once it is done (not a future date).', { doneOn: 'Not a future date' });
     if (next.earliest && v.doneOn < next.earliest) throw new ValidationError(`Not before ${next.earliest} (the process's days after the step before).`, { doneOn: `Not before ${next.earliest}` });
@@ -209,6 +210,47 @@ export async function recordRecoveryValuation(db: DbOrTx, actor: Actor, input: u
   });
 }
 
+const approveSchema = z.object({ caseId: z.uuid(), note: z.string().trim().max(1000).nullable().optional() }).strict();
+
+/**
+ * recovery.approveSale (MD): approve the sale of the case's gold (6.177). The MD_APPROVAL step is recorded once enough
+ * different MDs have approved (recovery.saleApproval: one or both). Only when the case waits at that step, on or after
+ * its earliest date, with the reserve price known (the valuations).
+ */
+export async function approveRecoverySale(db: DbOrTx, actor: Actor, input: unknown): Promise<{ approvals: number; needed: number; stepRecorded: boolean }> {
+  assertCan(actor, 'recovery.approveSale');
+  const v = parseInput(approveSchema, input);
+  const rule = await getSetting(db, 'recovery.saleApproval');
+  if (rule === null) throw new ValidationError('An MD must set whether one MD or both MDs approve a sale, in Settings, first.');
+  const needed = saleApprovalsNeeded(rule);
+  return db.transaction(async (tx) => {
+    const c = await lockCase(tx, actor, v.caseId);
+    if (!can(actor, 'recovery.approveSale', { branchId: c.branchId })) throw new ForbiddenError();
+    if (c.status !== 'OPEN') throw new ConflictError('The case is not open.');
+    const done = await tx.select({ doneOn: recoverySteps.doneOn }).from(recoverySteps).where(eq(recoverySteps.caseId, c.id)).orderBy(asc(recoverySteps.seq));
+    const next = nextStepOf(c.snap.process, done, addDays);
+    if (next?.kind !== 'MD_APPROVAL') throw new ConflictError('The sale is approved when the case reaches that step.');
+    const today = todayIST();
+    if (next.earliest && today < next.earliest) throw new ValidationError(`Not before ${next.earliest} (the process's days after the step before).`);
+    const vals = await tx.select({ v: recoveryValuations.valuePaise }).from(recoveryValuations).where(eq(recoveryValuations.caseId, c.id));
+    if (reservePricePaise(vals.map((x) => x.v), c.snap.valuation.reservePriceBps) === null) throw new ValidationError('The gold is valued before the sale is approved.');
+    const [mine] = await tx.select({ id: recoverySaleApprovals.id }).from(recoverySaleApprovals)
+      .where(and(eq(recoverySaleApprovals.caseId, c.id), eq(recoverySaleApprovals.mdStaffId, actor.staffId)));
+    if (mine) throw new ConflictError(needed > 1 ? 'You have approved this sale; the other MD approves next.' : 'You have approved this sale.');
+    await tx.insert(recoverySaleApprovals).values({ caseId: c.id, mdStaffId: actor.staffId, note: v.note || null });
+    const approvals = (await tx.select({ id: recoverySaleApprovals.id }).from(recoverySaleApprovals).where(eq(recoverySaleApprovals.caseId, c.id))).length;
+    const stepRecorded = approvals >= needed;
+    if (stepRecorded) {
+      await tx.insert(recoverySteps).values({ caseId: c.id, seq: next.index + 1, kind: 'MD_APPROVAL', doneOn: today, note: v.note || null, recordedBy: actor.staffId });
+      await completeActionItemsByDedupeKey(tx, `collection.recoveryStep:${c.id}:${next.index}`, actor.staffId);
+      const [ln] = await tx.select({ subHead: loans.subHead }).from(loans).where(eq(loans.id, c.loanId));
+      await raiseStepItem(tx, { id: c.id, ref: c.ref, branchId: c.branchId, loanNo: ln!.subHead }, c.snap.process, [...done, { doneOn: today }]);
+    }
+    await recordAudit(tx, { actorStaffId: actor.staffId, action: 'recovery.saleApproved', entityType: 'recovery_case', entityId: c.id, after: { approvals, needed, stepRecorded }, reason: v.note ?? undefined, ip: actor.ip });
+    return { approvals, needed, stepRecorded };
+  });
+}
+
 /** The watch (worker): a live case whose loan closed (the customer redeemed the gold) closes as REDEEMED. */
 export async function runRecoveryWatch(db: DbOrTx, now = new Date()): Promise<{ redeemed: number }> {
   const rows = await db.select({ id: recoveryCases.id }).from(recoveryCases).innerJoin(loans, eq(loans.id, recoveryCases.loanId))
@@ -263,6 +305,9 @@ export async function recoveryCaseDetail(db: DbOrTx, actor: Actor, id: string) {
     .where(eq(recoverySteps.caseId, id)).orderBy(asc(recoverySteps.seq));
   const valuations = await db.select().from(recoveryValuations).where(eq(recoveryValuations.caseId, id)).orderBy(asc(recoveryValuations.recordedAt));
   const next = row.c.status === 'OPEN' ? nextStepOf(snap.process, steps.map((x) => x.s), addDays) : null;
+  const saleApprovals = await db.select({ mdStaffId: recoverySaleApprovals.mdStaffId, approvedAt: recoverySaleApprovals.approvedAt, note: recoverySaleApprovals.note, name: staff.name })
+    .from(recoverySaleApprovals).innerJoin(staff, eq(staff.id, recoverySaleApprovals.mdStaffId)).where(eq(recoverySaleApprovals.caseId, id)).orderBy(asc(recoverySaleApprovals.approvedAt));
+  const saleRule = await getSetting(db, 'recovery.saleApproval');
   const appraisers = next?.kind === 'VALUATION' ? await db.select({ id: staff.id, name: staff.name }).from(staff).innerJoin(staffRoles, eq(staffRoles.staffId, staff.id))
     .where(and(eq(staffRoles.role, 'APPRAISER'), eq(staff.active, true))).orderBy(asc(staff.name)) : [];
   return {
@@ -271,6 +316,7 @@ export async function recoveryCaseDetail(db: DbOrTx, actor: Actor, id: string) {
     steps: steps.map((x) => ({ ...x.s, byName: x.by })), valuations, next, appraisers,
     valuersNeeded: valuersNeeded(snap.valuation), reservePaise: reservePricePaise(valuations.map((x) => x.valuePaise), snap.valuation.reservePriceBps),
     laterStep: next ? (RECOVERY_LATER_STEPS as readonly string[]).includes(next.kind) : false,
+    saleApprovals, saleApprovalsNeeded: saleRule === null ? null : saleApprovalsNeeded(saleRule),
   };
 }
 
