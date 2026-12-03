@@ -6,7 +6,7 @@ import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
 import {
   ApprovalLimitsForm, CashLimitsForm, CompanyForm, CustomerLimitsForm, DefaultLanguageForm, FlaggedLoanPolicyForm, ImportRetentionForm,
-  LoanSeriesForm, LtvBandsForm, PuritiesForm, RiskBasisForm, RiskOperationsForm, RiskScopeForm, CollectionListForm, CollectionOutcomesForm, CollectionPromisesForm, RemindersScheduleForm, WaiverApprovalsForm, PledgingEnabledForm, IpmApprovalsForm, PledgeAccountingForm, PledgeApprovalLimitsForm, PledgeCapForm, PledgeCarriersForm, PledgeClosingReturnForm, PledgeConsentForm, PledgeMoneyRouteForm, WaiverLimitsForm, WaiverValidityForm, MarginCallCureForm, MarginCallNoticeApprovalForm, MarginCallTermsForm, MarginCallTriggerForm, RecoveryNoticeDeliveryForm, RecoveryOpeningForm, RecoveryProcessForm, RecoveryValuationForm as RecoveryValuationSettingForm, RecoverySaleApprovalForm, RecoverySaleRulesForm, RecoveryProceedsOrderForm, RecoveryAfterSaleForm, SlaForm, TemplatesForm, UploaderMayVerifyForm,
+  LoanSeriesForm, LtvBandsForm, PuritiesForm, RiskBasisForm, RiskOperationsForm, RiskScopeForm, CollectionListForm, CollectionOutcomesForm, CollectionPromisesForm, RemindersScheduleForm, WaiverApprovalsForm, PledgingEnabledForm, IpmApprovalsForm, PledgeAccountingForm, PledgeApprovalLimitsForm, PledgeCapForm, PledgeCarriersForm, PledgeClosingReturnForm, PledgeConsentForm, PledgeMoneyRouteForm, PledgeRemindersForm, WaiverLimitsForm, WaiverValidityForm, MarginCallCureForm, MarginCallNoticeApprovalForm, MarginCallTermsForm, MarginCallTriggerForm, RecoveryNoticeDeliveryForm, RecoveryOpeningForm, RecoveryProcessForm, RecoveryValuationForm as RecoveryValuationSettingForm, RecoverySaleApprovalForm, RecoverySaleRulesForm, RecoveryProceedsOrderForm, RecoveryAfterSaleForm, SlaForm, TemplatesForm, UploaderMayVerifyForm,
 } from './settings-forms';
 import { CustodyAuditSettings } from './custody/audit-settings';
 import { CustodyHandoverSettings } from './custody/handover-settings';
@@ -79,6 +79,7 @@ export default async function SettingsPage() {
             <PledgeConsentForm {...get('pledging.consentRule')} /><PledgeCapForm {...get('pledging.capVsCustomerDues')} />
             <PledgeApprovalLimitsForm {...get('pledging.approvalLimits')} /><PledgeCarriersForm {...get('pledging.carriers')} />
             <PledgeMoneyRouteForm {...get('pledging.moneyRoute')} /><PledgeAccountingForm {...get('pledging.accounting')} /><PledgeClosingReturnForm {...get('pledging.closingReturn')} />
+            <PledgeRemindersForm {...get('pledging.reminders')} />
           </>
         ))}
       </div>

@@ -223,6 +223,18 @@ export const ACTION_ITEM_KINDS = {
   'funding.pledgeReleasePaymentToConfirm': { manualDone: false },
   'funding.pledgeGoldToCollect': { manualDone: false },
   'funding.pledgeReleaseForClosing': { manualDone: false },
+  // Stage 7 · B2: due dates (DV 7.125–7.131), lapsed approvals (DV 7.096), gold not back by the set time, interest paid
+  // and renewals waiting for a second person, institution notices (read and closed) and margin calls (DV 7.132–7.135).
+  'funding.pledgeDueSoon': { manualDone: false },
+  'funding.pledgeDuePlanNeeded': { manualDone: false },
+  'funding.pledgeOverdue': { manualDone: false },
+  'funding.pledgeLapsed': { manualDone: false },
+  'funding.pledgeGoldNotBack': { manualDone: false },
+  'funding.pledgeInterestToConfirm': { manualDone: false },
+  'funding.pledgeRenewalToConfirm': { manualDone: false },
+  'funding.pledgeNotice': { manualDone: true },
+  'funding.pledgeMarginCallToDecide': { manualDone: false },
+  'funding.pledgeMarginCallToResolve': { manualDone: false },
   /** C: a TAKEOVER_LOSS request waits for the MD(s). */
   'takeover.lossToDecide': { manualDone: false },
   /** C: an approved loss is handed to legal recovery (until Stage 6's openRecoveryCaseFromTakeover). */
@@ -388,4 +400,6 @@ export const STAGE7_ACTION_ITEM_KINDS = [
   'funding.ipmKycToVerify', 'funding.ipmAccountToVerify', 'funding.ipmReviewDue', 'funding.institutionToApprove', 'funding.rateCardToApprove',
   'funding.pledgeToDeliver', 'funding.pledgeReceiptToConfirm', 'funding.pledgeGapToAccept', 'funding.pledgeMoneyToConfirm', 'funding.pledgeWeightDifference',
   'funding.pledgeReleaseToPay', 'funding.pledgeReleasePaymentToConfirm', 'funding.pledgeGoldToCollect', 'funding.pledgeReleaseForClosing',
+  'funding.pledgeDueSoon', 'funding.pledgeDuePlanNeeded', 'funding.pledgeOverdue', 'funding.pledgeLapsed', 'funding.pledgeGoldNotBack', 'funding.pledgeInterestToConfirm',
+  'funding.pledgeRenewalToConfirm', 'funding.pledgeNotice', 'funding.pledgeMarginCallToDecide', 'funding.pledgeMarginCallToResolve',
 ] as const satisfies readonly ActionItemKind[];

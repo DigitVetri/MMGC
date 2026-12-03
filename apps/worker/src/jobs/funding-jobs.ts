@@ -2,7 +2,7 @@
 // member per due date.
 import type PgBoss from 'pg-boss';
 import type { Db } from '@mmgc/db';
-import { raiseIpmReviewDueItems, runPledgeAccrual } from '@mmgc/funding';
+import { raiseIpmReviewDueItems, runPledgeAccrual, runPledgeDueWatch } from '@mmgc/funding';
 
 export interface FundingJob {
   name: string;
@@ -16,4 +16,6 @@ export const FUNDING_JOBS: readonly FundingJob[] = [
   { name: 'ipm-review-due', cron: '20 6 * * *', queue: { retryLimit: 1, retryDelay: 300, expireInSeconds: 900 }, run: (db) => raiseIpmReviewDueItems(db) },
   // B: the interest owed on every live pledge, posted as a payable each day (the difference from what is already booked).
   { name: 'pledge-accrual', cron: '30 0 * * *', queue: { retryLimit: 2, retryDelay: 600, expireInSeconds: 3600 }, run: (db) => runPledgeAccrual(db) },
+  // B2: due-date reminders, overdue alerts, lapsed approvals, gold not back in the locker by the set time.
+  { name: 'pledge-due-watch', cron: '25 * * * *', queue: { retryLimit: 1, retryDelay: 300, expireInSeconds: 1800 }, run: (db) => runPledgeDueWatch(db) },
 ];

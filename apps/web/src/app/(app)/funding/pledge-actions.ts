@@ -5,6 +5,8 @@ import { redirect } from 'next/navigation';
 import { getTranslations } from 'next-intl/server';
 import { parseRupees } from '@mmgc/domain';
 import {
+  confirmPledgeInterestPayment, confirmPledgeRenewal, decideMarginCall, recordInstitutionNotice, recordPledgeInterestPayment, recordPledgeRenewal, resolvePledgeNotice,
+  setPledgeDuePlan,
   acceptPledgeGap, applyPledgeApproval, applyPledgeRelease, cancelPledge, confirmPledgeMoney, confirmPledgeReceipt, confirmPledgeReleasePayment, proposePledge,
   recordPledgeReceipt, recordPledgeReleasePayment, requestPledgeRelease, startPledgeCollection, startPledgeDelivery,
 } from '@mmgc/funding';
@@ -119,4 +121,41 @@ export async function startPledgeCollectionAction(_p: ActionState, fd: FormData)
     await startPledgeCollection(db, u.actor, { pledgeId, lotId: str(fd, 'lotId'), carrierStaffId: str(fd, 'staffId'), geo: geoOf(fd) });
     return done(pledgeId);
   });
+}
+
+// ------------------------------------------------------------------------------------------------- Stage 7 · B2
+
+export async function setPledgeDuePlanAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return run(fd, 'pledges.manage', 'pledge.duePlan', (u, db, pledgeId) => setPledgeDuePlan(db, u.actor, { pledgeId, plan: str(fd, 'plan'), note: opt(fd, 'note') }));
+}
+export async function recordPledgeRenewalAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return run(fd, 'pledges.manage', 'pledge.renewal', (u, db, pledgeId) => recordPledgeRenewal(db, u.actor, {
+    pledgeId, newDueDate: str(fd, 'newDueDate'), newInstitutionPledgeNo: opt(fd, 'newPledgeNo'), receiptFileKey: str(fd, 'receiptFileKey'), note: opt(fd, 'note'),
+  }));
+}
+export async function confirmPledgeRenewalAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return run(fd, 'pledges.receipt.confirm', 'pledge.confirmRenewal', (u, db, pledgeId) => confirmPledgeRenewal(db, u.actor, { pledgeId }));
+}
+export async function recordPledgeInterestAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return run(fd, 'pledges.money', 'pledge.interest', (u, db, pledgeId) => recordPledgeInterestPayment(db, u.actor, {
+    pledgeId, paidOn: str(fd, 'paidOn'), amountPaise: money(fd, 'amount'), fromAccountId: str(fd, 'accountId'), paymentRef: str(fd, 'paymentRef'), slipFileKey: str(fd, 'slipFileKey'),
+  }));
+}
+export async function confirmPledgeInterestAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return run(fd, 'pledges.money', 'pledge.confirmInterest', (u, db, pledgeId) => confirmPledgeInterestPayment(db, u.actor, { pledgeId }));
+}
+export async function recordInstitutionNoticeAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return run(fd, 'pledges.manage', 'pledge.notice', (u, db, pledgeId) => {
+    const base = { pledgeId, receivedOn: str(fd, 'receivedOn'), photoFileKey: str(fd, 'photoFileKey'), summary: str(fd, 'summary') };
+    if (str(fd, 'kind') !== 'MARGIN_CALL') return recordInstitutionNotice(db, u.actor, { kind: 'NOTICE', ...base });
+    const options = ['ADD_GOLD', 'PART_REPAY', 'RELEASE', 'OTHER'].filter((o) => fd.get(`opt_${o}`) === 'on')
+      .map((o) => ({ option: o, costPaise: str(fd, `cost_${o}`).trim() ? money(fd, `cost_${o}`) : '0', note: opt(fd, `note_${o}`) }));
+    return recordInstitutionNotice(db, u.actor, { kind: 'MARGIN_CALL', ...base, institutionDeadline: opt(fd, 'institutionDeadline'), shortfallPaise: money(fd, 'shortfall'), options });
+  });
+}
+export async function decideMarginCallAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return run(fd, 'pledges.notice.decide', 'pledge.decideMarginCall', (u, db) => decideMarginCall(db, u.actor, { noticeId: str(fd, 'noticeId'), option: str(fd, 'option'), reason: str(fd, 'reason') }));
+}
+export async function resolvePledgeNoticeAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return run(fd, 'pledges.manage', 'pledge.resolveNotice', (u, db) => resolvePledgeNotice(db, u.actor, { noticeId: str(fd, 'noticeId'), resolution: str(fd, 'resolution') }));
 }

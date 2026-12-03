@@ -13,6 +13,8 @@ export type PledgeStatus = (typeof PLEDGE_STATUSES)[number];
 
 export const PLEDGE_EVENT_KINDS = [
   'RECEIPT_RECORDED', 'RECEIPT_CONFIRMED', 'MONEY_IN', 'INTEREST_ACCRUED', 'INTEREST_PAID', 'RELEASE_PAID', 'RELEASE_CONFIRMED', 'RETURNED', 'CANCELLED',
+  // Stage 7 · B2 (appended): the due-date plan, a renewal, an institution's notice or margin call.
+  'DUE_PLAN', 'RENEWED', 'NOTICE', 'MARGIN_CALL',
 ] as const;
 export type PledgeEventKind = (typeof PLEDGE_EVENT_KINDS)[number];
 
@@ -172,3 +174,61 @@ export const pledgeReleaseDataSchema = z.object({
   closingRequestId: z.uuid().nullable(),
 }).strict();
 export type PledgeReleaseData = z.infer<typeof pledgeReleaseDataSchema>;
+
+
+// ------------------------------------------------------------------------------------------------- Stage 7 · B2
+
+/** DV 7.127: what the Banker plans for a pledge as its due date nears. */
+export const PLEDGE_DUE_PLANS = ['RENEW', 'RELEASE'] as const;
+export type PledgeDuePlan = (typeof PLEDGE_DUE_PLANS)[number];
+/** DV 7.132 / 7.134: a notice (auction / demand) or a margin call from the institution. */
+export const PLEDGE_NOTICE_KINDS = ['NOTICE', 'MARGIN_CALL'] as const;
+export type PledgeNoticeKind = (typeof PLEDGE_NOTICE_KINDS)[number];
+export const PLEDGE_NOTICE_STATUSES = ['OPEN', 'DECIDED', 'RESOLVED'] as const;
+/** DV 7.134: the ways to meet a margin call (an MD chooses one, with its cost). */
+export const MARGIN_CALL_OPTIONS = ['ADD_GOLD', 'PART_REPAY', 'RELEASE', 'OTHER'] as const;
+export type MarginCallOption = (typeof MARGIN_CALL_OPTIONS)[number];
+
+/**
+ * pledging.reminders (DV 7.125, 7.126, 7.127, 7.131, 7.135): reminder days before a due date per role, the day the Banker
+ * marks the plan, MDs alerted every day once overdue, MMGC's own deadline for an institution's margin call.
+ */
+export const pledgingRemindersSchema = z.object({
+  bankerDays: z.number().int().min(1).max(90),
+  ohDays: z.number().int().min(1).max(90),
+  mdDays: z.number().int().min(1).max(90),
+  planDays: z.number().int().min(1).max(90),
+  marginCallDays: z.number().int().min(1).max(30),
+}).strict();
+export type PledgingReminders = z.infer<typeof pledgingRemindersSchema>;
+export const PLEDGING_REMINDERS_DEFAULT: PledgingReminders = { bankerDays: 15, ohDays: 7, mdDays: 3, planDays: 15, marginCallDays: 3 };
+
+/**
+ * DV 7.126: a due date on a Sunday or a holiday moves to the working day before. `holidays` is the set of ISO dates;
+ * at most 31 days back (a month of holidays is not a calendar).
+ */
+export function pledgeWorkingDueDate(due: string, holidays: ReadonlySet<string>): string {
+  let d = due;
+  for (let i = 0; i < 31; i++) {
+    const dow = new Date(`${d}T00:00:00Z`).getUTCDay();
+    if (dow !== 0 && !holidays.has(d)) return d;
+    d = new Date(Date.parse(`${d}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+  }
+  return d;
+}
+
+/** DV 7.125 / 7.131: which reminder is due today for a pledge (the highest level reached), or OVERDUE past the date. */
+export function pledgeDueStage(workingDue: string, today: string, r: PledgingReminders): 'OVERDUE' | 'MD' | 'OH' | 'BANKER' | null {
+  const days = pledgeDaysBetween(today, workingDue);
+  if (days < 0) return 'OVERDUE';
+  if (days <= r.mdDays) return 'MD';
+  if (days <= r.ohDays) return 'OH';
+  if (days <= r.bankerDays) return 'BANKER';
+  return null;
+}
+
+/** DV 7.135: MMGC's own deadline for a margin call — `marginCallDays` from receipt, or the institution's if sooner. */
+export function marginCallDeadline(receivedOn: string, institutionDeadline: string | null, r: PledgingReminders): string {
+  const own = new Date(Date.parse(`${receivedOn}T00:00:00Z`) + r.marginCallDays * 86_400_000).toISOString().slice(0, 10);
+  return institutionDeadline && institutionDeadline < own ? institutionDeadline : own;
+}

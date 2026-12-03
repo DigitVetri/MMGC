@@ -3,7 +3,8 @@
 import { sql } from 'drizzle-orm';
 import { bigint, boolean, check, date, index, integer, jsonb, pgEnum, pgTable, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import {
-  INSTITUTION_FLAGS, INSTITUTION_STATUSES, INSTITUTION_TYPES, IPM_MEMBER_STATUSES, PLEDGE_EVENT_KINDS, PLEDGE_INTEREST_METHODS, PLEDGE_RATE_SOURCES, PLEDGE_STATUSES,
+  INSTITUTION_FLAGS, INSTITUTION_STATUSES, INSTITUTION_TYPES, IPM_MEMBER_STATUSES, MARGIN_CALL_OPTIONS, PLEDGE_DUE_PLANS, PLEDGE_EVENT_KINDS, PLEDGE_INTEREST_METHODS,
+  PLEDGE_NOTICE_KINDS, PLEDGE_NOTICE_STATUSES, PLEDGE_RATE_SOURCES, PLEDGE_STATUSES,
 } from '@mmgc/domain';
 import { customers } from './customers';
 import { custodyHandovers } from './custody';
@@ -21,6 +22,10 @@ export const pledgeStatusEnum = pgEnum('pledge_status', PLEDGE_STATUSES);
 export const pledgeEventKindEnum = pgEnum('pledge_event_kind', PLEDGE_EVENT_KINDS);
 export const pledgeRateSourceEnum = pgEnum('pledge_rate_source', PLEDGE_RATE_SOURCES);
 export const pledgeInterestMethodEnum = pgEnum('pledge_interest_method', PLEDGE_INTEREST_METHODS);
+export const pledgeDuePlanEnum = pgEnum('pledge_due_plan', PLEDGE_DUE_PLANS);
+export const pledgeNoticeKindEnum = pgEnum('pledge_notice_kind', PLEDGE_NOTICE_KINDS);
+export const pledgeNoticeStatusEnum = pgEnum('pledge_notice_status', PLEDGE_NOTICE_STATUSES);
+export const marginCallOptionEnum = pgEnum('margin_call_option', MARGIN_CALL_OPTIONS);
 
 const ts = (name: string) => timestamp(name, { withTimezone: true, mode: 'date' });
 const paise = (name: string) => bigint(name, { mode: 'bigint' });
@@ -289,6 +294,10 @@ export const pledges = pgTable(
     releaseTransactionId: uuid('release_transaction_id').references(() => ledgerTransactions.id),
     releaseSlipFileKey: text('release_slip_file_key'),
     releasedAt: ts('released_at'),
+    // Stage 7 · B2 (DV 7.127): the Banker's plan as the due date nears (renew or release).
+    duePlan: pledgeDuePlanEnum('due_plan'),
+    duePlanBy: uuid('due_plan_by').references(() => staff.id),
+    duePlanAt: ts('due_plan_at'),
     version: integer('version').notNull().default(1),
   },
   (t) => [
@@ -357,5 +366,112 @@ export const pledgeEvents = pgTable(
     index('pledge_events_pledge_idx').on(t.pledgeId, t.onDate),
     uniqueIndex('pledge_events_one_accrual_per_day').on(t.pledgeId, t.onDate).where(sql`${t.kind} = 'INTEREST_ACCRUED'`),
     check('pledge_events_accrual', sql`${t.kind} <> 'INTEREST_ACCRUED' OR (${t.amountPaise} > 0 AND ${t.cumulativePaise} >= ${t.amountPaise} AND ${t.transactionId} IS NOT NULL)`),
+  ],
+);
+
+// ---------------------------------------------------------------- Stage 7 · B2 — renewals, interest paid, notices (guards in 0048)
+
+/**
+ * A renewal (DV 7.128): the gold stays, the same pledge gets a new due date (and the institution's new number, if any).
+ * Recorded by the Banker with the renewal receipt, confirmed by Accounts (≠) — only then does the pledge's due date move.
+ */
+export const pledgeRenewals = pgTable(
+  'pledge_renewals',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    pledgeId: uuid('pledge_id').notNull().references(() => pledges.id),
+    oldDueDate: date('old_due_date', { mode: 'string' }).notNull(),
+    newDueDate: date('new_due_date', { mode: 'string' }).notNull(),
+    oldInstitutionPledgeNo: text('old_institution_pledge_no'),
+    newInstitutionPledgeNo: text('new_institution_pledge_no'),
+    receiptFileKey: text('receipt_file_key').notNull(),
+    note: text('note'),
+    recordedBy: uuid('recorded_by').notNull().references(() => staff.id),
+    recordedAt: ts('recorded_at').notNull().defaultNow(),
+    confirmedBy: uuid('confirmed_by').references(() => staff.id),
+    confirmedAt: ts('confirmed_at'),
+  },
+  (t) => [
+    index('pledge_renewals_pledge_idx').on(t.pledgeId),
+    uniqueIndex('pledge_renewals_one_open').on(t.pledgeId).where(sql`${t.confirmedBy} IS NULL`),
+    check('pledge_renewals_later', sql`${t.newDueDate} > ${t.oldDueDate}`),
+    check('pledge_renewals_two_people', sql`${t.confirmedBy} IS NULL OR ${t.confirmedBy} <> ${t.recordedBy}`),
+    check('pledge_renewals_confirmed', sql`(${t.confirmedBy} IS NULL) = (${t.confirmedAt} IS NULL)`),
+  ],
+);
+
+/**
+ * Interest paid to the institution while the pledge runs (at a renewal or when the institution asks): recorded by one
+ * Accounts person with the bank reference and slip, confirmed by another; the posting clears what is owed (to_payable)
+ * and books any more the institution charged as a pledge charge (extra).
+ */
+export const pledgeInterestPayments = pgTable(
+  'pledge_interest_payments',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    pledgeId: uuid('pledge_id').notNull().references(() => pledges.id),
+    paidOn: date('paid_on', { mode: 'string' }).notNull(),
+    amountPaise: paise('amount_paise').notNull(),
+    fromAccountId: uuid('from_account_id').notNull().references(() => ledgerAccounts.id),
+    paymentRef: text('payment_ref').notNull(),
+    slipFileKey: text('slip_file_key').notNull(),
+    recordedBy: uuid('recorded_by').notNull().references(() => staff.id),
+    recordedAt: ts('recorded_at').notNull().defaultNow(),
+    confirmedBy: uuid('confirmed_by').references(() => staff.id),
+    confirmedAt: ts('confirmed_at'),
+    toPayablePaise: paise('to_payable_paise'),
+    extraPaise: paise('extra_paise'),
+    transactionId: uuid('transaction_id').references(() => ledgerTransactions.id),
+  },
+  (t) => [
+    index('pledge_interest_payments_pledge_idx').on(t.pledgeId),
+    uniqueIndex('pledge_interest_payments_one_open').on(t.pledgeId).where(sql`${t.confirmedBy} IS NULL`),
+    check('pledge_interest_payments_amount', sql`${t.amountPaise} > 0`),
+    check('pledge_interest_payments_two_people', sql`${t.confirmedBy} IS NULL OR ${t.confirmedBy} <> ${t.recordedBy}`),
+    check('pledge_interest_payments_confirmed', sql`(${t.confirmedBy} IS NULL) = (${t.transactionId} IS NULL)
+      AND (${t.confirmedBy} IS NULL) = (${t.toPayablePaise} IS NULL) AND (${t.confirmedBy} IS NULL) = (${t.extraPaise} IS NULL)
+      AND (${t.toPayablePaise} IS NULL OR ${t.toPayablePaise} + ${t.extraPaise} = ${t.amountPaise})`),
+  ],
+);
+
+/**
+ * A notice (auction / demand, DV 7.132) or a margin call (DV 7.134, 7.135) from the institution, forwarded by the member
+ * as a photo. A margin call carries its shortfall, MMGC's deadline and the options with their costs; an MD chooses one
+ * (DECIDED); the Banker closes it with what was done (RESOLVED).
+ */
+export const pledgeNotices = pgTable(
+  'pledge_notices',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    pledgeId: uuid('pledge_id').notNull().references(() => pledges.id),
+    kind: pledgeNoticeKindEnum('kind').notNull(),
+    status: pledgeNoticeStatusEnum('status').notNull().default('OPEN'),
+    receivedOn: date('received_on', { mode: 'string' }).notNull(),
+    photoFileKey: text('photo_file_key').notNull(),
+    summary: text('summary').notNull(),
+    institutionDeadline: date('institution_deadline', { mode: 'string' }),
+    deadline: date('deadline', { mode: 'string' }),
+    shortfallPaise: paise('shortfall_paise'),
+    /** [{ option, costPaise, note }] — the ways to meet a margin call, with their costs (DV 7.134). */
+    options: jsonb('options'),
+    recordedBy: uuid('recorded_by').notNull().references(() => staff.id),
+    recordedAt: ts('recorded_at').notNull().defaultNow(),
+    chosenOption: marginCallOptionEnum('chosen_option'),
+    chosenBy: uuid('chosen_by').references(() => staff.id),
+    chosenAt: ts('chosen_at'),
+    choiceReason: text('choice_reason'),
+    resolvedBy: uuid('resolved_by').references(() => staff.id),
+    resolvedAt: ts('resolved_at'),
+    resolution: text('resolution'),
+  },
+  (t) => [
+    index('pledge_notices_pledge_idx').on(t.pledgeId),
+    index('pledge_notices_open_idx').on(t.status),
+    check('pledge_notices_margin_call', sql`(${t.kind} = 'MARGIN_CALL') = (${t.deadline} IS NOT NULL AND ${t.shortfallPaise} IS NOT NULL AND ${t.options} IS NOT NULL)`),
+    check('pledge_notices_decided', sql`(${t.chosenBy} IS NULL) = (${t.chosenOption} IS NULL) AND (${t.chosenBy} IS NULL) = (${t.chosenAt} IS NULL)
+      AND (${t.kind} = 'MARGIN_CALL' OR ${t.chosenBy} IS NULL)`),
+    check('pledge_notices_resolved', sql`(${t.resolvedBy} IS NULL) = (${t.resolvedAt} IS NULL) AND (${t.resolvedBy} IS NULL) = (${t.status} <> 'RESOLVED')
+      AND (${t.status} = 'OPEN') = (${t.chosenBy} IS NULL AND ${t.resolvedBy} IS NULL)
+      AND (${t.kind} = 'NOTICE' OR ${t.resolvedBy} IS NULL OR ${t.chosenBy} IS NOT NULL)`),
   ],
 );

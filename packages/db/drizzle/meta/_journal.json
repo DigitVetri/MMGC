@@ -337,6 +337,13 @@
       "when": 1796315917357,
       "tag": "0047_stage7_pledges",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1796318163848,
+      "tag": "0048_stage7_pledge_ops",
+      "breakpoints": true
     }
   ]
 }

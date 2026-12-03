@@ -22,9 +22,12 @@ const BODY_CAP = IPM_FILE_MAX_BYTES + 256 * 1024;
 
 export async function GET(req: Request) {
   const q = new URL(req.url).searchParams;
-  // Stage 7 · B: ?pledge=<id>&kind=receipt|slip — a pledge's institution receipt or release slip (pledges.view).
+  // Stage 7 · B: ?pledge=<id>&kind=receipt|slip — a pledge's institution receipt or release slip (pledges.view); B2:
+  // kind=renewal|interest|notice&item=<id> — a renewal receipt, an interest payment slip, an institution's notice.
   if (q.has('pledge')) {
-    const ref = { pledgeId: q.get('pledge') ?? '', kind: q.get('kind') === 'slip' ? 'slip' as const : 'receipt' as const };
+    const KINDS = ['receipt', 'slip', 'renewal', 'interest', 'notice'] as const;
+    const kind = KINDS.find((k) => k === q.get('kind')) ?? 'receipt';
+    const ref = { pledgeId: q.get('pledge') ?? '', kind, itemId: q.get('item') ?? undefined };
     return vaultPhotoResponse('pledges.view', (actor) => locatePledgeFile(getDb(), actor, ref));
   }
   const memberId = q.get('member') ?? '';

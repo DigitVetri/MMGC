@@ -961,3 +961,19 @@ export function PledgeClosingReturnForm({ value, meta }: { value: { workingDays:
     </Shell>
   );
 }
+
+/** Stage 7 · B2: pledge due-date reminders and the margin-call deadline (internal defaults — DV 7.125, 7.127, 7.135). */
+export function PledgeRemindersForm({ value, meta }: { value: { bankerDays: number; ohDays: number; mdDays: number; planDays: number; marginCallDays: number } | null; meta: SettingMeta }) {
+  const t = useTranslations('funding.settings');
+  const keys = ['bankerDays', 'ohDays', 'mdDays', 'planDays', 'marginCallDays'] as const;
+  const build = (fd: FormData) => Object.fromEntries(keys.map((k) => [k, Number(s(fd, k))]));
+  return (
+    <Shell settingKey="pledging.reminders" meta={meta} build={build}>
+      <div className="grid gap-4 sm:grid-cols-2">
+        {keys.map((k) => (
+          <Field key={k} label={t(k)} htmlFor={`pr-${k}`}><Input id={`pr-${k}`} name={k} type="number" min={1} max={90} required defaultValue={value?.[k] ?? ''} /></Field>
+        ))}
+      </div>
+    </Shell>
+  );
+}
