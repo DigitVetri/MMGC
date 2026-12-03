@@ -3,7 +3,7 @@
 // open (the gold is with MMGC) → hand-over to the new lender on two phones → lot RELEASED, money at risk CLOSED, takeover
 // CLOSED; the watch raises the OH then the MDs; refused while funding is switched off.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { actionItems, customers, documents, eq, goldLots, goldRates, moneyAtRisk, payouts, requests, takeoverFundings, takeovers, and } from '@mmgc/db';
+import { actionItems, customers, documents, eq, goldLots, goldRates, moneyAtRisk, payouts, requests, takeoverFundings, takeovers, and, sql } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { custodyConsistencyViolations, receiveHandover } from '@mmgc/custody';
 import { TAKEOVER_OPERATIONS_DV, addDays, custodyPhotoS3Key, todayIST } from '@mmgc/domain';
@@ -17,7 +17,7 @@ import { decideTakeoverLines } from './approval-summary';
 import { checkLenderPayout, prepareLenderPayout, recordLenderConfirmation } from './lender-payouts';
 import { recordCollection, startCollection } from './collection';
 import { recordCommitment, startFunding } from './funding';
-import { recordFundingRepayment } from './funding-repayments';
+import { fundingExcess, recordFundingRepayment, refundFundingExcess } from './funding-repayments';
 import { handOverToNewLender } from './funding-handover';
 import { runFundingWatch } from './funding-watch';
 import './index';
@@ -102,10 +102,15 @@ describe('track D funded takeover', () => {
     expect(p1).toMatchObject({ final: false, moneyAtRiskClosed: false });
     await expect(recordFundingRepayment(t.db, acc1.actor, { fundingId, bankAccountId: bankId, amountPaise: '100000', mode: 'UPI', utr: 'newl-utr-0001', proofDocumentId: await proof(w.customerId), businessDate: todayIST() }))
       .rejects.toBeInstanceOf(ValidationError);
-    await expect(recordFundingRepayment(t.db, acc1.actor, { fundingId, bankAccountId: bankId, amountPaise: '9999999', mode: 'BANK', utr: 'NEWL-UTR-0009', proofDocumentId: await proof(w.customerId), businessDate: todayIST() }))
-      .rejects.toThrow('still owed');
-    const p2 = await recordFundingRepayment(t.db, acc1.actor, { fundingId, bankAccountId: bankId, amountPaise: '2050000', mode: 'UPI', utr: 'NEWL-UTR-0002', proofDocumentId: await proof(w.customerId), businessDate: todayIST() });
-    expect(p2).toMatchObject({ final: true, moneyAtRiskClosed: false });
+    await expect(refundFundingExcess(t.db, acc1.actor, { fundingId })).rejects.toThrow('did not pay more');
+    // The new lender pays ₹1,000 more than owed: the receivable is cleared, the excess is the customer's credit.
+    const p2 = await recordFundingRepayment(t.db, acc1.actor, { fundingId, bankAccountId: bankId, amountPaise: '2150000', mode: 'UPI', utr: 'NEWL-UTR-0002', proofDocumentId: await proof(w.customerId), businessDate: todayIST() });
+    expect(p2).toMatchObject({ final: true, moneyAtRiskClosed: false, excessPaise: 100000n });
+    expect(((await t.db.execute(sql`SELECT takeover_receivable_paise(${w.takeoverId}) AS b`)).rows[0] as { b: string }).b).toBe('0');
+    expect(await fundingExcess(t.db, fundingId)).toBe(100000n);
+    const refund = await refundFundingExcess(t.db, acc1.actor, { fundingId });
+    expect((await t.db.select().from(requests).where(eq(requests.id, refund.requestId)))[0]).toMatchObject({ type: 'CREDIT_REFUND', amountPaise: 100000n });
+    await expect(refundFundingExcess(t.db, acc1.actor, { fundingId })).rejects.toThrow('already asked');
     expect((await t.db.select().from(moneyAtRisk).where(eq(moneyAtRisk.takeoverId, w.takeoverId)))[0]!.status).toBe('OPEN');
 
     const { handoverId } = await handOverToNewLender(t.db, runner.actor, { fundingId, receiverStaffId: receiver.id, geo: { status: 'OK', lat: 11.66, lng: 78.15, accuracyM: 10 } });

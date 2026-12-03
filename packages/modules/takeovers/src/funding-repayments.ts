@@ -4,12 +4,12 @@
 // with the new lender — in whichever of the two transactions comes last (closeFundedTakeoverInTx).
 import { createHash, randomUUID } from 'node:crypto';
 import {
-  documents, eq, ledgerAccounts, takeoverConversions, takeoverFundingRepayments, takeoverFundings, takeovers, sql, type DbOrTx, type Tx,
+  and, customerCreditEntries, documents, eq, inArray, ledgerAccounts, takeoverConversions, takeoverFundingRepayments, takeoverFundings, takeovers, sql, type DbOrTx, type Tx,
 } from '@mmgc/db';
 import { recordFundingRepaymentInputSchema } from '@mmgc/domain';
 import { accountCode } from '@mmgc/domain';
-import { ensureTakeoverReceivableAccount, post } from '@mmgc/ledger';
-import { PAYMENT_PROOF_MAX_BYTES, PAYMENT_PROOF_MIME_TYPES, payoutProofPrefix, stripPhotoMetadata } from '@mmgc/lending';
+import { ensureCustomerPayableAccount, ensureTakeoverReceivableAccount, post } from '@mmgc/ledger';
+import { PAYMENT_PROOF_MAX_BYTES, PAYMENT_PROOF_MIME_TYPES, payoutProofPrefix, requestRefund, stripPhotoMetadata } from '@mmgc/lending';
 import {
   ConflictError, NotFoundError, ValidationError, assertCan, can, completeActionItemsByDedupeKey, createActionItem, filesBucket, parseInput, putObject, recordAudit,
   sniffDocumentMime, type Actor,
@@ -42,7 +42,7 @@ export async function closeFundedTakeoverInTx(tx: Tx, actor: Actor, input: { fun
 }
 
 /** takeoverFunding.repayment.record — TAKEOVER_FUNDING_REPAYMENT posting. */
-export async function recordFundingRepayment(db: DbOrTx, actor: Actor, input: unknown): Promise<{ repaymentId: string; final: boolean; moneyAtRiskClosed: boolean }> {
+export async function recordFundingRepayment(db: DbOrTx, actor: Actor, input: unknown): Promise<{ repaymentId: string; final: boolean; moneyAtRiskClosed: boolean; excessPaise: bigint }> {
   const i = parseInput(recordFundingRepaymentInputSchema.extend({ bankAccountId: z.uuid('Choose MMGC\'s bank account') }), input);
   await assertFundingEnabled(db);
   return db.transaction(async (tx) => {
@@ -51,7 +51,10 @@ export async function recordFundingRepayment(db: DbOrTx, actor: Actor, input: un
     if (['REPAID', 'CONVERTED_TO_LOAN', 'IN_RECOVERY'].includes(f.status)) throw new ConflictError('This funding is already settled.');
     const amount = BigInt(i.amountPaise);
     const left = await receivable(tx, t.id);
-    if (amount > left) throw new ValidationError(`Only ${left / 100n} rupees are still owed on this takeover; an excess repayment is not built yet.`, { amountPaise: 'Too much' });
+    if (left <= 0n) throw new ConflictError('Nothing is owed on this takeover any more.');
+    // The new lender paid more than owed: the excess is the customer's (held as their credit, refunded by a two-person
+    // payout — refundFundingExcess). Spec §4.8 "any excess goes to the customer's bank".
+    const excess = amount > left ? amount - left : 0n;
     const [bank] = await tx.select().from(ledgerAccounts).where(eq(ledgerAccounts.id, i.bankAccountId));
     if (!bank || bank.kind !== 'BANK' || !bank.active || bank.unavailable) throw new ValidationError('Choose an MMGC bank account in use.', { bankAccountId: 'Choose another' });
     const dup = await tx.execute(sql`SELECT 1 FROM takeover_funding_repayments WHERE upper(trim(utr)) = upper(trim(${i.utr}))`);
@@ -59,15 +62,17 @@ export async function recordFundingRepayment(db: DbOrTx, actor: Actor, input: un
     const repaymentId = randomUUID();
     const [c] = await tx.execute(sql`SELECT code FROM concerns WHERE id = ${t.concernId}`).then((r) => r.rows as { code: string }[]);
     await ensureTakeoverReceivableAccount(tx, { concernId: t.concernId, concernCode: c!.code });
+    if (excess > 0n) await ensureCustomerPayableAccount(tx, { concernId: t.concernId, concernCode: c!.code });
     const posted = await post(tx, actor, {
       kind: 'TAKEOVER_FUNDING_REPAYMENT', businessDate: i.businessDate, narration: `Takeover ${t.ref}: repayment from the new lender (UTR ${i.utr})`,
       branchId: t.branchId, concernId: t.concernId, takeoverId: t.id, source: { type: 'takeover_funding_repayment', id: repaymentId },
       entries: [
         { accountCode: bank.code, side: 'DR', amountPaise: amount, loanId: null, memo: null },
-        { accountCode: accountCode.takeoverReceivable(c!.code), side: 'CR', amountPaise: amount, loanId: null, memo: null },
+        { accountCode: accountCode.takeoverReceivable(c!.code), side: 'CR', amountPaise: amount - excess, loanId: null, memo: null },
+        ...(excess > 0n ? [{ accountCode: accountCode.customerPayable(c!.code), side: 'CR' as const, amountPaise: excess, loanId: null, memo: 'Paid above what was owed: the customer\'s credit' }] : []),
       ],
     });
-    const final = amount === left;
+    const final = amount >= left;
     let rep;
     try {
       [rep] = await tx.insert(takeoverFundingRepayments).values({
@@ -77,6 +82,16 @@ export async function recordFundingRepayment(db: DbOrTx, actor: Actor, input: un
     } catch (e) {
       if (String((e as { cause?: { code?: string } }).cause?.code ?? (e as { code?: string }).code) === '23505') throw new ValidationError('This UTR is already recorded.', { utr: 'Already recorded' });
       throw e;
+    }
+    if (excess > 0n) {
+      await tx.insert(customerCreditEntries).values({
+        customerId: t.customerId, concernId: t.concernId, deltaPaise: excess, source: 'PAYMENT_EXCESS', sourceId: rep!.id,
+        ledgerTransactionId: posted.transactionId, note: `Takeover ${t.ref}: the new lender paid above what was owed`, createdBy: actor.staffId,
+      });
+      await createActionItem(tx, {
+        kind: 'takeover.fundingExcessRefund', assigneeRole: 'ACCOUNTS', branchId: t.branchId, entityType: 'takeover', entityId: t.id, href: `/takeovers/${t.id}`,
+        params: { ref: t.ref }, dedupeKey: `takeover.fundingExcessRefund:${t.id}`,
+      });
     }
     await tx.update(takeoverFundings).set({ status: final ? 'REPAID' : 'PART_REPAID', version: f.version + 1 }).where(eq(takeoverFundings.id, f.id));
     let closed = false;
@@ -93,10 +108,26 @@ export async function recordFundingRepayment(db: DbOrTx, actor: Actor, input: un
     }
     await recordAudit(tx, {
       actorStaffId: actor.staffId, action: 'takeover.funding_repaid', entityType: 'takeover', entityId: t.id,
-      after: { fundingId: f.id, repaymentId: rep!.id, amountPaise: amount, utr: i.utr, final, moneyAtRiskClosed: closed, ledgerTransactionId: posted.transactionId }, ip: actor.ip,
+      after: { fundingId: f.id, repaymentId: rep!.id, amountPaise: amount, excessPaise: excess, utr: i.utr, final, moneyAtRiskClosed: closed, ledgerTransactionId: posted.transactionId }, ip: actor.ip,
     });
-    return { repaymentId: rep!.id, final, moneyAtRiskClosed: closed };
+    return { repaymentId: rep!.id, final, moneyAtRiskClosed: closed, excessPaise: excess };
   });
+}
+
+/** The CREDIT_REFUND asked for a takeover's funding excess (live or done), if any. */
+export async function fundingExcessRefund(db: DbOrTx, customerId: string, takeoverRef: string): Promise<{ id: string; ref: string; status: string } | null> {
+  const r = await db.execute(sql`SELECT id, ref, status::text AS status FROM requests WHERE type = 'CREDIT_REFUND' AND customer_id = ${customerId}
+    AND data->>'reason' LIKE ${`Takeover ${takeoverRef}:%`} AND status::text IN ('PENDING', 'COMPLETED') AND withdrawn_at IS NULL LIMIT 1`);
+  return (r.rows[0] as { id: string; ref: string; status: string } | undefined) ?? null;
+}
+
+/** What the new lender paid above what was owed on this funding (held as the customer's credit), 0 when none. */
+export async function fundingExcess(db: DbOrTx, fundingId: string): Promise<bigint> {
+  const reps = await db.select({ id: takeoverFundingRepayments.id }).from(takeoverFundingRepayments).where(eq(takeoverFundingRepayments.fundingId, fundingId));
+  if (reps.length === 0) return 0n;
+  const rows = await db.select({ d: customerCreditEntries.deltaPaise }).from(customerCreditEntries)
+    .where(and(eq(customerCreditEntries.source, 'PAYMENT_EXCESS'), inArray(customerCreditEntries.sourceId, reps.map((r) => r.id))));
+  return rows.reduce((a, r) => a + r.d, 0n);
 }
 
 /** takeoverFunding.repayment.record — the new lender's transfer proof, filed as the customer's PAYMENT_PROOF. */
@@ -120,8 +151,23 @@ export async function storeFundingProof(db: DbOrTx, s3: Parameters<typeof putObj
   return { documentId };
 }
 
-/** takeoverFunding.repayment.record — a two-person payout to the customer (not built: excess repayments are refused). */
-export async function refundFundingExcess(_db: DbOrTx, actor: Actor, _input: unknown): Promise<{ payoutId: string }> {
-  assertCan(actor, 'takeoverFunding.repayment.record');
-  throw new ValidationError('Refunding an excess repayment is not built yet (a repayment above what is owed is refused).');
+/**
+ * takeoverFunding.repayment.record + credit.refund.request — the excess goes back to the customer: a CREDIT_REFUND request
+ * for it (approval, then the existing two-person payout to the customer's bank; Stage 3b credit). Once per funding.
+ */
+export async function refundFundingExcess(db: DbOrTx, actor: Actor, input: unknown): Promise<{ requestId: string; ref: string }> {
+  const i = parseInput(z.object({ fundingId: z.uuid(), mode: z.enum(['BANK', 'UPI']).default('BANK') }), input);
+  const [row] = await db.select({ t: takeovers, f: takeoverFundings }).from(takeoverFundings).innerJoin(takeovers, eq(takeovers.id, takeoverFundings.takeoverId))
+    .where(eq(takeoverFundings.id, i.fundingId));
+  if (!row) throw new NotFoundError('This funding was not found.');
+  assertCan(actor, 'takeoverFunding.repayment.record', { branchId: row.t.branchId });
+  const excess = await fundingExcess(db, row.f.id);
+  if (excess <= 0n) throw new ValidationError('The new lender did not pay more than was owed.');
+  if (await fundingExcessRefund(db, row.t.customerId, row.t.ref)) throw new ConflictError('The refund of this excess is already asked for.');
+  const r = await requestRefund(db, actor, {
+    customerId: row.t.customerId, concernId: row.t.concernId, amountPaise: excess.toString(), paymentId: null, mode: i.mode,
+    reason: `Takeover ${row.t.ref}: the new lender paid ${excess / 100n} rupees above what was owed`,
+  });
+  await db.transaction((tx) => completeActionItemsByDedupeKey(tx, `takeover.fundingExcessRefund:${row.t.id}`, actor.staffId));
+  return r;
 }

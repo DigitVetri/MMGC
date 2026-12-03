@@ -1,4 +1,5 @@
 // Stage 5 · D — what the takeover page's funding section shows (read only).
+import { fundingExcess, fundingExcessRefund } from './funding-repayments';
 import {
   and, custodyHandovers, documents, eq, goldLots, ledgerAccounts, lenders, sql, takeoverFundingRepayments, takeoverFundings, takeovers, type DbOrTx,
 } from '@mmgc/db';
@@ -11,6 +12,8 @@ export interface FundingState {
     id: string; lender: string; expectedPaise: bigint; expectedOn: string; status: string; lateLevel: number; chargePaise: bigint; gstPaise: bigint;
     commitmentFiled: boolean; repaidPaise: bigint; handedOver: boolean; pendingHandoverRef: string | null;
     repayments: { id: string; amountPaise: bigint; mode: string; utr: string; businessDate: string; isFinal: boolean }[];
+    /** Paid above what was owed (the customer's credit) and its refund request, if asked. */
+    excessPaise: bigint; excessRefund: { id: string; ref: string; status: string } | null;
   };
   newLenders: { id: string; name: string }[]; bankAccounts: { id: string; name: string }[]; documents: { id: string; name: string; type: string }[];
   receivers: { id: string; name: string }[]; actorHoldsLot: boolean;
@@ -36,6 +39,7 @@ export async function fundingState(db: DbOrTx, actor: Actor, takeoverId: string)
       chargePaise: BigInt(snap.chargePaise ?? '0'), gstPaise: BigInt(snap.gstPaise ?? '0'), commitmentFiled: f.f.commitmentDocumentId !== null,
       repaidPaise: reps.reduce((s, r) => s + r.amountPaise, 0n), handedOver: f.f.handoverId !== null, pendingHandoverRef: pending?.ref ?? null,
       repayments: reps.map((r) => ({ id: r.id, amountPaise: r.amountPaise, mode: r.mode, utr: r.utr, businessDate: r.businessDate, isFinal: r.isFinal })),
+      excessPaise: await fundingExcess(db, f.f.id), excessRefund: await fundingExcessRefund(db, t.customerId, t.ref),
     } : null,
     newLenders: !f && enabled ? (await db.select({ id: lenders.id, name: lenders.name }).from(lenders).where(and(eq(lenders.isNewLender, true), eq(lenders.status, 'ACTIVE')))) : [],
     bankAccounts: f ? await db.select({ id: ledgerAccounts.id, name: ledgerAccounts.name }).from(ledgerAccounts)

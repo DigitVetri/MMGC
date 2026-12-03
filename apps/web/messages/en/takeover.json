@@ -15,6 +15,7 @@
     "moneyAtRiskOverdue": "Money at risk on takeover {ref} has been open for {hours} hours",
     "backOutDue": "The customer of takeover {ref} backed out and has not repaid yet",
     "backOutGoldReturn": "Takeover {ref}: the customer repaid; hand the gold back",
+    "fundingExcessRefund": "Takeover {ref}: the new lender paid more than owed; refund the excess to the customer",
     "lossToDecide": "Decide the loss reported on takeover {ref}",
     "recoveryHandOff": "Takeover {ref} is a loss — hand it to legal recovery",
     "fundingRepaymentDue": "The new lender's repayment for takeover {ref} is due",
