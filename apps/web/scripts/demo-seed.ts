@@ -17,7 +17,7 @@ import { dirname, join, resolve } from 'node:path';
 import sharp from 'sharp';
 import { branches, concerns, count, customerChecklistItems, createDb, customers, desc, documents, documentTemplateVersions, and, eq, requests, staff, staffRoles, takeovers, ledgerAccounts, takeoverLenderLoans, lenderPaymentAccounts, loans, ne } from '@mmgc/db';
 import { LTV_BAND_PRESETS, accountCode, addDays, todayIST, type Department, type Role } from '@mmgc/domain';
-import { assignCustomers, buildMorningList, runRevaluation } from '@mmgc/collection';
+import { addHoliday, assignCustomers, buildMorningList, buildReminders, logFollowUp, runRevaluation } from '@mmgc/collection';
 import {
   createBranch, createConcern, createStaff, encryptSecret, ensureBucket, filesBucket, putObject, hashPin, newTotpSecret, recordAudit, s3FromEnv,
   newDeviceId, totpUri, updateSetting, getSetting, validateNewPin, type Actor,
@@ -736,6 +736,19 @@ async function seedRisk(who: Record<string, Person>) {
   const r = await runRevaluation(db);
   const list = await buildMorningList(db);
   console.log(`Stage 6: ${r.written} loans revalued (${r.valueUnknown} value unknown, ${r.bandTasksRaised} band tasks); morning list ${list.items} customers.`);
+  // C / D samples: a holiday, one logged call, and today's reminders (the texts are DigitalVetri drafts until an MD
+  // approves them, so the MD gets a "no approved text" item; approve one on Message templates, then "Build now").
+  try {
+    await addHoliday(db, md, { date: '2027-01-15', name: 'Pongal (sample)' });
+    const first = await db.select({ id: loans.id, customerId: loans.customerId }).from(loans).where(and(ne(loans.status, 'CLOSED'), eq(loans.source, 'NATIVE'))).limit(1);
+    if (collector && first[0]) {
+      await logFollowUp(db, collector.actor, { customerId: first[0].customerId, loanIds: [first[0].id], channel: 'CALL', outcome: 'OTHER', note: 'Sample: customer asked for the amount on WhatsApp' });
+    }
+    const rem = await buildReminders(db);
+    console.log(`Stage 6 reminders: ${rem.queued} queued, ${rem.templateMissing} held (no approved text), ${rem.callInstead} call instead, ${rem.unreadable} unreadable.`);
+  } catch (e) {
+    console.error('Stage 6 C/D samples skipped:', e instanceof Error ? e.message : e);
+  }
 }
 
 async function seedTakeovers(who: Record<string, Person>) {
