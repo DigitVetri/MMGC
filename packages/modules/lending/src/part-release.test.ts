@@ -8,13 +8,14 @@ import {
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { servicingDues, parseStoredSchemeConfig, todayIST } from '@mmgc/domain';
 import { TEST_SCHEME_CONFIG_V2_MMGC } from '@mmgc/db/testing';
-import { ConflictError, NotFoundError, ValidationError } from '@mmgc/platform';
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '@mmgc/platform';
 import { makeStaff, seedBranch } from '@mmgc/platform/testing';
 import { staff } from '@mmgc/db';
 import { decideStep } from '@mmgc/workflow';
 import { fakePostPaymentInTx } from './test-support/fake-payment';
 import { TINY_PNG, fakeS3, putKeys, uploadedPartReleasePhoto } from './test-support/part-release-photo';
 import { bookedLoan, freezeLot, loanLedgerNet, setupClosingWorld, type ClosingWorld } from './test-support/closing-world';
+import { engineVsLedger, trialBalanceZero } from './test-support/payments-world';
 
 vi.mock('./payments', async (importOriginal) => ({ ...(await importOriginal<typeof import('./payments')>()), postPaymentInTx: fakePostPaymentInTx }));
 const {
@@ -61,7 +62,7 @@ describe('quotePartRelease (provisional answer 1.4)', () => {
   });
   it('needs partRelease.request (Accounts cannot quote it)', async () => {
     const l = await bookedLoan(t.db, w, 5);
-    await expect(quotePartRelease(t.db, w.acc1.actor, { loanId: l.loanId, jewelIds: [l.chainId] })).rejects.toThrow();
+    await expect(quotePartRelease(t.db, w.acc1.actor, { loanId: l.loanId, jewelIds: [l.chainId] })).rejects.toBeInstanceOf(ForbiddenError);
   });
 });
 
@@ -130,7 +131,7 @@ describe('part release: request → approval → completion', () => {
     expect(chain!.releasedAt).toBeNull();
   });
 
-  it('a payment and a part release at the same time: the release is refused when the amount moved, never half done', async () => {
+  it('a payment and a part release at the same time: exactly one goes through, the other sees the amount move (ConflictError), never half done', async () => {
     const l = await bookedLoan(t.db, w, 5);
     const { requestId } = await requestPartRelease(t.db, w.ops.actor, { loanId: l.loanId, jewelIds: [l.chainId] });
     await approve(requestId);
@@ -141,23 +142,32 @@ describe('part release: request → approval → completion', () => {
     }));
     const release = completePartRelease(t.db, w.ops.actor, { requestId, expectedRequiredPaise: '5045000', payment: { mode: 'CASH' }, referencePhotoKeys: [key] });
     const [p, r] = await Promise.allSettled([pay, release]);
-    expect(p.status).toBe('fulfilled');
+    // Whichever takes the loan first moves the other's figures: the ₹450 interest is paid either way, once.
+    expect([p, r].filter((x) => x.status === 'fulfilled')).toHaveLength(1);
+    expect(([p, r].find((x) => x.status === 'rejected') as PromiseRejectedResult).reason).toBeInstanceOf(ConflictError);
     const released = (await t.db.select().from(jewels).where(eq(jewels.id, l.chainId)))[0]!.releasedAt !== null;
     const evs = await t.db.select({ kind: loanEvents.kind }).from(loanEvents).where(eq(loanEvents.loanId, l.loanId));
+    expect(await t.db.select().from(payments).where(eq(payments.loanId, l.loanId))).toHaveLength(1);
     if (r.status === 'fulfilled') {
       expect(released).toBe(true);
-      expect(evs.filter((e) => e.kind === 'PART_RELEASE')).toHaveLength(1);
+      expect(evs.map((e) => e.kind)).toEqual(['DISBURSAL', 'PAYMENT', 'PART_RELEASE']);
+      expect(await loanLedgerNet(t.db, l.loanId)).toBe(4_000_000n);
     } else {
-      expect(r.reason).toBeInstanceOf(ConflictError);
       expect(released).toBe(false);
-      expect(evs.filter((e) => e.kind === 'PART_RELEASE')).toHaveLength(0);
+      expect(evs.map((e) => e.kind)).toEqual(['DISBURSAL', 'PAYMENT']);
+      expect(await t.db.select().from(goldLotChanges).where(and(eq(goldLotChanges.lotId, l.lotId), eq(goldLotChanges.kind, 'PART_RELEASE')))).toHaveLength(0);
+      expect(await loanLedgerNet(t.db, l.loanId)).toBe(9_000_000n);
     }
+    const cmp = await engineVsLedger(t.db, l.loanId);
+    expect(cmp.ledger).toEqual(cmp.engine);
+    expect(await trialBalanceZero(t.db)).toBe(true);
   });
 
   it('a loan with a request already waiting refuses a second one', async () => {
     const l = await bookedLoan(t.db, w, 5);
     await requestPartRelease(t.db, w.ops.actor, { loanId: l.loanId, jewelIds: [l.chainId] });
-    await expect(requestPartRelease(t.db, w.ops.actor, { loanId: l.loanId, jewelIds: [l.ringId] })).rejects.toThrow();
+    await expect(requestPartRelease(t.db, w.ops.actor, { loanId: l.loanId, jewelIds: [l.ringId] })).rejects.toBeInstanceOf(ConflictError);
+    expect(await t.db.select().from(requests).where(and(eq(requests.loanId, l.loanId), eq(requests.type, 'LOAN_PART_RELEASE')))).toHaveLength(1);
   });
 });
 
