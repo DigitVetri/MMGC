@@ -80,6 +80,7 @@
       "HANDOVER_PENDING": "Hand-over {ref} is waiting to be received. Finish or cancel it first.",
       "NOT_A_LOAN_LOT": "Nothing of this loan is ready to hand back."
     },
+    "backToLoan": "Back to the loan",
     "notAvailable": "The hand-back cannot be started here"
   },
   "actionItems": {

@@ -120,7 +120,7 @@ export function RenewalCounterForm({ requestId, paymentPaise, banks = [] }: { re
           </fieldset>
           {mode && mode !== 'CASH' && (
             <Field label={t('reference')} htmlFor="renewal-reference" hint={t('referenceHint')}>
-              <Input id="renewal-reference" name="reference" autoComplete="off" className="max-w-xs" />
+              <Input id="renewal-reference" name="reference" autoComplete="off" required minLength={6} maxLength={40} className="max-w-xs" />
             </Field>
           )}
           {mode && mode !== 'CASH' && <ReceivingBankField id="renewal-bank" banks={banks} />}

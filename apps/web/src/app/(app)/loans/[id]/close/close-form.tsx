@@ -44,7 +44,7 @@ export function CloseForm({ loanId, subHead, totalPaise, totalText, canHandBack,
           </Field>
           {mode !== 'CASH' && (
             <Field label={t('form.reference')} htmlFor="close-ref" hint={t('form.referenceHint')}>
-              <Input id="close-ref" name="reference" autoComplete="off" required maxLength={60} />
+              <Input id="close-ref" name="reference" autoComplete="off" required minLength={6} maxLength={40} />
             </Field>
           )}
           {mode !== 'CASH' && <ReceivingBankField id="close-bank" banks={banks} />}

@@ -118,5 +118,6 @@
       "BOTH_LOANS": "Both loans"
     },
     "noValue": "Not shown (rate not found)"
-  }
+  },
+  "loanNotFound": "This loan was not found."
 }

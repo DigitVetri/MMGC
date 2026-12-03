@@ -79,16 +79,17 @@ export function CompleteForm({ loanId, requestId, requiredPaise, canHandBack, ba
   return (
     <form method="post" onSubmit={onSubmit} className="space-y-4" aria-label={t('heading')}>
       <input type="hidden" name="loanId" value={loanId} />
-      <Field label={t('photos')} htmlFor="pr-photos" hint={t('photosHint')} error={photo.kind === 'error' ? photo.message : undefined}>
-        <div>
+      <div>
+        {/* Final review P-M14: the hint and the error are described on the file input itself (Field's only child). */}
+        <Field label={t('photos')} htmlFor="pr-photos" hint={t('photosHint')} error={photo.kind === 'error' ? photo.message : undefined}>
           <input
             id="pr-photos" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" multiple disabled={keys.length >= 8} onChange={onPhotos}
             className="block min-h-11 w-full text-sm text-ink file:mr-3 file:min-h-11 file:rounded-lg file:border file:border-line file:bg-sunken file:px-3 file:text-ink"
           />
-          {photo.kind === 'uploading' && <p className="mt-1 text-xs text-muted" role="status">{t('photoUploading')}</p>}
-          {keys.length > 0 && <p className="mt-1 text-xs text-ok" role="status">{t('photosTaken', { count: keys.length })}</p>}
-        </div>
-      </Field>
+        </Field>
+        {photo.kind === 'uploading' && <p className="mt-1 text-xs text-muted" role="status">{t('photoUploading')}</p>}
+        {keys.length > 0 && <p className="mt-1 text-xs text-ok" role="status">{t('photosTaken', { count: keys.length })}</p>}
+      </div>
       {needsPayment && (
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label={t('mode')} htmlFor="pr-mode">
@@ -98,7 +99,7 @@ export function CompleteForm({ loanId, requestId, requiredPaise, canHandBack, ba
           </Field>
           {mode !== 'CASH' && (
             <Field label={t('reference')} htmlFor="pr-ref" hint={t('referenceHint')}>
-              <Input id="pr-ref" value={reference} onChange={(e) => setReference(e.target.value)} autoComplete="off" required maxLength={60} />
+              <Input id="pr-ref" value={reference} onChange={(e) => setReference(e.target.value)} autoComplete="off" required minLength={6} maxLength={40} />
             </Field>
           )}
           {mode !== 'CASH' && <ReceivingBankField id="pr-bank" banks={banks} />}

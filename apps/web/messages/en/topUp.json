@@ -4,6 +4,7 @@
   "eligibleTitle": "Top-up eligible",
   "eligibleSubtitle": "Loans whose gold now allows a top-up, at the latest approved rate.",
   "settings": {
+    "topUpRules": "Top-up rules",
     "title": "Top-up and renewal",
     "desc": "Whether a top-up keeps the maturity date and the minimum days, which schemes a renewal may use, whether the closing rules apply to the old loan, and whether the renewal day is charged on the old loan only or on both loans. Each money rule must be set by an MD.",
     "notChosen": "Not set yet: top-ups and renewals are refused until an MD chooses.",
@@ -117,5 +118,6 @@
     "ltvAfter": "Loan to value after",
     "rules": "Top-up rules",
     "noValue": "Not shown (rate not found)"
-  }
+  },
+  "loanNotFound": "This loan was not found."
 }

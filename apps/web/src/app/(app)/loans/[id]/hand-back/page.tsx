@@ -28,6 +28,8 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
       <div className="mx-auto max-w-3xl space-y-6">
         <PageHeader title={t('handbackTitle')} subtitle={t('handback.notAvailable')} />
         <Alert tone="warn">{problem}</Alert>
+        {/* Final review P-M10: a way out of the dead end. */}
+        <Link href={`/loans/${id}`} className="inline-flex min-h-11 items-center text-sm font-medium underline">{t('handback.backToLoan')}</Link>
       </div>
     );
   }
