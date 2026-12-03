@@ -11,13 +11,13 @@ import {
 import { ensureServicingAccounts, post, postInterestRecognition, postTopUp } from '@mmgc/ledger';
 import { NO_FINAL_TOPUP_ADDENDUM_MESSAGE, topUpAddendumTemplate } from '@mmgc/pdf';
 import {
-  ConflictError, NotFoundError, StaleEditError, ValidationError, assertCan, branchScope, completeActionItemsByDedupeKey, createActionItem, getRequiredSetting,
-  getSetting, getSettingStrict, parseInput, recordAudit, toAuditJson, type Actor,
+  ConflictError, NotFoundError, StaleEditError, ValidationError, assertCan, branchScope, createActionItem, getRequiredSetting,
+  SettingUnreadableError, getSetting, getSettingStrict, parseInput, recordAudit, toAuditJson, type Actor,
 } from '@mmgc/platform';
 import { raiseRequest, resubmitRequest } from '@mmgc/workflow';
 import {
-  engineOptions, fromEngine, loadServicedLoan, loanGold, loanReceivables, nextSeq, openGoldLoansWithLot, pinnedCandidate,
-  pinnedScheme, requireLatestRates, type ServicedLoan,
+  assertLendable, closeTopUpOffers, engineOptions, fromEngine, loadServicedLoan, loanGold, loanReceivables, nextSeq, openGoldLoansWithLot, pinnedCandidate,
+  pinnedScheme, requireLatestRates, topUpOfferKeyPrefix, type ServicedLoan,
 } from './topup-renewal-shared';
 import type { PayoutCompletion, PayoutCompletionInput, PayoutTerms, RequestRecord, TopUpEligibleRow, TopUpQuote } from './types-3b';
 
@@ -52,7 +52,10 @@ const refusalText = (reasons: readonly string[]) => reasons.map((r) => TOP_UP_RE
  * one derivation). `rules` is servicing.topUp (null while unset). Throws ValidationError for what makes a quote
  * impossible (no scheme / lot / jewels / current rate; a scheme rule the engine needs).
  */
-async function computeTopUp(db: DbOrTx, loan: ServicedLoan, asOf: string, requestedPaise: bigint | null): Promise<TopUpQuote> {
+async function computeTopUp(
+  db: DbOrTx, loan: ServicedLoan, asOf: string, requestedPaise: bigint | null, settings?: { rules: TopUpQuote['rules'] },
+): Promise<TopUpQuote> {
+  await assertLendable(db, loan); // M2 I-15 concern still lends; M2 C-8 an imported loan's opening balance is posted
   const scheme = pinnedScheme(loan);
   const gold = await loanGold(db, loan);
   const rates = await requireLatestRates(db, gold.jewels.map((j) => j.purityPpt), asOf);

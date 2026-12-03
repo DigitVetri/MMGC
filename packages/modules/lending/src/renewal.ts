@@ -120,6 +120,7 @@ type InternalQuote = RenewalQuote & { lotId: string; goldRateIds: string[] };
 
 async function computeRenewal(db: DbOrTx, loan: ServicedLoan, asOf: string): Promise<InternalQuote> {
   if (loan.status !== 'OPEN') throw new ValidationError('Only an open loan can be renewed.');
+  await assertLendable(db, loan); // M2 I-15 concern still lends; M2 C-8 an imported loan's opening balance is posted
   pinnedScheme(loan);
   const gold = await loanGold(db, loan);
   const rates = await requireLatestRates(db, gold.jewels.map((j) => j.purityPpt), asOf);
@@ -255,6 +256,7 @@ export const renewalDueKey = (loanId: string) => `renewal.due:${loanId}`;
  * approved principal. The payment grows by the day (interest), so it is shown and confirmed at the counter.
  */
 async function approvedFigures(db: DbOrTx, loan: ServicedLoan, d: RenewalRequestData, today: string) {
+  await assertLendable(db, loan); // M2 I-15 / C-8, re-checked at the counter
   const gold = await loanGold(db, loan);
   const rates = await requireLatestRates(db, gold.jewels.map((j) => j.purityPpt), today);
   const valuation = valueGold(gold.jewels, rates.rates);
