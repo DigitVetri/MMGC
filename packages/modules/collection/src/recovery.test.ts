@@ -4,7 +4,9 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { actionItems, customerCreditEntries, eq, goldLots, loans, recoveryCases, recoverySales, sql } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
-import { addDays, custodyPhotoS3Key, todayIST } from '@mmgc/domain';
+import { LTV_BAND_PRESETS, addDays, custodyPhotoS3Key, todayIST } from '@mmgc/domain';
+import { proposeGoldRate } from '@mmgc/lending';
+import { latestRevaluation, revalueNow } from './revaluation';
 import { custodyConsistencyViolations, receiveHandover } from '@mmgc/custody';
 import { bookedLoan, engineVsLedger, setupPaymentsWorld, trialBalanceZero, type PaymentsWorld } from '@mmgc/lending/testing/payments-world';
 import { ConflictError, ForbiddenError, ValidationError, newDeviceId, updateSetting } from '@mmgc/platform';
@@ -180,5 +182,12 @@ describe('recovery cases (PDF §10.1 step 8)', () => {
     const ev = await engineVsLedger(t.db, cLoan);
     expect(ev.engine.principalPaise).toBe(ev.ledger.principalPaise);
     expect((await recoveryCaseDetail(t.db, w.oh.actor, id))!.next?.kind).toBe('SURPLUS_OR_SHORTFALL');
+    // The sold gold no longer secures the loan left owing: revaluation does not count it (value unknown, no LTV).
+    await proposeGoldRate(t.db, w.md.actor, { rateDate: todayIST(), purity: 916, ratePaisePerGram: '600000' });
+    await updateSetting(t.db, w.md.actor, 'ltv.bands', LTV_BAND_PRESETS.PO_FIVE);
+    await updateSetting(t.db, w.md.actor, 'risk.ltvBasis', { owed: 'PRINCIPAL_ONLY', sellingDeductionBps: 0 });
+    await updateSetting(t.db, w.md.actor, 'risk.ltvScope', 'EACH_LOAN');
+    await revalueNow(t.db, w.md.actor, [cLoan, a]);
+    expect(await latestRevaluation(t.db, cLoan)).toMatchObject({ valueKnown: false, ltvBps: null });
   });
 });
