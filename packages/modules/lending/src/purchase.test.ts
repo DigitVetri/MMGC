@@ -225,12 +225,25 @@ describe('fresh gold: start → consent → approval → payout → stock', () =
   it('the signed-form photo upload: sniffed, metadata stripped, filed as PURCHASE_CONSENT under the purchase', async () => {
     const { purchaseId } = await startPurchase(t.db, w.ops.actor, { source: 'FRESH_APPRAISAL', customerId: w.customerId, appraisalId: await freshAppraisal() });
     process.env.S3_BUCKET_FILES ??= 'test-files';
-    const keys: string[] = [];
-    const s3 = { send: vi.fn(async (cmd: { input: { Key: string } }) => { keys.push(cmd.input.Key); return {}; }) } as unknown as Parameters<typeof uploadConsentPhoto>[1];
+    const puts: { Key: string; Body: Uint8Array }[] = [];
+    const s3 = { send: vi.fn(async (cmd: { input: { Key: string; Body: Uint8Array } }) => { puts.push(cmd.input); return {}; }) } as unknown as Parameters<typeof uploadConsentPhoto>[1];
     await expect(uploadConsentPhoto(t.db, s3, w.ops.actor, { purchaseId, file: { bytes: new Uint8Array([1, 2, 3]), mime: 'image/png' } })).rejects.toBeInstanceOf(ValidationError);
-    const { documentId } = await uploadConsentPhoto(t.db, s3, w.ops.actor, { purchaseId, file: { bytes: PNG, mime: 'image/png', name: 'form.png' } });
+    expect(puts).toEqual([]);
+    // The same 1×1 PNG with a tEXt chunk (camera / location text) inserted before IEND.
+    const secret = 'Comment\0GPS 13.0827N 80.2707E';
+    const withText = Uint8Array.from([...PNG.subarray(0, 33), 0, 0, 0, secret.length, ...Buffer.from('tEXt'), ...Buffer.from(secret, 'latin1'), 0, 0, 0, 0, ...PNG.subarray(33)]);
+    const { documentId } = await uploadConsentPhoto(t.db, s3, w.ops.actor, { purchaseId, file: { bytes: withText, mime: 'image/png', name: 'form.png' } });
     const [d] = await t.db.select().from(documents).where(eq(documents.id, documentId));
-    expect([d!.type, d!.uploadedBy, d!.s3Key.startsWith(`vault/customers/${w.customerId}/purchase-consents/${purchaseId}/`)]).toEqual(['PURCHASE_CONSENT', w.ops.id, true]);
+    expect([d!.type, d!.uploadedBy]).toEqual(['PURCHASE_CONSENT', w.ops.id]);
+    expect(puts).toHaveLength(1);
+    expect(puts[0]!.Key).toBe(d!.s3Key);
+    expect(puts[0]!.Key).toBe(`vault/customers/${w.customerId}/purchase-consents/${purchaseId}/${documentId}.png`);
+    // Metadata stripped: what is stored is the bare image, not the upload.
+    const stored = Buffer.from(puts[0]!.Body);
+    expect(stored.equals(Buffer.from(withText))).toBe(false);
+    expect(stored.equals(Buffer.from(PNG))).toBe(true);
+    expect(stored.includes(Buffer.from('GPS'))).toBe(false);
+    expect(d!.sizeBytes).toBe(PNG.byteLength);
     await recordConsent(t.db, w.ops.actor, { purchaseId, documentId, expectedVersion: 1 });
   });
 
