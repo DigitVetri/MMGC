@@ -4,7 +4,7 @@ import { sql } from 'drizzle-orm';
 import { bigint, boolean, check, date, index, integer, jsonb, pgEnum, pgTable, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import {
   INSTITUTION_FLAGS, INSTITUTION_STATUSES, INSTITUTION_TYPES, IPM_MEMBER_STATUSES, MARGIN_CALL_OPTIONS, PLEDGE_DUE_PLANS, PLEDGE_EVENT_KINDS, PLEDGE_INTEREST_METHODS,
-  PLEDGE_CHANGE_KINDS, PLEDGE_COMPLAINT_KINDS, PLEDGE_COMPLAINT_STATUSES, PLEDGE_NOTICE_KINDS, PLEDGE_NOTICE_STATUSES, PLEDGE_OPENING_STATUSES, PLEDGE_RATE_SOURCES, PLEDGE_STATUSES,
+  IPM_STATEMENT_STATUSES, PLEDGE_CHANGE_KINDS, PLEDGE_COMPLAINT_KINDS, PLEDGE_COMPLAINT_STATUSES, PLEDGE_NOTICE_KINDS, PLEDGE_NOTICE_STATUSES, PLEDGE_OPENING_STATUSES, PLEDGE_RATE_SOURCES, PLEDGE_STATUSES,
 } from '@mmgc/domain';
 import { customers } from './customers';
 import { custodyHandovers } from './custody';
@@ -30,6 +30,7 @@ export const pledgeOpeningStatusEnum = pgEnum('pledge_opening_status', PLEDGE_OP
 export const pledgeChangeKindEnum = pgEnum('pledge_change_kind', PLEDGE_CHANGE_KINDS);
 export const pledgeComplaintKindEnum = pgEnum('pledge_complaint_kind', PLEDGE_COMPLAINT_KINDS);
 export const pledgeComplaintStatusEnum = pgEnum('pledge_complaint_status', PLEDGE_COMPLAINT_STATUSES);
+export const ipmStatementStatusEnum = pgEnum('ipm_statement_status', IPM_STATEMENT_STATUSES);
 
 const ts = (name: string) => timestamp(name, { withTimezone: true, mode: 'date' });
 const paise = (name: string) => bigint(name, { mode: 'bigint' });
@@ -627,5 +628,41 @@ export const pledgeComplaints = pgTable(
       AND (${t.letterApprovedBy} IS NULL OR ${t.letterApprovedBy} <> ${t.raisedBy})
       AND (${t.status} IN ('SENT', 'RESOLVED')) = (${t.sentBy} IS NOT NULL AND ${t.sentOn} IS NOT NULL)
       AND (${t.status} = 'RESOLVED') = (${t.resolvedBy} IS NOT NULL AND length(trim(coalesce(${t.resolution}, ''))) >= 3)`),
+  ],
+);
+
+/**
+ * DV 7.037 / 7.039: each period, the list of pledges in an IPM member's name (a snapshot at the period end), sent to the
+ * member on WhatsApp by the Banker and signed back (CONFIRMED with the signed copy) or disputed (an MD is told). One per
+ * member per period. The lines never change; the status only moves forward (DB guard).
+ */
+export const ipmMemberStatements = pgTable(
+  'ipm_member_statements',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    memberId: uuid('member_id').notNull().references(() => ipmMembers.id),
+    periodFrom: date('period_from', { mode: 'string' }).notNull(),
+    periodTo: date('period_to', { mode: 'string' }).notNull(),
+    /** ipmStatementLineSchema[]. */
+    lines: jsonb('lines').notNull(),
+    totalPaise: paise('total_paise').notNull(),
+    status: ipmStatementStatusEnum('status').notNull().default('TO_SEND'),
+    generatedAt: ts('generated_at').notNull().defaultNow(),
+    sentBy: uuid('sent_by').references(() => staff.id),
+    sentAt: ts('sent_at'),
+    answeredBy: uuid('answered_by').references(() => staff.id),
+    answeredAt: ts('answered_at'),
+    signedFileKey: text('signed_file_key'),
+    note: text('note'),
+  },
+  (t) => [
+    uniqueIndex('ipm_member_statements_period_uq').on(t.memberId, t.periodFrom),
+    check('ipm_member_statements_period', sql`${t.periodTo} >= ${t.periodFrom}`),
+    check('ipm_member_statements_total', sql`${t.totalPaise} >= 0`),
+    check('ipm_member_statements_flow', sql`(${t.status} = 'TO_SEND') = (${t.sentBy} IS NULL)
+      AND (${t.sentBy} IS NULL) = (${t.sentAt} IS NULL)
+      AND (${t.status} IN ('CONFIRMED', 'DISPUTED')) = (${t.answeredBy} IS NOT NULL AND ${t.answeredAt} IS NOT NULL)
+      AND (${t.status} <> 'CONFIRMED' OR ${t.signedFileKey} IS NOT NULL)
+      AND (${t.status} <> 'DISPUTED' OR length(trim(coalesce(${t.note}, ''))) >= 3)`),
   ],
 );

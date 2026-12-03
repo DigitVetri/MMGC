@@ -153,7 +153,7 @@ export class ClaudeAiProvider implements AiProvider {
     );
     content.push({
       type: 'text',
-      text: `Read this ${s.label} (${input.purpose === 'REGISTRATION' ? 'customer registration' : input.purpose === 'LENDER_RECEIPT' ? 'a takeover from another lender' : 'document upload'}). `
+      text: `Read this ${s.label} (${input.purpose === 'REGISTRATION' ? 'customer registration' : input.purpose === 'LENDER_RECEIPT' ? 'a takeover from another lender' : input.purpose === 'PLEDGE_RECEIPT' ? 'gold MMGC pledged with a bank' : 'document upload'}). `
         + `Return each field exactly as printed. Dates as YYYY-MM-DD. Use null when a field is missing or unreadable. `
         + `confidence is 0 to 1: how sure you are the value is exactly right.`
         + (input.schemaName === 'LENDER_RECEIPT' ? ' Weights as plain numbers in grams, amounts as plain numbers in rupees, no symbols or commas.' : '')

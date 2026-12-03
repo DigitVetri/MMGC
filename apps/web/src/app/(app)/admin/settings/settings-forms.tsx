@@ -977,3 +977,15 @@ export function PledgeRemindersForm({ value, meta }: { value: { bankerDays: numb
     </Shell>
   );
 }
+
+/** Stage 7 · B2d: the IPM member statement (DV 7.037 / 7.039) and the AI receipt read (internal defaults). */
+export function PledgeOperationsForm({ value, meta }: { value: { memberStatement: string; aiReadReceipts: boolean } | null; meta: SettingMeta }) {
+  const t = useTranslations('funding.settings');
+  const build = (fd: FormData) => ({ memberStatement: s(fd, 'memberStatement'), aiReadReceipts: s(fd, 'aiReadReceipts') === 'true' });
+  return (
+    <Shell settingKey="pledging.operations" meta={meta} build={build}>
+      <Radios name="memberStatement" options={['MONTHLY', 'QUARTERLY', 'OFF']} value={value?.memberStatement} label={t('memberStatement')} t={t as never} />
+      <Radios name="aiReadReceipts" options={['false', 'true']} value={value === null ? undefined : String(value.aiReadReceipts)} label={t('aiReadReceipts')} t={t as never} />
+    </Shell>
+  );
+}

@@ -3,9 +3,9 @@
 // posted, interest running on the new amount from that day; then the rest released. The books balance throughout.
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { actionItems, eq, goldLots, pledgeChanges, pledgeLots, pledges, sql } from '@mmgc/db';
+import { actionItems, eq, goldLots, ipmMemberStatements, pledgeChanges, pledgeLots, pledges, sql } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
-import { addDays, custodyPhotoS3Key, todayIST, type RateCardTerms } from '@mmgc/domain';
+import { addDays, custodyPhotoS3Key, ipmStatementPeriod, todayIST, type RateCardTerms } from '@mmgc/domain';
 import { custodyConsistencyViolations, receiveHandover, startHandover } from '@mmgc/custody';
 import { bookedLoan, setupPaymentsWorld, trialBalanceZero, type PaymentsWorld } from '@mmgc/lending/testing/payments-world';
 import { ForbiddenError, newDeviceId, updateSetting, type Actor } from '@mmgc/platform';
@@ -16,6 +16,7 @@ import {
   approvePledgeComplaintLetter, confirmPartReleasePayment, confirmPledgeMoney, confirmPledgeReceipt, confirmPledgeReleasePayment, confirmPledgeRenewal, createIpmMember,
   decideRateCard, getPledge, proposeInstitution, proposePledge, proposeRateCard, raiseIpmMemberChange, raisePledgeComplaint, recordPartReleasePayment, recordPledgeReceipt,
   recordPledgeReleasePayment, recordPledgeRenewal, requestPledgeAmountChange, requestPledgePartRelease, requestPledgeRelease, resolvePledgeComplaint, runPledgeAccrual,
+  answerIpmStatement, listIpmStatements, markIpmStatementSent, pledgesDueTile, readPledgeReceipt, runIpmMemberStatements,
   sendPledgeComplaint, setIpmMemberFiles, startPledgeCollection, startPledgeDelivery, verifyIpmMemberAccount, verifyIpmMemberKyc,
 } from './index';
 
@@ -192,6 +193,73 @@ describe('B2c: an active pledge of two lots', () => {
     await resolvePledgeComplaint(t.db, w.md.actor, { complaintId, resolution: 'The bank found the ring and returned it' });
     await expect(t.db.execute(sql`UPDATE pledge_complaints SET description = 'x' WHERE id = ${complaintId}`)).rejects.toMatchObject(dbError(/only moves forward/));
     expect((await getPledge(t.db, w.md.actor, pledgeId))!.complaints.map((c) => c.status)).toEqual(['RESOLVED']);
+  });
+
+  it('B2d tile: borrowed now, interest owed, what falls due within 7 / 30 days', async () => {
+    const tile = await pledgesDueTile(t.db, w.md.actor, today);
+    expect(tile).toMatchObject({ count: 1, borrowedPaise: 10_000_000n, overdue: { count: 0 }, within7: { count: 0 } });
+    expect(tile.interestOwedPaise).toBeGreaterThan(0n);
+    expect((await pledgesDueTile(t.db, w.md.actor, addDays(today, 140))).overdue).toEqual({ count: 0, paise: 0n });
+    expect((await pledgesDueTile(t.db, w.md.actor, addDays(today, 151))).overdue).toEqual({ count: 1, paise: 10_000_000n });
+    await expect(pledgesDueTile(t.db, w.ops.actor, today)).rejects.toBeInstanceOf(ForbiddenError);
+  });
+
+  it('B2d AI read (DV 7.104): off until an MD turns it on; suggestions only, cleaned; another pledge\'s file refused', async () => {
+    const objects = new Map<string, Uint8Array>();
+    const s3 = { send: async (cmd: { constructor: { name: string }; input: { Key: string } }) => {
+      const o = objects.get(cmd.input.Key);
+      if (!o) throw Object.assign(new Error('NoSuchKey'), { name: 'NoSuchKey' });
+      return { Body: { transformToByteArray: async () => o, async *[Symbol.asyncIterator]() { yield o; } } };
+    } } as never;
+    const key = pledgeKey(pledgeId);
+    objects.set(key, new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]));
+    const seen: string[] = [];
+    const ai = { extractDocument: async (input: { purpose: string }) => {
+      seen.push(input.purpose);
+      return { fields: {
+        pledgeNo: { value: ' CB/GL/0900 ', confidence: 0.97 }, receiptDate: { value: '2026-11-02', confidence: 0.9 }, dueDate: { value: '02/03/2027', confidence: 0.6 },
+        amountRupees: { value: '₹1,50,000', confidence: 0.95 }, ratePercentPerYear: { value: '9 %', confidence: 0.8 }, chargesRupees: { value: null, confidence: 0 },
+        grossWeightGrams: { value: '41.2 g', confidence: 0.9 }, netWeightGrams: { value: '40', confidence: 0.9 }, nameOnReceipt: { value: 'Meena Raj', confidence: 0.99 },
+      } };
+    } };
+    await expect(readPledgeReceipt(t.db, s3, banker.actor, { pledgeId, fileKey: key }, ai)).rejects.toThrow(/off/);
+    await updateSetting(t.db, w.md.actor, 'pledging.operations', { memberStatement: 'MONTHLY', aiReadReceipts: true });
+    await expect(readPledgeReceipt(t.db, s3, banker.actor, { pledgeId, fileKey: key }, null)).rejects.toThrow(/not set up/);
+    await expect(readPledgeReceipt(t.db, s3, banker.actor, { pledgeId, fileKey: pledgeKey(randomUUID()) }, ai)).rejects.toThrow(/not found/);
+    await expect(readPledgeReceipt(t.db, s3, w.acc1.actor, { pledgeId, fileKey: key }, ai)).rejects.toBeInstanceOf(ForbiddenError);
+    const r = await readPledgeReceipt(t.db, s3, banker.actor, { pledgeId, fileKey: key }, ai);
+    expect(seen).toEqual(['PLEDGE_RECEIPT']);
+    expect(r).toMatchObject({
+      institutionPledgeNo: { value: 'CB/GL/0900' }, receiptDate: { value: '2026-11-02' }, dueDate: { value: null, confidence: 0 }, received: { value: '150000.00' },
+      ratePct: { value: '9.00', confidence: 0.8 }, charges: { value: null }, grossGrams: { value: '41.200' }, netGrams: { value: '40.000' }, valuation: { value: null },
+    });
+  });
+
+  it('B2d member statement (DV 7.037 / 7.039): one per member per month; sent; signed back or disputed (MD told); a snapshot', async () => {
+    const asOf = addDays(today, 40);
+    const period = ipmStatementPeriod(asOf, 'MONTHLY')!;
+    expect((await runIpmMemberStatements(t.db, asOf)).statements).toBe(1);
+    expect((await runIpmMemberStatements(t.db, asOf)).statements).toBe(0);
+    const [st] = await listIpmStatements(t.db, banker.actor, memberId);
+    expect(st).toMatchObject({ periodFrom: period.from, periodTo: period.to, status: 'TO_SEND', totalPaise: 10_000_000n });
+    expect(st!.lines).toEqual([expect.objectContaining({ ref: 'IPL-0001', institutionPledgeNo: 'CB/GL/0900', principalPaise: '10000000', status: 'OPEN' })]);
+    await expect(answerIpmStatement(t.db, banker.actor, { statementId: st!.id, outcome: 'DISPUTED', note: 'Not mine' })).rejects.toThrow(/Send the statement/);
+    await markIpmStatementSent(t.db, banker.actor, { statementId: st!.id });
+    await expect(markIpmStatementSent(t.db, banker.actor, { statementId: st!.id })).rejects.toThrow(/already sent/);
+    await expect(answerIpmStatement(t.db, banker.actor, { statementId: st!.id, outcome: 'CONFIRMED', signedFileKey: `ipm-members/${randomUUID()}/${randomUUID()}.pdf` })).rejects.toThrow(/signed copy/);
+    await answerIpmStatement(t.db, banker.actor, { statementId: st!.id, outcome: 'DISPUTED', note: 'The member does not recognise CB/GL/0900' });
+    const md = await t.db.select().from(actionItems).where(eq(actionItems.kind, 'funding.ipmStatementDisputed'));
+    expect(md.map((i) => [i.assigneeRole, i.doneAt])).toEqual([['MD', null]]);
+    await expect(t.db.execute(sql`UPDATE ipm_member_statements SET total_paise = 1 WHERE id = ${st!.id}`)).rejects.toMatchObject(dbError(/only moves forward/));
+    await expect(t.db.execute(sql`DELETE FROM ipm_member_statements WHERE id = ${st!.id}`)).rejects.toMatchObject(dbError(/never deleted/));
+    // The next month: signed back with the copy.
+    expect((await runIpmMemberStatements(t.db, addDays(asOf, 31))).statements).toBe(1);
+    const next = (await listIpmStatements(t.db, banker.actor, memberId))[0]!;
+    await markIpmStatementSent(t.db, banker.actor, { statementId: next.id });
+    await answerIpmStatement(t.db, banker.actor, { statementId: next.id, outcome: 'CONFIRMED', signedFileKey: `ipm-members/${memberId}/${randomUUID()}.pdf` });
+    expect((await t.db.select().from(ipmMemberStatements).where(eq(ipmMemberStatements.id, next.id)))[0]!.status).toBe('CONFIRMED');
+    await updateSetting(t.db, w.md.actor, 'pledging.operations', { memberStatement: 'OFF', aiReadReceipts: true });
+    expect((await runIpmMemberStatements(t.db, addDays(asOf, 62))).period).toBeNull();
   });
 
   it('the rest released: the request carries what is borrowed now (₹1,00,000); gold back; loan and interest cleared', async () => {

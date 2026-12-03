@@ -36,6 +36,7 @@ export async function GET(req: Request) {
   const kind = q.get('kind');
   const ref: IpmFileRef = kind === 'agreement' ? { memberId, kind }
     : kind === 'account' ? { memberId, kind, accountId: q.get('account') ?? '' }
+    : kind === 'statement' ? { memberId, kind, statementId: q.get('statement') ?? '' }
     : { memberId, kind: 'kyc', n: photoIndex(q.get('n') ?? '') };
   return vaultPhotoResponse('ipm.view', (actor) => locateIpmMemberFile(getDb(), actor, ref));
 }

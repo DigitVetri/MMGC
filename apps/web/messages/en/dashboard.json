@@ -36,5 +36,12 @@
     "after": "After {fall} fall",
     "toTop": "{count, plural, =0 {No loans would reach {band}} one {# loan would reach {band}} other {# loans would reach {band}}}",
     "pledgesLater": "Bank pledges are added to this test with Stage 7."
+  },
+  "pledgesDue": {
+    "title": "Pledged with institutions",
+    "line": "{count, plural, one {# pledge} other {# pledges}} · interest owed {interest}",
+    "overdue": "{count, plural, one {# pledge} other {# pledges}} past the due date ({amount})",
+    "within7": "Due within 7 days: {count} ({amount})",
+    "within30": "Due within 30 days: {count} ({amount})"
   }
 }

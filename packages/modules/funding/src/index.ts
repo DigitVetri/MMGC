@@ -6,3 +6,4 @@ export * from './files';
 export * from './pledges';
 export * from './pledge-openings';
 export * from './pledge-changes';
+export * from './pledge-statements';

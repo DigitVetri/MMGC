@@ -133,6 +133,8 @@ describe('closing by hand (I5)', () => {
         'funding.pledgeWeightDifference',
         // Stage 7 · B2: an institution's notice — the MDs read it and close it.
         'funding.pledgeNotice',
+        // Stage 7 · B2d: a member disputes their statement — the MDs look into it and close it (no system condition says it is settled).
+        'funding.ipmStatementDisputed',
       ].sort());
     const mention = await createActionItem(t.db, { kind: 'customer360.mention', assigneeStaffId: ops.id, entityType: 'customer', entityId: null });
     expect(await completeActionItem(t.db, ops.actor, mention!.id)).toBe(true);

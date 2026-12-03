@@ -3,12 +3,13 @@
 // the form. Hand-overs carry the phone's location (the shared custody GeoField).
 import { useState } from 'react';
 import { useTranslations } from 'next-intl';
-import { Field, Input, Select, Textarea } from '@mmgc/ui';
+import { Button, Field, Input, Select, Textarea } from '@mmgc/ui';
+import type { PledgeReceiptSuggestion } from '@mmgc/funding';
 import { GeoField, type RunnerLocationRule } from '../custody/_components/geo-field';
 import { ActionForm, UploadField } from './forms';
 import {
   acceptPledgeGapAction, applyPledgeApprovalAction, applyPledgeReleaseAction, cancelPledgeAction, confirmPledgeMoneyAction, confirmPledgeReceiptAction,
-  confirmPledgeReleasePaymentAction, proposePledgeAction, recordPledgeReceiptAction, recordPledgeReleasePaymentAction, requestPledgeReleaseAction,
+  confirmPledgeReleasePaymentAction, proposePledgeAction, readPledgeReceiptAction, recordPledgeReceiptAction, recordPledgeReleasePaymentAction, requestPledgeReleaseAction,
   startPledgeCollectionAction, startPledgeDeliveryAction,
   confirmPledgeInterestAction, confirmPledgeRenewalAction, decideMarginCallAction, recordInstitutionNoticeAction, recordPledgeInterestAction, recordPledgeRenewalAction,
   resolvePledgeNoticeAction, setPledgeDuePlanAction,
@@ -100,24 +101,46 @@ export function HandoverForm({ pledgeId, kind, lots, staff, rule }: { pledgeId: 
   );
 }
 
-export function ReceiptForm({ pledgeId, memberName }: { pledgeId: string; memberName: string }) {
+export function ReceiptForm({ pledgeId, memberName, ai = false }: { pledgeId: string; memberName: string; ai?: boolean }) {
   const t = useTranslations('funding.pledge');
   const f = useTranslations('funding.files');
+  const [fileKey, setFileKey] = useState<string | null>(null);
+  const [read, setRead] = useState<{ state: 'idle' | 'reading' } | { state: 'done'; s: PledgeReceiptSuggestion; n: number } | { state: 'error'; message: string }>({ state: 'idle' });
+  const n = read.state === 'done' ? read.n : 0;
+  const sug = read.state === 'done' ? read.s : null;
+  const v = (k: keyof PledgeReceiptSuggestion, fallback = '') => sug?.[k].value ?? fallback;
+  const hint = (k: keyof PledgeReceiptSuggestion) => (sug ? (sug[k].value === null ? t('aiNotRead') : sug[k].confidence < 0.85 ? t('aiCheck') : undefined) : undefined);
+  const onRead = async () => {
+    if (!fileKey) return;
+    setRead({ state: 'reading' });
+    const r = await readPledgeReceiptAction(pledgeId, fileKey);
+    setRead(r.status === 'ok' && r.data ? { state: 'done', s: r.data, n: n + 1 } : { state: 'error', message: r.status === 'error' ? r.message : t('aiFailed') });
+  };
+  const field = (k: keyof PledgeReceiptSuggestion, name: string, label: string, id: string, extra: React.InputHTMLAttributes<HTMLInputElement>, fallback = '') => (
+    <Field label={label} htmlFor={id} hint={hint(k)}><Input key={`${id}-${n}`} id={id} name={name} defaultValue={v(k, fallback)} {...extra} /></Field>
+  );
   return (
     <ActionForm action={recordPledgeReceiptAction} hidden={{ pledgeId }} submit={t('recordReceipt')}>
-      <UploadField owner={{ pledgeId }} name="receiptFileKey" label={f('receipt')} inputId="pr-file" />
+      <UploadField owner={{ pledgeId }} name="receiptFileKey" label={f('receipt')} inputId="pr-file" onSaved={setFileKey} />
+      {ai && fileKey && (
+        <div className="space-y-1">
+          <Button type="button" variant="secondary" onClick={onRead} disabled={read.state === 'reading'}>{read.state === 'reading' ? t('aiReading') : t('aiRead')}</Button>
+          {read.state === 'done' && <p className="text-xs text-muted" role="status">{t('aiDone')}</p>}
+          {read.state === 'error' && <p className="text-xs text-danger" role="alert">{read.message}</p>}
+        </div>
+      )}
       <div className="grid gap-4 sm:grid-cols-3">
-        <Field label={t('pledgeNo')} htmlFor="pr-no"><Input id="pr-no" name="institutionPledgeNo" required maxLength={60} /></Field>
-        <Field label={t('receiptDate')} htmlFor="pr-date"><Input id="pr-date" name="receiptDate" type="date" required /></Field>
-        <Field label={t('dueDate')} htmlFor="pr-due"><Input id="pr-due" name="dueDate" type="date" required /></Field>
-        <Field label={t('received')} htmlFor="pr-amt"><Input id="pr-amt" name="received" inputMode="decimal" required /></Field>
-        <Field label={t('receiptRate')} htmlFor="pr-rate"><Input id="pr-rate" name="ratePct" inputMode="decimal" required /></Field>
-        <Field label={t('charges')} htmlFor="pr-ch"><Input id="pr-ch" name="charges" inputMode="decimal" defaultValue="0" /></Field>
-        <Field label={t('instGross')} htmlFor="pr-g"><Input id="pr-g" name="grossGrams" inputMode="decimal" required /></Field>
-        <Field label={t('instNet')} htmlFor="pr-n"><Input id="pr-n" name="netGrams" inputMode="decimal" required /></Field>
-        <Field label={t('valuation')} htmlFor="pr-v"><Input id="pr-v" name="valuation" inputMode="decimal" /></Field>
+        {field('institutionPledgeNo', 'institutionPledgeNo', t('pledgeNo'), 'pr-no', { required: true, maxLength: 60 })}
+        {field('receiptDate', 'receiptDate', t('receiptDate'), 'pr-date', { type: 'date', required: true })}
+        {field('dueDate', 'dueDate', t('dueDate'), 'pr-due', { type: 'date', required: true })}
+        {field('received', 'received', t('received'), 'pr-amt', { inputMode: 'decimal', required: true })}
+        {field('ratePct', 'ratePct', t('receiptRate'), 'pr-rate', { inputMode: 'decimal', required: true })}
+        {field('charges', 'charges', t('charges'), 'pr-ch', { inputMode: 'decimal' }, '0')}
+        {field('grossGrams', 'grossGrams', t('instGross'), 'pr-g', { inputMode: 'decimal', required: true })}
+        {field('netGrams', 'netGrams', t('instNet'), 'pr-n', { inputMode: 'decimal', required: true })}
+        {field('valuation', 'valuation', t('valuation'), 'pr-v', { inputMode: 'decimal' })}
       </div>
-      <Field label={t('nameOnReceipt')} htmlFor="pr-name"><Input id="pr-name" name="nameOnReceipt" required defaultValue={memberName} maxLength={120} /></Field>
+      {field('nameOnReceipt', 'nameOnReceipt', t('nameOnReceipt'), 'pr-name', { required: true, maxLength: 120 }, memberName)}
     </ActionForm>
   );
 }

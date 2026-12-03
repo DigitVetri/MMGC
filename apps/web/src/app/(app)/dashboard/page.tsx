@@ -7,6 +7,7 @@ import { listBandLoans, loanBook, runStressTest, stuckCases } from '@mmgc/collec
 import { currentGoldRates } from '@mmgc/lending';
 import { can, getSetting } from '@mmgc/platform';
 import { moneyAtRiskTile } from '@mmgc/takeovers';
+import { pledgesDueTile } from '@mmgc/funding';
 import { Button, Card, CardBody, CardHeader, Field, Input, PageHeader } from '@mmgc/ui';
 import { BandBadge } from '@/components/risk/band-badge';
 import { getDb } from '@/server/db';
@@ -33,7 +34,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
   const { fall: fallRaw } = await searchParams;
   const fallBps = fallOf(fallRaw);
   const canStress = can(user.actor, 'risk.stressTest');
-  const [book, bands, stuck, rates, purities, mar, stress] = await Promise.all([
+  const [book, bands, stuck, rates, purities, mar, stress, pdue] = await Promise.all([
     loanBook(db, user.actor),
     can(user.actor, 'risk.view') ? listBandLoans(db, user.actor) : null,
     stuckCases(db, user.actor),
@@ -41,6 +42,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
     getSetting(db, 'gold.purities'),
     can(user.actor, 'moneyAtRisk.view') ? moneyAtRiskTile(db, user.actor) : null,
     canStress && fallBps !== null ? runStressTest(db, user.actor, { fallBps }) : null,
+    can(user.actor, 'pledges.view') ? pledgesDueTile(db, user.actor) : null,
   ]);
   const totalBook = book.reduce((a, r) => a + r.principalPaise, 0n);
   const labelFor = (ppt: number) => purities.find((p) => p.ppt === ppt)?.label ?? String(ppt);
@@ -94,6 +96,24 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
             <CardBody className="space-y-1">
               <Link href="/takeovers/money-at-risk" className="text-2xl font-semibold tabular-nums hover:underline">{formatINR(mar.totalPaise)}</Link>
               <p className="text-sm text-muted">{t('moneyAtRisk.count', { count: mar.count })}</p>
+            </CardBody>
+          </Card>
+        )}
+
+        {pdue && pdue.count > 0 && (
+          <Card>
+            <CardHeader title={t('pledgesDue.title')} />
+            <CardBody className="space-y-1 text-sm">
+              <Link href="/funding/pledges" className="text-2xl font-semibold tabular-nums hover:underline">{formatINR(pdue.borrowedPaise)}</Link>
+              <p className="text-muted">{t('pledgesDue.line', { count: pdue.count, interest: formatINR(pdue.interestOwedPaise) })}</p>
+              {pdue.overdue.count > 0 && <p className="text-danger">{t('pledgesDue.overdue', { count: pdue.overdue.count, amount: formatINR(pdue.overdue.paise) })}</p>}
+              <p>{t('pledgesDue.within7', { count: pdue.within7.count, amount: formatINR(pdue.within7.paise) })}</p>
+              <p>{t('pledgesDue.within30', { count: pdue.within30.count, amount: formatINR(pdue.within30.paise) })}</p>
+              {pdue.next.length > 0 && (
+                <ul className="space-y-0.5 pt-1">
+                  {pdue.next.map((n) => <li key={n.id} className="flex justify-between gap-2"><Link className="hover:underline" href={`/funding/pledges/${n.id}`}>{n.ref}</Link><span className="tabular-nums text-muted">{n.dueDate} · {formatINR(n.principalPaise)}</span></li>)}
+                </ul>
+              )}
             </CardBody>
           </Card>
         )}

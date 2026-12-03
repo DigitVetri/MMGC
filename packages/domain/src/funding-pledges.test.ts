@@ -1,6 +1,6 @@
 // Stage 7 · B — pledge interest owed, worked examples per method (₹1,00,000 at 12 % a year from 31 Jan 2027), month ends.
 import { describe, expect, it } from 'vitest';
-import { pledgeAmountGap, pledgeInterestOwed, pledgeRateOf, pledgeRefOf, type PledgeInterestTerms } from './funding-pledges';
+import { ipmStatementPeriod, pledgeAmountGap, pledgeInterestOwed, pledgeRateOf, pledgeRefOf, type PledgeInterestTerms } from './funding-pledges';
 
 const base: PledgeInterestTerms = { principalPaise: 10_000_000n, rateBpsPerYear: 1200, method: 'SIMPLE_DAILY_365', minimumDays: 0, startDate: '2027-01-31' };
 const owed = (o: Partial<PledgeInterestTerms>, asOf: string) => pledgeInterestOwed({ ...base, ...o }, asOf);
@@ -57,5 +57,16 @@ describe('rate, amount gap, reference', () => {
   it('IPL-0044 (the PDF example)', () => {
     expect(pledgeRefOf(44)).toBe('IPL-0044');
     expect(pledgeRefOf(12345)).toBe('IPL-12345');
+  });
+});
+
+describe('ipmStatementPeriod (DV 7.037)', () => {
+  it('monthly: the month before; quarterly: the quarter before, only in a quarter\'s first month; across the year end', () => {
+    expect(ipmStatementPeriod('2026-12-03', 'MONTHLY')).toEqual({ from: '2026-11-01', to: '2026-11-30' });
+    expect(ipmStatementPeriod('2027-01-01', 'MONTHLY')).toEqual({ from: '2026-12-01', to: '2026-12-31' });
+    expect(ipmStatementPeriod('2028-03-15', 'MONTHLY')).toEqual({ from: '2028-02-01', to: '2028-02-29' });
+    expect(ipmStatementPeriod('2027-01-02', 'QUARTERLY')).toEqual({ from: '2026-10-01', to: '2026-12-31' });
+    expect(ipmStatementPeriod('2027-04-01', 'QUARTERLY')).toEqual({ from: '2027-01-01', to: '2027-03-31' });
+    expect(ipmStatementPeriod('2027-05-01', 'QUARTERLY')).toBeNull();
   });
 });

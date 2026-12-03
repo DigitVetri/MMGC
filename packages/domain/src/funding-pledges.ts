@@ -273,3 +273,42 @@ export const pledgePartReleaseDataSchema = z.object({
 export const PLEDGE_COMPLAINT_KINDS = ['MISSING', 'DAMAGED'] as const;
 export const PLEDGE_COMPLAINT_STATUSES = ['LETTER_TO_APPROVE', 'LETTER_APPROVED', 'SENT', 'RESOLVED'] as const;
 export type PledgeComplaintStatus = (typeof PLEDGE_COMPLAINT_STATUSES)[number];
+
+// ---------------------------------------------------------------- B2d member statements, AI receipt read
+
+/** DV 7.037 / 7.039 (internal defaults): how often each IPM member gets, and signs, the list of pledges in their name. */
+export const IPM_STATEMENT_EVERY = ['MONTHLY', 'QUARTERLY', 'OFF'] as const;
+export const pledgingOperationsSchema = z.object({
+  memberStatement: z.enum(IPM_STATEMENT_EVERY),
+  /** The AI reads the institution's receipt photo to fill the form (the Banker checks every figure). Off = staff type it. */
+  aiReadReceipts: z.boolean(),
+}).strict();
+export type PledgingOperations = z.infer<typeof pledgingOperationsSchema>;
+export const PLEDGING_OPERATIONS_DEFAULT: PledgingOperations = { memberStatement: 'MONTHLY', aiReadReceipts: false };
+
+export const IPM_STATEMENT_STATUSES = ['TO_SEND', 'SENT', 'CONFIRMED', 'DISPUTED'] as const;
+export type IpmStatementStatus = (typeof IPM_STATEMENT_STATUSES)[number];
+/** One pledge in the member's name, as it stood at the period end (a snapshot: never recomputed). */
+export const ipmStatementLineSchema = z.object({
+  pledgeId: z.uuid(), ref: z.string(), institution: z.string(), institutionPledgeNo: z.string().nullable(), receiptDate: z.string().nullable(),
+  principalPaise: z.string().regex(/^\d+$/), dueDate: z.string().nullable(), status: z.string(),
+}).strict();
+export type IpmStatementLine = z.infer<typeof ipmStatementLineSchema>;
+
+/**
+ * The statement period that ends before `asOf` (YYYY-MM-DD, IST): the previous month, or — QUARTERLY — the previous
+ * calendar quarter (only on a month that starts a quarter; null otherwise). Pure.
+ */
+export function ipmStatementPeriod(asOf: string, every: 'MONTHLY' | 'QUARTERLY'): { from: string; to: string } | null {
+  const y = Number(asOf.slice(0, 4));
+  const m = Number(asOf.slice(5, 7));
+  if (every === 'QUARTERLY' && (m - 1) % 3 !== 0) return null;
+  const months = every === 'MONTHLY' ? 1 : 3;
+  const startIdx = y * 12 + (m - 1) - months;
+  const fy = Math.floor(startIdx / 12), fm = (startIdx % 12) + 1;
+  const endIdx = y * 12 + (m - 1);
+  const ey = Math.floor(endIdx / 12), em = (endIdx % 12) + 1;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const end = new Date(Date.UTC(ey, em - 1, 1) - 86_400_000).toISOString().slice(0, 10);
+  return { from: `${fy}-${pad(fm)}-01`, to: end };
+}
