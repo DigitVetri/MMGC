@@ -24,7 +24,7 @@ export async function requestPaymentCorrection(db: DbOrTx, actor: Actor, input: 
     const [t] = await tx.select().from(takeovers).where(eq(takeovers.id, x!.takeoverId));
     const diff = correct > p.amountPaise ? correct - p.amountPaise : p.amountPaise - correct;
     const r = await raiseRequest(tx, actor, {
-      type: 'TAKEOVER_PAYMENT_CORRECTION', customerId: t!.customerId, branchId: t!.branchId, amountPaise: diff.toString(),
+      type: 'TAKEOVER_PAYMENT_CORRECTION', customerId: t!.customerId, amountPaise: diff.toString(),
       data: { takeoverId: t!.id, payoutId: p.id, correctAmountPaise: correct.toString(), amountPaise: diff.toString(), reason: v.reason },
     });
     await recordAudit(tx, {

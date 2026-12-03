@@ -11,6 +11,8 @@ import {
 import { bookTakeoverLoanInTx } from '@mmgc/lending';
 import { ConflictError, NotFoundError, ValidationError, assertCan, parseInput, completeActionItemsByDedupeKey, createActionItem, recordAudit, type Actor } from '@mmgc/platform';
 import { closeMoneyAtRiskInTx } from './money-at-risk';
+import { approvedShortfallPaise } from './shortfall';
+import { closeToCompleteItem } from '@mmgc/workflow';
 import type { ConversionQuote, ConversionResult } from './types';
 
 interface Plan { takeoverId: string; appraisalId: string; jewelIds: string[]; schemeId: string; schemeVersion: number; extraCashPaise: bigint }
@@ -35,7 +37,7 @@ async function planFor(db: DbOrTx, actor: Actor, p: Plan, now = new Date()) {
   if (p.extraCashPaise !== 0n) throw new ValidationError('Extra cash on a takeover conversion is not built yet.');
   const receivable = BigInt(((await db.execute(sql`SELECT takeover_receivable_paise(${t.id}) AS b`)).rows[0] as { b: string }).b);
   const { feePaise, gstPaise } = takeoverFee(receivable, snapshot.fee);
-  if (feePaise > 0n || gstPaise > 0n) throw new ValidationError('A takeover fee on conversion is not built yet.');
+  if (feePaise > 0n || gstPaise > 0n) throw new ValidationError('A takeover fee on conversion is not built yet (its GST treatment waits for the CA, S8-Q5).');
   const [m] = await db.select({ openedAt: moneyAtRisk.openedAt }).from(moneyAtRisk).where(eq(moneyAtRisk.takeoverId, t.id));
   const today = todayIST(now);
   const gap = gapDaysInterest(receivable, m ? todayIST(m.openedAt) : today, today, snapshot.gapDaysInterest.rule);
@@ -78,7 +80,12 @@ export async function convertToLoan(db: DbOrTx, actor: Actor, input: unknown): P
     if (!locked) throw new NotFoundError('This takeover was not found.');
     assertCan(actor, 'takeover.convert', { branchId: locked.branchId });
     const q = await planFor(tx, actor, { ...i, extraCashPaise: BigInt(i.extraCashPaise) });
-    if (q.shortfall > 0n) throw new ValidationError(`The gold covers ${formatINR(q.principal - q.shortfall)} under this scheme, ${formatINR(q.shortfall)} less than the amount paid. A shortfall exception is not built yet.`);
+    if (q.shortfall > 0n) {
+      const allowed = await approvedShortfallPaise(tx, locked.id);
+      if (allowed.paise < q.shortfall) {
+        throw new ValidationError(`The gold covers ${formatINR(q.principal - q.shortfall)} under this scheme, ${formatINR(q.shortfall)} less than the amount paid. Ask for a shortfall exception first.`);
+      }
+    }
     const [open] = await tx.select({ id: actionItems.id }).from(actionItems).where(and(eq(actionItems.dedupeKey, confirmKey(locked.id)), isNull(actionItems.doneAt)));
     if (open) throw new ConflictError('A conversion of this takeover already waits for its second person.');
     if (locked.status !== 'CONVERTING') await tx.update(takeovers).set({ status: 'CONVERTING', version: locked.version + 1 }).where(eq(takeovers.id, locked.id));
@@ -111,6 +118,9 @@ export async function confirmConversion(db: DbOrTx, actor: Actor, input: unknown
     const jewelIds = p.jewelIds.split(',');
     const q = await planFor(tx, actor, { takeoverId: t.id, appraisalId: p.appraisalId, jewelIds, schemeId: p.schemeId, schemeVersion: p.schemeVersion, extraCashPaise: 0n });
     if (q.principal.toString() !== p.principalPaise) throw new ConflictError('The amounts changed since the conversion was prepared. Ask for it to be prepared again.');
+    const allowance = q.shortfall > 0n ? await approvedShortfallPaise(tx, t.id) : null;
+    if (allowance && allowance.paise < q.shortfall) throw new ValidationError('The approved shortfall no longer covers the gap. Ask for a new shortfall exception.');
+    if (allowance?.requestId) await closeToCompleteItem(tx, allowance.requestId, actor.staffId);
     const booked = await bookTakeoverLoanInTx(tx, actor, {
       takeoverId: t.id, appraisalId: p.appraisalId, jewelIds, schemeId: p.schemeId, schemeVersion: p.schemeVersion,
       clearedReceivablePaise: q.receivable, feePaise: q.feePaise, feeGstPaise: q.gstPaise, lenderChargesPaise: 0n, extraCashPaise: 0n, extraCashPayoutId: null,

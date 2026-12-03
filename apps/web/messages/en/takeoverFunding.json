@@ -8,5 +8,70 @@
   "start": {
     "option": "Takeover funding",
     "hint": "Fund the release so the customer moves the loan to a new lender."
+  },
+  "listTitle": "Funded takeovers",
+  "none": "No takeover has been funded yet.",
+  "col": {
+    "takeover": "Takeover",
+    "lender": "New lender",
+    "expected": "Expected",
+    "on": "By",
+    "repaid": "Repaid",
+    "status": "Status"
+  },
+  "status": {
+    "AWAITING": "Waiting for repayment",
+    "PART_REPAID": "Part repaid",
+    "REPAID": "Repaid",
+    "LATE": "Late",
+    "CONVERTED_TO_LOAN": "Converted to an MMGC loan",
+    "IN_RECOVERY": "In recovery"
+  },
+  "summary": "{lender} repays {expected} by {on}. Repaid so far: {repaid}.",
+  "charge": "Funding charge {charge} + GST {gst} (fixed when the funding started).",
+  "repaymentLine": "{amount} by {mode}, UTR {utr}, on {date}",
+  "final": "final",
+  "delivered": "The gold has been handed to the new lender.",
+  "deliveryPending": "Hand-over {ref} to the new lender is waiting for the receiver to confirm on their phone.",
+  "openHandovers": "Open hand-overs",
+  "form": {
+    "start": "Start funding",
+    "newLender": "New lender",
+    "expected": "Expected repayment (₹)",
+    "expectedOn": "Expected by",
+    "choose": "Choose…",
+    "fileCommitment": "File the commitment",
+    "commitmentDoc": "New lender's signed commitment",
+    "commitmentHint": "Upload it to the customer's documents first, then choose it here.",
+    "record": "Record repayment",
+    "amount": "Amount (₹)",
+    "mode": "How it came",
+    "bank": "Bank transfer",
+    "intoBank": "Into MMGC bank account",
+    "proof": "Transfer proof",
+    "proofHint": "Upload the slip below, then choose it.",
+    "date": "Date received",
+    "uploadProof": "Upload a transfer slip",
+    "uploadFailed": "The upload failed. Try again.",
+    "deliver": "Hand the gold to the new lender",
+    "receiver": "Who receives it with the new lender",
+    "receiverHint": "They weigh and photograph the gold on their own phone.",
+    "decide": "Decide",
+    "lateAction": "What happens now",
+    "note": "Reason",
+    "late": {
+      "CONVERT_TO_GOLD_LOAN": "Convert to an MMGC gold loan",
+      "CUSTOMER_REPAYS": "Customer repays within the set days",
+      "RECOVERY": "Send to recovery"
+    }
+  },
+  "done": {
+    "started": "Funding started.",
+    "commitment": "Commitment filed.",
+    "partRepaid": "Part repayment recorded.",
+    "repaid": "Repaid in full. Hand the gold to the new lender.",
+    "closed": "Repaid in full; the takeover is closed.",
+    "deliveryStarted": "Hand-over started. The receiver confirms it on their phone.",
+    "decided": "Decision recorded."
   }
 }

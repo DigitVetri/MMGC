@@ -1,17 +1,17 @@
 // Stage 5 · C — the runner collects the gold (PDF §7.2 step 4): COLLECTION through the custody kernel — the takeover lot is
 // created owner TAKEOVER, weighed against the receipt gross at takeover.collectionTolerance (the lower of mg and %), and
 // frozen beyond it in the same transaction (OH told). Only after every approved lender is paid and confirmed (DV 5.084).
-import { and, eq, isNull, actionItems, goldLots, staff, staffRoles, takeoverLenderLoans, takeovers, type DbOrTx, type Tx } from '@mmgc/db';
+import { and, eq, isNull, actionItems, custodyEvents, goldLots, requests, staff, staffRoles, takeoverLenderLoans, takeovers, type DbOrTx, type Tx } from '@mmgc/db';
 import {
-  collectionToleranceMg, custodyPhotoS3Key, geoSchema, recordCollectionInputSchema, startCollectionInputSchema, acceptCollectionDifferenceInputSchema,
+  collectionToleranceMg, custodyPhotoS3Key, geoSchema, todayIST, recordCollectionInputSchema, startCollectionInputSchema, acceptCollectionDifferenceInputSchema,
 } from '@mmgc/domain';
 import { recordCustodyEventInTx } from '@mmgc/custody';
 import { randomUUID } from 'node:crypto';
-import { nextGoldLotNo, stripPhotoMetadata } from '@mmgc/lending';
+import { approvedGoldRatesOn, nextGoldLotNo, stripPhotoMetadata } from '@mmgc/lending';
 import {
   ConflictError, NotFoundError, ValidationError, assertCan, completeActionItemsByDedupeKey, createActionItem, filesBucket, parseInput, putObject, recordAudit, sniffDocumentMime, type Actor,
 } from '@mmgc/platform';
-import { raiseRequest } from '@mmgc/workflow';
+import { closeToCompleteItem, raiseRequest } from '@mmgc/workflow';
 import { requireTakeoverSetting } from './settings';
 import { z } from 'zod';
 
@@ -120,22 +120,51 @@ export async function recordCollection(db: DbOrTx, actor: Actor, input: unknown)
   });
 }
 
-/** takeover.convert — raises TAKEOVER_EXCEPTION (OH up to ohMayAcceptUpToPaise, MD above); unfreezing stays Stage 4's. */
+/**
+ * takeover.convert — raises TAKEOVER_EXCEPTION kind COLLECTION_DIFFERENCE for the weight that differs from the lender
+ * receipt, valued at today's approved rate of its purity (916 for a takeover lot) — the chain sends it to the OH up to
+ * takeover.collectionTolerance.ohMayAcceptUpToPaise and to an MD above. Unfreezing the lot stays Stage 4's (OH proposes,
+ * MD confirms).
+ */
 export async function acceptCollectionDifference(db: DbOrTx, actor: Actor, input: unknown): Promise<{ requestId: string; ref: string }> {
   const i = parseInput(acceptCollectionDifferenceInputSchema, input);
   return db.transaction(async (tx) => {
     const t = await lockTakeover(tx, i.takeoverId);
     assertCan(actor, 'takeover.convert', { branchId: t.branchId });
     if (!t.goldLotId || t.collectionDifferenceRequestId) throw new ConflictError('There is no collection difference waiting on this takeover.');
-    const paid = (await readyToCollect(tx, t.id)).lines.reduce((a, l) => a + (l.paidPaise ?? 0n), 0n);
+    const [ev] = await tx.select({ weighed: custodyEvents.weighedGrossMg, ref: custodyEvents.referenceGrossMg }).from(custodyEvents)
+      .where(and(eq(custodyEvents.lotId, t.goldLotId), eq(custodyEvents.seq, 1)));
+    const diffMg = Math.abs((ev?.weighed ?? 0) - (ev?.ref ?? 0));
+    if (diffMg === 0) throw new ValidationError('The collected weight matches the lender receipt.');
+    const [rate] = await approvedGoldRatesOn(tx, todayIST(), [916]);
+    if (!rate) throw new ValidationError('Today\'s 916 gold rate is not approved yet, so the difference cannot be valued. Ask Accounts and an MD to set it.');
+    const valuePaise = (BigInt(diffMg) * rate.ratePaisePerGram + 999n) / 1000n;
     const r = await raiseRequest(tx, actor, {
-      type: 'TAKEOVER_EXCEPTION', customerId: t.customerId, branchId: t.branchId, amountPaise: paid,
-      data: { takeoverId: t.id, kind: 'COLLECTION_DIFFERENCE', reason: i.reason },
+      type: 'TAKEOVER_EXCEPTION', customerId: t.customerId, amountPaise: valuePaise.toString(),
+      data: { takeoverId: t.id, kind: 'COLLECTION_DIFFERENCE', amountPaise: valuePaise.toString(), reason: i.reason },
     });
+    await recordAudit(tx, { actorStaffId: actor.staffId, action: 'takeover.difference_requested', entityType: 'takeover', entityId: t.id, after: { requestId: r.requestId, diffMg, valuePaise }, reason: i.reason, ip: actor.ip });
     return { requestId: r.requestId, ref: r.ref };
   });
 }
 
+/** takeover.convert — on the COMPLETED COLLECTION_DIFFERENCE request: the takeover records the accepted difference. */
+export async function completeCollectionDifference(db: DbOrTx, actor: Actor, input: unknown): Promise<{ takeoverId: string }> {
+  const { requestId } = parseInput(z.object({ requestId: z.uuid() }), input);
+  return db.transaction(async (tx) => {
+    const [r] = await tx.select().from(requests).where(eq(requests.id, requestId)).for('update');
+    const d = r?.data as { takeoverId?: string; kind?: string } | undefined;
+    if (!r || r.type !== 'TAKEOVER_EXCEPTION' || d?.kind !== 'COLLECTION_DIFFERENCE' || !d.takeoverId) throw new NotFoundError('This request was not found.');
+    if (r.status !== 'COMPLETED' || r.withdrawnAt) throw new ConflictError('The difference has not been accepted.');
+    const t = await lockTakeover(tx, d.takeoverId);
+    assertCan(actor, 'takeover.convert', { branchId: t.branchId });
+    await tx.update(takeovers).set({ collectionDifferenceRequestId: r.id, version: t.version + 1 }).where(eq(takeovers.id, t.id));
+    await completeActionItemsByDedupeKey(tx, `takeover.collectionMismatch:${t.id}`, actor.staffId);
+    await closeToCompleteItem(tx, r.id, actor.staffId);
+    await recordAudit(tx, { actorStaffId: actor.staffId, action: 'takeover.difference_accepted', entityType: 'takeover', entityId: t.id, after: { requestId: r.id }, ip: actor.ip });
+    return { takeoverId: t.id };
+  });
+}
 
 /**
  * takeover.collect — the runner's photo of the whole lot, stored before the collection (the kernel takes stored keys):

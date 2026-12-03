@@ -7,7 +7,10 @@ import { useTranslations } from 'next-intl';
 import { Button, Field, Input, Select } from '@mmgc/ui';
 import { ActionForm, ConfirmForm } from '@/components/takeover-forms';
 import { IDEMPOTENCY_FIELD, newIdempotencyKey } from '@/lib/idempotency';
-import { confirmConversionAction, convertToLoanAction, startCollectionAction, startReappraisalAction } from './actions';
+import {
+  acceptDifferenceAction, applyApprovalAction, backOutAction, confirmConversionAction, convertToLoanAction, requestLossAction, shortfallAction, startCollectionAction,
+  startReappraisalAction,
+} from './actions';
 
 export interface Opt { value: string; label: string }
 
@@ -94,4 +97,53 @@ export function ConvertToLoan({ takeoverId, appraisalId, jewelIds, schemes }: { 
 export function ConfirmConversion({ takeoverId, draftId }: { takeoverId: string; draftId: string }) {
   const t = useTranslations('takeoverConversion.confirm');
   return <ConfirmForm action={confirmConversionAction} hidden={{ takeoverId, draftId }} variant="primary" label={t('submit')} confirmLabel={t('yes')} resetKey={draftId} />;
+}
+
+function Reason({ id }: { id: string }) {
+  const t = useTranslations('takeoverConversion');
+  return <Field label={t('reason')} htmlFor={id}><Input id={id} name="reason" minLength={3} maxLength={500} required /></Field>;
+}
+
+export function BackOut({ takeoverId }: { takeoverId: string }) {
+  const t = useTranslations('takeoverConversion.backOut');
+  return <ConfirmForm action={backOutAction} hidden={{ takeoverId }} label={t('submit')} confirmLabel={t('yes')} resetKey={takeoverId}><Reason id="c-bo" /></ConfirmForm>;
+}
+
+export function RecordLoss({ takeoverId }: { takeoverId: string }) {
+  const t = useTranslations('takeoverConversion.loss');
+  return (
+    <ConfirmForm action={requestLossAction} hidden={{ takeoverId }} label={t('submit')} confirmLabel={t('yes')} resetKey={takeoverId}>
+      <Field label={t('cause')} htmlFor="c-cause">
+        <Select id="c-cause" name="cause" required defaultValue="">
+          <option value="" disabled>{t('choose')}</option>
+          {(['FAKE_GOLD', 'AUCTIONED_BY_LENDER', 'CUSTOMER_ABSCONDED', 'OTHER'] as const).map((c) => <option key={c} value={c}>{t(`causes.${c}`)}</option>)}
+        </Select>
+      </Field>
+      <Reason id="c-loss" />
+    </ConfirmForm>
+  );
+}
+
+export function AcceptDifference({ takeoverId }: { takeoverId: string }) {
+  const t = useTranslations('takeoverConversion.difference');
+  return <ConfirmForm action={acceptDifferenceAction} hidden={{ takeoverId }} variant="primary" label={t('submit')} confirmLabel={t('yes')} resetKey={takeoverId}><Reason id="c-diff" /></ConfirmForm>;
+}
+
+export function AskShortfall({ takeoverId }: { takeoverId: string }) {
+  const t = useTranslations('takeoverConversion.shortfall');
+  return (
+    <ActionForm action={shortfallAction} hidden={{ takeoverId }} submitLabel={t('submit')} variant="secondary" className="grid gap-3 sm:grid-cols-2">
+      {(fe) => (
+        <>
+          <Field label={t('amount')} htmlFor="c-sf" hint={t('hint')} error={fe.amountRupees ?? fe.shortfallPaise}><Input id="c-sf" name="amountRupees" inputMode="decimal" required className="tabular-nums" /></Field>
+          <Reason id="c-sfr" />
+        </>
+      )}
+    </ActionForm>
+  );
+}
+
+export function ApplyApproval({ takeoverId, requestId, type }: { takeoverId: string; requestId: string; type: string }) {
+  const t = useTranslations('takeoverConversion');
+  return <ConfirmForm action={applyApprovalAction} hidden={{ takeoverId, requestId, type }} variant="primary" label={t('apply')} confirmLabel={t('applyYes')} resetKey={requestId} />;
 }

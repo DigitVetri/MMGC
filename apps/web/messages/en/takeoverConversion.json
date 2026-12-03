@@ -58,6 +58,51 @@
     "runnerSent": "Runner sent; it is on their My actions.",
     "reappraisalStarted": "Re-appraisal started; it is on the appraiser's My actions.",
     "prepared": "Loan prepared. Accounts confirm it.",
-    "confirmed": "Loan booked; the money at risk is closed."
+    "confirmed": "Loan booked; the money at risk is closed.",
+    "backedOut": "Back-out recorded; the OH is told.",
+    "lossRequested": "Loss sent to the MDs for approval.",
+    "requestRaised": "Sent for approval.",
+    "applied": "Approval applied."
+  },
+  "reason": "Reason",
+  "apply": "Apply the approval",
+  "applyYes": "Yes, apply it",
+  "problems": "Something went wrong with this takeover",
+  "req": {
+    "COLLECTION_DIFFERENCE": "Weight difference worth {amount}",
+    "SHORTFALL": "Shortfall of {amount}",
+    "LOSS": "Loss of {amount}"
+  },
+  "reqStatus": {
+    "PENDING": "Waiting for approval",
+    "COMPLETED": "Approved",
+    "OTHER": "Not approved"
+  },
+  "backOut": {
+    "submit": "The customer backed out",
+    "yes": "Yes, record it",
+    "due": "The customer backed out. Owed today: {total} = paid {paid} + interest {interest} ({days} days) + charges {charges}. Collecting it is not built yet."
+  },
+  "loss": {
+    "submit": "Record a loss",
+    "yes": "Yes, ask the MDs",
+    "cause": "What happened",
+    "choose": "Choose…",
+    "causes": {
+      "FAKE_GOLD": "The gold is fake",
+      "AUCTIONED_BY_LENDER": "The lender auctioned the gold",
+      "CUSTOMER_ABSCONDED": "The customer absconded",
+      "OTHER": "Something else"
+    }
+  },
+  "difference": {
+    "submit": "Ask to accept the weight difference",
+    "yes": "Yes, ask for approval"
+  },
+  "shortfall": {
+    "open": "The gold covers less than was paid",
+    "submit": "Ask for a shortfall exception",
+    "amount": "Shortfall (₹)",
+    "hint": "How much the loan would be above what the scheme allows."
   }
 }

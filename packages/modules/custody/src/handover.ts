@@ -23,7 +23,7 @@ import {
 import {
   checkGeo, isRunnerOnly, isUniqueViolation, uniqueConstraint, mayReceiveAt, nextHandoverRef, pendingForMe, raiseLocationUnavailable, requireDevice, staffInfo,
 } from './a-common';
-import { assertLotMovable, custodyReleaseGate, custodySetting, lockLot, partyAtLot, recordCustodyEventInTx, recordWholeLotRelease, weighingTolerance } from './core';
+import { assertLotMovable, custodyReleaseGate, custodySetting, lockLot, partyAtLot, recordCustodyEventInTx, recordFundingDelivery, recordWholeLotRelease, weighingTolerance } from './core';
 import { checkTransitCover } from './insurance-check';
 import type { HandoverRow, LockedLot, LotRow, MyHandovers, ReceivedHandover, StartedHandover } from './types';
 
@@ -273,6 +273,8 @@ export async function receiveHandover(db: DbOrTx, actor: Actor, input: unknown):
     if (h.purpose === 'RETURN_TO_CUSTOMER' && !partial && status === 'RECEIVED') {
       await recordWholeLotRelease(tx, actor, { lotId: lot.id, handoverId: h.id, handoverRef: h.ref });
     }
+    // Stage 5 D: the new lender has the gold — the funding records it (and closes money at risk when already repaid).
+    if (h.purpose === 'TAKEOVER_FUNDING_DELIVERY' && status === 'RECEIVED') await recordFundingDelivery(tx, actor, { lotId: lot.id, handoverId: h.id });
     await tx.update(custodyHandovers).set({
       status, receivedBy: actor.staffId, receivedDeviceId: deviceId, receivedAt: new Date(), receiveEventId: r.eventId, version: sql`${custodyHandovers.version} + 1`,
     }).where(eq(custodyHandovers.id, h.id));
