@@ -774,6 +774,44 @@ export async function closeRequest(db: DbOrTx, actor: Actor, input: unknown): Pr
   });
 }
 
+/**
+ * Final review m-C4 (lending's closeLoanInTx calls it, in its transaction): when a loan closes, its open (PENDING /
+ * RETURNED) requests of `types` can no longer be carried out — they are cancelled by the system with `reason` (history
+ * CANCELLED with details.closedWithLoan, open items closed, customer event, audit). A request whose payout is prepared
+ * or paid refuses the closing instead (finish or cancel the payout first). Returns the refs cancelled.
+ */
+export async function cancelOpenRequestsOfLoan(
+  tx: DbOrTx, actor: Actor, input: { loanId: string; types: readonly RequestType[]; reason: string; exceptRequestId?: string | null },
+): Promise<string[]> {
+  const open = await tx.select({ id: requests.id }).from(requests)
+    .where(and(eq(requests.loanId, input.loanId), inArray(requests.type, [...input.types]), inArray(requests.status, ['PENDING', 'RETURNED'])))
+    .orderBy(requests.id);
+  const refs: string[] = [];
+  for (const { id } of open) {
+    if (id === input.exceptRequestId) continue;
+    const r = await lockRequest(tx, id);
+    if (r.status !== 'PENDING' && r.status !== 'RETURNED') continue;
+    const live = await tx.select({ id: payouts.id }).from(payouts).where(and(eq(payouts.requestId, r.id), inArray(payouts.status, ['PREPARED', 'PAID']))).limit(1);
+    if (live.length) throw new ConflictError(`Request ${r.ref} of this loan has a payout in progress. Finish or cancel it first, then close the loan.`);
+    const u = await writeState(tx, r, finished('CANCELLED', new Date()));
+    const history = new History();
+    history.add({
+      action: 'CANCELLED', actorStaffId: actor.staffId, round: r.round, fromStep: r.currentStep, toStep: null, fromStatus: r.status, toStatus: 'CANCELLED',
+      reason: input.reason, details: { closedWithLoan: true },
+    });
+    await history.write(tx, r.id);
+    await closeItems(tx, `workflow.step:${r.id}`, actor.staffId);
+    await closeItems(tx, `workflow.returned:${r.id}`, actor.staffId);
+    await customerEvent(tx, u, 'REQUEST_DECIDED', actor.staffId, { decision: 'CLOSE', status: 'CANCELLED', step: r.currentStep });
+    await recordAudit(tx, {
+      actorStaffId: actor.staffId, action: 'request.cancelled_with_loan', entityType: 'request', entityId: r.id,
+      before: { status: r.status, step: r.currentStep }, after: { status: 'CANCELLED' }, reason: input.reason, ip: actor.ip,
+    });
+    refs.push(r.ref);
+  }
+  return refs;
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Reads.
 

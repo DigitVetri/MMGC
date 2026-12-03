@@ -8,8 +8,8 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
-  and, asc, customerEvents, documentJobs, eq, goldLotChanges, goldLots, inArray, isNull, isUniqueViolation, jewels, loanEvents, max, requests, schemes,
-  type DbOrTx,
+  and, asc, customerEvents, documentJobs, eq, goldLotChanges, goldLotOpenings, goldLots, goldPurchases, inArray, isNull, isUniqueViolation, jewels, loanEvents, max, not,
+  requests, schemes, type DbOrTx,
 } from '@mmgc/db';
 import {
   PART_RELEASE_RULE, PAYMENT_MODES, formatGrams, partReleasePayloadSchema, partReleaseRequestDataSchema, partReleaseRequirement, servicingDues,
@@ -32,6 +32,23 @@ import type { PartReleaseQuote } from './types-3b';
 
 /** The part-release slip's outbox source (document_jobs): the PART_RELEASE loan event. */
 export const PART_RELEASE_SLIP_SOURCE = 'loan_event';
+
+/** Final review C-2: a purchase of the loan's gold is in progress (started, not cancelled, not completed). */
+export const PURCHASE_IN_FLIGHT_MESSAGE =
+  'A purchase of this loan’s gold is in progress. Jewels cannot be released while it is: cancel the purchase first (or finish it).';
+
+/**
+ * Final review I-7: an imported loan's gold registered at go-live by purity lines (an opening lot) has no jewel-by-jewel
+ * record, so nothing can be picked out of it. How such a lot is part-released is still to be decided (PO).
+ */
+export const OPENING_LOT_PART_RELEASE_MESSAGE =
+  'This loan’s gold was registered at go-live by purity lines, not jewel by jewel, so single jewels cannot be released from it yet. Close the loan instead, or ask an MD.';
+
+async function assertNoPurchaseInFlight(db: DbOrTx, loanId: string): Promise<void> {
+  const [p] = await db.select({ id: goldPurchases.id }).from(goldPurchases)
+    .where(and(eq(goldPurchases.sourceLoanId, loanId), not(inArray(goldPurchases.status, ['CANCELLED', 'COMPLETED'])))).limit(1);
+  if (p) throw new ConflictError(PURCHASE_IN_FLIGHT_MESSAGE);
+}
 
 /** A jewel of the loan's lot as the picker shows it. */
 export interface LotJewel {
@@ -78,6 +95,8 @@ async function quoteContext(db: DbOrTx, loan: ServicingLoan, jewelIds: readonly 
   const [lot] = await db.select({ id: goldLots.id, lotNo: goldLots.lotNo, status: goldLots.status, frozen: goldLots.frozen })
     .from(goldLots).where(eq(goldLots.id, loan.goldLotId));
   if (!lot) throw new NotFoundError('This loan’s gold lot was not found.');
+  const [opening] = await db.select({ id: goldLotOpenings.id }).from(goldLotOpenings).where(eq(goldLotOpenings.lotId, lot.id)).limit(1);
+  if (opening) throw new ValidationError(OPENING_LOT_PART_RELEASE_MESSAGE);
   const inLot = await lotJewels(db, lot.id);
   const picked = new Set(jewelIds);
   if (picked.size !== jewelIds.length) throw new ValidationError('A jewel was chosen twice.');
@@ -194,6 +213,7 @@ export async function requestPartRelease(db: DbOrTx, actor: Actor, input: unknow
   const asOf = todayIST();
   const loan = await scopedServicingLoan(db, actor, v.loanId, 'partRelease.request');
   const c = await quoteContext(db, loan, v.jewelIds, asOf);
+  await assertNoPurchaseInFlight(db, loan.id);
   if (c.lot.frozen) throw new ConflictError(`Lot ${c.lot.lotNo} is frozen. Nothing can be released until an MD approves its unfreeze.`);
   if (!c.quote.ok) throw new ValidationError(c.refusalText ?? 'These jewels cannot be released.');
   if (v.expectedRequiredPaise !== undefined && BigInt(v.expectedRequiredPaise) !== c.quote.requiredPaymentPaise) {
@@ -302,6 +322,7 @@ export async function completePartRelease(db: DbOrTx, actor: Actor, input: unkno
       throw new ConflictError(`Part release ${r.ref} is already done.`);
     }
     if (loan.goldLotId !== d.lotId) throw new ValidationError('The loan’s gold lot is not the one this request released from.');
+    await assertNoPurchaseInFlight(tx, loan.id);
     const asOf = todayIST();
     const c = await quoteContext(tx, loan, d.jewelIds, asOf);
     if (!c.quote.ok) {
@@ -353,7 +374,7 @@ export async function completePartRelease(db: DbOrTx, actor: Actor, input: unkno
     const payload = partReleasePayloadSchema.parse({
       requestId: r.id, releasedJewelIds: d.jewelIds, keptJewelIds: kept.map((j) => j.id), goldLotChangeId: change!.id, rule: PART_RELEASE_RULE,
       principalReductionPaise: c.quote.principalReductionPaise.toString(), keptEligiblePaise: c.quote.keptEligiblePaise.toString(),
-      goldRateIds: c.rates.map((x) => x.id),
+      goldRateIds: c.rates.map((x) => x.id), paymentId,
     });
     // The payment (A) wrote its PAYMENT event in this transaction: the next seq is read again.
     const [{ last } = { last: 0 }] = await tx.select({ last: max(loanEvents.seq) }).from(loanEvents).where(eq(loanEvents.loanId, loan.id))

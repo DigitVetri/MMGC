@@ -17,6 +17,7 @@ import {
   ConflictError, ValidationError, assertCan, createActionItem, getRequiredSetting, parseInput, recordAudit, toAuditJson, type Actor,
 } from '@mmgc/platform';
 import { accountCode } from '@mmgc/domain';
+import { cancelOpenRequestsOfLoan } from '@mmgc/workflow';
 import { loanDues } from './dues-provider';
 import { postPaymentInTx } from './payments';
 import {
@@ -199,7 +200,7 @@ export async function closeLoanInTx(tx: Tx, actor: Actor, input: CloseLoanInput)
   if (last.eventDate > v.asOf) throw new ValidationError(`Loan ${loan.subHead} has an event after ${shownDate(v.asOf)}, so it cannot be closed on that day.`);
   await assertSettledBy(tx, loan, v.asOf, v.paymentIds, v.adjustmentEventIds);
 
-  const payload = closurePayloadSchema.parse({ reason: v.reason, closingRules: v.closingRules });
+  const payload = closurePayloadSchema.parse({ reason: v.reason, closingRules: v.closingRules, paymentIds: v.paymentIds, adjustmentEventIds: v.adjustmentEventIds });
   const closure: LoanEventLike = { seq: last.seq + 1, kind: 'CLOSURE', eventDate: v.asOf, principalPaise: 0n, interestPaise: 0n, payload };
   const owed = await owedAfterClosure(tx, loan, closure, v.asOf);
   if (owed !== 0n) {
@@ -210,16 +211,17 @@ export async function closeLoanInTx(tx: Tx, actor: Actor, input: CloseLoanInput)
     );
   }
 
-  // Ledger (CLOSURE only): the books must match the figures before the loan is closed.
+  // Ledger (CLOSURE only): the books must match the figures before the loan is closed. A renewal's and a purchase's
+  // callers post their own closing postings and check the books after them (m-C2 / m-D2: assertBooksClear).
   let roundingPaise = 0n;
   if (v.reason === 'CLOSURE') {
-    // H: the rounding tolerance is the MD's setting (required, no default — refused with its message while unset).
-    const tolerance = BigInt(await getRequiredSetting(tx, 'closing.roundingTolerancePaise'));
     const sub = await loanSubledger(tx, loan);
-    if (sub.principalPaise !== 0n || sub.penalReceivablePaise !== 0n || sub.interestReceivablePaise > tolerance || sub.interestReceivablePaise < -tolerance) {
-      throw new ConflictError(
-        `The books of loan ${loan.subHead} do not match its figures (left: principal ${rupees(sub.principalPaise)}, interest ${rupees(sub.interestReceivablePaise)}, penal ${rupees(sub.penalReceivablePaise)}). Ask Accounts to check before closing.`,
-      );
+    // H: the rounding tolerance is the MD's setting (required, no default). Final review m-C1: read only when there is a
+    // difference to clear — a closing whose books are exactly 0 never waits for it.
+    const tolerance = sub.interestReceivablePaise === 0n ? 0n : BigInt(await getRequiredSetting(tx, 'closing.roundingTolerancePaise'));
+    if (sub.principalPaise !== 0n || sub.penalReceivablePaise !== 0n || sub.feeReceivablePaise !== 0n
+      || sub.interestReceivablePaise > tolerance || sub.interestReceivablePaise < -tolerance) {
+      throw new ConflictError(booksMessage(loan.subHead, sub));
     }
     roundingPaise = sub.interestReceivablePaise;
   }
@@ -229,6 +231,11 @@ export async function closeLoanInTx(tx: Tx, actor: Actor, input: CloseLoanInput)
   }).returning({ id: loanEvents.id });
   const closureEventId = ev!.id;
   await tx.update(loans).set({ status: 'CLOSED' }).where(eq(loans.id, loan.id));
+  // Final review m-C4: a part release or top-up still waiting for a decision can never be carried out now — cancelled
+  // with the closing (a payout already prepared for one refuses the closing instead).
+  await cancelOpenRequestsOfLoan(tx, actor, {
+    loanId: loan.id, types: ['LOAN_PART_RELEASE', 'LOAN_TOPUP'], reason: `Loan ${loan.subHead} was closed.`, exceptRequestId: v.requestId,
+  });
 
   let ledgerTransactionId: string | null = null;
   if (roundingPaise !== 0n) {
@@ -268,6 +275,22 @@ export async function closeLoanInTx(tx: Tx, actor: Actor, input: CloseLoanInput)
     ip: actor.ip,
   });
   return { loanId: loan.id, closureEventId, ledgerTransactionId, lotId: loan.goldLotId, documentJobId };
+}
+
+function booksMessage(subHead: string, sub: Awaited<ReturnType<typeof loanSubledger>>): string {
+  return `The books of loan ${subHead} do not match its figures (left: principal ${rupees(sub.principalPaise)}, interest ${rupees(sub.interestReceivablePaise)}, penal ${rupees(sub.penalReceivablePaise)}`
+    + `${sub.feeReceivablePaise !== 0n ? `, charges ${rupees(sub.feeReceivablePaise)}` : ''}). Ask Accounts to check before closing.`;
+}
+
+/**
+ * Final review m-C2 / m-D2: after a caller's own closing posting (a purchase's GOLD_PURCHASE, a renewal's), the closed
+ * loan's books must be exactly 0 — principal, interest, penal and charges receivable — or nothing is written.
+ */
+export async function assertBooksClear(tx: DbOrTx, loan: { id: string; subHead: string; concernCode: string; type: ServicingLoan['type'] }): Promise<void> {
+  const sub = await loanSubledger(tx, loan);
+  if (sub.principalPaise !== 0n || sub.interestReceivablePaise !== 0n || sub.penalReceivablePaise !== 0n || sub.feeReceivablePaise !== 0n) {
+    throw new ConflictError(booksMessage(loan.subHead, sub));
+  }
 }
 
 /** The payments and adjustments the caller says settled the loan are this loan's, on the closing day, and live. */

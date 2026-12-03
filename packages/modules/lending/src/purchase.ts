@@ -12,7 +12,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
   and, appraisals, asc, branches, counters, customerEvents, customers, desc, documentJobs, documents, eq, generatedDocuments, goldLotChanges, goldLots,
-  goldPurchases, inArray, isNull, jewels, ledgerAccounts, ledgerEntries, loanEvents, loans, payouts, requests, schemeVersions, sql, type Db, type DbOrTx, type Tx,
+  goldPurchases, inArray, isNull, jewels, ledgerAccounts, ledgerEntries, ledgerTransactions, loanEvents, loans, payouts, requests, schemeVersions, sql, type Db, type DbOrTx, type Tx,
 } from '@mmgc/db';
 import {
   EngineRuleRequiredError, LoanEventError, PURCHASE_DEDUCTION_CODES, SchemeConfigError, addDays, adjustmentInPayloadSchema, appraisalValuationSchema,
@@ -34,9 +34,9 @@ import {
   completeActionItemsByDedupeKey, createActionItem, deleteObjects, filesBucket, getRequiredSetting, getSetting, parseInput, putObject, recordAudit,
   sniffDocumentMime, toAuditJson, type Actor,
 } from '@mmgc/platform';
-import { cancelRequest, raiseRequest } from '@mmgc/workflow';
+import { cancelRequest, closeRequest, raiseRequest } from '@mmgc/workflow';
 import { approvedGoldRatesOn, dayLabel } from './appraisal';
-import { closeLoanInTx } from './closing';
+import { assertBooksClear, closeLoanInTx } from './closing';
 import { normaliseCidInput } from './gold-loan';
 import { currentGoldRates } from './gold-rates';
 import { nextGoldLotNo } from './loan-series';
@@ -271,6 +271,7 @@ async function sourceGold(db: DbOrTx, actor: Actor, v: StartInput, lock: boolean
   if (!l || l.customerId !== c.id) throw new NotFoundError('This loan was not found for the customer.');
   if (l.type !== 'GOLD' || !l.lotId) throw new ValidationError('Only a gold loan with its gold in MMGC’s custody can be bought out.');
   if (l.status !== 'OPEN') throw new ConflictError('This loan is already closed.');
+  if (lock) await assertNoPartReleaseInFlight(db, l.id);
   const lot = lock ? await lockLot(db as Tx, l.lotId) : (await db.select().from(goldLots).where(eq(goldLots.id, l.lotId)))[0];
   if (!lot) throw new NotFoundError('This loan’s gold lot was not found.');
   assertLotBuyable(lot);
@@ -284,6 +285,66 @@ function assertLotBuyable(lot: { frozen: boolean; status: string; ownerKind: str
     throw new ValidationError(lot.status === 'PLEDGED_OUT'
       ? 'This gold is pledged out to an institution. It must come back before it can be bought.'
       : 'This gold is not held for a loan any more, so it cannot be bought.');
+  }
+}
+
+/** Final review C-2: plain refusals when a part release and a purchase of the same loan's gold would overlap. */
+export const PURCHASE_GOLD_MESSAGES = {
+  partReleaseInFlight:
+    'A part release of this loan’s jewels is waiting (for its approval or to be completed at the counter). Finish or cancel it first, then start the purchase again.',
+  jewelsChanged:
+    'The jewels in this loan’s gold are no longer the ones this purchase valued (a part release took some out). It cannot be paid out: an OH or MD must close this request on the Approvals screen; then start a new purchase.',
+} as const;
+
+/**
+ * C-2: a LOAN_PART_RELEASE of the loan that is waiting for a decision, or approved and not yet completed at the counter
+ * (no PART_RELEASE event names it). Call with the loan row locked (part release completion locks it too).
+ */
+async function assertNoPartReleaseInFlight(db: DbOrTx, loanId: string): Promise<void> {
+  const rows = await db.select({ id: requests.id, status: requests.status }).from(requests)
+    .where(and(eq(requests.loanId, loanId), eq(requests.type, 'LOAN_PART_RELEASE'), inArray(requests.status, ['PENDING', 'RETURNED', 'COMPLETED'])));
+  if (rows.length === 0) return;
+  const done = new Set((await db.select({ requestId: sql<string>`${loanEvents.payload}->>'requestId'` }).from(loanEvents)
+    .where(and(eq(loanEvents.loanId, loanId), eq(loanEvents.kind, 'PART_RELEASE')))).map((e) => e.requestId));
+  if (rows.some((r) => r.status !== 'COMPLETED' || !done.has(r.id))) throw new ConflictError(PURCHASE_GOLD_MESSAGES.partReleaseInFlight);
+}
+
+/**
+ * C-2: a loan-lot purchase pays only for the jewels it valued — the lot's jewels still in it (not released) must give the
+ * stored valuation's net weight per purity and in total; any difference refuses the payout (nothing is posted).
+ */
+async function assertSameJewels(db: DbOrTx, p: PurchaseRow): Promise<void> {
+  if (!p.sourceLoanId || !p.lotId) return;
+  const v = appraisalValuationSchema.safeParse(p.valuation);
+  const now = await jewelsOf(db, { appraisalId: null, lotId: p.lotId });
+  const perPurity = (rows: readonly { purityPpt: number; netMg: number }[]) => {
+    const m = new Map<number, number>();
+    for (const r of rows) m.set(r.purityPpt, (m.get(r.purityPpt) ?? 0) + r.netMg);
+    return [...m].sort((a, b) => a[0] - b[0]).map(([k, n]) => `${k}:${n}`).join(';');
+  };
+  if (!v.success || v.data.totalNetMg !== now.reduce((t, j) => t + j.netMg, 0) || perPurity(v.data.byPurity) !== perPurity(now)) {
+    throw new ConflictError(PURCHASE_GOLD_MESSAGES.jewelsChanged);
+  }
+}
+
+/**
+ * Final review I-4: the money leaves only at the latest approved rate, as booking does — refused when the purchase's
+ * rate date is older than appraisal.maxRateAgeDays on the payout day, or a rate it used is no longer the approved rate
+ * of its date (an MD corrected it). Whether a signed price is honoured anyway is a PO question: refuse until answered.
+ */
+async function assertRateStillGood(db: DbOrTx, p: PurchaseRow, businessDate: string): Promise<void> {
+  const maxAge = await getRequiredSetting(db, 'appraisal.maxRateAgeDays');
+  const way = 'An OH or MD must close this request on the Approvals screen; then start a new purchase at today’s rate.';
+  if (addDays(p.rateDate, maxAge) < businessDate) {
+    throw new ValidationError(`This purchase was valued at the gold rate of ${dayLabel(p.rateDate)}, more than ${maxAge} day(s) before ${dayLabel(businessDate)}, so it cannot be paid out. ${way}`);
+  }
+  const v = appraisalValuationSchema.safeParse(p.valuation);
+  if (!v.success) throw new ValidationError(`This purchase’s valuation could not be read, so it cannot be paid out. ${way}`);
+  const current = await approvedGoldRatesOn(db, p.rateDate, v.data.byPurity.map((x) => x.purityPpt));
+  for (const line of v.data.byPurity) {
+    if (current.find((c) => c.purity === line.purityPpt)?.id !== line.goldRateId) {
+      throw new ValidationError(`The ${line.purityPpt} gold rate this purchase used is no longer the approved rate of ${dayLabel(p.rateDate)}, so it cannot be paid out. ${way}`);
+    }
   }
 }
 
@@ -591,13 +652,15 @@ export async function submitPurchase(db: DbOrTx, actor: Actor, input: unknown): 
     if (p.sourceLoanId) {
       const [l] = await tx.select({ id: loans.id, status: loans.status }).from(loans).where(eq(loans.id, p.sourceLoanId)).for('update');
       if (!l || l.status !== 'OPEN') throw new ConflictError('The loan of this purchase is already closed. Cancel this purchase.');
+      await assertNoPartReleaseInFlight(tx, l.id);
       assertLotBuyable(await lockLot(tx, p.lotId!));
     }
     const g: SourceGold = {
       source: p.source, customerId: p.customerId, branchId: p.branchId, appraisalId: p.appraisalId, appraisalVersion: null, loanId: p.sourceLoanId,
       lotId: p.lotId, jewels: await jewelsOf(tx, { appraisalId: p.appraisalId, lotId: p.appraisalId ? null : p.lotId }),
     };
-    const now = (await workQuote(tx, g, todayIST())).quote;
+    const worked = await workQuote(tx, g, todayIST());
+    const now = worked.quote;
     if (!sameFigures(p, now)) {
       throw new ValidationError(
         `Today’s figures are not the ones the customer signed (now: value ${formatINR(now.goldValuePaise)}, deductions ${formatINR(now.deductionsPaise)}, loan ${formatINR(now.loanSettlementPaise)}, net ${formatINR(now.netPayablePaise)}). Cancel this purchase and start again, so the customer signs the new figures.`,
@@ -605,7 +668,7 @@ export async function submitPurchase(db: DbOrTx, actor: Actor, input: unknown): 
     }
     const r = await raiseRequest(tx, actor, {
       type: 'GOLD_PURCHASE', customerId: p.customerId, amountPaise: p.netPayablePaise.toString(), appraisalId: null, loanId: p.sourceLoanId,
-      data: goldPurchaseRequestDataSchema.parse({ purchaseId: p.id }),
+      data: goldPurchaseRequestDataSchema.parse({ purchaseId: p.id, deductionAccounting: worked.accounting }),
     });
     await tx.update(goldPurchases).set({ requestId: r.requestId, status: 'SUBMITTED', version: p.version + 1 }).where(eq(goldPurchases.id, p.id));
     await recordAudit(tx, {
@@ -639,24 +702,49 @@ export async function cancelPurchase(db: DbOrTx, actor: Actor, input: unknown): 
           : 'This purchase is waiting for its approval or payout. It can be cancelled after its request is rejected, or closed by an OH or MD on the Approvals screen.');
       }
     }
-    // N-1 (H migration 0029): a DRAFT may be cancelled before any consent photo.
-    await tx.update(goldPurchases).set({ status: 'CANCELLED', cancelledBy: actor.staffId, cancelledAt: new Date(), cancelReason: v.reason, version: p.version + 1 })
-      .where(eq(goldPurchases.id, p.id));
-    if (p.appraisalId) {
-      const [a] = await tx.select({ status: appraisals.status, version: appraisals.version }).from(appraisals).where(eq(appraisals.id, p.appraisalId)).for('update');
-      if (a?.status === 'USED') {
-        await tx.update(appraisals).set({ status: 'COMPLETED', version: a.version + 1 }).where(eq(appraisals.id, p.appraisalId));
-        await recordAudit(tx, {
-          actorStaffId: actor.staffId, action: 'appraisal.freed_by_purchase', entityType: 'appraisal', entityId: p.appraisalId,
-          before: { status: 'USED' }, after: { status: 'COMPLETED', purchaseId: p.id, ref: p.ref }, reason: v.reason, ip: actor.ip,
-        });
-      }
+    await cancelPurchaseRow(tx, actor, p, v.reason);
+  });
+}
+
+/** The purchase CANCELLED, a fresh appraisal freed (USED → COMPLETED), its consent item closed; audit last. */
+async function cancelPurchaseRow(tx: DbOrTx, actor: Actor, p: PurchaseRow, reason: string): Promise<void> {
+  // N-1 (H migration 0029): a DRAFT may be cancelled before any consent photo.
+  await tx.update(goldPurchases).set({ status: 'CANCELLED', cancelledBy: actor.staffId, cancelledAt: new Date(), cancelReason: reason, version: p.version + 1 })
+    .where(eq(goldPurchases.id, p.id));
+  if (p.appraisalId) {
+    const [a] = await tx.select({ status: appraisals.status, version: appraisals.version }).from(appraisals).where(eq(appraisals.id, p.appraisalId)).for('update');
+    if (a?.status === 'USED') {
+      await tx.update(appraisals).set({ status: 'COMPLETED', version: a.version + 1 }).where(eq(appraisals.id, p.appraisalId));
+      await recordAudit(tx, {
+        actorStaffId: actor.staffId, action: 'appraisal.freed_by_purchase', entityType: 'appraisal', entityId: p.appraisalId,
+        before: { status: 'USED' }, after: { status: 'COMPLETED', purchaseId: p.id, ref: p.ref }, reason, ip: actor.ip,
+      });
     }
-    await completeActionItemsByDedupeKey(tx, consentItemKey(p.id), actor.staffId);
-    await recordAudit(tx, {
-      actorStaffId: actor.staffId, action: 'purchase.cancelled', entityType: 'gold_purchase', entityId: p.id,
-      before: { status: p.status }, after: { status: 'CANCELLED' }, reason: v.reason, ip: actor.ip,
-    });
+  }
+  await completeActionItemsByDedupeKey(tx, consentItemKey(p.id), actor.staffId);
+  await recordAudit(tx, {
+    actorStaffId: actor.staffId, action: 'purchase.cancelled', entityType: 'gold_purchase', entityId: p.id,
+    before: { status: p.status }, after: { status: 'CANCELLED' }, reason, ip: actor.ip,
+  });
+}
+
+const closeRequestSchema = z.object({ requestId: uuid('Pick a request'), expectedVersion: version, reason: z.string().trim().min(3).max(500) });
+
+/**
+ * Final review m-D4: an OH or MD closes an approved GOLD_PURCHASE request before its payout (workflow closeRequest) —
+ * the purchase is cancelled and a fresh appraisal freed in the same transaction, so the loan's gold / the appraisal is
+ * free for a new purchase. Lock order: request → purchase → appraisal → audit.
+ */
+export async function closePurchaseRequest(db: DbOrTx, actor: Actor, input: unknown): Promise<void> {
+  assertCan(actor, 'requests.close');
+  const v = parseInput(closeRequestSchema, input);
+  await db.transaction(async (tx) => {
+    const [r] = await tx.select({ id: requests.id, type: requests.type, data: requests.data }).from(requests).where(eq(requests.id, v.requestId)).for('update');
+    if (!r || r.type !== 'GOLD_PURCHASE') throw new NotFoundError('This request was not found.');
+    const d = goldPurchaseRequestDataSchema.parse(r.data);
+    const p = await lockPurchase(tx, d.purchaseId);
+    await closeRequest(tx, actor, { requestId: r.id, expectedVersion: v.expectedVersion, reason: v.reason });
+    if (p.status !== 'COMPLETED' && p.status !== 'CANCELLED') await cancelPurchaseRow(tx, actor, p, v.reason);
   });
 }
 
@@ -832,7 +920,9 @@ async function assertSettlementUnchanged(tx: DbOrTx, p: PurchaseRow, asOf: strin
 /** preparePayout for a GOLD_PURCHASE: the net payable. */
 export async function purchasePayoutTerms(tx: Tx, _actor: Actor, request: RequestRecord): Promise<PayoutTerms> {
   const p = await purchaseOfRequest(tx, request, false);
+  await assertSameJewels(tx, p);
   const s = await assertSettlementUnchanged(tx, p, todayIST());
+  await assertRateStillGood(tx, p, todayIST());
   return { amountPaise: p.netPayablePaise, loanId: null, concernId: s?.concernId ?? null };
 }
 
@@ -872,7 +962,10 @@ export async function completePurchase(tx: Tx, actor: Actor, input: PayoutComple
   const [b] = await tx.select({ code: branches.code }).from(branches).where(eq(branches.id, p.branchId));
   const [src] = await tx.select({ code: ledgerAccounts.code }).from(ledgerAccounts).where(eq(ledgerAccounts.id, pay.sourceAccountId));
   if (!b || !src) throw new ValidationError('The branch or the payout’s source account was not found.');
-  const accounting = await getRequiredSetting(tx, 'purchase.deductionAccounting');
+  // Final review m-D1: the booking of the deductions as it was when the purchase was submitted (the setting may change).
+  const snap = goldPurchaseRequestDataSchema.safeParse(r.data);
+  const accounting = snap.success && snap.data.deductionAccounting ? snap.data.deductionAccounting : await getRequiredSetting(tx, 'purchase.deductionAccounting');
+  await assertRateStillGood(tx, p, businessDate);
 
   let lotId: string;
   let lotBefore: { ownerKind: 'LOAN' | 'STOCK' | 'PLEDGE'; status: 'UNDER_LOAN' | 'IN_TRANSIT' | 'PLEDGED_OUT' | 'FOR_SALE' | 'RELEASED' };
@@ -884,6 +977,7 @@ export async function completePurchase(tx: Tx, actor: Actor, input: PayoutComple
     const lot = await lockLot(tx, l.lotId!);
     if (lot.id !== p.lotId) throw new ValidationError('The loan’s gold lot is not the one this purchase bought.');
     assertLotBuyable(lot);
+    await assertSameJewels(tx, p);
     lotId = lot.id;
     lotBefore = { ownerKind: lot.ownerKind, status: lot.status };
     settlement = (await assertSettlementUnchanged(tx, p, businessDate))!;
@@ -965,6 +1059,8 @@ export async function completePurchase(tx: Tx, actor: Actor, input: PayoutComple
     await closeLoanInTx(tx, actor, {
       loanId: p.sourceLoanId, asOf: businessDate, reason: 'PURCHASE', closingRules: 'APPLY', adjustmentEventIds: [adjustmentEventId!], paymentIds: [], requestId: r.id,
     });
+    // Final review m-D2: the purchase's posting must leave the closed loan's books at exactly 0 (as a closure's must).
+    await assertBooksClear(tx, { id: p.sourceLoanId, subHead: settlement!.subHead, concernCode: settlement!.concernCode, type: 'GOLD' });
   }
   await tx.update(goldPurchases).set({ status: 'COMPLETED', payoutId: pay.id, lotId, lotChangeId: change!.id, version: p.version + 1 }).where(eq(goldPurchases.id, p.id));
   await tx.insert(customerEvents).values({
@@ -1001,9 +1097,14 @@ export async function purchaseDocumentData(db: DbOrTx, purchaseId: string, kind:
   const [loan] = p.sourceLoanId ? await db.select({ subHead: loans.subHead }).from(loans).where(eq(loans.id, p.sourceLoanId)) : [];
   const [pay] = kind === 'PURCHASE_SLIP' && p.payoutId ? await db.select({ mode: payouts.mode, reference: payouts.reference }).from(payouts).where(eq(payouts.id, p.payoutId)) : [];
   if (kind === 'PURCHASE_SLIP' && p.status !== 'COMPLETED') throw new ConflictError('The purchase slip is made once the purchase is completed.');
+  // Final review m-D3: the slip is dated the day the purchase was paid out (its GOLD_PURCHASE posting), not started.
+  const [paid] = kind === 'PURCHASE_SLIP'
+    ? await db.select({ businessDate: ledgerTransactions.businessDate }).from(ledgerTransactions)
+      .where(and(eq(ledgerTransactions.kind, 'GOLD_PURCHASE'), eq(ledgerTransactions.sourceId, p.id))).limit(1)
+    : [];
   const data: PurchaseConsentData = {
     kind, source: { type: 'gold_purchase', id: p.id }, branchName: b?.name ?? '', customer: { name: c?.name ?? '', cid: c?.cid ?? '' }, purchaseRef: p.ref,
-    purchaseDate: new Date(p.createdAt.getTime() + 330 * 60_000).toISOString().slice(0, 10),
+    purchaseDate: paid?.businessDate ?? new Date(p.createdAt.getTime() + 330 * 60_000).toISOString().slice(0, 10),
     jewels: bought.map(({ id: _id, photoKeys: _k, ...j }) => j),
     totalNetMg: v.totalNetMg, rateDate: v.rateDate,
     rates: v.byPurity.map((x) => ({ purityPpt: x.purityPpt, netMg: x.netMg, ratePaisePerGram: BigInt(x.ratePaisePerGram), valuePaise: BigInt(x.valuePaise) })),

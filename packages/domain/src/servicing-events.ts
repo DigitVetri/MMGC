@@ -140,6 +140,8 @@ export const partReleasePayloadSchema = z.object({
   principalReductionPaise: paiseString,
   keptEligiblePaise: paiseString,
   goldRateIds: z.array(z.uuid()).min(1),
+  /** Final review I-6: the payment made for this release (null: none was needed). Absent on events written before. */
+  paymentId: z.uuid().nullable().optional(),
 }).strict().superRefine((p, ctx) => {
   const kept = new Set(p.keptJewelIds);
   if (p.releasedJewelIds.some((j) => kept.has(j)) || new Set(p.releasedJewelIds).size !== p.releasedJewelIds.length) {
@@ -211,6 +213,9 @@ export type ClosureReason = (typeof CLOSURE_REASONS)[number];
 export const closurePayloadSchema = z.object({
   reason: z.enum(CLOSURE_REASONS),
   closingRules: z.enum(CLOSING_RULES),
+  /** Final review I-6: exactly what settled the loan (the slip reads these). Absent on events written before. */
+  paymentIds: z.array(z.uuid()).optional(),
+  adjustmentEventIds: z.array(z.uuid()).optional(),
 }).strict().superRefine((p, ctx) => {
   if (p.reason !== 'RENEWAL' && p.closingRules !== 'APPLY') {
     ctx.addIssue({ code: 'custom', path: ['closingRules'], message: 'A closure or a purchase always follows the closing rules' });

@@ -11,6 +11,7 @@ import { useFormAction } from '@/components/use-form-action';
 import { IDEMPOTENCY_FIELD, newIdempotencyKey } from '@/lib/idempotency';
 import { IDLE, type ActionState } from '@/lib/action-state';
 import { ReceivingBankField, type BankOption } from '@/components/receiving-bank-field';
+import { ProofField } from '../../../payments/_components/payment-form';
 import { completePartReleaseAction } from './actions';
 
 /** Scales a camera photo down to at most 1600 px (JPEG) before upload: small enough for any connection. */
@@ -43,7 +44,8 @@ export function CompleteForm({ loanId, requestId, requiredPaise, canHandBack, ba
       fd.set('input', JSON.stringify({
         requestId, expectedRequiredPaise: requiredPaise, referencePhotoKeys: keys,
         payment: needsPayment ? {
-          mode, reference: mode === 'CASH' ? null : reference.trim() || null, proofDocumentId: null,
+          mode, reference: mode === 'CASH' ? null : reference.trim() || null,
+          proofDocumentId: mode === 'CASH' ? null : String(fd.get('proofDocumentId') ?? '') || null,
           receivingAccountId: mode === 'CASH' ? null : String(fd.get('receivingAccountId') ?? '') || null,
         } : null,
       }));
@@ -102,6 +104,8 @@ export function CompleteForm({ loanId, requestId, requiredPaise, canHandBack, ba
             </Field>
           )}
           {mode !== 'CASH' && <ReceivingBankField id="pr-bank" banks={banks} />}
+          {/* Final review m-C5: the UPI / bank proof travels with the payment, as on the payment form. */}
+          {mode !== 'CASH' && <ProofField loanId={loanId} inputId="pr-proof" />}
         </div>
       )}
       {(clientError || state.status === 'error') && <Alert tone="danger">{clientError ?? (state.status === 'error' ? state.message : '')}</Alert>}
