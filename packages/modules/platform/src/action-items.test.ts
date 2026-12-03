@@ -125,6 +125,8 @@ describe('closing by hand (I5)', () => {
         'risk.bandTaskCopy', 'risk.topBand', 'risk.bandChanges', 'collection.carriedOver',
         // C: broken-promise copies, the many-promises notice, Accounts' payment trace.
         'collection.promiseBrokenCopy', 'collection.manyPromises', 'collection.paymentTrace',
+        // D: the end-of-day unsent notice.
+        'reminders.unsent',
       ].sort());
     const mention = await createActionItem(t.db, { kind: 'customer360.mention', assigneeStaffId: ops.id, entityType: 'customer', entityId: null });
     expect(await completeActionItem(t.db, ops.actor, mention!.id)).toBe(true);

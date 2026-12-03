@@ -220,6 +220,29 @@ export function CollectionListForm({ value, meta }: { value: { readyBy: string; 
   );
 }
 
+/** Stage 6 · D: when reminders are queued (DV 6.044–6.053). */
+export function RemindersScheduleForm({ value, meta }: { value: { beforeDueDays: number; onDue: boolean; overdueEveryDays: number; overdueUntilDays: number; maturityDaysBefore: number[]; buildAt: string }; meta: SettingMeta }) {
+  const t = useTranslations('reminders.settings');
+  const build = (fd: FormData) => ({
+    beforeDueDays: Number(s(fd, 'beforeDueDays')), onDue: fd.get('onDue') === 'on', overdueEveryDays: Number(s(fd, 'overdueEveryDays')),
+    overdueUntilDays: Number(s(fd, 'overdueUntilDays')), buildAt: s(fd, 'buildAt'),
+    maturityDaysBefore: s(fd, 'maturityDaysBefore').split(',').map((x) => x.trim()).filter(Boolean).map(Number),
+  });
+  return (
+    <Shell settingKey="reminders.schedule" meta={meta} build={build}>
+      <p className="text-xs text-muted">{t('fromProposal')}</p>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Field label={t('beforeDueDays')} htmlFor="rs-before"><Input id="rs-before" name="beforeDueDays" type="number" min={0} defaultValue={value.beforeDueDays} /></Field>
+        <Field label={t('overdueEveryDays')} htmlFor="rs-every"><Input id="rs-every" name="overdueEveryDays" type="number" min={1} defaultValue={value.overdueEveryDays} /></Field>
+        <Field label={t('overdueUntilDays')} htmlFor="rs-until"><Input id="rs-until" name="overdueUntilDays" type="number" min={0} defaultValue={value.overdueUntilDays} /></Field>
+        <Field label={t('maturityDaysBefore')} htmlFor="rs-mat"><Input id="rs-mat" name="maturityDaysBefore" defaultValue={value.maturityDaysBefore.join(', ')} /></Field>
+        <Field label={t('buildAt')} htmlFor="rs-at"><Input id="rs-at" name="buildAt" type="time" defaultValue={value.buildAt} /></Field>
+      </div>
+      <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" name="onDue" defaultChecked={value.onDue} /> {t('onDue')}</label>
+    </Shell>
+  );
+}
+
 /** Stage 6 · C: promises and follow-ups (DV 6.120–6.130; DigitalVetri suggestions). */
 export function CollectionPromisesForm({ value, meta }: { value: { maxDaysAhead: number; noTimeMeans: string; graceHours: number; mustCoverInterest: boolean; perMonthBeforeEscalation: number; brokenToDeptHead: number; brokenToOh: number; followUpHours: number; paymentTraceHours: number; disputeComplaintDays: number }; meta: SettingMeta }) {
   const t = useTranslations('collection.settings.promises');

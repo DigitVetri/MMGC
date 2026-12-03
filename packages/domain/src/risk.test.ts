@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { COLLECTION_LIST_DV, LTV_BAND_PRESETS, bandMove, collectionListSchema, customerLtv, ltvBandsSchemaV2, owedFor, riskBandOf, promiseVerdict, collectionPromisesSchema, collectionOutcomesSchema, COLLECTION_PROMISES_DV, riskScores, stressTest, topBandOf, valueForLtv } from './risk';
+import { COLLECTION_LIST_DV, LTV_BAND_PRESETS, bandMove, collectionListSchema, customerLtv, ltvBandsSchemaV2, owedFor, riskBandOf, promiseVerdict, workingDayOnOrBefore, reminderKindsOn, REMINDERS_SCHEDULE_DV, unknownTemplateFields, renderTemplate, upiLink, collectionPromisesSchema, collectionOutcomesSchema, COLLECTION_PROMISES_DV, riskScores, stressTest, topBandOf, valueForLtv } from './risk';
 
 const five = LTV_BAND_PRESETS.PO_FIVE;
 
@@ -90,5 +90,30 @@ describe('promises (DV 6.122–6.126)', () => {
     expect(collectionPromisesSchema.safeParse({ ...COLLECTION_PROMISES_DV, brokenToOh: 1 }).success).toBe(false);
     expect(collectionOutcomesSchema.safeParse({ noteRequiredFor: [], extra: [{ code: 'PAID', label: 'x' }] }).success).toBe(false);
     expect(collectionOutcomesSchema.safeParse({ noteRequiredFor: ['LEFT_MESSAGE'], extra: [{ code: 'LEFT_MESSAGE', label: 'Left a message' }] }).success).toBe(true);
+  });
+});
+
+describe('reminders (DV 6.044–6.070)', () => {
+  const none = new Set<string>();
+  it('a Sunday or holiday moves to the working day before', () => {
+    expect(workingDayOnOrBefore('2026-12-06', none)).toBe('2026-12-05'); // Sunday → Saturday
+    expect(workingDayOnOrBefore('2026-12-25', new Set(['2026-12-25']))).toBe('2026-12-24');
+    expect(workingDayOnOrBefore('2026-12-07', new Set(['2026-12-05']))).toBe('2026-12-07');
+  });
+  it('before due (−3), on due, overdue every 7 days to 90, maturity −15 / −3', () => {
+    const s = REMINDERS_SCHEDULE_DV;
+    expect(reminderKindsOn('2026-12-07', { dueDates: ['2026-12-10'], oldestUnpaid: null, maturity: null }, s, none)).toEqual(['BEFORE_DUE']);
+    expect(reminderKindsOn('2026-12-10', { dueDates: ['2026-12-10'], oldestUnpaid: null, maturity: null }, s, none)).toEqual(['ON_DUE']);
+    // Due Sunday 13th → on-due reminder Saturday 12th.
+    expect(reminderKindsOn('2026-12-12', { dueDates: ['2026-12-13'], oldestUnpaid: null, maturity: null }, s, none)).toEqual(['ON_DUE']);
+    expect(reminderKindsOn('2026-12-08', { dueDates: [], oldestUnpaid: '2026-12-01', maturity: null }, s, none)).toEqual(['OVERDUE']);
+    expect(reminderKindsOn('2026-12-09', { dueDates: [], oldestUnpaid: '2026-12-01', maturity: null }, s, none)).toEqual([]);
+    expect(reminderKindsOn('2027-03-08', { dueDates: [], oldestUnpaid: '2026-12-01', maturity: null }, s, none)).toEqual([]); // 97 days: stopped
+    expect(reminderKindsOn('2026-12-15', { dueDates: [], oldestUnpaid: null, maturity: '2026-12-30' }, s, none)).toEqual(['MATURITY']);
+  });
+  it('templates: only allowed fields; render; UPI link', () => {
+    expect(unknownTemplateFields('Hi {name}, {amount} due {dueDate}. Gold {weight}')).toEqual(['weight']);
+    expect(renderTemplate('வணக்கம் {name}, {amount}', { name: 'Selvi', amount: '₹6,750', loans: '', dueDate: '', breakup: '', upiLink: '', collector: '' })).toBe('வணக்கம் Selvi, ₹6,750');
+    expect(upiLink({ vpa: 'mmgc@sbi', payee: 'MMGC', amountPaise: 675_005n, note: 'GRC 5970', ref: 'R1' })).toBe('upi://pay?pa=mmgc%40sbi&pn=MMGC&am=6750.05&cu=INR&tn=GRC%205970&tr=R1');
   });
 });

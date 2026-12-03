@@ -192,6 +192,10 @@ export const ACTION_ITEM_KINDS = {
   'collection.manyPromises': { manualDone: true },
   // C (DV 6.103): "says paid earlier" — Accounts trace the payment; they close it when done.
   'collection.paymentTrace': { manualDone: true },
+  // D: no approved template for a kind × language — closes itself once an MD approves one.
+  'reminders.templateMissing': { manualDone: false },
+  // D (DV 6.063): reminders left unsent at day end — a notice to the collection head.
+  'reminders.unsent': { manualDone: true },
   /** C: a TAKEOVER_LOSS request waits for the MD(s). */
   'takeover.lossToDecide': { manualDone: false },
   /** C: an approved loss is handed to legal recovery (until Stage 6's openRecoveryCaseFromTakeover). */
@@ -349,5 +353,5 @@ export const STAGE5_ACTION_ITEM_KINDS = [
 ] as const satisfies readonly ActionItemKind[];
 /** Stage 6 · live gold value. */
 export const STAGE6_ACTION_ITEM_KINDS = [
-  'risk.bandTask', 'risk.bandTaskCopy', 'risk.topBand', 'risk.settingsMissing', 'risk.rateMissing', 'risk.valueUnknown', 'risk.bandChanges', 'collection.carriedOver', 'collection.promiseBroken', 'collection.promiseBrokenCopy', 'collection.manyPromises', 'collection.paymentTrace',
+  'risk.bandTask', 'risk.bandTaskCopy', 'risk.topBand', 'risk.settingsMissing', 'risk.rateMissing', 'risk.valueUnknown', 'risk.bandChanges', 'collection.carriedOver', 'collection.promiseBroken', 'collection.promiseBrokenCopy', 'collection.manyPromises', 'collection.paymentTrace', 'reminders.templateMissing', 'reminders.unsent',
 ] as const satisfies readonly ActionItemKind[];

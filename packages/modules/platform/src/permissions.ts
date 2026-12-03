@@ -119,6 +119,13 @@ export const PERMISSIONS = [
   'collection.assign',
   // Stage 6 · C: log a call / visit (a note only for customers not on one's own list, DV 6.091).
   'collection.log',
+  // Stage 6 · D: reminders queue, stop list, message templates (an MD approves), holidays.
+  'reminders.view',
+  'reminders.send',
+  'reminders.stop',
+  'templates.edit',
+  'templates.approve',
+  'holidays.manage',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -299,6 +306,12 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   'collection.view.all': ['MD', 'OH'],
   'collection.assign': ['OH'],
   'collection.log': ['COLLECTION', 'OPERATIONS', 'OH'],
+  'reminders.view': ['MD', 'OH', 'COLLECTION'],
+  'reminders.send': ['COLLECTION'],
+  'reminders.stop': ['MD', 'OH'],
+  'templates.edit': ['MD', 'IT_ADMIN'],
+  'templates.approve': ['MD'],
+  'holidays.manage': ['MD'],
 };
 
 export interface Actor {

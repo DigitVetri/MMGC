@@ -6,7 +6,7 @@ import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
 import {
   ApprovalLimitsForm, CashLimitsForm, CompanyForm, CustomerLimitsForm, DefaultLanguageForm, FlaggedLoanPolicyForm, ImportRetentionForm,
-  LoanSeriesForm, LtvBandsForm, PuritiesForm, RiskBasisForm, RiskOperationsForm, RiskScopeForm, CollectionListForm, CollectionOutcomesForm, CollectionPromisesForm, SlaForm, TemplatesForm, UploaderMayVerifyForm,
+  LoanSeriesForm, LtvBandsForm, PuritiesForm, RiskBasisForm, RiskOperationsForm, RiskScopeForm, CollectionListForm, CollectionOutcomesForm, CollectionPromisesForm, RemindersScheduleForm, SlaForm, TemplatesForm, UploaderMayVerifyForm,
 } from './settings-forms';
 import { CustodyAuditSettings } from './custody/audit-settings';
 import { CustodyHandoverSettings } from './custody/handover-settings';
@@ -29,6 +29,7 @@ export default async function SettingsPage() {
   const t = await getTranslations('settings');
   const td = await getTranslations('documents.checklistSettings');
   const tcol = await getTranslations('collection.settings');
+  const trem = await getTranslations('reminders.settings');
   const db = getDb();
   const [list, concerns] = await Promise.all([listSettings(db), listConcerns(db, { activeOnly: true })]);
   const get = <K extends SettingKey>(key: K) => {
@@ -59,6 +60,7 @@ export default async function SettingsPage() {
         {section(tcol('title'), tcol('desc'), <CollectionListForm {...get('collection.list')} />)}
         {section(tcol('promises.title'), tcol('promises.desc'), <CollectionPromisesForm {...get('collection.promises')} />)}
         {section(tcol('outcomes.title'), tcol('outcomes.desc'), <CollectionOutcomesForm {...get('collection.outcomes')} />)}
+        {section(trem('title'), trem('desc'), <RemindersScheduleForm {...get('reminders.schedule')} />)}
       </div>
       {section(t('approval.title'), t('approval.desc'), <ApprovalLimitsForm {...get('approval.limits')} />)}
       {section(t('cash.title'), t('cash.desc'), <CashLimitsForm {...get('cash.limits')} />)}

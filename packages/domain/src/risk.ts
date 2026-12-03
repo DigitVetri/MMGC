@@ -222,3 +222,85 @@ export function promiseVerdict(p: { amountPaise: bigint; dueAt: Date }, paidPais
   if (paidPaise >= p.amountPaise) return 'KEPT';
   return now.getTime() > p.dueAt.getTime() + graceHours * 3_600_000 ? 'BROKEN' : 'OPEN';
 }
+
+// ---------------------------------------------------------------- Stage 6 · D: reminders, templates, holidays, stop list
+
+export const REMINDER_KINDS = ['OVERDUE', 'ON_DUE', 'PROMISE_DAY', 'BEFORE_DUE', 'MATURITY', 'MARGIN_CALL'] as const;
+export type ReminderKind = (typeof REMINDER_KINDS)[number];
+export const MESSAGE_TEMPLATE_KINDS = ['OVERDUE', 'ON_DUE', 'PROMISE_DAY', 'BEFORE_DUE', 'MATURITY'] as const;
+export type MessageTemplateKind = (typeof MESSAGE_TEMPLATE_KINDS)[number];
+export const TEMPLATE_STATUSES = ['DRAFT', 'APPROVED', 'WITHDRAWN'] as const;
+export const REMINDER_STATUSES = ['QUEUED', 'SENT', 'SKIPPED', 'CARRIED'] as const;
+export type ReminderStatus = (typeof REMINDER_STATUSES)[number];
+/** DV 6.066 (+ DV 6.057 opt-out: the collector calls instead of a WhatsApp reminder). */
+export const STOP_REASONS = ['DECEASED', 'DISPUTE', 'COURT_CASE', 'RECOVERY', 'WHATSAPP_OPT_OUT'] as const;
+export type StopReason = (typeof STOP_REASONS)[number];
+
+/** DV 6.070: the only fields a template may use (never gold weight or anything else). */
+export const TEMPLATE_FIELDS = ['name', 'loans', 'amount', 'dueDate', 'breakup', 'upiLink', 'collector'] as const;
+export type TemplateField = (typeof TEMPLATE_FIELDS)[number];
+
+/** The {fields} a template body uses that are not allowed (empty = fine). */
+export function unknownTemplateFields(body: string): string[] {
+  const used = [...body.matchAll(/\{([^{}]*)\}/g)].map((m) => m[1]!.trim());
+  return [...new Set(used.filter((f) => !(TEMPLATE_FIELDS as readonly string[]).includes(f)))];
+}
+
+export function renderTemplate(body: string, values: Record<TemplateField, string>): string {
+  return body.replace(/\{([^{}]*)\}/g, (all, f: string) => ((TEMPLATE_FIELDS as readonly string[]).includes(f.trim()) ? values[f.trim() as TemplateField] : all)).trim();
+}
+
+/** The UPI deep link a reminder carries (NPCI linking spec): amount in rupees with two decimals. */
+export function upiLink(p: { vpa: string; payee: string; amountPaise: bigint; note: string; ref: string }): string {
+  const rupees = `${p.amountPaise / 100n}.${(p.amountPaise % 100n).toString().padStart(2, '0')}`;
+  const q = new URLSearchParams({ pa: p.vpa, pn: p.payee, am: rupees, cu: 'INR', tn: p.note.slice(0, 80), tr: p.ref });
+  return `upi://pay?${q.toString().replace(/\+/g, '%20')}`;
+}
+
+/** DV 6.052: a reminder that falls on a Sunday or a holiday goes on the working day before. */
+export function workingDayOnOrBefore(date: string, holidays: ReadonlySet<string>): string {
+  let d = date;
+  for (let i = 0; i < 60; i++) {
+    const sunday = new Date(`${d}T00:00:00Z`).getUTCDay() === 0;
+    if (!sunday && !holidays.has(d)) return d;
+    d = addDaysIso(d, -1);
+  }
+  return d;
+}
+
+function addDaysIso(date: string, n: number): string {
+  const t = new Date(`${date}T00:00:00Z`);
+  t.setUTCDate(t.getUTCDate() + n);
+  return t.toISOString().slice(0, 10);
+}
+
+/** DV 6.044–6.047, 6.053, 6.063 (the before-due and on-due days are the PDF's; the rest DigitalVetri suggestions). */
+export const remindersScheduleSchema = z.object({
+  beforeDueDays: z.number().int().min(0).max(30),
+  onDue: z.boolean(),
+  overdueEveryDays: z.number().int().min(1).max(60),
+  overdueUntilDays: z.number().int().min(0).max(365),
+  maturityDaysBefore: z.array(z.number().int().min(0).max(90)).max(4),
+  buildAt: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Enter a time like 06:00'),
+}).strict();
+export type RemindersSchedule = z.infer<typeof remindersScheduleSchema>;
+export const REMINDERS_SCHEDULE_DV: RemindersSchedule = { beforeDueDays: 3, onDue: true, overdueEveryDays: 7, overdueUntilDays: 90, maturityDaysBefore: [15, 3], buildAt: '06:00' };
+
+/** Which scheduled reminders fall on `today` for one loan (dates already moved off Sundays / holidays). */
+export function reminderKindsOn(today: string, f: { dueDates: string[]; oldestUnpaid: string | null; maturity: string | null }, s: RemindersSchedule, holidays: ReadonlySet<string>): ReminderKind[] {
+  const out = new Set<ReminderKind>();
+  const on = (d: string) => workingDayOnOrBefore(d, holidays) === today;
+  for (const due of f.dueDates) {
+    if (s.beforeDueDays > 0 && on(addDaysIso(due, -s.beforeDueDays))) out.add('BEFORE_DUE');
+    if (s.onDue && on(due)) out.add('ON_DUE');
+  }
+  if (f.oldestUnpaid && f.oldestUnpaid < today) {
+    for (let k = s.overdueEveryDays; k <= s.overdueUntilDays; k += s.overdueEveryDays) {
+      const d = addDaysIso(f.oldestUnpaid, k);
+      if (d > addDaysIso(today, 60)) break;
+      if (on(d)) out.add('OVERDUE');
+    }
+  }
+  if (f.maturity) for (const b of s.maturityDaysBefore) if (on(addDaysIso(f.maturity, -b))) out.add('MATURITY');
+  return REMINDER_KINDS.filter((k) => out.has(k));
+}

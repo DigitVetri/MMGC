@@ -40,3 +40,16 @@ export async function collectionFacts(db: DbOrTx, loanId: string, asOf: string):
   const total = (await loanDues(db, loanId, asOf)).totalOutstandingPaise;
   return { loanId, loanType: l.type, oldestUnpaidDueDate: oldest?.dueDate ?? null, daysOverdue: oldest?.daysPastDue ?? 0, graceDays: 0, duePaise: due, outstandingPaise: total };
 }
+
+/** Stage 6 · D (reminders): the loan's due dates in [from, to] and its maturity (gold), from the engine only. */
+export async function upcomingDueDates(db: DbOrTx, loanId: string, from: string, to: string): Promise<{ loanType: string; dueDates: string[]; maturity: string | null }> {
+  const l = await servicingLoan(db, loanId);
+  if (l.type === 'GOLD') {
+    const s = await goldEngineState(db, l);
+    const d = goldDues(s, to, 'ORDINARY');
+    const dueDates = [...new Set(d.detail.items.filter((i) => i.dueDate !== null && i.dueDate >= from && i.dueDate <= to && i.unpaidPaise > 0n).map((i) => i.dueDate!))].sort();
+    return { loanType: l.type, dueDates, maturity: d.detail.maturity ?? null };
+  }
+  const e = await loadEmiLoan(db, loanId);
+  return { loanType: l.type, dueDates: e.schedule.filter((i) => i.dueDate >= from && i.dueDate <= to).map((i) => i.dueDate), maturity: null };
+}
