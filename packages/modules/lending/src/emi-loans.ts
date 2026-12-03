@@ -724,6 +724,9 @@ export async function foreclosureQuoteDocumentData(db: DbOrTx, job: { sourceType
   } catch (e) {
     return plainRuleRefusal(e);
   }
+  if (foreclosureQuoteSourceId(job.loanId, asOf, q.totalPaise) !== job.sourceId) {
+    throw new ValidationError('The foreclosure quote no longer matches the figures it was asked for. Ask for a new quote.');
+  }
   const [c] = await db.select({ name: customers.fullName, cid: customers.cid, branchName: branches.name }).from(customers)
     .innerJoin(branches, eq(branches.id, customers.branchId)).where(eq(customers.id, s.customerId));
   const [sch] = await db.select({ name: schemes.name }).from(schemes).where(eq(schemes.id, s.schemeId));
