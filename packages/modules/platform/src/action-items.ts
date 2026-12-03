@@ -196,6 +196,13 @@ export const ACTION_ITEM_KINDS = {
   'reminders.templateMissing': { manualDone: false },
   // D (DV 6.063): reminders left unsent at day end — a notice to the collection head.
   'reminders.unsent': { manualDone: true },
+  // E1: margin calls — the OH approves the notice (DV 6.136); the collector sends it; the deadline is near (a notice);
+  // a call lapsed (to the OH and the MDs: decide the next step); the rules are not set (MDs; closes once they are).
+  'collection.marginApprove': { manualDone: false },
+  'collection.marginSend': { manualDone: false },
+  'collection.marginNear': { manualDone: true },
+  'collection.marginLapsed': { manualDone: true },
+  'collection.marginSettings': { manualDone: false },
   /** C: a TAKEOVER_LOSS request waits for the MD(s). */
   'takeover.lossToDecide': { manualDone: false },
   /** C: an approved loss is handed to legal recovery (until Stage 6's openRecoveryCaseFromTakeover). */
@@ -354,4 +361,5 @@ export const STAGE5_ACTION_ITEM_KINDS = [
 /** Stage 6 · live gold value. */
 export const STAGE6_ACTION_ITEM_KINDS = [
   'risk.bandTask', 'risk.bandTaskCopy', 'risk.topBand', 'risk.settingsMissing', 'risk.rateMissing', 'risk.valueUnknown', 'risk.bandChanges', 'collection.carriedOver', 'collection.promiseBroken', 'collection.promiseBrokenCopy', 'collection.manyPromises', 'collection.paymentTrace', 'reminders.templateMissing', 'reminders.unsent',
+  'collection.marginApprove', 'collection.marginSend', 'collection.marginNear', 'collection.marginLapsed', 'collection.marginSettings',
 ] as const satisfies readonly ActionItemKind[];

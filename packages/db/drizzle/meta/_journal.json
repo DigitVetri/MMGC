@@ -288,6 +288,13 @@
       "when": 1796305746511,
       "tag": "0040_stage6_waivers",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1796306844956,
+      "tag": "0041_stage6_margin_calls",
+      "breakpoints": true
     }
   ]
 }

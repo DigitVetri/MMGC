@@ -2,7 +2,8 @@ import { z } from 'zod';
 import { parseInput } from '../errors';
 import {
   BEST_FIT_RULES, CUSTOMER_LANGUAGES, DEPARTMENTS, DOCUMENT_TYPES, LOAN_TYPES, ROLES, auditSettingSchema, counterToLockerSettingSchema,
-  handoverAlertSettingSchema, insuranceCheckSettingSchema, ltvBandsSchemaV2, ltvBasisSchema, ltvScopeSchema, riskOperationsSchema, RISK_OPERATIONS_DV, collectionListSchema, COLLECTION_LIST_DV, collectionOutcomesSchema, COLLECTION_OUTCOMES_DV, collectionPromisesSchema, COLLECTION_PROMISES_DV, remindersScheduleSchema, REMINDERS_SCHEDULE_DV, waiverLimitsSchema, waiverApprovalsSchema, waiverValiditySchema, WAIVER_VALIDITY_DV, openingLotsSettingSchema, positivePaiseString as positivePaise,
+  handoverAlertSettingSchema, insuranceCheckSettingSchema, ltvBandsSchemaV2, ltvBasisSchema, ltvScopeSchema, riskOperationsSchema, RISK_OPERATIONS_DV, collectionListSchema, COLLECTION_LIST_DV, collectionOutcomesSchema, COLLECTION_OUTCOMES_DV, collectionPromisesSchema, COLLECTION_PROMISES_DV, remindersScheduleSchema, REMINDERS_SCHEDULE_DV, waiverLimitsSchema, waiverApprovalsSchema, waiverValiditySchema, WAIVER_VALIDITY_DV,
+  marginCallTriggerSchema, marginCallCureSchema, marginCallTermsSchema, marginCallNoticeApprovalSchema, MARGIN_CALL_NOTICE_APPROVAL_DV, openingLotsSettingSchema, positivePaiseString as positivePaise,
   runnerLocationSettingSchema, syncConflictSettingSchema, transitAlertSettingSchema, unfreezeSettingSchema, weightToleranceSettingSchema,
   backdateSettingSchema, dailyReportTimeSettingSchema, insuranceReminderDaysSettingSchema, interestRecognitionSettingSchema,
   purchaseDeductionAccountingSettingSchema, purchaseDeductionsSettingSchema, purchaseRateBasisSettingSchema, purchaseShortfallSettingSchema, renewalOfferDaysSettingSchema,
@@ -85,6 +86,11 @@ export const SETTINGS = {
   'waivers.limits': required(waiverLimitsSchema, 'An MD must set what may be waived and the limits, in Settings, before waivers can be asked for.'),
   'waivers.approvals': required(waiverApprovalsSchema, 'An MD must set up to which amount the OH approves a waiver, in Settings.'),
   'waivers.validityDays': def(waiverValiditySchema, WAIVER_VALIDITY_DV),
+  // Stage 6 · E1: margin calls. Which band, the cure level and the days are MMGC's answers (6.131, 6.132, 6.135, 6.142–6.144).
+  'marginCall.trigger': required(marginCallTriggerSchema, 'An MD must set which band raises a margin call, in Settings. No margin call is raised until then.'),
+  'marginCall.cure': required(marginCallCureSchema, 'An MD must set the level a margin call must bring the loan back to, in Settings.'),
+  'marginCall.terms': required(marginCallTermsSchema, 'An MD must set the margin-call days, extensions and what follows a missed deadline, in Settings.'),
+  'marginCall.noticeApproval': def(marginCallNoticeApprovalSchema, MARGIN_CALL_NOTICE_APPROVAL_DV),
   /**
    * The OH approves loan requests up to ohMaxPaise; above it the MD approves. Required, no default (Stage 3a
    * integration: the Stage 1 ₹2,00,000 was an assumed MMGC number) — raising a request is refused until an MD sets it.
@@ -426,9 +432,9 @@ export const STAGE5_DV_SETTING_KEYS = ['takeover.operations', 'takeover.lists', 
 /** Stage 5: the checklist request types that must exist in documents.checklists before a lender payout (SL 5#6). */
 export const STAGE5_REQUIRED_CHECKLISTS = ['TAKEOVER', 'TAKEOVER_FUNDING'] as const;
 /** Stage 6: the collection and live-gold-value rules (each required, no default; spec §7). Grows with each Stage 6 part. */
-export const STAGE6_REQUIRED_SETTING_KEYS = ['ltv.bands', 'risk.ltvBasis', 'risk.ltvScope', 'waivers.limits', 'waivers.approvals'] as const satisfies readonly (keyof typeof SETTINGS)[];
+export const STAGE6_REQUIRED_SETTING_KEYS = ['ltv.bands', 'risk.ltvBasis', 'risk.ltvScope', 'waivers.limits', 'waivers.approvals', 'marginCall.trigger', 'marginCall.cure', 'marginCall.terms'] as const satisfies readonly (keyof typeof SETTINGS)[];
 /** Stage 6: DigitalVetri defaults (seeded through def — editable, move no money). */
-export const STAGE6_DV_SETTING_KEYS = ['risk.operations', 'collection.list', 'collection.outcomes', 'collection.promises', 'reminders.schedule', 'waivers.validityDays'] as const satisfies readonly (keyof typeof SETTINGS)[];
+export const STAGE6_DV_SETTING_KEYS = ['risk.operations', 'collection.list', 'collection.outcomes', 'collection.promises', 'reminders.schedule', 'waivers.validityDays', 'marginCall.noticeApproval'] as const satisfies readonly (keyof typeof SETTINGS)[];
 /** Stage 3b: operational placeholders (defaults until MMGC sets them; listed in the contract report). */
 export const STAGE3B_PLACEHOLDER_SETTING_KEYS = [
   'servicing.renewalOfferDaysBeforeMaturity', 'servicing.topUpListMinPaise', 'vehicles.insuranceReminderDays', 'policies.dailyReportTime',
