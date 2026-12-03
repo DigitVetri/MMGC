@@ -27,8 +27,10 @@ import { raiseTopUpOffers } from './topup';
 import { nextLoanSubHead } from './loan-series';
 import { postPaymentInTx } from './payments';
 import {
-  engineOptions, fromEngine, loadServicedLoan, loanGold, openGoldLoansWithLot, pinnedScheme, requireLatestRates, type ServicedLoan,
+  assertLendable, engineOptions, fromEngine, loadServicedLoan, loanGold, openGoldLoansWithLot, pinnedScheme, requireLatestRates, type ServicedLoan,
 } from './topup-renewal-shared';
+import { assertNoTopUpPayoutInFlight } from './servicing-state';
+import { loanSubledger } from './servicing-loan';
 import type { CompletedRenewal, RenewalDueRow, RenewalQuote } from './types-3b';
 
 const uuid = (what: string) => z.uuid(`Choose ${what}`);
@@ -350,7 +352,13 @@ export async function completeRenewal(db: DbOrTx, actor: Actor, input: unknown):
     const d = parsed.data;
     const loan = await loadServicedLoan(tx as Tx, actor, 'renewal.request', d.loanId, { lock: true });
     if (loan.status === 'CLOSED') throw new ConflictError('This loan has already been renewed or closed.');
+    // m-B3: only the latest approved renewal of the loan is carried out (the one the counter shows).
+    const [latest] = await tx.select({ id: requests.id }).from(requests)
+      .where(and(eq(requests.loanId, loan.id), eq(requests.type, 'LOAN_RENEWAL'), eq(requests.status, 'COMPLETED')))
+      .orderBy(sql`${requests.updatedAt} desc`).limit(1);
+    if (latest && latest.id !== r.id) throw new ConflictError('A newer renewal of this loan was approved. Carry out that one (it is shown on the renewal page).');
     if (loan.goldLotId !== d.lotId) throw new ValidationError(`This loan’s gold lot changed since the renewal was approved. ${RAISE_AGAIN}`);
+    await assertNoTopUpPayoutInFlight(tx, loan.id); // M2 C-7
     const today = todayIST();
 
     // 1. Today's figures under what was approved.

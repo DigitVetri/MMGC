@@ -6,7 +6,7 @@
 // For H / the controller: `goldServicingDues` is the body dues-provider.ts's `goldLoanDues` stub waits for (contract §12
 // "Merging s3b-engine"); `planGoldPayment` is the gold half of `planPayment`.
 import {
-  and, asc, concerns, customers, eq, ledgerAccounts, ledgerEntries, ledgerTransactions, loanEvents, loans, schemeVersions, sql, type DbOrTx, type Tx,
+  and, asc, concerns, customers, eq, ledgerAccounts, ledgerEntries, ledgerTransactions, loanEvents, loans, payouts, schemeVersions, sql, type DbOrTx, type Tx,
 } from '@mmgc/db';
 import {
   EngineRuleRequiredError, LoanEventError, SchemeConfigError, accountCode, interestToRecognise, parseStoredSchemeConfig, paymentPlan,
@@ -223,6 +223,21 @@ export async function ledgerReceivables(db: DbOrTx, l: ServicingLoan): Promise<{
     .groupBy(ledgerAccounts.code);
   const of = (c: string) => BigInt(rows.find((r) => r.code === c)?.net ?? '0');
   return { interestPaise: of(codes[0]!), penalPaise: of(codes[1]!), feesPaise: of(codes[2]!) };
+}
+
+/** M2 C-7: the refusal while a top-up's money may already have left (its payout prepared, not yet checked or cancelled). */
+export const TOP_UP_PAYOUT_IN_FLIGHT_MESSAGE =
+  'A top-up of this loan is being paid out (its payout is prepared and waits for the check). Accounts must check or cancel that payout before anything else is recorded on this loan.';
+
+/**
+ * M2 C-7: refuses while a TOPUP payout of the loan is PREPARED — the money may have left at prepare, and the top-up is
+ * booked at the check on the figures approved; a payment, closing, part release or renewal in between would make the
+ * check refuse after the money left. Call it after the loan row is locked (prepare locks the same row, AM-6).
+ */
+export async function assertNoTopUpPayoutInFlight(db: DbOrTx, loanId: string): Promise<void> {
+  const [p] = await db.select({ id: payouts.id }).from(payouts)
+    .where(and(eq(payouts.loanId, loanId), eq(payouts.purpose, 'TOPUP'), eq(payouts.status, 'PREPARED'))).limit(1);
+  if (p) throw new ConflictError(TOP_UP_PAYOUT_IN_FLIGHT_MESSAGE);
 }
 
 /** Whether an imported loan's opening balance has been posted (its OPENING_BALANCE event consumed by the ledger). */

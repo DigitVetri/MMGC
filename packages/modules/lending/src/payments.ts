@@ -293,6 +293,7 @@ export async function postPaymentInTx(tx: Tx, actor: Actor, input: unknown): Pro
   const l = await servicingLoan(tx, v.loanId, { lock: true });
   assertLoanInScope(actor, l);
   await assertReadyForMoney(tx, l);
+  await assertNoTopUpPayoutInFlight(tx, l.id); // M2 C-7
 
   const amountPaise = BigInt(v.amountPaise);
   if (v.mode === 'CASH') {

@@ -183,17 +183,46 @@ function requestData(r: RequestRecord): TopUpRequestData {
   return d.data;
 }
 
-/** preparePayout for a LOAN_TOPUP: the net payout (top-up − interest deducted) on the loan. */
+/**
+ * The approved top-up re-checked on `asOf` (M2 C-7: at PREPARE, before the money leaves, and again at CHECK): the loan
+ * open; the gold still allows the top-up at the latest approved rate; the dues still cover what the approval takes from
+ * it — a payment since the approval would make the top-up settle interest that was already paid: refused. Interest
+ * charged since the approval stays due on the loan.
+ */
+async function assertApprovedTopUpStands(tx: DbOrTx, loan: ServicedLoan, d: TopUpRequestData, asOf: string): Promise<TopUpQuote> {
+  if (loan.status !== 'OPEN') throw new ValidationError(`This loan is no longer open. ${CANNOT_PAY_WAY_OUT}`);
+  let now: TopUpQuote;
+  try {
+    now = await computeTopUp(tx, loan, asOf, BigInt(d.amountPaise));
+  } catch (e) {
+    if (e instanceof ValidationError) throw new ValidationError(`${e.message} ${CANNOT_PAY_WAY_OUT}`);
+    throw e;
+  }
+  if (now.reasons.some((x) => x === 'LOAN_CLOSED' || x === 'SCHEME_NOT_ELIGIBLE' || x === 'NO_HEADROOM' || x === 'ABOVE_MAXIMUM')) {
+    throw new ValidationError(`${refusalText(now.reasons.filter((x) => x !== 'DUES_NOT_COVERED'))} ${CANNOT_PAY_WAY_OUT}`);
+  }
+  if (now.settleInterestPaise < BigInt(d.settleInterestPaise) || now.settlePenalPaise < BigInt(d.settlePenalPaise)) {
+    throw new ValidationError(`A payment was taken on this loan after the top-up was approved, so the interest to take from it has changed. ${CANNOT_PAY_WAY_OUT}`);
+  }
+  return now;
+}
+
+/**
+ * preparePayout for a LOAN_TOPUP: the net payout (top-up − interest deducted) on the loan. M2 C-7: the money leaves at
+ * prepare, so the approved top-up is re-checked here, under the loan's row lock (request → loan, AM-6), exactly as at
+ * the check; while the payout is PREPARED, payments, closing, part release and renewal of the loan are refused
+ * (assertNoTopUpPayoutInFlight), so the check books on the figures the money was sent on.
+ */
 export async function topUpPayoutTerms(tx: Tx, actor: Actor, request: RequestRecord): Promise<PayoutTerms> {
   const d = requestData(request);
-  const [l] = await tx.select({ concernId: loans.concernId, status: loans.status }).from(loans).where(eq(loans.id, d.loanId));
-  if (!l) throw new NotFoundError('This loan was not found.');
-  if (l.status !== 'OPEN') throw new ValidationError('This loan is no longer open, so the top-up cannot be paid out.');
   assertCan(actor, 'payout.prepare', { branchId: request.branchId });
+  const loan = await loadServicedLoan(tx, actor, 'payout.prepare', d.loanId, { lock: true });
+  if (loan.status !== 'OPEN') throw new ValidationError('This loan is no longer open, so the top-up cannot be paid out.');
   // Decision Q4 pattern: no money leaves for a top-up whose addendum cannot be printed.
   const [c] = await tx.select({ language: customers.preferredLanguage }).from(customers).where(eq(customers.id, request.customerId));
   if (!(await topUpAddendumTemplate(tx, c?.language ?? 'en'))) throw new ValidationError(NO_FINAL_TOPUP_ADDENDUM_MESSAGE);
-  return { amountPaise: BigInt(d.netPayoutPaise), loanId: d.loanId, concernId: l.concernId };
+  await assertApprovedTopUpStands(tx, loan, d, todayIST());
+  return { amountPaise: BigInt(d.netPayoutPaise), loanId: d.loanId, concernId: loan.concernId };
 }
 
 /**
@@ -214,19 +243,11 @@ export async function completeTopUp(tx: Tx, actor: Actor, input: PayoutCompletio
     throw new ValidationError(`The payout amount does not match the approved top-up. ${CANNOT_PAY_WAY_OUT}`);
   }
   const loan = await loadServicedLoan(tx, actor, 'payout.check', d.loanId, { lock: true });
-  if (loan.status !== 'OPEN') throw new ValidationError(`This loan is no longer open. ${CANNOT_PAY_WAY_OUT}`);
   const amount = BigInt(d.amountPaise);
   const settled = { interestPaise: BigInt(d.settleInterestPaise), penalPaise: BigInt(d.settlePenalPaise) };
-  // Re-checked on the payout date: the gold still allows this top-up at the latest approved rate.
-  const now = await computeTopUp(tx, loan, businessDate, amount);
-  if (now.reasons.some((x) => x === 'LOAN_CLOSED' || x === 'SCHEME_NOT_ELIGIBLE' || x === 'NO_HEADROOM' || x === 'ABOVE_MAXIMUM')) {
-    throw new ValidationError(`${refusalText(now.reasons.filter((x) => x !== 'DUES_NOT_COVERED'))} ${CANNOT_PAY_WAY_OUT}`);
-  }
-  // The approval took the dues of its date from the top-up; interest charged since stays due on the loan. A payment since
-  // the approval would make the top-up settle interest that was already paid: refused.
-  if (now.settleInterestPaise < settled.interestPaise || now.settlePenalPaise < settled.penalPaise) {
-    throw new ValidationError(`A payment was taken on this loan after the top-up was approved, so the interest to take from it has changed. ${CANNOT_PAY_WAY_OUT}`);
-  }
+  // Re-checked on the payout date (as at prepare): loan open, the gold still allows it, no payment since the approval.
+  // m-B2: the gold rates the check re-validated at (the payout day's) are the ones recorded on the TOP_UP and its addendum.
+  const checkedAt = await assertApprovedTopUpStands(tx, loan, d, businessDate);
   const scheme = pinnedScheme(loan);
   const ctx = { loanId: loan.id, subHead: loan.subHead, concernId: loan.concernId, concernCode: loan.concernCode, loanType: 'GOLD' as const, branchId: r.branchId, businessDate };
   await ensureServicingAccounts(tx, { concernId: loan.concernId, concernCode: loan.concernCode, loanType: 'GOLD' });
