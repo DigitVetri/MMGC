@@ -5,6 +5,7 @@ export * from './weight';
 export * from './mobile';
 export * from './dates';
 export * from './ltv';
+export * from './risk';
 export * from './org';
 export * from './scheme';
 export * from './validators';

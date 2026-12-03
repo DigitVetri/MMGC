@@ -13,7 +13,7 @@ import {
 } from '@mmgc/domain';
 import {
   ConflictError, ForbiddenError, NotFoundError, StaleEditError, ValidationError, assertCan, branchScope, can,
-  completeActionItemsByDedupeKey, createActionItem, deleteObjects, filesBucket, filesS3, getSetting, parseInput, putObject, recordAudit,
+  completeActionItemsByDedupeKey, createActionItem, deleteObjects, filesBucket, filesS3, getSetting, getSettingStrict, parseInput, putObject, recordAudit,
   sniffDocumentMime as sniffMime,
   type Actor, type Permission,
 } from '@mmgc/platform';
@@ -520,7 +520,12 @@ export async function completeAppraisal(db: DbOrTx, actor: Actor, appraisalId: s
     const candidates = await schemeCandidates(tx);
     const schemesE = eligibilityForSchemes(valuation, js, candidates);
     const rule = await getSetting(tx, 'appraisal.bestFitRule');
-    const fit = rule ? bestFit(schemesE, rule, { safeBelowBps: (await getSetting(tx, 'ltv.bands')).safeBelowBps }) : null;
+    // The safe band = band 0 of ltv.bands (Stage 6 v2). While the bands are unset (or the Stage 1 value no longer parses),
+    // "highest amount within the safe band" has no safe band to look in: no recommendation, as for an unset rule.
+    const bands = await getSettingStrict(tx, 'ltv.bands').catch(() => null);
+    const fit = !rule ? null
+      : rule === 'HIGHEST_AMOUNT_WITHIN_SAFE_BAND' && !bands ? null
+        : bestFit(schemesE, rule, { safeBelowBps: bands?.limitsBps[0] ?? 0 });
     const eligibility: AppraisalEligibilitySnapshot = appraisalEligibilitySchema.parse({
       schemes: schemesE.map((e) => ({ ...e, eligiblePaise: e.eligiblePaise.toString() })),
       bestFitRule: rule ?? null,

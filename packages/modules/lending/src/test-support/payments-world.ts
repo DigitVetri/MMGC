@@ -121,3 +121,4 @@ export async function trialBalanceZero(db: DbOrTx): Promise<boolean> {
   const [r] = await db.select({ d: sql<string>`coalesce(sum(CASE WHEN side = 'DR' THEN amount_paise ELSE -amount_paise END), 0)` }).from(ledgerEntries);
   return BigInt(r!.d) === 0n;
 }
+export { seedCustomer } from '../journey-test-seed';

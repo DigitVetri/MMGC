@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { settings } from '@mmgc/db';
-import { REQUIRED_SETTING_KEYS, SETTINGS, parseSettingValue, STAGE3B_REQUIRED_SETTING_KEYS, STAGE5_REQUIRED_SETTING_KEYS } from './registry';
+import { REQUIRED_SETTING_KEYS, SETTINGS, parseSettingValue, STAGE3B_REQUIRED_SETTING_KEYS, STAGE5_REQUIRED_SETTING_KEYS, STAGE6_REQUIRED_SETTING_KEYS } from './registry';
 import { SettingNotSetError, SettingUnreadableError, getRequiredSetting, getSetting, getSettingStrict, listSettings } from './service';
 import { ValidationError } from '../errors';
 
@@ -16,7 +16,7 @@ describe('Stage 3a setting keys', () => {
   it('required settings have no default (one mechanism): approval limit, best-fit rule, gold-rate age, role departments, flagged-loan policy, uploader self-verify', () => {
     // approval.limits (integration): the Stage 1 ₹2,00,000 OH limit was an assumed MMGC number, so it has no default.
     expect([...REQUIRED_SETTING_KEYS].filter((k) => !k.startsWith('custody.') && !k.startsWith('insurance.')
-      && !(STAGE3B_REQUIRED_SETTING_KEYS as readonly string[]).includes(k) && !(STAGE5_REQUIRED_SETTING_KEYS as readonly string[]).includes(k)).sort()).toEqual(['appraisal.bestFitRule', 'appraisal.maxRateAgeDays', 'approval.limits', 'customers.flaggedLoanPolicy', 'documents.uploaderMayVerify', 'org.roleDepartments']);
+      && !(STAGE3B_REQUIRED_SETTING_KEYS as readonly string[]).includes(k) && !(STAGE5_REQUIRED_SETTING_KEYS as readonly string[]).includes(k) && !(STAGE6_REQUIRED_SETTING_KEYS as readonly string[]).includes(k)).sort()).toEqual(['appraisal.bestFitRule', 'appraisal.maxRateAgeDays', 'approval.limits', 'customers.flaggedLoanPolicy', 'documents.uploaderMayVerify', 'org.roleDepartments']);
     for (const k of REQUIRED_SETTING_KEYS) expect(SETTINGS[k].default).toBeNull();
     expect(parseSettingValue('appraisal.bestFitRule', 'LOWEST_RATE')).toBe('LOWEST_RATE');
     expect(() => parseSettingValue('appraisal.bestFitRule', null)).toThrow(ValidationError);

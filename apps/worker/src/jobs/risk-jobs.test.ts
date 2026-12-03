@@ -1,0 +1,15 @@
+import { describe, expect, it } from 'vitest';
+import { RISK_JOBS } from './risk-jobs';
+
+describe('Stage 6 risk worker jobs', () => {
+  it('registers the live-gold-value jobs (IST)', () => {
+    expect(RISK_JOBS.map((j) => [j.name, j.cron])).toEqual([
+      ['risk-revaluation', '*/5 * * * *'],
+      ['risk-nightly-revaluation', '*/30 * * * *'],
+      ['risk-rate-missing', '*/15 * * * *'],
+      ['risk-band-task-repeat', '0 9 * * *'],
+      ['risk-band-changes', '0 8 * * *'],
+      ['collection-list-build', '*/15 * * * *'],
+    ]);
+  });
+});

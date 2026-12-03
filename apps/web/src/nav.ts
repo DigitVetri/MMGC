@@ -40,6 +40,11 @@ export const NAV: NavItem[] = [
   { href: '/loans/renewals-due', key: 'renewalsDue', icon: 'calendar', section: 'work', permission: 'renewal.request' },
   { href: '/loans/emi-overdue', key: 'emiOverdue', icon: 'alarm', section: 'work', permission: 'loans.view' },
   { href: '/purchases', key: 'purchases', icon: 'cart', section: 'work', permission: 'purchase.request' },
+  // Stage 6 · A: the dashboard (MD, OH) and the loans by risk band.
+  { href: '/dashboard', key: 'dashboard', icon: 'chart', section: 'work', permission: 'dashboard.view' },
+  { href: '/risk/bands', key: 'riskBands', icon: 'risk', section: 'work', permission: 'risk.view' },
+  // Stage 6 · B: the collectors' morning list.
+  { href: '/collection', key: 'collection', icon: 'alarm', section: 'work', anyPermission: ['collection.view.own', 'collection.view.all'] },
   // Stage 5: "Takeovers" (plan §3.9), by permission.
   { href: '/takeovers', key: 'takeovers', icon: 'switch', section: 'takeovers', permission: 'takeover.view' },
   { href: '/takeovers/money-at-risk', key: 'moneyAtRisk', icon: 'risk', section: 'takeovers', permission: 'moneyAtRisk.view' },

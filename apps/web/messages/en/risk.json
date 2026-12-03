@@ -1,0 +1,53 @@
+{
+  "unknown": "Unknown",
+  "settingNames": {
+    "ltv_bands": "risk bands",
+    "risk_ltvBasis": "what counts as owed",
+    "risk_ltvScope": "bands per loan or per customer"
+  },
+  "cols": {
+    "loan": "Loan",
+    "customer": "Customer",
+    "value": "Gold value today",
+    "owed": "Owed",
+    "ltv": "LTV",
+    "band": "Band",
+    "revalued": "Revalued"
+  },
+  "bands": {
+    "title": "Risk bands",
+    "subtitle": "Every live gold loan at today's gold rate, highest risk first.",
+    "settingsMissing": "Not set yet: {names}. Until an MD sets them, loans are not fully banded.",
+    "openSettings": "Open settings",
+    "filters": "Filter by band",
+    "all": "All",
+    "changed": "Changed in the last day",
+    "valueUnknown": "Value unknown ({count})",
+    "listTitle": "{count, plural, =0 {No loans} one {# loan} other {# loans}}",
+    "empty": "No loans here. Loans appear after the next revaluation."
+  },
+  "loan": {
+    "title": "Live gold value",
+    "openTask": "Band task open",
+    "customerLtv": "Customer LTV (all gold loans)",
+    "revalued": "Revalued {when}"
+  },
+  "customer": {
+    "ltv": "Customer LTV: {ltv}",
+    "worst": "worst loan {loanNo} at {ltv}"
+  },
+  "actionItems": {
+    "bandTask": "Loan {loanNo} moved to {band} ({ltv}% LTV) — call the customer",
+    "bandTaskCopy": "Copy: loan {loanNo} is in {band} ({ltv}% LTV)",
+    "topBand": "Loan {loanNo} reached {band} ({ltv}% LTV)",
+    "settingsMissing": "Loans are not being revalued: set what counts as owed in LTV",
+    "rateMissing": "No gold rate approved for today — loans are valued at the rate of {since}",
+    "valueUnknown": "Loan {loanNo}: gold value unknown (no weight or no rate for its purity)",
+    "bandChanges": "{count, plural, one {# loan} other {# loans}} changed risk band since yesterday"
+  },
+  "revalue": {
+    "button": "Revalue now",
+    "waiting": "Not revalued: set what counts as owed in LTV first (Settings).",
+    "done": "{written, plural, =0 {Nothing new to revalue} one {# loan revalued} other {# loans revalued}}{skipped, plural, =0 {} other {; # already revalued today at these rates}}{unknown, plural, =0 {} other {; # could not be read (scheme rules not set)}}."
+  }
+}

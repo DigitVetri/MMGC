@@ -109,6 +109,12 @@ const EXPECTED: Record<Permission, readonly Role[]> = {
   'takeover.intelligence.view': ['MD', 'OH'],
   'takeover.opening.record': ['ACCOUNTS'],
   'takeover.opening.confirm': ['OH'],
+  'risk.view': ['MD', 'OH', 'COLLECTION', 'ACCOUNTS', 'COMPLIANCE'],
+  'risk.stressTest': ['MD', 'OH'],
+  'risk.revalue': ['MD', 'OH'],
+  'collection.view.own': ['COLLECTION'],
+  'collection.view.all': ['MD', 'OH'],
+  'collection.assign': ['OH'],
 };
 
 describe('permission matrix', () => {
