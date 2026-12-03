@@ -5,7 +5,7 @@
 // (DV 6.016–6.018), a move down closes it (DV 6.019); the top band tells the OH and the MDs (DV 6.020).
 //
 // Rows are append-only and written once per (loan, rate set, day, trigger): running again changes nothing.
-import { and, asc, desc, eq, inArray, isNull, lte, ne, sql, customers, goldRates, loanRevaluations, loans, revaluationOutbox, riskBandTasks, staff, type DbOrTx, type Tx } from '@mmgc/db';
+import { and, asc, desc, eq, inArray, isNull, lte, ne, sql, customers, goldLots, goldRates, loanRevaluations, loans, revaluationOutbox, riskBandTasks, staff, type DbOrTx, type Tx } from '@mmgc/db';
 import {
   bandMove, computeLtvBps, customerLtv, divHalfUp, owedFor, riskBandOf, todayIST, topBandOf, valueForLtv,
   type LtvBandsV2, type LtvBasis, type LtvScope, type RevaluationTrigger,
@@ -67,12 +67,17 @@ export async function revalueLoansInTx(tx: Tx, input: { loanIds: readonly string
   const rates = await latestApprovedRates(tx, today);
   const rateOf = new Map(rates.map((r) => [r.purity, r]));
   const rateSetKey = rates.map((r) => r.id).sort().join(',') || 'none';
-  const weights = await lotPurityBreakdowns(tx, rows.map((r) => r.goldLotId).filter((x): x is string => x !== null));
+  // Only gold the loan still holds: a recovery sale's lot (now MMGC's stock, or with its buyer) no longer secures the
+  // loan left owing a shortfall.
+  const lotIds = rows.map((r) => r.goldLotId).filter((x): x is string => x !== null);
+  const held = new Set(lotIds.length === 0 ? [] : (await tx.select({ id: goldLots.id }).from(goldLots)
+    .where(and(inArray(goldLots.id, lotIds), eq(goldLots.ownerKind, 'LOAN'), ne(goldLots.status, 'RELEASED')))).map((x) => x.id));
+  const weights = await lotPurityBreakdowns(tx, [...held]);
 
   // 1. Each loan's value and owed.
   const facts = [];
   for (const l of rows) {
-    const lines = l.goldLotId ? (weights.get(l.goldLotId) ?? []).filter((p) => p.netMg > 0) : [];
+    const lines = l.goldLotId && held.has(l.goldLotId) ? (weights.get(l.goldLotId) ?? []).filter((p) => p.netMg > 0) : [];
     let market: bigint | null = null;
     if (lines.length > 0 && lines.every((p) => rateOf.has(p.purityPpt))) {
       market = lines.reduce((a, p) => a + divHalfUp(BigInt(p.netMg) * rateOf.get(p.purityPpt)!.ratePaisePerGram, 1000n), 0n);
