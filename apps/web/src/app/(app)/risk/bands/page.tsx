@@ -6,6 +6,8 @@ import { formatBps, formatINR } from '@mmgc/domain';
 import { listBandLoans } from '@mmgc/collection';
 import { Alert, Card, CardBody, CardHeader, PageHeader } from '@mmgc/ui';
 import { BandBadge } from '@/components/risk/band-badge';
+import { RevalueButton } from './revalue-button';
+import { can } from '@mmgc/platform';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
 
@@ -25,7 +27,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ b
   const all = band === null && !valueUnknown && !changed;
   return (
     <div className="mx-auto max-w-5xl space-y-6">
-      <PageHeader title={t('bands.title')} subtitle={t('bands.subtitle')} />
+      <PageHeader title={t('bands.title')} subtitle={t('bands.subtitle')} actions={can(user.actor, 'risk.revalue') ? <RevalueButton /> : undefined} />
       {data.settingsMissing.length > 0 && (
         <Alert tone="warn">
           {t('bands.settingsMissing', { names: data.settingsMissing.map((k) => t(`settingNames.${k.replace('.', '_')}`)).join(', ') })}{' '}

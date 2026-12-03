@@ -44,5 +44,10 @@
     "rateMissing": "No gold rate approved for today — loans are valued at the rate of {since}",
     "valueUnknown": "Loan {loanNo}: gold value unknown (no weight or no rate for its purity)",
     "bandChanges": "{count, plural, one {# loan} other {# loans}} changed risk band since yesterday"
+  },
+  "revalue": {
+    "button": "Revalue now",
+    "waiting": "Not revalued: set what counts as owed in LTV first (Settings).",
+    "done": "{written, plural, =0 {Nothing new to revalue} one {# loan revalued} other {# loans revalued}}{skipped, plural, =0 {} other {; # already revalued today at these rates}}{unknown, plural, =0 {} other {; # could not be read (scheme rules not set)}}."
   }
 }

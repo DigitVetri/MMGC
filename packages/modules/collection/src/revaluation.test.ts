@@ -7,7 +7,7 @@ import { LTV_BAND_PRESETS, todayIST } from '@mmgc/domain';
 import { proposeGoldRate } from '@mmgc/lending';
 import { bookedLoan, setupPaymentsWorld, type PaymentsWorld } from '@mmgc/lending/testing/payments-world';
 import { updateSetting } from '@mmgc/platform';
-import { latestRevaluation, runNightlyRevaluation, runRevaluation } from './revaluation';
+import { latestRevaluation, revalueNow, runNightlyRevaluation, runRevaluation } from './revaluation';
 import { listBandLoans, loanBook, riskSectionForLoan, runStressTest, worstLtvForCustomer } from './risk-views';
 import { ForbiddenError } from '@mmgc/platform';
 
@@ -92,5 +92,15 @@ describe('revaluation (PDF §9.1)', () => {
     expect((await runStressTest(t.db, w.md.actor, { fallBps: 4500 })).toTop).toEqual([expect.objectContaining({ loanId, stressedLtvBps: 11_688 })]);
     await expect(runStressTest(t.db, w.ops.actor, { fallBps: 1000 })).rejects.toBeInstanceOf(ForbiddenError);
     expect(await loanBook(t.db, w.md.actor)).toEqual([expect.objectContaining({ concern: 'GRC', loanType: 'GOLD', principalPaise: 9_000_000n, loans: 1 })]);
+  });
+
+  it('revalue now (OH, MD): a pending rate is taken in at once; Operations may not', async () => {
+    await expect(revalueNow(t.db, w.ops.actor, null)).rejects.toBeInstanceOf(ForbiddenError);
+    await rate(5000);
+    const r = await revalueNow(t.db, w.oh.actor, null);
+    expect(r.written).toBe(1);
+    expect(await latestRevaluation(t.db, loanId)).toMatchObject({ trigger: 'MANUAL', ltvBps: 9000, band: 1 });
+    expect((await runRevaluation(t.db)).processed).toBe(0);
+    expect((await revalueNow(t.db, w.md.actor, null)).skipped).toBe(1);
   });
 });
