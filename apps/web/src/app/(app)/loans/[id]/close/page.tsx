@@ -3,9 +3,9 @@
 import Link from 'next/link';
 import { getTranslations } from 'next-intl/server';
 import { formatINR } from '@mmgc/domain';
-import { closingView, dayLabel, type ClosingView } from '@mmgc/lending';
+import { closedLoanSubHead, closingView, dayLabel, type ClosingView } from '@mmgc/lending';
 import { DomainError, can } from '@mmgc/platform';
-import { Alert, Money, PageHeader } from '@mmgc/ui';
+import { Alert, Money, PageHeader, buttonClass } from '@mmgc/ui';
 import { toAccrualWire } from '@/lib/accrual-wire';
 import { getDb } from '@/server/db';
 import { receivingBanks } from '@/server/receiving-banks';
@@ -26,6 +26,20 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
     problem = e.message;
   }
   if (!view) {
+    // A loan closed here (the closing refreshes this page) or before: say so plainly, with the next steps.
+    const closed = await closedLoanSubHead(getDb(), user.actor, id);
+    if (closed) {
+      return (
+        <div className="mx-auto max-w-3xl space-y-6">
+          <PageHeader title={t('title')} />
+          <Alert tone="ok">{t('done.closed', { subHead: closed })}</Alert>
+          <div className="flex flex-wrap gap-2">
+            {can(user.roles, 'custody.handover.give') && <Link href={`/loans/${id}/hand-back`} className={buttonClass('primary')}>{t('done.handBack')}</Link>}
+            <Link href={`/loans/${id}`} className={buttonClass('secondary')}>{t('done.backToLoan')}</Link>
+          </div>
+        </div>
+      );
+    }
     return (
       <div className="mx-auto max-w-3xl space-y-6">
         <PageHeader title={t('title')} subtitle={t('quote.notAvailable')} />

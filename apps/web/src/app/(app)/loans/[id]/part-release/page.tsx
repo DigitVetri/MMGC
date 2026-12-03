@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { getTranslations } from 'next-intl/server';
 import { partReleaseView, quotePartRelease, type PartReleaseView } from '@mmgc/lending';
 import { DomainError, can } from '@mmgc/platform';
-import { Alert, PageHeader } from '@mmgc/ui';
+import { Alert, PageHeader, buttonClass } from '@mmgc/ui';
 import { getDb } from '@/server/db';
 import { receivingBanks } from '@/server/receiving-banks';
 import { requireUser } from '@/server/session';
@@ -81,6 +81,13 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
     <div className="mx-auto max-w-3xl space-y-6">
       {header}
       {frozen}
+      {/* Released jewels still in the lot (the completion refreshes this page): say so, with the hand-back. */}
+      {view.waitingHandBack > 0 && (
+        <div className="space-y-2">
+          <Alert tone="ok">{t('complete.done')}</Alert>
+          {can(user.roles, 'custody.handover.give') && <Link href={`/loans/${view.loan.id}/hand-back`} className={buttonClass('primary')}>{t('complete.handBack')}</Link>}
+        </div>
+      )}
       {returned && <Alert tone="warn">{t('request.returned', { ref: returned.ref })}</Alert>}
       <section className="rounded-xl border border-line bg-surface p-4">
         <JewelPicker

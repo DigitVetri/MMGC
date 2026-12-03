@@ -67,6 +67,21 @@ export async function closingView(db: DbOrTx, actor: Actor, input: unknown): Pro
   return viewOf(db, loan, asOf);
 }
 
+/**
+ * closing.request: the loan's sub-head when it is CLOSED (in the person's scope), else null — the close page shows
+ * "Loan … is closed" after its own closing re-renders it (the closing action refreshes the page).
+ */
+export async function closedLoanSubHead(db: DbOrTx, actor: Actor, loanId: string): Promise<string | null> {
+  assertCan(actor, 'closing.request');
+  if (!z.uuid().safeParse(loanId).success) return null;
+  try {
+    const loan = await scopedServicingLoan(db, actor, loanId, 'closing.request');
+    return loan.status === 'CLOSED' ? loan.subHead : null;
+  } catch {
+    return null;
+  }
+}
+
 async function lotOf(db: DbOrTx, lotId: string | null) {
   if (!lotId) return null;
   const [lot] = await db.select({ id: goldLots.id, lotNo: goldLots.lotNo, status: goldLots.status, frozen: goldLots.frozen })

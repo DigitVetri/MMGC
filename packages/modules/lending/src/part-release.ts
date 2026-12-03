@@ -15,7 +15,7 @@ import {
   PART_RELEASE_RULE, PAYMENT_MODES, formatGrams, partReleasePayloadSchema, partReleaseRequestDataSchema, partReleaseRequirement, servicingDues,
   todayIST, type ApprovedGoldRate, type PartReleaseRequestData,
 } from '@mmgc/domain';
-import { assertLotReleasable, lockLot } from '@mmgc/custody/kernel';
+import { assertLotReleasable, jewelsWaitingToLeave, lockLot } from '@mmgc/custody/kernel';
 import {
   ConflictError, NotFoundError, ValidationError, assertCan, can, filesBucket, parseInput, putObject, recordAudit,
   sniffDocumentMime, toAuditJson, type Actor,
@@ -166,6 +166,8 @@ export interface PartReleaseView {
   request: {
     id: string; ref: string; status: string; version: number; raisedBy: string; currentStep: string | null; data: PartReleaseRequestData;
   } | null;
+  /** Jewels released by a completed part release and still waiting to be handed back (the page says so). */
+  waitingHandBack: number;
 }
 
 /** partRelease.request: what /loans/[id]/part-release shows (jewels to pick, or the approved request to complete). */
@@ -191,6 +193,7 @@ export async function partReleaseView(db: DbOrTx, actor: Actor, loanId: string):
     lot: lot ?? null,
     jewels: lot ? await lotJewels(db, lot.id) : [],
     request: live ? { ...live, data: partReleaseRequestDataSchema.parse(live.data) } : null,
+    waitingHandBack: lot ? (await jewelsWaitingToLeave(db, lot.id)).length : 0,
   };
 }
 
