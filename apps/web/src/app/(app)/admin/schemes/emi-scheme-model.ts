@@ -45,7 +45,16 @@ export const EMPTY_EMI_STATE: EmiEditorState = {
   allocation: ['', '', ''], minAmount: '', maxAmount: '',
 };
 
-const rupees = (p: string | null) => (p === null ? '' : (Number(BigInt(p)) / 100).toString());
+/** Paise → the editor's rupee text, bigint only (final review m-A1: never a float on money): "123450" → "1234.5". */
+export function rupeesText(p: string | null): string {
+  if (p === null) return '';
+  const b = BigInt(p);
+  const a = b < 0n ? -b : b;
+  const r = a % 100n;
+  const text = `${a / 100n}${r === 0n ? '' : `.${String(r).padStart(2, '0').replace(/0$/, '')}`}`;
+  return b < 0n ? `-${text}` : text;
+}
+const rupees = rupeesText;
 const pct = (bps: number) => (bps / 100).toString();
 
 /** The editor state of a saved EMI config (an edit starts from the latest version). */
