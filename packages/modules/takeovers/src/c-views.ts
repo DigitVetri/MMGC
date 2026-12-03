@@ -1,5 +1,5 @@
 // Stage 5 · C — what the takeover page needs for collection → re-appraisal → conversion (one read).
-import { actionItems, and, appraisals, eq, goldLots, inArray, isNull, loans, staff, staffRoles, takeoverConversions, takeovers, type DbOrTx } from '@mmgc/db';
+import { actionItems, and, appraisals, eq, goldLots, inArray, isNull, loans, schemes, staff, staffRoles, takeoverConversions, takeovers, type DbOrTx } from '@mmgc/db';
 import { NotFoundError, assertCan, type Actor } from '@mmgc/platform';
 
 export interface CollectionState {
@@ -34,12 +34,13 @@ export async function collectionState(db: DbOrTx, actor: Actor, takeoverId: stri
   const elig = (a?.eligibility as { schemes?: { schemeId: string; schemeVersion: number; name: string; eligible: boolean; eligiblePaise: string }[] } | null)?.schemes ?? [];
   const [done] = await db.select({ id: loans.id, subHead: loans.subHead }).from(takeoverConversions).innerJoin(loans, eq(loans.id, takeoverConversions.loanId))
     .where(eq(takeoverConversions.takeoverId, t.id));
+  const ownSchemes = new Set((await db.select({ id: schemes.id }).from(schemes).where(eq(schemes.concernId, t.concernId))).map((x) => x.id));
   const p = conv?.params as { preparedBy?: string; amount?: string } | undefined;
   return {
     status: t.status, branchId: t.branchId,
     collection: due?.assigneeStaffId ? { runnerStaffId: due.assigneeStaffId, runnerName: runnerName?.n ?? null } : null,
     lot: lot ? { id: lot.id, lotNo: lot.lotNo, frozen: lot.frozen, referenceGrossMg: lot.referenceGrossMg } : null,
-    reappraisal: a ? { id: a.id, status: a.status, jewelIds: jewelRows.map((j) => j.id), schemes: elig.map((s) => ({ ...s, eligiblePaise: BigInt(s.eligiblePaise) })) } : null,
+    reappraisal: a ? { id: a.id, status: a.status, jewelIds: jewelRows.map((j) => j.id), schemes: elig.filter((x) => ownSchemes.has(x.schemeId)).map((s) => ({ ...s, eligiblePaise: BigInt(s.eligiblePaise) })) } : null,
     pendingConversion: conv && p?.preparedBy ? { id: conv.id, preparedBy: p.preparedBy, amount: p.amount ?? '' } : null,
     loan: done ?? null,
     runners: t.status === 'PAID' && !due ? await staffWithRoles(db, ['FIELD_RUNNER']) : [],
