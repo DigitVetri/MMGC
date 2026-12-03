@@ -1,7 +1,7 @@
 'use client';
 import { useState, type ReactNode } from 'react';
 import { useFormatter, useTranslations } from 'next-intl';
-import { CUSTOMER_LANGUAGES, LOAN_TYPES, formatBps, formatINR, parsePercentToBps, parseRupees, type CustomerLanguage } from '@mmgc/domain';
+import { CUSTOMER_LANGUAGES, LOAN_TYPES, LTV_BAND_PRESETS, formatBps, formatINR, parsePercentToBps, parseRupees, type CustomerLanguage } from '@mmgc/domain';
 import { Alert, Button, Field, Input, Select, Textarea } from '@mmgc/ui';
 import { useFormAction } from '@/components/use-form-action';
 import { IDLE, type ActionState } from '@/lib/action-state';
@@ -91,18 +91,129 @@ export function CompanyForm({ value, meta }: { value: { name: string; legalName:
   );
 }
 
-export function LtvBandsForm({ value, meta }: { value: { safeBelowBps: number; watchBelowBps: number; highBelowBps: number; criticalBelowBps: number }; meta: SettingMeta }) {
+/**
+ * Stage 6 (PO 1 Dec): 3 or 4 ascending LTV limits (4 or 5 bands), each band named. Required, no default: two presets fill
+ * the fields (neither is preselected); the MD may change any value before saving.
+ */
+export function LtvBandsForm({ value, meta }: { value: { limitsBps: number[]; labels: string[] } | null; meta: SettingMeta }) {
   const t = useTranslations('settings.ltv');
   const pct = (b: number) => formatBps(b).replace('%', '');
+  const [v, setV] = useState({ limits: (value?.limitsBps ?? []).map(pct), labels: value?.labels ?? [] });
+  const [round, setRound] = useState(0);
+  const preset = (p: keyof typeof LTV_BAND_PRESETS) => {
+    setV({ limits: LTV_BAND_PRESETS[p].limitsBps.map(pct), labels: [...LTV_BAND_PRESETS[p].labels] });
+    setRound((r) => r + 1);
+  };
+  const build = (fd: FormData) => {
+    const limits = [0, 1, 2, 3].map((i) => s(fd, `limit${i}`).trim()).filter((x) => x !== '');
+    const labels = [0, 1, 2, 3, 4].map((i) => s(fd, `label${i}`).trim()).slice(0, limits.length + 1);
+    return { limitsBps: limits.map((x) => parsePercentToBps(x)), labels };
+  };
   return (
-    <Shell settingKey="ltv.bands" meta={meta} build={(fd) => ({ safeBelowBps: parsePercentToBps(s(fd, 'safe')), watchBelowBps: parsePercentToBps(s(fd, 'watch')), highBelowBps: parsePercentToBps(s(fd, 'high')), criticalBelowBps: parsePercentToBps(s(fd, 'critical')) })}>
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Field label={t('safeBelow')} htmlFor="ltv-safe"><Input id="ltv-safe" name="safe" inputMode="decimal" defaultValue={pct(value.safeBelowBps)} /></Field>
-        <Field label={t('watchBelow')} htmlFor="ltv-watch"><Input id="ltv-watch" name="watch" inputMode="decimal" defaultValue={pct(value.watchBelowBps)} /></Field>
-        <Field label={t('highBelow')} htmlFor="ltv-high"><Input id="ltv-high" name="high" inputMode="decimal" defaultValue={pct(value.highBelowBps)} /></Field>
-        <Field label={t('criticalBelow')} htmlFor="ltv-critical"><Input id="ltv-critical" name="critical" inputMode="decimal" defaultValue={pct(value.criticalBelowBps)} /></Field>
+    <Shell settingKey="ltv.bands" meta={meta} build={build}>
+      {value === null && <Alert tone="warn">{t('notSet')}</Alert>}
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" variant="secondary" onClick={() => preset('PO_FIVE')}>{t('presetFive')}</Button>
+        <Button type="button" variant="secondary" onClick={() => preset('PDF_FOUR')}>{t('presetFour')}</Button>
       </div>
-      <p className="text-xs text-muted">{t('preview', { safe: formatBps(value.safeBelowBps), watch: formatBps(value.watchBelowBps), high: formatBps(value.highBelowBps), critical: formatBps(value.criticalBelowBps) })}</p>
+      <p className="text-xs text-muted">{t('help')}</p>
+      <div key={round} className="grid gap-3 sm:grid-cols-5">
+        {[0, 1, 2, 3, 4].map((i) => (
+          <div key={i} className="space-y-2">
+            <Field label={t('bandName', { n: i + 1 })} htmlFor={`ltv-l${i}`}><Input id={`ltv-l${i}`} name={`label${i}`} defaultValue={v.labels[i] ?? ''} maxLength={30} /></Field>
+            {i < 4 && <Field label={t('limit', { n: i + 1 })} htmlFor={`ltv-x${i}`}><Input id={`ltv-x${i}`} name={`limit${i}`} inputMode="decimal" defaultValue={v.limits[i] ?? ''} /></Field>}
+          </div>
+        ))}
+      </div>
+    </Shell>
+  );
+}
+
+/** Stage 6: what counts as owed in LTV, and a cut from the gold's value for selling it. Required, no default. */
+export function RiskBasisForm({ value, meta }: { value: { owed: string; sellingDeductionBps: number } | null; meta: SettingMeta }) {
+  const t = useTranslations('settings.risk');
+  return (
+    <Shell settingKey="risk.ltvBasis" meta={meta} build={(fd) => ({ owed: s(fd, 'owed'), sellingDeductionBps: parsePercentToBps(s(fd, 'deduction').trim() || '0') })}>
+      {value === null && <Alert tone="warn">{t('basisNotSet')}</Alert>}
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label={t('owed')} htmlFor="risk-owed">
+          <Select id="risk-owed" name="owed" defaultValue={value?.owed ?? ''}>
+            <option value="" disabled>{t('choose')}</option>
+            {(['PRINCIPAL_ONLY', 'PRINCIPAL_INTEREST_PENAL', 'ALL_INCLUDING_CHARGES'] as const).map((o) => <option key={o} value={o}>{t(`owedOptions.${o}`)}</option>)}
+          </Select>
+        </Field>
+        <Field label={t('deduction')} htmlFor="risk-ded" hint={t('deductionHint')}>
+          <Input id="risk-ded" name="deduction" inputMode="decimal" defaultValue={value ? formatBps(value.sellingDeductionBps).replace('%', '') : ''} />
+        </Field>
+      </div>
+    </Shell>
+  );
+}
+
+/** Stage 6: per loan or per customer drives bands, tasks and margin calls. Required, no default. */
+export function RiskScopeForm({ value, meta }: { value: string | null; meta: SettingMeta }) {
+  const t = useTranslations('settings.risk');
+  return (
+    <Shell settingKey="risk.ltvScope" meta={meta} build={(fd) => s(fd, 'scope')}>
+      {value === null && <Alert tone="warn">{t('scopeNotSet')}</Alert>}
+      <Field label={t('scope')} htmlFor="risk-scope">
+        <Select id="risk-scope" name="scope" defaultValue={value ?? ''} className="max-w-md">
+          <option value="" disabled>{t('choose')}</option>
+          <option value="EACH_LOAN">{t('scopeOptions.EACH_LOAN')}</option>
+          <option value="CUSTOMER_TOTAL">{t('scopeOptions.CUSTOMER_TOTAL')}</option>
+        </Select>
+      </Field>
+    </Shell>
+  );
+}
+
+/** Stage 6: DigitalVetri defaults — the rate deadline, the nightly revaluation time and the band-task repeat. */
+export function RiskOperationsForm({ value, meta }: { value: { rateMissingAlertAt: string; nightlyRevaluationAt: string; bandTaskRepeatDays: number }; meta: SettingMeta }) {
+  const t = useTranslations('settings.risk');
+  return (
+    <Shell settingKey="risk.operations" meta={meta} build={(fd) => ({ rateMissingAlertAt: s(fd, 'rateAt'), nightlyRevaluationAt: s(fd, 'nightAt'), bandTaskRepeatDays: Number(s(fd, 'repeat')) })}>
+      <p className="text-xs text-muted">{t('dvDefault')}</p>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Field label={t('rateAt')} htmlFor="risk-rate"><Input id="risk-rate" name="rateAt" type="time" defaultValue={value.rateMissingAlertAt} /></Field>
+        <Field label={t('nightAt')} htmlFor="risk-night"><Input id="risk-night" name="nightAt" type="time" defaultValue={value.nightlyRevaluationAt} /></Field>
+        <Field label={t('repeat')} htmlFor="risk-repeat"><Input id="risk-repeat" name="repeat" type="number" min={1} max={30} defaultValue={value.bandTaskRepeatDays} /></Field>
+      </div>
+    </Shell>
+  );
+}
+
+/** Stage 6 · B (DV 6.092–6.098): the collectors' morning list. DigitalVetri defaults. */
+export function CollectionListForm({ value, meta }: { value: { readyBy: string; joinAfterDueDays: number; emiJoinAfterDays: number; capPerCollector: number; contactEveryDays: number; visitAfterCalls: number; visitAfterDays: number; weights: { amountPct: number; daysPct: number; ltvPct: number } }; meta: SettingMeta }) {
+  const t = useTranslations('collection.settings');
+  const n = (fd: FormData, k: string) => Number(s(fd, k));
+  const build = (fd: FormData) => ({
+    readyBy: s(fd, 'readyBy'), joinAfterDueDays: n(fd, 'joinAfterDueDays'), emiJoinAfterDays: n(fd, 'emiJoinAfterDays'), capPerCollector: n(fd, 'capPerCollector'),
+    contactEveryDays: n(fd, 'contactEveryDays'), visitAfterCalls: n(fd, 'visitAfterCalls'), visitAfterDays: n(fd, 'visitAfterDays'),
+    weights: { amountPct: n(fd, 'amountPct'), daysPct: n(fd, 'daysPct'), ltvPct: n(fd, 'ltvPct') },
+  });
+  const num = (k: keyof typeof value & string, v: number) => (
+    <Field key={k} label={t(k)} htmlFor={`cl-${k}`}><Input id={`cl-${k}`} name={k} type="number" min={0} defaultValue={v} /></Field>
+  );
+  return (
+    <Shell settingKey="collection.list" meta={meta} build={build}>
+      <p className="text-xs text-muted">{t('dvDefault')}</p>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Field label={t('readyBy')} htmlFor="cl-readyBy"><Input id="cl-readyBy" name="readyBy" type="time" defaultValue={value.readyBy} /></Field>
+        {num('joinAfterDueDays', value.joinAfterDueDays)}
+        {num('emiJoinAfterDays', value.emiJoinAfterDays)}
+        {num('capPerCollector', value.capPerCollector)}
+        {num('contactEveryDays', value.contactEveryDays)}
+        {num('visitAfterCalls', value.visitAfterCalls)}
+        {num('visitAfterDays', value.visitAfterDays)}
+      </div>
+      <fieldset className="space-y-2">
+        <legend className="text-sm font-medium">{t('weights')}</legend>
+        <div className="grid gap-4 sm:grid-cols-3">
+          {(['amountPct', 'daysPct', 'ltvPct'] as const).map((k) => (
+            <Field key={k} label={t(k)} htmlFor={`cl-${k}`}><Input id={`cl-${k}`} name={k} type="number" min={0} max={100} defaultValue={value.weights[k]} /></Field>
+          ))}
+        </div>
+      </fieldset>
     </Shell>
   );
 }

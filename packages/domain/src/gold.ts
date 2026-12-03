@@ -86,7 +86,7 @@ export type IneligibleReason = (typeof INELIGIBLE_REASONS)[number];
  * How the recommended ("best fit") scheme is chosen — setting `appraisal.bestFitRule`, required, no default (the PDF
  * does not say): until an MD sets it, completeAppraisal stores `bestFit: null` and the journey shows no recommendation.
  * HIGHEST_ELIGIBLE_AMOUNT = the largest eligible amount; LOWEST_RATE = the lowest interest rate (yearly-equivalent);
- * HIGHEST_AMOUNT_WITHIN_SAFE_BAND = the largest amount whose LTV stays below ltv.bands.safeBelowBps.
+ * HIGHEST_AMOUNT_WITHIN_SAFE_BAND = the largest amount whose LTV stays below the first limit of ltv.bands.
  * The reason code shown is the rule (i18n `appraisal.bestFit.<rule>`).
  */
 export const BEST_FIT_RULES = ['HIGHEST_ELIGIBLE_AMOUNT', 'LOWEST_RATE', 'HIGHEST_AMOUNT_WITHIN_SAFE_BAND'] as const;

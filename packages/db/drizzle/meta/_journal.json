@@ -246,6 +246,20 @@
       "when": 1796291220526,
       "tag": "0034_stage5_payout_backdate",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1796296867595,
+      "tag": "0035_stage6_risk",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1796297657878,
+      "tag": "0036_stage6_collection_list",
+      "breakpoints": true
     }
   ]
 }

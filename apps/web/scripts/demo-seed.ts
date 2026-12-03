@@ -15,8 +15,9 @@ import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import sharp from 'sharp';
-import { branches, concerns, count, customerChecklistItems, createDb, customers, desc, documents, documentTemplateVersions, and, eq, requests, staff, staffRoles, takeovers, ledgerAccounts, takeoverLenderLoans, lenderPaymentAccounts, loans } from '@mmgc/db';
-import { accountCode, addDays, todayIST, type Department, type Role } from '@mmgc/domain';
+import { branches, concerns, count, customerChecklistItems, createDb, customers, desc, documents, documentTemplateVersions, and, eq, requests, staff, staffRoles, takeovers, ledgerAccounts, takeoverLenderLoans, lenderPaymentAccounts, loans, ne } from '@mmgc/db';
+import { LTV_BAND_PRESETS, accountCode, addDays, todayIST, type Department, type Role } from '@mmgc/domain';
+import { assignCustomers, buildMorningList, runRevaluation } from '@mmgc/collection';
 import {
   createBranch, createConcern, createStaff, encryptSecret, ensureBucket, filesBucket, putObject, hashPin, newTotpSecret, recordAudit, s3FromEnv,
   newDeviceId, totpUri, updateSetting, getSetting, validateNewPin, type Actor,
@@ -181,7 +182,8 @@ async function seedSettings(md: Actor) {
   await updateSetting(db, md, 'appraisal.bestFitRule', 'HIGHEST_ELIGIBLE_AMOUNT', note);
   await updateSetting(db, md, 'appraisal.maxRateAgeDays', 1, note);
   // LTV bands (product owner, 1 Dec 2026): Safe below 90%, Watch to 100%, High to 105%, Critical to 110%, High critical above.
-  await updateSetting(db, md, 'ltv.bands', { safeBelowBps: 9000, watchBelowBps: 10000, highBelowBps: 10500, criticalBelowBps: 11000 }, note);
+  // Stage 6: the PO's five bands (decision 1 Dec).
+  await updateSetting(db, md, 'ltv.bands', LTV_BAND_PRESETS.PO_FIVE, note);
   await updateSetting(db, md, 'org.roleDepartments', {
     MD: 'LEADERSHIP', OH: 'LEADERSHIP', OPERATIONS: 'OPERATIONS', APPRAISER: 'APPRAISAL', ACCOUNTS: 'ACCOUNTS', COMPLIANCE: 'COMPLIANCE',
     COLLECTION: 'COLLECTION', LOCKER: 'LOCKER', BANKER: 'BANKER', INVESTMENT: 'INVESTMENT', HR_ADMIN: 'HR_ADMIN', FIELD_RUNNER: 'OPERATIONS',
@@ -715,6 +717,27 @@ async function receiptPicture(lender: string, loanNo: string, grams: string, amo
   return new Uint8Array(await sharp(Buffer.from(svg)).png().toBuffer());
 }
 
+/**
+ * Stage 6 · A + B: LTV basis and scope are MMGC's to decide (required, no default) — the demo sets stand-in values, marked
+ * "Demo" in the settings history. Every customer with a live loan goes to the demo collector; then every live gold loan
+ * is revalued at the seeded rates and today's morning list is built.
+ */
+async function seedRisk(who: Record<string, Person>) {
+  const md = who.s1!.actor;
+  const note = 'Demo: stand-in value for the presentation — not an MMGC decision';
+  await updateSetting(db, md, 'risk.ltvBasis', { owed: 'PRINCIPAL_INTEREST_PENAL', sellingDeductionBps: 0 }, note);
+  await updateSetting(db, md, 'risk.ltvScope', 'EACH_LOAN', note);
+  const collector = Object.values(who).find((p) => p.roles.includes('COLLECTION'));
+  const oh = Object.values(who).find((p) => p.roles.includes('OH'));
+  if (collector && oh) {
+    const live = await db.selectDistinct({ id: loans.customerId }).from(loans).where(ne(loans.status, 'CLOSED'));
+    if (live.length > 0) await assignCustomers(db, oh.actor, { customerIds: live.map((r) => r.id), collectorStaffId: collector.id, reason: 'Demo: one collector for every customer' });
+  }
+  const r = await runRevaluation(db);
+  const list = await buildMorningList(db);
+  console.log(`Stage 6: ${r.written} loans revalued (${r.valueUnknown} value unknown, ${r.bandTasksRaised} band tasks); morning list ${list.items} customers.`);
+}
+
 async function seedTakeovers(who: Record<string, Person>) {
   const md = who.s1!.actor; const oh = who.s2!.actor; const ops = who.s3!.actor; const acc1 = who.s5!.actor; const acc2 = who.s6!.actor;
   // Stage 5 settings: TEST values (MMGC has not answered the takeover questions — every one is an MD setting to set).
@@ -887,6 +910,7 @@ try {
   await seedCustody(people);
   await seedServicing(people, schemeIds);
   await seedTakeovers(people);
+  await seedRisk(people);
 
   const order = ['s1', 's2', 's3', 's4', 's15', 's5', 's6', 's8', 's13', 's9'];
   const lines: string[] = [];

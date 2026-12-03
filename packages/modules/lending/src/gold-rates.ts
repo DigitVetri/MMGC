@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { alias, and, desc, eq, gte, isNull, lte, ne, or, goldRates, staff, type DbOrTx } from '@mmgc/db';
+import { alias, and, desc, eq, gte, isNull, lte, ne, or, goldRates, revaluationOutbox, staff, type DbOrTx } from '@mmgc/db';
 import { addDays, divHalfUp, formatINR, isIsoDate, positivePaiseString, todayIST } from '@mmgc/domain';
 import { dayLabel } from './appraisal';
 import {
@@ -135,6 +135,8 @@ export async function proposeGoldRate(
     const previousRatePaise = prev?.ratePaisePerGram ?? null;
     const changeBps = rateChangeBps(data.ratePaisePerGram, previousRatePaise);
     if (byMd) {
+      // Stage 6: an MD's rate is approved at once — every live gold loan is revalued (the revaluation job reads this).
+      await tx.insert(revaluationOutbox).values({ goldRateId: row!.id });
       await recordAudit(tx, {
         actorStaffId: actor.staffId, action: 'goldRate.approved', entityType: 'goldRate', entityId: row!.id,
         after: { ...data, status: 'APPROVED', setByMdAlone: true, previousRatePaise, changeBps }, reason: data.note ?? null, ip: actor.ip,
@@ -161,6 +163,8 @@ export async function decideGoldRate(db: DbOrTx, actor: Actor, id: string, input
     assertDifferentPeople(row.proposedBy, actor.staffId, 'propose and approve the same gold rate');
     const status = data.decision === 'APPROVE' ? 'APPROVED' : 'REJECTED';
     await tx.update(goldRates).set({ status, decidedBy: actor.staffId, decidedAt: now }).where(eq(goldRates.id, id));
+    // Stage 6 (PDF §9.1): every live gold loan is revalued the moment a rate is approved (the revaluation job reads this).
+    if (status === 'APPROVED') await tx.insert(revaluationOutbox).values({ goldRateId: id });
     await recordAudit(tx, {
       actorStaffId: actor.staffId, action: status === 'APPROVED' ? 'goldRate.approved' : 'goldRate.rejected',
       entityType: 'goldRate', entityId: id, before: { status: row.status },

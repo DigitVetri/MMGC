@@ -2,6 +2,7 @@
 // T2's side panel over the customers list, as the panel body (mode="panel").
 import 'server-only';
 import { CustomerCreditSlot } from './customer-credit-slot';
+import { CustomerRiskLine } from '@/components/risk/customer-risk-line';
 import { randomBytes } from 'node:crypto';
 import Link from 'next/link';
 import { getFormatter, getTranslations } from 'next-intl/server';
@@ -367,6 +368,7 @@ async function LoansTab({ h, actor, level }: { h: Customer360Header; actor: Acto
         <H className="font-serif text-lg text-ink">{t('loans.tableTitle')}</H>
         {canRaise && <Link href={newLoanHref(h.id)} className={buttonClass('primary', 'sm')}>{t('loans.newLoan')}</Link>}
       </div>
+      <CustomerRiskLine actor={actor} customerId={h.id} />
       {loans.some((l) => l.balanceUnreadable) && <Alert tone="warn">{t('loans.unreadableWarning')}</Alert>}
       <CustomerLoansList
         rows={loans.map((l) => ({

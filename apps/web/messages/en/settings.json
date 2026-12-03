@@ -20,11 +20,12 @@
   "ltv": {
     "title": "Loan-to-value risk bands",
     "desc": "Gold loans are grouped by how close the loan is to the gold's value.",
-    "safeBelow": "Safe below (%)",
-    "watchBelow": "Watch below (%)",
-    "highBelow": "High below (%)",
-    "criticalBelow": "Critical below (%) — High critical above",
-    "preview": "Safe < {safe} · Watch {safe}–{watch} · High {watch}–{high} · Critical {high}–{critical} · High critical {critical}+"
+    "notSet": "Not set yet. Loans are revalued but not put in bands, and no band tasks are raised, until an MD sets the bands.",
+    "presetFive": "Fill: 5 bands (90 / 100 / 105 / 110 %)",
+    "presetFour": "Fill: 4 bands (85 / 90 / 95 %)",
+    "help": "Enter 3 or 4 limits, lowest first. A loan exactly at a limit is in the band above it. Leave the 4th limit and the 5th name empty for 4 bands.",
+    "bandName": "Band {n} name",
+    "limit": "Limit {n} (%)"
   },
   "approval": {
     "title": "Approval limits",
@@ -165,5 +166,33 @@
     "set": "Set",
     "notSet": "Not set",
     "comingSoon": "The form for these settings is being built in Stage 5."
+  },
+  "risk": {
+    "basisTitle": "What counts as owed in LTV",
+    "basisDesc": "LTV = owed ÷ gold value. Choose what 'owed' includes, and any cut from the gold's value for the cost of selling it.",
+    "basisNotSet": "Not set yet. Loans are not revalued until an MD sets this (the MDs see a reminder in My actions).",
+    "owed": "Owed includes",
+    "choose": "Choose…",
+    "owedOptions": {
+      "PRINCIPAL_ONLY": "Principal only",
+      "PRINCIPAL_INTEREST_PENAL": "Principal + interest + penal interest",
+      "ALL_INCLUDING_CHARGES": "Everything owed, including charges"
+    },
+    "deduction": "Cut from gold value for selling (%)",
+    "deductionHint": "0 for none.",
+    "scopeTitle": "Bands per loan or per customer",
+    "scopeDesc": "Which LTV puts a loan in a band and raises band tasks: each loan's own, or the customer's total across all gold loans.",
+    "scopeNotSet": "Not set yet. LTV is shown, but no bands or band tasks until an MD sets this.",
+    "scope": "Bands follow",
+    "scopeOptions": {
+      "EACH_LOAN": "Each loan's own LTV",
+      "CUSTOMER_TOTAL": "The customer's total LTV"
+    },
+    "opsTitle": "Revaluation times",
+    "opsDesc": "When the MDs are told no gold rate is approved, when the nightly revaluation runs, and how often an untouched band task repeats.",
+    "dvDefault": "Suggested by DigitalVetri; change if needed.",
+    "rateAt": "No rate approved by",
+    "nightAt": "Nightly revaluation at",
+    "repeat": "Repeat a band task every (days)"
   }
 }

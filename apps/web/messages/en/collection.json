@@ -1,0 +1,69 @@
+{
+  "title": "Collection list",
+  "subtitle": "Customers to contact on {date}, highest risk first.",
+  "reason": {
+    "DUE": "Due",
+    "OVERDUE": "Overdue",
+    "BAND": "Risk band",
+    "PROMISE": "Promised today",
+    "BROKEN": "Broken promise",
+    "CALL_BACK": "Call back"
+  },
+  "list": {
+    "notBuilt": "Today's list is not ready yet. It is built each morning before the time in Settings.",
+    "whose": "Whose list",
+    "everyone": "Everyone",
+    "pool": "Pool (no collector)",
+    "tabs": "To do or done",
+    "todo": "To do ({count})",
+    "done": "Done ({count})",
+    "search": "Search name, CID, phone or loan number",
+    "empty": "Nobody to contact here today.",
+    "noMatch": "No customer matches.",
+    "carried": "From yesterday",
+    "overflow": "Over the collector's limit",
+    "due": "Due",
+    "days": "Days overdue",
+    "ltv": "LTV",
+    "call": "Call",
+    "whatsapp": "WhatsApp",
+    "noPhone": "No main phone number on file."
+  },
+  "assign": {
+    "open": "Move customers",
+    "title": "Move customers between collectors",
+    "subtitle": "All of a customer's loans move together. Each move is kept in the history.",
+    "back": "Back to the list",
+    "from": "Show customers of",
+    "everyone": "Everyone",
+    "pool": "Pool (no collector)",
+    "to": "Move to",
+    "choose": "Choose…",
+    "reason": "Reason (optional)",
+    "search": "Find a customer",
+    "customers": "{count, plural, one {# customer with a live loan} other {# customers with live loans}}",
+    "empty": "No customers here.",
+    "loans": "{count, plural, one {# loan} other {# loans}}",
+    "submit": "Move the chosen customers",
+    "done": "{count, plural, =0 {Nobody moved (already there)} one {# customer moved} other {# customers moved}}"
+  },
+  "actionItems": {
+    "carriedOver": "{count, plural, one {# customer} other {# customers}} on yesterday's lists were not contacted"
+  },
+  "settings": {
+    "title": "Collection list",
+    "desc": "How the collectors' morning list is built.",
+    "dvDefault": "Suggested by DigitalVetri; change if needed.",
+    "readyBy": "List ready by",
+    "joinAfterDueDays": "Gold loan joins (days after due date + grace)",
+    "emiJoinAfterDays": "EMI loan joins (days after the instalment date)",
+    "capPerCollector": "Customers per collector per day",
+    "contactEveryDays": "Contact every (days)",
+    "visitAfterCalls": "Home visit after unanswered calls",
+    "visitAfterDays": "Home visit after (days)",
+    "weights": "Risk score weights (%) — must add up to 100",
+    "amountPct": "Amount",
+    "daysPct": "Days overdue",
+    "ltvPct": "LTV"
+  }
+}
