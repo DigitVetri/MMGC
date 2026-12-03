@@ -36,7 +36,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ w
     <div className="mx-auto max-w-6xl space-y-4">
       <PageHeader
         title={t('title')} subtitle={t('subtitle', { date: list.date })}
-        actions={list.manager ? <Link href="/collection/assign" className={buttonClass('secondary')}>{t('assign.open')}</Link> : undefined}
+        actions={list.canAssign ? <Link href="/collection/assign" className={buttonClass('secondary')}>{t('assign.open')}</Link> : undefined}
       />
       {!list.built && <Alert tone="info">{t('list.notBuilt')}</Alert>}
       {list.manager && (

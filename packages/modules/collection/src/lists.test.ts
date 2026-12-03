@@ -54,7 +54,9 @@ describe('the morning list (PDF §10.1 step 5)', () => {
   it('next morning: the undone customer comes first on their collector\'s list, the collection head is told', async () => {
     expect(await buildMorningList(t.db, at(1))).toMatchObject({ built: true, items: 1, carried: 1 });
     const mine = await collectionList(t.db, c1.actor, {}, at(1));
-    expect(mine.manager).toBe(false);
+    expect(mine).toMatchObject({ manager: false, canAssign: false });
+    expect((await collectionList(t.db, w.md.actor, {}, at(1))).canAssign).toBe(false);
+    expect((await collectionList(t.db, head.actor, {}, at(1))).canAssign).toBe(true);
     expect(mine.rows).toEqual([expect.objectContaining({ customerId: w.customerId, collectorStaffId: c1.id, carried: true, rank: 1 })]);
     expect(mine.rows[0]!.loans.map((l) => l.id)).toEqual([late.loanId]);
     expect((await collectionList(t.db, c2.actor, {}, at(1))).rows).toEqual([]);

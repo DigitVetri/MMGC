@@ -16,18 +16,17 @@ test('an MD changes LTV bands; it is versioned and audited', async ({ page }) =>
   await page.getByRole('link', { name: 'Settings' }).click();
   const card = page.locator('section', { has: page.getByRole('heading', { name: 'Loan-to-value risk bands' }) });
   const before = await versionOf(card);
-  await card.getByLabel('Safe below (%)').fill('85');
-  await card.getByLabel('Watch below (%)').fill('95');
-  await card.getByLabel('High below (%)', { exact: true }).fill('100');
-  await card.getByLabel('Critical below (%) — High critical above').fill('110');
+  // Stage 6: limits and band names; a preset fills them (neither is preselected), the MD may change any value.
+  await card.getByRole('button', { name: 'Fill: 5 bands (90 / 100 / 105 / 110 %)' }).click();
+  await card.getByLabel('Limit 1 (%)').fill('85');
   await card.getByLabel('Reason for this change').fill('Align with proposal');
   await card.getByRole('button', { name: 'Save' }).click();
   await expect(card.getByText('Saved as a new version.')).toBeVisible();
   await expect(card.getByText(new RegExp(`Version ${before + 1} · changed by Meena MD`))).toBeVisible();
 
-  await card.getByLabel('Watch below (%)').fill('80');
+  await card.getByLabel('Limit 2 (%)').fill('80');
   await card.getByRole('button', { name: 'Save' }).click();
-  await expect(card.getByRole('alert')).toContainText('Safe < Watch < High');
+  await expect(card.getByRole('alert')).toContainText('Each limit must be above the one before');
 
   await page.getByRole('link', { name: 'Audit log' }).click();
   // D10: the chain is checked by the nightly worker job; the page shows its last result (usually none yet in E2E).
