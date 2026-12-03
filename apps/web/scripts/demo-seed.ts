@@ -789,6 +789,9 @@ async function seedRisk(who: Record<string, Person>) {
     await updateSetting(db, md, 'recovery.noticeDelivery', ['REGISTERED_POST_AD', 'HAND_DELIVERY', 'WHATSAPP'], note);
     await updateSetting(db, md, 'recovery.valuation', { valuers: 'BOTH', reservePriceBps: 9000 }, note);
     await updateSetting(db, md, 'recovery.saleApproval', 'BOTH_MDS', note);
+    await updateSetting(db, md, 'recovery.saleRules', { methods: ['AUCTION', 'QUOTES', 'OWN_STOCK'], minBidders: 3, connectedBuyers: 'NEVER' }, note);
+    await updateSetting(db, md, 'recovery.proceedsOrder', 'PENAL_INTEREST_PRINCIPAL', note);
+    await updateSetting(db, md, 'recovery.afterSale', { surplusRefundDays: 7, shortfall: 'MD_DECIDES' }, note);
     const oh = who.s2!.actor;
     const [oldest] = await db.select({ id: loans.id, subHead: loans.subHead }).from(loans).where(and(ne(loans.status, 'CLOSED'), eq(loans.type, 'GOLD'))).orderBy(loans.loanDate).limit(1);
     if (oldest) {
