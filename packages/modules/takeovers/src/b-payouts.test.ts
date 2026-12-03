@@ -118,6 +118,8 @@ describe('track B main path', () => {
     const [m] = await t.db.select().from(moneyAtRisk).where(eq(moneyAtRisk.takeoverId, takeoverId));
     expect(m!.id).toBe(done.moneyAtRiskId);
     expect(m!.amountPaise).toBe(5_050_000n);
+    // Money at risk counts from the back-dated day (back-out interest, overdue alerts).
+    expect(todayIST(m!.openedAt)).toBe(addDays(todayIST(), -1));
     expect((await t.db.select().from(takeovers).where(eq(takeovers.id, takeoverId)))[0]!.status).toBe('PAID');
     // DV 5.090: the customer's acknowledgement is queued once every approved lender is paid; it renders from the MD's wording.
     const jobs = await t.db.select().from(documentJobs).where(eq(documentJobs.sourceId, takeoverId));
@@ -138,7 +140,8 @@ describe('track B main path', () => {
     expect(kinds).toContain('takeover.lenderDelay');
     expect(kinds).not.toContain('takeover.lawyerLetter');
     const [m2] = await t.db.select().from(moneyAtRisk).where(eq(moneyAtRisk.takeoverId, takeoverId));
-    expect(m2!.escalationLevel).toBe(3);
+    // Money at risk counts from the back-dated payment (yesterday midday): 42–66 h open here, by the hour the test runs.
+    expect(m2!.escalationLevel).toBeGreaterThanOrEqual(3);
 
     const tile = await moneyAtRiskTile(t.db, md.actor, later);
     expect(tile.count).toBe(1);
