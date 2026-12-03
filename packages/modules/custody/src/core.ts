@@ -214,7 +214,8 @@ export async function recordCustodyEventInTx(
   const place = placeAfter(draft.to, toKind);
   const mismatch = !cmp.withinTolerance || mismatchNote !== null;
   // Stage 5: a matching delivery to the new lender releases the lot (a mismatch freezes it instead, at the lender's side).
-  const released = draft.kind === 'RELEASE_TO_LENDER' && !mismatch && !lot.frozen ? { status: 'RELEASED' as const } : {};
+  // Stage 6 · E2: so does a matching delivery to the buyer of recovered gold.
+  const released = (draft.kind === 'RELEASE_TO_LENDER' || draft.kind === 'RELEASE_TO_BUYER') && !mismatch && !lot.frozen ? { status: 'RELEASED' as const } : {};
   await tx.update(goldLots).set({ ...place, ...released, lastEventSeq: seq, version: sql`${goldLots.version} + 1` }).where(eq(goldLots.id, lot.id));
 
   let freezeId: string | null = null;
@@ -452,6 +453,15 @@ let deliveryRecorder: DeliveryRecorder | null = null;
 export function registerDeliveryRecorder(fn: DeliveryRecorder): void {
   deliveryRecorder = fn;
 }
+/** Stage 6 · E2: what a received RECOVERY_SALE_DELIVERY does to the sale (registered by @mmgc/collection). */
+let buyerDeliveryRecorder: DeliveryRecorder | null = null;
+export function registerBuyerDeliveryRecorder(fn: DeliveryRecorder): void {
+  buyerDeliveryRecorder = fn;
+}
+export async function recordBuyerDelivery(tx: Tx, actor: Actor, input: { lotId: string; handoverId: string }): Promise<void> {
+  if (!buyerDeliveryRecorder) throw new Error('recordBuyerDelivery: no recorder is registered (registerBuyerDeliveryRecorder)');
+  await buyerDeliveryRecorder(tx, actor, input);
+}
 export async function recordFundingDelivery(tx: Tx, actor: Actor, input: { lotId: string; handoverId: string }): Promise<void> {
   if (!deliveryRecorder) throw new Error('recordFundingDelivery: no delivery recorder is registered (registerDeliveryRecorder)');
   await deliveryRecorder(tx, actor, input);
@@ -572,5 +582,5 @@ export async function custodyConsistencyViolations(db: DbOrTx): Promise<Consiste
 export function partyAtLot(lot: LockedLot, staffAtLocation: string | null): CustodyParty {
   if (lot.location === 'COUNTER' || lot.location === 'LOCKER') return { kind: 'LOCATION', locationId: lot.locationId, staffId: staffAtLocation };
   if (lot.location === 'STAFF') return { kind: 'STAFF', locationId: null, staffId: lot.holderStaffId };
-  return { kind: lot.location === 'CUSTOMER' || lot.location === 'EXTERNAL_LENDER' ? lot.location : 'INSTITUTION', locationId: null, staffId: null };
+  return { kind: lot.location === 'CUSTOMER' || lot.location === 'EXTERNAL_LENDER' || lot.location === 'EXTERNAL_BUYER' ? lot.location : 'INSTITUTION', locationId: null, staffId: null };
 }

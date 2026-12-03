@@ -5,7 +5,7 @@ import { useTranslations } from 'next-intl';
 import { Alert, Button, Field, Input, Select, Textarea } from '@mmgc/ui';
 import { useFormAction } from '@/components/use-form-action';
 import { IDLE, type ActionState } from '@/lib/action-state';
-import { approveRecoverySaleAction, openRecoveryCaseAction, recordRecoverySaleAction, recordRecoveryStepAction, recordRecoveryValuationAction } from './actions';
+import { approveRecoverySaleAction, handOverToBuyerAction, openRecoveryCaseAction, recordRecoverySaleAction, recordRecoveryStepAction, recordRecoveryValuationAction } from './actions';
 
 function useForm(action: typeof openRecoveryCaseAction) {
   const f = useFormAction(action, IDLE as ActionState);
@@ -155,6 +155,27 @@ export function RecoverySaleForm({ caseId, methods, minBidders, connectedAllowed
       <p className="text-xs text-muted">{t('warning')}</p>
       {f.banner}
       <Button type="submit" variant="danger" disabled={f.pending}>{t('submit')}</Button>
+    </form>
+  );
+}
+
+/** DV 4.158: the holder starts the gold's hand-over to the buyer; the chosen person records the buyer's receipt on their phone. */
+export function HandOverToBuyerForm({ caseId, saleId, receivers }: { caseId: string; saleId: string; receivers: { id: string; name: string }[] }) {
+  const t = useTranslations('recovery.sale.delivery');
+  const f = useForm(handOverToBuyerAction);
+  if (f.state.status === 'ok') return <Alert tone="ok">{f.state.message}</Alert>;
+  return (
+    <form method="post" onSubmit={f.onSubmit} className="space-y-3">
+      <input type="hidden" name="caseId" value={caseId} />
+      <input type="hidden" name="saleId" value={saleId} />
+      <Field label={t('receiver')} htmlFor="rd-rcv" hint={t('receiverHint')} error={f.err('receiverStaffId')}>
+        <Select id="rd-rcv" name="receiverStaffId" required defaultValue="">
+          <option value="" disabled>{t('choose')}</option>
+          {receivers.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+        </Select>
+      </Field>
+      {f.banner}
+      <Button type="submit" disabled={f.pending}>{t('start')}</Button>
     </form>
   );
 }

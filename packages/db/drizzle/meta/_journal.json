@@ -316,6 +316,13 @@
       "when": 1796308973668,
       "tag": "0044_stage6_recovery_sale",
       "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1796309795209,
+      "tag": "0045_stage6_recovery_delivery",
+      "breakpoints": true
     }
   ]
 }

@@ -447,7 +447,8 @@
     "STAFF": "With a staff member",
     "INSTITUTION": "At an institution",
     "CUSTOMER": "With the customer",
-    "EXTERNAL_LENDER": "With the new lender"
+    "EXTERNAL_LENDER": "With the new lender",
+    "EXTERNAL_BUYER": "With the buyer of recovered gold"
   },
   "testMethod": {
     "TOUCHSTONE": "touchstone",
