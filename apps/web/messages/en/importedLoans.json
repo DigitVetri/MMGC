@@ -38,7 +38,7 @@
   "raised": "Request {ref} sent. Another MD confirms it.",
   "correction": {
     "title": "Correct the opening balance from Excel",
-    "desc": "If the Excel figures were wrong, ask for a correction. Another MD approves it; then apply it here. The interest on the corrected balance follows the MD’s setting.",
+    "desc": "If the Excel figures were wrong, ask for a correction. An MD (not the person who asked) approves it; then apply it here. The interest on the corrected balance follows the MD’s setting.",
     "directionLegend": "What was wrong",
     "direction": {
       "UP": "The opening balance was too low: increase it",

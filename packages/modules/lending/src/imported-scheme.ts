@@ -8,19 +8,22 @@
 // Product owner, 2 Dec 2026: every old loan is imported; until an MD assigns its scheme, nothing is processed on it
 // (servicing-state assertServiceable refuses with a plain message); an easy "Assign scheme" from the loan and a list of
 // loans waiting for a scheme, with a link to create the scheme when it does not exist yet. Each loan shows a suggestion,
-// never applied by itself: until the AI suggester is wired (Stage 10, `registerSchemeSuggester` — it needs an AI purpose
-// the DB does not have yet, see the track report), the suggestion is the one ready scheme of the loan's company whose
-// monthly rate equals the Excel rate (`rateMatchSuggestion`). Nothing here calls an AI.
+// never applied by itself: the page passes an AI suggester when the AI is configured (`aiSchemeSuggester`); without
+// one, or when the AI fails or is slow, the suggestion is the one ready scheme of the loan's company whose monthly rate
+// equals the Excel rate (`rateMatchSuggestion`). Final review P-I5: the suggester is an argument (never a process-wide
+// global, so each MD's AI calls are logged under that MD), the listing waits at most SUGGEST_BUDGET_MS for it, and AI
+// answers are kept for the day per company + Excel rate + scheme set.
 import { z } from 'zod';
 import {
   and, asc, concerns, customerEvents, customers, eq, inArray, isNull, loanEvents, loans, requests, schemeVersions, schemes, type DbOrTx,
 } from '@mmgc/db';
 import {
-  OPENING_ANCHORS, SchemeConfigError, assertBookableSchemeConfig, importedSchemeAssignRequestDataSchema, parseStoredSchemeConfig,
+  OPENING_ANCHORS, SchemeConfigError, assertBookableSchemeConfig, importedSchemeAssignRequestDataSchema, parseStoredSchemeConfig, todayIST,
 } from '@mmgc/domain';
 import {
   ConflictError, ForbiddenError, NotFoundError, ValidationError, assertCan, branchScope, can, createActionItem, parseInput, recordAudit, toAuditJson, type Actor,
 } from '@mmgc/platform';
+import { WITHDRAWN_APPROVAL_MESSAGE, closeToCompleteItem } from '@mmgc/workflow';
 
 export interface ImportedLoanRow {
   loanId: string;
@@ -52,12 +55,19 @@ export interface SchemeSuggestion {
   why: string;
 }
 
-/** Stage 10 plugs an AI suggester in here (FakeAiProvider in tests). Default: the rate match below. */
+/** A scheme suggester (the AI one: aiSchemeSuggester). Passed to listImportedLoansWithoutScheme; default: the rate match. */
 export type SchemeSuggester = (loan: { loanId: string; concernId: string; sheetRateBpsPerMonth: number | null; principalPaise: bigint }) => Promise<SchemeSuggestion | null>;
-let suggester: SchemeSuggester | null = null;
-export function registerSchemeSuggester(fn: SchemeSuggester | null): void {
-  suggester = fn;
-}
+
+/** The longest the imported-loans list waits for suggestions in all; a slower one shows the rate match (P-I5). */
+export const SUGGEST_BUDGET_MS = 8_000;
+const TIMED_OUT = Symbol('timed out');
+const beforeDeadline = <T>(p: Promise<T>, deadline: number): Promise<T | typeof TIMED_OUT> => {
+  const left = deadline - Date.now();
+  if (left <= 0) return Promise.resolve(TIMED_OUT);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([p, new Promise<typeof TIMED_OUT>((r) => { timer = setTimeout(() => r(TIMED_OUT), left); })])
+    .finally(() => clearTimeout(timer));
+};
 
 export const IMPORTED_MESSAGES = {
   notImported: 'Only an imported loan is given a scheme this way.',
@@ -66,8 +76,14 @@ export const IMPORTED_MESSAGES = {
   anchor: 'Choose where interest after the import counts its months from',
 } as const;
 
-/** importedLoans.assignScheme: imported OPEN loans without a scheme yet. */
-export async function listImportedLoansWithoutScheme(db: DbOrTx, actor: Actor): Promise<ImportedLoanRow[]> {
+/**
+ * importedLoans.assignScheme: imported OPEN loans without a scheme yet. `opts.suggester` (the AI) proposes each loan's
+ * scheme; the list waits for it at most `opts.budgetMs` (SUGGEST_BUDGET_MS) in all, then shows the rate match.
+ */
+export async function listImportedLoansWithoutScheme(
+  db: DbOrTx, actor: Actor, opts: { suggester?: SchemeSuggester | null; budgetMs?: number } = {},
+): Promise<ImportedLoanRow[]> {
+  const suggester = opts.suggester ?? null;
   assertCan(actor, 'importedLoans.assignScheme');
   const scope = branchScope(actor, 'importedLoans.assignScheme');
   const rows = await db.select({
@@ -82,25 +98,31 @@ export async function listImportedLoansWithoutScheme(db: DbOrTx, actor: Actor): 
   const ids = rows.map((r) => r.loanId);
   const reqs = ids.length === 0 ? [] : await db.select({ id: requests.id, ref: requests.ref, status: requests.status, loanId: requests.loanId, data: requests.data })
     .from(requests)
-    .where(and(eq(requests.type, 'IMPORTED_SCHEME_ASSIGN'), inArray(requests.loanId, ids), inArray(requests.status, ['PENDING', 'RETURNED', 'COMPLETED'])));
+    .where(and(eq(requests.type, 'IMPORTED_SCHEME_ASSIGN'), inArray(requests.loanId, ids), inArray(requests.status, ['PENDING', 'RETURNED', 'COMPLETED']), isNull(requests.withdrawnAt)));
   const schemesOf = new Map<string, Awaited<ReturnType<typeof assignableSchemes>>>();
-  const out: ImportedLoanRow[] = [];
-  for (const r of rows) {
-    if (!suggester && !schemesOf.has(r.concernId)) schemesOf.set(r.concernId, await assignableSchemes(db, actor, r.concernId));
+  for (const r of rows) if (!schemesOf.has(r.concernId)) schemesOf.set(r.concernId, await assignableSchemes(db, actor, r.concernId));
+  // The suggester's answers, all at once (it keeps one call per company + Excel rate), within one overall time budget.
+  const deadline = Date.now() + (opts.budgetMs ?? SUGGEST_BUDGET_MS);
+  const suggested = suggester
+    ? await Promise.all(rows.map((r) => beforeDeadline(
+      suggester({ loanId: r.loanId, concernId: r.concernId, sheetRateBpsPerMonth: r.sheetRateBpsPerMonth, principalPaise: r.principalPaise })
+        .catch(() => null),
+      deadline,
+    )))
+    : rows.map(() => TIMED_OUT);
+  return rows.map((r, i) => {
     const req = reqs.find((q) => q.loanId === r.loanId);
     const d = req ? importedSchemeAssignRequestDataSchema.safeParse(req.data) : null;
-    out.push({
+    const ai = suggested[i];
+    return {
       ...r,
       pendingRequestId: req && req.status !== 'COMPLETED' ? req.id : null,
       request: req && d?.success
         ? { id: req.id, ref: req.ref, status: req.status, schemeId: d.data.schemeId, schemeVersion: d.data.schemeVersion, openingAnchor: d.data.openingAnchor }
         : null,
-      suggestion: suggester
-        ? await suggester({ loanId: r.loanId, concernId: r.concernId, sheetRateBpsPerMonth: r.sheetRateBpsPerMonth, principalPaise: r.principalPaise })
-        : rateMatchSuggestion(r.sheetRateBpsPerMonth, schemesOf.get(r.concernId) ?? []),
-    });
-  }
-  return out;
+      suggestion: ai !== TIMED_OUT && ai !== undefined ? ai : rateMatchSuggestion(r.sheetRateBpsPerMonth, schemesOf.get(r.concernId) ?? []),
+    };
+  });
 }
 
 /** The gold schemes an imported loan of `concernId` may be given: each scheme's latest version, bookable or not (shown why). */
@@ -110,10 +132,25 @@ export async function assignableSchemes(db: DbOrTx, actor: Actor, concernId: str
 }
 
 /**
+ * P-I5: AI answers kept for the day per company + Excel rate + ready scheme set (code@version), across page renders, so a
+ * re-render after an assignment does not ask the AI again. Only answers (not failures) are kept; bounded in size.
+ */
+const AI_DAY_CACHE = new Map<string, SchemeSuggestion | null>();
+const AI_DAY_CACHE_MAX = 2_000;
+/** Test support: forget the day's AI answers. */
+export function clearSchemeSuggestionCache(): void {
+  AI_DAY_CACHE.clear();
+}
+
+/** At most this many AI calls at once from one listing (the rest wait their turn). */
+const AI_CONCURRENCY = 3;
+
+/**
  * H (controller 3 Dec, A's NEEDS_CONTEXT 1): the AI scheme suggester — `suggest` is the AI layer's suggestScheme (the
- * web passes it; lending does not depend on @mmgc/ai). Only the Excel rate, the principal and the company's active, ready
- * schemes are sent (no name, no CID). Same concern + Excel rate → one call (memo for this suggester). A code not offered,
- * an AI failure or no fit → the rate-match hint. A suggestion only: never applied, never pre-selected.
+ * web passes it, bound to the MD viewing the page; lending does not depend on @mmgc/ai). Only the Excel rate, the
+ * principal and the company's active, ready schemes are sent (no name, no CID). Same concern + Excel rate → one call
+ * (memo for this suggester, and the day cache). A code not offered, an AI failure or no fit → the rate-match hint. A
+ * suggestion only: never applied, never pre-selected.
  */
 export function aiSchemeSuggester(
   db: DbOrTx,
@@ -121,25 +158,43 @@ export function aiSchemeSuggester(
     => Promise<{ schemeCode: string | null; reason: string; confidence: number }>,
 ): SchemeSuggester {
   const memo = new Map<string, Promise<SchemeSuggestion | null>>();
+  let running = 0;
+  const waiting: (() => void)[] = [];
+  const slot = async () => {
+    if (running >= AI_CONCURRENCY) await new Promise<void>((r) => waiting.push(r));
+    running += 1;
+  };
+  const release = () => {
+    running -= 1;
+    waiting.shift()?.();
+  };
   return (loan) => {
     const key = `${loan.concernId}:${loan.sheetRateBpsPerMonth ?? 'none'}`;
     if (!memo.has(key)) {
       memo.set(key, (async () => {
         const ready = (await goldSchemesOf(db, loan.concernId)).filter((x) => x.active && x.bookable);
         if (ready.length === 0) return null;
+        const dayKey = `${todayIST()}|${key}|${ready.map((x) => `${x.code}@${x.schemeVersion}`).join(',')}`;
+        if (AI_DAY_CACHE.has(dayKey)) return AI_DAY_CACHE.get(dayKey)!;
+        await slot();
         try {
           const r = await suggest({
             sheetRateBpsPerMonth: loan.sheetRateBpsPerMonth, principalPaise: loan.principalPaise.toString(),
             schemes: ready.map((x) => ({ code: x.code, name: x.name, monthlyRateBps: x.monthlyRateBps })),
           }, loan.loanId);
           const hit = ready.find((x) => x.code === r.schemeCode);
-          if (hit) {
-            return { schemeId: hit.schemeId, schemeVersion: hit.schemeVersion, why: `AI suggestion: ${hit.code} (${hit.name}, version ${hit.schemeVersion}) — ${r.reason}` };
-          }
+          const answer = hit
+            ? { schemeId: hit.schemeId, schemeVersion: hit.schemeVersion, why: `AI suggestion: ${hit.code} (${hit.name}, version ${hit.schemeVersion}) — ${r.reason}` }
+            : rateMatchSuggestion(loan.sheetRateBpsPerMonth, ready);
+          if (AI_DAY_CACHE.size >= AI_DAY_CACHE_MAX) AI_DAY_CACHE.clear();
+          AI_DAY_CACHE.set(dayKey, answer);
+          return answer;
         } catch {
-          // The AI is a hint: on any failure the rate match below is shown (the call is logged by the AI layer).
+          // The AI is a hint: on any failure the rate match is shown (the call is logged by the AI layer); not kept.
+          return rateMatchSuggestion(loan.sheetRateBpsPerMonth, ready);
+        } finally {
+          release();
         }
-        return rateMatchSuggestion(loan.sheetRateBpsPerMonth, ready);
       })());
     }
     return memo.get(key)!;
@@ -175,9 +230,9 @@ async function goldSchemesOf(db: DbOrTx, concernId: string) {
 }
 
 /**
- * The suggestion shown until the AI suggester exists: the one active, ready (bookable) scheme whose monthly rate equals
- * the Excel rate. None when the Excel has no rate, or when no scheme or more than one matches (the MD chooses). A hint
- * only — the MD still picks the scheme and the anchor, and a second MD confirms.
+ * The rate-match suggestion, shown when no AI is configured and as the AI's fallback (failure, no fit, too slow): the
+ * one active, ready (bookable) scheme whose monthly rate equals the Excel rate. None when the Excel has no rate, or when
+ * no scheme or more than one matches (the MD chooses). A hint only — the MD still picks the scheme and the anchor.
  */
 export function rateMatchSuggestion(
   sheetRateBpsPerMonth: number | null,
@@ -267,6 +322,8 @@ export async function applyImportedScheme(db: DbOrTx, actor: Actor, input: unkno
     if (!r || r.type !== 'IMPORTED_SCHEME_ASSIGN') throw new NotFoundError('This request was not found.');
     if (r.raisedBy !== actor.staffId && !can(actor, 'importedLoans.assignScheme', { branchId: r.branchId })) throw new ForbiddenError();
     if (r.status !== 'COMPLETED') throw new ConflictError('A second MD has not confirmed this scheme yet.');
+    if (r.withdrawnAt) throw new ConflictError(WITHDRAWN_APPROVAL_MESSAGE);
+    await closeToCompleteItem(tx, r.id, actor.staffId); // P-I2: the raiser's "carry it out" item
     const d = importedSchemeAssignRequestDataSchema.parse(r.data);
     const [l] = await tx.select().from(loans).where(eq(loans.id, d.loanId)).for('update');
     if (!l) throw new NotFoundError('This loan was not found.');

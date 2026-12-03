@@ -8,7 +8,8 @@ import { accountCode } from '@mmgc/domain';
 import { SettingNotSetError } from '@mmgc/platform';
 import { decideStep } from '@mmgc/workflow';
 import {
-  aiSchemeSuggester, assignImportedScheme, assignableSchemes, listImportedLoansWithoutScheme, rateMatchSuggestion, registerSchemeSuggester,
+  aiSchemeSuggester, assignImportedScheme, assignableSchemes, clearSchemeSuggestionCache, listImportedLoansWithoutScheme, rateMatchSuggestion,
+  type SchemeSuggester,
 } from './imported-scheme';
 import { completeOpeningCorrection, requestOpeningCorrection } from './opening-correction';
 import { quotePayment, takePayment } from './payments';
@@ -74,12 +75,57 @@ describe('the AI scheme suggestion (H, controller 3 Dec: suggestion only)', () =
   });
 });
 
+describe('final review P-I5: the suggester is an argument, time-boxed, and its AI answers kept for the day', () => {
+  it('two MDs listing at once: each listing’s suggester (and so each AI call’s logged actor) is that MD’s own', async () => {
+    const { loanId } = await importedLoan(t.db, w);
+    const calls: string[] = [];
+    const as = (who: string): SchemeSuggester => async () => {
+      calls.push(who);
+      await new Promise((r) => setTimeout(r, 50));
+      return { schemeId: w.scheme.schemeId, schemeVersion: 1, why: `for ${who}` };
+    };
+    const [a, b] = await Promise.all([
+      listImportedLoansWithoutScheme(t.db, w.md.actor, { suggester: as(w.md.id) }),
+      listImportedLoansWithoutScheme(t.db, w.md2.actor, { suggester: as(w.md2.id) }),
+    ]);
+    expect(a.find((r) => r.loanId === loanId)!.suggestion?.why).toBe(`for ${w.md.id}`);
+    expect(b.find((r) => r.loanId === loanId)!.suggestion?.why).toBe(`for ${w.md2.id}`);
+    expect(new Set(calls)).toEqual(new Set([w.md.id, w.md2.id]));
+  });
+
+  it('a hanging suggester does not hold the list beyond its budget: the rate match is shown instead', async () => {
+    const { loanId } = await importedLoan(t.db, w);
+    const started = Date.now();
+    const rows = await listImportedLoansWithoutScheme(t.db, w.md.actor, { suggester: () => new Promise(() => {}), budgetMs: 300 });
+    expect(Date.now() - started).toBeLessThan(5_000);
+    // The test scheme is 3% a month, the sheet 2%: the rate match has no hint.
+    expect(rows.find((r) => r.loanId === loanId)!.suggestion).toBeNull();
+  });
+
+  it('a second listing the same day reuses the AI answer (no new call) — also through a new suggester', async () => {
+    clearSchemeSuggestionCache();
+    let calls = 0;
+    const suggest = async (input: { schemes: { code: string }[] }) => { calls += 1; return { schemeCode: input.schemes[0]!.code, reason: 'Same band', confidence: 0.9 }; };
+    const loan = { loanId: crypto.randomUUID(), concernId: w.concernId, sheetRateBpsPerMonth: 245, principalPaise: 1n };
+    const first = await aiSchemeSuggester(t.db, suggest)(loan);
+    const again = await aiSchemeSuggester(t.db, suggest)({ ...loan, loanId: crypto.randomUUID() });
+    expect(again).toEqual(first);
+    expect(calls).toBe(1);
+    // A failure is not kept: the next listing asks again.
+    let failing = 0;
+    const down = async () => { failing += 1; throw new Error('AI down'); };
+    const other = { ...loan, sheetRateBpsPerMonth: 246 };
+    await aiSchemeSuggester(t.db, down)(other);
+    await aiSchemeSuggester(t.db, down)(other);
+    expect(failing).toBe(2);
+  });
+});
+
 describe('assigning a scheme to an imported loan', () => {
   it('lists the loan, refuses servicing until then; ONE MD assigns (scheme + anchor, no default) and it applies at once; every MD is told', async () => {
     const { loanId } = await importedLoan(t.db, w);
-    registerSchemeSuggester(async (l) => ({ schemeId: w.scheme.schemeId, schemeVersion: 1, why: `Sheet rate ${l.sheetRateBpsPerMonth} bps` }));
-    const listed = (await listImportedLoansWithoutScheme(t.db, w.md.actor)).find((r) => r.loanId === loanId)!;
-    registerSchemeSuggester(null);
+    const suggester: SchemeSuggester = async (l) => ({ schemeId: w.scheme.schemeId, schemeVersion: 1, why: `Sheet rate ${l.sheetRateBpsPerMonth} bps` });
+    const listed = (await listImportedLoansWithoutScheme(t.db, w.md.actor, { suggester })).find((r) => r.loanId === loanId)!;
     expect(listed).toMatchObject({ principalPaise: 5_000_000n, interestPaise: 120_000n, asOf: '2026-10-31', pendingRequestId: null, sheetRateBpsPerMonth: 200 });
     expect(listed.suggestion?.why).toBe('Sheet rate 200 bps');
     await expect(quotePayment(t.db, w.ops.actor, { loanId, amountPaise: '1000' })).rejects.toThrow(SERVICING_MESSAGES.schemeNotAssigned);
