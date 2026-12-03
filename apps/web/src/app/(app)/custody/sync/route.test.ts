@@ -10,6 +10,7 @@ vi.mock('@/server/documents', () => ({ authenticateRoute: vi.fn(async () => auth
 vi.mock('@/server/db', () => ({ getDb: () => ({ db: true }) }));
 const syncFieldActions = vi.hoisted(() => vi.fn());
 vi.mock('@mmgc/custody', () => ({ syncFieldActions }));
+vi.mock('@mmgc/takeovers', () => ({}));
 
 const { POST } = await import('./route');
 const ORIGIN = 'http://localhost:3200';

@@ -19,8 +19,9 @@ import { istTime, withQueue, type FieldSnapshot } from '../_lib/snapshot';
 import { CheckpointForm, type CheckpointKind } from './checkpoint-form';
 import { DeliverForm } from './deliver-form';
 import { ReceiveForm, type ReceiveDraft } from './receive-form';
+import { CollectForm, type CollectDraft } from './collect-form';
 
-type View = { name: 'home' } | { name: 'receive'; handoverId: string } | { name: 'deliver'; lotId: string } | { name: 'checkpoint' };
+type View = { name: 'home' } | { name: 'receive'; handoverId: string } | { name: 'deliver'; lotId: string } | { name: 'checkpoint' } | { name: 'collect'; takeoverId: string };
 
 /** Registers the field service worker and asks it to keep what this visit already loaded (first visit: before it ran). */
 function registerWorker() {
@@ -163,13 +164,18 @@ export function FieldApp({ initial, hasDevice }: { initial: FieldSnapshot; hasDe
   };
 
   const { carried, toReceive } = withQueue(snapshot, queued);
+  // Stage 5: collections from other lenders; one already saved on the phone waits to be sent.
+  const collecting = new Set(queued.filter((a) => a.kind === 'COLLECTION').map((a) => String(a.payload.takeoverId)));
+  const toCollect = snapshot.collections ?? [];
   const canAct = hasDevice && storage === 'READY';
   const goHome = () => { setView({ name: 'home' }); setFormError(null); };
 
   if (view.name !== 'home') {
     const handover = view.name === 'receive' ? toReceive.find((h) => h.handoverId === view.handoverId) : undefined;
     const lot = view.name === 'deliver' ? carried.find((c) => c.lotId === view.lotId) : undefined;
-    const title = handover ? t('receive.title', { lotNo: handover.lotNo }) : lot ? t('deliver.title', { lotNo: lot.lotNo }) : t('checkpoint.title');
+    const collection = view.name === 'collect' ? toCollect.find((c) => c.takeoverId === view.takeoverId) : undefined;
+    const title = handover ? t('receive.title', { lotNo: handover.lotNo }) : lot ? t('deliver.title', { lotNo: lot.lotNo })
+      : collection ? t('collect.title', { ref: collection.ref }) : t('checkpoint.title');
     return (
       <Card>
         <CardHeader title={title} actions={<Button variant="ghost" onClick={goHome}>{t('back')}</Button>} />
@@ -202,7 +208,16 @@ export function FieldApp({ initial, hasDevice }: { initial: FieldSnapshot; hasDe
               }, t('checkpoint.saved'))}
             />
           )}
-          {((view.name === 'receive' && !handover) || (view.name === 'deliver' && !lot)) && <Alert tone="warn">{t('outcomes.empty')}</Alert>}
+          {view.name === 'collect' && collection && (
+            <CollectForm
+              collection={collection} rules={snapshot.rules} busy={busy}
+              onSubmit={(d: CollectDraft) => void enqueue({
+                kind: 'COLLECTION', staffId: snapshot.staffId, payload: d.payload, label: collection.ref,
+                photos: d.photos.map((blob) => ({ blob, lotId: d.lotId, scopeId: collection.takeoverId })),
+              }, t('collect.saved', { ref: collection.ref }))}
+            />
+          )}
+          {((view.name === 'receive' && !handover) || (view.name === 'deliver' && !lot) || (view.name === 'collect' && !collection)) && <Alert tone="warn">{t('outcomes.empty')}</Alert>}
         </CardBody>
       </Card>
     );
@@ -287,6 +302,34 @@ export function FieldApp({ initial, hasDevice }: { initial: FieldSnapshot; hasDe
           </ul>
         </CardBody>
       </Card>
+
+      {toCollect.length > 0 && (
+        <Card>
+          <CardHeader title={t('collect.listTitle')} />
+          <CardBody>
+            <ul className="space-y-3">
+              {toCollect.map((c) => (
+                <li key={c.takeoverId} className="space-y-2 rounded-lg border border-line p-3">
+                  <p className="flex flex-wrap items-baseline justify-between gap-2">
+                    <span className="font-semibold text-ink">{c.lenders.map((l) => l.name).join(', ')}</span>
+                    <span className="text-xs text-muted">{c.ref}</span>
+                  </p>
+                  <p className="text-sm text-muted">{c.lenders.map((l) => [l.branchName, l.town].filter(Boolean).join(', ')).filter(Boolean).join(' · ')}</p>
+                  {c.expectedGrossMg > 0 && <p className="text-sm tabular-nums text-ink">{t('collect.expected', { gross: formatGrams(c.expectedGrossMg) })}</p>}
+                  {collecting.has(c.takeoverId) ? <p className="text-sm text-warn-ink">{t('collect.queued')}</p> : (
+                    <Button
+                      className="w-full sm:w-auto" disabled={!canAct} aria-label={t('collect.startLabel', { ref: c.ref })}
+                      onClick={() => { setFlash(null); setView({ name: 'collect', takeoverId: c.takeoverId }); }}
+                    >
+                      {t('collect.start')}
+                    </Button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </CardBody>
+        </Card>
+      )}
 
       <Card>
         <CardHeader title={t('carried.title')} />

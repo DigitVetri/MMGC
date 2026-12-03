@@ -30,7 +30,7 @@ export interface NewStep {
 
 /** Adds one step and its photos (all or nothing). Returns the stored step. */
 export async function enqueueStep(db: FieldDb, step: NewStep): Promise<QueuedAction> {
-  if (step.kind === 'RECEIVE_HANDOVER' && !step.photos?.length) throw new QueuePhotoError('NONE');
+  if ((step.kind === 'RECEIVE_HANDOVER' || step.kind === 'COLLECTION') && !step.photos?.length) throw new QueuePhotoError('NONE');
   for (const p of step.photos ?? []) {
     if (!(PHOTO_TYPES as readonly string[]).includes(p.blob.type)) throw new QueuePhotoError('TYPE');
     if (p.blob.size > PHOTO_MAX_BYTES) throw new QueuePhotoError('TOO_LARGE');

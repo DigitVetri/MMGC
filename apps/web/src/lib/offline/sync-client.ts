@@ -78,7 +78,8 @@ function wireStep(a: QueuedAction, photoKeys: string[], photosRefused = false) {
   return {
     id: a.id, kind: a.kind, deviceRecordedAt: a.deviceRecordedAt, staffId: a.staffId,
     ...(photosRefused ? { photosRefused: true as const } : {}),
-    payload: a.kind === 'RECEIVE_HANDOVER' ? { ...a.payload, photoKeys: photosRefused ? [] : photoKeys } : a.payload,
+    payload: a.kind === 'RECEIVE_HANDOVER' ? { ...a.payload, photoKeys: photosRefused ? [] : photoKeys }
+      : a.kind === 'COLLECTION' ? { ...a.payload, photoKeys } : a.payload,
   };
 }
 

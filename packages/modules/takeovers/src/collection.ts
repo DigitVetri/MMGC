@@ -1,7 +1,7 @@
 // Stage 5 · C — the runner collects the gold (PDF §7.2 step 4): COLLECTION through the custody kernel — the takeover lot is
 // created owner TAKEOVER, weighed against the receipt gross at takeover.collectionTolerance (the lower of mg and %), and
 // frozen beyond it in the same transaction (OH told). Only after every approved lender is paid and confirmed (DV 5.084).
-import { and, eq, isNull, actionItems, custodyEvents, goldLots, requests, staff, staffRoles, takeoverLenderLoans, takeovers, type DbOrTx, type Tx } from '@mmgc/db';
+import { and, eq, isNull, actionItems, custodyEvents, goldLots, lenders, requests, staff, staffRoles, takeoverLenderLoans, takeovers, type DbOrTx, type Tx } from '@mmgc/db';
 import {
   collectionToleranceMg, custodyPhotoS3Key, geoSchema, todayIST, recordCollectionInputSchema, startCollectionInputSchema, acceptCollectionDifferenceInputSchema,
 } from '@mmgc/domain';
@@ -9,7 +9,7 @@ import { recordCustodyEventInTx } from '@mmgc/custody';
 import { randomUUID } from 'node:crypto';
 import { approvedGoldRatesOn, nextGoldLotNo, stripPhotoMetadata } from '@mmgc/lending';
 import {
-  ConflictError, NotFoundError, ValidationError, assertCan, completeActionItemsByDedupeKey, createActionItem, filesBucket, parseInput, putObject, recordAudit, sniffDocumentMime, type Actor,
+  ConflictError, NotFoundError, ValidationError, assertCan, can, completeActionItemsByDedupeKey, createActionItem, filesBucket, parseInput, putObject, recordAudit, sniffDocumentMime, type Actor,
 } from '@mmgc/platform';
 import { closeToCompleteItem, raiseRequest } from '@mmgc/workflow';
 import { requireTakeoverSetting } from './settings';
@@ -186,4 +186,44 @@ export async function storeCollectionPhoto(
   await putObject(s3, filesBucket(), key, stripPhotoMetadata(input.file.bytes, mime), mime);
   await recordAudit(db, { actorStaffId: actor.staffId, action: 'takeover.collection_photo', entityType: 'takeover', entityId: input.takeoverId, after: { key }, ip: actor.ip });
   return { key };
+}
+
+/** The sync's COLLECTION step (Stage 4 queue): the queued collection recorded with its device time and step id. */
+export async function recordQueuedCollection(tx: Tx, actor: Actor, input: { takeoverId: string; lotId: string; weighedGrossMg: number; photoKeys: string[]; weighedOutside: boolean; geo: unknown; clientActionId: string; deviceRecordedAt: string }): Promise<{ lotId: string; eventId: string; lotNo: string | null }> {
+  const r = await recordCollection(tx, actor, input);
+  const [lot] = await tx.select({ lotNo: goldLots.lotNo }).from(goldLots).where(eq(goldLots.id, r.lotId));
+  return { lotId: r.lotId, eventId: r.eventId, lotNo: lot?.lotNo ?? null };
+}
+
+export interface RunnerCollection {
+  takeoverId: string; ref: string; lenders: { name: string; branchName: string | null; town: string | null; phone: string | null; loanNo: string }[];
+  expectedGrossMg: number; toleranceMg: number | null;
+}
+
+/**
+ * takeover.collect — the collections the runner is sent on (open collectionDue items assigned to them): lender, branch,
+ * town, phone and the expected weight from the receipts. No customer data (the phone keeps this offline).
+ */
+export async function runnerCollections(db: DbOrTx, actor: Actor): Promise<RunnerCollection[]> {
+  if (!can(actor, 'takeover.collect')) return [];
+  const items = await db.select({ entityId: actionItems.entityId }).from(actionItems)
+    .where(and(eq(actionItems.kind, 'takeover.collectionDue'), eq(actionItems.assigneeStaffId, actor.staffId), isNull(actionItems.doneAt)));
+  if (items.length === 0) return [];
+  const tol = await requireTakeoverSetting(db, 'takeover.collectionTolerance').catch(() => null);
+  const out: RunnerCollection[] = [];
+  for (const it of items) {
+    if (!it.entityId) continue;
+    const [t] = await db.select({ id: takeovers.id, ref: takeovers.ref, status: takeovers.status, goldLotId: takeovers.goldLotId }).from(takeovers).where(eq(takeovers.id, it.entityId));
+    if (!t || t.status !== 'PAID' || t.goldLotId) continue;
+    const lines = await db.select({ l: takeoverLenderLoans, name: lenders.name, branchName: lenders.branchName, town: lenders.town, phone: lenders.contactPhone })
+      .from(takeoverLenderLoans).innerJoin(lenders, eq(lenders.id, takeoverLenderLoans.lenderId))
+      .where(and(eq(takeoverLenderLoans.takeoverId, t.id), eq(takeoverLenderLoans.approved, true)));
+    const expectedGrossMg = lines.reduce((a, r) => a + (r.l.grossMg ?? 0), 0);
+    out.push({
+      takeoverId: t.id, ref: t.ref, expectedGrossMg,
+      toleranceMg: tol && expectedGrossMg > 0 ? collectionToleranceMg(expectedGrossMg, tol) : null,
+      lenders: lines.map((r) => ({ name: r.name, branchName: r.branchName, town: r.town, phone: r.phone, loanNo: r.l.lenderLoanNo ?? '—' })),
+    });
+  }
+  return out;
 }

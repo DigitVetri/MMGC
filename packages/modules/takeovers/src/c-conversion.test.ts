@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { takeoverPapersWithUs } from './test-support/checklist';
 import { appraisals, customers, documents, eq, goldLotChanges, goldLots, goldPurchases, goldRates, jewels, loans, moneyAtRisk, payouts, requests, takeoverConversions, takeovers, sql } from '@mmgc/db';
 import { insertTestScheme } from '@mmgc/db/testing';
-import { custodyConsistencyViolations, receiveHandover, startHandover } from '@mmgc/custody';
+import { custodyConsistencyViolations, receiveHandover, startHandover, syncFieldActions } from '@mmgc/custody';
 import { addDays, custodyPhotoS3Key } from '@mmgc/domain';
 import { publishFinalAgreementForTests } from '../../lending/src/test-support/final-agreement';
 import { createTestDb, moveTestGoldLot, type TestDb } from '@mmgc/db/testing';
@@ -22,7 +22,7 @@ import { recordLenderAccount, verifyLenderAccount } from './lender-accounts';
 import { addLenderLoan, getTakeover, startTakeover, submitTakeover } from './takeover';
 import { decideTakeoverLines } from './approval-summary';
 import { checkLenderPayout, prepareLenderPayout, recordLenderConfirmation } from './lender-payouts';
-import { recordCollection, startCollection } from './collection';
+import { recordCollection, runnerCollections, startCollection } from './collection';
 import { startReappraisal } from './reappraisal';
 import { confirmConversion, convertToLoan, convertToSale, quoteConversion } from './conversion';
 import { completeTakeoverLoss, requestTakeoverLoss } from './loss';
@@ -326,6 +326,31 @@ describe('track C: the customer repays after backing out (SL 5#20)', () => {
     expect((await t.db.select().from(goldLots).where(eq(goldLots.id, lotId)))[0]).toMatchObject({ status: 'RELEASED', location: 'CUSTOMER' });
     expect((await t.db.select().from(takeovers).where(eq(takeovers.id, takeoverId)))[0]!.status).toBe('CLOSED');
     expect((await t.db.select().from(moneyAtRisk).where(eq(moneyAtRisk.takeoverId, takeoverId)))[0]!.status).toBe('CLOSED');
+    expect(await custodyConsistencyViolations(t.db)).toEqual([]);
+  });
+});
+
+describe('track C: the runner collects without a signal (Stage 4 queue, COLLECTION step)', () => {
+  it('the queued collection is applied at sync (lot, COLLECTED); sent again it is not applied twice', async () => {
+    const takeoverId = await paidTakeover('OFF-1');
+    const lenderLoanId = ((await t.db.execute(sql`SELECT id FROM takeover_lender_loans WHERE takeover_id = ${takeoverId}`)).rows[0] as { id: string }).id;
+    await recordLenderConfirmation(t.db, acc1.actor, { lenderLoanId, note: null });
+    await startCollection(t.db, ops.actor, { takeoverId, runnerStaffId: runner.id, secondStaffId: null });
+    // The phone's list: the lender and the expected weight, no customer data.
+    const list = await runnerCollections(t.db, runner.actor);
+    expect(list).toEqual([expect.objectContaining({ takeoverId, lenders: [expect.objectContaining({ name: expect.any(String) })] })]);
+    const phone = { ...runner.actor, deviceId: newDeviceId() };
+    const lotId = crypto.randomUUID();
+    const step = {
+      id: crypto.randomUUID(), kind: 'COLLECTION' as const, deviceRecordedAt: new Date(Date.now() - 3_600_000).toISOString(), staffId: runner.id,
+      payload: { takeoverId, lotId, weighedGrossMg: 20_000, photoKeys: [custodyPhotoS3Key(lotId, takeoverId, crypto.randomUUID(), 'image/jpeg')], weighedOutside: false, geo: { status: 'OK', lat: 11.66, lng: 78.15, accuracyM: 10 } },
+    };
+    const first = await syncFieldActions(t.db, phone, { actions: [step] });
+    expect(first.actions[0]).toMatchObject({ result: 'APPLIED' });
+    expect((await t.db.select().from(takeovers).where(eq(takeovers.id, takeoverId)))[0]).toMatchObject({ status: 'COLLECTED', goldLotId: lotId });
+    const again = await syncFieldActions(t.db, phone, { actions: [step] });
+    expect(again.actions[0]).toMatchObject({ result: 'APPLIED' });
+    expect((await t.db.execute(sql`SELECT count(*)::int AS n FROM custody_events WHERE lot_id = ${lotId}`)).rows[0]).toEqual({ n: 1 });
     expect(await custodyConsistencyViolations(t.db)).toEqual([]);
   });
 });

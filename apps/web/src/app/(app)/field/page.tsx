@@ -9,7 +9,7 @@ import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
 import { toSnapshot } from './_lib/snapshot';
 import { FieldApp } from './_components/field-app';
-import { TakeoverCollectionCard } from './_components/takeover-collection-card';
+import { runnerCollections } from '@mmgc/takeovers';
 
 export const dynamic = 'force-dynamic';
 
@@ -26,12 +26,11 @@ export default async function Page() {
     );
   }
   const work = await fieldWork(getDb(), user.actor);
+  const collections = await runnerCollections(getDb(), user.actor);
   return (
     <div className="mx-auto max-w-2xl space-y-4">
       <PageHeader title={t('title')} subtitle={t('subtitle')} />
-      <FieldApp initial={toSnapshot(work)} hasDevice={Boolean(user.actor.deviceId)} />
-      {/* Stage 5 (C): collect gold from another lender. */}
-      <TakeoverCollectionCard actor={user.actor} />
+      <FieldApp initial={toSnapshot(work, collections)} hasDevice={Boolean(user.actor.deviceId)} />
     </div>
   );
 }
