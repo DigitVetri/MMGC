@@ -483,3 +483,29 @@ describe('servicing engine properties', () => {
       }));
   });
 });
+
+describe('regression: a re-priced history rounds one unit lower than when it was settled (CI seed 1747153692)', () => {
+  it('a 1-paisa rounding over-settlement is folded, never refused', () => {
+    // ₹1 at 0.01 % a month, penal 0.5 % after a 30-day tenure, PER_STATEMENT paisa rounding (half up), a part month
+    // charged as a full month. On 2 Mar the exact interest + penal is 41/75 paise → rounded once: 1 paisa, paid with the
+    // principal. On 31 Mar the same history prices March by days: exactly less than 1 paisa was charged, so 1 settled
+    // − exact < 1 unit — a rounding difference only: nothing is due, and no error.
+    const c = schemeConfigV2Schema.parse({
+      schemaVersion: 2, interestBasis: 'MONTHLY_RATE', rateBps: 1, dayCount: 'LOAN_DAY_CHARGED_ASOF_NOT', monthlyToDaily: 'DIV_30', annualToDaily: null,
+      minimumDays: 0, graceDays: 0, penalRateBps: 50, penalBasis: 'PRINCIPAL', penalStart: 'AFTER_TENURE_END', penalFrom: 'DUE_DATE',
+      partMonthAsFull: { thresholdDays: 1 }, partMonthCharge: 'ONE_MONTH_AT_MONTHLY_RATE', partMonthAppliesOn: 'ANY_SETTLEMENT', partMonthAfterByDays: null,
+      monthCounting: 'CALENDAR_FROM_LOAN_DATE', interestDueCycle: { kind: 'DAYS', days: 1 }, firstStubCycle: null, roundingMode: 'PAISA',
+      roundingTieBreak: 'HALF_UP', roundingApplies: 'PER_STATEMENT', allocationOrder: ['PENAL', 'PRINCIPAL', 'INTEREST'], loanPerGramPaise: { 916: '500000' },
+      maxLtvBps: 7500, tenure: { unit: 'DAYS', count: 30 }, minAmountPaise: null, maxAmountPaise: null, emiMethod: null,
+    });
+    const s = stored(c);
+    const o: ServicingOptions = { partMonthAfterByDays: 'MONTH_COSTS_ONE_MONTH' };
+    const b = new Book();
+    b.disburse('2024-01-01', 100n);
+    const due = servicingDues(b.events, s, '2024-03-02', o);
+    expect([due.principalPaise, due.interestDuePaise, due.penalDuePaise]).toEqual([100n, 1n, 0n]);
+    b.pay('2024-03-02', { interest: 1n, penal: 0n, principal: 100n }, { excess: 0n });
+    const later = servicingDues(b.events, s, '2024-03-31', o);
+    expect([later.principalPaise, later.interestDuePaise, later.penalDuePaise, later.totalPaise]).toEqual([0n, 0n, 0n, 0n]);
+  });
+});
