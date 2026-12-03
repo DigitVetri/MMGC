@@ -24,9 +24,10 @@ import { duesProviderFor, planPayment } from './dues-provider';
 import { emiSettlementDues } from './emi-loans';
 
 import { stripPhotoMetadata } from './photo-image';
+import { dayLabel } from './appraisal';
 import {
-  SERVICING_MESSAGES, assertServiceable, engine, goldDues, goldEngineState, loanDuesFromEngine, nextEventSeq, openingBalancePosted, planGoldPayment,
-  postingContext, recogniseInterestInTx, servicingLoan, type ServicingLoan,
+  SERVICING_MESSAGES, assertServiceable, engine, goldDues, goldEngineState, liveEvents, loanDuesFromEngine, loanEventsOf, nextEventSeq, openingBalancePosted,
+  planGoldPayment, postingContext, recogniseInterestInTx, servicingLoan, type ServicingLoan,
 } from './servicing-state';
 import type { LoanDues, PaymentQuote, PaymentSplitPlan, PostedPayment, ReceiptRow } from './types-3b';
 
@@ -52,6 +53,16 @@ export const PAYMENT_MESSAGES = {
   backdateMoved:
     'What the loan owed on that date changed since the back-dated payment was approved (a later change on the loan). Raise a new back-dated payment request.',
   proof: 'The payment proof was not uploaded for this loan by you. Upload it again.',
+  /** Final review C-1: a back-dated payment is never slipped in before something recorded later (refuse, never re-allocate). */
+  /** Final review I-17: reversing a payment never leaves later payments with splits made on it (refuse, never re-allocate). */
+  reverseLater: 'Payments or changes were recorded on this loan after this payment. Reverse them first (the latest first), then this one.',
+  /** Final review I-5: no service undoes a closing (its approval rule is a PO question), so the message says so. */
+  reverseClosed: 'This loan is closed, and a closing cannot be undone in the system yet, so its payments cannot be reversed. Tell an MD.',
+  /** Final review C-4: the jewels were released against this payment. */
+  reverseReleased:
+    'Jewels were released from this loan after this payment (part release). The payment cannot be reversed once the jewels are released: ask an MD what to do.',
+  backdateLater: (date: string) =>
+    `Payments or changes were recorded on this loan after ${date}. Reverse them first, post the back-dated payment, then record them again.`,
 } as const;
 
 const expectedSplitSchema = z.object({
@@ -178,6 +189,27 @@ async function assertReadyForMoney(db: DbOrTx, l: ServicingLoan): Promise<void> 
   if (l.source === 'IMPORT' && !(await openingBalancePosted(db, l.id))) throw new ConflictError(SERVICING_MESSAGES.openingNotPosted);
 }
 
+/**
+ * Final review C-1: a back-dated payment is planned on the dues as of its own date, which cannot see anything dated
+ * later — so it is refused while the loan has any event in force (not reversed) dated after that date.
+ */
+async function assertNothingRecordedAfter(db: DbOrTx, l: ServicingLoan, businessDate: string): Promise<void> {
+  if (liveEvents(await loanEventsOf(db, l.id)).some((e) => e.eventDate > businessDate)) {
+    throw new ConflictError(PAYMENT_MESSAGES.backdateLater(dayLabel(businessDate)));
+  }
+}
+
+/** Belt and braces (C-1): after a back-dated PAYMENT event is written, the loan must still be readable as of today. */
+async function assertReadableToday(tx: Tx, l: ServicingLoan, today: string, businessDate: string): Promise<void> {
+  try {
+    if (l.type === 'GOLD') goldDues(await goldEngineState(tx, l), today, 'ORDINARY');
+    else await duesProviderFor(l.type)(tx, l.id, today);
+  } catch (e) {
+    if (e instanceof ValidationError && e.message === SERVICING_MESSAGES.eventsUnreadable) throw new ConflictError(PAYMENT_MESSAGES.backdateLater(dayLabel(businessDate)));
+    throw e;
+  }
+}
+
 // ---------------------------------------------------------------- quote
 
 /** payments.post: dues + the split plan + explain for `{ loanId, amountPaise, businessDate? }` (read-only). */
@@ -226,10 +258,12 @@ async function receivingAccount(tx: DbOrTx, l: ServicingLoan, mode: PaymentMode,
 /** Where a loan's payment proofs are stored; the prefix links a proof to its loan. */
 export const paymentProofPrefix = (customerId: string, loanId: string) => `vault/customers/${customerId}/payment-proofs/${loanId}/`;
 
-async function assertPaymentProof(tx: DbOrTx, actor: Actor, l: ServicingLoan, documentId: string): Promise<void> {
+async function assertPaymentProof(
+  tx: DbOrTx, actor: Actor, l: ServicingLoan, documentId: string, opts: { uploadedBy?: string } = {},
+): Promise<void> {
   const [doc] = await tx.select({ type: documents.type, customerId: documents.customerId, s3Key: documents.s3Key, uploadedBy: documents.uploadedBy })
     .from(documents).where(eq(documents.id, documentId));
-  const ok = doc && doc.type === 'PAYMENT_PROOF' && doc.customerId === l.customerId && doc.uploadedBy === actor.staffId
+  const ok = doc && doc.type === 'PAYMENT_PROOF' && doc.customerId === l.customerId && doc.uploadedBy === (opts.uploadedBy ?? actor.staffId)
     && doc.s3Key.startsWith(paymentProofPrefix(l.customerId, l.id));
   if (!ok) throw new ValidationError(PAYMENT_MESSAGES.proof, { proofDocumentId: PAYMENT_MESSAGES.proof });
   const [used] = await tx.select({ id: payments.id }).from(payments).where(and(eq(payments.proofDocumentId, documentId), isNull(payments.reversedByRequestId)));
@@ -292,6 +326,7 @@ export async function postPaymentInTx(tx: Tx, actor: Actor, input: unknown): Pro
   const l = await servicingLoan(tx, v.loanId, { lock: true });
   assertLoanInScope(actor, l);
   await assertReadyForMoney(tx, l);
+  if (backdate) await assertNothingRecordedAfter(tx, l, businessDate);
 
   const amountPaise = BigInt(v.amountPaise);
   if (v.mode === 'CASH') {
@@ -306,7 +341,16 @@ export async function postPaymentInTx(tx: Tx, actor: Actor, input: unknown): Pro
       .where(and(sql`upper(${payments.reference}) = ${reference}`, isNull(payments.reversedByRequestId), sql`${payments.mode} <> 'CASH'`)).limit(1);
     if (used) throw new ValidationError(PAYMENT_MESSAGES.referenceUsed, { reference: PAYMENT_MESSAGES.referenceUsed });
   }
-  if (v.proofDocumentId) await assertPaymentProof(tx, actor, l, v.proofDocumentId);
+  // Final review m-A3: a back-dated payment carries the proof its request was raised with (checked then, against its
+  // raiser); a different one sent now is refused.
+  let proofDocumentId = v.proofDocumentId ?? null;
+  if (backdate) {
+    if (proofDocumentId !== null && proofDocumentId !== backdate.data.proofDocumentId) throw new ValidationError(PAYMENT_MESSAGES.backdateMismatch);
+    proofDocumentId = backdate.data.proofDocumentId;
+    if (proofDocumentId) await assertPaymentProof(tx, actor, l, proofDocumentId, { uploadedBy: backdate.request.raisedBy });
+  } else if (proofDocumentId) {
+    await assertPaymentProof(tx, actor, l, proofDocumentId);
+  }
 
   const excessChoice = backdate ? backdate.data.excessChoice : v.excessChoice ?? null;
   const creditBefore = await creditBalance(tx, l.customerId, l.concernId);
@@ -349,10 +393,11 @@ export async function postPaymentInTx(tx: Tx, actor: Actor, input: unknown): Pro
     loanId: l.id, seq: await nextEventSeq(tx, l.id), kind: 'PAYMENT', eventDate: businessDate, principalPaise: ev.principalPaise,
     interestPaise: ev.interestPaise, payload: ev.payload as Record<string, unknown>, createdBy: actor.staffId,
   }).returning({ id: loanEvents.id });
+  if (backdate) await assertReadableToday(tx, l, today, businessDate);
   try {
     await tx.insert(payments).values({
       id: paymentId, receiptNo, concernId: l.concernId, loanId: l.id, customerId: l.customerId, branchId: l.branchId, businessDate, mode: v.mode,
-      reference, proofDocumentId: v.proofDocumentId ?? null, amountPaise, interestPaise: b.interestPaise, penalPaise: b.penalPaise,
+      reference, proofDocumentId, amountPaise, interestPaise: b.interestPaise, penalPaise: b.penalPaise,
       principalPaise: b.principalPaise, feesPaise: b.feesPaise, excessPaise: b.excessPaise, excessHandling: b.excessPaise > 0n ? excessChoice : null,
       receivedBy: actor.staffId, backdateRequestId: backdate?.request.id ?? null, loanEventId: event!.id, ledgerTransactionId: posted.transactionId,
       recognitionTransactionId: recognised.transactionIds[0] ?? null,
@@ -490,7 +535,12 @@ export async function requestBackdatedPayment(db: DbOrTx, actor: Actor, input: u
     const l = await servicingLoan(tx, v.loanId);
     if (!can(actor, 'payments.backdate.request', { branchId: l.branchId })) throw new NotFoundError(SERVICING_MESSAGES.notFound);
     await assertReadyForMoney(tx, l);
+    await assertNothingRecordedAfter(tx, l, v.businessDate);
     const reference = referenceOf(v.mode, v.reference);
+    if (v.proofDocumentId) {
+      if (v.mode === 'CASH') throw new ValidationError(PAYMENT_MESSAGES.proof, { proofDocumentId: PAYMENT_MESSAGES.proof });
+      await assertPaymentProof(tx, actor, l, v.proofDocumentId);
+    }
     if (v.mode === 'CASH' && BigInt(v.amountPaise) >= await cashBlockAt(tx)) {
       throw new ValidationError(`Cash receipts must be below ${formatINR(await cashBlockAt(tx))}.`, { mode: 'Take it by UPI or bank transfer' });
     }
@@ -537,6 +587,9 @@ export async function requestPaymentReversal(db: DbOrTx, actor: Actor, input: un
     const [p] = await tx.select().from(payments).where(eq(payments.id, v.paymentId));
     if (!p || !can(actor, 'payments.reverse.request', { branchId: p.branchId })) throw new NotFoundError('This payment was not found.');
     if (p.reversedByRequestId) throw new ConflictError('This payment has already been reversed.');
+    const [loan] = await tx.select({ status: loans.status }).from(loans).where(eq(loans.id, p.loanId));
+    if (loan?.status === 'CLOSED') throw new ConflictError(PAYMENT_MESSAGES.reverseClosed);
+    await assertNothingAfterPayment(tx, p.loanId, p.loanEventId);
     const data = paymentReversalRequestDataSchema.parse({ paymentId: p.id, loanId: p.loanId, reason: v.reason });
     try {
       const r = await tx.transaction((sp) => raiseRequest(sp, actor, { type: 'PAYMENT_REVERSAL', customerId: p.customerId, amountPaise: null, loanId: p.loanId, data }));
@@ -549,6 +602,19 @@ export async function requestPaymentReversal(db: DbOrTx, actor: Actor, input: un
 }
 
 const requestIdSchema = z.object({ requestId: uuid }).strict();
+
+/**
+ * Final review I-17 / C-4: a payment is reversed only while nothing in force follows it on the loan — the splits of
+ * later payments were made with it (answer 1.1), and a part release after it was allowed because of it.
+ */
+async function assertNothingAfterPayment(db: DbOrTx, loanId: string, loanEventId: string): Promise<void> {
+  const events = await loanEventsOf(db, loanId);
+  const target = events.find((e) => e.id === loanEventId);
+  if (!target) return;
+  const after = liveEvents(events).filter((e) => e.seq > target.seq);
+  if (after.some((e) => e.kind === 'PART_RELEASE')) throw new ConflictError(PAYMENT_MESSAGES.reverseReleased);
+  if (after.length > 0) throw new ConflictError(PAYMENT_MESSAGES.reverseLater);
+}
 
 /**
  * The approved (COMPLETED) PAYMENT_REVERSAL `{ requestId }`: REVERSAL event + ledger reverse of the payment's postings +
@@ -571,7 +637,8 @@ export async function reversePayment(db: DbOrTx, actor: Actor, input: unknown): 
     if (!p || p.loanId !== d.loanId) throw new NotFoundError('This payment was not found.');
     if (p.reversedByRequestId) throw new ConflictError('This payment has already been reversed.');
     const l = await servicingLoan(tx, p.loanId, { lock: true });
-    if (l.status === 'CLOSED') throw new ConflictError('This loan is closed. Reverse its closure first, then this payment.');
+    if (l.status === 'CLOSED') throw new ConflictError(PAYMENT_MESSAGES.reverseClosed);
+    await assertNothingAfterPayment(tx, l.id, p.loanEventId);
     const today = todayIST();
     // REVERSAL event first (the receipt mark needs it), then the mark.
     const [ev] = await tx.insert(loanEvents).values({
@@ -607,6 +674,8 @@ export async function reversePayment(db: DbOrTx, actor: Actor, input: unknown): 
         ledgerTransactionId: ids.find((_, i) => originals[i]!.kind === 'PAYMENT') ?? null, note: `Payment ${p.receiptNo} reversed`, createdBy: actor.staffId,
       });
     }
+    // Final review m-A5: the credit this payment left is gone — its "use or refund the credit" item closes with it.
+    await completeActionItemsByDedupeKey(tx, `payments.creditHeld:${p.id}`, actor.staffId);
     await tx.insert(customerEvents).values({
       customerId: p.customerId, kind: 'PAYMENT_REVERSED', actorStaffId: actor.staffId, entityType: 'payment', entityId: p.id,
       summary: toAuditJson({ receiptNo: p.receiptNo, subHead: l.subHead, amountPaise: p.amountPaise, ref: r.ref }) as Record<string, unknown>,

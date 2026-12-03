@@ -13,7 +13,7 @@ import type { LoanPageData } from '@mmgc/lending';
 import { Alert, Badge, Field, Input, Money, Select, Textarea, buttonClass } from '@mmgc/ui';
 import { getDb } from '@/server/db';
 import { ActionForm } from '../../payments/_components/action-form';
-import { PaymentForm } from '../../payments/_components/payment-form';
+import { PaymentForm, ProofField } from '../../payments/_components/payment-form';
 import {
   applyOpeningCorrectionAction, postBackdatedAction, requestBackdateAction, requestOpeningCorrectionAction,
 } from '../../payments/actions';
@@ -106,6 +106,8 @@ export async function PaymentPanel({ actor, page }: { actor: Actor; page: LoanPa
               </Field>
               <Field label={t('form.referenceOptional')} htmlFor="bd-ref" hint={t('form.referenceHint')}><Input id="bd-ref" name="reference" autoComplete="off" /></Field>
             </div>
+            {/* Final review m-A3: the proof of a UPI / bank payment travels with the request to the posted payment. */}
+            <ProofField loanId={loan.id} inputId="bd-proof" />
             <Field label={t('backdate.reason')} htmlFor="bd-reason"><Textarea id="bd-reason" name="reason" required /></Field>
           </ActionForm>
         </details>

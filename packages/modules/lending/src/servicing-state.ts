@@ -99,6 +99,15 @@ export async function loanEventsOf(db: DbOrTx, loanId: string): Promise<(LoanEve
   }).from(loanEvents).where(eq(loanEvents.loanId, loanId)).orderBy(asc(loanEvents.seq));
 }
 
+/**
+ * The events still in force: neither a REVERSAL nor reversed by one (the engine leaves both out the same way). Final
+ * review C-1 / I-17 / C-4: back-dating and reversal refuse when one of these comes after the payment.
+ */
+export function liveEvents<T extends { id: string; kind: string; payload: unknown }>(events: readonly T[]): T[] {
+  const reversed = new Set(events.filter((e) => e.kind === 'REVERSAL').map((e) => (e.payload as { reversesEventId?: string } | null)?.reversesEventId));
+  return events.filter((e) => e.kind !== 'REVERSAL' && !reversed.has(e.id));
+}
+
 /** The next free seq of the loan's events (the loan row is locked by the caller). */
 export async function nextEventSeq(db: DbOrTx, loanId: string): Promise<number> {
   const [r] = await db.select({ max: sql<number | null>`max(${loanEvents.seq})` }).from(loanEvents).where(eq(loanEvents.loanId, loanId));
@@ -155,7 +164,9 @@ export interface GoldEngineState {
 /** The engine's inputs for a gold loan. */
 export async function goldEngineState(db: DbOrTx, l: ServicingLoan): Promise<GoldEngineState> {
   if (l.type !== 'GOLD') throw new ValidationError('Only a gold loan is serviced by the gold servicing engine.');
-  const [scheme, events] = await Promise.all([pinnedScheme(db, l), loanEventsOf(db, l.id)]);
+  // Final review m-A4: one after the other — inside a transaction `db` is one connection (pg 9 refuses overlap).
+  const scheme = await pinnedScheme(db, l);
+  const events = await loanEventsOf(db, l.id);
   return { loan: l, events, scheme, opts: servicingOptions(l), order: [...scheme.config.allocationOrder] };
 }
 

@@ -13,7 +13,7 @@ const withIdempotency = vi.hoisted(() => vi.fn());
 vi.mock('@mmgc/platform', async (orig) => ({ ...(await orig<typeof import('@mmgc/platform')>()), withIdempotency }));
 const wf = vi.hoisted(() => ({ cancelRequest: vi.fn(), closeRequest: vi.fn(), getRequest: vi.fn() }));
 vi.mock('@mmgc/workflow', async (orig) => ({ ...(await orig<typeof import('@mmgc/workflow')>()), ...wf }));
-const lending = vi.hoisted(() => ({ cancelGoldLoanRequest: vi.fn(), closeGoldLoanRequest: vi.fn() }));
+const lending = vi.hoisted(() => ({ cancelGoldLoanRequest: vi.fn(), closeGoldLoanRequest: vi.fn(), closePurchaseRequest: vi.fn() }));
 vi.mock('@mmgc/lending', async (orig) => ({ ...(await orig<typeof import('@mmgc/lending')>()), ...lending }));
 
 const { cancelAction, closeAction } = await import('./actions');
@@ -30,7 +30,7 @@ function form() {
 }
 
 beforeEach(() => {
-  for (const f of [withIdempotency, wf.cancelRequest, wf.closeRequest, wf.getRequest, lending.cancelGoldLoanRequest, lending.closeGoldLoanRequest]) f.mockReset();
+  for (const f of [withIdempotency, wf.cancelRequest, wf.closeRequest, wf.getRequest, lending.cancelGoldLoanRequest, lending.closeGoldLoanRequest, lending.closePurchaseRequest]) f.mockReset();
   withIdempotency.mockImplementation(async (_db: unknown, _a: unknown, _k: string, _n: string, run: (tx: unknown) => Promise<unknown>) => run({ fake: 'tx' }));
 });
 

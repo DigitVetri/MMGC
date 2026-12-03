@@ -552,8 +552,11 @@ function interestLines(ctx: Ctx, ie: InterestEnd): RawLine[] {
   const months = monthsFor(ctx, ie);
   const lines = buildLines(ctx, 'INTEREST', ctx.s, ie.end, (x) => rat(interestBaseAt(ctx, x)), cuts, ctx.c.rateBps, months);
   // I-5: each split increase on its own line to the end of the part month that was already charged without it.
+  // Final review m-G3: priced as its own part month — never with the by-days discount the earlier principal had in that
+  // month (it was not lent then).
+  const splitMonths = months.map(({ byDaysUntil: _b, ...m }) => m);
   for (const sp of ctx.splits) {
-    for (const l of buildLines(ctx, 'INTEREST', Math.max(sp.from, ctx.s), Math.min(sp.to, ie.end), () => rat(sp.delta), cuts, ctx.c.rateBps, months)) {
+    for (const l of buildLines(ctx, 'INTEREST', Math.max(sp.from, ctx.s), Math.min(sp.to, ie.end), () => rat(sp.delta), cuts, ctx.c.rateBps, splitMonths)) {
       l.prefix = `On the ${formatINR(sp.delta)} added on ${formatDay(sp.on)} (its own line to the end of the part month already charged before it): `;
       lines.push(l);
     }
@@ -757,6 +760,8 @@ export function computeServicing(tl: AccrualTimeline, c: SchemeConfigV2, asOf: s
   //     Up: added interest due on the correction date (no penal). Down: a credit of that interest on that date.
   const catchUpAdded: { day: number; val: Rational }[] = [];
   const catchUpCredits: Settlement[] = [];
+  /** Final review m-G2: each catch-up credit's exact value (PER_STATEMENT: priced from the one rounded total, step 5). */
+  const catchUpCreditExacts: { settlement: Settlement; exact: Rational }[] = [];
   for (const cu of [...(tl.catchUps ?? [])].filter((x) => dayNo(x.date) <= A).sort((p, q) => dayNo(p.date) - dayNo(q.date) || p.seq - q.seq)) {
     const d = dayNo(cu.date);
     const up = cu.deltaPaise > 0n;
@@ -776,10 +781,12 @@ export function computeServicing(tl: AccrualTimeline, c: SchemeConfigV2, asOf: s
       const exact = sumR(xs.map((l) => exactOf(l)));
       const credit = scope === 'PER_STATEMENT' ? roundR(exact, c.roundingMode, c.roundingTieBreak) : xs.reduce((t, l) => t + amountOf(ctx, l), 0n);
       const how = xs.map((l) => formulaOf(ctx, l, amountOf(ctx, l), exactOf(l))).join('; ');
-      catchUpCredits.push({
+      const settlement: Settlement = {
         date: cu.date, seq: cu.seq, kind: 'ADJUSTMENT', interestPaise: credit, penalPaise: 0n, principalPaise: 0n,
         label: `Interest on the ${formatINR(amount)} taken off the opening principal, for the days before the correction, credited (${how})`,
-      });
+      };
+      catchUpCredits.push(settlement);
+      catchUpCreditExacts.push({ settlement, exact });
     }
   }
   // Interest cycles (each falls due on its due date), then the open cycle (not yet due).
@@ -957,6 +964,17 @@ export function computeServicing(tl: AccrualTimeline, c: SchemeConfigV2, asOf: s
   // 5. Totals. PER_STATEMENT rounds once and shows the difference as a ROUNDING line; the difference is folded into
   //    interest (controller decision, 3a) so principal + interest + penal = total exactly.
   const exactTotal = sumR(exacts);
+  // m-G2 (3.5: rounding once on the total): a catch-up credit is the difference the exact credit makes to the ONE
+  // rounded total — round(T − credits before) − round(T − credits up to it) — never rounded on its own.
+  if (scope === 'PER_STATEMENT' && catchUpCreditExacts.length > 0) {
+    let taken: Rational = ZERO;
+    for (const x of catchUpCreditExacts) {
+      if (dayNo(x.settlement.date) > A) continue;
+      const before = roundR(subR(exactTotal, taken), c.roundingMode, c.roundingTieBreak);
+      taken = addR(taken, x.exact);
+      x.settlement.interestPaise = before - roundR(subR(exactTotal, taken), c.roundingMode, c.roundingTieBreak);
+    }
+  }
   const sumKind = (k: AccrualLineKind[]) => lines.filter((l) => k.includes(l.kind)).reduce((t, l) => t + l.amountPaise, 0n);
   let interestCharged = sumKind(['INTEREST', 'MINIMUM_DAYS']) + addedInterest;
   const penalCharged = sumKind(['PENAL']);
@@ -980,11 +998,20 @@ export function computeServicing(tl: AccrualTimeline, c: SchemeConfigV2, asOf: s
   const penalPaid = settlements.reduce((t, x) => t + x.penalPaise, 0n);
   let interestPaise = interestCharged - interestPaid;
   let penalPaise = penalCharged - penalPaid;
+  // Final review m-G1: the fold is for rounding only — less than one rounding unit. More than that settled in one
+  // bucket is an over-settlement (e.g. a payment slipped in before a later one): refused, never hidden in the other.
+  const unit = c.roundingMode === 'PAISA' ? 1n : 100n;
+  const overSettled = () => new LoanEventError('More interest was settled on this loan than it was ever charged. Reverse the later payment first'
+    + (tl.catchUps?.some((x) => x.deltaPaise < 0n) || tl.changes.some((x) => x.recordedOn !== undefined && x.deltaPaise < 0n)
+      ? ' (an opening-balance correction down credits interest that was already paid: that excess is the customer’s, as credit or a refund).'
+      : '.'));
   if (interestPaise < 0n) {
+    if (-interestPaise >= unit) throw overSettled();
     penalPaise += interestPaise;
     interestPaise = 0n;
   }
   if (penalPaise < 0n) {
+    if (-penalPaise >= unit) throw overSettled();
     interestPaise += penalPaise;
     penalPaise = 0n;
   }

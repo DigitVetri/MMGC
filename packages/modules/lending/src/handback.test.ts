@@ -132,3 +132,35 @@ describe('closure slip data', () => {
       .rejects.toThrow(/not found/);
   });
 });
+
+describe('final review I-6: the slips add exactly the payments the closure / part release names', () => {
+  const pay = (loanId: string, interest: bigint, principal: bigint) => t.db.transaction((tx) => fakePostPaymentInTx(tx as Tx, w.acc1.actor, {
+    loanId, amountPaise: (interest + principal).toString(), mode: 'CASH', reference: null, proofDocumentId: null, excessChoice: null,
+    expectedSplit: { interestPaise: interest.toString(), penalPaise: '0', principalPaise: principal.toString(), feesPaise: '0', excessPaise: '0' },
+  }));
+  it('a morning payment, then the closing: the closure slip shows only the closing payment and its receipt', async () => {
+    const { quoteClosing } = lending;
+    const l = await bookedLoan(t.db, w, 5);
+    const morning = await pay(l.loanId, 45_000n, 500_000n);
+    const q = await quoteClosing(t.db, w.ops.actor, { loanId: l.loanId });
+    const r = await closeLoan(t.db, w.ops.actor, { loanId: l.loanId, expectedTotalPaise: q.totalPaise.toString(), mode: 'CASH' });
+    const d = await closingDocumentData(t.db, { kind: 'CLOSURE_SLIP', sourceType: 'loan_event', sourceId: r.closureEventId, loanId: l.loanId, createdAt: new Date() });
+    expect(d.amountSettledPaise).toBe(q.totalPaise);
+    expect(d.receiptNos).toHaveLength(1);
+    expect(d.receiptNos).not.toContain(morning.receiptNo);
+  });
+  it('a ₹0 part release after a same-day payment: no payment is printed as paid for the release', async () => {
+    const l = await bookedLoan(t.db, w, 5);
+    await pay(l.loanId, 45_000n, 3_000_000n); // principal ₹60,000: the chain kept covers it, releasing the ring needs ₹0
+    const { requestId } = await requestPartRelease(t.db, w.ops.actor, { loanId: l.loanId, jewelIds: [l.ringId], expectedRequiredPaise: '0' });
+    const [rq] = await t.db.select({ version: requests.version }).from(requests).where(eq(requests.id, requestId));
+    await decideStep(t.db, w.oh.actor, { requestId, expectedVersion: rq!.version, decision: 'APPROVE' });
+    const done = await completePartRelease(t.db, w.ops.actor, {
+      requestId, expectedRequiredPaise: '0', payment: null, referencePhotoKeys: [`vault/gold-lots/${l.lotId}/part-release/${requestId}/${randomUUID()}.jpg`],
+    });
+    expect(done.paymentId).toBeNull();
+    const slip = await closingDocumentData(t.db, { kind: 'PART_RELEASE_SLIP', sourceType: 'loan_event', sourceId: done.partReleaseEventId, loanId: l.loanId, createdAt: new Date() });
+    expect(slip.amountSettledPaise).toBe(0n);
+    expect(slip.receiptNos).toEqual([]);
+  });
+});

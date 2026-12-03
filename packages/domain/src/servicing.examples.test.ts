@@ -692,3 +692,55 @@ describe('refusals and records', () => {
     expect(topUpRulesSchema.safeParse({}).success).toBe(false);
   });
 });
+
+describe('final review m-G3: a top-up split line (I-5) is priced as its own part month', () => {
+  const ONE_MONTH = (threshold: number) => ({ monthCounting: 'CALENDAR_FROM_LOAN_DATE' as const, partMonthAsFull: { thresholdDays: threshold },
+    partMonthAppliesOn: 'ANY_SETTLEMENT' as const, partMonthCharge: 'ONE_MONTH_AT_MONTHLY_RATE' as const });
+  it('₹50,000 added on 20 Jan after interest paid by days on 11 Jan (MONTH_COSTS_ONE_MONTH): 12/31 × ₹1,500 = ₹580.65, no by-days discount', () => {
+    const s = S({ ...ONE_MONTH(15), partMonthAfterByDays: 'MONTH_COSTS_ONE_MONTH' });
+    const b = new Book();
+    b.disburse('2026-01-01', LAKH);
+    b.pay('2026-01-11', { interest: 100_000n, penal: 0n, principal: 0n });
+    const before = servicingDues(b.events, s, '2026-01-20');
+    b.topUp('2026-01-20', 5_000_000n, { interest: before.interestDuePaise, penal: 0n }, KEEP); // the principal grows by ₹50,000
+    const d = servicingDues(b.events, s, '2026-01-21');
+    const split = d.accrual.breakdown.find((l) => l.formula.startsWith('On the ₹50,000 added on 20 Jan 2026'));
+    expect(split?.amountPaise).toBe(58_065n);
+  });
+});
+
+describe('final review m-G1 / m-G2: over-settlement is never hidden; a catch-up credit is priced from the one rounded total', () => {
+  it('m-G1: interest over-settled by ₹30 while ₹50 penal is due → refused, not folded into the penal', () => {
+    const b = new Book();
+    b.disburse('2026-01-01', LAKH);
+    const s = S();
+    const d = servicingDues(b.events, s, '2026-01-21');
+    b.pay('2026-01-21', { interest: d.interestDuePaise + 3_000n, penal: 0n, principal: 0n });
+    expect(() => servicingDues(b.events, s, '2026-01-21')).toThrow(/More interest was settled/);
+  });
+  it('m-G2: rounding to the rupee once, CATCH_UP and REDERIVED give the same interest for a correction with paise per day', () => {
+    const o = { openingAnchor: { kind: 'AS_OF_DATE' as const } };
+    const s = S({ roundingMode: 'RUPEE', roundingTieBreak: 'HALF_UP', roundingApplies: 'PER_STATEMENT' });
+    const due = (rule: 'CATCH_UP_DUE_ON_CORRECTION_DATE' | 'REDERIVED_FROM_IMPORT') => {
+      const b = new Book();
+      b.opening('2026-11-01', 8_000_000n, 100_000n);
+      b.correctIn('2026-11-10', { interest: 0n, penal: 0n, principal: 2_000_037n }, rule);
+      return servicingDues(b.events, s, '2026-12-01', o).interestDuePaise;
+    };
+    expect(due('CATCH_UP_DUE_ON_CORRECTION_DATE')).toBe(due('REDERIVED_FROM_IMPORT'));
+  });
+});
+
+describe('final review C-1: why a back-dated payment is refused before a later one', () => {
+  it('planned on its own date (it cannot see a later payment), it settles the same interest twice → the loan is unreadable', () => {
+    const s = S();
+    const b = new Book();
+    b.disburse('2026-01-01', LAKH);
+    const mar = servicingDues(b.events, s, '2026-03-01');
+    b.pay('2026-03-01', { interest: mar.interestDuePaise, penal: 0n, principal: 0n });
+    const feb = servicingDues(b.events.slice(0, 1), s, '2026-02-15');
+    expect(feb.interestDuePaise).toBeGreaterThan(0n);
+    b.pay('2026-02-15', { interest: feb.interestDuePaise, penal: 0n, principal: 0n });
+    expect(() => servicingDues(b.events, s, '2026-03-02')).toThrow(LoanEventError);
+  });
+});

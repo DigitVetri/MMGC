@@ -47,7 +47,9 @@ export async function PaymentRequestSummary({ requestId: _requestId, type, data,
         {row(t('date'), day(d.data.businessDate))}
         {row(t('amount'), <Money paise={d.data.amountPaise} />)}
         {row(t('mode'), `${tp(`modes.${d.data.mode}`)}${d.data.reference ? ` · ${d.data.reference}` : ''}`)}
-        {row(t('split'), <span>{tp('buckets.INTEREST')} <Money paise={q.interestPaise} /> · {tp('buckets.PENAL')} <Money paise={q.penalPaise} /> · {tp('buckets.PRINCIPAL')} <Money paise={q.principalPaise} /></span>)}
+        {row(t('split'), <span>{tp('buckets.INTEREST')} <Money paise={q.interestPaise} /> · {tp('buckets.PENAL')} <Money paise={q.penalPaise} /> · {tp('buckets.PRINCIPAL')} <Money paise={q.principalPaise} />{BigInt(q.feesPaise) > 0n && <> · {tp('buckets.FEES')} <Money paise={q.feesPaise} /></>}</span>)}
+        {/* Final review m-A2: the approver sees the extra money and what the customer chose for it. */}
+        {BigInt(d.data.excessPaise) > 0n && row(tp('buckets.EXCESS'), <span data-testid="backdate-excess"><Money paise={d.data.excessPaise} />{d.data.excessChoice ? ` · ${tp(`form.excess.${d.data.excessChoice}`)}` : ''}</span>)}
         {row(t('reason'), d.data.reason)}
       </>);
     }

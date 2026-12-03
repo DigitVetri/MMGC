@@ -154,6 +154,102 @@ describe('part release: request → approval → completion', () => {
   });
 });
 
+describe('final review C-4: a part-release payment is not reversed once the jewels are released', () => {
+  it('the reversal of the payment made for the release is refused (raising it and carrying it out); the jewels stay released', async () => {
+    const { requestPaymentReversal, reversePayment, PAYMENT_MESSAGES } = await import('./payments');
+    const l = await bookedLoan(t.db, w, 5);
+    // An earlier ordinary payment, reversal raised before the part release (allowed then), carried out after it.
+    const early = await t.db.transaction((tx) => fakePostPaymentInTx(tx as Tx, w.acc1.actor, {
+      loanId: l.loanId, amountPaise: '45000', mode: 'CASH', reference: null, proofDocumentId: null, excessChoice: null,
+      expectedSplit: { interestPaise: '45000', penalPaise: '0', principalPaise: '0', feesPaise: '0', excessPaise: '0' },
+    }));
+    const earlyRev = await requestPaymentReversal(t.db, w.oh.actor, { paymentId: early.paymentId, reason: 'Bounced' });
+    const { requestId } = await requestPartRelease(t.db, w.ops.actor, { loanId: l.loanId, jewelIds: [l.chainId] });
+    await approve(requestId);
+    const done = await completePartRelease(t.db, w.ops.actor, {
+      requestId, expectedRequiredPaise: '5000000', payment: { mode: 'CASH' }, referencePhotoKeys: [photo(l.lotId, requestId)],
+    });
+    expect(done.paymentId).not.toBeNull();
+    await expect(requestPaymentReversal(t.db, w.oh.actor, { paymentId: done.paymentId!, reason: 'The UPI payment bounced' }))
+      .rejects.toThrow(PAYMENT_MESSAGES.reverseReleased);
+    const [er] = await t.db.select({ version: requests.version }).from(requests).where(eq(requests.id, earlyRev.requestId));
+    await decideStep(t.db, w.md.actor, { requestId: earlyRev.requestId, expectedVersion: er!.version, decision: 'APPROVE' });
+    await expect(reversePayment(t.db, w.oh.actor, { requestId: earlyRev.requestId })).rejects.toThrow(PAYMENT_MESSAGES.reverseReleased);
+    const [p] = await t.db.select().from(payments).where(eq(payments.id, early.paymentId));
+    expect(p!.reversedByRequestId).toBeNull();
+  });
+});
+
+describe('final review C-2: a part release and a purchase of the same loan’s gold never overlap', () => {
+  it('an approved part release not yet done at the counter (or one waiting) blocks starting a purchase of the loan’s gold', async () => {
+    const { startPurchase, PURCHASE_GOLD_MESSAGES } = await import('./purchase');
+    const l = await bookedLoan(t.db, w, 5);
+    const { requestId } = await requestPartRelease(t.db, w.ops.actor, { loanId: l.loanId, jewelIds: [l.chainId] });
+    await expect(startPurchase(t.db, w.ops.actor, { source: 'LOAN_LOT', customerId: w.customerId, loanId: l.loanId }))
+      .rejects.toThrow(PURCHASE_GOLD_MESSAGES.partReleaseInFlight);
+    await approve(requestId);
+    await expect(startPurchase(t.db, w.ops.actor, { source: 'LOAN_LOT', customerId: w.customerId, loanId: l.loanId }))
+      .rejects.toThrow(PURCHASE_GOLD_MESSAGES.partReleaseInFlight);
+  });
+
+  it('a purchase in progress blocks raising a part release and completing an approved one (nothing released)', async () => {
+    const { PURCHASE_IN_FLIGHT_MESSAGE } = await import('./part-release');
+    const { goldPurchases: gp, sql: q } = await import('@mmgc/db');
+    const l = await bookedLoan(t.db, w, 5);
+    const { requestId } = await requestPartRelease(t.db, w.ops.actor, { loanId: l.loanId, jewelIds: [l.chainId] });
+    await approve(requestId);
+    // The purchase as if its start had slipped past the start guard (DB guards bypassed for this test row only).
+    await t.db.transaction(async (tx) => {
+      await tx.execute(q`SET LOCAL session_replication_role = replica`);
+      await tx.insert(gp).values({
+        ref: `PUR${String(Math.floor(Math.random() * 900_000) + 100_000)}`, customerId: w.customerId, branchId: w.branchId, source: 'LOAN_LOT',
+        sourceLoanId: l.loanId, lotId: l.lotId, rateDate: todayIST(), valuation: {}, goldValuePaise: 14_400_000n, deductionLines: [], deductionsPaise: 0n,
+        loanSettlementPaise: 9_045_000n, netPayablePaise: 5_355_000n, shortfallPaise: 0n, createdBy: w.ops.id,
+      });
+    });
+    await expect(completePartRelease(t.db, w.ops.actor, {
+      requestId, expectedRequiredPaise: '5045000', payment: { mode: 'CASH' }, referencePhotoKeys: [photo(l.lotId, requestId)],
+    })).rejects.toThrow(PURCHASE_IN_FLIGHT_MESSAGE);
+    expect((await t.db.select().from(jewels).where(eq(jewels.id, l.chainId)))[0]!.releasedAt).toBeNull();
+    expect(await t.db.select().from(payments).where(eq(payments.loanId, l.loanId))).toHaveLength(0);
+    const other = await bookedLoan(t.db, w, 5);
+    await t.db.transaction(async (tx) => {
+      await tx.execute(q`SET LOCAL session_replication_role = replica`);
+      await tx.insert(gp).values({
+        ref: `PUR${String(Math.floor(Math.random() * 900_000) + 100_000)}`, customerId: w.customerId, branchId: w.branchId, source: 'LOAN_LOT',
+        sourceLoanId: other.loanId, lotId: other.lotId, rateDate: todayIST(), valuation: {}, goldValuePaise: 14_400_000n, deductionLines: [], deductionsPaise: 0n,
+        loanSettlementPaise: 9_045_000n, netPayablePaise: 5_355_000n, shortfallPaise: 0n, createdBy: w.ops.id,
+      });
+    });
+    await expect(requestPartRelease(t.db, w.ops.actor, { loanId: other.loanId, jewelIds: [other.chainId] })).rejects.toThrow(PURCHASE_IN_FLIGHT_MESSAGE);
+  });
+});
+
+describe('final review I-7: an opening lot (registered by purity lines) cannot be part-released', () => {
+  it('quote and request are refused in plain words; the closure slip lists the opening lines', async () => {
+    const { OPENING_LOT_PART_RELEASE_MESSAGE } = await import('./part-release');
+    const { goldLotOpenings: o, goldLotOpeningLines: ol, sql: q } = await import('@mmgc/db');
+    const l = await bookedLoan(t.db, w, 5);
+    // The lot as if registered at go-live (rows written directly, DB guards bypassed for this test only).
+    await t.db.transaction(async (tx) => {
+      await tx.execute(q`SET LOCAL session_replication_role = replica`);
+      const [op] = await tx.insert(o).values({
+        loanId: l.loanId, branchId: w.branchId, status: 'CONFIRMED', grossMg: 20_500, netMg: 20_000, jewelCount: 2, photoKeys: ['vault/x.jpg'],
+        registeredBy: w.ops.id, registeredDeviceId: 'device-a-0000000000000000', decidedBy: w.oh.id, decidedAt: new Date(),
+        decidedDeviceId: 'device-b-0000000000000000', lotId: l.lotId,
+      } as never).returning({ id: o.id });
+      await tx.insert(ol).values({ openingId: op!.id, lineNo: 1, purityPpt: 916, grossMg: 20_500, netMg: 20_000, jewelCount: 2, description: 'Chain and ring' });
+      await tx.execute(q`UPDATE jewels SET gold_lot_id = NULL WHERE gold_lot_id = ${l.lotId}`);
+    });
+    await expect(quotePartRelease(t.db, w.ops.actor, { loanId: l.loanId, jewelIds: [l.chainId] })).rejects.toThrow(OPENING_LOT_PART_RELEASE_MESSAGE);
+    await expect(requestPartRelease(t.db, w.ops.actor, { loanId: l.loanId, jewelIds: [l.chainId] })).rejects.toThrow(OPENING_LOT_PART_RELEASE_MESSAGE);
+    const { closeLoan, closingDocumentData } = await import('./index');
+    const r = await closeLoan(t.db, w.ops.actor, { loanId: l.loanId, expectedTotalPaise: '9135000', mode: 'CASH' });
+    const slip = await closingDocumentData(t.db, { kind: 'CLOSURE_SLIP', sourceType: 'loan_event', sourceId: r.closureEventId, loanId: l.loanId, createdAt: new Date() });
+    expect(slip.jewels).toEqual([{ lineNo: 1, description: 'Chain and ring', category: 'OPENING', grossMg: 20_500, netMg: 20_000, purityPpt: 916 }]);
+  });
+});
+
 describe('H: the document outbox', () => {
   it('every document job this file queued is generated by the runner (no kind without a generator, none failing)', async () => {
     const { runDocumentJobs: run } = await import('./index');

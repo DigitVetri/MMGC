@@ -29,8 +29,11 @@ export interface PaymentReceiptData {
   split: { interestPaise: bigint; penalPaise: bigint; feesPaise: bigint; principalPaise: bigint; excessPaise: bigint };
   /** CUSTOMER_CREDIT | REFUND for an excess (MMGC 1.2: the customer's choice), else null. */
   excessHandling: 'CUSTOMER_CREDIT' | 'REFUND' | null;
-  /** The loan right after this payment (the engine's figures as of the receipt date). */
-  balanceAfter: { principalPaise: bigint; interestPaise: bigint; penalPaise: bigint; totalPaise: bigint };
+  /**
+   * The loan right after this payment (the engine's figures as of the receipt date). Final review I-3: an EMI loan
+   * (`emi: true`) has charges and no penal; its total is what it owes now, never a closing amount.
+   */
+  balanceAfter: { principalPaise: bigint; interestPaise: bigint; penalPaise: bigint; feesPaise?: bigint; totalPaise: bigint; emi?: boolean };
   /** The customer's credit in this concern after the payment. */
   creditHeldPaise: bigint;
   /** The loan's next interest due (null when none is scheduled). */
@@ -40,6 +43,23 @@ export interface PaymentReceiptData {
    * or there is nothing due — the receipt then prints `upiQrHint`.
    */
   upiQr: string | null;
+}
+
+/**
+ * Final review I-3: "Loan after this payment". Never a closing amount: the closing (minimum days, foreclosure charge)
+ * is worked out at the counter. Gold: principal, interest, penal; EMI: principal still to repay, interest, charges.
+ */
+export function balanceRows(b: PaymentReceiptData['balanceAfter']): [string, string][] {
+  if (b.emi) {
+    return [
+      ['Principal still to repay', pdfMoney(b.principalPaise)], ['Interest due', pdfMoney(b.interestPaise)], ['Charges due', pdfMoney(b.feesPaise ?? 0n)],
+      ['Total owed after this payment (a foreclosure charge, if any, is extra)', pdfMoney(b.totalPaise)],
+    ];
+  }
+  return [
+    ['Principal', pdfMoney(b.principalPaise)], ['Interest due', pdfMoney(b.interestPaise)], ['Penal interest due', pdfMoney(b.penalPaise)],
+    ['Total owed after this payment (closing charges, if any, are extra)', pdfMoney(b.totalPaise)],
+  ];
 }
 
 const MODE_LABEL: Record<PaymentMode, string> = { CASH: 'Cash', UPI: 'UPI', BANK: 'Bank transfer' };
@@ -133,11 +153,7 @@ export async function renderPaymentReceipt(data: PaymentReceiptData, template: T
   heading(doc, 'How it was used');
   table(doc, [{ header: 'Towards', width: 300 }, { header: 'Amount', width: 140, align: 'right' }], splitRows(data), ['Total', pdfMoney(data.amountPaise)]);
   heading(doc, 'Loan after this payment');
-  fields(doc, [
-    ['Principal', pdfMoney(data.balanceAfter.principalPaise)], ['Interest due', pdfMoney(data.balanceAfter.interestPaise)],
-    ['Penal interest due', pdfMoney(data.balanceAfter.penalPaise)], ['Total to close today', pdfMoney(data.balanceAfter.totalPaise)],
-    ...(data.creditHeldPaise > 0n ? [['Your credit with us', pdfMoney(data.creditHeldPaise)] as [string, string]] : []),
-  ]);
+  fields(doc, [...balanceRows(data.balanceAfter), ...(data.creditHeldPaise > 0n ? [['Your credit with us', pdfMoney(data.creditHeldPaise)] as [string, string]] : [])]);
   if (template) {
     const values = receiptValues(data, o);
     for (const b of templateBlocks(template.body)) {

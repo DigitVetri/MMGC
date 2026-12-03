@@ -174,6 +174,8 @@ export interface LoanSubledger {
   principalPaise: bigint;
   interestReceivablePaise: bigint;
   penalReceivablePaise: bigint;
+  /** Final review m-C2: an EMI loan's charges receivable (0 for gold). */
+  feeReceivablePaise: bigint;
 }
 
 export async function loanSubledger(db: DbOrTx, loan: Pick<ServicingLoan, 'id' | 'concernCode' | 'type'>): Promise<LoanSubledger> {
@@ -181,6 +183,7 @@ export async function loanSubledger(db: DbOrTx, loan: Pick<ServicingLoan, 'id' |
     principalPaise: accountCode.loanPrincipal(loan.concernCode, loan.type),
     interestReceivablePaise: accountCode.interestReceivable(loan.concernCode, loan.type),
     penalReceivablePaise: accountCode.penalReceivable(loan.concernCode, loan.type),
+    feeReceivablePaise: accountCode.feeReceivable(loan.concernCode, loan.type),
   };
   const rows = await db
     .select({
@@ -194,6 +197,7 @@ export async function loanSubledger(db: DbOrTx, loan: Pick<ServicingLoan, 'id' |
   const of = (code: string) => BigInt(rows.find((r) => r.code === code)?.net ?? '0');
   return {
     principalPaise: of(codes.principalPaise), interestReceivablePaise: of(codes.interestReceivablePaise), penalReceivablePaise: of(codes.penalReceivablePaise),
+    feeReceivablePaise: of(codes.feeReceivablePaise),
   };
 }
 
