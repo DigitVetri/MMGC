@@ -71,6 +71,23 @@ test('Operations takes a cash payment: split and explanation first, then the rec
   await expect(page.getByRole('button', { name: 'Ask for the reversal' })).toHaveCount(0);
 });
 
+test('final review P-I4: the "Interest payment" tile finds the loan and takes a payment on it', async ({ page }) => {
+  await loginAs(page, E2E.operations);
+  await page.goto('/loans/new');
+  await page.getByRole('link', { name: 'Interest payment', exact: true }).click();
+  await page.waitForURL('**/payments');
+  const find = page.getByRole('region', { name: 'Take a payment' });
+  await find.getByLabel('Loan number or customer').fill(seed.subHead);
+  await find.getByRole('button', { name: 'Find' }).click();
+  await find.getByRole('link', { name: `Take a payment on ${seed.subHead}` }).click();
+  await page.waitForURL(`**/loans/${seed.loanId}#payment`);
+  const panel = page.getByRole('region', { name: 'Take a payment' });
+  await panel.locator('#pay-amount').fill('1000');
+  await panel.getByRole('button', { name: 'Show the split' }).click();
+  await panel.getByRole('button', { name: 'Confirm and record the payment' }).click();
+  await expect(panel.getByText(/Payment recorded\. Receipt EPAY-R\d+\./)).toBeVisible();
+});
+
 test('An imported loan waits for its scheme: one MD assigns it (suggested, not pre-chosen) and it applies at once; every MD is told', async ({ page }) => {
   await loginAs(page, E2E.md1);
   await page.goto(`/loans/${seed.importedLoanId}`);
