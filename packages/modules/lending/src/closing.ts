@@ -187,8 +187,9 @@ const closeInTxSchema = z.object({
   if (v.reason !== 'RENEWAL' && v.closingRules !== 'APPLY') {
     ctx.addIssue({ code: 'custom', path: ['closingRules'], message: 'A closure or a purchase always follows the closing rules' });
   }
-  if ((v.reason === 'CLOSURE') !== (v.requestId === null)) {
-    ctx.addIssue({ code: 'custom', path: ['requestId'], message: 'A renewal or a purchase names its request; a closure at the counter has none' });
+  // Stage 6 · E2: a recovery sale has no request (the recovery case and its sale name it).
+  if ((v.reason === 'CLOSURE' || v.reason === 'RECOVERY_SALE') !== (v.requestId === null)) {
+    ctx.addIssue({ code: 'custom', path: ['requestId'], message: 'A renewal or a purchase names its request; a closure at the counter or a recovery sale has none' });
   }
 });
 

@@ -205,6 +205,8 @@ export const ACTION_ITEM_KINDS = {
   'collection.marginSettings': { manualDone: false },
   // E2: a recovery case's next step can be recorded now (closes when it is recorded or the case closes).
   'collection.recoveryStep': { manualDone: false },
+  // E2: a recovery sale left a shortfall — the MDs follow it up (legal action, write-off or their decision).
+  'collection.recoveryShortfall': { manualDone: true },
   /** C: a TAKEOVER_LOSS request waits for the MD(s). */
   'takeover.lossToDecide': { manualDone: false },
   /** C: an approved loss is handed to legal recovery (until Stage 6's openRecoveryCaseFromTakeover). */
@@ -363,5 +365,5 @@ export const STAGE5_ACTION_ITEM_KINDS = [
 /** Stage 6 · live gold value. */
 export const STAGE6_ACTION_ITEM_KINDS = [
   'risk.bandTask', 'risk.bandTaskCopy', 'risk.topBand', 'risk.settingsMissing', 'risk.rateMissing', 'risk.valueUnknown', 'risk.bandChanges', 'collection.carriedOver', 'collection.promiseBroken', 'collection.promiseBrokenCopy', 'collection.manyPromises', 'collection.paymentTrace', 'reminders.templateMissing', 'reminders.unsent',
-  'collection.marginApprove', 'collection.marginSend', 'collection.marginNear', 'collection.marginLapsed', 'collection.marginSettings', 'collection.recoveryStep',
+  'collection.marginApprove', 'collection.marginSend', 'collection.marginNear', 'collection.marginLapsed', 'collection.marginSettings', 'collection.recoveryStep', 'collection.recoveryShortfall',
 ] as const satisfies readonly ActionItemKind[];

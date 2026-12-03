@@ -51,6 +51,8 @@ export const LEDGER_TXN_KINDS = [
   'REFUND', 'FEE_CHARGE',
   // Stage 5: pay a lender (Dr TAKEOVER_RECEIVABLE), convert (Cr TAKEOVER_RECEIVABLE), funding repaid; TAKEOVER_LOSS reserved.
   'TAKEOVER_PAYOUT', 'TAKEOVER_CONVERSION', 'TAKEOVER_FUNDING_REPAYMENT', 'TAKEOVER_LOSS',
+  // Stage 6 · E2: the gold sold in recovery — proceeds in, the loan's buckets out, any surplus to the customer payable.
+  'RECOVERY_SALE',
 ] as const;
 
 /**
@@ -63,6 +65,8 @@ export const LEDGER_TXN_KINDS_ONE_PER_SOURCE = [
   'TAKEOVER_PAYOUT', 'TAKEOVER_CONVERSION', 'TAKEOVER_FUNDING_REPAYMENT', 'TAKEOVER_LOSS',
   // Stage 6 · F: a waiver posts once (source = its WAIVER request).
   'WAIVER',
+  // Stage 6 · E2: a recovery sale posts once (source = its recovery_sales row).
+  'RECOVERY_SALE',
 ] as const satisfies readonly LedgerTxnKind[];
 export type LedgerTxnKind = (typeof LEDGER_TXN_KINDS)[number];
 

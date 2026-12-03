@@ -174,7 +174,7 @@ describe('ledger, purchase and vehicles', () => {
     expect(accountCode.penalReceivable('GRC', 'GOLD')).toBe('PENAL_RECEIVABLE:GRC:GOLD');
     expect(accountCode.feeReceivable('GRC', 'BIKE')).toBe('FEE_RECEIVABLE:GRC:BIKE');
     // Stage 5 appended its four takeover kinds after them.
-    expect(LEDGER_TXN_KINDS.slice(-6, -4)).toEqual(['REFUND', 'FEE_CHARGE']);
+    expect(LEDGER_TXN_KINDS.slice(-7, -5)).toEqual(['REFUND', 'FEE_CHARGE']);
   });
   it('purchase deductions: the four MMGC types (1.7), each a % or a fixed amount set by an MD — every line required', () => {
     const all = {

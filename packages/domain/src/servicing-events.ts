@@ -215,7 +215,8 @@ export const RENEWAL_SCHEME_CHOICES = ['ANY_ACTIVE', 'SAME_SCHEME_LATEST_VERSION
 
 // ---------- CLOSURE ----------
 
-export const CLOSURE_REASONS = ['CLOSURE', 'RENEWAL', 'PURCHASE'] as const;
+// Stage 6 · E2: RECOVERY_SALE — the gold sold in recovery settled the loan (no request; the recovery case names the sale).
+export const CLOSURE_REASONS = ['CLOSURE', 'RENEWAL', 'PURCHASE', 'RECOVERY_SALE'] as const;
 export type ClosureReason = (typeof CLOSURE_REASONS)[number];
 
 /**
@@ -300,7 +301,8 @@ export type WaiverPayload = z.infer<typeof waiverPayloadSchema>;
  * row; written with the CLOSURE reason PURCHASE in the same transaction).
  * Columns: principal_paise = split.principalPaise, interest_paise = split.interestPaise.
  */
-export const ADJUSTMENT_IN_REASONS = ['CUSTOMER_CREDIT', 'OPENING_CORRECTION', 'PURCHASE_SETTLEMENT'] as const;
+// Stage 6 · E2: RECOVERY_SALE = the proceeds of the gold sold in recovery (`recoverySaleId`; `requestId` = the sale's id).
+export const ADJUSTMENT_IN_REASONS = ['CUSTOMER_CREDIT', 'OPENING_CORRECTION', 'PURCHASE_SETTLEMENT', 'RECOVERY_SALE'] as const;
 export const adjustmentInPayloadSchema = z.object({
   reason: z.enum(ADJUSTMENT_IN_REASONS),
   requestId: z.uuid(),
@@ -308,6 +310,8 @@ export const adjustmentInPayloadSchema = z.object({
   creditEntryId: z.uuid().nullable(),
   /** The gold_purchases row that settles the loan (PURCHASE_SETTLEMENT only). */
   purchaseId: z.uuid().optional(),
+  /** The recovery_sales row (RECOVERY_SALE only). */
+  recoverySaleId: z.uuid().optional(),
   split: splitSchema,
   /**
    * M2 I-11: an EMI loan's charges (late / bounce) the customer's credit settles — CUSTOMER_CREDIT on a non-gold loan only
@@ -325,6 +329,9 @@ export const adjustmentInPayloadSchema = z.object({
   }
   if ((p.reason === 'PURCHASE_SETTLEMENT') !== (p.purchaseId !== undefined)) {
     ctx.addIssue({ code: 'custom', path: ['purchaseId'], message: 'A purchase settlement names the gold purchase that settles the loan, and only it' });
+  }
+  if ((p.reason === 'RECOVERY_SALE') !== (p.recoverySaleId !== undefined)) {
+    ctx.addIssue({ code: 'custom', path: ['recoverySaleId'], message: 'A recovery-sale settlement names the sale, and only it' });
   }
   if ((p.reason === 'OPENING_CORRECTION') !== (p.correctionInterest !== null)) {
     ctx.addIssue({ code: 'custom', path: ['correctionInterest'], message: 'An opening-balance correction says how interest on the corrected amount is charged, and only it' });

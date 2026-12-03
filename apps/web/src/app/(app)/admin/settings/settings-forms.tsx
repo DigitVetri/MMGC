@@ -763,3 +763,54 @@ export function RecoverySaleApprovalForm({ value, meta }: { value: 'ONE_MD' | 'B
     </Shell>
   );
 }
+
+/** Stage 6 · E2 (6.167 / 6.169 / 6.170 — required): methods, bidders, connected buyers. */
+export function RecoverySaleRulesForm({ value, meta }: { value: { methods: string[]; minBidders: number; connectedBuyers: 'NEVER' | 'BOTH_MDS' } | null; meta: SettingMeta }) {
+  const t = useTranslations('recovery');
+  const methods = ['AUCTION', 'QUOTES', 'OWN_STOCK'] as const;
+  const build = (fd: FormData) => ({ methods: methods.filter((m) => fd.get(`sr-${m}`) === 'on'), minBidders: Number(s(fd, 'srBidders')), connectedBuyers: s(fd, 'srConnected') });
+  return (
+    <Shell settingKey="recovery.saleRules" meta={meta} build={build}>
+      <fieldset className="space-y-1">
+        <legend className="text-sm font-medium">{t('settings.saleRules')}</legend>
+        {value === null && <p className="text-xs text-muted">{t('settings.notSet')}</p>}
+        {methods.map((m) => <label key={m} className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" name={`sr-${m}`} defaultChecked={value?.methods.includes(m) ?? false} /> {t(`sale.methods.${m}`)}</label>)}
+      </fieldset>
+      <Field label={t('settings.minBidders')} htmlFor="sr-bidders"><Input id="sr-bidders" name="srBidders" type="number" min={1} max={50} required className="max-w-32" defaultValue={value?.minBidders ?? ''} /></Field>
+      <fieldset className="space-y-1">
+        <legend className="text-sm font-medium">{t('settings.connectedBuyers')}</legend>
+        <label className="flex min-h-11 items-center gap-2 text-sm"><input type="radio" name="srConnected" value="NEVER" required defaultChecked={value?.connectedBuyers === 'NEVER'} /> {t('settings.NEVER')}</label>
+        <label className="flex min-h-11 items-center gap-2 text-sm"><input type="radio" name="srConnected" value="BOTH_MDS" required defaultChecked={value?.connectedBuyers === 'BOTH_MDS'} /> {t('settings.BOTH_MDS_BUY')}</label>
+      </fieldset>
+    </Shell>
+  );
+}
+
+/** Stage 6 · E2 (6.181 — required): the order the sale money is applied in. */
+export function RecoveryProceedsOrderForm({ value, meta }: { value: string | null; meta: SettingMeta }) {
+  const t = useTranslations('recovery.settings');
+  return (
+    <Shell settingKey="recovery.proceedsOrder" meta={meta} build={(fd) => s(fd, 'rpo')}>
+      <fieldset className="space-y-1">
+        <legend className="text-sm font-medium">{t('proceedsOrder')}</legend>
+        {value === null && <p className="text-xs text-muted">{t('notSet')}</p>}
+        {(['PENAL_INTEREST_PRINCIPAL', 'INTEREST_PENAL_PRINCIPAL', 'PRINCIPAL_INTEREST_PENAL'] as const).map((k) => <label key={k} className="flex min-h-11 items-center gap-2 text-sm"><input type="radio" name="rpo" value={k} required defaultChecked={value === k} /> {t(k)}</label>)}
+      </fieldset>
+    </Shell>
+  );
+}
+
+/** Stage 6 · E2 (6.182 / 6.184 — required): surplus refund days; what follows a shortfall. */
+export function RecoveryAfterSaleForm({ value, meta }: { value: { surplusRefundDays: number; shortfall: 'LEGAL' | 'WRITE_OFF' | 'MD_DECIDES' } | null; meta: SettingMeta }) {
+  const t = useTranslations('recovery.settings');
+  return (
+    <Shell settingKey="recovery.afterSale" meta={meta} build={(fd) => ({ surplusRefundDays: Number(s(fd, 'raDays')), shortfall: s(fd, 'raShort') })}>
+      {value === null && <p className="text-xs text-muted">{t('notSet')}</p>}
+      <Field label={t('surplusDays')} htmlFor="ra-days"><Input id="ra-days" name="raDays" type="number" min={1} max={365} required className="max-w-32" defaultValue={value?.surplusRefundDays ?? ''} /></Field>
+      <fieldset className="space-y-1">
+        <legend className="text-sm font-medium">{t('shortfall')}</legend>
+        {(['LEGAL', 'WRITE_OFF', 'MD_DECIDES'] as const).map((k) => <label key={k} className="flex min-h-11 items-center gap-2 text-sm"><input type="radio" name="raShort" value={k} required defaultChecked={value?.shortfall === k} /> {t(k)}</label>)}
+      </fieldset>
+    </Shell>
+  );
+}

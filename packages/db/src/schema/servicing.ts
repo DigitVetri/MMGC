@@ -126,8 +126,8 @@ export const customerCreditEntries = pgTable(
   },
   (t) => [
     check('customer_credit_entries_delta', sql`${t.deltaPaise} <> 0`),
-    // An excess is held (+); an adjustment or a refund uses credit (−); a reversal undoes either (any sign).
-    check('customer_credit_entries_sign', sql`${t.source} = 'REVERSAL' OR (${t.deltaPaise} > 0) = (${t.source} = 'PAYMENT_EXCESS')`),
+    // An excess or a recovery surplus is held (+); an adjustment or a refund uses credit (−); a reversal undoes either (any sign).
+    check('customer_credit_entries_sign', sql`${t.source}::text = 'REVERSAL' OR (${t.deltaPaise} > 0) = (${t.source}::text IN ('PAYMENT_EXCESS', 'RECOVERY_SURPLUS'))`),
     uniqueIndex('customer_credit_entries_source_once').on(t.source, t.sourceId),
     index('customer_credit_entries_customer_idx').on(t.customerId, t.concernId),
   ],
