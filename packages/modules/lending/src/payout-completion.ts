@@ -2,14 +2,14 @@
 // pays; checkPayout keeps every check it has, then completePayout dispatches by purpose + request type:
 // LOAN_DISBURSAL + GOLD_LOAN → bookGoldLoan (the 3a booking, with the lot-photo choice moved here) · LOAN_DISBURSAL +
 // EMI_LOAN → E bookEmiLoan · TOPUP → B completeTopUp · GOLD_PURCHASE → D completePurchase · REFUND → A completeRefund.
-import { asc, customers, eq, jewels, type Tx } from '@mmgc/db';
-import { goldLoanRequestDataSchema } from '@mmgc/domain';
+import { asc, customers, eq, jewels, type DbOrTx, type Tx } from '@mmgc/db';
+import { emiLoanRequestDataSchema, goldLoanRequestDataSchema, todayIST, topUpRequestDataSchema } from '@mmgc/domain';
 import { NO_FINAL_AGREEMENT_MESSAGE, agreementForBooking } from '@mmgc/pdf';
 import { ValidationError, type Actor } from '@mmgc/platform';
 import { requestTypeEntry } from '@mmgc/workflow';
 import { bookGoldLoan } from './booking';
 import { completeRefund, refundPayoutTerms } from './credit';
-import { bookEmiLoan, emiLoanPayoutTerms } from './emi-loans';
+import { bookEmiLoan, emiLoanPayoutTerms, emiSchemeVersion, scheduleFor } from './emi-loans';
 import { completePurchase, purchasePayoutTerms } from './purchase';
 import { completeTopUp, topUpPayoutTerms } from './topup';
 import type { PayoutCompletion, PayoutCompletionInput, PayoutTerms, RequestRecord } from './types-3b';
@@ -37,6 +37,49 @@ export async function payoutTermsFor(tx: Tx, actor: Actor, r: RequestRecord): Pr
     case 'CREDIT_REFUND': return refundPayoutTerms(tx, actor, r);
     default: throw new ValidationError('This request has no payout.');
   }
+}
+
+export interface PayoutAmountPreview {
+  amountPaise: bigint;
+  deduction: { grossPaise: bigint; interestPaise: bigint; penalPaise: bigint } | null;
+  amountProblem: string | null;
+}
+
+/**
+ * M2 C-6: the amount a request's payout pays, for the prepare queue (read-only; no locks): a top-up pays the approved net
+ * (top-up − interest − penal due, MMGC 1.3 — what topUpPayoutTerms records); an EMI loan pays the principal less the
+ * broken-period interest the scheme deducts, as if paid out today (emiLoanPayoutTerms); every other type pays the
+ * request's amount. Never the gross where the payout is net: Accounts sends what this shows.
+ */
+export async function payoutAmountPreview(
+  db: DbOrTx, r: { type: string; amountPaise: bigint | null; data: unknown },
+): Promise<PayoutAmountPreview> {
+  const gross = r.amountPaise ?? 0n;
+  if (r.type === 'LOAN_TOPUP') {
+    const d = topUpRequestDataSchema.safeParse(r.data);
+    if (!d.success) return { amountPaise: gross, deduction: null, amountProblem: 'This top-up request’s details could not be read.' };
+    const interest = BigInt(d.data.settleInterestPaise);
+    const penal = BigInt(d.data.settlePenalPaise);
+    return {
+      amountPaise: BigInt(d.data.netPayoutPaise), amountProblem: null,
+      deduction: interest === 0n && penal === 0n ? null : { grossPaise: BigInt(d.data.amountPaise), interestPaise: interest, penalPaise: penal },
+    };
+  }
+  if (r.type === 'EMI_LOAN') {
+    const d = emiLoanRequestDataSchema.safeParse(r.data);
+    if (!d.success) return { amountPaise: gross, deduction: null, amountProblem: 'This request’s details could not be read.' };
+    try {
+      const s = await emiSchemeVersion(db, d.data.schemeId, d.data.schemeVersion, d.data.loanType);
+      const principal = BigInt(d.data.amountPaise);
+      const sched = scheduleFor({ principalPaise: principal, disbursedOn: todayIST(), tenureMonths: d.data.tenureMonths, config: s.config });
+      const interest = principal - sched.netDisbursalPaise;
+      return { amountPaise: sched.netDisbursalPaise, amountProblem: null, deduction: interest === 0n ? null : { grossPaise: principal, interestPaise: interest, penalPaise: 0n } };
+    } catch (e) {
+      if (e instanceof ValidationError) return { amountPaise: gross, deduction: null, amountProblem: e.message };
+      throw e;
+    }
+  }
+  return { amountPaise: gross, deduction: null, amountProblem: null };
 }
 
 /**

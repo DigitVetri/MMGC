@@ -97,5 +97,7 @@
   "lotPhotoUploading": "Uploading the photo…",
   "lotPhotosTaken": "{count, plural, one {# photo of the lot added} other {# photos of the lot added}}",
   "lotPhotoFailed": "The photo could not be uploaded. Try again.",
-  "lotPhotoTooLarge": "The photo is larger than 10 MB."
+  "lotPhotoTooLarge": "The photo is larger than 10 MB.",
+  "netLine": "Pay {net}: {gross} less {interest} interest taken off it.",
+  "netLineWithPenal": "Pay {net}: {gross} less {interest} interest and {penal} penal taken off it."
 }
