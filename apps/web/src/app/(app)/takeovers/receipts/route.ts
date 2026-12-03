@@ -1,10 +1,72 @@
-// Owner: Stage 5 track A. POST /takeovers/receipts — a lender receipt photo (multipart; up to the documents cap). Excluded
-// from the proxy matcher with a path boundary (`takeovers/receipts(?:/|$)`) so the body is not truncated (3b review
-// minor 3); the route itself must set the security headers, check the session, permission takeover.raise, the
-// takeover's branch and DRAFT status, sniff the type, strip metadata, write S3 before the transaction and call
-// uploadReceipt (withIdempotency). 501 until A lands.
+// Owner: Stage 5 track A. POST /takeovers/receipts — multipart. Two uses (chosen by the URL, never by the body, so the
+// permission is checked before the body is read):
+//   /takeovers/receipts                  a lender receipt photo of a draft takeover's lender loan (takeover.raise),
+//                                        optionally read by the AI first (takeover.aiReadReceipts) — storeReceipt;
+//   /takeovers/receipts?purpose=proof    the proof of a lender's payment account (lenderAccounts.record).
+// Excluded from the proxy matcher (`takeovers/receipts(?:/|$)`), so this route sets its own guards: same-origin, session,
+// permission, multipart only, the body counted while read, type sniffed + metadata stripped (service), keyed
+// (withIdempotency), and a 500 that shows the logged reference.
+import { randomBytes } from 'node:crypto';
 import { NextResponse } from 'next/server';
+import { getTranslations } from 'next-intl/server';
+import { getAiProvider } from '@mmgc/ai';
+import { DomainError, ValidationError, errorSummary, idempotencyPayloadHash, withIdempotency } from '@mmgc/platform';
+import { RECEIPT_MAX_BYTES, storeLenderAccountProof, storeReceipt, type ReceiptReader } from '@mmgc/takeovers';
+import { IDEMPOTENCY_FIELD } from '@/lib/idempotency';
+import { getDb } from '@/server/db';
+import { authenticateRoute, getFilesS3 } from '@/server/documents';
+import { isMultipart, isSameOrigin, readCappedBody } from '@/server/route-guards';
 
-export function POST(): NextResponse {
-  return NextResponse.json({ error: 'not implemented: s5-a (receipt upload)' }, { status: 501 });
+export const dynamic = 'force-dynamic';
+
+const BODY_CAP = RECEIPT_MAX_BYTES + 256 * 1024;
+
+export async function POST(req: Request) {
+  const t = await getTranslations('takeovers.receiptRoute');
+  const fail = (status: number, message: string) => NextResponse.json({ ok: false, message }, { status });
+  if (!isSameOrigin(req)) return fail(403, t('failed'));
+  const proof = new URL(req.url).searchParams.get('purpose') === 'proof';
+  const auth = await authenticateRoute(proof ? 'lenderAccounts.record' : 'takeover.raise');
+  if (!auth.ok) return fail(auth.status, auth.message);
+  const { actor } = auth.user;
+  const contentType = req.headers.get('content-type');
+  if (!isMultipart(contentType)) return fail(415, t('failed'));
+  if (Number(req.headers.get('content-length') ?? '0') > BODY_CAP) return fail(413, t('tooLarge'));
+  try {
+    const raw = await readCappedBody(req.body, BODY_CAP);
+    if (raw === null) return fail(413, t('tooLarge'));
+    let fd: FormData;
+    try {
+      fd = await new Response(raw as Uint8Array<ArrayBuffer>, { headers: { 'content-type': contentType! } }).formData();
+    } catch {
+      throw new ValidationError(t('failed'));
+    }
+    const file = fd.get('file');
+    const key = fd.get(IDEMPOTENCY_FIELD);
+    if (!(file instanceof File) || file.size === 0 || typeof key !== 'string') throw new ValidationError(t('failed'));
+    if (file.size > RECEIPT_MAX_BYTES) throw new ValidationError(t('tooLarge'));
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const s3 = await getFilesS3();
+    const db = getDb();
+    const payloadHash = idempotencyPayloadHash(
+      [...fd.entries()].map(([name, v]) => [name, typeof v === 'string' ? v : `file:${v.name}:${v.size}:${v.type}`] as const),
+    );
+    if (proof) {
+      const lenderId = String(fd.get('lenderId') ?? '');
+      const r = await withIdempotency(db, actor, key, 'takeovers.lenderAccountProof', () => storeLenderAccountProof(s3, actor, { lenderId, file: { bytes, mime: file.type } }), { payloadHash });
+      return NextResponse.json({ ok: true, proofFileKey: r.proofFileKey });
+    }
+    const lenderLoanId = String(fd.get('lenderLoanId') ?? '');
+    const readWithAi = fd.get('readWithAi') === 'true';
+    const isDuplicate = fd.get('isDuplicate') === 'true';
+    const ai = readWithAi ? (getAiProvider(db) as unknown as ReceiptReader | null) : null;
+    const r = await withIdempotency(db, actor, key, 'takeovers.receipt', (tx) => storeReceipt(tx, s3, actor, { lenderLoanId, file: { bytes, mime: file.type }, isDuplicate, readWithAi, ai }), { payloadHash });
+    return NextResponse.json({ ok: true, receiptId: r.receiptId, documentId: r.documentId, aiRead: r.aiRead });
+  } catch (e) {
+    if (e instanceof ValidationError) return fail(400, e.message);
+    if (e instanceof DomainError) return fail(e.code === 'FORBIDDEN' ? 403 : e.code === 'NOT_FOUND' ? 404 : 409, e.message);
+    const ref = randomBytes(4).toString('hex').toUpperCase();
+    console.error('[takeovers] receipt upload failed', { ref, error: errorSummary(e) });
+    return fail(500, t('failedRef', { ref }));
+  }
 }

@@ -6,7 +6,9 @@
   "detailTitle": "Takeover",
   "receiptRoute": {
     "tooLarge": "The photo is too large. Take it again at a lower size.",
-    "notAllowed": "You cannot add receipts to this takeover."
+    "notAllowed": "You cannot add receipts to this takeover.",
+    "failed": "The file could not be saved. Try again.",
+    "failedRef": "The file could not be saved (reference {ref}). Try again, or quote the reference to IT."
   },
   "settings": {
     "title": "Lenders and receipts",
@@ -18,5 +20,157 @@
   },
   "search": {
     "group": "Takeovers"
+  },
+  "done": {
+    "lineAdded": "Lender loan added.",
+    "lineRemoved": "Lender loan removed.",
+    "receiptConfirmed": "Receipt figures confirmed.",
+    "submitted": "Sent for approval.",
+    "reopened": "The takeover is open again for changes.",
+    "cancelled": "Takeover cancelled.",
+    "enquiry": "Enquiry recorded."
+  },
+  "list": {
+    "views": "Which takeovers",
+    "open": "Open takeovers",
+    "mine": "Raised by me",
+    "count": "{count, plural, one {# takeover} other {# takeovers}}",
+    "empty": "No open takeovers.",
+    "lenders": "{count, plural, one {# lender} other {# lenders}}"
+  },
+  "status": {
+    "DRAFT": "Draft",
+    "SUBMITTED": "Waiting for approval",
+    "APPROVED": "Approved",
+    "PAYING": "Paying lenders",
+    "PAID": "Lenders paid",
+    "COLLECTED": "Gold collected",
+    "REAPPRAISED": "Re-appraised",
+    "CONVERTING": "Converting",
+    "CLOSED": "Closed",
+    "CANCELLED": "Cancelled",
+    "BACKED_OUT": "Customer backed out",
+    "IN_RECOVERY": "In recovery"
+  },
+  "requestStatus": {
+    "PENDING": "Waiting for approval",
+    "RETURNED": "Sent back",
+    "COMPLETED": "Approved",
+    "REJECTED": "Rejected",
+    "CANCELLED": "Cancelled"
+  },
+  "outcomes": {
+    "LOAN": "Becomes an MMGC gold loan",
+    "SALE": "Customer sells the gold to MMGC",
+    "FUNDING": "Takeover funding (a new lender repays MMGC)"
+  },
+  "new": {
+    "cid": "Customer ID (CID)",
+    "cidHint": "The customer must be registered with verified KYC.",
+    "concern": "Concern",
+    "choose": "Choose…",
+    "outcome": "What happens after the takeover",
+    "outcomeHint": "Can change after re-appraisal.",
+    "switchReason": "Why the customer is switching",
+    "noReason": "Not asked",
+    "switchNote": "Note (optional)",
+    "start": "Start the takeover",
+    "fundingOff": "Takeover funding is switched off in Settings."
+  },
+  "line": {
+    "title": "Lender loans",
+    "none": "No lender loan yet. Add each loan the customer wants to move to MMGC.",
+    "heading": "{n}. {lender}",
+    "request": "Approval request {ref}:",
+    "approved": "Approved",
+    "rejected": "Not approved",
+    "paid": "Paid {amount}",
+    "loanNo": "Lender loan number",
+    "loanDate": "Loan date",
+    "gross": "Gross weight (g)",
+    "net": "Net weight (g)",
+    "items": "Number of items",
+    "closing": "Closing amount (₹)",
+    "charges": "Lender charges (₹)",
+    "chargesHint": "Release or closing charges the lender adds, if any.",
+    "rate": "Lender's interest (% a month)",
+    "rateHint": "For example 1.5",
+    "ratePerMonth": "{rate} a month",
+    "gramsHint": "In grams, for example 12.345",
+    "rupeesHint": "In rupees, as on the lender's closing statement",
+    "optional": "Optional",
+    "lender": "Lender",
+    "lenderHint": "Not in the list? Add it on the Lenders screen first.",
+    "chooseLender": "Choose the lender",
+    "unchecked": "not yet checked",
+    "warning": "do-not-take-over warning",
+    "add": "Add lender loan",
+    "addTitle": "Add a lender loan",
+    "addHint": "One entry per loan at the other lender. Full closure only.",
+    "newLender": "Add a new lender",
+    "remove": "Remove lender loan {n}",
+    "removeConfirm": "Yes, remove it"
+  },
+  "receipts": {
+    "photo": "Receipt photo",
+    "photoHint": "Photo or PDF of the lender's receipt or pledge card, at most 10 MB.",
+    "readWithAi": "Read the figures with AI (you check every one)",
+    "duplicate": "This is a duplicate / statement (receipt lost)",
+    "uploading": "Saving the photo…",
+    "reading": "Saving the photo and reading it…",
+    "saved": "Receipt saved.",
+    "failed": "The photo could not be saved. Try again.",
+    "view": "Receipt {n}",
+    "source": {
+      "AI": "Read by AI",
+      "MANUAL": "Photo"
+    },
+    "confirmed": "Figures confirmed",
+    "toConfirm": "Figures to confirm",
+    "aiRead": "The AI's reading is filled in below. Check each figure against the receipt.",
+    "checkFields": "Check carefully: {fields}",
+    "confirm": "Confirm these figures",
+    "confirmTitle": "Confirm the receipt figures"
+  },
+  "estimate": {
+    "title": "Estimate",
+    "needFigures": "Fill in every lender loan's gross weight and closing amount to see the estimate.",
+    "receiptGross": "Receipt gross",
+    "countedNet": "Counted net",
+    "purity": "Purity valued at",
+    "value": "Gold value today",
+    "payment": "To pay the lenders",
+    "cover": "Cover",
+    "covers": "Covers",
+    "short": "Does not cover",
+    "schemes": "Loan possible under each scheme",
+    "notEligible": "Not eligible",
+    "moneyAtRisk": "Money at risk once paid: {amount}. MMGC's usable balances today: {usable} (shown only)."
+  },
+  "submit": {
+    "title": "Approval",
+    "submit": "Send for approval",
+    "submitConfirm": "Yes, send it",
+    "resubmit": "Send for approval again",
+    "resubmitConfirm": "Yes, send it again",
+    "reopen": "Open again to correct",
+    "reopenConfirm": "Yes, open it",
+    "cancel": "Cancel the takeover",
+    "cancelConfirm": "Yes, cancel it",
+    "cancelReason": "Reason"
+  },
+  "enquiry": {
+    "title": "Enquiry that did not go ahead",
+    "hint": "Record a takeover enquiry that stopped before approval, so the reasons are counted.",
+    "lender": "Lender",
+    "notInList": "Not in the list",
+    "lenderName": "Lender name",
+    "lenderNameHint": "When the lender is not in the list.",
+    "amount": "Amount asked (₹)",
+    "optional": "Optional",
+    "reason": "Why it did not go ahead",
+    "choose": "Choose…",
+    "note": "Note",
+    "record": "Record enquiry"
   }
 }

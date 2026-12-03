@@ -1,12 +1,12 @@
 // Owner: Stage 5 track A (global search slot; result kind "Takeover"; POST only — the text is in the action body).
-// Returns the takeovers the person may see (takeover.view, branch-scoped) matching a TKO ref or the customer; [] until A
-// wires searchTakeovers (@mmgc/takeovers).
+// The takeovers the person may see (takeover.view, branch-scoped) matching a TKO ref or the customer's name.
 import type { DbOrTx } from '@mmgc/db';
 import { can, type Actor } from '@mmgc/platform';
+import { searchTakeovers } from '@mmgc/takeovers';
 
 export interface GlobalSearchTakeover { id: string; ref: string; customerName: string; status: string }
 
-export async function searchTakeoverResults(_db: DbOrTx, actor: Actor, _q: string): Promise<GlobalSearchTakeover[]> {
+export async function searchTakeoverResults(db: DbOrTx, actor: Actor, q: string): Promise<GlobalSearchTakeover[]> {
   if (!can(actor, 'takeover.view')) return [];
-  return [];
+  return searchTakeovers(db, actor, q);
 }

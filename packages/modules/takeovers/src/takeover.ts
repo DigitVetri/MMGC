@@ -8,7 +8,7 @@ import {
 } from '@mmgc/db';
 import type { TakeoverStatus } from '@mmgc/domain';
 import {
-  TAKEOVER_REF_COUNTER, addLenderLoanInputSchema, cancelTakeoverInputSchema, formatTakeoverRef, moneyAtRiskAmount, startTakeoverInputSchema,
+  FLAGGED_LOAN_RISK_FLAGS, TAKEOVER_REF_COUNTER, addLenderLoanInputSchema, cancelTakeoverInputSchema, formatTakeoverRef, moneyAtRiskAmount, startTakeoverInputSchema,
   submitTakeoverInputSchema, takeoverSettingsSnapshotSchema, todayIST, type MoneyLimit,
 } from '@mmgc/domain';
 import { assertKycVerifiedForPayout } from '@mmgc/lending';
@@ -399,4 +399,13 @@ export async function staffNames(db: DbOrTx, ids: string[]): Promise<Map<string,
   if (ids.length === 0) return new Map();
   const r = await db.select({ id: staff.id, name: staff.name }).from(staff).where(inArray(staff.id, ids));
   return new Map(r.map((x) => [x.id, x.name]));
+}
+
+/** takeover.raise — a customer by CID for the new-takeover screen (branch-scoped; the CID is posted, never in a URL). */
+export async function findTakeoverCustomer(db: DbOrTx, actor: Actor, cid: string): Promise<{ id: string; cid: string; name: string; branchId: string; kycVerified: boolean }> {
+  assertCan(actor, 'takeover.raise');
+  const [c] = await db.select({ id: customers.id, cid: customers.cid, name: customers.fullName, branchId: customers.branchId, riskFlags: customers.riskFlags })
+    .from(customers).where(eq(customers.cid, cid.trim().toUpperCase()));
+  if (!c || !can(actor, 'takeover.raise', { branchId: c.branchId })) throw new NotFoundError('No customer with this CID at your branch.');
+  return { id: c.id, cid: c.cid, name: c.name, branchId: c.branchId, kycVerified: !c.riskFlags.some((f) => (FLAGGED_LOAN_RISK_FLAGS as readonly string[]).includes(f)) };
 }
