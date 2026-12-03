@@ -8,7 +8,7 @@
 import { randomBytes } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { getTranslations } from 'next-intl/server';
-import { IPM_FILE_MAX_BYTES, locateIpmMemberFile, locatePledgeFile, storeIpmMemberFile, storePledgeFile, type IpmFileRef } from '@mmgc/funding';
+import { IPM_FILE_MAX_BYTES, locateIpmMemberFile, locatePledgeFile, locatePledgeOpeningFile, storeIpmMemberFile, storePledgeFile, type IpmFileRef } from '@mmgc/funding';
 import { DomainError, IdempotencyBusyError, ValidationError, errorSummary, idempotencyPayloadHash, withIdempotency } from '@mmgc/platform';
 import { IDEMPOTENCY_FIELD } from '@/lib/idempotency';
 import { getDb } from '@/server/db';
@@ -24,6 +24,8 @@ export async function GET(req: Request) {
   const q = new URL(req.url).searchParams;
   // Stage 7 · B: ?pledge=<id>&kind=receipt|slip — a pledge's institution receipt or release slip (pledges.view); B2:
   // kind=renewal|interest|notice&item=<id> — a renewal receipt, an interest payment slip, an institution's notice.
+  // B2b: ?opening=<id> — the institution's statement of an opening pledge (pledges.view).
+  if (q.has('opening')) return vaultPhotoResponse('pledges.view', (actor) => locatePledgeOpeningFile(getDb(), actor, q.get('opening') ?? ''));
   if (q.has('pledge')) {
     const KINDS = ['receipt', 'slip', 'renewal', 'interest', 'notice'] as const;
     const kind = KINDS.find((k) => k === q.get('kind')) ?? 'receipt';
@@ -70,7 +72,7 @@ export async function POST(req: Request) {
       [...fd.entries()].map(([name, v]) => [name, typeof v === 'string' ? v : `file:${v.name}:${v.size}:${v.type}`] as const),
     );
     const r = forPledge
-      ? await withIdempotency(getDb(), actor, key, 'funding.pledgeFile', (tx) => storePledgeFile(tx, s3, actor, { pledgeId: ownerId, file: { bytes } }), { payloadHash })
+      ? await withIdempotency(getDb(), actor, key, 'funding.pledgeFile', (tx) => storePledgeFile(tx, s3, actor, { pledgeId: ownerId, file: { bytes }, opening: fd.get('opening') === 'true' }), { payloadHash })
       : await withIdempotency(getDb(), actor, key, 'funding.ipmFile', (tx) => storeIpmMemberFile(tx, s3, actor, { memberId: ownerId, file: { bytes } }), { payloadHash });
     return NextResponse.json({ ok: true, fileKey: r.fileKey });
   } catch (e) {

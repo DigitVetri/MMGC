@@ -23,7 +23,10 @@
     "pledgeRenewalToConfirm": "Pledge {ref}: check the renewal receipt (new due date {date}) and confirm it",
     "pledgeNotice": "Pledge {ref}: the institution sent a notice — read it",
     "pledgeMarginCallToDecide": "Pledge {ref}: the institution asks for more margin by {date} — choose how to meet it",
-    "pledgeMarginCallToResolve": "Pledge {ref}: meet the margin call as chosen, by {date}, and record what was done"
+    "pledgeMarginCallToResolve": "Pledge {ref}: meet the margin call as chosen, by {date}, and record what was done",
+    "pledgeOpeningToConfirm": "Check the opening pledge {ref} against the institution's statement",
+    "pledgeOpeningDifferences": "Sign the differences on opening pledge {ref} (the statement wins)",
+    "pledgeOpeningToSignOff": "Sign off the opening pledge {ref}"
   },
   "files": {
     "failed": "The file could not be saved. Try again.",
@@ -378,7 +381,8 @@
     "colAccrued": "Interest owed",
     "colStatus": "Status",
     "openOnly": "Open pledges",
-    "all": "All pledges"
+    "all": "All pledges",
+    "opening": "Pledges running at go-live"
   },
   "pledgeStatus": {
     "DRAFT": "Waiting for approval",
@@ -565,5 +569,57 @@
     "principal": "Pay back",
     "interest": "Interest owed so far",
     "reason": "Reason"
+  },
+  "pledgeOpening": {
+    "title": "Pledges running at go-live",
+    "subtitle": "Gold already pledged with banks and NBFCs before MMGC-360. The Banker lists each one from the institution's statement, Accounts checks it, the OH signs any differences, an MD signs it off.",
+    "back": "Back to pledges",
+    "empty": "No opening pledges listed yet.",
+    "heading": "{no} · {institution}",
+    "status": {
+      "REGISTERED": "Waiting for Accounts",
+      "CONFIRMED": "Waiting for sign-off",
+      "SIGNED_OFF": "Signed off",
+      "REJECTED": "Rejected"
+    },
+    "member": "In the name of",
+    "institution": "Institution branch",
+    "pledgeNo": "Institution's pledge number",
+    "amount": "Amount borrowed (₹)",
+    "ratePct": "Interest (% a year)",
+    "minDays": "at least {n} days",
+    "receiptDate": "Pledged on",
+    "dueDate": "Due on",
+    "goLiveDate": "Go-live date",
+    "dates": "Dates",
+    "datesValue": "pledged {receipt}, due {due}, go-live {goLive}",
+    "accrued": "Interest owed at go-live (₹)",
+    "accruedHint": "As the institution's statement shows on the go-live date. The daily interest carries on from here.",
+    "statement": "Institution's statement (photo or PDF)",
+    "viewStatement": "View the statement",
+    "loans": "Loans whose gold is in this pledge",
+    "loansHint": "Imported gold loans of one branch, with the weights on the statement. Leave unused rows empty.",
+    "loan": "Loan {n}",
+    "gross": "Gross (g)",
+    "net": "Net (g)",
+    "lineValue": "{subHead} · {name} — gross {gross} g, net {net} g",
+    "differences": "What the old register said differently",
+    "differencesHint": "The statement wins. Leave empty if nothing differed; otherwise the OH signs this.",
+    "differencesValue": "Differences from the old register: {text}",
+    "differencesSigned": "(signed by the OH)",
+    "note": "Note (optional)",
+    "register": "List this pledge",
+    "newTitle": "List a pledge running at go-live",
+    "noOptions": "Nothing to list: you need an active IPM member, an institution branch and an imported gold loan with no gold lot.",
+    "do": {
+      "confirm": "Matches the statement",
+      "differences": "Sign the differences",
+      "signOff": "Sign off",
+      "reject": "Reject"
+    },
+    "rejectReason": "Why (the Banker lists it again)",
+    "rejectedBecause": "Rejected: {reason}",
+    "openPledge": "Open pledge {ref}",
+    "done": "Done."
   }
 }

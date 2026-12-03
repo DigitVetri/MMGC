@@ -1,7 +1,7 @@
 // Stage 7 · A — an IPM member's files (KYC, signed agreement, bank-account proof): stored under ipm-members/<memberId>/
 // (type sniffed, photo metadata stripped), served only through the app to people with ipm.view in the member's branch.
 import { randomUUID } from 'node:crypto';
-import { and, eq, ipmMemberAccounts, ipmMembers, pledgeInterestPayments, pledgeNotices, pledgeRenewals, pledges, type DbOrTx } from '@mmgc/db';
+import { and, eq, ipmMemberAccounts, ipmMembers, pledgeInterestPayments, pledgeNotices, pledgeOpenings, pledgeRenewals, pledges, type DbOrTx } from '@mmgc/db';
 import { stripPhotoMetadata } from '@mmgc/lending';
 import { NotFoundError, ValidationError, assertCan, can, filesBucket, putObject, sniffDocumentMime, type Actor } from '@mmgc/platform';
 import { z } from 'zod';
@@ -53,11 +53,19 @@ export async function locateIpmMemberFile(db: DbOrTx, actor: Actor, ref: IpmFile
 // ---------------------------------------------------------------- Stage 7 · B: a pledge's receipt and release slip
 
 /** pledges.manage or pledges.money — stores a photo / PDF of a pledge (institution receipt, release slip) and returns its key. */
-export async function storePledgeFile(db: DbOrTx, s3: S3Client, actor: Actor, input: { pledgeId: string; file: { bytes: Uint8Array } }): Promise<{ fileKey: string }> {
+export async function storePledgeFile(db: DbOrTx, s3: S3Client, actor: Actor, input: { pledgeId: string; file: { bytes: Uint8Array }; opening?: boolean }): Promise<{ fileKey: string }> {
   if (!can(actor, 'pledges.manage') && !can(actor, 'pledges.money')) assertCan(actor, 'pledges.manage');
   if (!z.uuid().safeParse(input.pledgeId).success) throw new NotFoundError('This pledge was not found.');
-  const [p] = await db.select({ branchId: pledges.branchId }).from(pledges).where(eq(pledges.id, input.pledgeId));
-  if (!p || !(can(actor, 'pledges.manage', { branchId: p.branchId }) || can(actor, 'pledges.money', { branchId: p.branchId }))) throw new NotFoundError('This pledge was not found.');
+  if (input.opening) {
+    // B2b: the statement of an opening pledge not listed yet, stored under the id the listing (and the pledge) will get.
+    assertCan(actor, 'pledges.manage');
+    const [o] = await db.select({ id: pledgeOpenings.id }).from(pledgeOpenings).where(eq(pledgeOpenings.id, input.pledgeId));
+    const [taken] = await db.select({ id: pledges.id }).from(pledges).where(eq(pledges.id, input.pledgeId));
+    if (o || taken) throw new NotFoundError('This pledge was not found.');
+  } else {
+    const [p] = await db.select({ branchId: pledges.branchId }).from(pledges).where(eq(pledges.id, input.pledgeId));
+    if (!p || !(can(actor, 'pledges.manage', { branchId: p.branchId }) || can(actor, 'pledges.money', { branchId: p.branchId }))) throw new NotFoundError('This pledge was not found.');
+  }
   const { bytes } = input.file;
   if (bytes.byteLength === 0 || bytes.byteLength > IPM_FILE_MAX_BYTES) throw new ValidationError(NOT_ALLOWED, { file: NOT_ALLOWED });
   const mime = sniffDocumentMime(bytes);
@@ -89,4 +97,14 @@ export async function locatePledgeFile(db: DbOrTx, actor: Actor, ref: { pledgeId
   if (!key || !PLEDGE_FILE_KEY.test(key)) throw new NotFoundError('This file was not found.');
   const ext = key.slice(key.lastIndexOf('.') + 1);
   return { s3Key: key, mime: MIME[ext] ?? 'application/octet-stream', fileName: `${p.ref}-${ref.kind}.${ext}` };
+}
+
+/** pledges.view — the institution's statement of an opening pledge (B2b), before and after its sign-off. */
+export async function locatePledgeOpeningFile(db: DbOrTx, actor: Actor, openingId: string): Promise<{ s3Key: string; mime: string; fileName: string }> {
+  assertCan(actor, 'pledges.view');
+  if (!z.uuid().safeParse(openingId).success) throw new NotFoundError('This file was not found.');
+  const [o] = await db.select({ key: pledgeOpenings.statementFileKey, branchId: pledgeOpenings.branchId, no: pledgeOpenings.institutionPledgeNo }).from(pledgeOpenings).where(eq(pledgeOpenings.id, openingId));
+  if (!o || !can(actor, 'pledges.view', { branchId: o.branchId }) || !PLEDGE_FILE_KEY.test(o.key)) throw new NotFoundError('This file was not found.');
+  const ext = o.key.slice(o.key.lastIndexOf('.') + 1);
+  return { s3Key: o.key, mime: MIME[ext] ?? 'application/octet-stream', fileName: `opening-pledge-statement.${ext}` };
 }

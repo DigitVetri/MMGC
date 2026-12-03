@@ -39,7 +39,7 @@ const Reason = ({ id, label }: { id: string; label: string }) => (
 );
 
 /** Uploads one file of a member or a pledge; on success its key goes with the form as `name`. */
-export function UploadField({ owner, name, label, inputId }: { owner: { memberId: string } | { pledgeId: string }; name: string; label: string; inputId: string }) {
+export function UploadField({ owner, name, label, inputId }: { owner: { memberId: string } | { pledgeId: string; opening?: 'true' }; name: string; label: string; inputId: string }) {
   const t = useTranslations('funding.files');
   const [state, setState] = useState<{ kind: 'idle' | 'uploading' } | { kind: 'saved'; key: string } | { kind: 'error'; message: string }>({ kind: 'idle' });
   const onChange = async (e: React.ChangeEvent<HTMLInputElement>) => {

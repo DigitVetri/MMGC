@@ -39,7 +39,8 @@ export const FIRST_EVENT_KINDS = ['INTAKE', 'OPENING', 'COLLECTION'] as const sa
 export const FROZEN_LOT_EVENT_KINDS = ['VERIFICATION_WEIGH', 'AUDIT_WEIGH'] as const satisfies readonly CustodyEventKind[];
 
 /** Where the weighed figure came from: SCALE (a weighing now) or APPRAISAL (INTAKE: the appraisal's Σ jewels). */
-export const CUSTODY_WEIGHT_SOURCES = ['SCALE', 'APPRAISAL'] as const;
+/** Stage 7 · B2b appends STATEMENT: an opening lot already at an institution at go-live, weighed by its statement. */
+export const CUSTODY_WEIGHT_SOURCES = ['SCALE', 'APPRAISAL', 'STATEMENT'] as const;
 export type CustodyWeightSource = (typeof CUSTODY_WEIGHT_SOURCES)[number];
 
 // Stage 5 appends TAKEOVER_FUNDING_DELIVERY (staff → the new lender, two staff on two phones; lot RELEASED).

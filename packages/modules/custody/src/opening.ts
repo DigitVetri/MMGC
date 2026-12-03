@@ -149,6 +149,10 @@ export async function registerOpeningLot(db: DbOrTx, actor: Actor, input: unknow
       const [live] = await tx.select({ id: goldLotOpenings.id }).from(goldLotOpenings)
         .where(and(eq(goldLotOpenings.loanId, loan.id), ne(goldLotOpenings.status, 'REJECTED')));
       if (live) throw new ConflictError(`The gold of loan ${loan.subHead} is already registered and waiting for a second person to confirm it.`);
+      // Stage 7 · B2b: gold listed as pledged at an institution at go-live is not with MMGC to weigh.
+      const pledged = await tx.execute(sql`SELECT 1 FROM pledge_openings p, jsonb_array_elements(p.lines) x
+        WHERE p.status IN ('REGISTERED', 'CONFIRMED') AND x->>'loanId' = ${loan.id}::text LIMIT 1`);
+      if (pledged.rows.length > 0) throw new ConflictError(`The gold of loan ${loan.subHead} is listed as pledged at an institution (Funding → Pledges → Opening pledges). Reject that listing first.`);
       const [taken] = await tx.select({ id: goldLots.id }).from(goldLots).where(eq(goldLots.id, plannedLotId));
       if (taken) throw new ValidationError('Take the photos again from this screen.');
       const grossMg = i.lines.reduce((s, l) => s + l.grossGrams, 0);

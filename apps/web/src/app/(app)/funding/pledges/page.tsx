@@ -23,6 +23,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ a
       <PageHeader title={t('pledges.title')} subtitle={t('pledges.subtitle')} />
       <div className="flex flex-wrap items-center gap-4 text-sm">
         {can(user.actor, 'pledges.manage') && <Link href="/funding/pledges/new" className={link}>{t('pledges.new')}</Link>}
+        <Link href="/funding/pledges/opening" className={link}>{t('pledges.opening')}</Link>
         <Link href={all ? '/funding/pledges' : '/funding/pledges?all=1'} className={link}>{t(all ? 'pledges.openOnly' : 'pledges.all')}</Link>
       </div>
       {rows.length === 0 ? <p className="text-sm text-muted">{t('pledges.empty')}</p> : (

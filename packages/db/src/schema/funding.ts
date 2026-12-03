@@ -4,7 +4,7 @@ import { sql } from 'drizzle-orm';
 import { bigint, boolean, check, date, index, integer, jsonb, pgEnum, pgTable, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import {
   INSTITUTION_FLAGS, INSTITUTION_STATUSES, INSTITUTION_TYPES, IPM_MEMBER_STATUSES, MARGIN_CALL_OPTIONS, PLEDGE_DUE_PLANS, PLEDGE_EVENT_KINDS, PLEDGE_INTEREST_METHODS,
-  PLEDGE_NOTICE_KINDS, PLEDGE_NOTICE_STATUSES, PLEDGE_RATE_SOURCES, PLEDGE_STATUSES,
+  PLEDGE_NOTICE_KINDS, PLEDGE_NOTICE_STATUSES, PLEDGE_OPENING_STATUSES, PLEDGE_RATE_SOURCES, PLEDGE_STATUSES,
 } from '@mmgc/domain';
 import { customers } from './customers';
 import { custodyHandovers } from './custody';
@@ -26,6 +26,7 @@ export const pledgeDuePlanEnum = pgEnum('pledge_due_plan', PLEDGE_DUE_PLANS);
 export const pledgeNoticeKindEnum = pgEnum('pledge_notice_kind', PLEDGE_NOTICE_KINDS);
 export const pledgeNoticeStatusEnum = pgEnum('pledge_notice_status', PLEDGE_NOTICE_STATUSES);
 export const marginCallOptionEnum = pgEnum('margin_call_option', MARGIN_CALL_OPTIONS);
+export const pledgeOpeningStatusEnum = pgEnum('pledge_opening_status', PLEDGE_OPENING_STATUSES);
 
 const ts = (name: string) => timestamp(name, { withTimezone: true, mode: 'date' });
 const paise = (name: string) => bigint(name, { mode: 'bigint' });
@@ -237,7 +238,8 @@ export const pledges = pgTable(
     branchId: uuid('branch_id').notNull().references(() => branches.id),
     memberId: uuid('member_id').notNull().references(() => ipmMembers.id),
     institutionBranchId: uuid('institution_branch_id').notNull().references(() => institutionBranches.id),
-    rateCardId: uuid('rate_card_id').notNull().references(() => institutionRateCards.id),
+    /** Null only for an opening pledge (running at go-live — its terms come from the institution's statement). */
+    rateCardId: uuid('rate_card_id').references(() => institutionRateCards.id),
     status: pledgeStatusEnum('status').notNull().default('DRAFT'),
     amountPaise: paise('amount_paise').notNull(),
     rateBpsPerYear: integer('rate_bps_per_year').notNull(),
@@ -298,12 +300,15 @@ export const pledges = pgTable(
     duePlan: pledgeDuePlanEnum('due_plan'),
     duePlanBy: uuid('due_plan_by').references(() => staff.id),
     duePlanAt: ts('due_plan_at'),
+    /** Stage 7 · B2b: running at go-live (from pledge_openings; no PLEDGE request, lots opened at the institution). */
+    opening: boolean('opening').notNull().default(false),
     version: integer('version').notNull().default(1),
   },
   (t) => [
     index('pledges_member_idx').on(t.memberId),
     index('pledges_institution_branch_idx').on(t.institutionBranchId),
     index('pledges_status_idx').on(t.status),
+    check('pledges_rate_card', sql`${t.opening} OR ${t.rateCardId} IS NOT NULL`),
     check('pledges_amount', sql`${t.amountPaise} > 0 AND ${t.rateBpsPerYear} BETWEEN 1 AND 10000 AND ${t.tenureDays} >= 1 AND ${t.minimumDays} >= 0`),
     check('pledges_rate_reason', sql`(${t.rateSource} = 'OVERRIDE') = (length(trim(coalesce(${t.rateReason}, ''))) >= 3)`),
     check('pledges_cancelled', sql`(${t.status} = 'CANCELLED') = (${t.cancelledBy} IS NOT NULL AND ${t.cancelledAt} IS NOT NULL AND length(trim(coalesce(${t.cancelReason}, ''))) >= 3)`),
@@ -336,13 +341,15 @@ export const pledgeLots = pgTable(
     deliveredAt: ts('delivered_at'),
     returnHandoverId: uuid('return_handover_id').references(() => custodyHandovers.id),
     returnedAt: ts('returned_at'),
+    /** Stage 7 · B2b: already at the institution at go-live (delivered with no hand-over). */
+    opening: boolean('opening').notNull().default(false),
   },
   (t) => [
     unique('pledge_lots_once').on(t.pledgeId, t.lotId),
     uniqueIndex('pledge_lots_one_open_per_lot').on(t.lotId).where(sql`${t.open}`),
     check('pledge_lots_weights', sql`${t.grossMg} > 0 AND ${t.netMg} > 0 AND ${t.netMg} <= ${t.grossMg}`),
     check('pledge_lots_loan_customer', sql`(${t.loanId} IS NULL) = (${t.customerId} IS NULL)`),
-    check('pledge_lots_order', sql`(${t.deliveredAt} IS NULL) = (${t.deliveryHandoverId} IS NULL) AND (${t.returnedAt} IS NULL) = (${t.returnHandoverId} IS NULL)
+    check('pledge_lots_order', sql`(${t.deliveredAt} IS NULL) = (${t.deliveryHandoverId} IS NULL AND NOT ${t.opening}) AND (${t.returnedAt} IS NULL) = (${t.returnHandoverId} IS NULL)
       AND (${t.returnedAt} IS NULL OR ${t.deliveredAt} IS NOT NULL) AND (${t.returnedAt} IS NULL OR NOT ${t.open})`),
   ],
 );
@@ -473,5 +480,60 @@ export const pledgeNotices = pgTable(
     check('pledge_notices_resolved', sql`(${t.resolvedBy} IS NULL) = (${t.resolvedAt} IS NULL) AND (${t.resolvedBy} IS NULL) = (${t.status} <> 'RESOLVED')
       AND (${t.status} = 'OPEN') = (${t.chosenBy} IS NULL AND ${t.resolvedBy} IS NULL)
       AND (${t.kind} = 'NOTICE' OR ${t.resolvedBy} IS NULL OR ${t.chosenBy} IS NOT NULL)`),
+  ],
+);
+
+// ---------------------------------------------------------------- Stage 7 · B2b — opening pledges (guards in 0049)
+
+/**
+ * A pledge running at go-live (DV 7.356–7.360): the Banker lists it from the old register with the institution's statement
+ * (the statement wins — DV 7.357), Accounts confirms it (≠), the OH signs any differences, an MD signs it off. Sign-off makes
+ * the pledge (same id), the lots of the imported loans at the institution and the opening balances.
+ */
+export const pledgeOpenings = pgTable(
+  'pledge_openings',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    status: pledgeOpeningStatusEnum('status').notNull().default('REGISTERED'),
+    branchId: uuid('branch_id').notNull().references(() => branches.id),
+    memberId: uuid('member_id').notNull().references(() => ipmMembers.id),
+    institutionBranchId: uuid('institution_branch_id').notNull().references(() => institutionBranches.id),
+    institutionPledgeNo: text('institution_pledge_no').notNull(),
+    receiptDate: date('receipt_date', { mode: 'string' }).notNull(),
+    amountPaise: paise('amount_paise').notNull(),
+    rateBpsPerYear: integer('rate_bps_per_year').notNull(),
+    interestMethod: pledgeInterestMethodEnum('interest_method').notNull(),
+    minimumDays: integer('minimum_days').notNull(),
+    dueDate: date('due_date', { mode: 'string' }).notNull(),
+    goLiveDate: date('go_live_date', { mode: 'string' }).notNull(),
+    accruedPaise: paise('accrued_paise').notNull(),
+    statementFileKey: text('statement_file_key').notNull(),
+    /** [{ loanId, grossMg, netMg }] — the imported loans whose gold is in this pledge, weights from the statement. */
+    lines: jsonb('lines').notNull(),
+    registerNote: text('register_note'),
+    registeredBy: uuid('registered_by').notNull().references(() => staff.id),
+    registeredAt: ts('registered_at').notNull().defaultNow(),
+    confirmedBy: uuid('confirmed_by').references(() => staff.id),
+    confirmedAt: ts('confirmed_at'),
+    /** What differed between the old register and the institution's statement (the statement wins); the OH signs it. */
+    differences: text('differences'),
+    differencesSignedBy: uuid('differences_signed_by').references(() => staff.id),
+    differencesSignedAt: ts('differences_signed_at'),
+    signedOffBy: uuid('signed_off_by').references(() => staff.id),
+    signedOffAt: ts('signed_off_at'),
+    rejectedBy: uuid('rejected_by').references(() => staff.id),
+    rejectReason: text('reject_reason'),
+    version: integer('version').notNull().default(1),
+  },
+  (t) => [
+    index('pledge_openings_status_idx').on(t.status),
+    check('pledge_openings_amounts', sql`${t.amountPaise} > 0 AND ${t.accruedPaise} >= 0 AND ${t.rateBpsPerYear} BETWEEN 1 AND 10000 AND ${t.minimumDays} >= 0
+      AND ${t.dueDate} > ${t.receiptDate} AND ${t.goLiveDate} >= ${t.receiptDate}`),
+    check('pledge_openings_people', sql`(${t.confirmedBy} IS NULL OR ${t.confirmedBy} <> ${t.registeredBy})
+      AND (${t.signedOffBy} IS NULL OR ${t.signedOffBy} NOT IN (${t.registeredBy}, ${t.confirmedBy}))`),
+    check('pledge_openings_flow', sql`(${t.status} = 'REGISTERED') = (${t.confirmedBy} IS NULL AND ${t.rejectedBy} IS NULL)
+      AND (${t.status} = 'SIGNED_OFF') = (${t.signedOffBy} IS NOT NULL)
+      AND (${t.status} <> 'SIGNED_OFF' OR length(trim(coalesce(${t.differences}, ''))) = 0 OR ${t.differencesSignedBy} IS NOT NULL)
+      AND (${t.status} = 'REJECTED') = (${t.rejectedBy} IS NOT NULL)`),
   ],
 );
