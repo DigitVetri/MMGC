@@ -7,11 +7,14 @@ import type { HandoverPurpose } from '@mmgc/domain';
 import type { ReleaseAuthorisation } from '@mmgc/custody';
 import { fundingDeliveryAuthorisation } from './funding-handover';
 import { collectionReleaseAuthorisation } from './release-gate-collection';
+import { backOutReturnAuthorisation } from './back-out';
 
 export async function takeoverReleaseGate(
   tx: Tx, input: { lotId: string; purpose: HandoverPurpose; jewelIds: readonly string[] | null },
 ): Promise<ReleaseAuthorisation | null> {
   if (input.purpose === 'TAKEOVER_COLLECTION') return collectionReleaseAuthorisation(tx, { lotId: input.lotId });
   if (input.purpose === 'TAKEOVER_FUNDING_DELIVERY') return fundingDeliveryAuthorisation(tx, { lotId: input.lotId });
+  // A backed-out customer who repaid takes the whole takeover lot back (3b's gate answers only loan lots).
+  if (input.purpose === 'RETURN_TO_CUSTOMER' && input.jewelIds === null) return backOutReturnAuthorisation(tx, { lotId: input.lotId });
   return null;
 }

@@ -29,7 +29,7 @@ const NOW: { key: string; icon: LucideIcon; href: string; permission: Permission
   { key: 'renewal', icon: RefreshCw, href: '/loans/renewals-due', permission: 'renewal.request' },
   { key: 'goldPurchase', icon: ShoppingBag, href: '/purchases/new', permission: 'purchase.request' },
   { key: 'vehicleLoan', icon: Bike, href: '/loans/new/emi', permission: 'emiLoan.request' },
-  // Stage 5 (contracts): placeholders until A lands.
+  // Stage 5: a takeover from another lender (track A).
   { key: 'takeover', icon: ArrowLeftRight, href: '/takeovers/new', permission: 'takeover.raise' },
 ];
 /** Stage 5: shown only while takeoverFunding.enabled is on (S5-Q3 — off until the lawyer confirms). */

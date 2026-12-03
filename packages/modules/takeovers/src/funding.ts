@@ -43,6 +43,11 @@ export async function startFunding(db: DbOrTx, actor: Actor, input: unknown): Pr
     const payer = snap?.chargePayer ?? await requireTakeoverSetting(tx, 'takeoverFunding.chargePayer');
     const days = Math.max(0, daysBetween(todayIST(m.openedAt), i.expectedOn));
     const split = fundingChargeSplit(m.amountPaise, days, charge, payer);
+    // Review fix: billing the funding charge (who pays, fee income, GST) is not built — the GST treatment waits for the CA
+    // (S8-Q5). A charge is refused rather than silently dropped.
+    if (split.chargePaise > 0n || split.gstPaise > 0n) {
+      throw new ValidationError('A funding charge is not built yet (its GST treatment waits for the CA). An MD can set the funding charge to none in Settings.');
+    }
     const [f] = await tx.insert(takeoverFundings).values({
       takeoverId: t.id, newLenderId: nl.id, expectedPaise: BigInt(i.expectedPaise), expectedOn: i.expectedOn, createdBy: actor.staffId,
       chargeSnapshot: { chargePaise: split.chargePaise.toString(), gstPaise: split.gstPaise.toString(), customerPaise: split.customerPaise.toString(),

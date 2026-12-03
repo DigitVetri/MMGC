@@ -32,9 +32,14 @@
   "repaymentLine": "{amount} by {mode}, UTR {utr}, on {date}",
   "final": "final",
   "delivered": "The gold has been handed to the new lender.",
+  "excessRefund": "The new lender paid {amount} more than owed; its refund to the customer is asked ({ref}).",
+  "excessHeld": "The new lender paid {amount} more than owed; it is held as the customer's credit until Accounts refunds it.",
+  "openRequest": "Open approvals",
   "deliveryPending": "Hand-over {ref} to the new lender is waiting for the receiver to confirm on their phone.",
   "openHandovers": "Open hand-overs",
   "form": {
+    "refundExcess": "Refund {amount} to the customer",
+    "refundExcessHint": "The excess is held as the customer's credit. This asks for its refund to the customer's bank (approval, then a two-person payout).",
     "start": "Start funding",
     "newLender": "New lender",
     "expected": "Expected repayment (₹)",
@@ -66,6 +71,7 @@
     }
   },
   "done": {
+    "refundAsked": "Refund asked ({ref}); it goes for approval.",
     "started": "Funding started.",
     "commitment": "Commitment filed.",
     "partRepaid": "Part repayment recorded.",

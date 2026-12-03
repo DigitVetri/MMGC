@@ -457,6 +457,29 @@ export async function recordFundingDelivery(tx: Tx, actor: Actor, input: { lotId
   await deliveryRecorder(tx, actor, input);
 }
 
+/** Stage 5 C: the runner's queued collection from another lender, replayed by the sync (registered by @mmgc/takeovers). */
+export type CollectionRecorder = (tx: Tx, actor: Actor, input: {
+  takeoverId: string; lotId: string; weighedGrossMg: number; photoKeys: string[]; weighedOutside: boolean; geo: unknown; clientActionId: string; deviceRecordedAt: string;
+}) => Promise<{ lotId: string; eventId: string; lotNo: string | null }>;
+let collectionRecorder: CollectionRecorder | null = null;
+export function registerCollectionRecorder(fn: CollectionRecorder): void {
+  collectionRecorder = fn;
+}
+export function registeredCollectionRecorder(): CollectionRecorder | null {
+  return collectionRecorder;
+}
+
+/** Stage 5 C: what a takeover lot's hand-back to the customer does (after a back-out repayment; registered by @mmgc/takeovers). */
+export type TakeoverReturnRecorder = (tx: Tx, actor: Actor, input: { lotId: string; handoverId: string; handoverRef: string }) => Promise<void>;
+let takeoverReturnRecorder: TakeoverReturnRecorder | null = null;
+export function registerTakeoverReturnRecorder(fn: TakeoverReturnRecorder): void {
+  takeoverReturnRecorder = fn;
+}
+export async function recordTakeoverReturn(tx: Tx, actor: Actor, input: { lotId: string; handoverId: string; handoverRef: string }): Promise<void> {
+  if (!takeoverReturnRecorder) throw new Error('recordTakeoverReturn: no takeover return recorder is registered (registerTakeoverReturnRecorder)');
+  await takeoverReturnRecorder(tx, actor, input);
+}
+
 export async function recordWholeLotRelease(tx: Tx, actor: Actor, input: { lotId: string; handoverId: string; handoverRef: string }): Promise<void> {
   if (!releaseRecorder) throw new Error('recordWholeLotRelease: no release recorder is registered (registerReleaseRecorder)');
   await releaseRecorder(tx, actor, input);

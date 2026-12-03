@@ -8,7 +8,7 @@ import { can, type Actor } from '@mmgc/platform';
 import { collectionState } from '@mmgc/takeovers';
 import { Alert, Badge, Card, CardBody, CardHeader } from '@mmgc/ui';
 import { getDb } from '@/server/db';
-import { AcceptDifference, ApplyApproval, AskShortfall, BackOut, CollectForm, ConfirmConversion, ConvertToLoan, RecordLoss, SendRunner, StartReappraisal } from '../_c/views';
+import { AcceptDifference, ApplyApproval, AskShortfall, BackOut, BackOutRepayment, CollectForm, ConfirmConversion, ConvertToLoan, ConvertToSale, HandBackGold, RecordLoss, SendRunner, StartReappraisal } from '../_c/views';
 
 export async function CollectionConversion({ actor, takeoverId }: { actor: Actor; takeoverId: string }) {
   const s = await collectionState(getDb(), actor, takeoverId);
@@ -16,6 +16,8 @@ export async function CollectionConversion({ actor, takeoverId }: { actor: Actor
   const t = await getTranslations('takeoverConversion');
   const mayConvert = can(actor, 'takeover.convert', { branchId: s.branchId });
   const opts = (r: { id: string; name: string }[]) => r.map((x) => ({ value: x.id, label: x.name }));
+  // The re-appraisal is done and some jewels are not converted yet (after a part conversion it is "used").
+  const canConvertMore = !!s.reappraisal && (s.reappraisal.status === 'COMPLETED' || (s.reappraisal.status === 'USED' && s.reappraisal.jewels.some((j) => j.converted))) && s.reappraisal.jewelIds.length > 0;
   return (
     <Card>
       <CardHeader title={t('title')} />
@@ -36,9 +38,16 @@ export async function CollectionConversion({ actor, takeoverId }: { actor: Actor
         {s.reappraisal && s.reappraisal.status === 'DRAFT' && (
           <p className="text-sm">{t('reappraisalOpen')} <Link className="underline" href={`/appraisals/${s.reappraisal.id}`}>{t('openAppraisal')}</Link></p>
         )}
-        {s.reappraisal?.status === 'COMPLETED' && !s.pendingConversion && !s.loan && mayConvert && (
-          <ConvertToLoan takeoverId={takeoverId} appraisalId={s.reappraisal.id} jewelIds={s.reappraisal.jewelIds}
-            schemes={s.reappraisal.schemes.filter((x) => x.eligible).map((x) => ({ value: `${x.schemeId}:${x.schemeVersion}`, label: `${x.name} · ${t('upTo', { amount: formatINR(x.eligiblePaise) })}` }))} />
+        {canConvertMore && !s.pendingConversion && !s.loan && !s.sale && mayConvert && (
+          <ConvertToSale takeoverId={takeoverId} appraisalId={s.reappraisal!.id} jewelIds={s.reappraisal!.jewelIds} />
+        )}
+        {s.sale && (
+          <p className="text-sm">{t(s.sale.status === 'COMPLETED' ? 'sale.sold' : 'sale.inProgress')} <Link className="font-mono underline" href={`/purchases/${s.sale.id}`}>{s.sale.ref}</Link></p>
+        )}
+        {canConvertMore && !s.pendingConversion && !s.loan && !s.sale && mayConvert && (
+          <ConvertToLoan takeoverId={takeoverId} appraisalId={s.reappraisal!.id} left={formatINR(s.leftPaise)}
+            jewels={s.reappraisal!.jewels.filter((j) => !j.converted).map((j) => ({ id: j.id, label: `${j.description} · ${formatGrams(j.netMg)}` }))}
+            schemes={s.reappraisal!.schemes.filter((x) => x.eligible).map((x) => ({ value: `${x.schemeId}:${x.schemeVersion}`, label: `${x.name} · ${t('upTo', { amount: formatINR(x.eligiblePaise) })}` }))} />
         )}
         {s.pendingConversion && (
           <div className="space-y-2 text-sm">
@@ -48,7 +57,16 @@ export async function CollectionConversion({ actor, takeoverId }: { actor: Actor
               : <p className="text-xs text-muted">{t('otherConfirms')}</p>}
           </div>
         )}
-        {s.loan && <p className="text-sm">{t('converted')} <Link className="font-mono underline" href={`/loans/${s.loan.id}`}>{s.loan.subHead}</Link></p>}
+        {s.loans.length > 0 && can(actor, 'topup.request', { branchId: s.branchId }) && (
+          <p className="text-sm text-muted">{t('extraCash')}{' '}
+            {s.loans.map((l, i) => <span key={l.id}>{i > 0 && ', '}<Link className="underline" href={`/loans/${l.id}/top-up`}>{t('topUp', { subHead: l.subHead })}</Link></span>)}
+          </p>
+        )}
+        {s.loans.length > 0 && (
+          <p className="text-sm">{t(s.loan ? 'converted' : 'partConverted', { left: formatINR(s.leftPaise) })}{' '}
+            {s.loans.map((l, i) => <span key={l.id}>{i > 0 && ', '}<Link className="font-mono underline" href={`/loans/${l.id}`}>{l.subHead}</Link></span>)}
+          </p>
+        )}
         {s.lot?.frozen && mayConvert && !s.requests.some((r) => r.kind === 'COLLECTION_DIFFERENCE' && r.status !== 'REJECTED') && <AcceptDifference takeoverId={takeoverId} />}
         {s.reappraisal?.status === 'COMPLETED' && !s.loan && mayConvert && !s.requests.some((r) => r.kind === 'SHORTFALL' && r.status === 'PENDING') && (
           <details className="text-sm"><summary className="min-h-11 cursor-pointer py-2">{t('shortfall.open')}</summary><AskShortfall takeoverId={takeoverId} /></details>
@@ -68,6 +86,13 @@ export async function CollectionConversion({ actor, takeoverId }: { actor: Actor
         {s.backOut && (
           <Alert tone="warn">{t('backOut.due', { total: formatINR(s.backOut.totalPaise), paid: formatINR(s.backOut.paidPaise), interest: formatINR(s.backOut.interestPaise), days: s.backOut.days, charges: formatINR(s.backOut.chargesPaise) })}</Alert>
         )}
+        {s.backOut && !s.backOutRepaid && can(actor, 'takeover.backOut', { branchId: s.branchId }) && (
+          <BackOutRepayment takeoverId={takeoverId} totalPaise={s.backOut.totalPaise.toString()} label={formatINR(s.backOut.totalPaise)} />
+        )}
+        {s.backOutRepaid && s.lot && (
+          <Alert tone="info">{t('backOut.repaidGoldBack')} <Link className="underline" href={`/custody/lots/${s.lot.id}`}>{s.lot.lotNo}</Link></Alert>
+        )}
+        {s.backOutRepaid && s.lot && s.witnesses.length > 0 && can(actor, 'custody.handover.give', { branchId: s.branchId }) && <HandBackGold takeoverId={takeoverId} witnesses={s.witnesses} />}
         {(can(actor, 'takeover.backOut', { branchId: s.branchId }) && ['PAYING', 'PAID', 'COLLECTED', 'REAPPRAISED'].includes(s.status)) || (s.moneyAtRiskOpen && can(actor, 'takeover.loss.request', { branchId: s.branchId })) ? (
           <details className="text-sm">
             <summary className="min-h-11 cursor-pointer py-2">{t('problems')}</summary>

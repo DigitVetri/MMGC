@@ -672,11 +672,18 @@ export const recordCheckpointInputSchema = z.object({
   geo: geoSchema,
   ...offlineFields,
 });
+/** Stage 5: a queued collection from another lender (recorded by @mmgc/takeovers through registerCollectionRecorder). */
+export const offlineCollectionPayloadSchema = z.object({
+  takeoverId: z.uuid(), lotId: z.uuid(), weighedGrossMg: z.number().int().positive().max(100_000_000), photoKeys: z.array(z.string().min(1)).min(1).max(8),
+  weighedOutside: z.boolean(), geo: geoSchema,
+});
 /** C: one queued field action (offline). The payload carries lot ids, weights, photo keys and device times — never customer data. */
 export const offlineActionSchema = z.discriminatedUnion('kind', [
   z.object({ id: z.uuid(), kind: z.literal('START_HANDOVER'), deviceRecordedAt: z.iso.datetime({ offset: true }), payload: startHandoverInputSchema }),
   z.object({ id: z.uuid(), kind: z.literal('RECEIVE_HANDOVER'), deviceRecordedAt: z.iso.datetime({ offset: true }), payload: receiveHandoverInputSchema }),
   z.object({ id: z.uuid(), kind: z.literal('CHECKPOINT'), deviceRecordedAt: z.iso.datetime({ offset: true }), payload: recordCheckpointInputSchema }),
+  // Stage 5: the runner's collection from another lender (the lot id is made on the phone; photos keyed to it and the takeover).
+  z.object({ id: z.uuid(), kind: z.literal('COLLECTION'), deviceRecordedAt: z.iso.datetime({ offset: true }), payload: offlineCollectionPayloadSchema }),
 ]);
 export type OfflineActionInput = z.output<typeof offlineActionSchema>;
 /** C: a sync batch, applied in device order. */

@@ -3,7 +3,8 @@
 // open (the gold is with MMGC) → hand-over to the new lender on two phones → lot RELEASED, money at risk CLOSED, takeover
 // CLOSED; the watch raises the OH then the MDs; refused while funding is switched off.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { actionItems, customers, documents, eq, goldLots, goldRates, moneyAtRisk, payouts, requests, takeoverFundings, takeovers, and } from '@mmgc/db';
+import { takeoverPapersWithUs } from './test-support/checklist';
+import { actionItems, customers, documents, eq, goldLots, goldRates, moneyAtRisk, payouts, requests, takeoverFundings, takeovers, and, sql } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { custodyConsistencyViolations, receiveHandover } from '@mmgc/custody';
 import { TAKEOVER_OPERATIONS_DV, addDays, custodyPhotoS3Key, todayIST } from '@mmgc/domain';
@@ -17,7 +18,7 @@ import { decideTakeoverLines } from './approval-summary';
 import { checkLenderPayout, prepareLenderPayout, recordLenderConfirmation } from './lender-payouts';
 import { recordCollection, startCollection } from './collection';
 import { recordCommitment, startFunding } from './funding';
-import { recordFundingRepayment } from './funding-repayments';
+import { fundingExcess, recordFundingRepayment, refundFundingExcess } from './funding-repayments';
 import { handOverToNewLender } from './funding-handover';
 import { runFundingWatch } from './funding-watch';
 import './index';
@@ -49,6 +50,7 @@ afterAll(async () => { await t.drop(); });
 /** A takeover paid (₹50,500) and collected by the runner. */
 async function collectedTakeover(no: string) {
   const [c] = await t.db.insert(customers).values({ cid: `CID6${String(Math.floor(Math.random() * 1e7)).padStart(7, '0')}`, branchId: ops.actor.branchId, fullName: `Fund ${no}`, nameNormalised: `fund ${no}`, riskFlags: [] }).returning();
+  await takeoverPapersWithUs(t.db, c!.id, ops.id);
   const { lenderId } = await addLender(t.db, ops.actor, { kind: 'BANK', name: `Old ${no}`, branchName: 'Main', town: 'Salem', contactPhone: null, isSource: true, isNewLender: false, usualReleaseHours: 2 });
   await approveLender(t.db, oh.actor, { lenderId, version: 1 });
   const { accountId } = await recordLenderAccount(t.db, acc1.actor, { kind: 'BANK', lenderId, holderName: 'X', ifsc: 'SBIN0001234', accountNumber: '123456789012', bankName: 'SBI', proofFileKey: `lender-accounts/${lenderId}/${crypto.randomUUID()}.jpg` });
@@ -87,10 +89,13 @@ describe('track D funded takeover', () => {
 
   it('funding → two repayments → delivery on two phones → closed', async () => {
     const w = await collectedTakeover('FD-1');
+    // A charge (test settings: 1 % + 18 % GST = ₹505 + ₹90.90) is refused until its billing is built — never dropped silently.
+    await expect(startFunding(t.db, ops.actor, { takeoverId: w.takeoverId, newLenderId: w.newLenderId, expectedPaise: '5050000', expectedOn: addDays(todayIST(), 2) }))
+      .rejects.toThrow('funding charge is not built');
+    await updateSetting(t.db, md.actor, 'takeoverFunding.charge', { charge: { kind: 'NONE' }, gstBps: 0 }, 'test');
     const { fundingId } = await startFunding(t.db, ops.actor, { takeoverId: w.takeoverId, newLenderId: w.newLenderId, expectedPaise: '5050000', expectedOn: addDays(todayIST(), 2) });
-    // 1 % of 5 050 000 = 50 500; GST 18 % = 9 090; the customer pays both.
     const [f0] = await t.db.select().from(takeoverFundings).where(eq(takeoverFundings.id, fundingId));
-    expect(f0!.chargeSnapshot).toMatchObject({ chargePaise: '50500', gstPaise: '9090' });
+    expect(f0!.chargeSnapshot).toMatchObject({ chargePaise: '0', gstPaise: '0' });
     // Commitment required (ALWAYS) — the delivery is refused before it and before the repayment.
     await expect(handOverToNewLender(t.db, runner.actor, { fundingId, receiverStaffId: receiver.id, geo: { status: 'OK', lat: 11.66, lng: 78.15, accuracyM: 10 } })).rejects.toThrow();
     await recordCommitment(t.db, ops.actor, { fundingId, documentId: await proof(w.customerId) });
@@ -99,10 +104,15 @@ describe('track D funded takeover', () => {
     expect(p1).toMatchObject({ final: false, moneyAtRiskClosed: false });
     await expect(recordFundingRepayment(t.db, acc1.actor, { fundingId, bankAccountId: bankId, amountPaise: '100000', mode: 'UPI', utr: 'newl-utr-0001', proofDocumentId: await proof(w.customerId), businessDate: todayIST() }))
       .rejects.toBeInstanceOf(ValidationError);
-    await expect(recordFundingRepayment(t.db, acc1.actor, { fundingId, bankAccountId: bankId, amountPaise: '9999999', mode: 'BANK', utr: 'NEWL-UTR-0009', proofDocumentId: await proof(w.customerId), businessDate: todayIST() }))
-      .rejects.toThrow('still owed');
-    const p2 = await recordFundingRepayment(t.db, acc1.actor, { fundingId, bankAccountId: bankId, amountPaise: '2050000', mode: 'UPI', utr: 'NEWL-UTR-0002', proofDocumentId: await proof(w.customerId), businessDate: todayIST() });
-    expect(p2).toMatchObject({ final: true, moneyAtRiskClosed: false });
+    await expect(refundFundingExcess(t.db, acc1.actor, { fundingId })).rejects.toThrow('did not pay more');
+    // The new lender pays ₹1,000 more than owed: the receivable is cleared, the excess is the customer's credit.
+    const p2 = await recordFundingRepayment(t.db, acc1.actor, { fundingId, bankAccountId: bankId, amountPaise: '2150000', mode: 'UPI', utr: 'NEWL-UTR-0002', proofDocumentId: await proof(w.customerId), businessDate: todayIST() });
+    expect(p2).toMatchObject({ final: true, moneyAtRiskClosed: false, excessPaise: 100000n });
+    expect(((await t.db.execute(sql`SELECT takeover_receivable_paise(${w.takeoverId}) AS b`)).rows[0] as { b: string }).b).toBe('0');
+    expect(await fundingExcess(t.db, fundingId)).toBe(100000n);
+    const refund = await refundFundingExcess(t.db, acc1.actor, { fundingId });
+    expect((await t.db.select().from(requests).where(eq(requests.id, refund.requestId)))[0]).toMatchObject({ type: 'CREDIT_REFUND', amountPaise: 100000n });
+    await expect(refundFundingExcess(t.db, acc1.actor, { fundingId })).rejects.toThrow('already asked');
     expect((await t.db.select().from(moneyAtRisk).where(eq(moneyAtRisk.takeoverId, w.takeoverId)))[0]!.status).toBe('OPEN');
 
     const { handoverId } = await handOverToNewLender(t.db, runner.actor, { fundingId, receiverStaffId: receiver.id, geo: { status: 'OK', lat: 11.66, lng: 78.15, accuracyM: 10 } });

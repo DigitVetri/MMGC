@@ -13,6 +13,10 @@ fc.configureGlobal({ numRuns: Number(process.env.FC_RUNS ?? 100) });
 
 import { arbConfig, arbDays, arbPrincipal, arbStart } from '../test/arb-scheme';
 
+// Generated schemes leave the I-2 scheme field empty; the engine option stands in for it (as for a version saved before the
+// field existed). Final review (3 Dec): a closing-only part month needs it once a due date passed inside the month.
+const LEGACY = { partMonthAfterByDays: 'MONTH_COSTS_ONE_MONTH' } as const;
+
 /** Plain interest only (no penal, part month or minimum days) — what the per-day oracle computes. */
 const plain = (c: SchemeConfigV2): SchemeConfigV2 => {
   const out = {
@@ -23,7 +27,7 @@ const plain = (c: SchemeConfigV2): SchemeConfigV2 => {
 };
 
 const accrueAt = (c: SchemeConfigV2, start: string, days: number, p: bigint, closing = false): Accrual =>
-  accrue([disbursal(start, p)], stored(c), isoOf(dayNo(start) + days), { closing });
+  accrue([disbursal(start, p)], stored(c), isoOf(dayNo(start) + days), { closing, ...LEGACY });
 
 /** Days charged as of `days` after the start, per the scheme's dayCount. */
 const chargedDays = (c: SchemeConfigV2, days: number) => days + (c.dayCount === 'BOTH_DAYS_CHARGED' ? 1 : 0);
@@ -292,7 +296,7 @@ describe('interest engine properties', () => {
       // Interest starts the day after the import (MMGC 5.1): the days from s + 1 to the month end.
       const expected = ratToString(rat(r.p * BigInt(r.rateBps) * BigInt(me - s - 1), 10_000n * BigInt(me - mb)));
       for (const c of configs) {
-        const a = accrue([opening], stored(c), isoOf(A), { closing: r.closing, openingAnchor: { kind: 'ORIGINAL_LOAN_DATE', loanDate: r.anchor } });
+        const a = accrue([opening], stored(c), isoOf(A), { closing: r.closing, ...LEGACY, openingAnchor: { kind: 'ORIGINAL_LOAN_DATE', loanDate: r.anchor } });
         checkInvariants(a);
         expect(a.unroundedPaise).toBe(expected);
       }
@@ -314,8 +318,8 @@ describe('interest engine properties', () => {
         dayCount, rateBps: r.rateBps, monthlyToDaily: r.conv, monthCounting: r.counting, partMonthAsFull: { thresholdDays: r.threshold },
         partMonthAppliesOn: r.appliesOn, partMonthCharge: r.conv === 'CALENDAR_MONTH_THEN_DAILY' ? null : r.charge, roundingApplies: r.applies,
       });
-      const both = accrue([disbursal(r.start, r.p)], stored(of('BOTH_DAYS_CHARGED')), asOf, { closing });
-      const asOfNot = accrue([disbursal(r.start, r.p)], stored(of('LOAN_DAY_CHARGED_ASOF_NOT')), asOf, { closing });
+      const both = accrue([disbursal(r.start, r.p)], stored(of('BOTH_DAYS_CHARGED')), asOf, { closing, ...LEGACY });
+      const asOfNot = accrue([disbursal(r.start, r.p)], stored(of('LOAN_DAY_CHARGED_ASOF_NOT')), asOf, { closing, ...LEGACY });
       checkInvariants(both);
       expect(both.unroundedPaise).toBe(asOfNot.unroundedPaise);
       expect(both.interestPaise).toBe(asOfNot.interestPaise);
@@ -337,8 +341,8 @@ describe('interest engine properties', () => {
         dayCount, rateBps: r.rateBps, monthlyToDaily: r.conv, monthCounting: r.counting, partMonthAsFull: { thresholdDays: r.threshold },
         partMonthAppliesOn: r.appliesOn, partMonthCharge: r.conv === 'CALENDAR_MONTH_THEN_DAILY' ? null : r.charge, roundingApplies: r.applies,
       });
-      const both = accrue([disbursal(r.start, r.p)], stored(of('BOTH_DAYS_CHARGED')), asOf, { closing });
-      const dayLater = accrue([disbursal(r.start, r.p)], stored(of('LOAN_DAY_CHARGED_ASOF_NOT')), isoOf(dayNo(asOf) + 1), { closing });
+      const both = accrue([disbursal(r.start, r.p)], stored(of('BOTH_DAYS_CHARGED')), asOf, { closing, ...LEGACY });
+      const dayLater = accrue([disbursal(r.start, r.p)], stored(of('LOAN_DAY_CHARGED_ASOF_NOT')), isoOf(dayNo(asOf) + 1), { closing, ...LEGACY });
       checkInvariants(both);
       expect(both.unroundedPaise).toBe(dayLater.unroundedPaise);
     }));

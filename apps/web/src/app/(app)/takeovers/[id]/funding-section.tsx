@@ -7,7 +7,7 @@ import { can, type Actor } from '@mmgc/platform';
 import { fundingState } from '@mmgc/takeovers';
 import { Badge, Card, CardBody, CardHeader } from '@mmgc/ui';
 import { getDb } from '@/server/db';
-import { Commitment, DecideLate, Delivery, Repayment, StartFunding, UploadFundingProof } from '../_d/views';
+import { Commitment, DecideLate, Delivery, RefundExcess, Repayment, StartFunding, UploadFundingProof } from '../_d/views';
 
 export async function FundingSection({ actor, takeoverId }: { actor: Actor; takeoverId: string }) {
   const s = await fundingState(getDb(), actor, takeoverId);
@@ -34,6 +34,11 @@ export async function FundingSection({ actor, takeoverId }: { actor: Actor; take
             {f.repayments.length > 0 && (
               <ul className="space-y-1">{f.repayments.map((r) => <li key={r.id}>{t('repaymentLine', { amount: formatINR(r.amountPaise), mode: r.mode, utr: r.utr, date: r.businessDate })}{r.isFinal ? ` · ${t('final')}` : ''}</li>)}</ul>
             )}
+            {f.excessPaise > 0n && (f.excessRefund
+              ? <p>{t('excessRefund', { amount: formatINR(f.excessPaise), ref: f.excessRefund.ref })} <Link className="underline" href="/approvals">{t('openRequest')}</Link></p>
+              : can(actor, 'takeoverFunding.repayment.record', { branchId: s.branchId }) && can(actor, 'credit.refund.request', { branchId: s.branchId })
+                ? <RefundExcess takeoverId={takeoverId} fundingId={f.id} amount={formatINR(f.excessPaise)} />
+                : <p>{t('excessHeld', { amount: formatINR(f.excessPaise) })}</p>)}
             {!f.commitmentFiled && manage && <Commitment takeoverId={takeoverId} fundingId={f.id} docs={opts(s.documents)} />}
             {!settled && can(actor, 'takeoverFunding.repayment.record', { branchId: s.branchId }) && (
               <div className="space-y-3">
@@ -44,7 +49,7 @@ export async function FundingSection({ actor, takeoverId }: { actor: Actor; take
             {f.status === 'LATE' && manage && <DecideLate takeoverId={takeoverId} fundingId={f.id} />}
             {f.handedOver ? <p>{t('delivered')}</p>
               : f.pendingHandoverRef ? <p>{t('deliveryPending', { ref: f.pendingHandoverRef })} <Link className="underline" href="/custody/handovers">{t('openHandovers')}</Link></p>
-              : s.actorHoldsLot || manage ? <Delivery takeoverId={takeoverId} fundingId={f.id} receivers={opts(s.receivers)} /> : null}
+              : s.actorHoldsLot || can(actor, 'custody.handover.give', { branchId: s.branchId }) ? <Delivery takeoverId={takeoverId} fundingId={f.id} receivers={opts(s.receivers)} /> : null}
           </>
         )}
       </CardBody>

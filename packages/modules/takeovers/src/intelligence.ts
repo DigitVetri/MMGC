@@ -76,3 +76,37 @@ export async function takeoverIntelligence(db: DbOrTx, actor: Actor, input: unkn
     newLenders: newLenders.map((r) => ({ lenderId: String(r.id), lenderName: String(r.name), fundings: Number(r.n), avgDaysToRepay: r.days === null ? null : Number(r.days) })),
   };
 }
+
+export type IntelligenceDrill = { by: 'LENDER' | 'BRANCH' | 'MONTH' | 'STAFF' | 'REASON'; key: string };
+
+/**
+ * takeover.intelligence.view — the takeovers behind one figure of the report (a lender, branch, month, raiser or switch
+ * reason), with the report's own filters and branch scope; at most 200, newest first.
+ */
+export async function intelligenceTakeovers(db: DbOrTx, actor: Actor, input: unknown, drill: IntelligenceDrill): Promise<{ id: string; ref: string; customerName: string; status: string; amountPaise: bigint; createdOn: string }[]> {
+  assertCan(actor, 'takeover.intelligence.view');
+  const f = parseInput(intelligenceFiltersSchema, input ?? {});
+  const to = f.to ?? todayIST();
+  const from = f.from ?? addDays(to, -364);
+  const branchIds = (await rows<{ id: string }>(db, sql`SELECT id FROM branches`)).map((b) => b.id)
+    .filter((id) => can(actor, 'takeover.intelligence.view', { branchId: id }) && (!f.branchId || id === f.branchId));
+  if (branchIds.length === 0) return [];
+  const uuidKey = /^[0-9a-f-]{36}$/i.test(drill.key);
+  const where = drill.by === 'LENDER' && uuidKey ? sql`EXISTS (SELECT 1 FROM takeover_lender_loans l WHERE l.takeover_id = t.id AND l.approved AND l.lender_id = ${drill.key}::uuid)`
+    : drill.by === 'BRANCH' && uuidKey ? sql`t.branch_id = ${drill.key}::uuid`
+    : drill.by === 'STAFF' && uuidKey ? sql`t.raised_by = ${drill.key}::uuid`
+    : drill.by === 'MONTH' && /^\d{4}-\d{2}$/.test(drill.key) ? sql`to_char(t.created_at AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM') = ${drill.key}`
+    : drill.by === 'REASON' ? (drill.key === 'NOT_SAID' ? sql`t.switch_reason_code IS NULL` : sql`t.switch_reason_code = ${drill.key}`)
+    : null;
+  if (!where) return [];
+  const inBranches = sql`(${sql.join(branchIds.map((id) => sql`${id}::uuid`), sql`, `)})`;
+  const lineAmount = sql`coalesce(l.paid_paise, coalesce(l.closing_paise, 0) + l.lender_charges_paise)`;
+  const out = await rows<{ id: string; ref: string; name: string; status: string; amount: string; on: string }>(db, sql`
+    SELECT t.id, t.ref, c.full_name AS name, t.status::text AS status, (to_char(t.created_at AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD')) AS on,
+           (SELECT coalesce(sum(${lineAmount}), 0) FROM takeover_lender_loans l WHERE l.takeover_id = t.id AND l.approved)::text AS amount
+      FROM takeovers t JOIN customers c ON c.id = t.customer_id
+     WHERE t.status::text NOT IN ('DRAFT', 'CANCELLED') AND t.branch_id IN ${inBranches}
+       AND (t.created_at AT TIME ZONE 'Asia/Kolkata')::date BETWEEN ${from}::date AND ${to}::date AND ${where}
+     ORDER BY t.created_at DESC LIMIT 200`);
+  return out.map((r) => ({ id: r.id, ref: r.ref, customerName: r.name, status: r.status, amountPaise: BigInt(r.amount), createdOn: r.on }));
+}

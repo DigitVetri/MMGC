@@ -473,6 +473,8 @@ export const recordEnquiryInputSchema = z.object({
 // B — approval summary, lender payouts, money at risk
 export const prepareLenderPayoutInputSchema = z.object({
   lenderLoanId: uuid, mode: z.enum(['BANK', 'UPI', 'CASH']), sourceAccountId: uuid, lenderAccountId: uuid.nullable(), amountPaise: positivePaise, reference: z.string().trim().max(64).nullable(),
+  /** DV 5.139: the day the money left, when earlier than today (up to takeover.operations.backdateMaxDays back; an OH approves it). */
+  paidOn: isoDate.nullable().default(null),
 });
 export const checkLenderPayoutInputSchema = z.object({ payoutId: uuid, version: z.number().int().min(1) });
 export const cancelLenderPayoutInputSchema = z.object({ payoutId: uuid, version: z.number().int().min(1), reason: note });
@@ -492,7 +494,11 @@ export const startReappraisalInputSchema = z.object({ takeoverId: uuid, appraise
 export const quoteConversionInputSchema = z.object({
   takeoverId: uuid, parts: z.array(z.object({ kind: z.enum(TAKEOVER_OUTCOMES), appraisalId: uuid.nullable(), jewelIds: z.array(uuid).min(1), schemeId: uuid.nullable(), extraCashPaise: paise })).min(1),
 });
-export const convertToLoanInputSchema = z.object({ takeoverId: uuid, appraisalId: uuid, jewelIds: z.array(uuid).min(1), schemeId: uuid, schemeVersion: z.number().int().min(1), extraCashPaise: paise });
+export const convertToLoanInputSchema = z.object({
+  takeoverId: uuid, appraisalId: uuid, jewelIds: z.array(uuid).min(1), schemeId: uuid, schemeVersion: z.number().int().min(1), extraCashPaise: paise,
+  /** A part conversion (not every jewel left): the part of the amount paid this loan carries. The last one carries the rest (null). */
+  receivablePaise: positivePaise.nullable().default(null),
+});
 export const confirmConversionInputSchema = z.object({ conversionDraftId: uuid });
 export const convertToSaleInputSchema = z.object({ takeoverId: uuid, appraisalId: uuid, jewelIds: z.array(uuid).min(1) });
 export const requestShortfallExceptionInputSchema = z.object({ takeoverId: uuid, shortfallPaise: positivePaise, reason: note });
@@ -512,7 +518,11 @@ export const recordOpeningTakeoverInputSchema = z.object({
   customerId: uuid, branchId: uuid, concernId: uuid, paidOn: isoDate, goldPlace: z.enum(['AT_LENDER', 'WITH_MMGC']),
   lines: z.array(z.object({ lenderId: uuid, lenderLoanNo: trimmed(40), paidPaise: positivePaise, grossMg: mg.nullable() })).min(1),
 });
-export const confirmOpeningTakeoverInputSchema = z.object({ openingId: uuid, version: z.number().int().min(1) });
+export const confirmOpeningTakeoverInputSchema = z.object({
+  openingId: uuid, version: z.number().int().min(1),
+  /** Gold already WITH_MMGC: where it is kept (an active counter / locker of the branch) and the confirming OH's photos of it. */
+  locationId: uuid.nullable().default(null), photoKeys: z.array(z.string().min(1)).max(8).default([]),
+});
 
 // ---------------------------------------------------------------- pure money / time rules (plan §3.2)
 
@@ -735,8 +745,10 @@ const reason = z.string().trim().min(3, 'Write a short reason (3 characters or m
 /** requests.data per Stage 5 type (strict; the request's amount_paise repeats amountPaise — registry). */
 export const takeoverRequestDataSchema = z.object({ takeoverId: z.uuid(), amountPaise: positivePaiseString }).strict();
 export const takeoverExceptionRequestDataSchema = z.object({
-  takeoverId: z.uuid(), kind: z.enum(['COLLECTION_DIFFERENCE', 'SHORTFALL']), amountPaise: positivePaiseString, reason,
-}).strict();
+  takeoverId: z.uuid(), kind: z.enum(['COLLECTION_DIFFERENCE', 'SHORTFALL', 'OVERPAY']), amountPaise: positivePaiseString, reason,
+  /** OVERPAY (SL 5#14): the lender loan whose closing figure on the day is above what Settings let Accounts pay, and that figure. */
+  lenderLoanId: z.uuid().optional(), dayFigurePaise: positivePaiseString.optional(),
+}).strict().refine((d) => (d.kind === 'OVERPAY') === (d.lenderLoanId !== undefined && d.dayFigurePaise !== undefined), { message: 'An overpay names its lender loan and the day\'s figure' });
 export const takeoverLossRequestDataSchema = z.object({
   takeoverId: z.uuid(), cause: z.enum(['FAKE_GOLD', 'AUCTIONED_BY_LENDER', 'CUSTOMER_ABSCONDED', 'OTHER']), amountPaise: positivePaiseString, reason,
 }).strict();

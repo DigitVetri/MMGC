@@ -8,7 +8,7 @@ import { Button, Field, Input, Select } from '@mmgc/ui';
 import { ActionForm, ConfirmForm } from '@/components/takeover-forms';
 import { IDEMPOTENCY_FIELD, newIdempotencyKey } from '@/lib/idempotency';
 import {
-  acceptDifferenceAction, applyApprovalAction, backOutAction, confirmConversionAction, convertToLoanAction, requestLossAction, shortfallAction, startCollectionAction,
+  acceptDifferenceAction, applyApprovalAction, backOutAction, backOutRepaymentAction, handBackGoldAction, confirmConversionAction, convertToLoanAction, convertToSaleAction, requestLossAction, shortfallAction, startCollectionAction,
   startReappraisalAction,
 } from './actions';
 
@@ -81,22 +81,63 @@ export function StartReappraisal({ takeoverId, appraisers }: { takeoverId: strin
   );
 }
 
-export function ConvertToLoan({ takeoverId, appraisalId, jewelIds, schemes }: { takeoverId: string; appraisalId: string; jewelIds: string[]; schemes: Opt[] }) {
+export function ConvertToLoan({ takeoverId, appraisalId, jewels, schemes, left }: {
+  takeoverId: string; appraisalId: string; jewels: { id: string; label: string }[]; schemes: Opt[]; left: string;
+}) {
   const t = useTranslations('takeoverConversion.convert');
   return (
-    <ActionForm action={convertToLoanAction} hidden={{ takeoverId, appraisalId, jewelIds: jewelIds.join(',') }} submitLabel={t('submit')}>
+    <ActionForm action={convertToLoanAction} hidden={{ takeoverId, appraisalId }} submitLabel={t('submit')} className="space-y-3">
       {(fe) => (
-        <Field label={t('scheme')} htmlFor="c-scheme" hint={t('schemeHint')} error={fe.schemeId}>
-          <Select id="c-scheme" name="scheme" required defaultValue=""><option value="" disabled>{t('choose')}</option>{schemes.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}</Select>
-        </Field>
+        <>
+          <fieldset className="space-y-1" aria-describedby="c-jewels-hint">
+            <legend className="text-sm font-medium">{t('jewels')}</legend>
+            <p id="c-jewels-hint" className="text-xs text-muted">{t('jewelsHint')}</p>
+            {jewels.map((j) => (
+              <label key={j.id} className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" name="jewelIds" value={j.id} defaultChecked /> {j.label}</label>
+            ))}
+            {fe.jewelIds && <p role="alert" className="text-sm text-danger">{fe.jewelIds}</p>}
+          </fieldset>
+          <Field label={t('part')} htmlFor="c-part" hint={t('partHint', { left })} error={fe.receivableRupees ?? fe.receivablePaise}>
+            <Input id="c-part" name="receivableRupees" inputMode="decimal" className="tabular-nums" />
+          </Field>
+          <Field label={t('scheme')} htmlFor="c-scheme" hint={t('schemeHint')} error={fe.schemeId}>
+            <Select id="c-scheme" name="scheme" required defaultValue=""><option value="" disabled>{t('choose')}</option>{schemes.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}</Select>
+          </Field>
+        </>
       )}
     </ActionForm>
+  );
+}
+
+export function ConvertToSale({ takeoverId, appraisalId, jewelIds }: { takeoverId: string; appraisalId: string; jewelIds: string[] }) {
+  const t = useTranslations('takeoverConversion.sale');
+  return (
+    <ConfirmForm action={convertToSaleAction} hidden={{ takeoverId, appraisalId, jewelIds: jewelIds.join(',') }} label={t('submit')} confirmLabel={t('yes')} resetKey={appraisalId}>
+      <p className="text-sm text-muted">{t('hint')}</p>
+    </ConfirmForm>
   );
 }
 
 export function ConfirmConversion({ takeoverId, draftId }: { takeoverId: string; draftId: string }) {
   const t = useTranslations('takeoverConversion.confirm');
   return <ConfirmForm action={confirmConversionAction} hidden={{ takeoverId, draftId }} variant="primary" label={t('submit')} confirmLabel={t('yes')} resetKey={draftId} />;
+}
+
+/** The backed-out customer pays in cash at the branch (a bank transfer, with its proof, comes later). */
+export function BackOutRepayment({ takeoverId, totalPaise, label }: { takeoverId: string; totalPaise: string; label: string }) {
+  const t = useTranslations('takeoverConversion.backOut');
+  return <ConfirmForm action={backOutRepaymentAction} hidden={{ takeoverId, expectedTotalPaise: totalPaise }} label={t('repay', { total: label })} confirmLabel={t('repayYes')} resetKey={takeoverId} />;
+}
+
+export function HandBackGold({ takeoverId, witnesses }: { takeoverId: string; witnesses: { id: string; name: string }[] }) {
+  const t = useTranslations('takeoverConversion.backOut');
+  return (
+    <ConfirmForm action={handBackGoldAction} hidden={{ takeoverId }} label={t('handBack')} confirmLabel={t('handBackYes')} resetKey={takeoverId}>
+      <Field label={t('witness')} htmlFor="c-wit" hint={t('witnessHint')}>
+        <Select id="c-wit" name="witnessStaffId" required defaultValue=""><option value="" disabled>{t('choose')}</option>{witnesses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</Select>
+      </Field>
+    </ConfirmForm>
+  );
 }
 
 function Reason({ id }: { id: string }) {

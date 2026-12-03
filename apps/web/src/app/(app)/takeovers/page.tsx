@@ -21,11 +21,11 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
   const [{ rows, total }, lists] = await Promise.all([listTakeovers(db, user.actor, { mine, status: 'OPEN' }), getSetting(db, 'takeover.lists')]);
   const mayRaise = can(user.actor, 'takeover.raise');
   const lenders = mayRaise ? await listLenders(db, user.actor, { status: 'ACTIVE' }) : [];
-  const tab = (on: boolean) => `inline-flex min-h-11 items-center rounded-lg px-3 text-sm ${on ? 'bg-navy-600 text-white' : 'border border-line'}`;
+  const tab = (on: boolean) => `inline-flex min-h-11 items-center rounded-lg px-3 text-sm ${on ? 'bg-navy text-on-navy' : 'border border-line'}`;
   return (
     <div className="mx-auto max-w-5xl space-y-6">
       <PageHeader title={t('title')} subtitle={t('subtitle')}
-        actions={mayRaise ? <Link href="/takeovers/new" className="inline-flex min-h-11 items-center rounded-lg bg-navy-600 px-4 text-sm font-medium text-white">{t('newTitle')}</Link> : undefined} />
+        actions={mayRaise ? <Link href="/takeovers/new" className="inline-flex min-h-11 items-center rounded-lg bg-navy px-4 text-sm font-medium text-on-navy">{t('newTitle')}</Link> : undefined} />
       <nav className="flex gap-2" aria-label={t('list.views')}>
         <Link href="/takeovers" className={tab(!mine)} aria-current={!mine ? 'page' : undefined}>{t('list.open')}</Link>
         <Link href="/takeovers?view=mine" className={tab(mine)} aria-current={mine ? 'page' : undefined}>{t('list.mine')}</Link>

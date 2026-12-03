@@ -172,5 +172,7 @@
     "choose": "Choose…",
     "note": "Note",
     "record": "Record enquiry"
-  }
+  },
+  "notFound": "This takeover was not found, or it is not one you can see.",
+  "backToList": "Back to takeovers"
 }

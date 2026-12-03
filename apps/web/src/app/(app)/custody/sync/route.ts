@@ -7,6 +7,8 @@ import { randomBytes } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { getTranslations } from 'next-intl/server';
 import { syncFieldActions } from '@mmgc/custody';
+// Registers Stage 5's queued-collection recorder (the COLLECTION step).
+import '@mmgc/takeovers';
 import { DomainError, ValidationError, errorSummary } from '@mmgc/platform';
 import { getDb } from '@/server/db';
 import { authenticateRoute } from '@/server/documents';

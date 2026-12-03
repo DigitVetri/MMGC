@@ -1,11 +1,11 @@
 // Owner: Stage 5 track A. /lenders/[id] — one lender: details, the OH / MD's check (not by the person who added it), the
 // "do not take over from" warning, active / inactive, and its payment accounts (recorded by one Accounts person with a
 // proof, verified by another; a change retires the old one). Account numbers are never shown in full.
-import { notFound } from 'next/navigation';
+import Link from 'next/link';
 import { getTranslations } from 'next-intl/server';
 import { NotFoundError, can } from '@mmgc/platform';
 import { getLender, listLenderAccounts } from '@mmgc/takeovers';
-import { Badge, Card, CardBody, CardHeader, PageHeader } from '@mmgc/ui';
+import { Alert, Badge, Card, CardBody, CardHeader, PageHeader, buttonClass } from '@mmgc/ui';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
 import { ApproveLender, LenderStatus, LenderWarning, RecordAccountForm, RetireAccount, VerifyAccount } from '../_a/views';
@@ -16,10 +16,19 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export default async function Page({ params }: { params: Promise<{ id: string }> }) {
   const user = await requireUser({ anyPermission: ['lenders.add', 'lenders.manage', 'lenderAccounts.record', 'lenderAccounts.verify'] });
   const { id } = await params;
-  if (!UUID.test(id)) notFound();
   const t = await getTranslations('lenders');
   const db = getDb();
-  const l = await getLender(db, user.actor, id).catch((e: unknown) => { if (e instanceof NotFoundError) notFound(); throw e; });
+  // An id that does not exist shows an in-page message, not the 404 page.
+  const l = UUID.test(id) ? await getLender(db, user.actor, id).catch((e: unknown) => { if (e instanceof NotFoundError) return null; throw e; }) : null;
+  if (!l) {
+    return (
+      <div className="mx-auto max-w-4xl space-y-4">
+        <PageHeader title={t('detailTitle')} />
+        <Alert tone="danger">{t('notFound')}</Alert>
+        <Link href="/lenders" className={buttonClass('secondary')}>{t('backToList')}</Link>
+      </div>
+    );
+  }
   const accounts = await listLenderAccounts(db, user.actor, id);
   const a = user.actor;
   const mayApprove = l.status === 'NEW_UNCHECKED' && can(a, 'lenders.approve') && l.addedBy !== a.staffId;

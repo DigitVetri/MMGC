@@ -1,6 +1,8 @@
 'use client';
 // Owner: Stage 5 track E. Opening takeover forms: Accounts record (up to three lender lines), the OH confirms or rejects.
+import { useState } from 'react';
 import { useTranslations } from 'next-intl';
+import { PhotoCapture } from '../../custody/_components/photo-capture';
 import { Field, Input, Select } from '@mmgc/ui';
 import { ActionForm, ConfirmForm } from '@/components/takeover-forms';
 import { confirmOpeningAction, recordOpeningAction, rejectOpeningAction } from './actions';
@@ -40,11 +42,22 @@ export function RecordOpening({ concerns, lenders, today }: { concerns: Opt[]; l
   );
 }
 
-export function DecideOpening({ openingId, version }: { openingId: string; version: number }) {
+export function DecideOpening({ openingId, version, withMmgc = false, places = [] }: { openingId: string; version: number; withMmgc?: boolean; places?: Opt[] }) {
   const t = useTranslations('takeoverReports.form');
+  // Gold already with MMGC: the confirming OH says where it is kept and photographs it (its takeover lot is registered).
+  const [plannedLotId] = useState(() => crypto.randomUUID());
   return (
     <div className="flex flex-wrap gap-3">
-      <ConfirmForm action={confirmOpeningAction} hidden={{ openingId, version: String(version) }} variant="primary" label={t('confirm')} confirmLabel={t('confirmYes')} resetKey={version} />
+      <ConfirmForm action={confirmOpeningAction} hidden={{ openingId, version: String(version) }} variant="primary" label={t('confirm')} confirmLabel={t('confirmYes')} resetKey={version}>
+        {withMmgc && (
+          <>
+            <Field label={t('keptAt')} htmlFor={`o-k-${openingId}`}>
+              <Select id={`o-k-${openingId}`} name="locationId" required defaultValue=""><option value="" disabled>{t('choose')}</option>{places.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}</Select>
+            </Field>
+            <PhotoCapture lotId={plannedLotId} scopeId={openingId} label={t('photos')} hint={t('photosHint')} />
+          </>
+        )}
+      </ConfirmForm>
       <ConfirmForm action={rejectOpeningAction} hidden={{ openingId, version: String(version) }} label={t('reject')} confirmLabel={t('rejectYes')} resetKey={version}>
         <Field label={t('reason')} htmlFor={`o-r-${openingId}`}><Input id={`o-r-${openingId}`} name="reason" required minLength={3} /></Field>
       </ConfirmForm>
