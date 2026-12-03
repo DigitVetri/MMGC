@@ -1,6 +1,6 @@
 // Owner: 3a track C (Workflow engine). Replace the bodies, keep the signatures.
 import {
-  actionItems, alias, and, appraisals, approvals, asc, count, customerEvents, customers, desc, ipmMembers, eq, inArray, isNull, isUniqueViolation, loans, ne,
+  actionItems, alias, and, appraisals, approvals, asc, count, customerEvents, customers, desc, ipmMembers, pledges, eq, inArray, isNull, isUniqueViolation, loans, ne,
   or, payouts, requestHistory, requests, sql, staff, staffRoles, type DbOrTx, type Tx,
 } from '@mmgc/db';
 import { isUuid } from '@mmgc/domain';
@@ -178,6 +178,10 @@ async function stepContext(tx: DbOrTx, chain: ChainDefinition, amountPaise: bigi
     else if (key === 'waivers.approvals.ohMaxPaise') limits[key] = BigInt((await getRequiredSetting(tx, 'waivers.approvals')).ohMaxPaise);
     else if (key === 'ipm.approvals.ohMaxPaise') limits[key] = BigInt((await getRequiredSetting(tx, 'ipm.approvals')).ohMaxPaise);
     else if (key === 'ipm.approvals.oneMdMaxPaise') limits[key] = BigInt((await getRequiredSetting(tx, 'ipm.approvals')).oneMdMaxPaise);
+    else if (key.startsWith('pledging.approvalLimits.')) {
+      const [, , which, field] = key.split('.') as [string, string, 'pledge' | 'release', 'ohMaxPaise' | 'oneMdMaxPaise'];
+      limits[key] = BigInt((await getRequiredSetting(tx, 'pledging.approvalLimits'))[which][field]);
+    }
     else limits[key] = await takeoverStepLimit(tx, key);
   }
   return { amountPaise, limits };
@@ -283,7 +287,9 @@ async function customerName(tx: DbOrTx, customerId: string | null, subjectId?: s
   }
   if (!subjectId) return '';
   const [m] = await tx.select({ name: ipmMembers.fullName }).from(ipmMembers).where(eq(ipmMembers.id, subjectId));
-  return m?.name ?? '';
+  if (m) return m.name;
+  const [p] = await tx.select({ ref: pledges.ref, name: ipmMembers.fullName }).from(pledges).innerJoin(ipmMembers, eq(ipmMembers.id, pledges.memberId)).where(eq(pledges.id, subjectId));
+  return p ? `${p.name} · ${p.ref}` : '';
 }
 
 /** The branch of a Stage 7 subject (a request about it is raised and scoped there). */
@@ -291,6 +297,10 @@ async function subjectBranch(tx: DbOrTx, subject: { type: string; id: string }):
   if (subject.type === 'IPM_MEMBER') {
     const [m] = await tx.select({ branchId: ipmMembers.branchId }).from(ipmMembers).where(eq(ipmMembers.id, subject.id));
     return m?.branchId ?? null;
+  }
+  if (subject.type === 'PLEDGE') {
+    const [p] = await tx.select({ branchId: pledges.branchId }).from(pledges).where(eq(pledges.id, subject.id));
+    return p?.branchId ?? null;
   }
   return null;
 }
@@ -938,7 +948,8 @@ const assignee = alias(staff, 'assignee');
 const summaryColumns = {
   id: requests.id, ref: requests.ref, type: requests.type, status: requests.status, round: requests.round, currentStep: requests.currentStep,
   assigneeRole: requests.assigneeRole, assigneeStaffId: requests.assigneeStaffId, assigneeName: assignee.name, customerId: requests.customerId,
-  customerCid: customers.cid, customerName: sql<string>`coalesce(${customers.fullName}, ${ipmMembers.fullName}, '')`, branchId: requests.branchId, amountPaise: requests.amountPaise,
+  customerCid: customers.cid, customerName: sql<string>`coalesce(${customers.fullName}, ${ipmMembers.fullName},
+    (SELECT m.full_name || ' · ' || p.ref FROM pledges p JOIN ipm_members m ON m.id = p.member_id WHERE p.id = ${requests.subjectId} AND ${requests.subjectType} = 'PLEDGE'), '')`, branchId: requests.branchId, amountPaise: requests.amountPaise,
   subjectType: requests.subjectType, subjectId: requests.subjectId,
   raisedBy: requests.raisedBy, raisedByName: raiser.name, raisedAt: requests.raisedAt, stepStartedAt: requests.stepStartedAt,
   slaDueAt: requests.slaDueAt, escalationLevel: requests.escalationLevel, version: requests.version, chainVersion: requests.chainVersion,

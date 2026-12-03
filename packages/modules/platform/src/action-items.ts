@@ -214,6 +214,15 @@ export const ACTION_ITEM_KINDS = {
   'funding.ipmReviewDue': { manualDone: false },
   'funding.institutionToApprove': { manualDone: false },
   'funding.rateCardToApprove': { manualDone: false },
+  'funding.pledgeToDeliver': { manualDone: false },
+  'funding.pledgeReceiptToConfirm': { manualDone: false },
+  'funding.pledgeGapToAccept': { manualDone: false },
+  'funding.pledgeMoneyToConfirm': { manualDone: false },
+  'funding.pledgeWeightDifference': { manualDone: true },
+  'funding.pledgeReleaseToPay': { manualDone: false },
+  'funding.pledgeReleasePaymentToConfirm': { manualDone: false },
+  'funding.pledgeGoldToCollect': { manualDone: false },
+  'funding.pledgeReleaseForClosing': { manualDone: false },
   /** C: a TAKEOVER_LOSS request waits for the MD(s). */
   'takeover.lossToDecide': { manualDone: false },
   /** C: an approved loss is handed to legal recovery (until Stage 6's openRecoveryCaseFromTakeover). */
@@ -377,4 +386,6 @@ export const STAGE6_ACTION_ITEM_KINDS = [
 /** Stage 7 · funding, treasury and profit. Grows with each Stage 7 part. */
 export const STAGE7_ACTION_ITEM_KINDS = [
   'funding.ipmKycToVerify', 'funding.ipmAccountToVerify', 'funding.ipmReviewDue', 'funding.institutionToApprove', 'funding.rateCardToApprove',
+  'funding.pledgeToDeliver', 'funding.pledgeReceiptToConfirm', 'funding.pledgeGapToAccept', 'funding.pledgeMoneyToConfirm', 'funding.pledgeWeightDifference',
+  'funding.pledgeReleaseToPay', 'funding.pledgeReleasePaymentToConfirm', 'funding.pledgeGoldToCollect', 'funding.pledgeReleaseForClosing',
 ] as const satisfies readonly ActionItemKind[];

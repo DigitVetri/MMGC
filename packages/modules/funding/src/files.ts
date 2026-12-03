@@ -1,11 +1,12 @@
 // Stage 7 · A — an IPM member's files (KYC, signed agreement, bank-account proof): stored under ipm-members/<memberId>/
 // (type sniffed, photo metadata stripped), served only through the app to people with ipm.view in the member's branch.
 import { randomUUID } from 'node:crypto';
-import { eq, ipmMemberAccounts, ipmMembers, type DbOrTx } from '@mmgc/db';
+import { eq, ipmMemberAccounts, ipmMembers, pledges, type DbOrTx } from '@mmgc/db';
 import { stripPhotoMetadata } from '@mmgc/lending';
 import { NotFoundError, ValidationError, assertCan, can, filesBucket, putObject, sniffDocumentMime, type Actor } from '@mmgc/platform';
 import { z } from 'zod';
 import { IPM_FILE_KEY } from './ipm-members';
+import { PLEDGE_FILE_KEY } from './pledges';
 
 type S3Client = Parameters<typeof putObject>[0];
 export const IPM_FILE_MAX_BYTES = 10 * 1024 * 1024;
@@ -47,4 +48,34 @@ export async function locateIpmMemberFile(db: DbOrTx, actor: Actor, ref: IpmFile
   if (!key || !IPM_FILE_KEY.test(key)) throw new NotFoundError('This file was not found.');
   const ext = key.slice(key.lastIndexOf('.') + 1);
   return { s3Key: key, mime: MIME[ext] ?? 'application/octet-stream', fileName: `${m.ref}-${ref.kind}.${ext}` };
+}
+
+// ---------------------------------------------------------------- Stage 7 · B: a pledge's receipt and release slip
+
+/** pledges.manage or pledges.money — stores a photo / PDF of a pledge (institution receipt, release slip) and returns its key. */
+export async function storePledgeFile(db: DbOrTx, s3: S3Client, actor: Actor, input: { pledgeId: string; file: { bytes: Uint8Array } }): Promise<{ fileKey: string }> {
+  if (!can(actor, 'pledges.manage') && !can(actor, 'pledges.money')) assertCan(actor, 'pledges.manage');
+  if (!z.uuid().safeParse(input.pledgeId).success) throw new NotFoundError('This pledge was not found.');
+  const [p] = await db.select({ branchId: pledges.branchId }).from(pledges).where(eq(pledges.id, input.pledgeId));
+  if (!p || !(can(actor, 'pledges.manage', { branchId: p.branchId }) || can(actor, 'pledges.money', { branchId: p.branchId }))) throw new NotFoundError('This pledge was not found.');
+  const { bytes } = input.file;
+  if (bytes.byteLength === 0 || bytes.byteLength > IPM_FILE_MAX_BYTES) throw new ValidationError(NOT_ALLOWED, { file: NOT_ALLOWED });
+  const mime = sniffDocumentMime(bytes);
+  if (!mime) throw new ValidationError(NOT_ALLOWED, { file: NOT_ALLOWED });
+  const clean = mime === 'application/pdf' ? bytes : stripPhotoMetadata(bytes, mime);
+  const fileKey = `pledges/${input.pledgeId}/${randomUUID()}.${EXT[mime]}`;
+  await putObject(s3, filesBucket(), fileKey, clean, mime);
+  return { fileKey };
+}
+
+/** pledges.view — where a pledge's receipt or release slip is (NotFound outside the actor's branch scope). */
+export async function locatePledgeFile(db: DbOrTx, actor: Actor, ref: { pledgeId: string; kind: 'receipt' | 'slip' }): Promise<{ s3Key: string; mime: string; fileName: string }> {
+  assertCan(actor, 'pledges.view');
+  if (!z.uuid().safeParse(ref.pledgeId).success) throw new NotFoundError('This file was not found.');
+  const [p] = await db.select().from(pledges).where(eq(pledges.id, ref.pledgeId));
+  if (!p || !can(actor, 'pledges.view', { branchId: p.branchId })) throw new NotFoundError('This file was not found.');
+  const key = ref.kind === 'receipt' ? p.receiptFileKey : p.releaseSlipFileKey;
+  if (!key || !PLEDGE_FILE_KEY.test(key)) throw new NotFoundError('This file was not found.');
+  const ext = key.slice(key.lastIndexOf('.') + 1);
+  return { s3Key: key, mime: MIME[ext] ?? 'application/octet-stream', fileName: `${p.ref}-${ref.kind}.${ext}` };
 }

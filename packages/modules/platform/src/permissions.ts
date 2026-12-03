@@ -152,6 +152,11 @@ export const PERMISSIONS = [
   'institutions.manage',
   'institutions.approve',
   'institutions.stop',
+  'pledges.view',
+  'pledges.manage',
+  'pledges.receipt.confirm',
+  'pledges.money',
+  'pledges.gap.accept',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -354,6 +359,12 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   // Stage 7 · A (spec §6): IPM members and institutions. The Banker proposes; Compliance verifies member KYC; Accounts
   // (or an MD) verifies a member's bank account; an MD approves institutions and rate cards; the OH or an MD stops.
   'ipm.view': ['MD', 'OH', 'BANKER', 'ACCOUNTS', 'COMPLIANCE'],
+  // Stage 7 · B: the Banker proposes and records; Accounts confirms receipts and money (≠ the recorder); an MD accepts a gap.
+  'pledges.view': ['MD', 'OH', 'BANKER', 'ACCOUNTS'],
+  'pledges.manage': ['BANKER'],
+  'pledges.receipt.confirm': ['ACCOUNTS'],
+  'pledges.money': ['ACCOUNTS', 'MD'],
+  'pledges.gap.accept': ['MD'],
   'ipm.manage': ['BANKER'],
   'ipm.stop': ['MD', 'OH'],
   'ipm.kyc.verify': ['COMPLIANCE'],

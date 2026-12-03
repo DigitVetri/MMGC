@@ -11,6 +11,8 @@ import { IDEMPOTENCY_FIELD } from '@/lib/idempotency';
 // Stage 5: registers the takeovers hooks (a takeover sale completed at a payout check, a funding delivery received on the
 // custody screen) before any action runs — those actions live outside the takeover pages.
 import '@mmgc/takeovers';
+// Stage 7 · B: registers the pledge hooks (custody receipts of pledged gold, the release gate, the closing hook).
+import '@mmgc/funding';
 import { getDb, inActionTransaction } from './db';
 import { redirectTarget, type RedirectTarget } from './redirect-target';
 import { requireUser, type CurrentUser } from './session';

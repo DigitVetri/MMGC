@@ -102,7 +102,9 @@ export const custodyHandovers = pgTable(
   (t) => [
     uniqueIndex('custody_handovers_one_open_per_lot').on(t.lotId).where(sql`${t.status} = 'PENDING_RECEIPT'`),
     check('custody_handovers_ref', sql`${t.ref} ~ '^HO[0-9]{6,}$'`),
-    check('custody_handovers_from', sql`${t.fromKind} IN ('LOCATION', 'STAFF') AND (${t.fromKind} = 'LOCATION') = (${t.fromLocationId} IS NOT NULL)`),
+    // Stage 7 · B: a pledge collection starts at the institution (a Banker starts it for the institution).
+    check('custody_handovers_from', sql`(${t.fromKind} IN ('LOCATION', 'STAFF') OR (${t.fromKind} = 'INSTITUTION' AND ${t.purpose} = 'PLEDGE_COLLECTION'))
+      AND (${t.fromKind} = 'LOCATION') = (${t.fromLocationId} IS NOT NULL)`),
     // Stage 5: only a funded takeover's delivery goes to the new lender (EXTERNAL_LENDER); a collection from a lender is
     // the lot's first event, never a hand-over (the lender is not staff).
     // Stage 6 · E2: likewise only a recovery sale's delivery goes to its buyer (EXTERNAL_BUYER).

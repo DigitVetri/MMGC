@@ -1,0 +1,179 @@
+'use client';
+// Stage 7 · B: pledge forms. Photos (receipt, release slip) go up through /funding/files?for=pledge; their keys travel with
+// the form. Hand-overs carry the phone's location (the shared custody GeoField).
+import { useState } from 'react';
+import { useTranslations } from 'next-intl';
+import { Field, Input, Select, Textarea } from '@mmgc/ui';
+import { GeoField, type RunnerLocationRule } from '../custody/_components/geo-field';
+import { ActionForm, UploadField } from './forms';
+import {
+  acceptPledgeGapAction, applyPledgeApprovalAction, applyPledgeReleaseAction, cancelPledgeAction, confirmPledgeMoneyAction, confirmPledgeReceiptAction,
+  confirmPledgeReleasePaymentAction, proposePledgeAction, recordPledgeReceiptAction, recordPledgeReleasePaymentAction, requestPledgeReleaseAction,
+  startPledgeCollectionAction, startPledgeDeliveryAction,
+} from './pledge-actions';
+
+type Opt = { id: string; label: string };
+const Reason = ({ id, label }: { id: string; label: string }) => (
+  <Field label={label} htmlFor={id}><Textarea id={id} name="reason" rows={2} minLength={3} maxLength={500} required /></Field>
+);
+const Pick = ({ id, name, label, options }: { id: string; name: string; label: string; options: Opt[] }) => (
+  <Field label={label} htmlFor={id}>
+    <Select id={id} name={name} required defaultValue="">
+      <option value="" disabled>—</option>
+      {options.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+    </Select>
+  </Field>
+);
+
+export function ProposePledgeForm({ members, institutionBranches, lots }: {
+  members: Opt[]; institutionBranches: (Opt & { tenures: number[] })[]; lots: (Opt & { branch: string })[];
+}) {
+  const t = useTranslations('funding.pledge');
+  const [ib, setIb] = useState('');
+  const tenures = institutionBranches.find((x) => x.id === ib)?.tenures ?? [];
+  return (
+    <ActionForm action={proposePledgeAction} hidden={{}} submit={t('propose')}>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Pick id="pp-member" name="memberId" label={t('member')} options={members} />
+        <Field label={t('institution')} htmlFor="pp-ib">
+          <Select id="pp-ib" name="institutionBranchId" required value={ib} onChange={(e) => setIb(e.target.value)}>
+            <option value="" disabled>—</option>
+            {institutionBranches.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+          </Select>
+        </Field>
+      </div>
+      <fieldset className="space-y-1">
+        <legend className="text-sm font-medium text-ink">{t('lots')}</legend>
+        <div className="max-h-72 space-y-1 overflow-y-auto rounded-lg border border-line p-2">
+          {lots.map((l) => (
+            <label key={l.id} className="flex min-h-11 items-center gap-2 text-sm">
+              <input type="checkbox" name="lotId" value={l.id} className="size-5" /> {l.label}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Field label={t('amount')} htmlFor="pp-amount"><Input id="pp-amount" name="amount" inputMode="decimal" required /></Field>
+        <Field label={t('tenure')} htmlFor="pp-tenure">
+          <Select id="pp-tenure" name="tenureDays" required defaultValue="">
+            <option value="" disabled>—</option>
+            {tenures.map((d) => <option key={d} value={d}>{d}</option>)}
+          </Select>
+        </Field>
+        <Field label={t('rateOverride')} htmlFor="pp-rate"><Input id="pp-rate" name="ratePct" inputMode="decimal" /></Field>
+      </div>
+      <Field label={t('rateReason')} htmlFor="pp-reason"><Textarea id="pp-reason" name="rateReason" rows={2} maxLength={500} /></Field>
+    </ActionForm>
+  );
+}
+
+export function ApplyApprovalForm({ pledgeId }: { pledgeId: string }) {
+  const t = useTranslations('funding.pledge');
+  return <ActionForm action={applyPledgeApprovalAction} hidden={{ pledgeId }} submit={t('applyApproval')} />;
+}
+
+export function CancelPledgeForm({ pledgeId }: { pledgeId: string }) {
+  const t = useTranslations('funding.pledge');
+  return (
+    <ActionForm action={cancelPledgeAction} hidden={{ pledgeId }} submit={t('cancel')} variant="danger">
+      <Reason id="pc-reason" label={t('reason')} />
+    </ActionForm>
+  );
+}
+
+/** The carrier hands one lot over at the institution; another person confirms on their phone. */
+export function HandoverForm({ pledgeId, kind, lots, staff, rule }: { pledgeId: string; kind: 'deliver' | 'collect'; lots: Opt[]; staff: Opt[]; rule: RunnerLocationRule }) {
+  const t = useTranslations('funding.pledge');
+  return (
+    <ActionForm action={kind === 'deliver' ? startPledgeDeliveryAction : startPledgeCollectionAction} hidden={{ pledgeId }} submit={t(kind === 'deliver' ? 'deliver' : 'collect')} keepOpen>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Pick id={`ph-lot-${kind}`} name="lotId" label={t('deliverLot')} options={lots} />
+        <Pick id={`ph-staff-${kind}`} name="staffId" label={t(kind === 'deliver' ? 'receiver' : 'carrier')} options={staff} />
+      </div>
+      <GeoField required rule={rule} />
+    </ActionForm>
+  );
+}
+
+export function ReceiptForm({ pledgeId, memberName }: { pledgeId: string; memberName: string }) {
+  const t = useTranslations('funding.pledge');
+  const f = useTranslations('funding.files');
+  return (
+    <ActionForm action={recordPledgeReceiptAction} hidden={{ pledgeId }} submit={t('recordReceipt')}>
+      <UploadField owner={{ pledgeId }} name="receiptFileKey" label={f('receipt')} inputId="pr-file" />
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Field label={t('pledgeNo')} htmlFor="pr-no"><Input id="pr-no" name="institutionPledgeNo" required maxLength={60} /></Field>
+        <Field label={t('receiptDate')} htmlFor="pr-date"><Input id="pr-date" name="receiptDate" type="date" required /></Field>
+        <Field label={t('dueDate')} htmlFor="pr-due"><Input id="pr-due" name="dueDate" type="date" required /></Field>
+        <Field label={t('received')} htmlFor="pr-amt"><Input id="pr-amt" name="received" inputMode="decimal" required /></Field>
+        <Field label={t('receiptRate')} htmlFor="pr-rate"><Input id="pr-rate" name="ratePct" inputMode="decimal" required /></Field>
+        <Field label={t('charges')} htmlFor="pr-ch"><Input id="pr-ch" name="charges" inputMode="decimal" defaultValue="0" /></Field>
+        <Field label={t('instGross')} htmlFor="pr-g"><Input id="pr-g" name="grossGrams" inputMode="decimal" required /></Field>
+        <Field label={t('instNet')} htmlFor="pr-n"><Input id="pr-n" name="netGrams" inputMode="decimal" required /></Field>
+        <Field label={t('valuation')} htmlFor="pr-v"><Input id="pr-v" name="valuation" inputMode="decimal" /></Field>
+      </div>
+      <Field label={t('nameOnReceipt')} htmlFor="pr-name"><Input id="pr-name" name="nameOnReceipt" required defaultValue={memberName} maxLength={120} /></Field>
+    </ActionForm>
+  );
+}
+
+export function ConfirmReceiptForm({ pledgeId }: { pledgeId: string }) {
+  const t = useTranslations('funding.pledge');
+  return <ActionForm action={confirmPledgeReceiptAction} hidden={{ pledgeId }} submit={t('confirmReceipt')} />;
+}
+
+export function AcceptGapForm({ pledgeId }: { pledgeId: string }) {
+  const t = useTranslations('funding.pledge');
+  return (
+    <ActionForm action={acceptPledgeGapAction} hidden={{ pledgeId }} submit={t('acceptGap')}>
+      <Reason id="pg-reason" label={t('gapNote')} />
+    </ActionForm>
+  );
+}
+
+export function MoneyInForm({ pledgeId, accounts, today }: { pledgeId: string; accounts: Opt[]; today: string }) {
+  const t = useTranslations('funding.pledge');
+  return (
+    <ActionForm action={confirmPledgeMoneyAction} hidden={{ pledgeId }} submit={t('confirmMoney')}>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label={t('moneyDate')} htmlFor="pm-date"><Input id="pm-date" name="moneyInDate" type="date" max={today} defaultValue={today} required /></Field>
+        <Pick id="pm-acct" name="accountId" label={t('bankAccount')} options={accounts} />
+      </div>
+    </ActionForm>
+  );
+}
+
+export function RequestReleaseForm({ pledgeId }: { pledgeId: string }) {
+  const t = useTranslations('funding.pledge');
+  return (
+    <ActionForm action={requestPledgeReleaseAction} hidden={{ pledgeId }} submit={t('requestRelease')}>
+      <Reason id="prr-reason" label={t('reason')} />
+    </ActionForm>
+  );
+}
+
+export function ApplyReleaseForm({ pledgeId }: { pledgeId: string }) {
+  const t = useTranslations('funding.pledge');
+  return <ActionForm action={applyPledgeReleaseAction} hidden={{ pledgeId }} submit={t('applyRelease')} />;
+}
+
+export function ReleasePaymentForm({ pledgeId, accounts, today, interestRupees }: { pledgeId: string; accounts: Opt[]; today: string; interestRupees: string }) {
+  const t = useTranslations('funding.pledge');
+  const f = useTranslations('funding.files');
+  return (
+    <ActionForm action={recordPledgeReleasePaymentAction} hidden={{ pledgeId }} submit={t('recordPayment')}>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label={t('paidOn')} htmlFor="rp-date"><Input id="rp-date" name="paidOn" type="date" max={today} defaultValue={today} required /></Field>
+        <Pick id="rp-acct" name="accountId" label={t('bankAccount')} options={accounts} />
+        <Field label={t('interestPaid')} htmlFor="rp-int"><Input id="rp-int" name="interest" inputMode="decimal" defaultValue={interestRupees} required /></Field>
+        <Field label={t('paymentRef')} htmlFor="rp-ref"><Input id="rp-ref" name="paymentRef" required minLength={3} maxLength={60} /></Field>
+      </div>
+      <UploadField owner={{ pledgeId }} name="slipFileKey" label={f('slip')} inputId="rp-slip" />
+    </ActionForm>
+  );
+}
+
+export function ConfirmReleasePaymentForm({ pledgeId }: { pledgeId: string }) {
+  const t = useTranslations('funding.pledge');
+  return <ActionForm action={confirmPledgeReleasePaymentAction} hidden={{ pledgeId }} submit={t('confirmPayment')} />;
+}

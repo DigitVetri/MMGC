@@ -861,3 +861,103 @@ export function IpmApprovalsForm({ value, meta }: { value: { ohMaxPaise: string;
     </Shell>
   );
 }
+
+// ---------------------------------------------------------------- Stage 7 · B: pledge rules (each required, no default)
+
+const Radios = ({ name, options, value, label, t }: { name: string; options: readonly string[]; value: string | undefined; label: string; t: (k: string) => string }) => (
+  <fieldset className="space-y-1">
+    <legend className="text-sm font-medium">{label}</legend>
+    {options.map((k) => (
+      <label key={k} className="flex min-h-11 items-center gap-2 text-sm"><input type="radio" name={name} value={k} required defaultChecked={value === k} /> {t(`${name}_${k}`)}</label>
+    ))}
+  </fieldset>
+);
+
+export function PledgeConsentForm({ value, meta }: { value: { customerLots: string } | null; meta: SettingMeta }) {
+  const t = useTranslations('funding.settings');
+  return (
+    <Shell settingKey="pledging.consentRule" meta={meta} build={(fd) => ({ customerLots: s(fd, 'consent') })}>
+      {value === null && <p className="text-xs text-muted">{t('notSet')}</p>}
+      <Radios name="consent" options={['AGREEMENT_COVERS', 'SEPARATE_CONSENT', 'NEVER']} value={value?.customerLots} label={t('consent')} t={t as never} />
+    </Shell>
+  );
+}
+
+export function PledgeCapForm({ value, meta }: { value: { mode: string; percentBps?: number } | null; meta: SettingMeta }) {
+  const t = useTranslations('funding.settings');
+  const build = (fd: FormData) => (s(fd, 'cap') === 'PERCENT_OF_OWED' ? { mode: 'PERCENT_OF_OWED', percentBps: parsePercentToBps(s(fd, 'capPct')) } : { mode: s(fd, 'cap') });
+  return (
+    <Shell settingKey="pledging.capVsCustomerDues" meta={meta} build={build}>
+      {value === null && <p className="text-xs text-muted">{t('notSet')}</p>}
+      <Radios name="cap" options={['NEVER_MORE_THAN_OWED', 'PERCENT_OF_OWED', 'NO_CAP']} value={value?.mode} label={t('cap')} t={t as never} />
+      <Field label={t('capPct')} htmlFor="pl-cap-pct"><Input id="pl-cap-pct" name="capPct" inputMode="decimal" defaultValue={value?.percentBps ? String(value.percentBps / 100) : ''} /></Field>
+    </Shell>
+  );
+}
+
+type PledgeLimits = { pledge: { ohMaxPaise: string; oneMdMaxPaise: string }; release: { ohMaxPaise: string; oneMdMaxPaise: string }; closingRelease: string; maxCustomersPerPledge: number };
+export function PledgeApprovalLimitsForm({ value, meta }: { value: PledgeLimits | null; meta: SettingMeta }) {
+  const t = useTranslations('funding.settings');
+  const build = (fd: FormData) => ({
+    pledge: { ohMaxPaise: paise(fd, 'plOh'), oneMdMaxPaise: paise(fd, 'plMd') }, release: { ohMaxPaise: paise(fd, 'rlOh'), oneMdMaxPaise: paise(fd, 'rlMd') },
+    closingRelease: s(fd, 'closingRelease'), maxCustomersPerPledge: Number(s(fd, 'maxCustomers')),
+  });
+  const v = (p: string | undefined) => (p ? rupees(p) : '');
+  return (
+    <Shell settingKey="pledging.approvalLimits" meta={meta} build={build}>
+      {value === null && <p className="text-xs text-muted">{t('notSet')}</p>}
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label={t('pledgeOhMax')} htmlFor="pl-oh"><Input id="pl-oh" name="plOh" inputMode="decimal" required defaultValue={v(value?.pledge.ohMaxPaise)} /></Field>
+        <Field label={t('pledgeOneMdMax')} htmlFor="pl-md"><Input id="pl-md" name="plMd" inputMode="decimal" required defaultValue={v(value?.pledge.oneMdMaxPaise)} /></Field>
+        <Field label={t('releaseOhMax')} htmlFor="rl-oh"><Input id="rl-oh" name="rlOh" inputMode="decimal" required defaultValue={v(value?.release.ohMaxPaise)} /></Field>
+        <Field label={t('releaseOneMdMax')} htmlFor="rl-md"><Input id="rl-md" name="rlMd" inputMode="decimal" required defaultValue={v(value?.release.oneMdMaxPaise)} /></Field>
+        <Field label={t('maxCustomers')} htmlFor="pl-maxc"><Input id="pl-maxc" name="maxCustomers" type="number" min={1} max={100} required defaultValue={value?.maxCustomersPerPledge ?? ''} /></Field>
+      </div>
+      <Radios name="closingRelease" options={['CLOSING_APPROVAL_IS_ENOUGH', 'OWN_APPROVAL']} value={value?.closingRelease} label={t('closingRelease')} t={t as never} />
+    </Shell>
+  );
+}
+
+export function PledgeCarriersForm({ value, meta }: { value: { mode: string; backInLockerBy: string } | null; meta: SettingMeta }) {
+  const t = useTranslations('funding.settings');
+  return (
+    <Shell settingKey="pledging.carriers" meta={meta} build={(fd) => ({ mode: s(fd, 'carriers'), backInLockerBy: s(fd, 'backBy') })}>
+      {value === null && <p className="text-xs text-muted">{t('notSet')}</p>}
+      <Radios name="carriers" options={['RUNNER_ALONE', 'RUNNER_PLUS_MEMBER', 'TWO_STAFF']} value={value?.mode} label={t('carriers')} t={t as never} />
+      <Field label={t('backBy')} htmlFor="pl-back"><Input id="pl-back" name="backBy" type="time" required defaultValue={value?.backInLockerBy ?? ''} /></Field>
+    </Shell>
+  );
+}
+
+export function PledgeMoneyRouteForm({ value, meta }: { value: { into: string } | null; meta: SettingMeta }) {
+  const t = useTranslations('funding.settings');
+  return (
+    <Shell settingKey="pledging.moneyRoute" meta={meta} build={(fd) => ({ into: s(fd, 'moneyRoute') })}>
+      {value === null && <p className="text-xs text-muted">{t('notSet')}</p>}
+      <Radios name="moneyRoute" options={['MEMBER_THEN_MMGC_SAME_DAY', 'MMGC_BANK', 'CASH']} value={value?.into} label={t('moneyRoute')} t={t as never} />
+    </Shell>
+  );
+}
+
+export function PledgeAccountingForm({ value, meta }: { value: { borrowedAs: string } | null; meta: SettingMeta }) {
+  const t = useTranslations('funding.settings');
+  return (
+    <Shell settingKey="pledging.accounting" meta={meta} build={(fd) => ({ borrowedAs: s(fd, 'accounting') })}>
+      {value === null && <p className="text-xs text-muted">{t('notSet')}</p>}
+      <Radios name="accounting" options={['LOAN_FROM_MEMBER', 'LOAN_FROM_INSTITUTION']} value={value?.borrowedAs} label={t('accounting')} t={t as never} />
+    </Shell>
+  );
+}
+
+export function PledgeClosingReturnForm({ value, meta }: { value: { workingDays: number; customerPaysFirst: string; earlyReleaseChargeBorneBy: string } | null; meta: SettingMeta }) {
+  const t = useTranslations('funding.settings');
+  const build = (fd: FormData) => ({ workingDays: Number(s(fd, 'returnDays')), customerPaysFirst: s(fd, 'paysFirst'), earlyReleaseChargeBorneBy: s(fd, 'earlyCharge') });
+  return (
+    <Shell settingKey="pledging.closingReturn" meta={meta} build={build}>
+      {value === null && <p className="text-xs text-muted">{t('notSet')}</p>}
+      <Field label={t('returnDays')} htmlFor="pl-days"><Input id="pl-days" name="returnDays" type="number" min={0} max={30} required defaultValue={value?.workingDays ?? ''} /></Field>
+      <Radios name="paysFirst" options={['ALWAYS', 'SELECTED']} value={value?.customerPaysFirst} label={t('paysFirst')} t={t as never} />
+      <Radios name="earlyCharge" options={['MMGC', 'CUSTOMER']} value={value?.earlyReleaseChargeBorneBy} label={t('earlyCharge')} t={t as never} />
+    </Shell>
+  );
+}

@@ -23,7 +23,7 @@ import {
 import {
   checkGeo, isRunnerOnly, isUniqueViolation, uniqueConstraint, mayReceiveAt, nextHandoverRef, pendingForMe, raiseLocationUnavailable, requireDevice, staffInfo,
 } from './a-common';
-import { assertLotMovable, custodyReleaseGate, custodySetting, lockLot, partyAtLot, recordBuyerDelivery, recordCustodyEventInTx, recordFundingDelivery, recordTakeoverReturn, recordWholeLotRelease, weighingTolerance } from './core';
+import { assertLotMovable, custodyReleaseGate, custodySetting, lockLot, partyAtLot, recordBuyerDelivery, recordCustodyEventInTx, recordPledgeCustody, recordFundingDelivery, recordTakeoverReturn, recordWholeLotRelease, weighingTolerance } from './core';
 import { checkTransitCover } from './insurance-check';
 import type { HandoverRow, LockedLot, LotRow, MyHandovers, ReceivedHandover, StartedHandover } from './types';
 
@@ -56,6 +56,12 @@ async function giverSide(db: DbOrTx, actor: Actor, lot: LockedLot): Promise<{ fr
   if (lot.location === 'STAFF') {
     if (lot.holderStaffId !== actor.staffId) throw new ForbiddenError(`Only the person carrying lot ${lot.lotNo} can hand it over.`);
     return { from: partyAtLot(lot, actor.staffId), branchId: lot.branchId };
+  }
+  // Stage 7 · B: gold at an institution is collected by a hand-over a Banker starts there (PLEDGE_COLLECTION — the only
+  // leg from an institution; the pledge's release gate and the DB decide whether it may come back).
+  if (lot.location === 'INSTITUTION') {
+    if (!can(actor, 'custody.handover.give', { branchId: lot.branchId })) throw new ForbiddenError(`Lot ${lot.lotNo} belongs to another branch.`);
+    return { from: partyAtLot(lot, null), branchId: lot.branchId };
   }
   throw new ConflictError(`Lot ${lot.lotNo} is not held by MMGC staff.`);
 }
@@ -253,7 +259,8 @@ export async function receiveHandover(db: DbOrTx, actor: Actor, input: unknown):
       if (!exact) throw new ConflictError(`Hand-back ${h.ref} is no longer allowed for lot ${lot.lotNo}. The giver must cancel it.`);
     }
     const partial = h.purpose === 'RETURN_TO_CUSTOMER' && h.jewelIds !== null;
-    const from: CustodyParty = { kind: h.fromKind, locationId: h.fromLocationId, staffId: h.fromStaffId };
+    // Stage 7 · B: from an institution, no MMGC person stands on the from-side (the Banker only started it).
+    const from: CustodyParty = { kind: h.fromKind, locationId: h.fromLocationId, staffId: h.fromKind === 'INSTITUTION' ? null : h.fromStaffId };
     // A part release's jewels leave; the lot (the jewels kept) stays where it is with its holder, and the witness weighs
     // what stays against the lot's reference (already the kept jewels' since the part release).
     const to: CustodyParty = partial
@@ -279,6 +286,10 @@ export async function receiveHandover(db: DbOrTx, actor: Actor, input: unknown):
     if (h.purpose === 'TAKEOVER_FUNDING_DELIVERY' && status === 'RECEIVED') await recordFundingDelivery(tx, actor, { lotId: lot.id, handoverId: h.id });
     // Stage 6 · E2: the buyer of recovered gold has it — the recovery sale records the delivery.
     if (h.purpose === 'RECOVERY_SALE_DELIVERY' && status === 'RECEIVED') await recordBuyerDelivery(tx, actor, { lotId: lot.id, handoverId: h.id });
+    // Stage 7 · B: gold reached the institution (PLEDGE_OUT) or came back from it (PLEDGE_RETURN) — the pledge records it.
+    if ((h.purpose === 'PLEDGE_DELIVERY' || h.purpose === 'PLEDGE_COLLECTION') && status === 'RECEIVED') {
+      await recordPledgeCustody(tx, actor, { lotId: lot.id, handoverId: h.id, handoverRef: h.ref, purpose: h.purpose });
+    }
     await tx.update(custodyHandovers).set({
       status, receivedBy: actor.staffId, receivedDeviceId: deviceId, receivedAt: new Date(), receiveEventId: r.eventId, version: sql`${custodyHandovers.version} + 1`,
     }).where(eq(custodyHandovers.id, h.id));

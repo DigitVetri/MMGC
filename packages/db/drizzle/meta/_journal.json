@@ -330,6 +330,13 @@
       "when": 1796313353035,
       "tag": "0046_stage7_ipm_institutions",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1796315917357,
+      "tag": "0047_stage7_pledges",
+      "breakpoints": true
     }
   ]
 }

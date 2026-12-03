@@ -1,0 +1,11 @@
+import { describe, expect, it } from 'vitest';
+import { FUNDING_JOBS } from './funding-jobs';
+
+describe('Stage 7 worker jobs', () => {
+  it('registers the IPM review reminder and the daily pledge interest (IST)', () => {
+    expect(FUNDING_JOBS.map((j) => [j.name, j.cron])).toEqual([
+      ['ipm-review-due', '20 6 * * *'],
+      ['pledge-accrual', '30 0 * * *'],
+    ]);
+  });
+});

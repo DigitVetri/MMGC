@@ -80,6 +80,7 @@ describe('seed rows', () => {
       ['custody.audit', 1], ['custody.handover', 1], ['customer.cid', 1], ['gold.lot', 1],
       ['ipm.ref', 1], // Stage 7 · A (0046)
       ['margin_call.ref', 1], // Stage 6 · E1 (0041)
+      ['pledge.ref', 1], // Stage 7 · B (0047)
       ['purchase.ref', 1], ['recovery.ref', 1], // Stage 6 · E2 (0042)
       ['request.ref', 1],
       ['takeover.ref', 1], // Stage 5 (0031)
