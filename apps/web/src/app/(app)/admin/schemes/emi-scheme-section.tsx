@@ -43,9 +43,10 @@ export function EmiSchemeSection({
     try {
       return { n, schedule: buildEmiSchedule({ principalPaise: SAMPLE_PAISE, disbursedOn: today, tenureMonths: n, config: built.config }), error: null };
     } catch (e) {
-      return { n, schedule: null, error: e instanceof EmiScheduleError ? e.message : String(e) };
+      // Final review P-M16: the schedule engine's plain sentence, or a worded message — never a raw error.
+      return { n, schedule: null, error: e instanceof EmiScheduleError ? e.message : tx('preview.failed') };
     }
-  }, [s, today]);
+  }, [s, today, tx]);
 
   const bucketOptions: EmiAllocationBucket[] = ['FEES', 'INTEREST', 'PRINCIPAL'];
   return (

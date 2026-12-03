@@ -1,8 +1,8 @@
 // Stage 3b track E (plan §3 E): an MD saves an EMI scheme (every choice required) → Operations books a bike loan with
 // its vehicle record and insurance → the OH approves (one-screen summary) → two Accounts people pay it out → the
 // schedule and vehicle show on the loan page; a loan with a late EMI shows its late charge, the overdue list, and the
-// foreclosure quote (printed through the outbox). The counter payment is A's screen: until integration H wires it, the
-// paid EMI of the late loan is seeded (emi-seed.ts). Scheme figures are samples, not MMGC's rules.
+// foreclosure quote (printed through the outbox). The paid EMI of the late loan is seeded (emi-seed.ts); the counter
+// payment itself is covered by the payments journey. Scheme figures are samples, not MMGC's rules.
 import { expect, test } from '@playwright/test';
 import { and, desc, eq, loans, payouts, requests, schemes } from '@mmgc/db';
 import { E2E } from './fixtures';
@@ -65,7 +65,12 @@ test('an MD saves an EMI bike scheme: nothing preselected, every rule required, 
 
 test('Operations books a bike loan with its vehicle; the OH approves; two Accounts people pay it out; the schedule shows', async ({ page }) => {
   await loginAs(page, E2E.operations);
-  await page.goto(`/loans/new/emi?cid=${seed.cid}`);
+  // Final review P-M8: the CID is posted, never put in the URL; the page opens at ?customer=<id>.
+  await page.goto('/loans/new/emi');
+  await page.getByLabel('Customer ID (CID)').fill(seed.cid);
+  await page.getByRole('button', { name: 'Find customer' }).click();
+  await page.waitForURL(`**/loans/new/emi?customer=${seed.customerId}`);
+  expect(page.url()).not.toContain(seed.cid);
   await expect(page.getByText('Murugan Bike')).toBeVisible();
   await page.getByRole('radio', { name: 'Bike loan' }).check();
   await page.getByLabel('Scheme').selectOption({ label: `EB${run} · Bike ${run} (GRC)` });

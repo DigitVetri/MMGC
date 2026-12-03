@@ -1,18 +1,19 @@
-// Owner: 3b track E. A bike, car or personal loan (EMI) with the vehicle record — ?cid=<CID> picks the customer;
-// ?request=<id> (a returned EMI_LOAN) explains what to do.
+// Owner: 3b track E. A bike, car or personal loan (EMI) with the vehicle record — the CID is posted (final review P-M8:
+// never in the URL) and the page opens at ?customer=<id>; ?request=<id> (a returned EMI_LOAN) explains what to do.
 import Link from 'next/link';
 import { getTranslations } from 'next-intl/server';
 import { DomainError, can, listConcerns } from '@mmgc/platform';
 import {
   EMI_LOAN_TYPES, emiLoanChecklist, findJourneyCustomer, insuranceDocumentsOf, journeyDocumentsOnFile, listSchemes, type JourneyCustomer,
 } from '@mmgc/lending';
-import { todayIST } from '@mmgc/domain';
-import { Alert, Field, Input, PageHeader, buttonClass } from '@mmgc/ui';
+import { isUuid, todayIST } from '@mmgc/domain';
+import { Alert, PageHeader, buttonClass } from '@mmgc/ui';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
+import { EmiCustomerForm } from './emi-customer-form';
 import { EmiLoanForm, type EmiFormScheme } from './emi-loan-form';
 
-type SP = Promise<{ cid?: string; request?: string }>;
+type SP = Promise<{ customer?: string; request?: string }>;
 
 export default async function Page({ searchParams }: { searchParams: SP }) {
   const user = await requireUser({ permission: 'emiLoan.request' });
@@ -21,9 +22,9 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
   const db = getDb();
   let customer: JourneyCustomer | null = null;
   let lookupError: string | null = null;
-  if (sp.cid) {
+  if (sp.customer && isUuid(sp.customer)) {
     try {
-      customer = await findJourneyCustomer(db, user.actor, sp.cid);
+      customer = await findJourneyCustomer(db, user.actor, sp.customer);
     } catch (e) {
       if (!(e instanceof DomainError)) throw e;
       lookupError = e.message;
@@ -33,12 +34,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
     <div className="space-y-4">
       <PageHeader title={t('title')} subtitle={t('subtitle')} actions={<Link href="/loans/new" className={buttonClass('secondary')}>{t('book.back')}</Link>} />
       {sp.request && <Alert tone="warn">{t('book.returned')}</Alert>}
-      <form method="get" className="flex flex-wrap items-end gap-3 rounded-xl border border-line bg-surface p-4" aria-label={t('book.customerStep')}>
-        <Field label={t('book.cid')} htmlFor="emi-cid" hint={t('book.cidHint')} error={lookupError ?? undefined}>
-          <Input id="emi-cid" name="cid" defaultValue={sp.cid ?? ''} autoComplete="off" className="w-48" />
-        </Field>
-        <button type="submit" className={buttonClass('secondary')}>{t('book.find')}</button>
-      </form>
+      <EmiCustomerForm defaultCid={customer?.cid ?? ''} lookupError={lookupError} />
       {customer ? await formFor(user.actor, customer) : null}
     </div>
   );
@@ -62,7 +58,7 @@ async function formFor(actor: Parameters<typeof insuranceDocumentsOf>[1], custom
     <section aria-label={t('book.formTitle')} className="space-y-4 rounded-xl border border-line bg-surface p-4">
       <h2 className="font-semibold">{t('book.formTitle')}</h2>
       <p className="text-sm">
-        {customer.fullName} · <Link className="underline" href={`/customers/${encodeURIComponent(customer.cid)}`}>{customer.cid}</Link> · {customer.branchName}
+        {customer.fullName} · <Link className="inline-flex min-h-11 items-center underline" href={`/customers/${encodeURIComponent(customer.cid)}`}>{customer.cid}</Link> · {customer.branchName}
       </p>
       {notReady.length > 0 && <Alert tone="warn">{t('book.schemesNotReady', { codes: notReady.join(', ') })}</Alert>}
       <EmiLoanForm

@@ -50,7 +50,9 @@ export async function POST(req: Request) {
   } catch (e) {
     if (e instanceof ValidationError) return fail(400, e.message);
     if (e instanceof DomainError) return fail(e.code === 'FORBIDDEN' ? 403 : e.code === 'NOT_FOUND' ? 404 : 409, e.message);
-    console.error('[payments] proof upload failed', { ref: randomBytes(4).toString('hex').toUpperCase(), error: errorSummary(e) });
-    return fail(500, t('proofFailed'));
+    // Final review P-M2: the reference is shown, so staff can quote it to IT.
+    const ref = randomBytes(4).toString('hex').toUpperCase();
+    console.error('[payments] proof upload failed', { ref, error: errorSummary(e) });
+    return fail(500, t('proofFailedRef', { ref }));
   }
 }

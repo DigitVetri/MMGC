@@ -58,10 +58,12 @@ describe('Σ split = amount − excess (sweep of amounts, scheme order interest 
       expect(q.plan.excessPaise, `amount ${a}`).toBe(0n);
       expect(q.plan.lines.every((l) => l.paise >= 0n)).toBe(true);
       expect(q.plan.explain.includes(PAYMENT_MESSAGES.fullPayoff)).toBe(false);
+      expect(q.paysOff).toBe(false); // P-M17: the flag the screen reads
     }
     // Exactly the payoff: the quote says it is a closing, not an ordinary payment.
     const payoff = await quotePayment(t.db, w.ops.actor, { loanId, amountPaise: total.toString() });
     expect(payoff.plan.explain).toContain(PAYMENT_MESSAGES.fullPayoff);
+    expect(payoff.paysOff).toBe(true); // P-M17: the flag the screen reads
     // Above the payoff without the customer's choice: no split, the excess and the plain question (MMGC 1.2).
     const over = await quotePayment(t.db, w.ops.actor, { loanId, amountPaise: (total + 50_000n).toString() });
     expect(over.plan.lines).toEqual([]);

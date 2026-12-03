@@ -64,10 +64,11 @@ export function VehicleFields({
           {docs.map((d) => <option key={d.id} value={d.id}>{d.expiryDate ? t('insuranceUntil', { date: formatDate(d.expiryDate) }) : t('insuranceNoDate')}</option>)}
         </Select>
       </Field>
-      <div className="flex min-h-11 items-center gap-3">
+      {/* Final review P-M13: the whole row (label) is the 44 px tap target. */}
+      <label htmlFor={`${idPrefix}-hyp`} className="flex min-h-11 cursor-pointer items-center gap-3 text-sm">
         <input id={`${idPrefix}-hyp`} type="checkbox" className="h-5 w-5 accent-accent" checked={v.hypothecationNoted} onChange={(e) => set('hypothecationNoted', e.target.checked)} />
-        <label htmlFor={`${idPrefix}-hyp`} className="text-sm">{t('hypothecationNoted')}</label>
-      </div>
+        {t('hypothecationNoted')}
+      </label>
       {text('location')}
     </fieldset>
   );

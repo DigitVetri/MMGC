@@ -56,6 +56,16 @@
     "gold": "Gold",
     "money": "Money"
   },
+  "requestsTab": {
+    "title": "Requests",
+    "empty": "No requests for this customer yet.",
+    "more": "The newest {count} of {total} requests are shown."
+  },
+  "goldTab": {
+    "title": "Gold is shown on each loan",
+    "body": "Each loan's gold lot, weights and photos are on its loan page. Open a loan from the Loans tab.",
+    "openLoans": "Open the Loans tab"
+  },
   "later": {
     "title": "Available from Stage {stage}",
     "requests": "Loan requests and approvals will appear here.",

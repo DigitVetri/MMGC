@@ -12,7 +12,7 @@ import {
   PAYMENT_MODES, SchemeConfigError, accountCode, addDays, assertBookableSchemeConfig, eligibilityForSchemes, eventColumnsFor, formatINR,
   isBookableSchemeConfig, paiseString, parseStoredSchemeConfig, renewalPayloadSchema, schemeConfigForAccrual, renewalRequestDataSchema, renewalRequirement, servicingDues,
   todayIST, valueGold, type ClosingRulesChoice, type GoldValuation, type JewelMeasure, type RenewalDayInterest, type RenewalRefusal,
-  type RenewalRequestData, type SchemeCandidate,
+  type IneligibleReason, type RenewalRequestData, type SchemeCandidate,
 } from '@mmgc/domain';
 import { ensureAccount, ensureServicingAccounts, post, postClosure, postRenewal } from '@mmgc/ledger';
 import { NO_FINAL_AGREEMENT_MESSAGE, agreementForBooking } from '@mmgc/pdf';
@@ -20,7 +20,7 @@ import {
   ConflictError, NotFoundError, SETTINGS, StaleEditError, ValidationError, assertCan, branchScope, can, completeActionItemsByDedupeKey,
   createActionItem, getRequiredSetting, getSetting, getSettingStrict, parseInput, recordAudit, toAuditJson, type Actor,
 } from '@mmgc/platform';
-import { raiseRequest, resubmitRequest } from '@mmgc/workflow';
+import { WITHDRAWN_APPROVAL_MESSAGE, closeToCompleteItem, raiseRequest, resubmitRequest } from '@mmgc/workflow';
 import { schemeCandidates } from './appraisal';
 import { closeLoanInTx } from './closing';
 import { raiseTopUpOffers } from './topup';
@@ -59,12 +59,27 @@ const completeInput = z.object({
   }).strict().nullable(),
 }).strict();
 
-/** Plain words for the engine's RENEWAL_REFUSALS. */
-export const RENEWAL_REFUSAL_TEXT: Record<RenewalRefusal, string> = {
+/**
+ * Plain words for every code a renewal option can carry: the engine's RENEWAL_REFUSALS and the 3a eligibility reasons
+ * (final review P-I7: typed over both, so a new code without words fails typecheck; no raw code reaches the screen).
+ */
+export const RENEWAL_REFUSAL_TEXT: Record<RenewalRefusal | IneligibleReason, string> = {
   LOAN_CLOSED: 'This loan is closed.',
   NEW_SCHEME_NOT_ELIGIBLE: 'The gold does not qualify under this scheme at today’s rate.',
   NOTHING_TO_CARRY: 'This scheme allows nothing on this gold, so there is no principal to carry.',
+  SCHEME_INACTIVE: 'This scheme is switched off.',
+  NOT_BOOKABLE: 'An MD must finish this scheme’s rules before it takes loans.',
+  NO_RATE_FOR_PURITY: 'This scheme has no amount per gram for the purity of this gold.',
+  BELOW_MIN_AMOUNT: 'The amount on this gold is below the scheme’s minimum.',
+  ABOVE_MAX_AMOUNT: 'The amount on this gold is above the scheme’s maximum.',
+  LTV_EXCEEDED: 'The loan would be above the scheme’s LTV limit.',
+  WRONG_LOAN_TYPE: 'This is not a gold loan scheme.',
 };
+
+/** The sentences for a renewal option's reasons (a code with no words gives a general sentence, never the code). */
+export function renewalRefusalWords(reasons: readonly string[]): string {
+  return reasons.map((r) => RENEWAL_REFUSAL_TEXT[r as RenewalRefusal | IneligibleReason] ?? 'This scheme cannot be used for this gold.').join(' ');
+}
 
 /** The three renewal settings (required, no default — TBC with MMGC); null while unset, with what to tell the person. */
 async function renewalSettings(db: DbOrTx) {
@@ -138,6 +153,7 @@ async function computeRenewal(db: DbOrTx, loan: ServicedLoan, asOf: string): Pro
       'The interest and penal are paid first and never added to the new loan (provisional answer 1.5); the new loan gets a new number linked to this one (1.6).',
       ...s.notSet,
     ],
+    notSet: s.notSet,
     goldRateIds: valuation.byPurity.map((p) => p.goldRateId),
   };
 }
@@ -201,7 +217,7 @@ async function buildRenewalData(tx: DbOrTx, loan: ServicedLoan, i: z.infer<typeo
   const opt = q.schemes.find((s) => s.schemeId === i.schemeId && s.schemeVersion === i.schemeVersion);
   if (!opt) throw new ValidationError('This scheme cannot be used for this renewal. Choose one from the list.', { schemeId: 'Choose a scheme from the list' });
   if (!opt.ok) {
-    const words = opt.reasons.map((r) => RENEWAL_REFUSAL_TEXT[r as RenewalRefusal] ?? `The scheme refuses this gold (${r}).`).join(' ');
+    const words = renewalRefusalWords(opt.reasons);
     throw new ValidationError(words, { schemeId: words });
   }
   if (opt.requiredPaymentPaise !== BigInt(i.expectedRequiredPaymentPaise)) {
@@ -274,7 +290,7 @@ async function approvedFigures(db: DbOrTx, loan: ServicedLoan, d: RenewalRequest
   }
   const cand: SchemeCandidate = { schemeId: d.schemeId, schemeVersion: d.schemeVersion, code: sv.code, name: sv.name, active: true, bookable: true, config };
   const opt = optionFor(loan, cand, valuation, gold.jewels, d.oldLoanClosingRules, today);
-  if (!opt.ok) throw new ValidationError(`${opt.reasons.map((x) => RENEWAL_REFUSAL_TEXT[x as RenewalRefusal] ?? x).join(' ')} ${RAISE_AGAIN}`);
+  if (!opt.ok) throw new ValidationError(`${renewalRefusalWords(opt.reasons)} ${RAISE_AGAIN}`);
   const carried = BigInt(d.carriedPrincipalPaise);
   if (opt.carriedPrincipalPaise !== carried) {
     throw new ValidationError(`At today’s gold rate the new loan would carry ${formatINR(opt.carriedPrincipalPaise)}, not the approved ${formatINR(carried)}. ${RAISE_AGAIN}`);
@@ -306,7 +322,7 @@ export async function renewalAtCounter(db: DbOrTx, actor: Actor, loanId: string)
   const loan = await loadServicedLoan(db, actor, 'renewal.request', loanId);
   if (loan.status !== 'OPEN') return null;
   const [r] = await db.select().from(requests)
-    .where(and(eq(requests.loanId, loan.id), eq(requests.type, 'LOAN_RENEWAL'), eq(requests.status, 'COMPLETED')))
+    .where(and(eq(requests.loanId, loan.id), eq(requests.type, 'LOAN_RENEWAL'), eq(requests.status, 'COMPLETED'), isNull(requests.withdrawnAt)))
     .orderBy(sql`${requests.updatedAt} desc`).limit(1);
   if (!r) return null;
   const d = renewalRequestDataSchema.safeParse(r.data);
@@ -350,6 +366,8 @@ export async function completeRenewal(db: DbOrTx, actor: Actor, input: unknown):
     const [r] = await tx.select().from(requests).where(eq(requests.id, i.requestId)).for('update');
     if (!r || r.type !== 'LOAN_RENEWAL' || !can(actor, 'renewal.request', { branchId: r.branchId })) throw new NotFoundError('This request was not found.');
     if (r.status !== 'COMPLETED') throw new ValidationError('This renewal is not approved yet.');
+    if (r.withdrawnAt) throw new ConflictError(WITHDRAWN_APPROVAL_MESSAGE);
+    await closeToCompleteItem(tx, r.id, actor.staffId); // P-I2: the raiser's "carry it out" item
     const parsed = renewalRequestDataSchema.safeParse(r.data);
     if (!parsed.success || r.loanId !== parsed.data.loanId) throw new ValidationError('This renewal request’s details could not be read.');
     const d = parsed.data;

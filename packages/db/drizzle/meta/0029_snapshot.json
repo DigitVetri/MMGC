@@ -6968,6 +6968,24 @@
           "primaryKey": false,
           "notNull": false
         },
+        "withdrawn_at": {
+          "name": "withdrawn_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "withdrawn_by": {
+          "name": "withdrawn_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "withdrawn_reason": {
+          "name": "withdrawn_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "version": {
           "name": "version",
           "type": "integer",
@@ -7232,6 +7250,19 @@
           "onDelete": "no action",
           "onUpdate": "no action"
         },
+        "requests_withdrawn_by_staff_id_fk": {
+          "name": "requests_withdrawn_by_staff_id_fk",
+          "tableFrom": "requests",
+          "tableTo": "staff",
+          "columnsFrom": [
+            "withdrawn_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
         "requests_chain_fk": {
           "name": "requests_chain_fk",
           "tableFrom": "requests",
@@ -7291,6 +7322,10 @@
         "requests_escalation": {
           "name": "requests_escalation",
           "value": "\"requests\".\"escalation_level\" BETWEEN 0 AND 3"
+        },
+        "requests_withdrawn": {
+          "name": "requests_withdrawn",
+          "value": "(\"requests\".\"withdrawn_at\" IS NULL AND \"requests\".\"withdrawn_by\" IS NULL AND \"requests\".\"withdrawn_reason\" IS NULL) OR (\"requests\".\"status\" = 'COMPLETED' AND \"requests\".\"withdrawn_at\" IS NOT NULL AND \"requests\".\"withdrawn_by\" IS NOT NULL AND length(trim(coalesce(\"requests\".\"withdrawn_reason\", ''))) > 0)"
         },
         "requests_3b_loan": {
           "name": "requests_3b_loan",

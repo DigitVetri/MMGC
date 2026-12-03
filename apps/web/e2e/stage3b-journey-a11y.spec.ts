@@ -18,7 +18,8 @@ for (const theme of ['light', 'dark'] as const) {
     test('settings: the loan closing rounding setting', async ({ page }) => {
       await page.goto('/admin/settings');
       await expect(page.getByTestId('closing-settings')).toBeVisible();
-      await expect(page.getByTestId('closing-settings').getByText('closing.roundingTolerancePaise')).toBeVisible();
+      // Final review P-M19: named in words; the internal key is not shown.
+      await expect(page.getByTestId('closing-settings').getByText('closing.roundingTolerancePaise')).toHaveCount(0);
       await check(page);
     });
     test('gold rates', async ({ page }) => {

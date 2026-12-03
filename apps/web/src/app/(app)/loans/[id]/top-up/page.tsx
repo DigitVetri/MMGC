@@ -23,7 +23,7 @@ export default async function Page({ params, searchParams }: { params: Params; s
   let quote: TopUpQuote | null = null;
   let problem: string | null = null;
   try {
-    if (!isUuid(id)) throw new DomainError('NOT_FOUND', 'This loan was not found.');
+    if (!isUuid(id)) throw new DomainError('NOT_FOUND', t('loanNotFound')); // P-M16: worded by i18n
     quote = await quoteTopUp(db, user.actor, { loanId: id });
   } catch (e) {
     if (!(e instanceof DomainError)) throw e;

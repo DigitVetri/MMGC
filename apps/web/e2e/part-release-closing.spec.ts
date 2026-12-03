@@ -4,9 +4,9 @@ import { loginAs, logout } from './helpers';
 import { e2eDb } from './payouts-seed';
 import { seedServicingLoan } from './part-release-closing-seed';
 
-// Track C journey (plan §3 C) on this branch: tick jewels → live amount → OH approves (summary) → the approved release
-// waits at the counter; the amount to close to the day (minimum days) with its explanation; the hand-back screen.
-// The money steps (A's postPaymentInTx) and Stage 4's hand-over are stubs here: H runs them end to end.
+// Track C journey (plan §3 C): tick jewels → live amount → OH approves (summary) → the approved release waits at the
+// counter; the amount to close to the day (minimum days) with its explanation; the hand-back screen. The money steps and
+// the Stage 4 hand-over are covered by part-release.test.ts, closing.test.ts and handback.test.ts.
 
 test('part release: tick the chain → ₹50,450.00 needed → OH approves with the summary → ready at the counter', async ({ page }) => {
   const db = e2eDb();

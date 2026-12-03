@@ -8,13 +8,13 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   actionItems, and, appraisalGoldRates, appraisals, auditLog, custodyEvents, customerEvents, customers, documentJobs, documents, eq, goldLotChanges, goldLotFreezes,
-  goldLots, goldPurchases, goldRates, jewels, ledgerAccounts, ledgerEntries, ledgerTransactions, loanEvents, loans, payouts, requests, settings, sql,
-  isCheckViolation, type Tx,
+  goldLots, goldPurchases, goldRates, jewels, ledgerAccounts, ledgerEntries, ledgerTransactions, loanEvents, loans, payouts, requests, settings, sql, staff,
+  isCheckViolation, isUniqueViolation, type Tx,
 } from '@mmgc/db';
 import { createTestDb, insertTestScheme, TEST_SCHEME_CONFIG_V2_MMGC, type TestDb } from '@mmgc/db/testing';
 import { accountCode, isBalanced, todayIST } from '@mmgc/domain';
-import { ConflictError, NotFoundError, TwoPersonViolation, ValidationError, ensureBucket, filesBucket, getObjectBytes, s3FromEnv, updateSetting } from '@mmgc/platform';
-import { STAGE3B_TEST_SETTINGS, makeStaff, saveStage3bTestSettings, type TestStaff } from '@mmgc/platform/testing';
+import { ConflictError, ForbiddenError, NotFoundError, TwoPersonViolation, ValidationError, ensureBucket, filesBucket, getObjectBytes, s3FromEnv, updateSetting } from '@mmgc/platform';
+import { STAGE3B_TEST_SETTINGS, makeStaff, saveStage3bTestSettings, seedBranch, type TestStaff } from '@mmgc/platform/testing';
 import { addTemplateVersion } from '@mmgc/pdf';
 import { decideStep } from '@mmgc/workflow';
 import {
@@ -71,6 +71,10 @@ async function freshAppraisal(opts: { small?: boolean } = {}): Promise<string> {
 }
 
 /** The customer's signed-form photo as a PURCHASE_CONSENT document uploaded by `by`. */
+/** P-M3: the consent-to-confirm items of a purchase (one per person told). */
+const consentItems = (purchaseId: string) => t.db.select().from(actionItems)
+  .where(sql`starts_with(${actionItems.dedupeKey}, ${`purchase.consentToConfirm:${purchaseId}`})`);
+
 async function consentDoc(by: TestStaff, customerId = w.customerId): Promise<string> {
   const [d] = await t.db.insert(documents).values({
     customerId, type: 'PURCHASE_CONSENT', category: 'GOLD', s3Key: `vault/customers/${customerId}/purchase-consents/x/${crypto.randomUUID()}.jpg`, sha256: 'a'.repeat(64),
@@ -169,7 +173,7 @@ describe('fresh gold: start → consent → approval → payout → stock', () =
     await recordConsent(t.db, w.ops.actor, { purchaseId, documentId: await consentDoc(w.ops), expectedVersion: 1 });
     await cancelPurchase(t.db, w.ops.actor, { purchaseId, expectedVersion: 2, reason: 'Customer changed mind' });
     expect((await t.db.select().from(appraisals).where(eq(appraisals.id, appraisalId)))[0]!.status).toBe('COMPLETED');
-    expect((await t.db.select().from(actionItems).where(eq(actionItems.dedupeKey, `purchase.consentToConfirm:${purchaseId}`)))[0]!.doneAt).not.toBeNull();
+    expect((await consentItems(purchaseId)).every((i) => i.doneAt !== null)).toBe(true);
     await startPurchase(t.db, w.ops.actor, { source: 'FRESH_APPRAISAL', customerId: w.customerId, appraisalId });
   });
 
@@ -188,15 +192,18 @@ describe('fresh gold: start → consent → approval → payout → stock', () =
     await expect(recordConsent(t.db, w.ops.actor, { purchaseId, documentId: await consentDoc(ops2), expectedVersion: 1 })).rejects.toThrow(/uploaded yourself/);
     const docId = await consentDoc(w.ops);
     await recordConsent(t.db, w.ops.actor, { purchaseId, documentId: docId, expectedVersion: 1 });
-    const item = await t.db.select().from(actionItems).where(eq(actionItems.dedupeKey, `purchase.consentToConfirm:${purchaseId}`));
-    expect(item.map((i) => [i.kind, i.assigneeRole, i.doneAt])).toEqual([['purchase.consentToConfirm', 'OH', null]]);
+    // P-M3: every other holder of purchase.request in the branch is told (ops2 among them); never the uploader.
+    const items = await consentItems(purchaseId);
+    expect(items.every((i) => i.kind === 'purchase.consentToConfirm' && i.doneAt === null && i.assigneeStaffId !== null)).toBe(true);
+    expect(items.map((i) => i.assigneeStaffId)).toContain(ops2.id);
+    expect(items.map((i) => i.assigneeStaffId)).not.toContain(w.ops.id);
     await expect(confirmConsent(t.db, w.ops.actor, { purchaseId, expectedVersion: 2 })).rejects.toBeInstanceOf(TwoPersonViolation);
     // The DB refuses it too (CHECK gold_purchases_two_person).
     const e = await t.db.update(goldPurchases).set({ consentConfirmedBy: w.ops.id, consentConfirmedAt: new Date(), status: 'CONSENT_CONFIRMED' })
       .where(eq(goldPurchases.id, purchaseId)).catch((x: unknown) => x);
     expect(isCheckViolation(e)).toBe(true);
     await confirmConsent(t.db, ops2.actor, { purchaseId, expectedVersion: 2 });
-    expect((await t.db.select().from(actionItems).where(eq(actionItems.dedupeKey, `purchase.consentToConfirm:${purchaseId}`)))[0]!.doneAt).not.toBeNull();
+    expect((await consentItems(purchaseId)).every((i) => i.doneAt !== null)).toBe(true);
     expect((await row(purchaseId)).status).toBe('CONSENT_CONFIRMED');
   });
 
@@ -218,12 +225,25 @@ describe('fresh gold: start → consent → approval → payout → stock', () =
   it('the signed-form photo upload: sniffed, metadata stripped, filed as PURCHASE_CONSENT under the purchase', async () => {
     const { purchaseId } = await startPurchase(t.db, w.ops.actor, { source: 'FRESH_APPRAISAL', customerId: w.customerId, appraisalId: await freshAppraisal() });
     process.env.S3_BUCKET_FILES ??= 'test-files';
-    const keys: string[] = [];
-    const s3 = { send: vi.fn(async (cmd: { input: { Key: string } }) => { keys.push(cmd.input.Key); return {}; }) } as unknown as Parameters<typeof uploadConsentPhoto>[1];
+    const puts: { Key: string; Body: Uint8Array }[] = [];
+    const s3 = { send: vi.fn(async (cmd: { input: { Key: string; Body: Uint8Array } }) => { puts.push(cmd.input); return {}; }) } as unknown as Parameters<typeof uploadConsentPhoto>[1];
     await expect(uploadConsentPhoto(t.db, s3, w.ops.actor, { purchaseId, file: { bytes: new Uint8Array([1, 2, 3]), mime: 'image/png' } })).rejects.toBeInstanceOf(ValidationError);
-    const { documentId } = await uploadConsentPhoto(t.db, s3, w.ops.actor, { purchaseId, file: { bytes: PNG, mime: 'image/png', name: 'form.png' } });
+    expect(puts).toEqual([]);
+    // The same 1×1 PNG with a tEXt chunk (camera / location text) inserted before IEND.
+    const secret = 'Comment\0GPS 13.0827N 80.2707E';
+    const withText = Uint8Array.from([...PNG.subarray(0, 33), 0, 0, 0, secret.length, ...Buffer.from('tEXt'), ...Buffer.from(secret, 'latin1'), 0, 0, 0, 0, ...PNG.subarray(33)]);
+    const { documentId } = await uploadConsentPhoto(t.db, s3, w.ops.actor, { purchaseId, file: { bytes: withText, mime: 'image/png', name: 'form.png' } });
     const [d] = await t.db.select().from(documents).where(eq(documents.id, documentId));
-    expect([d!.type, d!.uploadedBy, d!.s3Key.startsWith(`vault/customers/${w.customerId}/purchase-consents/${purchaseId}/`)]).toEqual(['PURCHASE_CONSENT', w.ops.id, true]);
+    expect([d!.type, d!.uploadedBy]).toEqual(['PURCHASE_CONSENT', w.ops.id]);
+    expect(puts).toHaveLength(1);
+    expect(puts[0]!.Key).toBe(d!.s3Key);
+    expect(puts[0]!.Key).toBe(`vault/customers/${w.customerId}/purchase-consents/${purchaseId}/${documentId}.png`);
+    // Metadata stripped: what is stored is the bare image, not the upload.
+    const stored = Buffer.from(puts[0]!.Body);
+    expect(stored.equals(Buffer.from(withText))).toBe(false);
+    expect(stored.equals(Buffer.from(PNG))).toBe(true);
+    expect(stored.includes(Buffer.from('GPS'))).toBe(false);
+    expect(d!.sizeBytes).toBe(PNG.byteLength);
     await recordConsent(t.db, w.ops.actor, { purchaseId, documentId, expectedVersion: 1 });
   });
 
@@ -278,7 +298,8 @@ describe('fresh gold: start → consent → approval → payout → stock', () =
     const lotsBefore = (await t.db.select({ n: sql<number>`count(*)::int` }).from(goldLots))[0]!.n;
     // The slip outbox row already exists for this purchase → the unique (kind, source) refuses at the very end.
     await t.db.insert(documentJobs).values({ kind: 'PURCHASE_SLIP', sourceType: 'gold_purchase', sourceId: purchaseId, customerId: w.customerId });
-    await expect(payOut(requestId)).rejects.toThrow();
+    // P-M25: the late failure is the outbox row's unique violation, not any error.
+    await expect(payOut(requestId)).rejects.toSatisfy((e: unknown) => isUniqueViolation(e));
     expect((await row(purchaseId)).status).toBe('SUBMITTED');
     expect((await t.db.select({ n: sql<number>`count(*)::int` }).from(goldLots))[0]!.n).toBe(lotsBefore);
     expect((await t.db.select().from(ledgerTransactions).where(eq(ledgerTransactions.sourceId, purchaseId))).length).toBe(0);
@@ -428,7 +449,7 @@ describe('screen lookups', () => {
     expect((await findPurchaseCustomer(t.db, w.ops.actor, c!.id)).cid).toBe(cid);
     await expect(findPurchaseCustomer(t.db, w.ops.actor, 'not a cid')).rejects.toBeInstanceOf(ValidationError);
     await expect(findPurchaseCustomer(t.db, w.ops.actor, 'CID999999999')).rejects.toBeInstanceOf(NotFoundError);
-    await expect(findPurchaseCustomer(t.db, w.acc1.actor, cid)).rejects.toThrow(); // Accounts cannot start a purchase
+    await expect(findPurchaseCustomer(t.db, w.acc1.actor, cid)).rejects.toBeInstanceOf(ForbiddenError); // Accounts cannot start a purchase (P-I11)
     // A new customer has nothing to sell yet.
     expect(await purchaseSources(t.db, w.ops.actor, c!.id)).toEqual({ appraisals: [], loans: [] });
   });
@@ -445,6 +466,28 @@ describe('screen lookups', () => {
 });
 
 // Last: it approves a new rate for today, which every later quote would use.
+describe('final review P-I11: purchase scope (a real B2 Operations staff row; Accounts has no purchase.request)', () => {
+  it('every mutation is refused with a typed error and changes nothing; the other branch lists none of these purchases', async () => {
+    const { purchaseId } = await startPurchase(t.db, w.ops.actor, { source: 'FRESH_APPRAISAL', customerId: w.customerId, appraisalId: await freshAppraisal() });
+    const b2 = await seedBranch(t.db, 'B2');
+    const s = await makeStaff(t.db, { roles: ['OPERATIONS'], name: 'Ops B2 purchase' });
+    await t.db.update(staff).set({ branchId: b2.id }).where(eq(staff.id, s.id));
+    const other = { ...s.actor, branchId: b2.id };
+    const typed = (e: unknown) => e instanceof ForbiddenError || e instanceof NotFoundError;
+    const docId = await consentDoc(w.ops);
+    for (const actor of [other, w.acc1.actor]) {
+      await expect(recordConsent(t.db, actor, { purchaseId, documentId: docId, expectedVersion: 1 })).rejects.toSatisfy(typed);
+      await expect(confirmConsent(t.db, actor, { purchaseId, expectedVersion: 1 })).rejects.toSatisfy(typed);
+      await expect(submitPurchase(t.db, actor, { purchaseId, expectedVersion: 1 })).rejects.toSatisfy(typed);
+      await expect(cancelPurchase(t.db, actor, { purchaseId, expectedVersion: 1, reason: 'Not mine' })).rejects.toSatisfy(typed);
+      await expect(startPurchase(t.db, actor, { source: 'FRESH_APPRAISAL', customerId: w.customerId, appraisalId: await freshAppraisal() })).rejects.toSatisfy(typed);
+    }
+    const p = await row(purchaseId);
+    expect([p.status, p.version]).toEqual(['DRAFT', 1]);
+    expect((await listPurchases(t.db, other, {})).some((x) => x.id === purchaseId)).toBe(false);
+  });
+});
+
 describe('consent figures are frozen', () => {
   it('the figures must not move between the consent and the submit (a new rate approved today → refused)', async () => {
     const { purchaseId } = await startPurchase(t.db, w.ops.actor, { source: 'FRESH_APPRAISAL', customerId: w.customerId, appraisalId: await freshAppraisal() });

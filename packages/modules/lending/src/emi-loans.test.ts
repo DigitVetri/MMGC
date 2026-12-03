@@ -3,19 +3,18 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
-  actionItems, and, auditLog, count, customerEvents, customers, documentJobs, documents, emiInstalments, emiSchedules, eq, ledgerAccounts, ledgerEntries,
-  ledgerTransactions, loanEvents, loans, payments, payouts, requests, sql, vehicleEvents, vehicles, type Db, type Tx,
+  actionItems, and, auditLog, count, customerEvents, documentJobs, documents, emiInstalments, emiSchedules, eq, ledgerAccounts, ledgerEntries,
+  ledgerTransactions, loanEvents, loans, payments, payouts, requests, sql, vehicleEvents, vehicles, type Tx,
 } from '@mmgc/db';
 import { createTestDb, insertTestEmiScheme, type TestDb } from '@mmgc/db/testing';
 import {
   EMI_CONFIG_NEEDED_MESSAGE, accountCode, addDays, buildEmiSchedule, emiSchemeConfigSchema, isBalanced, todayIST, type EmiSchemeConfig,
 } from '@mmgc/domain';
-import { post } from '@mmgc/ledger';
-import { ConflictError, NotFoundError, ValidationError, updateSetting } from '@mmgc/platform';
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError, updateSetting } from '@mmgc/platform';
 import { decideStep } from '@mmgc/workflow';
 import {
-  bookEmiLoan, checkPayout, emiLoanDues, emiSchedule, emiStoredTermsSchema, foreclosureQuoteDocumentData, getVehicle, listEmiOverdue, loanDues,
-  preparePayout, quoteForeclosure, requestForeclosureQuotePdf, runEmiOverdue, saveVehicle, setVehicleStatus, submitEmiLoan,
+  bookEmiLoan, checkPayout, emiLoanDues, emiSchedule, emiStoredTermsSchema, expectedSplitOf, foreclosureQuoteDocumentData, getVehicle, listEmiOverdue, loanDues,
+  preparePayout, quotePayment, quoteForeclosure, requestForeclosureQuotePdf, runEmiOverdue, saveVehicle, setVehicleStatus, submitEmiLoan, takePayment,
 } from './index';
 import { setupPayoutWorld, type PayoutWorld } from './test-support/payout-world';
 
@@ -139,7 +138,9 @@ describe('submitEmiLoan', () => {
   });
 
   it('someone without emiLoan.request (Accounts) is refused', async () => {
-    await expect(submitEmiLoan(t.db, w.acc1.actor, bikeInput())).rejects.toThrow();
+    const before = (await t.db.select({ n: count() }).from(requests))[0]!.n;
+    await expect(submitEmiLoan(t.db, w.acc1.actor, bikeInput())).rejects.toBeInstanceOf(ForbiddenError);
+    expect((await t.db.select({ n: count() }).from(requests))[0]!.n).toBe(before);
   });
 });
 
@@ -192,7 +193,7 @@ describe('checkPayout → bookEmiLoan (one transaction)', () => {
       checkPayout(t.db, w.acc2.actor, { payoutId: r.payout.id, expectedVersion: r.payout.version }),
     ]);
     expect(results.filter((x) => x.status === 'fulfilled')).toHaveLength(1);
-    await expect(checkPayout(t.db, w.acc2.actor, { payoutId: r.payout.id, expectedVersion: r.payout.version })).rejects.toThrow();
+    await expect(checkPayout(t.db, w.acc2.actor, { payoutId: r.payout.id, expectedVersion: r.payout.version })).rejects.toBeInstanceOf(ConflictError); // P-M25
     expect((await t.db.select({ n: count() }).from(loans))[0]!.n).toBe(loansBefore + 1);
     expect((await t.db.select({ n: count() }).from(ledgerTransactions).where(and(eq(ledgerTransactions.sourceId, r.payout.id), eq(ledgerTransactions.kind, 'DISBURSAL'))))[0]!.n).toBe(1);
   });
@@ -214,33 +215,6 @@ describe('checkPayout → bookEmiLoan (one transaction)', () => {
     expect(await getVehicle(t.db, w.ops.actor, { loanId: done.loanId! })).toBeNull();
   });
 });
-
-/** A counter payment as A's postPaymentInTx writes it (event → posting → receipt row), seeded directly until H wires A. */
-async function seedPayment(db: Db, loanId: string, split: { fees: bigint; interest: bigint; principal: bigint }) {
-  const amount = split.fees + split.interest + split.principal;
-  await db.transaction(async (tx) => {
-    const [l] = await tx.select().from(loans).where(eq(loans.id, loanId));
-    const seq = ((await tx.execute(sql`SELECT coalesce(max(seq), 0) + 1 AS seq FROM loan_events WHERE loan_id = ${loanId}`)).rows as { seq: number }[])[0]!.seq;
-    const paymentId = randomUUID();
-    const [ev] = await tx.insert(loanEvents).values({
-      loanId, seq: Number(seq), kind: 'PAYMENT', eventDate: TODAY, principalPaise: split.principal, interestPaise: split.interest, createdBy: w.ops.id,
-      payload: { paymentId, mode: 'CASH', amountPaise: amount.toString(), split: { feesPaise: split.fees.toString(), interestPaise: split.interest.toString(), principalPaise: split.principal.toString() }, excessPaise: '0', excessHandling: 'NONE' },
-    }).returning();
-    const [c] = await tx.select({ branchId: customers.branchId }).from(customers).where(eq(customers.id, l!.customerId));
-    const cr = (code: string, a: bigint) => (a > 0n ? [{ accountCode: code, side: 'CR' as const, amountPaise: a, loanId, memo: null }] : []);
-    const posted = await post(tx, w.ops.actor, {
-      kind: 'PAYMENT', businessDate: TODAY, narration: 'test payment', branchId: c!.branchId, concernId: l!.concernId, loanId, source: { type: 'payment', id: paymentId },
-      entries: [{ accountCode: 'CASH:HO', side: 'DR', amountPaise: amount, loanId, memo: null },
-        ...cr(accountCode.feeReceivable('GRC', l!.type), split.fees), ...cr(accountCode.interestReceivable('GRC', l!.type), split.interest),
-        ...cr(accountCode.loanPrincipal('GRC', l!.type), split.principal)],
-    });
-    await tx.insert(payments).values({
-      id: paymentId, receiptNo: `GRC-R${String(regSeq++).padStart(6, '0')}`, concernId: l!.concernId, loanId, customerId: l!.customerId, branchId: c!.branchId,
-      businessDate: TODAY, mode: 'CASH', amountPaise: amount, interestPaise: split.interest, penalPaise: 0n, principalPaise: split.principal, feesPaise: split.fees,
-      excessPaise: 0n, receivedBy: w.ops.id, loanEventId: ev!.id, ledgerTransactionId: posted.transactionId,
-    });
-  });
-}
 
 describe('dues, overdue, foreclosure (a loan booked 75 days ago: EMIs 1 and 2 are late)', () => {
   const booked = addDays(TODAY, -75);
@@ -276,9 +250,20 @@ describe('dues, overdue, foreclosure (a loan booked 75 days ago: EMIs 1 and 2 ar
     expect(items.map((i) => i.dedupeKey).sort()).toEqual([`emi.overdue:${loanId}:1`, `emi.overdue:${loanId}:2`]);
     expect(items[0]!.params).toMatchObject({ subHead });
 
-    // Pay EMI 1 (fees first per the scheme order: both late charges, then EMI 1's interest and principal).
+    // Pay EMI 1 at the counter (A's real takePayment, quoted first). The scheme's order is fees → interest → principal:
+    // both late charges, the interest of EMIs 1 and 2 (both due), then EMI 1's principal.
     const sched = (await emiSchedule(t.db, w.ops.actor, loanId))!.instalments;
-    await seedPayment(t.db, loanId, { fees: 100_000n, interest: sched[0]!.interestPaise, principal: sched[0]!.principalPaise });
+    const amount = 100_000n + sched[0]!.interestPaise + sched[1]!.interestPaise + sched[0]!.principalPaise;
+    const q = await quotePayment(t.db, w.ops.actor, { loanId, amountPaise: amount.toString() });
+    expect(q.plan.lines.map((l) => [l.bucket, l.paise])).toEqual([
+      ['FEES', 100_000n], ['INTEREST', sched[0]!.interestPaise + sched[1]!.interestPaise], ['PRINCIPAL', sched[0]!.principalPaise],
+    ]);
+    const paid = await takePayment(t.db, w.ops.actor, {
+      loanId, amountPaise: amount.toString(), mode: 'UPI', reference: `UTR${String(regSeq++).padStart(8, '0')}`, proofDocumentId: null, excessChoice: null,
+      expectedSplit: expectedSplitOf(q),
+    });
+    const [p] = await t.db.select().from(payments).where(eq(payments.id, paid.paymentId));
+    expect(p).toMatchObject({ feesPaise: 100_000n, principalPaise: sched[0]!.principalPaise, amountPaise: amount });
     await runEmiOverdue(t.db);
     const open = await t.db.select({ key: actionItems.dedupeKey }).from(actionItems).where(and(eq(actionItems.kind, 'emi.overdue'), eq(actionItems.entityId, loanId), sql`${actionItems.doneAt} IS NULL`));
     expect(open.map((o) => o.key)).toEqual([`emi.overdue:${loanId}:2`]);
@@ -330,7 +315,9 @@ describe('vehicles', () => {
     const audits = await t.db.select({ action: auditLog.action, reason: auditLog.reason }).from(auditLog).where(eq(auditLog.entityId, v.id)).orderBy(auditLog.seq);
     expect(audits.map((a) => a.action)).toEqual(['vehicle.recorded', 'vehicle.updated', 'vehicle.status_changed']);
     expect(JSON.stringify(audits)).not.toContain('MBLHA10ABC1234567');
-    // Accounts cannot manage vehicles.
-    await expect(setVehicleStatus(t.db, w.acc1.actor, { vehicleId: v.id, expectedVersion: row!.version + 2, status: 'WITH_CUSTOMER', location: null, note: 'Back' })).rejects.toThrow();
+    // Accounts cannot manage vehicles (nothing changes).
+    await expect(setVehicleStatus(t.db, w.acc1.actor, { vehicleId: v.id, expectedVersion: row!.version + 2, status: 'WITH_CUSTOMER', location: null, note: 'Back' }))
+      .rejects.toBeInstanceOf(ForbiddenError);
+    expect(await getVehicle(t.db, w.ops.actor, { loanId })).toMatchObject({ status: 'PARKED', location: 'Branch yard' });
   });
 });

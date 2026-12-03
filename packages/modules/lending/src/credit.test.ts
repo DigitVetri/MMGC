@@ -1,10 +1,11 @@
 // Track A: customer credit — held from an excess (MMGC 1.2), used on another loan by an approved CREDIT_ADJUSTMENT, paid
 // back by a two-person CREDIT_REFUND payout; never below zero; the ledger follows (customer payable).
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { customerCreditEntries, eq, ledgerAccounts, loanEvents, payouts, requests } from '@mmgc/db';
+import { and, customerCreditEntries, eq, inArray, ledgerAccounts, loanEvents, payouts, requests } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { accountCode } from '@mmgc/domain';
 import { decideStep } from '@mmgc/workflow';
+import { ConflictError } from '@mmgc/platform';
 import { makeStaff } from '@mmgc/platform/testing';
 import { CREDIT_MESSAGES, completeAdjustment, customerCredit, customerCreditHistory, requestAdjustment, requestRefund } from './credit';
 import { checkPayout, preparePayout } from './payout';
@@ -69,8 +70,22 @@ describe('credit adjustment (credit → another loan of the same customer and co
       completeAdjustment(t.db, w.ops.actor, { requestId: ra.requestId }), completeAdjustment(t.db, w.ops.actor, { requestId: rb.requestId }),
     ]);
     expect(results.filter((x) => x.status === 'fulfilled')).toHaveLength(1);
+    const lost = results.find((x) => x.status === 'rejected') as PromiseRejectedResult;
+    expect(lost.reason).toBeInstanceOf(ConflictError);
+    expect((lost.reason as Error).message).toBe(CREDIT_MESSAGES.notEnough(0n));
+    // The whole credit went to exactly one loan: the balance is zero (not merely not negative), one ADJUSTMENT_IN.
     const total = (await t.db.select().from(customerCreditEntries).where(eq(customerCreditEntries.customerId, w.customerId))).reduce((s, e) => s + e.deltaPaise, 0n);
-    expect(total).toBeGreaterThanOrEqual(0n);
+    expect(total).toBe(0n);
+    const ins = await t.db.select().from(loanEvents).where(and(inArray(loanEvents.loanId, [a.loanId, b.loanId]), eq(loanEvents.kind, 'ADJUSTMENT_IN')));
+    expect(ins).toHaveLength(1);
+    // The winner's loan: the books follow the engine (recognised at the adjustment); the loser's: nothing written.
+    const winner = ins[0]!.loanId;
+    const cmp = await engineVsLedger(t.db, winner);
+    expect(cmp.ledger).toEqual(cmp.engine);
+    const untouched = await engineVsLedger(t.db, winner === a.loanId ? b.loanId : a.loanId);
+    expect(untouched.ledger).toEqual({ interestPaise: 0n, penalPaise: 0n, principalPaise: 9_000_000n });
+    expect(await accountNet(t.db, null, accountCode.customerPayable('GRC'))).toBe(0n);
+    expect(await trialBalanceZero(t.db)).toBe(true);
   });
 });
 

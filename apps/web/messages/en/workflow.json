@@ -18,16 +18,18 @@
     "OPENING_CORRECTION": "Correction of an imported opening balance"
   },
   "actionItems": {
-    "stepPending": "{ref}: {step, select, APPRAISER_CHECK {Appraiser check} OH_APPROVAL {OH approval} MD_APPROVAL {MD approval} PAYOUT_PREPARE {Prepare payout} PAYOUT_CHECK {Check payout} other {{stepName}}} for {customer} is waiting for you",
-    "stepOverdue": "{ref}: {step, select, APPRAISER_CHECK {Appraiser check} OH_APPROVAL {OH approval} MD_APPROVAL {MD approval} PAYOUT_PREPARE {Prepare payout} PAYOUT_CHECK {Check payout} other {{stepName}}} for {customer} is past its deadline",
-    "escalated": "{ref}: {step, select, APPRAISER_CHECK {Appraiser check} OH_APPROVAL {OH approval} MD_APPROVAL {MD approval} PAYOUT_PREPARE {Prepare payout} PAYOUT_CHECK {Check payout} other {{stepName}}} for {customer} is overdue and has come to you",
+    "stepPending": "{ref}: {step, select, APPRAISER_CHECK {Appraiser check} OH_APPROVAL {OH approval} MD_APPROVAL {MD approval} MD_CONFIRM {MD confirmation} PAYOUT_PREPARE {Prepare payout} PAYOUT_CHECK {Check payout} other {{stepName}}} for {customer} is waiting for you",
+    "stepOverdue": "{ref}: {step, select, APPRAISER_CHECK {Appraiser check} OH_APPROVAL {OH approval} MD_APPROVAL {MD approval} MD_CONFIRM {MD confirmation} PAYOUT_PREPARE {Prepare payout} PAYOUT_CHECK {Check payout} other {{stepName}}} for {customer} is past its deadline",
+    "escalated": "{ref}: {step, select, APPRAISER_CHECK {Appraiser check} OH_APPROVAL {OH approval} MD_APPROVAL {MD approval} MD_CONFIRM {MD confirmation} PAYOUT_PREPARE {Prepare payout} PAYOUT_CHECK {Check payout} other {{stepName}}} for {customer} is overdue and has come to you",
     "escalationBlocked": "Overdue steps cannot reach a department head: choose each role’s department in Settings",
-    "returned": "{ref}: {customer}’s request was sent back at {step, select, APPRAISER_CHECK {Appraiser check} OH_APPROVAL {OH approval} MD_APPROVAL {MD approval} PAYOUT_PREPARE {Prepare payout} PAYOUT_CHECK {Check payout} other {{stepName}}}. Correct it and send it again"
+    "toComplete": "{ref}: {customer}’s {type, select, LOAN_PART_RELEASE {part release} LOAN_RENEWAL {renewal} PAYMENT_REVERSAL {payment reversal} CREDIT_ADJUSTMENT {use of customer credit} OPENING_CORRECTION {opening balance correction} IMPORTED_SCHEME_ASSIGN {imported loan scheme} other {request}} is approved. Carry it out now, or withdraw the approval if it can no longer be done",
+    "returned": "{ref}: {customer}’s request was sent back at {step, select, APPRAISER_CHECK {Appraiser check} OH_APPROVAL {OH approval} MD_APPROVAL {MD approval} MD_CONFIRM {MD confirmation} PAYOUT_PREPARE {Prepare payout} PAYOUT_CHECK {Check payout} other {{stepName}}}. Correct it and send it again"
   },
   "steps": {
     "APPRAISER_CHECK": "Appraiser check",
     "OH_APPROVAL": "OH approval",
     "MD_APPROVAL": "MD approval",
+    "MD_CONFIRM": "MD confirmation",
     "PAYOUT_PREPARE": "Prepare payout",
     "PAYOUT_CHECK": "Check payout"
   },
@@ -284,5 +286,13 @@
     "saved": "Saved as a new version.",
     "unknownSetting": "This setting cannot be changed here.",
     "placeholder": "Placeholder — not yet confirmed by MMGC"
+  },
+  "withdraw": {
+    "heading": "Withdraw approval {ref}",
+    "hint": "Use this when the approved request can no longer be carried out (the gold rate or the amount moved, or the customer changed their mind). It cannot be undone; a new request can then be raised.",
+    "reason": "Why the approval is withdrawn",
+    "button": "Withdraw this approval",
+    "confirm": "Yes, withdraw it",
+    "done": "Approval {ref} withdrawn. A new request can be raised now."
   }
 }

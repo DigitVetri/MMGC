@@ -48,7 +48,7 @@ export function RenewalRequestForm({ loanId, options, resubmit }: {
     );
   }
   const error = clientError ?? (state.status === 'error' ? state.message : null);
-  const reason = (r: string) => (t.has(`reasons.${r}`) ? t(`reasons.${r}` as 'reasons.LOAN_CLOSED') : r);
+  const reason = (r: string) => (t.has(`reasons.${r}`) ? t(`reasons.${r}` as 'reasons.LOAN_CLOSED') : t('reasons.other'));
   return (
     <form method="post" onSubmit={onSubmit} className="space-y-4">
       <input type="hidden" name="loanId" value={loanId} />
@@ -120,7 +120,7 @@ export function RenewalCounterForm({ requestId, paymentPaise, banks = [] }: { re
           </fieldset>
           {mode && mode !== 'CASH' && (
             <Field label={t('reference')} htmlFor="renewal-reference" hint={t('referenceHint')}>
-              <Input id="renewal-reference" name="reference" autoComplete="off" className="max-w-xs" />
+              <Input id="renewal-reference" name="reference" autoComplete="off" required minLength={6} maxLength={40} className="max-w-xs" />
             </Field>
           )}
           {mode && mode !== 'CASH' && <ReceivingBankField id="renewal-bank" banks={banks} />}

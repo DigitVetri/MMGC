@@ -1,14 +1,15 @@
-// Owner: 3b track A. Today’s receipts (my branch); a receipt opens /payments/[id].
-// Contract placeholder: replace the body; keep the requireUser({ permission }) gate and an h1.
+// Owner: 3b track A. Take a payment (find the loan → its payment form, final review P-I4) and today’s receipts (my
+// branch); a receipt opens /payments/[id].
 import { getFormatter, getTranslations } from 'next-intl/server';
 import { isIsoDate, todayIST } from '@mmgc/domain';
 import { listReceipts } from '@mmgc/lending';
 import { Button, Card, CardBody, Field, Input, Money, PageHeader } from '@mmgc/ui';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
+import { FindLoan } from '../loans/close/find-loan';
 import { ReceiptsTable } from './_components/receipts-table';
 
-export default async function Page({ searchParams }: { searchParams: Promise<{ date?: string }> }) {
+export default async function Page({ searchParams }: { searchParams: Promise<{ date?: string; q?: string }> }) {
   const user = await requireUser({ permission: 'payments.post' });
   const t = await getTranslations('payments');
   const format = await getFormatter();
@@ -22,6 +23,11 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ d
   return (
     <div className="mx-auto max-w-5xl space-y-4">
       <PageHeader title={t('title')} subtitle={date === today ? t('subtitle') : t('subtitleOn', { date: shown })} />
+      <section aria-labelledby="take-payment" className="space-y-3 rounded-xl border border-line bg-surface p-4">
+        <h2 id="take-payment" className="font-semibold">{t('find.title')}</h2>
+        <p className="text-sm text-muted">{t('find.intro')}</p>
+        <FindLoan actor={user.actor} q={sp.q ?? ''} action="/payments" linkLabel="payment" path={(id) => `/loans/${id}#payment`} />
+      </section>
       <Card>
         <CardBody className="flex flex-wrap items-end justify-between gap-4">
           <form method="get" className="flex flex-wrap items-end gap-3">

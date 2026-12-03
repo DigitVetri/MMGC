@@ -49,6 +49,7 @@
     "photosHint": "At least one photo of the jewels that stay with the loan. They become the lot’s reference photos.",
     "photoUploading": "Uploading the photo…",
     "photoFailed": "The photo could not be saved. Take it again.",
+    "photoFailedRef": "The photo could not be saved (reference {ref}). Take it again; if it keeps failing, tell IT this reference.",
     "photoTooLarge": "The photo must be at most 10 MB.",
     "photosTaken": "{count, plural, one {# photo taken} other {# photos taken}}",
     "needPhoto": "Take at least one photo of the jewels kept.",

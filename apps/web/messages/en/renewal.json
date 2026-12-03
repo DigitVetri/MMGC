@@ -37,7 +37,10 @@
     "NOT_BOOKABLE": "an MD must finish this scheme’s rules",
     "WRONG_LOAN_TYPE": "not a gold scheme",
     "NO_RATE_FOR_PURITY": "the scheme has no amount for this purity",
-    "BELOW_MIN_AMOUNT": "below the scheme’s minimum"
+    "BELOW_MIN_AMOUNT": "below the scheme’s minimum",
+    "ABOVE_MAX_AMOUNT": "above the scheme’s maximum",
+    "LTV_EXCEEDED": "above the scheme’s LTV limit",
+    "other": "this scheme cannot be used for this gold"
   },
   "form": {
     "reason": "Why this scheme (optional)",
@@ -115,5 +118,6 @@
       "BOTH_LOANS": "Both loans"
     },
     "noValue": "Not shown (rate not found)"
-  }
+  },
+  "loanNotFound": "This loan was not found."
 }

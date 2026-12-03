@@ -27,6 +27,11 @@ describe('EMI scheme editor model', () => {
     expect(buildEmiConfig(emiStateFromConfig(r.config!)).config).toEqual(r.config);
   });
 
+  it('final review P-M16: an out-of-range whole number is a coded error (worded by i18n with min/max), not English text', () => {
+    const r = buildEmiConfig({ ...full, tenureMin: '0' });
+    expect(r.errors.tenureMin).toEqual({ code: 'range', params: { min: 1, max: 360 } });
+  });
+
   it('follow-up fields appear with their choice and are then required; the schema’s own rules reach the right field', () => {
     const fixed = { ...full, emiDay: 'FIXED_DAY_OF_MONTH' as const, firstEmi: 'NEXT_EMI_DAY_AFTER_MIN_GAP' as const };
     expect(emiVisibleFields(fixed)).toMatchObject({ emiDayOfMonth: true, firstEmiDays: true });

@@ -8,9 +8,10 @@ import {
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { addDays, todayIST } from '@mmgc/domain';
 import { trialBalance } from '@mmgc/ledger';
-import { ConflictError, ValidationError } from '@mmgc/platform';
+import { ConflictError, ForbiddenError, ValidationError } from '@mmgc/platform';
 import { fakePostPaymentInTx } from './test-support/fake-payment';
 import { bookedLoan, freezeLot, loanLedgerNet, loanStatus, pledgeOut, setupClosingWorld, type ClosingWorld } from './test-support/closing-world';
+import { engineVsLedger, trialBalanceZero } from './test-support/payments-world';
 
 vi.mock('./payments', async (importOriginal) => ({ ...(await importOriginal<typeof import('./payments')>()), postPaymentInTx: fakePostPaymentInTx }));
 const { closeLoan, closeLoanInTx, closingView, quoteClosing } = await import('./index');
@@ -42,7 +43,7 @@ describe('quoteClosing', () => {
   it('is for today only, needs closing.request and the branch', async () => {
     const l = await bookedLoan(t.db, w, 3);
     await expect(quoteClosing(t.db, w.ops.actor, { loanId: l.loanId, asOf: addDays(today(), 1) })).rejects.toThrow(/today only/);
-    await expect(quoteClosing(t.db, w.acc1.actor, { loanId: l.loanId })).rejects.toThrow();
+    await expect(quoteClosing(t.db, w.acc1.actor, { loanId: l.loanId })).rejects.toBeInstanceOf(ForbiddenError);
     await expect(quoteClosing(t.db, { ...w.ops.actor, branchId: randomUUID() }, { loanId: l.loanId })).rejects.toThrow(/not found/);
   });
 });
@@ -108,14 +109,25 @@ describe('closeLoan (counter action)', () => {
       expectedSplit: { interestPaise: '45000', penalPaise: '0', principalPaise: '0', feesPaise: '0', excessPaise: '0' },
     }));
     const rs = await Promise.allSettled([pay, close(l.loanId, 9_135_000n)]);
+    expect(rs.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
     const closed = await loanStatus(t.db, l.loanId);
+    const onLoan = await t.db.select().from(payments).where(eq(payments.loanId, l.loanId));
+    expect(onLoan).toHaveLength(1);
     if (closed === 'CLOSED') {
       expect(rs[1]!.status).toBe('fulfilled');
-      expect(rs[0]!.status).toBe('rejected'); // a receipt on a closed loan is refused by the DB
+      expect((rs[0] as PromiseRejectedResult).reason).toBeInstanceOf(ConflictError); // a receipt on a closed loan is refused
+      expect(onLoan[0]!.amountPaise).toBe(9_135_000n);
+      expect(await loanLedgerNet(t.db, l.loanId)).toBe(0n);
     } else {
       expect(rs[0]!.status).toBe('fulfilled');
       expect((rs[1] as PromiseRejectedResult).reason).toBeInstanceOf(ConflictError); // the quote moved
+      expect(onLoan[0]!.amountPaise).toBe(45_000n);
+      expect((await t.db.select().from(loanEvents).where(and(eq(loanEvents.loanId, l.loanId), eq(loanEvents.kind, 'CLOSURE'))))).toHaveLength(0);
+      const cmp = await engineVsLedger(t.db, l.loanId);
+      expect(cmp.ledger).toEqual(cmp.engine);
+      expect(await loanLedgerNet(t.db, l.loanId)).toBe(9_000_000n);
     }
+    expect(await trialBalanceZero(t.db)).toBe(true);
   });
 
   it('frozen lot: the loan can still be closed (the hand-back is what waits)', async () => {

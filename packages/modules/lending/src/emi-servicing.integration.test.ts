@@ -122,7 +122,9 @@ describe('EMI loan through the real payment and closing paths', () => {
     const run = await runDocumentJobs(t.db, new Date(Date.now() + 60_000));
     expect(run.failed).toBe(0);
     const jobs = await t.db.select().from(documentJobs).where(eq(documentJobs.loanId, loanId));
-    expect(jobs.length).toBeGreaterThanOrEqual(2);
+    // P-M25: exactly the receipts of the two payments and one closure slip (plus the quote when one was queued).
+    expect(jobs.filter((j) => j.kind === 'PAYMENT_RECEIPT')).toHaveLength(2);
+    expect(jobs.filter((j) => j.kind === 'CLOSURE_SLIP')).toHaveLength(1);
     for (const j of jobs) expect(j.doneAt, j.kind).not.toBeNull();
   });
 });

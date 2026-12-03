@@ -31,7 +31,7 @@ export function EmiForecloseForm({ loanId, subHead, totalPaise, totalText, banks
         </Field>
         {mode !== 'CASH' && (
           <Field label={t('reference')} htmlFor="fc-ref" hint={t('referenceHint')}>
-            <Input id="fc-ref" name="reference" autoComplete="off" required maxLength={60} />
+            <Input id="fc-ref" name="reference" autoComplete="off" required minLength={6} maxLength={40} />
           </Field>
         )}
         {mode !== 'CASH' && <ReceivingBankField id="fc-bank" banks={banks} />}

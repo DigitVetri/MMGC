@@ -2,6 +2,11 @@
   "title": "Payments",
   "subtitle": "Today’s receipts at your branch.",
   "detailTitle": "Receipt",
+  "find": {
+    "title": "Take a payment",
+    "intro": "Find the loan by its number or the customer’s name, then take the payment on it.",
+    "open": "Take a payment on {subHead}"
+  },
   "panel": {
     "title": "Take a payment",
     "waitingForScheme": "This loan came in from MMGC’s Excel files and has no scheme yet. Nothing can be done on it (payments, interest, closing) until an MD assigns its scheme.",
@@ -119,6 +124,7 @@
     "proof": "Proof of the payment (optional)",
     "proofHint": "A screenshot or PDF of the UPI / bank transfer, at most 10 MB.",
     "proofFailed": "The proof could not be saved. Try again.",
+    "proofFailedRef": "The proof could not be saved (reference {ref}). Try again; if it keeps failing, tell IT this reference.",
     "proofTooLarge": "The proof must be at most 10 MB.",
     "proofUploading": "Uploading the proof…",
     "proofSaved": "Proof attached."
@@ -163,8 +169,8 @@
     "noWhatsapp": "No WhatsApp number on file for this customer."
   },
   "wa": {
-    "en": "Dear {name}, we received {amount} on {date} for your gold loan {loan}. Receipt {receipt}. Thank you.",
-    "ta": "அன்புள்ள {name}, உங்கள் நகைக் கடன் {loan}க்கு {date} அன்று {amount} பெற்றுக்கொண்டோம். ரசீது {receipt}. நன்றி."
+    "en": "Dear {name}, we received {amount} on {date} for your {type, select, GOLD {gold loan} other {loan}} {loan}. Receipt {receipt}. Thank you.",
+    "ta": "அன்புள்ள {name}, உங்கள் {type, select, GOLD {நகைக் கடன்} other {கடன்}} {loan}க்கு {date} அன்று {amount} பெற்றுக்கொண்டோம். ரசீது {receipt}. நன்றி."
   },
   "reversal": {
     "title": "Reverse this payment",
@@ -173,6 +179,7 @@
     "request": "Ask for the reversal",
     "raised": "Reversal request {ref} sent for approval.",
     "waiting": "Reversal request {ref} is waiting for approval.",
+    "approvedOther": "Reversal request {ref} is approved. The person who asked for it, or Accounts, reverses the payment.",
     "apply": "Reverse the payment now",
     "applyConfirm": "Yes, reverse it",
     "done": "The payment is reversed."

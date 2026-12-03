@@ -8,7 +8,7 @@
 // A's PAYMENT_RECEIPT is registered in document-jobs.ts. Loaded by the package index, so the worker and the web share it.
 import { customers, eq } from '@mmgc/db';
 import {
-  NO_FINAL_PURCHASE_TEMPLATE_MESSAGE, currentTemplate, finalPurchaseTemplate, loadBranding, renderClosureSlip, renderDataSha256, renderForeclosureQuote,
+  NO_FINAL_PURCHASE_TEMPLATE_MESSAGE, finalPurchaseTemplate, latestFinalTemplate, loadBranding, renderClosureSlip, renderDataSha256, renderForeclosureQuote,
   renderPurchaseConsent, type StoreGeneratedPdfInput,
 } from '@mmgc/pdf';
 import { ValidationError } from '@mmgc/platform';
@@ -40,9 +40,8 @@ for (const kind of ['CLOSURE_SLIP', 'PART_RELEASE_SLIP'] as const) {
   registerDocumentGenerator(kind, async (db, job) => {
     const data = await closingDocumentData(db, job);
     const language = await languageOf(db, job.customerId);
-    const t = await currentTemplate(db, kind, language);
-    const final = t && !t.isDraft ? t : null;
-    const bytes = await renderClosureSlip(data, final, { language, draft: false, branding: await loadBranding(db) });
+    const final = await latestFinalTemplate(db, kind, language);
+    const bytes = await renderClosureSlip(data, final, { language: final?.language ?? language, draft: false, branding: await loadBranding(db) });
     return { bytes, isDraft: false, templateVersionId: final?.id ?? null, dataSha256: renderDataSha256({ data, templateVersionId: final?.id ?? null }), filedBy: null };
   });
 }

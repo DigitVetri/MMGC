@@ -261,14 +261,15 @@ describe('servicing engine properties', () => {
       const asOf = isoOf(d + r.endGap);
       const without = b.events.filter((e) => e !== target);
       b.reverse(isoOf(d), target);
-      const run = (events: typeof without) => {
-        try {
-          return accrue(events, s, asOf, o);
-        } catch (e) {
-          return (e as Error).message;
-        }
-      };
-      expect(run(b.events)).toEqual(run(without));
+      // P-M25: a history that cannot be read without the event is skipped (fc.pre), never compared as two equal throws.
+      let expected: ReturnType<typeof accrue> | null = null;
+      try {
+        expected = accrue(without, s, asOf, o);
+      } catch {
+        expected = null;
+      }
+      fc.pre(expected !== null);
+      expect(accrue(b.events, s, asOf, o)).toEqual(expected);
     }));
   });
 

@@ -94,7 +94,7 @@ export function emiVisibleFields(s: EmiEditorState) {
 }
 
 /** Field key → an error: `code` = a message key under emi.scheme.errors, else a message from the schema. */
-export type EmiEditorErrors = Record<string, { code: string } | { message: string }>;
+export type EmiEditorErrors = Record<string, { code: string; params?: Record<string, number> } | { message: string }>;
 
 /** A server / schema error path → the editor field it belongs to. */
 export function emiEditorFieldOf(path: string): string {
@@ -121,7 +121,7 @@ export function buildEmiConfig(s: EmiEditorState): EmiBuildResult {
   const need = (k: keyof EmiEditorState, v: string) => { if (v === '') errors[k] = { code: 'choose' }; };
   const int = (k: keyof EmiEditorState, v: string, min: number, max: number): number | null => {
     if (v.trim() === '') { errors[k] = { code: 'enter' }; return null; }
-    if (!/^\d+$/.test(v.trim()) || Number(v) < min || Number(v) > max) { errors[k] = { message: `Enter a whole number from ${min} to ${max}` }; return null; }
+    if (!/^\d+$/.test(v.trim()) || Number(v) < min || Number(v) > max) { errors[k] = { code: 'range', params: { min, max } }; return null; } // P-M16: worded by i18n
     return Number(v);
   };
   const bps = (k: keyof EmiEditorState, v: string): number | null => {

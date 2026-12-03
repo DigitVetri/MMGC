@@ -9,6 +9,7 @@ import { Alert, PageHeader, buttonClass } from '@mmgc/ui';
 import { getDb } from '@/server/db';
 import { receivingBanks } from '@/server/receiving-banks';
 import { requireUser } from '@/server/session';
+import { WithdrawApprovalForm } from '../../../approvals/withdraw-approval-form';
 import { CompleteForm } from './complete-form';
 import { dayText } from './day-text';
 import { JewelPicker } from './jewel-picker';
@@ -64,6 +65,8 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
             <CompleteForm loanId={view.loan.id} requestId={r.id} requiredPaise={q.value.requiredPaymentPaise.toString()} canHandBack={can(user.roles, 'custody.handover.give')}
               banks={await receivingBanks(db, user.actor.branchId ?? '')} />
           )}
+          {/* Final review P-I3: an approval that can no longer be carried out is withdrawn here; the picker then returns. */}
+          <WithdrawApprovalForm requestId={r.id} refText={r.ref} back={`/loans/${view.loan.id}/part-release`} />
         </section>
       </div>
     );
