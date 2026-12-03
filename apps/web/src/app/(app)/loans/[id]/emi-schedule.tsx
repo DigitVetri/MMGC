@@ -139,7 +139,7 @@ export async function EmiScheduleSection({ actor, page }: { actor: Actor; page: 
               {can(actor, 'loans.view') && <ForeclosurePrint loanId={loanId} />}
               {quote.value.allowed && can(actor, 'payments.post', { branchId: page.loan.branchId }) && (
                 <EmiForecloseForm
-                  loanId={loanId} totalPaise={quote.value.totalPaise.toString()} totalText={formatINR(quote.value.totalPaise, { paise: 'always' })}
+                  loanId={loanId} subHead={page.loan.subHead} totalPaise={quote.value.totalPaise.toString()} totalText={formatINR(quote.value.totalPaise, { paise: 'always' })}
                   banks={await receivingBanks(db, actor.branchId ?? '')}
                 />
               )}
