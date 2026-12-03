@@ -844,6 +844,8 @@ async function seedTakeovers(who: Record<string, Person>) {
   await recordCollection(db, runner, { takeoverId: c5.takeoverId, lotId: lot5, weighedGrossMg: 12_010, photoKeys: [lot5Photo], weighedOutside: false, clientActionId: null, deviceRecordedAt: null });
   const { lenderId: sunrise } = await addLender(db, ops, { kind: 'NBFC', name: 'Sunrise Finance (sample new lender)', branchName: 'Race Course', town: 'Coimbatore', contactPhone: null, isSource: false, isNewLender: true, usualReleaseHours: 4 });
   await approveLender(db, oh, { lenderId: sunrise, version: 1 });
+  // Billing a funding charge is not built yet (GST waits for the CA): the demo funds with no charge.
+  await updateSetting(db, md, 'takeoverFunding.charge', { charge: { kind: 'NONE' }, gstBps: 0 }, 'Demo: funding charge billing not built yet');
   const { fundingId } = await startFunding(db, ops, { takeoverId: c5.takeoverId, newLenderId: sunrise, expectedPaise: P(48_000), expectedOn: addDays(todayIST(), 3) });
   const commitKey = `vault/customers/${branchCustomers[4]!.id}/other/${randomUUID()}.png`;
   const commitBytes = await receiptPicture('Sunrise Finance — commitment (sample)', 'SF/C/0091', '12.000', '48,000');
