@@ -5,6 +5,8 @@ import { expect, test, type Page } from '@playwright/test';
 import { buildSecureQr, qrPng } from '@mmgc/kyc/testing';
 
 async function seriousViolations(page: Page) {
+  // Colours are checked at rest: a theme switch or a fade-in caught mid-transition reads as low contrast (flaky in CI).
+  await page.addStyleTag({ content: '*, *::before, *::after { transition: none !important; animation: none !important; }' });
   const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
   return r.violations
     .filter((v) => v.impact === 'serious' || v.impact === 'critical')
