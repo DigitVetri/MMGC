@@ -27,6 +27,8 @@ export interface PaymentReceiptData {
   reference: string | null;
   amountPaise: bigint;
   split: { interestPaise: bigint; penalPaise: bigint; feesPaise: bigint; principalPaise: bigint; excessPaise: bigint };
+  /** Stage 6 · F (DV 6.203): interest / penal waived with this payment, shown as its own line (absent when none). */
+  waivedPaise?: bigint;
   /** CUSTOMER_CREDIT | REFUND for an excess (MMGC 1.2: the customer's choice), else null. */
   excessHandling: 'CUSTOMER_CREDIT' | 'REFUND' | null;
   /**
@@ -92,6 +94,7 @@ function splitRows(d: PaymentReceiptData): string[][] {
   if (d.split.excessPaise > 0n) {
     rows.push([d.excessHandling === 'REFUND' ? 'Extra (to be refunded)' : 'Extra (kept as your credit)', pdfMoney(d.split.excessPaise)]);
   }
+  if (d.waivedPaise !== undefined && d.waivedPaise > 0n) rows.push(['Waived (approved, not paid)', pdfMoney(d.waivedPaise)]);
   return rows;
 }
 

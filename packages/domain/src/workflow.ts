@@ -15,6 +15,8 @@ export const REQUEST_TYPES = [
   'CREDIT_ADJUSTMENT', 'CREDIT_REFUND', 'IMPORTED_SCHEME_ASSIGN', 'OPENING_CORRECTION',
   // Stage 5 (placeholder chains; completion SERVICE — approval only; amount limits from takeover.* settings).
   'TAKEOVER', 'TAKEOVER_FUNDING', 'TAKEOVER_EXCEPTION', 'TAKEOVER_LOSS', 'TAKEOVER_PAYMENT_CORRECTION',
+  // Stage 6 · F: a waiver of interest / penal (completion SERVICE: posted with the payment).
+  'WAIVER',
 ] as const;
 export type RequestType = (typeof REQUEST_TYPES)[number];
 export const REQUEST_TYPE_PATTERN = /^[A-Z][A-Z0-9_]{1,39}$/;
@@ -61,6 +63,8 @@ export const STEP_LIMIT_SETTINGS = [
   'takeover.approvalLimits.ohMaxPaise', 'takeover.approvalLimits.oneMdMaxPaise', 'takeover.approvalLimits.fundedOhMaxPaise',
   'takeover.approvalLimits.fundedOneMdMaxPaise', 'takeover.approvalLimits.paymentCorrectionMaxPaise', 'takeover.collectionTolerance.ohMayAcceptUpToPaise',
   'takeover.lossApproval.secondMdAbovePaise',
+  // Stage 6 · F: the OH approves a waiver up to this amount.
+  'waivers.approvals.ohMaxPaise',
 ] as const;
 export type StepLimitSetting = (typeof STEP_LIMIT_SETTINGS)[number];
 

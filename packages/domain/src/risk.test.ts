@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { COLLECTION_LIST_DV, LTV_BAND_PRESETS, bandMove, collectionListSchema, customerLtv, ltvBandsSchemaV2, owedFor, riskBandOf, promiseVerdict, ageLoan, ageingBucketOf, workingDayOnOrBefore, reminderKindsOn, REMINDERS_SCHEDULE_DV, unknownTemplateFields, renderTemplate, upiLink, collectionPromisesSchema, collectionOutcomesSchema, COLLECTION_PROMISES_DV, riskScores, stressTest, topBandOf, valueForLtv } from './risk';
+import { waiverProblems, waiverRequestDataSchema } from './waivers';
 
 const five = LTV_BAND_PRESETS.PO_FIVE;
 
@@ -123,5 +124,22 @@ describe('ageing (PDF §10.2, DV 6.208)', () => {
     expect(ageLoan([{ unpaidPaise: 650_000n, daysPastDue: 75 }, { unpaidPaise: 650_000n, daysPastDue: 45 }, { unpaidPaise: 650_000n, daysPastDue: 14 }]))
       .toEqual({ D0_30: 650_000n, D31_60: 650_000n, D61_90: 650_000n, D90_PLUS: 0n });
     expect([30, 31, 60, 61, 90, 91].map(ageingBucketOf)).toEqual(['D0_30', 'D31_60', 'D31_60', 'D61_90', 'D61_90', 'D90_PLUS']);
+  });
+});
+
+describe('waiver checks (6.192–6.196)', () => {
+  const limits = { items: ['PENAL'] as ('INTEREST' | 'PENAL')[], maxShareOfDueBps: 5000, maxPerCustomerYearPaise: '500000' };
+  const due = { interestPaise: 600_000n, penalPaise: 200_000n };
+  it('items, not more than due, share cap, yearly cap', () => {
+    expect(waiverProblems({ interestPaise: 0n, penalPaise: 200_000n }, due, limits, 0n)).toEqual([]);
+    expect(waiverProblems({ interestPaise: 1n, penalPaise: 0n }, due, limits, 0n)).toEqual(['Interest may not be waived.']);
+    expect(waiverProblems({ interestPaise: 0n, penalPaise: 200_001n }, due, { ...limits, maxShareOfDueBps: null }, 0n)).toEqual(['More penal interest than is due.']);
+    expect(waiverProblems({ interestPaise: 0n, penalPaise: 200_000n }, due, { ...limits, maxShareOfDueBps: 2000 }, 0n)).toEqual(['More than the share of the dues that may be waived on one loan.']);
+    expect(waiverProblems({ interestPaise: 0n, penalPaise: 200_000n }, due, limits, 300_001n)).toEqual(['More than may be waived for one customer in a year.']);
+  });
+  it('"Other" needs a note', () => {
+    const d = { loanId: '00000000-0000-4000-8000-000000000001', interestPaise: '0', penalPaise: '100', reason: 'OTHER', note: null, dueInterestPaise: '0', duePenalPaise: '100' };
+    expect(waiverRequestDataSchema.safeParse(d).success).toBe(false);
+    expect(waiverRequestDataSchema.safeParse({ ...d, note: 'Bank strike' }).success).toBe(true);
   });
 });

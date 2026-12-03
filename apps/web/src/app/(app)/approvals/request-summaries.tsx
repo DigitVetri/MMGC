@@ -14,6 +14,7 @@ import { PurchaseSummary } from './summaries/purchase-summary';
 import { TakeoverSummary } from './summaries/takeover-summary';
 import { RenewalSummary } from './summaries/renewal-summary';
 import { TopUpSummary } from './summaries/topup-summary';
+import { WaiverSummary } from './summaries/waiver-summary';
 
 /**
  * One-screen summary of what a request asks for, per request type (the slot on the Approvals panel). Stage 3b adds its
@@ -36,6 +37,8 @@ export async function RequestTypeSummary({ requestId, type, data, appraisalId, a
       case 'TAKEOVER': case 'TAKEOVER_FUNDING': return <TakeoverSummary requestId={requestId} data={data} actor={actor} />;
       case 'PAYMENT_REVERSAL': case 'PAYMENT_BACKDATE': case 'CREDIT_ADJUSTMENT': case 'CREDIT_REFUND': case 'IMPORTED_SCHEME_ASSIGN': case 'OPENING_CORRECTION':
         return <PaymentRequestSummary {...props} />;
+      // Stage 6 · F.
+      case 'WAIVER': return <WaiverSummary data={data} />;
       default: return null;
     }
   })();

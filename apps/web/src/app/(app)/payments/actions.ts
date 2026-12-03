@@ -46,15 +46,17 @@ export interface QuoteWire {
   choiceNeeded: boolean;
   paysOff: boolean;
   expectedSplit: Record<string, string>;
+  /** Stage 6 · F: the approved waiver the split was planned with (posted with the payment). */
+  waiverRequestId: string | null;
 }
 
-const wire = (q: PaymentQuote, amountPaise: string): QuoteWire => ({
+const wire = (q: PaymentQuote, amountPaise: string, waiverRequestId: string | null = null): QuoteWire => ({
   loanId: q.loanId, businessDate: q.businessDate, amountPaise,
   lines: q.plan.lines.map((l) => ({ bucket: l.bucket, paise: l.paise.toString() })), excessPaise: q.plan.excessPaise.toString(), explain: q.plan.explain,
   dues: q.dues.outstanding.map((d) => ({ bucket: d.bucket, paise: d.paise.toString() })), outstandingPaise: q.dues.totalOutstandingPaise.toString(),
   cashBlockAtPaise: q.cashBlockAtPaise.toString(), creditPaise: q.creditPaise.toString(),
   choiceNeeded: q.plan.excessPaise > 0n && q.plan.lines.length === 0, paysOff: q.paysOff, // P-M17: the service's flag
-  expectedSplit: expectedSplitOf(q),
+  expectedSplit: expectedSplitOf(q), waiverRequestId,
 });
 
 /** payments.post: the split before confirming (read-only, so no idempotency key; the form posts it back as expectedSplit). */
@@ -63,8 +65,9 @@ export async function quotePaymentAction(_p: ActionState<QuoteWire>, fd: FormDat
     const user = await requireUser({ permission: 'payments.post', forAction: true });
     const amountPaise = paiseOf(fd, 'amount');
     const choice = opt(fd, 'excessChoice');
-    const q = await quotePayment(getDb(), user.actor, { loanId: str(fd, 'loanId'), amountPaise, excessChoice: choice });
-    return { data: wire(q, amountPaise) };
+    const waiverRequestId = opt(fd, 'waiverRequestId');
+    const q = await quotePayment(getDb(), user.actor, { loanId: str(fd, 'loanId'), amountPaise, excessChoice: choice, waiverRequestId });
+    return { data: wire(q, amountPaise, waiverRequestId) };
   });
 }
 
@@ -78,6 +81,7 @@ export async function takePaymentAction(_p: ActionState<{ paymentId: string; rec
       loanId, amountPaise: str(fd, 'amountPaise'), mode: str(fd, 'mode'), reference: opt(fd, 'reference'),
       proofDocumentId: str(fd, 'mode') === 'CASH' ? null : opt(fd, 'proofDocumentId'),
       excessChoice: opt(fd, 'excessChoice'), expectedSplit, receivingAccountId: opt(fd, 'receivingAccountId'),
+      waiverRequestId: opt(fd, 'waiverRequestId'),
     });
     revalidatePath(`/loans/${loanId}`);
     revalidatePath('/payments');

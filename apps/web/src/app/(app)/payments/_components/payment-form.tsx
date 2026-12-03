@@ -13,10 +13,12 @@ import { IDEMPOTENCY_FIELD, newIdempotencyKey } from '@/lib/idempotency';
 import { quotePaymentAction, takePaymentAction, type QuoteWire } from '../actions';
 
 export interface BankOption { id: string; label: string }
+/** Stage 6 · F: an approved waiver the counter may use with this payment. */
+export interface WaiverOption { requestId: string; label: string }
 
 const BUCKET_KEYS = ['INTEREST', 'PENAL', 'FEES', 'PRINCIPAL'] as const;
 
-export function PaymentForm({ loanId, banks, closeHref }: { loanId: string; banks: BankOption[]; closeHref: string }) {
+export function PaymentForm({ loanId, banks, closeHref, waivers = [] }: { loanId: string; banks: BankOption[]; closeHref: string; waivers?: WaiverOption[] }) {
   const t = useTranslations('payments');
   const [choice, setChoice] = useState<'' | 'CUSTOMER_CREDIT' | 'REFUND'>('');
   const [mode, setMode] = useState<'CASH' | 'UPI' | 'BANK'>('CASH');
@@ -45,6 +47,14 @@ export function PaymentForm({ loanId, banks, closeHref }: { loanId: string; bank
         <Field label={t('form.amount')} htmlFor="pay-amount" hint={t('form.amountHint')} error={fieldError(quote.state, 'amount') ?? fieldError(quote.state, 'amountPaise')}>
           <Input id="pay-amount" name="amount" inputMode="decimal" autoComplete="off" required className="w-48" />
         </Field>
+        {waivers.length > 0 && (
+          <Field label={t('form.waiver')} htmlFor="pay-waiver" hint={t('form.waiverHint')}>
+            <Select id="pay-waiver" name="waiverRequestId" defaultValue="">
+              <option value="">{t('form.noWaiver')}</option>
+              {waivers.map((w) => <option key={w.requestId} value={w.requestId}>{w.label}</option>)}
+            </Select>
+          </Field>
+        )}
         <SubmitButton pending={quote.pending} variant="secondary">{t('form.showSplit')}</SubmitButton>
       </form>
       {quote.state.status === 'error' && <Alert tone="danger">{quote.state.message}</Alert>}
@@ -52,6 +62,7 @@ export function PaymentForm({ loanId, banks, closeHref }: { loanId: string; bank
       {q && (
         <section aria-label={t('form.splitTitle')} className="space-y-3 rounded-lg border border-line p-3">
           <h3 className="font-semibold">{t('form.splitTitle')}</h3>
+          {q.waiverRequestId && <Alert tone="info">{t('form.waiverApplied')}</Alert>}
           {q.paysOff ? (
             <Alert tone="warn">
               {t('form.paysOff')}{' '}
@@ -98,6 +109,7 @@ export function PaymentForm({ loanId, banks, closeHref }: { loanId: string; bank
                   <input type="hidden" name="loanId" value={loanId} />
                   <input type="hidden" name="amountPaise" value={q.amountPaise} />
                   <input type="hidden" name="expectedSplit" value={JSON.stringify(q.expectedSplit)} />
+                  {q.waiverRequestId && <input type="hidden" name="waiverRequestId" value={q.waiverRequestId} />}
                   {q.excessPaise !== '0' && <input type="hidden" name="excessChoice" value={choice} />}
                   <fieldset className="space-y-2">
                     <legend className="text-sm font-medium">{t('form.mode')}</legend>

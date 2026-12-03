@@ -25,6 +25,7 @@ import { closeEmiLoanIfRepaid, emiSettlementDues } from './emi-loans';
 
 import { stripPhotoMetadata } from './photo-image';
 import { dayLabel } from './appraisal';
+import { WAIVER_MESSAGES, applyWaiverInTx, usableWaivers, waiverOfPayment } from './waivers';
 import {
   SERVICING_MESSAGES, assertNoTopUpPayoutInFlight, assertServiceable, engine, goldDues, goldEngineState, liveEvents, loanDuesFromEngine, loanEventsOf,
   nextEventSeq, openingBalancePosted, planGoldPayment, postingContext, recogniseInterestInTx, servicingLoan, type ServicingLoan,
@@ -88,6 +89,8 @@ const postPaymentSchema = z.object({
    * payment, which may not pay the whole loan off (AM-17 (2)).
    */
   settlement: z.boolean().optional(),
+  /** Stage 6 · F: an approved WAIVER request of this loan, used with this payment (DV 6.200). */
+  waiverRequestId: uuid.nullable().optional(),
 }).strict();
 type PostPaymentParsed = z.output<typeof postPaymentSchema>;
 
@@ -97,6 +100,8 @@ const quoteSchema = z.object({
   businessDate: isoDate.optional(),
   excessChoice: z.enum(EXCESS_CHOICES).nullable().optional(),
   settlement: z.boolean().optional(),
+  /** Stage 6 · F: plan with this approved waiver of the loan (postPayment uses it with the payment). */
+  waiverRequestId: uuid.nullable().optional(),
 }).strict();
 
 // ---------------------------------------------------------------- the plan (one place for every loan type)
@@ -122,9 +127,18 @@ const bucket = (split: PaymentSplitPlan, b: string) => split.lines.find((x) => x
  */
 async function counterPlan(
   db: DbOrTx, l: ServicingLoan, asOf: string, amountPaise: bigint, excessChoice: ExcessChoice | null, settlement: boolean, creditPaise: bigint,
+  waiver: { requestId: string; interestPaise: bigint; penalPaise: bigint } | null = null,
 ): Promise<CounterPlan> {
   if (l.type === 'GOLD') {
-    const s = await goldEngineState(db, l);
+    const s0 = await goldEngineState(db, l);
+    // Stage 6 · F (quote only): the approved waiver as if written today, so the split shown is the one posted.
+    const s = waiver === null ? s0 : {
+      ...s0,
+      events: [...s0.events, {
+        id: randomUUID(), seq: (s0.events.at(-1)?.seq ?? 0) + 1, kind: 'WAIVER' as const, eventDate: asOf, principalPaise: 0n, interestPaise: waiver.interestPaise,
+        payload: { requestId: waiver.requestId, paymentId: randomUUID(), interestPaise: waiver.interestPaise.toString(), penalPaise: waiver.penalPaise.toString() },
+      }],
+    };
     const d = goldDues(s, asOf, settlement ? 'SETTLEMENT' : 'ORDINARY', creditPaise);
     const dues = loanDuesFromEngine(l, d, s.order);
     const { plan, split } = engine(() => planGoldPayment(dues, amountPaise, excessChoice));
@@ -223,7 +237,9 @@ export async function quotePayment(db: DbOrTx, actor: Actor, input: unknown): Pr
   const businessDate = v.businessDate ?? todayIST();
   if (businessDate > todayIST()) throw new ValidationError(PAYMENT_MESSAGES.future);
   const creditPaise = await creditBalance(db, l.customerId, l.concernId);
-  const p = await counterPlan(db, l, businessDate, BigInt(v.amountPaise), v.excessChoice ?? null, v.settlement ?? false, creditPaise);
+  const waiver = v.waiverRequestId ? (await usableWaivers(db, actor, l.id)).find((w) => w.requestId === v.waiverRequestId) : null;
+  if (v.waiverRequestId && !waiver) throw new ConflictError(WAIVER_MESSAGES.notUsable);
+  const p = await counterPlan(db, l, businessDate, BigInt(v.amountPaise), v.excessChoice ?? null, v.settlement ?? false, creditPaise, waiver ?? null);
   const explain = [...p.split.explain];
   if (p.paysOff && !v.settlement) explain.push(PAYMENT_MESSAGES.fullPayoff);
   return {
@@ -357,6 +373,11 @@ export async function postPaymentInTx(tx: Tx, actor: Actor, input: unknown): Pro
   }
 
   const excessChoice = backdate ? backdate.data.excessChoice : v.excessChoice ?? null;
+  const paymentId = randomUUID();
+  // Stage 6 · F: the approved waiver first (recognition, WAIVER posting and event), so the payment is planned on the rest.
+  const waived = v.waiverRequestId
+    ? await applyWaiverInTx(tx, actor, l, { requestId: v.waiverRequestId, paymentId, businessDate, amountPaise })
+    : null;
   const creditBefore = await creditBalance(tx, l.customerId, l.concernId);
   const plan = await counterPlan(tx, l, businessDate, amountPaise, excessChoice, v.settlement ?? false, creditBefore);
   if (plan.choiceNeeded) throw new ValidationError(PAYMENT_MESSAGES.excessChoice, { excessChoice: PAYMENT_MESSAGES.excessChoice });
@@ -373,7 +394,6 @@ export async function postPaymentInTx(tx: Tx, actor: Actor, input: unknown): Pro
   }
 
   const receivingCode = await receivingAccount(tx, l, v.mode, v.receivingAccountId);
-  const paymentId = randomUUID();
   // AM-6: customer credit (advisory) before the counter.
   if (b.excessPaise > 0n) await lockCustomerCredit(tx, l.customerId, l.concernId);
   const receiptNo = await nextReceiptNo(tx, l.concernCode);
@@ -405,7 +425,7 @@ export async function postPaymentInTx(tx: Tx, actor: Actor, input: unknown): Pro
       principalPaise: b.principalPaise, feesPaise: b.feesPaise, excessPaise: b.excessPaise, excessHandling: b.excessPaise > 0n ? excessChoice : null,
       receivedBy: actor.staffId, backdateRequestId: backdate?.request.id ?? null, loanEventId: event!.id, ledgerTransactionId: posted.transactionId,
       // M2 I-1: the interest / penal recognition (the DB checks its kind) — a late charge alone is a FEE_CHARGE, named by none.
-      recognitionTransactionId: recognised.interestTransactionId,
+      recognitionTransactionId: waived?.recognitionTransactionId ?? recognised.interestTransactionId,
     });
   } catch (e) {
     if (isUniqueViolation(e)) throw new ValidationError(PAYMENT_MESSAGES.referenceUsed, { reference: PAYMENT_MESSAGES.referenceUsed });
@@ -444,6 +464,7 @@ export async function postPaymentInTx(tx: Tx, actor: Actor, input: unknown): Pro
       receiptNo, loanId: l.id, subHead: l.subHead, businessDate, mode: v.mode, amountPaise, split: b, excessChoice, settlement: v.settlement ?? false,
       backdateRequestId: backdate?.request.id ?? null, ledgerTransactionId: posted.transactionId, recognitionTransactionIds: recognised.transactionIds,
       recognisedInterestPaise: recognised.interestPaise, recognisedPenalPaise: recognised.penalPaise,
+      waiver: waived ? { requestId: v.waiverRequestId, interestPaise: waived.interestPaise, penalPaise: waived.penalPaise, ledgerTransactionId: waived.ledgerTransactionId } : null,
     },
     ip: actor.ip,
   });
@@ -655,6 +676,14 @@ export async function reversePayment(db: DbOrTx, actor: Actor, input: unknown): 
       loanId: l.id, seq: await nextEventSeq(tx, l.id), kind: 'REVERSAL', eventDate: today, createdBy: actor.staffId,
       payload: { reversesEventId: p.loanEventId, requestId: r.id, reason: d.reason },
     }).returning({ id: loanEvents.id });
+    // Stage 6 · F (DV 6.202): the waiver used with this payment is reversed with it.
+    const waiver = await waiverOfPayment(tx, p.id);
+    if (waiver) {
+      await tx.insert(loanEvents).values({
+        loanId: l.id, seq: await nextEventSeq(tx, l.id), kind: 'REVERSAL', eventDate: today, createdBy: actor.staffId,
+        payload: { reversesEventId: waiver.loanEventId, requestId: r.id, reason: d.reason },
+      });
+    }
     // Re-derive the loan without the payment before anything else is written (AM-17).
     if (l.type === 'GOLD') {
       const s = await goldEngineState(tx, l);
@@ -672,6 +701,7 @@ export async function reversePayment(db: DbOrTx, actor: Actor, input: unknown): 
     const originals = await tx.select({ id: ledgerTransactions.id, kind: ledgerTransactions.kind }).from(ledgerTransactions)
       .where(and(eq(ledgerTransactions.sourceType, 'payment'), eq(ledgerTransactions.sourceId, p.id)))
       .orderBy(desc(ledgerTransactions.txnNo));
+    if (waiver) originals.unshift({ id: waiver.ledgerTransactionId, kind: 'WAIVER' });
     const ids: string[] = [];
     for (const o of originals) ids.push((await reverse(tx, actor, { transactionId: o.id, reason: `Payment ${p.receiptNo} reversed: ${d.reason}`, businessDate: today })).transactionId);
     if (p.excessPaise > 0n) {

@@ -17,6 +17,8 @@ export const ACCOUNT_KINDS = [
   'PENAL_RECEIVABLE', 'FEE_RECEIVABLE',
   // Stage 5: money paid to other lenders for a customer, cleared by conversion or repayment (one per concern).
   'TAKEOVER_RECEIVABLE',
+  // Stage 6 · F: interest and penal waived (an income-side account with a debit balance — income less waivers).
+  'INTEREST_WAIVED',
 ] as const;
 export type AccountKind = (typeof ACCOUNT_KINDS)[number];
 
@@ -29,7 +31,7 @@ export const ACCOUNT_KIND_TYPES: Record<Exclude<AccountKind, 'OTHER'>, readonly 
   CASH: ['ASSET'], BANK: ['ASSET'], IPM: ['ASSET', 'LIABILITY'], LOAN_PRINCIPAL: ['ASSET'], INTEREST_RECEIVABLE: ['ASSET'],
   INTEREST_INCOME: ['INCOME'], PENAL_INCOME: ['INCOME'], SUSPENSE: ['ASSET', 'LIABILITY'],
   FEE_INCOME: ['INCOME'], CUSTOMER_PAYABLE: ['LIABILITY'], ROUNDING: ['INCOME', 'EXPENSE'], GST_PAYABLE: ['LIABILITY'], STOCK_GOLD: ['ASSET'],
-  PENAL_RECEIVABLE: ['ASSET'], FEE_RECEIVABLE: ['ASSET'], TAKEOVER_RECEIVABLE: ['ASSET'],
+  PENAL_RECEIVABLE: ['ASSET'], FEE_RECEIVABLE: ['ASSET'], TAKEOVER_RECEIVABLE: ['ASSET'], INTEREST_WAIVED: ['INCOME'],
 };
 export const isAllowedAccountType = (kind: AccountKind, type: AccountType): boolean =>
   kind === 'OTHER' || ACCOUNT_KIND_TYPES[kind].includes(type);
@@ -59,6 +61,8 @@ export const LEDGER_TXN_KINDS = [
 export const LEDGER_TXN_KINDS_ONE_PER_SOURCE = [
   'PAYMENT', 'INTEREST_CHARGE', 'PENAL_CHARGE', 'TOPUP', 'PART_RELEASE', 'CLOSURE', 'RENEWAL', 'GOLD_PURCHASE', 'REFUND', 'FEE_CHARGE',
   'TAKEOVER_PAYOUT', 'TAKEOVER_CONVERSION', 'TAKEOVER_FUNDING_REPAYMENT', 'TAKEOVER_LOSS',
+  // Stage 6 · F: a waiver posts once (source = its WAIVER request).
+  'WAIVER',
 ] as const satisfies readonly LedgerTxnKind[];
 export type LedgerTxnKind = (typeof LEDGER_TXN_KINDS)[number];
 
@@ -114,6 +118,8 @@ export const accountCode = {
   feeReceivable: (concernCode: string, loanType: LoanType) => `FEE_RECEIVABLE:${concernCode}:${loanType}`,
   /** Opening equity (kind OTHER, type EQUITY): the other side of imported loans' opening balances. */
   openingEquity: (concernCode: string) => `OPENING_EQUITY:${concernCode}`,
+  /** Stage 6 · F: interest and penal waived (kind INTEREST_WAIVED, INCOME, debit balance). */
+  interestWaived: (concernCode: string, loanType: LoanType) => `INTEREST_WAIVED:${concernCode}:${loanType}`,
 } as const;
 export const ACCOUNT_CODE_PATTERN = /^[A-Z_]+(:[A-Za-z0-9_-]+)*$/;
 

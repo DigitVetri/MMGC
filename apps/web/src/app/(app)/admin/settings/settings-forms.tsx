@@ -522,3 +522,52 @@ export function ImportRetentionForm({ value, meta }: { value: number; meta: Sett
     </Shell>
   );
 }
+
+/** Stage 6 · F: what may be waived and the caps (MMGC 6.192, 6.195, 6.196 — required, no default). */
+export function WaiverLimitsForm({ value, meta }: { value: { items: ('INTEREST' | 'PENAL')[]; maxShareOfDueBps: number | null; maxPerCustomerYearPaise: string | null } | null; meta: SettingMeta }) {
+  const t = useTranslations('waivers.settings');
+  const build = (fd: FormData) => ({
+    items: (['INTEREST', 'PENAL'] as const).filter((k) => fd.get(`wl-${k}`) === 'on'),
+    maxShareOfDueBps: s(fd, 'maxShare').trim() === '' ? null : Math.round(Number(s(fd, 'maxShare')) * 100),
+    maxPerCustomerYearPaise: s(fd, 'perYear').trim() === '' ? null : paise(fd, 'perYear'),
+  });
+  return (
+    <Shell settingKey="waivers.limits" meta={meta} build={build}>
+      {value === null && <Alert tone="warn">{t('intro')}</Alert>}
+      <fieldset className="space-y-1">
+        <legend className="text-sm font-medium">{t('items')}</legend>
+        {(['INTEREST', 'PENAL'] as const).map((k) => (
+          <label key={k} className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" name={`wl-${k}`} defaultChecked={value?.items.includes(k) ?? false} /> {t(k)}</label>
+        ))}
+      </fieldset>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label={t('maxShare')} htmlFor="wl-share" hint={t('maxShareHint')}>
+          <Input id="wl-share" name="maxShare" inputMode="decimal" defaultValue={value?.maxShareOfDueBps == null ? '' : String(value.maxShareOfDueBps / 100)} />
+        </Field>
+        <Field label={t('perYear')} htmlFor="wl-year" hint={t('perYearHint')}>
+          <Input id="wl-year" name="perYear" inputMode="decimal" defaultValue={value?.maxPerCustomerYearPaise ? rupees(value.maxPerCustomerYearPaise) : ''} />
+        </Field>
+      </div>
+    </Shell>
+  );
+}
+
+/** Stage 6 · F: who approves a waiver by amount (MMGC 6.194 — required, no default). */
+export function WaiverApprovalsForm({ value, meta }: { value: { ohMaxPaise: string } | null; meta: SettingMeta }) {
+  const t = useTranslations('waivers.settings');
+  return (
+    <Shell settingKey="waivers.approvals" meta={meta} build={(fd) => ({ ohMaxPaise: paise(fd, 'ohMax') })}>
+      <Field label={t('ohMax')} htmlFor="wa-oh"><Input id="wa-oh" name="ohMax" inputMode="decimal" defaultValue={value ? rupees(value.ohMaxPaise) : ''} className="max-w-xs" /></Field>
+    </Shell>
+  );
+}
+
+/** Stage 6 · F: how long an approved waiver stays usable (DV 6.201, DigitalVetri suggestion 7 days). */
+export function WaiverValidityForm({ value, meta }: { value: number; meta: SettingMeta }) {
+  const t = useTranslations('waivers.settings');
+  return (
+    <Shell settingKey="waivers.validityDays" meta={meta} build={(fd) => Number(s(fd, 'days'))}>
+      <Field label={t('validity')} htmlFor="wv-days"><Input id="wv-days" name="days" type="number" min={1} max={60} defaultValue={value} className="max-w-xs" /></Field>
+    </Shell>
+  );
+}

@@ -7,7 +7,7 @@ import {
   and, asc, branches, customerCreditEntries, customers, documentJobs, eq, generatedDocuments, inArray, isNull, loanEvents, lte, payments, sql, staff,
   type Db, type DbOrTx,
 } from '@mmgc/db';
-import { emiDues, type DocumentType } from '@mmgc/domain';
+import { emiDues, waiverPayloadSchema, type DocumentType } from '@mmgc/domain';
 import {
   latestFinalTemplate, loadBranding, putGeneratedPdf, recordGeneratedPdf, renderDataSha256, renderPaymentReceipt, upiPayUri, type PaymentReceiptData,
 } from '@mmgc/pdf';
@@ -99,6 +99,10 @@ export async function paymentReceiptData(db: DbOrTx, paymentId: string): Promise
   const upiQr = vpa && nextDue && nextDue.amountPaise > 0n
     ? upiPayUri({ vpa, payeeName: branding.companyName, amountPaise: nextDue.amountPaise, loanNo: l.subHead, receiptNo: p.p.receiptNo })
     : null;
+  // Stage 6 · F (DV 6.203): the waiver used with this payment, if any.
+  const [wv] = await db.select({ payload: loanEvents.payload }).from(loanEvents)
+    .where(and(eq(loanEvents.kind, 'WAIVER'), sql`${loanEvents.payload}->>'paymentId' = ${paymentId}`));
+  const waived = wv ? waiverPayloadSchema.parse(wv.payload) : null;
   return {
     language: p.language === 'ta' ? 'ta' : 'en',
     data: {
@@ -109,6 +113,7 @@ export async function paymentReceiptData(db: DbOrTx, paymentId: string): Promise
         interestPaise: p.p.interestPaise, penalPaise: p.p.penalPaise, feesPaise: p.p.feesPaise, principalPaise: p.p.principalPaise, excessPaise: p.p.excessPaise,
       },
       excessHandling: p.p.excessHandling, balanceAfter, creditHeldPaise: BigInt(credit?.s ?? '0'), nextDue, upiQr,
+      ...(waived ? { waivedPaise: BigInt(waived.interestPaise) + BigInt(waived.penalPaise) } : {}),
     },
   };
 }

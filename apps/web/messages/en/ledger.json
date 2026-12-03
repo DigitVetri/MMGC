@@ -141,6 +141,7 @@
     "PENAL_INCOME": "{concern} {type} loans — penal interest income",
     "FEE_INCOME": "{concern} {type} loans — fees",
     "OPENING_EQUITY": "{concern} opening equity",
-    "SUSPENSE": "Suspense"
+    "SUSPENSE": "Suspense",
+    "INTEREST_WAIVED": "{concern} {type} loans — interest and penal waived"
   }
 }

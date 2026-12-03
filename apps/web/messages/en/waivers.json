@@ -1,0 +1,63 @@
+{
+  "title": "Ask for a waiver",
+  "intro": "Waive part of the interest or penal interest due. Once approved, the counter uses it with the payment that pays the rest.",
+  "limitsUnset": "An MD must set what may be waived and the limits (Settings → Waivers) before waivers can be asked for.",
+  "interest": "Interest to waive (₹)",
+  "penal": "Penal interest to waive (₹)",
+  "reason": "Reason",
+  "choose": "Choose…",
+  "note": "Note (optional)",
+  "noteRequired": "Note (required for \"Other\")",
+  "ask": "Ask for approval",
+  "amountInvalid": "Enter an amount in rupees, like 1250 or 1250.50.",
+  "asked": "Waiver {ref} sent for approval.",
+  "reasons": {
+    "HARDSHIP": "Hardship",
+    "FAMILY_DEATH_ILLNESS": "Death or illness in the family",
+    "MMGC_ERROR": "MMGC error",
+    "GOODWILL": "Long-standing customer goodwill",
+    "SETTLEMENT": "Settlement",
+    "OTHER": "Other"
+  },
+  "summary": {
+    "interest": "Interest waived",
+    "penal": "Penal waived",
+    "dueWhenAsked": "Due when asked",
+    "reason": "Reason",
+    "note": "Note",
+    "effect": "Once approved, the counter uses it with the payment that pays the rest, within {days} days."
+  },
+  "report": {
+    "title": "Waivers",
+    "month": "Month",
+    "show": "Show",
+    "none": "No waivers posted this month.",
+    "total": "Total waived: {amount}",
+    "cols": {
+      "date": "Date",
+      "ref": "Request",
+      "loan": "Loan",
+      "customer": "Customer",
+      "interest": "Interest",
+      "penal": "Penal",
+      "reason": "Reason",
+      "raisedBy": "Asked by"
+    },
+    "reversed": "Reversed"
+  },
+  "settings": {
+    "title": "Waivers",
+    "intro": "What may be waived, the limits and who approves (MMGC 6.192–6.196). Until set, waivers cannot be asked for.",
+    "items": "What may be waived",
+    "INTEREST": "Regular interest",
+    "PENAL": "Penal interest",
+    "maxShare": "Most of the dues on one loan that may be waived (%)",
+    "maxShareHint": "Empty: no limit beyond the approvals.",
+    "perYear": "Most waived for one customer in a year (₹)",
+    "perYearHint": "Empty: no limit.",
+    "ohMax": "The OH approves up to (₹); an MD above",
+    "validity": "An approved waiver stays valid for (days)",
+    "save": "Save",
+    "saved": "Saved."
+  }
+}
