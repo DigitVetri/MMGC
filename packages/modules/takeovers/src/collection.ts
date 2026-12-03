@@ -72,7 +72,8 @@ export async function recordCollection(db: DbOrTx, actor: Actor, input: unknown)
   const i = parseInput(recordCollectionInputSchema.extend({ lotId: z.uuid(), geo: geoSchema.default({ status: 'NOT_REQUIRED' }) }), input);
   return db.transaction(async (tx) => {
     const t = await lockTakeover(tx, i.takeoverId);
-    assertCan(actor, 'takeover.collect', { branchId: t.branchId });
+    // Runners travel between branches: the authority is being the person sent (the collectionDue item, below).
+    assertCan(actor, 'takeover.collect');
     if (t.goldLotId) {
       if (t.goldLotId !== i.lotId) throw new ConflictError('This takeover\'s gold has already been collected.');
       const [lot] = await tx.select({ frozen: goldLots.frozen }).from(goldLots).where(eq(goldLots.id, t.goldLotId));
