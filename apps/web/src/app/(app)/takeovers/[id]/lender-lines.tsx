@@ -34,8 +34,12 @@ export async function LenderLines({ actor, takeoverId }: { actor: Actor; takeove
       const s = await readReceiptWithAi(db, actor, { receiptId: r.id });
       if ('fields' in s) {
         const f = s.fields;
+        const label: Record<string, string> = {
+          lenderName: t('line.lender'), lenderLoanNo: t('line.loanNo'), loanDate: t('line.loanDate'), grossMg: t('line.gross'), netMg: t('line.net'),
+          itemCount: t('line.items'), closingPaise: t('line.closing'),
+        };
         suggestions.set(r.id, {
-          low: s.lowConfidence,
+          low: s.lowConfidence.map((k) => label[k] ?? k),
           fields: Object.fromEntries(Object.entries({
             lenderLoanNo: f.lenderLoanNo, loanDate: f.loanDate, grossGrams: grams(f.grossMg as number | null), netGrams: grams(f.netMg as number | null),
             itemCount: f.itemCount === null ? null : String(f.itemCount), closingRupees: f.closingPaise === null ? null : rupees(BigInt(f.closingPaise as string)),
