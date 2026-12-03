@@ -27,7 +27,7 @@ import {
   addLender, addLenderLoan, approveLender, confirmReceipt, recordEnquiry, recordLenderAccount, startTakeover, storeLenderAccountProof, storeReceipt,
   submitTakeover, verifyLenderAccount, decideTakeoverLines, prepareLenderPayout, uploadLenderPayoutProof, checkLenderPayout,
   recordLenderConfirmation, startCollection, storeCollectionPhoto, recordCollection, startReappraisal, convertToLoan, confirmConversion,
-  startFunding, recordCommitment, recordFundingRepayment, storeFundingProof,
+  startFunding, recordCommitment, recordFundingRepayment, storeFundingProof, recordOpeningTakeover,
 } from '@mmgc/takeovers';
 import { createLocation, receiveHandover, startHandover, uploadCustodyPhoto } from '@mmgc/custody';
 import {
@@ -738,7 +738,7 @@ async function seedTakeovers(who: Record<string, Person>) {
 
   // Two customers of the counter's branch with KYC marked verified directly (sample only: the demo has no UIDAI key, so the
   // Aadhaar QR cannot be verified here; in the real app KYC is verified through the Customer screens).
-  const branchCustomers = await db.select({ id: customers.id, name: customers.fullName }).from(customers).where(eq(customers.branchId, ops.branchId)).limit(5);
+  const branchCustomers = await db.select({ id: customers.id, name: customers.fullName }).from(customers).where(eq(customers.branchId, ops.branchId)).limit(6);
   for (const c of branchCustomers) await db.update(customers).set({ riskFlags: [] }).where(eq(customers.id, c.id));
   const [grc] = await db.select({ id: concerns.id }).from(concerns).where(eq(concerns.code, 'GRC'));
   const start = (customerId: string) => startTakeover(db, ops, { customerId, branchId: ops.branchId, concernId: grc!.id, expectedOutcome: 'LOAN', referralPartnerId: null, switchReasonCode: 'LOWER_INTEREST', switchReasonNote: null });
@@ -853,6 +853,12 @@ async function seedTakeovers(who: Record<string, Person>) {
   const { documentId: slip5 } = await storeFundingProof(db, s3, acc1, { fundingId, file: { bytes: await transferSlip('SUNR77120001', '30000', 'MMGC (from Sunrise Finance)') } });
   await recordFundingRepayment(db, acc1, { fundingId, bankAccountId: mmgcBank!.id, amountPaise: P(30_000), mode: 'BANK', utr: 'SUNR77120001', proofDocumentId: slip5, businessDate: todayIST() });
   step(`Takeover ${c5.ref}: collected; funded by Sunrise Finance (₹48,000 by ${addDays(todayIST(), 3)}), commitment filed, ₹30,000 repaid — the rest and the gold's hand-over are left to try`);
+  // Stage 5 E: a takeover running at go-live (paid 12 days ago to Valley Bank), recorded by S. Karthik — waits for the OH.
+  await recordOpeningTakeover(db, acc1, {
+    customerId: branchCustomers[5]!.id, branchId: ops.branchId, concernId: grc!.id, paidOn: addDays(todayIST(), -12), goldPlace: 'AT_LENDER',
+    lines: [{ lenderId: valley, lenderLoanNo: 'VCB-GL-77410', paidPaise: P(65_000), grossMg: 21_300 }],
+  });
+  step('Takeover running at go-live: ₹65,000 paid to Valley Bank 12 days ago, recorded by S. Karthik — waits for the OH to confirm (/takeovers/opening)');
   await recordEnquiry(db, ops, { customerId: null, branchId: ops.branchId, lenderId: null, lenderName: 'Hill Town Finance (sample)', amountPaise: P(60_000), dropReasonCode: 'GOLD_VALUE_TOO_LOW', note: null });
 }
 
