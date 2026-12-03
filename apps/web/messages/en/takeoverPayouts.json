@@ -111,5 +111,13 @@
     "figure": "The lender's figure today (₹)",
     "figureHint": "Only needed when it is above what Settings let Accounts pay",
     "reason": "Reason"
+  },
+  "ack": {
+    "title": "Acknowledgement of payment",
+    "download": "Download (print, sign, file)",
+    "waiting": "Being prepared — it waits for the MD's approved wording (Settings → Document templates)",
+    "whatsapp": "Send on WhatsApp",
+    "waEn": "Dear {name}, MMGC has paid {amount} to your lender(s) for takeover {ref}. Please sign the acknowledgement at the branch.",
+    "waTa": "அன்புள்ள {name}, டேக்ஓவர் {ref}க்காக MMGC உங்கள் கடன் வழங்குநருக்கு {amount} செலுத்தியுள்ளது. கிளையில் ஒப்புகையில் கையெழுத்திடவும்."
   }
 }

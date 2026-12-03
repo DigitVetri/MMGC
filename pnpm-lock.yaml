@@ -764,6 +764,9 @@ importers:
       '@mmgc/lending':
         specifier: workspace:*
         version: link:../lending
+      '@mmgc/pdf':
+        specifier: workspace:*
+        version: link:../pdf
       '@mmgc/platform':
         specifier: workspace:*
         version: link:../platform

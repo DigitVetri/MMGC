@@ -19,7 +19,9 @@ import { decideStep } from '@mmgc/workflow';
 import { setBankAccountUnavailable } from './bank-accounts';
 import { moneyAtRiskTile } from './money-at-risk';
 import { raiseApprovalLapses, runMoneyAtRiskWatch } from './money-at-risk-watch';
-import { actionItems } from '@mmgc/db';
+import { actionItems, documentJobs } from '@mmgc/db';
+import { addTemplateVersion, latestFinalTemplate, loadBranding, renderTakeoverAck } from '@mmgc/pdf';
+import { takeoverAckData } from './ack';
 
 let t: TestDb;
 let ops: TestStaff; let oh: TestStaff; let md: TestStaff; let acc1: TestStaff; let acc2: TestStaff;
@@ -107,6 +109,15 @@ describe('track B main path', () => {
     expect(m!.id).toBe(done.moneyAtRiskId);
     expect(m!.amountPaise).toBe(5_050_000n);
     expect((await t.db.select().from(takeovers).where(eq(takeovers.id, takeoverId)))[0]!.status).toBe('PAID');
+    // DV 5.090: the customer's acknowledgement is queued once every approved lender is paid; it renders from the MD's wording.
+    const jobs = await t.db.select().from(documentJobs).where(eq(documentJobs.sourceId, takeoverId));
+    expect(jobs.map((j) => j.kind)).toEqual(['TAKEOVER_ACK']);
+    await expect(addTemplateVersion(t.db, md.actor, { kind: 'TAKEOVER_ACK', language: 'en', body: '## Acknowledgement\n\nMMGC paid {{amountPaid}} for {{customerName}}.', isDraft: false, expectedVersion: 0 })).rejects.toThrow();
+    await addTemplateVersion(t.db, md.actor, { kind: 'TAKEOVER_ACK', language: 'en', body: '## Acknowledgement of payment\n\nI, {{customerName}}, confirm that MMGC paid {{amountPaid}} to:\n\n{{lenderTable}}', isDraft: false, expectedVersion: 0 });
+    const ack = await takeoverAckData(t.db, takeoverId);
+    expect(ack.data.totalPaise).toBe(5_050_000n);
+    const pdf = await renderTakeoverAck(ack.data, await latestFinalTemplate(t.db, 'TAKEOVER_ACK', 'en'), { language: 'en', draft: false, branding: await loadBranding(t.db) });
+    expect(new TextDecoder().decode(pdf.slice(0, 4))).toBe('%PDF');
 
     const later = new Date(Date.now() + 30 * 3_600_000);
     const w1 = await runMoneyAtRiskWatch(t.db, later);

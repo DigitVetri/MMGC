@@ -36,6 +36,7 @@ export * from './reappraisal';
 export * from './conversion';
 export * from './shortfall';
 export * from './back-out';
+export * from './ack';
 export * from './loss';
 export * from './release-gate-collection';
 // D

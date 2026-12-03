@@ -109,7 +109,7 @@ export async function listTemplateVersions(db: DbOrTx, actor: Actor, kind: Templ
  * slip) preview through their track's renderer (render-*.ts).
  */
 export const EDITABLE_TEMPLATE_KINDS = [
-  'LOAN_AGREEMENT', 'PAYMENT_RECEIPT', 'CLOSURE_SLIP', 'TOPUP_ADDENDUM', 'PURCHASE_CONSENT', 'PURCHASE_SLIP',
+  'LOAN_AGREEMENT', 'PAYMENT_RECEIPT', 'CLOSURE_SLIP', 'TOPUP_ADDENDUM', 'PURCHASE_CONSENT', 'PURCHASE_SLIP', 'TAKEOVER_ACK',
 ] as const satisfies readonly TemplateKind[];
 type EditableKind = (typeof EDITABLE_TEMPLATE_KINDS)[number];
 

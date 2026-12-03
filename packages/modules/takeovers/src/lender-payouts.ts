@@ -6,7 +6,7 @@
 // takeover_lender_loans_guard, money_at_risk_guard).
 import { createHash, randomUUID } from 'node:crypto';
 import {
-  and, asc, eq, concerns, documents, ledgerAccounts, lenderPaymentAccounts, lenders, payouts, requests, takeoverLenderLoans, takeoverPayoutFailures, takeovers,
+  and, asc, eq, concerns, documentJobs, documents, ledgerAccounts, lenderPaymentAccounts, lenders, payouts, requests, takeoverLenderLoans, takeoverPayoutFailures, takeovers,
   moneyAtRisk, sql, type DbOrTx, type Tx,
 } from '@mmgc/db';
 import { accountCode, overpayAllowed, prepareLenderPayoutInputSchema, checkLenderPayoutInputSchema, cancelLenderPayoutInputSchema,
@@ -250,6 +250,8 @@ export async function checkLenderPayout(db: DbOrTx, actor: Actor, input: unknown
     const allPaid = lines.filter((l) => l.approved).every((l) => l.payoutId !== null);
     const next = allPaid ? 'PAID' : 'PAYING';
     if (t.status !== next && !(t.status === 'PAID')) await tx.update(takeovers).set({ status: next, version: t.version + 1 }).where(eq(takeovers.id, t.id));
+    // DV 5.090: every approved lender paid → the customer's acknowledgement of payment (document_jobs; waits for a FINAL template).
+    if (allPaid && t.status !== 'PAID') await tx.insert(documentJobs).values({ kind: 'TAKEOVER_ACK', sourceType: 'takeover', sourceId: t.id, loanId: null, customerId: t.customerId });
 
     const [lender] = await tx.select({ name: lenders.name }).from(lenders).where(eq(lenders.id, x.lenderId));
     await createActionItem(tx, {

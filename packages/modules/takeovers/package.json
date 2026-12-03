@@ -14,6 +14,7 @@
     "@mmgc/db": "workspace:*",
     "@mmgc/domain": "workspace:*",
     "@mmgc/ledger": "workspace:*",
+    "@mmgc/pdf": "workspace:*",
     "@mmgc/lending": "workspace:*",
     "@mmgc/platform": "workspace:*",
     "@mmgc/workflow": "workspace:*",
