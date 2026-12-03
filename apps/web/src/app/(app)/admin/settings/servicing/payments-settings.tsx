@@ -1,5 +1,5 @@
 // Owner: 3b track A. Settings slot (payments.backdate, payments.upiVpa, ledger.interestRecognition, servicing.openingCorrection; overpayment is MMGC 1.2 — the customer chooses each time, not a setting): the track's forms (money rules are required with no default —
-// show "not set" and what waits for it). Contract placeholder: lists whether each setting is set.
+// show "not set" and what waits for it).
 import { getTranslations } from 'next-intl/server';
 import { INTEREST_RECOGNITION_RULES, OPENING_CORRECTION_INTEREST_RULES } from '@mmgc/domain';
 import { listSettings, type SettingKey } from '@mmgc/platform';
