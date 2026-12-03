@@ -20,7 +20,7 @@ import {
 import { evaluatePolicies } from './policies';
 import { appraiserOfRecord, roundDeciders, stepAudience, twoPersonConflict } from './two-person';
 import { nextRequestRef } from './ref';
-import { REQUEST_TYPE_REGISTRY, assertRequestShape, parseRequestData, requestTypeEntry, returnedHrefFor } from './request-types';
+import { REQUEST_TYPE_REGISTRY, assertRequestShape, completeHrefFor, parseRequestData, requestTypeEntry, returnedHrefFor } from './request-types';
 import type { Page, PlannedStep, PolicyRoute, RequestDetail, RequestListQuery, RequestSortId, RequestSummary, StepTransition } from './types';
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -308,7 +308,63 @@ async function writeState(tx: DbOrTx, r: RequestRow, set: Partial<RequestRow>, b
     .where(and(eq(requests.id, r.id), eq(requests.version, r.version)))
     .returning();
   if (!u) throw new StaleEditError();
+  if (u.status === 'COMPLETED' && r.status !== 'COMPLETED') await raiseToCompleteItem(tx, u);
   return u;
+}
+
+/** Final review P-I2: the My-actions key of "an approved request is waiting to be carried out". */
+export const toCompleteItemKey = (requestId: string) => `workflow.toComplete:${requestId}`;
+
+/**
+ * Final review P-I2: a request whose chain is COMPLETED but whose work a service still has to do (completion SERVICE:
+ * reversal, credit adjustment, part release, renewal, opening correction, imported scheme) tells its raiser, with a link
+ * to the screen that does it. One per request; closed by the completing service (closeToCompleteItem) or a withdrawal.
+ * The back-dated payment has its own item (payments.backdateApproved).
+ */
+async function raiseToCompleteItem(tx: DbOrTx, u: RequestRow): Promise<void> {
+  const entry = requestTypeEntry(u.type);
+  if (entry.completion.by !== 'SERVICE' || u.type === 'PAYMENT_BACKDATE') return;
+  await createActionItem(tx, {
+    kind: 'workflow.toComplete', assigneeStaffId: u.raisedBy, branchId: u.branchId, entityType: 'request', entityId: u.id,
+    href: completeHrefFor(u.type, { id: u.id, loanId: u.loanId, data: u.data }),
+    params: { ref: u.ref, type: u.type, customer: await customerName(tx, u.customerId) }, dedupeKey: toCompleteItemKey(u.id),
+  });
+}
+
+/** P-I2: the completing service (or a withdrawal) closes the request's "carry it out" item. */
+export async function closeToCompleteItem(tx: DbOrTx, requestId: string, doneBy: string | null): Promise<void> {
+  await completeActionItemsByDedupeKey(tx, toCompleteItemKey(requestId), doneBy);
+}
+
+/** P-I3: the words every completing service uses for a withdrawn approval. */
+export const WITHDRAWN_APPROVAL_MESSAGE = 'This approval was withdrawn. Raise a new request if it is still needed.';
+
+/**
+ * Final review P-I3: marks an approved (COMPLETED) request withdrawn — its work was never carried out and no longer can be
+ * (or is no longer wanted). The caller (lending's withdrawApprovedRequest) has locked the request, checked who may do it
+ * and that nothing was carried out. The status stays COMPLETED (a closed request is never reopened, DB); withdrawn_* set
+ * once (DB), history CANCELLED with details.withdrawnAfterApproval, its open items closed, customer event, audit.
+ */
+export async function markApprovalWithdrawn(tx: Tx, actor: Actor, requestId: string, reason: string): Promise<{ ref: string }> {
+  const r = await lockRequest(tx, requestId);
+  if (r.status !== 'COMPLETED') throw new ConflictError('Only an approved request can be withdrawn.');
+  if (r.withdrawnAt) throw new ConflictError('This approval was already withdrawn.');
+  const text = parseInput(z.object({ reason: reasonText }).strict(), { reason }).reason;
+  const u = await writeState(tx, r, { withdrawnAt: new Date(), withdrawnBy: actor.staffId, withdrawnReason: text });
+  const history = new History();
+  history.add({
+    action: 'CANCELLED', actorStaffId: actor.staffId, round: r.round, fromStep: null, toStep: null, fromStatus: 'COMPLETED', toStatus: 'COMPLETED',
+    reason: text, details: { withdrawnAfterApproval: true },
+  });
+  await history.write(tx, r.id);
+  await closeToCompleteItem(tx, r.id, actor.staffId);
+  await completeActionItemsByDedupeKey(tx, `payments.backdateApproved:${r.id}`, actor.staffId);
+  await customerEvent(tx, u, 'REQUEST_DECIDED', actor.staffId, { decision: 'WITHDRAW', status: 'COMPLETED' });
+  await recordAudit(tx, {
+    actorStaffId: actor.staffId, action: 'request.approval_withdrawn', entityType: 'request', entityId: r.id,
+    before: { status: r.status, withdrawn: false }, after: { status: u.status, withdrawn: true }, reason: text, ip: actor.ip,
+  });
+  return { ref: r.ref };
 }
 
 const transition = (u: RequestRow): StepTransition => ({ requestId: u.id, status: u.status, currentStep: u.currentStep, round: u.round, version: u.version });

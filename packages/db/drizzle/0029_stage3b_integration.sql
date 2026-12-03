@@ -52,3 +52,31 @@ BEGIN
   RETURN NEW;
 END
 $$;
+--> statement-breakpoint
+-- final fixes P ------------------------------------------------------------------------------------------------------
+-- (P-I3) Final review P-I3: an approved (COMPLETED) request whose work was not carried out can be withdrawn (raiser or a
+--     holder of its completion permission, reason required, audited). Its status stays COMPLETED (a closed request is
+--     never reopened); withdrawn_at / withdrawn_by / withdrawn_reason are set once, together, on a COMPLETED request only.
+ALTER TABLE "requests" ADD COLUMN "withdrawn_at" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "requests" ADD COLUMN "withdrawn_by" uuid;--> statement-breakpoint
+ALTER TABLE "requests" ADD COLUMN "withdrawn_reason" text;--> statement-breakpoint
+ALTER TABLE "requests" ADD CONSTRAINT "requests_withdrawn_by_staff_id_fk" FOREIGN KEY ("withdrawn_by") REFERENCES "public"."staff"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "requests" ADD CONSTRAINT "requests_withdrawn" CHECK (("requests"."withdrawn_at" IS NULL AND "requests"."withdrawn_by" IS NULL AND "requests"."withdrawn_reason" IS NULL) OR ("requests"."status" = 'COMPLETED' AND "requests"."withdrawn_at" IS NOT NULL AND "requests"."withdrawn_by" IS NOT NULL AND length(trim(coalesce("requests"."withdrawn_reason", ''))) > 0));
+--> statement-breakpoint
+-- (P-I3) requests_guard (0017) plus: a withdrawal is set once and never changed or cleared.
+CREATE OR REPLACE FUNCTION requests_guard() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+BEGIN
+  IF NEW.raised_by IS DISTINCT FROM OLD.raised_by OR NEW.type IS DISTINCT FROM OLD.type OR NEW.customer_id IS DISTINCT FROM OLD.customer_id
+     OR NEW.ref IS DISTINCT FROM OLD.ref OR NEW.chain_version IS DISTINCT FROM OLD.chain_version THEN
+    RAISE EXCEPTION 'requests: ref, type, customer, raiser and chain version cannot change' USING ERRCODE = 'P0001';
+  END IF;
+  IF OLD.status IN ('COMPLETED', 'REJECTED', 'CANCELLED') AND NEW.status IS DISTINCT FROM OLD.status THEN
+    RAISE EXCEPTION 'requests: a closed request cannot be reopened' USING ERRCODE = 'P0001';
+  END IF;
+  IF OLD.withdrawn_at IS NOT NULL AND (NEW.withdrawn_at IS DISTINCT FROM OLD.withdrawn_at OR NEW.withdrawn_by IS DISTINCT FROM OLD.withdrawn_by
+     OR NEW.withdrawn_reason IS DISTINCT FROM OLD.withdrawn_reason) THEN
+    RAISE EXCEPTION 'requests: a withdrawn approval stays withdrawn' USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NEW;
+END
+$$;

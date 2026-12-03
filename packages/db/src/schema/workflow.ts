@@ -88,6 +88,14 @@ export const requests = pgTable(
     escalationLevel: integer('escalation_level').notNull().default(0),
     escalatedAt: ts('escalated_at'),
     closedAt: ts('closed_at'),
+    /**
+     * Final review P-I3: an approved (COMPLETED) request whose work was not carried out, withdrawn by the raiser or a
+     * holder of its completion permission (reason required, audited). The status stays COMPLETED (a closed request is
+     * never reopened); the completing services refuse a withdrawn request. Set once.
+     */
+    withdrawnAt: ts('withdrawn_at'),
+    withdrawnBy: uuid('withdrawn_by').references(() => staff.id),
+    withdrawnReason: text('withdrawn_reason'),
     version: integer('version').notNull().default(1),
     createdAt: ts('created_at').notNull().defaultNow(),
     updatedAt: ts('updated_at').notNull().defaultNow().$onUpdate(() => new Date()),
@@ -102,6 +110,7 @@ export const requests = pgTable(
     check('requests_closed', sql`(${t.status} IN ('COMPLETED', 'REJECTED', 'CANCELLED')) = (${t.closedAt} IS NOT NULL)`),
     check('requests_amount', sql`${t.amountPaise} IS NULL OR ${t.amountPaise} > 0`),
     check('requests_escalation', sql`${t.escalationLevel} BETWEEN 0 AND 3`),
+    check('requests_withdrawn', sql`(${t.withdrawnAt} IS NULL AND ${t.withdrawnBy} IS NULL AND ${t.withdrawnReason} IS NULL) OR (${t.status} = 'COMPLETED' AND ${t.withdrawnAt} IS NOT NULL AND ${t.withdrawnBy} IS NOT NULL AND length(trim(coalesce(${t.withdrawnReason}, ''))) > 0)`),
     // One open request per appraisal (no double-raise).
     uniqueIndex('requests_one_open_per_appraisal').on(t.appraisalId).where(sql`${t.appraisalId} IS NOT NULL AND ${t.status} IN ('PENDING', 'RETURNED')`),
     // Stage 3b: one open gold servicing request per loan (SERVICING_REQUEST_TYPES), one open scheme assignment per

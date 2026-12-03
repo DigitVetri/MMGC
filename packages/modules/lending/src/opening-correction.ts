@@ -2,7 +2,7 @@
 // MD raises OPENING_CORRECTION, a different MD approves (product owner 2 Dec 2026 — placeholder chain until MMGC answers,
 // client sheet Stage 3 Q46). Replace the bodies, keep the signatures (s3b-contracts-report.md appendix, AM-18).
 import { z } from 'zod';
-import { and, eq, loanEvents, requests, sql, type DbOrTx } from '@mmgc/db';
+import { and, eq, isNull, loanEvents, requests, sql, type DbOrTx } from '@mmgc/db';
 import {
   OPENING_CORRECTION_DIRECTIONS, accountCode, adjustmentInPayloadSchema, adjustmentOutPayloadSchema, openingCorrectionRequestDataSchema, paiseString, todayIST,
 } from '@mmgc/domain';
@@ -10,7 +10,7 @@ import { ensureAccount, ensureServicingAccounts, post, postOpeningCorrection } f
 import {
   ConflictError, ForbiddenError, NotFoundError, ValidationError, assertCan, can, getRequiredSetting, parseInput, recordAudit, type Actor,
 } from '@mmgc/platform';
-import { raiseRequest } from '@mmgc/workflow';
+import { WITHDRAWN_APPROVAL_MESSAGE, closeToCompleteItem, raiseRequest } from '@mmgc/workflow';
 import {
   SERVICING_MESSAGES, assertServiceable, goldDues, goldEngineState, nextEventSeq, openingBalancePosted, postingContext, servicingLoan,
 } from './servicing-state';
@@ -67,6 +67,8 @@ export async function completeOpeningCorrection(db: DbOrTx, actor: Actor, input:
     if (!r || r.type !== 'OPENING_CORRECTION') throw new NotFoundError('This correction request was not found.');
     if (r.raisedBy !== actor.staffId && !can(actor, 'openingCorrection.request', { branchId: r.branchId })) throw new ForbiddenError();
     if (r.status !== 'COMPLETED') throw new ConflictError('This correction is not approved yet.');
+    if (r.withdrawnAt) throw new ConflictError(WITHDRAWN_APPROVAL_MESSAGE);
+    await closeToCompleteItem(tx, r.id, actor.staffId); // P-I2: the raiser's "carry it out" item
     const d = openingCorrectionRequestDataSchema.parse(r.data);
     const [done] = await tx.select({ id: loanEvents.id }).from(loanEvents)
       .where(and(eq(loanEvents.loanId, d.loanId), sql`${loanEvents.payload}->>'requestId' = ${r.id}`));
@@ -116,7 +118,7 @@ export async function completeOpeningCorrection(db: DbOrTx, actor: Actor, input:
 export async function openingCorrectionsOf(db: DbOrTx, actor: Actor, loanId: string) {
   assertCan(actor, 'openingCorrection.request');
   const rows = await db.select({ id: requests.id, ref: requests.ref, status: requests.status, data: requests.data }).from(requests)
-    .where(and(eq(requests.type, 'OPENING_CORRECTION'), eq(requests.loanId, loanId), sql`${requests.status} IN ('PENDING', 'RETURNED', 'COMPLETED')`));
+    .where(and(eq(requests.type, 'OPENING_CORRECTION'), eq(requests.loanId, loanId), sql`${requests.status} IN ('PENDING', 'RETURNED', 'COMPLETED')`, isNull(requests.withdrawnAt)));
   const applied = new Set((await db.select({ requestId: sql<string>`${loanEvents.payload}->>'requestId'` }).from(loanEvents)
     .where(and(eq(loanEvents.loanId, loanId), sql`${loanEvents.payload}->>'reason' = 'OPENING_CORRECTION'`))).map((r) => r.requestId));
   return rows.filter((r) => !applied.has(r.id)).flatMap((r) => {

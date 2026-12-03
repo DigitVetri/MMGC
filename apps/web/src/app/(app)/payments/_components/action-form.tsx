@@ -10,7 +10,7 @@ import { useFormAction } from '@/components/use-form-action';
 import { IDLE, type ActionState } from '@/lib/action-state';
 
 export function ActionForm({
-  action, hidden, submitLabel, children, confirm, variant = 'primary', className,
+  action, hidden, submitLabel, children, confirm, variant = 'primary', className, resetKey,
 }: {
   action: (prev: ActionState, fd: FormData) => Promise<ActionState>;
   hidden: Record<string, string>;
@@ -20,6 +20,8 @@ export function ActionForm({
   confirm?: { confirmLabel: string };
   variant?: 'primary' | 'secondary' | 'danger';
   className?: string;
+  /** Final review P-M14: inside a side panel, the record id — an armed confirm never carries to another record. */
+  resetKey?: string | null;
 }) {
   const tc = useTranslations('common');
   const { state, pending, onSubmit } = useFormAction(action, IDLE as ActionState);
@@ -33,7 +35,7 @@ export function ActionForm({
       {errors && <Alert tone="danger">{errors}</Alert>}
       {state.status === 'ok' && state.message && <Alert tone="ok">{state.message}</Alert>}
       {state.status !== 'ok' && (confirm
-        ? <ConfirmButton label={submitLabel} confirmLabel={confirm.confirmLabel} cancelLabel={tc('cancel')} variant={variant} pending={pending} />
+        ? <ConfirmButton label={submitLabel} confirmLabel={confirm.confirmLabel} cancelLabel={tc('cancel')} variant={variant} pending={pending} resetKey={resetKey} />
         : <SubmitButton pending={pending} variant={variant}>{submitLabel}</SubmitButton>)}
     </form>
   );

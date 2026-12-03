@@ -4,7 +4,7 @@
 // gatedAction's transaction; S3 / PDFs only through the document_jobs outbox.
 import { z } from 'zod';
 import {
-  and, asc, concerns, customerCreditEntries, customerEvents, customers, desc, eq, ledgerAccounts, loanEvents, loans, requests, sql, staff, type DbOrTx, type Tx,
+  and, asc, concerns, customerCreditEntries, customerEvents, customers, desc, eq, isNull, ledgerAccounts, loanEvents, loans, requests, sql, staff, type DbOrTx, type Tx,
 } from '@mmgc/db';
 import {
   PAYOUT_MODES, adjustmentInPayloadSchema, creditAdjustmentRequestDataSchema, creditRefundRequestDataSchema, formatINR, paymentPlan, positivePaiseString,
@@ -14,7 +14,7 @@ import { ensureCustomerPayableAccount, ensureServicingAccounts, post, postCredit
 import {
   ConflictError, ForbiddenError, NotFoundError, ValidationError, assertCan, can, parseInput, recordAudit, toAuditJson, type Actor,
 } from '@mmgc/platform';
-import { raiseRequest } from '@mmgc/workflow';
+import { WITHDRAWN_APPROVAL_MESSAGE, closeToCompleteItem, raiseRequest } from '@mmgc/workflow';
 import { creditBalance, lockCustomerCredit } from './payments';
 import {
   SERVICING_MESSAGES, assertServiceable, engine, goldDues, goldEngineState, nextEventSeq, openingBalancePosted, postingContext, recogniseInterestInTx,
@@ -107,6 +107,8 @@ export async function completeAdjustment(db: DbOrTx, actor: Actor, input: unknow
     if (!r || r.type !== 'CREDIT_ADJUSTMENT') throw new NotFoundError('This adjustment request was not found.');
     if (r.raisedBy !== actor.staffId && !can(actor, 'adjustment.request', { branchId: r.branchId })) throw new ForbiddenError();
     if (r.status !== 'COMPLETED') throw new ConflictError('This adjustment is not approved yet.');
+    if (r.withdrawnAt) throw new ConflictError(WITHDRAWN_APPROVAL_MESSAGE);
+    await closeToCompleteItem(tx, r.id, actor.staffId); // P-I2: the raiser's "carry it out" item
     const d = creditAdjustmentRequestDataSchema.parse(r.data);
     const [done] = await tx.select({ id: loanEvents.id }).from(loanEvents)
       .where(and(eq(loanEvents.loanId, d.toLoanId), eq(loanEvents.kind, 'ADJUSTMENT_IN'), sql`${loanEvents.payload}->>'requestId' = ${r.id}`));
@@ -249,7 +251,7 @@ export async function creditPanel(db: DbOrTx, actor: Actor, customerId: string) 
     db.select({ id: loans.id, subHead: loans.subHead, concernId: loans.concernId }).from(loans)
       .where(and(eq(loans.customerId, customerId), eq(loans.status, 'OPEN'), eq(loans.type, 'GOLD'))).orderBy(asc(loans.subHead)),
     db.select({ id: requests.id, ref: requests.ref, type: requests.type, status: requests.status, data: requests.data, raisedBy: requests.raisedBy }).from(requests)
-      .where(and(eq(requests.customerId, customerId), sql`${requests.type} IN ('CREDIT_ADJUSTMENT', 'CREDIT_REFUND')`,
+      .where(and(eq(requests.customerId, customerId), sql`${requests.type} IN ('CREDIT_ADJUSTMENT', 'CREDIT_REFUND')`, isNull(requests.withdrawnAt),
         sql`${requests.status} IN ('PENDING', 'RETURNED', 'COMPLETED')`)).orderBy(desc(requests.raisedAt)).limit(50),
   ]);
   const usedIds = new Set((await db.select({ sourceId: customerCreditEntries.sourceId }).from(customerCreditEntries)
