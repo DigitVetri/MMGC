@@ -130,6 +130,9 @@ const EXPECTED: Record<Permission, readonly Role[]> = {
   'marginCall.approve': ['MD', 'OH'],
   'marginCall.extend': ['MD', 'OH'],
   'marginCall.send': ['OH', 'COLLECTION'],
+  'recovery.view': ['MD', 'OH', 'COLLECTION'],
+  'recovery.open': ['MD', 'OH'],
+  'recovery.manage': ['MD', 'OH'],
 };
 
 describe('permission matrix', () => {

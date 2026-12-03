@@ -6,3 +6,4 @@ export * from './followups';
 export * from './reminders';
 export * from './reports';
 export * from './margin-calls';
+export * from './recovery';

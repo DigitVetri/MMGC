@@ -1,7 +1,7 @@
 'use client';
 import { useState, type ReactNode } from 'react';
 import { useFormatter, useTranslations } from 'next-intl';
-import { CUSTOMER_LANGUAGES, LOAN_TYPES, LTV_BAND_PRESETS, formatBps, formatINR, parsePercentToBps, parseRupees, type CustomerLanguage } from '@mmgc/domain';
+import { CUSTOMER_LANGUAGES, LOAN_TYPES, LTV_BAND_PRESETS, formatBps, formatINR, parsePercentToBps, parseRupees, NOTICE_DELIVERY_MODES, RECOVERY_STEP_KINDS, type CustomerLanguage } from '@mmgc/domain';
 import { Alert, Button, Field, Input, Select, Textarea } from '@mmgc/ui';
 import { useFormAction } from '@/components/use-form-action';
 import { IDLE, type ActionState } from '@/lib/action-state';
@@ -656,6 +656,96 @@ export function MarginCallNoticeApprovalForm({ value, meta }: { value: 'OH_APPRO
           <label key={k} className="flex min-h-11 items-center gap-2 text-sm"><input type="radio" name="mcApproval" value={k} defaultChecked={value === k} /> {t(k)}</label>
         ))}
       </fieldset>
+    </Shell>
+  );
+}
+
+type RecoveryStepValue = { kind: string; name: string | null; minDaysAfterPrevious: number };
+/** Stage 6 · E2 (6.150 / 6.156 — required): the recovery steps in order and the least days after the step before. */
+export function RecoveryProcessForm({ value, meta }: { value: { steps: RecoveryStepValue[] } | null; meta: SettingMeta }) {
+  const t = useTranslations('recovery');
+  const at = (k: string) => value?.steps.findIndex((x) => x.kind === k) ?? -1;
+  const build = (fd: FormData) => ({
+    steps: RECOVERY_STEP_KINDS.filter((k) => fd.get(`rp-use-${k}`) === 'on')
+      .map((k) => ({ kind: k, order: Number(s(fd, `rp-order-${k}`) || 99), name: k === 'OTHER' ? s(fd, 'rp-name-OTHER').trim() || null : null, minDaysAfterPrevious: Number(s(fd, `rp-days-${k}`) || 0) }))
+      .sort((a, b) => a.order - b.order)
+      .map(({ order: _o, ...x }) => x),
+  });
+  return (
+    <Shell settingKey="recovery.process" meta={meta} build={build}>
+      <fieldset className="space-y-2">
+        <legend className="text-sm font-medium">{t('settings.process')}</legend>
+        <p className="text-xs text-muted">{t('settings.processHelp')}</p>
+        {value === null && <p className="text-xs text-muted">{t('settings.notSet')}</p>}
+        <div className="overflow-x-auto">
+          <table className="text-sm">
+            <thead className="text-left text-muted"><tr><th className="px-2 py-1" /><th className="px-2 py-1 font-medium">{t('settings.order')}</th><th className="px-2 py-1 font-medium">{t('settings.days')}</th></tr></thead>
+            <tbody>
+              {RECOVERY_STEP_KINDS.map((k) => {
+                const i = at(k);
+                const cur = i === -1 ? null : value!.steps[i]!;
+                return (
+                  <tr key={k}>
+                    <td className="px-2 py-1">
+                      <label className="flex min-h-11 items-center gap-2"><input type="checkbox" name={`rp-use-${k}`} defaultChecked={i !== -1} /> {t(`step.${k}`)}</label>
+                      {k === 'OTHER' && <Input aria-label={t('settings.otherName')} name="rp-name-OTHER" maxLength={60} defaultValue={cur?.name ?? ''} />}
+                    </td>
+                    <td className="px-2 py-1"><Input aria-label={`${t(`step.${k}`)} — ${t('settings.order')}`} name={`rp-order-${k}`} type="number" min={1} max={15} className="w-20" defaultValue={i === -1 ? '' : i + 1} /></td>
+                    <td className="px-2 py-1"><Input aria-label={`${t(`step.${k}`)} — ${t('settings.days')}`} name={`rp-days-${k}`} type="number" min={0} max={365} className="w-24" defaultValue={cur ? cur.minDaysAfterPrevious : ''} /></td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </fieldset>
+    </Shell>
+  );
+}
+
+/** Stage 6 · E2 (6.153 / 6.154 — required): who opens a case; which of the customer's loans go in. */
+export function RecoveryOpeningForm({ value, meta }: { value: { by: 'OH' | 'MD'; scope: 'THIS_LOAN' | 'ALL_OVERDUE' | 'ALL_LOANS' } | null; meta: SettingMeta }) {
+  const t = useTranslations('recovery.settings');
+  return (
+    <Shell settingKey="recovery.opening" meta={meta} build={(fd) => ({ by: s(fd, 'roBy'), scope: s(fd, 'roScope') })}>
+      {value === null && <p className="text-xs text-muted">{t('notSet')}</p>}
+      <fieldset className="space-y-1">
+        <legend className="text-sm font-medium">{t('by')}</legend>
+        {(['OH', 'MD'] as const).map((k) => <label key={k} className="flex min-h-11 items-center gap-2 text-sm"><input type="radio" name="roBy" value={k} required defaultChecked={value?.by === k} /> {t(k)}</label>)}
+      </fieldset>
+      <fieldset className="space-y-1">
+        <legend className="text-sm font-medium">{t('scope')}</legend>
+        {(['THIS_LOAN', 'ALL_OVERDUE', 'ALL_LOANS'] as const).map((k) => <label key={k} className="flex min-h-11 items-center gap-2 text-sm"><input type="radio" name="roScope" value={k} required defaultChecked={value?.scope === k} /> {t(k)}</label>)}
+      </fieldset>
+    </Shell>
+  );
+}
+
+/** Stage 6 · E2 (6.157 — required): how notices are delivered. */
+export function RecoveryNoticeDeliveryForm({ value, meta }: { value: string[] | null; meta: SettingMeta }) {
+  const t = useTranslations('recovery');
+  return (
+    <Shell settingKey="recovery.noticeDelivery" meta={meta} build={(fd) => NOTICE_DELIVERY_MODES.filter((k) => fd.get(`rd-${k}`) === 'on')}>
+      <fieldset className="space-y-1">
+        <legend className="text-sm font-medium">{t('settings.delivery')}</legend>
+        {value === null && <p className="text-xs text-muted">{t('settings.notSet')}</p>}
+        {NOTICE_DELIVERY_MODES.map((k) => <label key={k} className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" name={`rd-${k}`} defaultChecked={value?.includes(k) ?? false} /> {t(`delivery.${k}`)}</label>)}
+      </fieldset>
+    </Shell>
+  );
+}
+
+/** Stage 6 · E2 (6.165 / 6.166 — required): who values the gold before a sale; the reserve price. */
+export function RecoveryValuationForm({ value, meta }: { value: { valuers: 'APPRAISER' | 'INDEPENDENT' | 'BOTH'; reservePriceBps: number } | null; meta: SettingMeta }) {
+  const t = useTranslations('recovery.settings');
+  return (
+    <Shell settingKey="recovery.valuation" meta={meta} build={(fd) => ({ valuers: s(fd, 'rvValuers'), reservePriceBps: Math.round(Number(s(fd, 'rvReserve')) * 100) })}>
+      {value === null && <p className="text-xs text-muted">{t('notSet')}</p>}
+      <fieldset className="space-y-1">
+        <legend className="text-sm font-medium">{t('valuers')}</legend>
+        {(['APPRAISER', 'INDEPENDENT', 'BOTH'] as const).map((k) => <label key={k} className="flex min-h-11 items-center gap-2 text-sm"><input type="radio" name="rvValuers" value={k} required defaultChecked={value?.valuers === k} /> {t(k)}</label>)}
+      </fieldset>
+      <Field label={t('reserve')} htmlFor="rv-reserve"><Input id="rv-reserve" name="rvReserve" inputMode="decimal" required className="max-w-32" defaultValue={value ? String(value.reservePriceBps / 100) : ''} /></Field>
     </Shell>
   );
 }
