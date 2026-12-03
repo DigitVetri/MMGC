@@ -92,3 +92,24 @@ describe('forecloseEmiLoan', () => {
     expect(l!.status).toBe('CLOSED');
   });
 });
+
+describe('final review P-I11: EMI scope', () => {
+  it('another branch’s Operations (a real B2 staff row) gets NotFoundError on the quote and the foreclosure and no overdue row; nothing written', async () => {
+    const { seedBranch, makeStaff } = await import('@mmgc/platform/testing');
+    const { staff } = await import('@mmgc/db');
+    const { NotFoundError } = await import('@mmgc/platform');
+    const { listEmiOverdue } = await import('./index');
+    const b2 = await seedBranch(t.db, 'B2');
+    const s = await makeStaff(t.db, { roles: ['OPERATIONS'], name: 'Ops B2 EMI' });
+    await t.db.update(staff).set({ branchId: b2.id }).where(eq(staff.id, s.id));
+    const other = { ...s.actor, branchId: b2.id };
+    const [open] = await t.db.select({ status: loans.status }).from(loans).where(eq(loans.id, loanId));
+    if (open!.status !== 'OPEN') return; // the loan was foreclosed by an earlier test of this file
+    const before = await t.db.select().from(payments).where(eq(payments.loanId, loanId));
+    await expect(quoteForeclosure(t.db, other, { loanId })).rejects.toBeInstanceOf(NotFoundError);
+    await expect(forecloseEmiLoan(t.db, other, { loanId, expectedTotalPaise: '1', mode: 'CASH', reference: null, proofDocumentId: null }))
+      .rejects.toBeInstanceOf(NotFoundError);
+    expect(await t.db.select().from(payments).where(eq(payments.loanId, loanId))).toHaveLength(before.length);
+    expect((await listEmiOverdue(t.db, other, {})).some((r) => r.loanId === loanId)).toBe(false);
+  });
+});

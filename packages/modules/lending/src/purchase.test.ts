@@ -8,13 +8,13 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   actionItems, and, appraisalGoldRates, appraisals, auditLog, custodyEvents, customerEvents, customers, documentJobs, documents, eq, goldLotChanges, goldLotFreezes,
-  goldLots, goldPurchases, goldRates, jewels, ledgerAccounts, ledgerEntries, ledgerTransactions, loanEvents, loans, payouts, requests, settings, sql,
+  goldLots, goldPurchases, goldRates, jewels, ledgerAccounts, ledgerEntries, ledgerTransactions, loanEvents, loans, payouts, requests, settings, sql, staff,
   isCheckViolation, isUniqueViolation, type Tx,
 } from '@mmgc/db';
 import { createTestDb, insertTestScheme, TEST_SCHEME_CONFIG_V2_MMGC, type TestDb } from '@mmgc/db/testing';
 import { accountCode, isBalanced, todayIST } from '@mmgc/domain';
 import { ConflictError, ForbiddenError, NotFoundError, TwoPersonViolation, ValidationError, ensureBucket, filesBucket, getObjectBytes, s3FromEnv, updateSetting } from '@mmgc/platform';
-import { STAGE3B_TEST_SETTINGS, makeStaff, saveStage3bTestSettings, type TestStaff } from '@mmgc/platform/testing';
+import { STAGE3B_TEST_SETTINGS, makeStaff, saveStage3bTestSettings, seedBranch, type TestStaff } from '@mmgc/platform/testing';
 import { addTemplateVersion } from '@mmgc/pdf';
 import { decideStep } from '@mmgc/workflow';
 import {
@@ -436,6 +436,28 @@ describe('screen lookups', () => {
 });
 
 // Last: it approves a new rate for today, which every later quote would use.
+describe('final review P-I11: purchase scope (a real B2 Operations staff row; Accounts has no purchase.request)', () => {
+  it('every mutation is refused with a typed error and changes nothing; the other branch lists none of these purchases', async () => {
+    const { purchaseId } = await startPurchase(t.db, w.ops.actor, { source: 'FRESH_APPRAISAL', customerId: w.customerId, appraisalId: await freshAppraisal() });
+    const b2 = await seedBranch(t.db, 'B2');
+    const s = await makeStaff(t.db, { roles: ['OPERATIONS'], name: 'Ops B2 purchase' });
+    await t.db.update(staff).set({ branchId: b2.id }).where(eq(staff.id, s.id));
+    const other = { ...s.actor, branchId: b2.id };
+    const typed = (e: unknown) => e instanceof ForbiddenError || e instanceof NotFoundError;
+    const docId = await consentDoc(w.ops);
+    for (const actor of [other, w.acc1.actor]) {
+      await expect(recordConsent(t.db, actor, { purchaseId, documentId: docId, expectedVersion: 1 })).rejects.toSatisfy(typed);
+      await expect(confirmConsent(t.db, actor, { purchaseId, expectedVersion: 1 })).rejects.toSatisfy(typed);
+      await expect(submitPurchase(t.db, actor, { purchaseId, expectedVersion: 1 })).rejects.toSatisfy(typed);
+      await expect(cancelPurchase(t.db, actor, { purchaseId, expectedVersion: 1, reason: 'Not mine' })).rejects.toSatisfy(typed);
+      await expect(startPurchase(t.db, actor, { source: 'FRESH_APPRAISAL', customerId: w.customerId, appraisalId: await freshAppraisal() })).rejects.toSatisfy(typed);
+    }
+    const p = await row(purchaseId);
+    expect([p.status, p.version]).toEqual(['DRAFT', 1]);
+    expect((await listPurchases(t.db, other, {})).some((x) => x.id === purchaseId)).toBe(false);
+  });
+});
+
 describe('consent figures are frozen', () => {
   it('the figures must not move between the consent and the submit (a new rate approved today → refused)', async () => {
     const { purchaseId } = await startPurchase(t.db, w.ops.actor, { source: 'FRESH_APPRAISAL', customerId: w.customerId, appraisalId: await freshAppraisal() });

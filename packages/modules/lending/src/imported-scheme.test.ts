@@ -11,7 +11,7 @@ import {
   aiSchemeSuggester, assignImportedScheme, assignableSchemes, clearSchemeSuggestionCache, listImportedLoansWithoutScheme, rateMatchSuggestion,
   type SchemeSuggester,
 } from './imported-scheme';
-import { completeOpeningCorrection, requestOpeningCorrection } from './opening-correction';
+import { completeOpeningCorrection, openingCorrectionsOf, requestOpeningCorrection } from './opening-correction';
 import { quotePayment, takePayment } from './payments';
 import { SERVICING_MESSAGES } from './servicing-state';
 import { accountNet, confirmedPayment, engineVsLedger, importedLoan, setupPaymentsWorld, trialBalanceZero, type PaymentsWorld } from './test-support/payments-world';
@@ -178,7 +178,13 @@ describe('opening-balance correction (OPENING_CORRECTION; servicing.openingCorre
     } finally {
       await t2.drop();
     }
+    // P-I11: Operations (no openingCorrection.request) is refused and nothing is raised; Accounts and MD are all-branch roles.
+    await expect(requestOpeningCorrection(t.db, w.ops.actor, { loanId, direction: 'UP', principalPaise: '200000', interestPaise: '10000', reason: 'Sheet typo' }))
+      .rejects.toBeInstanceOf(ForbiddenError);
+    await expect(openingCorrectionsOf(t.db, w.ops.actor, loanId)).rejects.toBeInstanceOf(ForbiddenError);
+    expect(await t.db.select().from(requests).where(and(eq(requests.loanId, loanId), eq(requests.type, 'OPENING_CORRECTION')))).toEqual([]);
     const req = await requestOpeningCorrection(t.db, w.acc1.actor, { loanId, direction: 'UP', principalPaise: '200000', interestPaise: '10000', reason: 'Sheet typo' });
+    await expect(completeOpeningCorrection(t.db, w.ops.actor, { requestId: req.requestId })).rejects.toBeInstanceOf(ForbiddenError);
     const [r] = await t.db.select().from(requests).where(eq(requests.id, req.requestId));
     expect((r!.data as { correctionInterest: string }).correctionInterest).toBe('CATCH_UP_DUE_ON_CORRECTION_DATE');
     await expect(completeOpeningCorrection(t.db, w.acc1.actor, { requestId: req.requestId })).rejects.toThrow('not approved yet');
