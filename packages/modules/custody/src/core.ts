@@ -446,6 +446,17 @@ export function registerReleaseRecorder(fn: ReleaseRecorder): void {
   releaseRecorder = fn;
 }
 /** Runs the registered recorder; refuses (rolls the receipt back) when none is registered, never leaves the lot half released. */
+/** Stage 5 D: what a received TAKEOVER_FUNDING_DELIVERY does to the funding (registered by @mmgc/takeovers). */
+export type DeliveryRecorder = (tx: Tx, actor: Actor, input: { lotId: string; handoverId: string }) => Promise<void>;
+let deliveryRecorder: DeliveryRecorder | null = null;
+export function registerDeliveryRecorder(fn: DeliveryRecorder): void {
+  deliveryRecorder = fn;
+}
+export async function recordFundingDelivery(tx: Tx, actor: Actor, input: { lotId: string; handoverId: string }): Promise<void> {
+  if (!deliveryRecorder) throw new Error('recordFundingDelivery: no delivery recorder is registered (registerDeliveryRecorder)');
+  await deliveryRecorder(tx, actor, input);
+}
+
 export async function recordWholeLotRelease(tx: Tx, actor: Actor, input: { lotId: string; handoverId: string; handoverRef: string }): Promise<void> {
   if (!releaseRecorder) throw new Error('recordWholeLotRelease: no release recorder is registered (registerReleaseRecorder)');
   await releaseRecorder(tx, actor, input);

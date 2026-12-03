@@ -17,7 +17,7 @@ export interface CollectionState {
   appraisers: { id: string; name: string }[];
 }
 
-async function staffWithRoles(db: DbOrTx, roles: string[]) {
+export async function staffWithRoles(db: DbOrTx, roles: string[]) {
   const rows = await db.selectDistinct({ id: staff.id, name: staff.name }).from(staff).innerJoin(staffRoles, eq(staffRoles.staffId, staff.id))
     .where(and(eq(staff.active, true), inArray(staffRoles.role, roles as never[])));
   return rows.sort((a, b) => a.name.localeCompare(b.name));

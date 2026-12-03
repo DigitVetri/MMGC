@@ -11,7 +11,7 @@ import { NextResponse } from 'next/server';
 import { getTranslations } from 'next-intl/server';
 import { getAiProvider } from '@mmgc/ai';
 import { DomainError, ValidationError, errorSummary, idempotencyPayloadHash, withIdempotency } from '@mmgc/platform';
-import { RECEIPT_MAX_BYTES, recordCollection, storeCollectionPhoto, storeLenderAccountProof, storeReceipt, uploadLenderPayoutProof, type ReceiptReader } from '@mmgc/takeovers';
+import { RECEIPT_MAX_BYTES, recordCollection, storeCollectionPhoto, storeFundingProof, storeLenderAccountProof, storeReceipt, uploadLenderPayoutProof, type ReceiptReader } from '@mmgc/takeovers';
 import { attachPayoutProof } from '@mmgc/lending';
 import { IDEMPOTENCY_FIELD } from '@/lib/idempotency';
 import { getDb } from '@/server/db';
@@ -30,7 +30,8 @@ export async function POST(req: Request) {
   const proof = purpose === 'proof';
   const payoutProof = purpose === 'payoutProof';
   const collection = purpose === 'collection';
-  const auth = await authenticateRoute(proof ? 'lenderAccounts.record' : payoutProof ? 'takeover.pay.prepare' : collection ? 'takeover.collect' : 'takeover.raise');
+  const fundingProof = purpose === 'fundingProof';
+  const auth = await authenticateRoute(proof ? 'lenderAccounts.record' : payoutProof ? 'takeover.pay.prepare' : fundingProof ? 'takeoverFunding.repayment.record' : collection ? 'takeover.collect' : 'takeover.raise');
   if (!auth.ok) return fail(auth.status, auth.message);
   const { actor } = auth.user;
   const contentType = req.headers.get('content-type');
@@ -70,6 +71,12 @@ export async function POST(req: Request) {
         return recordCollection(tx, actor, { takeoverId, lotId, weighedGrossMg, photoKeys: [photoKey], weighedOutside: fd.get('weighedOutside') === 'true', clientActionId: null, deviceRecordedAt: null, geo });
       }, { payloadHash });
       return NextResponse.json({ ok: true, frozen: r.frozen });
+    }
+    if (fundingProof) {
+      // Stage 5 D: the new lender's transfer slip, filed as the customer's payment proof (chosen in the repayment form).
+      const fundingId = String(fd.get('fundingId') ?? '');
+      const r = await withIdempotency(db, actor, key, 'takeovers.fundingProof', (tx) => storeFundingProof(tx, s3, actor, { fundingId, file: { bytes, name: file.name } }), { payloadHash });
+      return NextResponse.json({ ok: true, documentId: r.documentId });
     }
     if (payoutProof) {
       // Stage 5 B: the preparer's transfer slip of a lender payout — stored, then attached to the prepared payout (one key).
