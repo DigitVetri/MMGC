@@ -117,6 +117,8 @@ export const PERMISSIONS = [
   'collection.view.own',
   'collection.view.all',
   'collection.assign',
+  // Stage 6 · C: log a call / visit (a note only for customers not on one's own list, DV 6.091).
+  'collection.log',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -296,6 +298,7 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   'collection.view.own': ['COLLECTION'],
   'collection.view.all': ['MD', 'OH'],
   'collection.assign': ['OH'],
+  'collection.log': ['COLLECTION', 'OPERATIONS', 'OH'],
 };
 
 export interface Actor {

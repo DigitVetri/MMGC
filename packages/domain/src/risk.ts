@@ -172,3 +172,53 @@ export function riskScores(rows: readonly ScoreInput[], w: CollectionListSetting
   }
   return out;
 }
+
+// ---------------------------------------------------------------- Stage 6 · C: calls, visits, promises
+
+export const FOLLOW_UP_CHANNELS = ['CALL', 'WHATSAPP', 'VISIT', 'COUNTER'] as const;
+export type FollowUpChannel = (typeof FOLLOW_UP_CHANNELS)[number];
+/** DV 6.099: the built-in outcomes (the system acts on some of them); an MD may add more (collection.outcomes.extra). */
+export const FOLLOW_UP_OUTCOMES = ['PAID', 'PROMISED', 'NO_ANSWER', 'SWITCHED_OFF', 'WRONG_NUMBER', 'REFUSED', 'CALL_BACK', 'VISITED', 'DISPUTES', 'SAYS_PAID', 'OTHER'] as const;
+export type FollowUpOutcome = (typeof FOLLOW_UP_OUTCOMES)[number];
+/** Outcomes that count as "not reached" for the home-visit rule (DV 6.098, 6.100). */
+export const UNREACHED_OUTCOMES: readonly string[] = ['NO_ANSWER', 'SWITCHED_OFF', 'WRONG_NUMBER'];
+export const PROMISE_STATUSES = ['OPEN', 'KEPT', 'BROKEN'] as const;
+export type PromiseStatus = (typeof PROMISE_STATUSES)[number];
+
+const outcomeCode = z.string().regex(/^[A-Z][A-Z0-9_]{1,29}$/, 'Use capital letters, digits and _ (e.g. LEFT_MESSAGE)');
+/** DV 6.099 / 6.102: which outcomes need a note; extra outcomes the MD adds (a label each). */
+export const collectionOutcomesSchema = z.object({
+  noteRequiredFor: z.array(outcomeCode).max(40),
+  extra: z.array(z.object({ code: outcomeCode, label: z.string().trim().min(1).max(40) }).strict()).max(20)
+    .refine((xs) => xs.every((x) => !(FOLLOW_UP_OUTCOMES as readonly string[]).includes(x.code)), 'An added outcome cannot reuse a built-in code')
+    .refine((xs) => new Set(xs.map((x) => x.code)).size === xs.length, 'Each added outcome needs its own code'),
+}).strict();
+export type CollectionOutcomes = z.infer<typeof collectionOutcomesSchema>;
+export const COLLECTION_OUTCOMES_DV: CollectionOutcomes = { noteRequiredFor: ['REFUSED', 'DISPUTES', 'OTHER', 'VISITED'], extra: [] };
+
+/** DV 6.120–6.130 (+ DV 6.100, 6.103, 6.104): promises and follow-ups. */
+export const collectionPromisesSchema = z.object({
+  maxDaysAhead: z.number().int().min(0).max(60),
+  /** DV 6.121 "branch closing time": the due time of a promise given without one. */
+  noTimeMeans: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Enter a time like 18:00'),
+  graceHours: z.number().int().min(0).max(72),
+  mustCoverInterest: z.boolean(),
+  perMonthBeforeEscalation: z.number().int().min(1).max(31),
+  brokenToDeptHead: z.number().int().min(1).max(20),
+  brokenToOh: z.number().int().min(1).max(20),
+  followUpHours: z.number().int().min(1).max(168),
+  paymentTraceHours: z.number().int().min(1).max(168),
+  /** DV 6.104: a disputed amount is logged as a complaint due in this many days (DigitalVetri default). */
+  disputeComplaintDays: z.number().int().min(1).max(60),
+}).strict().refine((p) => p.brokenToOh >= p.brokenToDeptHead, { message: 'The OH is told at or after the department head', path: ['brokenToOh'] });
+export type CollectionPromises = z.infer<typeof collectionPromisesSchema>;
+export const COLLECTION_PROMISES_DV: CollectionPromises = {
+  maxDaysAhead: 7, noTimeMeans: '18:00', graceHours: 2, mustCoverInterest: true, perMonthBeforeEscalation: 3, brokenToDeptHead: 2, brokenToOh: 3,
+  followUpHours: 24, paymentTraceHours: 24, disputeComplaintDays: 7,
+};
+
+/** A promise is kept once the payments on its loans since it was made reach the amount (DV 6.123, 6.125, 6.126). */
+export function promiseVerdict(p: { amountPaise: bigint; dueAt: Date }, paidPaise: bigint, now: Date, graceHours: number): PromiseStatus {
+  if (paidPaise >= p.amountPaise) return 'KEPT';
+  return now.getTime() > p.dueAt.getTime() + graceHours * 3_600_000 ? 'BROKEN' : 'OPEN';
+}

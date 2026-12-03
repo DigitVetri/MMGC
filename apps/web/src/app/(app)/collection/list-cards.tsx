@@ -6,14 +6,17 @@ import { useMemo, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { Badge, Input, buttonClass } from '@mmgc/ui';
 import { BandBadge } from '@/components/risk/band-badge';
+import { LogForm, type OutcomeChoice } from './log-form';
 
 export interface CardRow {
   id: string; customerId: string; customerName: string; customerCid: string; mobile: string | null; collectorName: string | null; overflow: boolean;
   loans: { id: string; subHead: string }[]; reason: string; carried: boolean; due: string; daysOverdue: number; ltv: string | null; band: number | null;
-  rank: number; done: boolean;
+  rank: number; done: boolean; visitDue: boolean;
 }
 
-export function ListCards({ rows, bandLabels, showCollector }: { rows: CardRow[]; bandLabels: string[] | null; showCollector: boolean }) {
+export interface LogSetup { outcomes: OutcomeChoice[]; today: string; maxDate: string }
+
+export function ListCards({ rows, bandLabels, showCollector, log }: { rows: CardRow[]; bandLabels: string[] | null; showCollector: boolean; log: LogSetup | null }) {
   const t = useTranslations('collection');
   const [q, setQ] = useState('');
   const shown = useMemo(() => {
@@ -40,7 +43,9 @@ export function ListCards({ rows, bandLabels, showCollector }: { rows: CardRow[]
               <div className="flex flex-wrap gap-1">
                 {r.carried && <Badge tone="warn">{t('list.carried')}</Badge>}
                 {r.overflow && <Badge tone="navy">{t('list.overflow')}</Badge>}
-                <Badge tone={r.reason === 'BAND' ? 'danger' : 'neutral'}>{t(`reason.${r.reason}`)}</Badge>
+                {r.visitDue && <Badge tone="warn">{t('list.visitDue')}</Badge>}
+                {r.done && <Badge tone="ok">{t('list.doneBadge')}</Badge>}
+                <Badge tone={r.reason === 'BAND' || r.reason === 'BROKEN' ? 'danger' : 'neutral'}>{t(`reason.${r.reason}`)}</Badge>
                 <BandBadge band={r.band} labels={bandLabels} />
               </div>
             </div>
@@ -58,6 +63,12 @@ export function ListCards({ rows, bandLabels, showCollector }: { rows: CardRow[]
                 <a href={`https://wa.me/91${r.mobile}`} target="_blank" rel="noreferrer" className={buttonClass('secondary')}>{t('list.whatsapp')}</a>
               </div>
             ) : <p className="text-sm text-warn-ink">{t('list.noPhone')}</p>}
+            {log && (
+              <details className="group">
+                <summary className="inline-flex min-h-11 cursor-pointer items-center text-sm font-medium underline-offset-2 hover:underline">{t('log.open')}</summary>
+                <LogForm customerId={r.customerId} loans={r.loans} outcomes={log.outcomes} today={log.today} maxDate={log.maxDate} />
+              </details>
+            )}
           </li>
         ))}
       </ul>

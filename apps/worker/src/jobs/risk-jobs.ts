@@ -2,7 +2,7 @@
 // 6.021, 6.022). Every body is idempotent: a revaluation row is written once per (loan, rate set, day, trigger).
 import type PgBoss from 'pg-boss';
 import type { Db } from '@mmgc/db';
-import { buildMorningListIfDue, runBandChangesDigest, runBandTaskRepeat, runNightlyRevaluationIfDue, runRateMissingCheck, runRevaluation } from '@mmgc/collection';
+import { buildMorningListIfDue, runPromisesWatch, runBandChangesDigest, runBandTaskRepeat, runNightlyRevaluationIfDue, runRateMissingCheck, runRevaluation } from '@mmgc/collection';
 
 export interface RiskJob {
   name: string;
@@ -24,4 +24,6 @@ export const RISK_JOBS: readonly RiskJob[] = [
   { name: 'risk-band-changes', cron: '0 8 * * *', queue: { retryLimit: 1, retryDelay: 300, expireInSeconds: 1800 }, run: (db) => runBandChangesDigest(db) },
   // B: the collectors' morning list, once a day, ready by collection.list.readyBy (DV 6.092).
   { name: 'collection-list-build', cron: '*/15 * * * *', queue: { retryLimit: 1, retryDelay: 300, expireInSeconds: 1800 }, run: (db) => buildMorningListIfDue(db) },
+  // C: settle promises — kept when paid in full, broken N hours after the promised time (DV 6.122–6.126).
+  { name: 'promises-watch', cron: '*/10 * * * *', queue: { retryLimit: 0, expireInSeconds: 900 }, run: (db) => runPromisesWatch(db) },
 ];

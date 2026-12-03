@@ -115,6 +115,7 @@ const EXPECTED: Record<Permission, readonly Role[]> = {
   'collection.view.own': ['COLLECTION'],
   'collection.view.all': ['MD', 'OH'],
   'collection.assign': ['OH'],
+  'collection.log': ['COLLECTION', 'OPERATIONS', 'OH'],
 };
 
 describe('permission matrix', () => {

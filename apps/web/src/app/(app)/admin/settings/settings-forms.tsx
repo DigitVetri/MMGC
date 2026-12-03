@@ -220,6 +220,57 @@ export function CollectionListForm({ value, meta }: { value: { readyBy: string; 
   );
 }
 
+/** Stage 6 · C: promises and follow-ups (DV 6.120–6.130; DigitalVetri suggestions). */
+export function CollectionPromisesForm({ value, meta }: { value: { maxDaysAhead: number; noTimeMeans: string; graceHours: number; mustCoverInterest: boolean; perMonthBeforeEscalation: number; brokenToDeptHead: number; brokenToOh: number; followUpHours: number; paymentTraceHours: number; disputeComplaintDays: number }; meta: SettingMeta }) {
+  const t = useTranslations('collection.settings.promises');
+  const keys = ['maxDaysAhead', 'graceHours', 'perMonthBeforeEscalation', 'brokenToDeptHead', 'brokenToOh', 'followUpHours', 'paymentTraceHours', 'disputeComplaintDays'] as const;
+  const build = (fd: FormData) => ({
+    ...Object.fromEntries(keys.map((k) => [k, Number(s(fd, k))])), noTimeMeans: s(fd, 'noTimeMeans'), mustCoverInterest: fd.get('mustCoverInterest') === 'on',
+  });
+  return (
+    <Shell settingKey="collection.promises" meta={meta} build={build}>
+      <p className="text-xs text-muted">{t('dvDefault')}</p>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Field label={t('noTimeMeans')} htmlFor="cp-noTimeMeans"><Input id="cp-noTimeMeans" name="noTimeMeans" type="time" defaultValue={value.noTimeMeans} /></Field>
+        {keys.map((k) => <Field key={k} label={t(k)} htmlFor={`cp-${k}`}><Input id={`cp-${k}`} name={k} type="number" min={0} defaultValue={value[k]} /></Field>)}
+      </div>
+      <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" name="mustCoverInterest" defaultChecked={value.mustCoverInterest} /> {t('mustCoverInterest')}</label>
+    </Shell>
+  );
+}
+
+/** Stage 6 · C: which outcomes need a note; outcomes the MD adds (one per line: CODE = label). */
+export function CollectionOutcomesForm({ value, meta }: { value: { noteRequiredFor: string[]; extra: { code: string; label: string }[] }; meta: SettingMeta }) {
+  const t = useTranslations('collection.settings.outcomes');
+  const tl = useTranslations('collection.log.outcomes');
+  const builtIn = ['PAID', 'PROMISED', 'NO_ANSWER', 'SWITCHED_OFF', 'WRONG_NUMBER', 'REFUSED', 'CALL_BACK', 'VISITED', 'DISPUTES', 'SAYS_PAID', 'OTHER'];
+  const build = (fd: FormData) => {
+    const extra = s(fd, 'extra').split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
+      const i = l.indexOf('=');
+      return i < 0 ? { code: l.toUpperCase().replace(/[^A-Z0-9_]+/g, '_'), label: l } : { code: l.slice(0, i).trim().toUpperCase(), label: l.slice(i + 1).trim() };
+    });
+    return { noteRequiredFor: fd.getAll('noteRequiredFor').map(String), extra };
+  };
+  const all = [...builtIn.map((c) => ({ code: c, label: tl(c) })), ...value.extra];
+  return (
+    <Shell settingKey="collection.outcomes" meta={meta} build={build}>
+      <fieldset>
+        <legend className="mb-1 text-sm font-medium">{t('noteRequiredFor')}</legend>
+        <div className="flex flex-wrap gap-x-4">
+          {all.map((o) => (
+            <label key={o.code} className="inline-flex min-h-11 items-center gap-2 text-sm">
+              <input type="checkbox" name="noteRequiredFor" value={o.code} defaultChecked={value.noteRequiredFor.includes(o.code)} /> {o.label}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      <Field label={t('extra')} htmlFor="co-extra" hint={t('extraHint')}>
+        <Textarea id="co-extra" name="extra" rows={3} defaultValue={value.extra.map((x) => `${x.code} = ${x.label}`).join('\n')} />
+      </Field>
+    </Shell>
+  );
+}
+
 /** Required, no default (Stage 3a): empty with a warning until an MD sets it; loan requests are refused meanwhile. */
 export function ApprovalLimitsForm({ value, meta }: { value: { ohMaxPaise: string } | null; meta: SettingMeta }) {
   const t = useTranslations('settings.approval');

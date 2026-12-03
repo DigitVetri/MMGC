@@ -6,7 +6,7 @@ import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
 import {
   ApprovalLimitsForm, CashLimitsForm, CompanyForm, CustomerLimitsForm, DefaultLanguageForm, FlaggedLoanPolicyForm, ImportRetentionForm,
-  LoanSeriesForm, LtvBandsForm, PuritiesForm, RiskBasisForm, RiskOperationsForm, RiskScopeForm, CollectionListForm, SlaForm, TemplatesForm, UploaderMayVerifyForm,
+  LoanSeriesForm, LtvBandsForm, PuritiesForm, RiskBasisForm, RiskOperationsForm, RiskScopeForm, CollectionListForm, CollectionOutcomesForm, CollectionPromisesForm, SlaForm, TemplatesForm, UploaderMayVerifyForm,
 } from './settings-forms';
 import { CustodyAuditSettings } from './custody/audit-settings';
 import { CustodyHandoverSettings } from './custody/handover-settings';
@@ -57,6 +57,8 @@ export default async function SettingsPage() {
         {section(t('risk.scopeTitle'), t('risk.scopeDesc'), <RiskScopeForm {...get('risk.ltvScope')} />)}
         {section(t('risk.opsTitle'), t('risk.opsDesc'), <RiskOperationsForm {...get('risk.operations')} />)}
         {section(tcol('title'), tcol('desc'), <CollectionListForm {...get('collection.list')} />)}
+        {section(tcol('promises.title'), tcol('promises.desc'), <CollectionPromisesForm {...get('collection.promises')} />)}
+        {section(tcol('outcomes.title'), tcol('outcomes.desc'), <CollectionOutcomesForm {...get('collection.outcomes')} />)}
       </div>
       {section(t('approval.title'), t('approval.desc'), <ApprovalLimitsForm {...get('approval.limits')} />)}
       {section(t('cash.title'), t('cash.desc'), <CashLimitsForm {...get('cash.limits')} />)}

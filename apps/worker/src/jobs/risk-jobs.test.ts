@@ -10,6 +10,7 @@ describe('Stage 6 risk worker jobs', () => {
       ['risk-band-task-repeat', '0 9 * * *'],
       ['risk-band-changes', '0 8 * * *'],
       ['collection-list-build', '*/15 * * * *'],
+      ['promises-watch', '*/10 * * * *'],
     ]);
   });
 });

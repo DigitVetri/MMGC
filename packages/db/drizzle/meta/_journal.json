@@ -260,6 +260,13 @@
       "when": 1796297657878,
       "tag": "0036_stage6_collection_list",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1796301431091,
+      "tag": "0037_stage6_followups",
+      "breakpoints": true
     }
   ]
 }

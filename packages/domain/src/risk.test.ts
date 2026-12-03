@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { COLLECTION_LIST_DV, LTV_BAND_PRESETS, bandMove, collectionListSchema, customerLtv, ltvBandsSchemaV2, owedFor, riskBandOf, riskScores, stressTest, topBandOf, valueForLtv } from './risk';
+import { COLLECTION_LIST_DV, LTV_BAND_PRESETS, bandMove, collectionListSchema, customerLtv, ltvBandsSchemaV2, owedFor, riskBandOf, promiseVerdict, collectionPromisesSchema, collectionOutcomesSchema, COLLECTION_PROMISES_DV, riskScores, stressTest, topBandOf, valueForLtv } from './risk';
 
 const five = LTV_BAND_PRESETS.PO_FIVE;
 
@@ -75,5 +75,20 @@ describe('riskScores (DV 6.094 / 6.095)', () => {
   it('the list settings refuse weights that do not add up to 100', () => {
     expect(collectionListSchema.safeParse(COLLECTION_LIST_DV).success).toBe(true);
     expect(collectionListSchema.safeParse({ ...COLLECTION_LIST_DV, weights: { amountPct: 50, daysPct: 50, ltvPct: 50 } }).success).toBe(false);
+  });
+});
+
+describe('promises (DV 6.122–6.126)', () => {
+  const due = new Date('2026-12-05T18:00:00+05:30');
+  it('kept when the full amount is paid; broken 2 h after the promised time; open until then', () => {
+    expect(promiseVerdict({ amountPaise: 500_000n, dueAt: due }, 500_000n, new Date('2026-12-09T00:00:00+05:30'), 2)).toBe('KEPT');
+    expect(promiseVerdict({ amountPaise: 500_000n, dueAt: due }, 499_999n, new Date('2026-12-05T19:59:00+05:30'), 2)).toBe('OPEN');
+    expect(promiseVerdict({ amountPaise: 500_000n, dueAt: due }, 499_999n, new Date('2026-12-05T20:01:00+05:30'), 2)).toBe('BROKEN');
+  });
+  it('settings: the OH is told no earlier than the head; added outcomes never reuse a built-in code', () => {
+    expect(collectionPromisesSchema.safeParse(COLLECTION_PROMISES_DV).success).toBe(true);
+    expect(collectionPromisesSchema.safeParse({ ...COLLECTION_PROMISES_DV, brokenToOh: 1 }).success).toBe(false);
+    expect(collectionOutcomesSchema.safeParse({ noteRequiredFor: [], extra: [{ code: 'PAID', label: 'x' }] }).success).toBe(false);
+    expect(collectionOutcomesSchema.safeParse({ noteRequiredFor: ['LEFT_MESSAGE'], extra: [{ code: 'LEFT_MESSAGE', label: 'Left a message' }] }).success).toBe(true);
   });
 });

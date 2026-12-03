@@ -27,7 +27,9 @@
     "ltv": "LTV",
     "call": "Call",
     "whatsapp": "WhatsApp",
-    "noPhone": "No main phone number on file."
+    "noPhone": "No main phone number on file.",
+    "visitDue": "Home visit due",
+    "doneBadge": "Contacted today"
   },
   "assign": {
     "open": "Move customers",
@@ -48,7 +50,11 @@
     "done": "{count, plural, =0 {Nobody moved (already there)} one {# customer moved} other {# customers moved}}"
   },
   "actionItems": {
-    "carriedOver": "{count, plural, one {# customer} other {# customers}} on yesterday's lists were not contacted"
+    "carriedOver": "{count, plural, one {# customer} other {# customers}} on yesterday's lists were not contacted",
+    "promiseBroken": "Promise of {amount} due {date} {time} was broken (paid {paid}) — follow up",
+    "promiseBrokenCopy": "Broken promise of {amount} due {date} — {count, plural, one {# broken} other {# broken}} in 30 days",
+    "manyPromises": "{count} promises this month from this customer",
+    "paymentTrace": "Customer says they paid earlier — trace the payment. Collector's note: {note}"
   },
   "settings": {
     "title": "Collection list",
@@ -64,6 +70,79 @@
     "weights": "Risk score weights (%) — must add up to 100",
     "amountPct": "Amount",
     "daysPct": "Days overdue",
-    "ltvPct": "LTV"
+    "ltvPct": "LTV",
+    "promises": {
+      "title": "Promises and follow-ups",
+      "desc": "How promises to pay are checked and who is told when they are broken.",
+      "dvDefault": "Suggested by DigitalVetri; change if needed.",
+      "noTimeMeans": "A promise without a time is due at (branch closing time)",
+      "maxDaysAhead": "A promise can be up to (days ahead)",
+      "graceHours": "Broken this many hours after the promised time",
+      "perMonthBeforeEscalation": "Collection head told after this many promises in a month",
+      "brokenToDeptHead": "Collection head told after this many broken promises (30 days)",
+      "brokenToOh": "OH told after this many broken promises (30 days)",
+      "followUpHours": "Collector follows up a broken promise within (hours)",
+      "paymentTraceHours": "Accounts trace a \"says paid earlier\" within (hours)",
+      "disputeComplaintDays": "A disputed amount becomes a complaint due in (days)",
+      "mustCoverInterest": "A promise must cover at least the interest due"
+    },
+    "outcomes": {
+      "title": "Call outcomes",
+      "desc": "The outcomes a collector can pick, and which need a note.",
+      "noteRequiredFor": "A note is needed for",
+      "extra": "Extra outcomes (one per line)",
+      "extraHint": "Write CODE = label, e.g. LEFT_MESSAGE = Left a message. The built-in outcomes cannot be removed."
+    }
+  },
+  "log": {
+    "open": "Log a call or visit",
+    "channel": "How",
+    "channels": {
+      "CALL": "Call",
+      "WHATSAPP": "WhatsApp",
+      "VISIT": "Visit",
+      "COUNTER": "At the branch"
+    },
+    "locating": "Getting the phone's location…",
+    "located": "Location recorded.",
+    "noLocation": "The location could not be read. The visit is saved without it.",
+    "outcome": "Outcome",
+    "choose": "Choose…",
+    "outcomes": {
+      "PAID": "Paid",
+      "PROMISED": "Promised to pay",
+      "NO_ANSWER": "No answer",
+      "SWITCHED_OFF": "Switched off",
+      "WRONG_NUMBER": "Wrong number",
+      "REFUSED": "Refused",
+      "CALL_BACK": "Call back",
+      "VISITED": "Visited",
+      "DISPUTES": "Disputes the amount",
+      "SAYS_PAID": "Says paid earlier",
+      "OTHER": "Other"
+    },
+    "loans": "Loans this is about",
+    "paidHint": "Take the payment on the loan:",
+    "promiseDate": "Promised date",
+    "promiseTime": "Time (optional)",
+    "promiseTimeHint": "Blank = branch closing time",
+    "promiseAmount": "Amount (₹)",
+    "amountInvalid": "Enter the amount in rupees, like 5000 or 5000.50",
+    "callBackAt": "Call back at",
+    "nextAt": "Next follow-up (optional)",
+    "note": "Note (optional)",
+    "noteRequired": "Note (needed for this outcome)",
+    "save": "Save",
+    "saved": "Saved. The customer is marked as contacted today."
+  },
+  "history": {
+    "title": "Calls, visits and promises ({count, plural, one {# contact} other {# contacts}})",
+    "located": "location recorded",
+    "promiseLine": "{amount} by {due}",
+    "promise": {
+      "OPEN": "Promise open",
+      "KEPT": "Promise kept",
+      "BROKEN": "Promise broken"
+    }
   }
 }
