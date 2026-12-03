@@ -2,7 +2,7 @@
 // Bodies are the track's; the signatures are the contract (s5-contracts-report.md appendix). Mutations validate `input`
 // with parseInput and the domain schemas; I6 (gatedAction) at the web layer; audit row last.
 import {
-  actionItems, and, appraisals, desc, eq, goldLots, isNull, jewels, moneyAtRisk, schemeVersions, sql, takeoverConversions, takeovers, type DbOrTx, type Tx,
+  actionItems, and, appraisals, desc, eq, goldLots, isNull, jewels, moneyAtRisk, schemes, schemeVersions, sql, takeoverConversions, takeovers, type DbOrTx, type Tx,
 } from '@mmgc/db';
 import {
   confirmConversionInputSchema, convertToLoanInputSchema, formatINR, gapDaysInterest, notImplemented5, quoteConversionInputSchema, takeoverFee,
@@ -43,6 +43,8 @@ async function planFor(db: DbOrTx, actor: Actor, p: Plan, now = new Date()) {
   const elig = (a.eligibility as { schemes?: { schemeId: string; schemeVersion: number; eligible: boolean; eligiblePaise: string }[] } | null)?.schemes ?? [];
   const sch = elig.find((x) => x.schemeId === p.schemeId && x.schemeVersion === p.schemeVersion);
   if (!sch || !sch.eligible) throw new ValidationError('This scheme is not open for this gold. Choose another scheme.');
+  const [own] = await db.select({ concernId: schemes.concernId }).from(schemes).where(eq(schemes.id, p.schemeId));
+  if (own?.concernId !== t.concernId) throw new ValidationError('Choose a scheme of this takeover\'s concern.');
   const shortfall = principal > BigInt(sch.eligiblePaise) ? principal - BigInt(sch.eligiblePaise) : 0n;
   return { t, receivable, feePaise, gstPaise, gap, principal, shortfall, today };
 }
