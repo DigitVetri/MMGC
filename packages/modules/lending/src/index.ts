@@ -36,3 +36,4 @@ export * from './emi-loans';
 export * from './vehicles';
 export * from './withdraw-approval';
 export * from './collection-facts';
+export * from './waivers';

@@ -10,7 +10,7 @@ import { LoanEventError, openingBalancePayloadSchema, type LoanEventLike } from 
 import type { SchemeConfigV2 } from './scheme-v2';
 import {
   NOT_REVERSIBLE_KINDS, adjustmentInPayloadSchema, adjustmentOutPayloadSchema, closurePayloadSchema, eventColumnsFor, partReleasePayloadSchema,
-  paymentPayloadSchema, renewalPayloadSchema, reversalPayloadSchema, topUpPayloadSchema, type OpeningCorrectionInterestRule, type ServicingEventKind,
+  paymentPayloadSchema, renewalPayloadSchema, reversalPayloadSchema, topUpPayloadSchema, waiverPayloadSchema, type OpeningCorrectionInterestRule, type ServicingEventKind,
 } from './servicing-events';
 
 function parse<T>(schema: z.ZodType<T>, payload: unknown, what: string): T {
@@ -198,6 +198,16 @@ export function timelineFromEvents(
         const p = parse(closurePayloadSchema, e.payload, 'closure');
         checkColumns(e, 'CLOSURE');
         t!.closure = { date: e.eventDate, closing: p.closingRules === 'APPLY' };
+        break;
+      }
+      case 'WAIVER': {
+        const p = parse(waiverPayloadSchema, e.payload, 'waiver');
+        checkColumns(e, 'WAIVER');
+        if (e.principalPaise !== 0n) throw new LoanEventError('A waiver never lowers the principal.');
+        t!.settlements.push({
+          date: e.eventDate, seq: e.seq, kind: 'ADJUSTMENT', interestPaise: BigInt(p.interestPaise), penalPaise: BigInt(p.penalPaise), principalPaise: 0n,
+          label: 'Waiver (approved)',
+        });
         break;
       }
       case 'FEE_CHARGE':

@@ -127,7 +127,12 @@
     "proofFailedRef": "The proof could not be saved (reference {ref}). Try again; if it keeps failing, tell IT this reference.",
     "proofTooLarge": "The proof must be at most 10 MB.",
     "proofUploading": "Uploading the proof…",
-    "proofSaved": "Proof attached."
+    "proofSaved": "Proof attached.",
+    "waiver": "Approved waiver",
+    "waiverHint": "Used with this payment; the customer pays the rest of the interest and penal.",
+    "noWaiver": "No waiver",
+    "waiverOption": "{ref} · {amount} · valid until {until}",
+    "waiverApplied": "The approved waiver is taken off first; the split below is what the customer pays."
   },
   "list": {
     "date": "Day",

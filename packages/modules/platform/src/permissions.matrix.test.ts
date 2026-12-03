@@ -124,6 +124,8 @@ const EXPECTED: Record<Permission, readonly Role[]> = {
   'holidays.manage': ['MD'],
   'collection.reports': ['MD', 'OH', 'COLLECTION'],
   'collection.targets': ['MD', 'OH'],
+  'waivers.request': ['COLLECTION', 'OPERATIONS'],
+  'waivers.report': ['MD', 'OH'],
 };
 
 describe('permission matrix', () => {

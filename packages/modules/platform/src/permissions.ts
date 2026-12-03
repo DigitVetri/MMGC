@@ -129,6 +129,9 @@ export const PERMISSIONS = [
   // Stage 6 · F: overdue ageing and collector performance (a collector sees their own), monthly targets.
   'collection.reports',
   'collection.targets',
+  // Stage 6 · F: ask for a waiver (collector, counter; the collection head is a COLLECTION staff member); the monthly report.
+  'waivers.request',
+  'waivers.report',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -317,6 +320,8 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   'holidays.manage': ['MD'],
   'collection.reports': ['MD', 'OH', 'COLLECTION'],
   'collection.targets': ['MD', 'OH'],
+  'waivers.request': ['COLLECTION', 'OPERATIONS'],
+  'waivers.report': ['MD', 'OH'],
 };
 
 export interface Actor {

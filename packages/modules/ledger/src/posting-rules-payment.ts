@@ -198,3 +198,33 @@ export function postOpeningCorrection(input: OpeningCorrectionPostingInput): Led
     entries,
   };
 }
+
+/**
+ * Stage 6 · F — an approved waiver, posted with the payment it went with (DV 6.200): DR interest waived (interest +
+ * penal) / CR interest receivable and penal receivable. Interest is recognised first (the payment's recognition), so
+ * the receivables hold what is waived. kind WAIVER, source { type: 'request', id: the WAIVER request } (posted once).
+ */
+export interface WaiverPostingInput extends LoanPostingContext {
+  requestId: string;
+  requestRef: string;
+  interestPaise: bigint;
+  penalPaise: bigint;
+}
+export function postWaiver(input: WaiverPostingInput): LedgerTransactionDraft {
+  nonNegative('A waiver', input.interestPaise, input.penalPaise);
+  const amount = input.interestPaise + input.penalPaise;
+  if (amount <= 0n) throw new ValidationError('A waiver must be for more than zero.');
+  return {
+    kind: 'WAIVER',
+    businessDate: input.businessDate,
+    narration: `Waiver ${input.requestRef} on loan ${input.subHead}`,
+    branchId: input.branchId,
+    concernId: input.concernId,
+    loanId: input.loanId,
+    source: { type: 'request', id: input.requestId },
+    entries: [
+      loanLine(input, accountCode.interestWaived(input.concernCode, input.loanType), 'DR', amount),
+      ...bucketCredits(input, { interestPaise: input.interestPaise, penalPaise: input.penalPaise, principalPaise: 0n, feesPaise: 0n }),
+    ],
+  };
+}

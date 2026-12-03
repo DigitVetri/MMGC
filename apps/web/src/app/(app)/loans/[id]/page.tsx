@@ -11,6 +11,7 @@ import { CustodySection } from './custody-section';
 import { RiskSection } from './risk-section';
 import { EmiScheduleSection } from './emi-schedule';
 import { PaymentPanel } from './payment-panel';
+import { WaiverSection } from './waiver-section';
 import { ReleaseCloseActions } from './release-close-actions';
 import { TopUpRenewActions } from './topup-renew-actions';
 import { VehicleSection } from './vehicle-section';
@@ -51,6 +52,7 @@ export default async function LoanPage({ params }: { params: Promise<{ id: strin
       </div>
       {/* Stage 3b slots: payment panel (A), servicing actions (B + C), EMI schedule + vehicle (E). */}
       <PaymentPanel actor={user.actor} page={page} />
+      <WaiverSection actor={user.actor} page={page} />
       <TopUpRenewActions actor={user.actor} page={page} />
       <ReleaseCloseActions actor={user.actor} page={page} />
       <EmiScheduleSection actor={user.actor} page={page} />

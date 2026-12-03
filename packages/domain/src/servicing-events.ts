@@ -24,14 +24,16 @@ export const NEW_3B_EVENT_KINDS = ['REVERSAL', 'FEE_CHARGE'] as const satisfies 
 /** The kinds a gold loan's servicing produces (3b). */
 export const SERVICING_EVENT_KINDS = [
   'PAYMENT', 'TOP_UP', 'PART_RELEASE', 'RENEWAL', 'CLOSURE', 'REVERSAL', 'ADJUSTMENT_IN', 'ADJUSTMENT_OUT', 'FEE_CHARGE',
+  // Stage 6 · F: an approved waiver of interest / penal, written with the payment that pays the rest (DV 6.200).
+  'WAIVER',
 ] as const satisfies readonly EngineEventKind[];
 export type ServicingEventKind = (typeof SERVICING_EVENT_KINDS)[number];
 
 /** A REVERSAL may not reverse these (DB trigger repeats it): the start of a loan, or another reversal. */
 export const NOT_REVERSIBLE_KINDS = ['REVERSAL', 'DISBURSAL', 'OPENING_BALANCE'] as const satisfies readonly EngineEventKind[];
 
-/** Kinds the gold servicing engine refuses: FEE_CHARGE is for EMI loans only; the rest are not part of 3b. */
-export const GOLD_ENGINE_REFUSED_KINDS = ['FEE_CHARGE', 'INTEREST_CHARGE', 'PENAL_CHARGE', 'WAIVER'] as const satisfies readonly EngineEventKind[];
+/** Kinds the gold servicing engine refuses: FEE_CHARGE is for EMI loans only; the rest are not part of 3b (Stage 6 reads WAIVER). */
+export const GOLD_ENGINE_REFUSED_KINDS = ['FEE_CHARGE', 'INTEREST_CHARGE', 'PENAL_CHARGE'] as const satisfies readonly EngineEventKind[];
 
 // ---------- the money split (one shape for payments and credit adjustments) ----------
 
@@ -272,6 +274,21 @@ export type OpeningCorrectionInterestRule = (typeof OPENING_CORRECTION_INTEREST_
  */
 export { PART_MONTH_AFTER_BY_DAYS_RULES, type PartMonthAfterByDaysRule } from './scheme-v2';
 
+// ---------- WAIVER (Stage 6 · F) ----------
+
+/**
+ * WAIVER lowers the interest / penal a gold loan owes, without counter money, on the payment's date: the approved WAIVER
+ * request, and the payment it went with (DV 6.200: posted together; DV 6.202: reversed with it). Never principal.
+ * Columns: principal_paise = 0, interest_paise = interestPaise (penal is in the payload, as for a payment).
+ */
+export const waiverPayloadSchema = z.object({
+  requestId: z.uuid(),
+  paymentId: z.uuid(),
+  interestPaise: paiseString,
+  penalPaise: paiseString,
+}).strict().refine((p) => BigInt(p.interestPaise) + BigInt(p.penalPaise) > 0n, 'A waiver must be for more than zero.');
+export type WaiverPayload = z.infer<typeof waiverPayloadSchema>;
+
 // ---------- ADJUSTMENT_IN / ADJUSTMENT_OUT ----------
 
 /**
@@ -360,6 +377,7 @@ export const SERVICING_PAYLOAD_SCHEMAS = {
   ADJUSTMENT_IN: adjustmentInPayloadSchema,
   ADJUSTMENT_OUT: adjustmentOutPayloadSchema,
   FEE_CHARGE: feeChargePayloadSchema,
+  WAIVER: waiverPayloadSchema,
 } as const satisfies Record<ServicingEventKind, z.ZodType>;
 
 export interface EventColumns {
@@ -406,6 +424,10 @@ export function eventColumnsFor(kind: ServicingEventKind, payload: unknown): Eve
     case 'FEE_CHARGE':
       feeChargePayloadSchema.parse(payload);
       return zero;
+    case 'WAIVER': {
+      const p = waiverPayloadSchema.parse(payload);
+      return { principalPaise: 0n, interestPaise: BigInt(p.interestPaise) };
+    }
   }
 }
 
