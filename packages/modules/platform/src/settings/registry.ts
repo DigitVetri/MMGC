@@ -54,7 +54,7 @@ export const SETTINGS = {
     }),
     { name: 'MMGC', legalName: 'Max O Max Gold Consulting Pvt. Ltd.', address: 'Coimbatore, Tamil Nadu', phone: '', gstin: '' },
   ),
-  'ltv.bands': def(ltvBandsSchema, { safeBelowBps: 9000, watchBelowBps: 10000, highBelowBps: 12000 }),
+  'ltv.bands': def(ltvBandsSchema, { safeBelowBps: 9000, watchBelowBps: 10000, highBelowBps: 10500, criticalBelowBps: 11000 }),
   /**
    * The OH approves loan requests up to ohMaxPaise; above it the MD approves. Required, no default (Stage 3a
    * integration: the Stage 1 ₹2,00,000 was an assumed MMGC number) — raising a request is refused until an MD sets it.

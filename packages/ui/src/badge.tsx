@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { cn } from './cn';
 
-export type BadgeTone = 'neutral' | 'navy' | 'gold' | 'ok' | 'warn' | 'danger';
+export type BadgeTone = 'neutral' | 'navy' | 'gold' | 'ok' | 'warn' | 'danger' | 'severe';
 const tones: Record<BadgeTone, string> = {
   neutral: 'bg-sunken text-muted',
   navy: 'bg-navy-soft text-navy',
@@ -9,6 +9,8 @@ const tones: Record<BadgeTone, string> = {
   ok: 'bg-ok-soft text-ok',
   warn: 'bg-warn-soft text-warn-ink',
   danger: 'bg-danger-soft text-danger',
+  /** Solid fill, for the most serious state (the High critical LTV band). */
+  severe: 'bg-severe text-on-severe',
 };
 
 export function Badge({ tone = 'neutral', children }: { tone?: BadgeTone; children: ReactNode }) {
