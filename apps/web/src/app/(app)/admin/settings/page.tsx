@@ -6,7 +6,7 @@ import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
 import {
   ApprovalLimitsForm, CashLimitsForm, CompanyForm, CustomerLimitsForm, DefaultLanguageForm, FlaggedLoanPolicyForm, ImportRetentionForm,
-  LoanSeriesForm, LtvBandsForm, PuritiesForm, RiskBasisForm, RiskOperationsForm, RiskScopeForm, CollectionListForm, CollectionOutcomesForm, CollectionPromisesForm, RemindersScheduleForm, WaiverApprovalsForm, WaiverLimitsForm, WaiverValidityForm, MarginCallCureForm, MarginCallNoticeApprovalForm, MarginCallTermsForm, MarginCallTriggerForm, RecoveryNoticeDeliveryForm, RecoveryOpeningForm, RecoveryProcessForm, RecoveryValuationForm as RecoveryValuationSettingForm, RecoverySaleApprovalForm, RecoverySaleRulesForm, RecoveryProceedsOrderForm, RecoveryAfterSaleForm, SlaForm, TemplatesForm, UploaderMayVerifyForm,
+  LoanSeriesForm, LtvBandsForm, PuritiesForm, RiskBasisForm, RiskOperationsForm, RiskScopeForm, CollectionListForm, CollectionOutcomesForm, CollectionPromisesForm, RemindersScheduleForm, WaiverApprovalsForm, PledgingEnabledForm, IpmApprovalsForm, WaiverLimitsForm, WaiverValidityForm, MarginCallCureForm, MarginCallNoticeApprovalForm, MarginCallTermsForm, MarginCallTriggerForm, RecoveryNoticeDeliveryForm, RecoveryOpeningForm, RecoveryProcessForm, RecoveryValuationForm as RecoveryValuationSettingForm, RecoverySaleApprovalForm, RecoverySaleRulesForm, RecoveryProceedsOrderForm, RecoveryAfterSaleForm, SlaForm, TemplatesForm, UploaderMayVerifyForm,
 } from './settings-forms';
 import { CustodyAuditSettings } from './custody/audit-settings';
 import { CustodyHandoverSettings } from './custody/handover-settings';
@@ -31,6 +31,7 @@ export default async function SettingsPage() {
   const tcol = await getTranslations('collection.settings');
   const trem = await getTranslations('reminders.settings');
   const twv = await getTranslations('waivers.settings');
+  const tfu = await getTranslations('funding.settings');
   const tmc = await getTranslations('marginCalls.settings');
   const trc = await getTranslations('recovery.settings');
   const db = getDb();
@@ -70,6 +71,9 @@ export default async function SettingsPage() {
       </div>
       <div id="recovery" className="space-y-6">
         {section(trc('title'), trc('desc'), <><RecoveryProcessForm {...get('recovery.process')} /><RecoveryOpeningForm {...get('recovery.opening')} /><RecoveryNoticeDeliveryForm {...get('recovery.noticeDelivery')} /><RecoveryValuationSettingForm {...get('recovery.valuation')} /><RecoverySaleApprovalForm {...get('recovery.saleApproval')} /><RecoverySaleRulesForm {...get('recovery.saleRules')} /><RecoveryProceedsOrderForm {...get('recovery.proceedsOrder')} /><RecoveryAfterSaleForm {...get('recovery.afterSale')} /></>)}
+      </div>
+      <div id="funding" className="space-y-6">
+        {section(tfu('title'), tfu('desc'), <><PledgingEnabledForm {...get('pledging.enabled')} /><IpmApprovalsForm {...get('ipm.approvals')} /></>)}
       </div>
       <div id="waivers" className="space-y-6">
         {section(twv('title'), twv('intro'), <><WaiverLimitsForm {...get('waivers.limits')} /><WaiverApprovalsForm {...get('waivers.approvals')} /><WaiverValidityForm {...get('waivers.validityDays')} /></>)}

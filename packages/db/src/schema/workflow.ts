@@ -2,13 +2,14 @@ import { sql } from 'drizzle-orm';
 import {
   bigint, boolean, check, foreignKey, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid,
 } from 'drizzle-orm/pg-core';
-import { REQUEST_ACTIONS, REQUEST_STATUSES, STEP_DECISIONS, STEP_KINDS } from '@mmgc/domain';
+import { REQUEST_ACTIONS, REQUEST_STATUSES, REQUEST_SUBJECT_TYPES, STEP_DECISIONS, STEP_KINDS } from '@mmgc/domain';
 import { customers } from './customers';
 import { appraisals } from './gold';
 import { loans } from './loans';
 import { branches, roleEnum, staff } from './org';
 
 export const requestStatusEnum = pgEnum('request_status', REQUEST_STATUSES);
+export const requestSubjectTypeEnum = pgEnum('request_subject_type', REQUEST_SUBJECT_TYPES);
 export const requestActionEnum = pgEnum('request_action', REQUEST_ACTIONS);
 export const stepKindEnum = pgEnum('step_kind', STEP_KINDS);
 export const stepDecisionEnum = pgEnum('step_decision', STEP_DECISIONS);
@@ -57,7 +58,12 @@ export const requests = pgTable(
     ref: text('ref').notNull().unique(),
     type: text('type').notNull().references(() => requestTypes.code),
     chainVersion: integer('chain_version').notNull(),
-    customerId: uuid('customer_id').notNull().references(() => customers.id),
+    /** Stage 7: null only for a request about something else (subject_type ≠ CUSTOMER — an IPM member, a pledge …). */
+    customerId: uuid('customer_id').references(() => customers.id),
+    /** Stage 7: what the request is about; every request before Stage 7 is CUSTOMER (DB). */
+    subjectType: requestSubjectTypeEnum('subject_type').notNull().default('CUSTOMER'),
+    /** Stage 7: the subject's id when it is not the customer (the IPM member, pledge, investor, institution). */
+    subjectId: uuid('subject_id'),
     /** The customer's branch (scope). */
     branchId: uuid('branch_id').notNull().references(() => branches.id),
     status: requestStatusEnum('status').notNull().default('PENDING'),
@@ -103,6 +109,8 @@ export const requests = pgTable(
   (t) => [
     foreignKey({ columns: [t.type, t.chainVersion], foreignColumns: [approvalChainVersions.requestType, approvalChainVersions.version], name: 'requests_chain_fk' }),
     check('requests_ref', sql`${t.ref} ~ '^REQ[0-9]{6,}$'`),
+    check('requests_subject', sql`(${t.subjectType} = 'CUSTOMER') = (${t.customerId} IS NOT NULL) AND (${t.subjectType} = 'CUSTOMER' OR ${t.subjectId} IS NOT NULL)`),
+    index('requests_subject_idx').on(t.subjectType, t.subjectId),
     check('requests_round', sql`${t.round} >= 1`),
     check('requests_pending_step', sql`(${t.status} = 'PENDING') = (${t.currentStep} IS NOT NULL)`),
     check('requests_pending_assignee', sql`${t.status} <> 'PENDING' OR ${t.assigneeRole} IS NOT NULL OR ${t.assigneeStaffId} IS NOT NULL`),

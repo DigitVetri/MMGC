@@ -16,7 +16,7 @@ import {
   ConflictError, NotFoundError, StaleEditError, ValidationError, assertCan, branchScope, createActionItem, getRequiredSetting,
   SettingUnreadableError, getSetting, getSettingStrict, parseInput, recordAudit, toAuditJson, type Actor,
 } from '@mmgc/platform';
-import { raiseRequest, resubmitRequest } from '@mmgc/workflow';
+import { raiseRequest, resubmitRequest, requestCustomerId } from '@mmgc/workflow';
 import {
   assertLendable, closeTopUpOffers, engineOptions, fromEngine, loadServicedLoan, loanGold, loanReceivables, nextSeq, openGoldLoansWithLot, pinnedCandidate,
   pinnedScheme, requireLatestRates, topUpOfferKeyPrefix, type ServicedLoan,
@@ -231,7 +231,7 @@ export async function topUpPayoutTerms(tx: Tx, actor: Actor, request: RequestRec
   const loan = await loadServicedLoan(tx, actor, 'payout.prepare', d.loanId, { lock: true });
   if (loan.status !== 'OPEN') throw new ValidationError('This loan is no longer open, so the top-up cannot be paid out.');
   // Decision Q4 pattern: no money leaves for a top-up whose addendum cannot be printed.
-  const [c] = await tx.select({ language: customers.preferredLanguage }).from(customers).where(eq(customers.id, request.customerId));
+  const [c] = await tx.select({ language: customers.preferredLanguage }).from(customers).where(eq(customers.id, requestCustomerId(request)));
   if (!(await topUpAddendumTemplate(tx, c?.language ?? 'en'))) throw new ValidationError(NO_FINAL_TOPUP_ADDENDUM_MESSAGE);
   await assertApprovedTopUpStands(tx, loan, d, todayIST());
   return { amountPaise: BigInt(d.netPayoutPaise), loanId: d.loanId, concernId: loan.concernId };

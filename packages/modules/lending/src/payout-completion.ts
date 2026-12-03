@@ -6,7 +6,7 @@ import { asc, customers, eq, jewels, type DbOrTx, type Tx } from '@mmgc/db';
 import { emiLoanRequestDataSchema, goldLoanRequestDataSchema, todayIST, topUpRequestDataSchema } from '@mmgc/domain';
 import { NO_FINAL_AGREEMENT_MESSAGE, agreementForBooking } from '@mmgc/pdf';
 import { ValidationError, type Actor } from '@mmgc/platform';
-import { requestTypeEntry } from '@mmgc/workflow';
+import { requestTypeEntry, requestCustomerId } from '@mmgc/workflow';
 import { bookGoldLoan } from './booking';
 import { completeRefund, refundPayoutTerms } from './credit';
 import { bookEmiLoan, emiLoanPayoutTerms, emiSchemeVersion, scheduleFor } from './emi-loans';
@@ -25,7 +25,7 @@ export async function payoutTermsFor(tx: Tx, actor: Actor, r: RequestRecord): Pr
     case 'GOLD_LOAN': {
       // Re-check N-3 (decision Q4): no money leaves for a loan that could not be booked — booking needs a FINAL agreement
       // (customer's language, else English), so the payout is refused already here, with booking's message.
-      const [cust] = await tx.select({ language: customers.preferredLanguage }).from(customers).where(eq(customers.id, r.customerId));
+      const [cust] = await tx.select({ language: customers.preferredLanguage }).from(customers).where(eq(customers.id, requestCustomerId(r)));
       if (!(await agreementForBooking(tx, cust?.language ?? 'en'))) throw new ValidationError(NO_FINAL_AGREEMENT_MESSAGE);
       const data = goldLoanRequestDataSchema.safeParse(r.data);
       if (!data.success || r.amountPaise == null) throw new ValidationError('This request’s details could not be read.');

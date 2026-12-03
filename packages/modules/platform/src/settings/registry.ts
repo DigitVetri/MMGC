@@ -3,7 +3,7 @@ import { parseInput } from '../errors';
 import {
   BEST_FIT_RULES, CUSTOMER_LANGUAGES, DEPARTMENTS, DOCUMENT_TYPES, LOAN_TYPES, ROLES, auditSettingSchema, counterToLockerSettingSchema,
   handoverAlertSettingSchema, insuranceCheckSettingSchema, ltvBandsSchemaV2, ltvBasisSchema, ltvScopeSchema, riskOperationsSchema, RISK_OPERATIONS_DV, collectionListSchema, COLLECTION_LIST_DV, collectionOutcomesSchema, COLLECTION_OUTCOMES_DV, collectionPromisesSchema, COLLECTION_PROMISES_DV, remindersScheduleSchema, REMINDERS_SCHEDULE_DV, waiverLimitsSchema, waiverApprovalsSchema, waiverValiditySchema, WAIVER_VALIDITY_DV,
-  recoveryProcessSchema, recoveryOpeningSchema, recoverySaleApprovalSchema, recoverySaleRulesSchema, recoveryProceedsOrderSchema, recoveryAfterSaleSchema, recoveryNoticeDeliverySchema, recoveryValuationSchema,
+  recoveryProcessSchema, recoveryOpeningSchema, recoverySaleApprovalSchema, recoverySaleRulesSchema, recoveryProceedsOrderSchema, recoveryAfterSaleSchema, recoveryNoticeDeliverySchema, recoveryValuationSchema, pledgingEnabledSchema, ipmApprovalsSchema,
   marginCallTriggerSchema, marginCallCureSchema, marginCallTermsSchema, marginCallNoticeApprovalSchema, MARGIN_CALL_NOTICE_APPROVAL_DV, openingLotsSettingSchema, positivePaiseString as positivePaise,
   runnerLocationSettingSchema, syncConflictSettingSchema, transitAlertSettingSchema, unfreezeSettingSchema, weightToleranceSettingSchema,
   backdateSettingSchema, dailyReportTimeSettingSchema, insuranceReminderDaysSettingSchema, interestRecognitionSettingSchema,
@@ -101,6 +101,9 @@ export const SETTINGS = {
   'recovery.proceedsOrder': required(recoveryProceedsOrderSchema, 'An MD must set the order the sale money is applied in, in Settings.'),
   'recovery.afterSale': required(recoveryAfterSaleSchema, 'An MD must set the days to refund a surplus and what follows a shortfall, in Settings.'),
   'recovery.saleApproval': required(recoverySaleApprovalSchema, 'An MD must set whether one MD or both MDs approve the sale of a customer\'s gold, in Settings.'),
+  // Stage 7 · A: pledging through IPM members is regulated (PDF §17) — off until an MD records the advisor's word.
+  'pledging.enabled': required(pledgingEnabledSchema, 'An MD must record whether MMGC pledges gold with other lenders, and with which kinds, on the advisor\'s word, in Settings.'),
+  'ipm.approvals': required(ipmApprovalsSchema, 'An MD must set who approves adding an IPM member or changing their limits, in Settings.'),
   /**
    * The OH approves loan requests up to ohMaxPaise; above it the MD approves. Required, no default (Stage 3a
    * integration: the Stage 1 ₹2,00,000 was an assumed MMGC number) — raising a request is refused until an MD sets it.
@@ -443,6 +446,8 @@ export const STAGE5_DV_SETTING_KEYS = ['takeover.operations', 'takeover.lists', 
 export const STAGE5_REQUIRED_CHECKLISTS = ['TAKEOVER', 'TAKEOVER_FUNDING'] as const;
 /** Stage 6: the collection and live-gold-value rules (each required, no default; spec §7). Grows with each Stage 6 part. */
 export const STAGE6_REQUIRED_SETTING_KEYS = ['ltv.bands', 'risk.ltvBasis', 'risk.ltvScope', 'waivers.limits', 'waivers.approvals', 'marginCall.trigger', 'marginCall.cure', 'marginCall.terms', 'recovery.process', 'recovery.opening', 'recovery.noticeDelivery', 'recovery.valuation', 'recovery.saleApproval', 'recovery.saleRules', 'recovery.proceedsOrder', 'recovery.afterSale'] as const satisfies readonly (keyof typeof SETTINGS)[];
+/** Stage 7: funding, treasury and profit rules (each required, no default; spec §7). Grows with each Stage 7 part. */
+export const STAGE7_REQUIRED_SETTING_KEYS = ['pledging.enabled', 'ipm.approvals'] as const satisfies readonly (keyof typeof SETTINGS)[];
 /** Stage 6: DigitalVetri defaults (seeded through def — editable, move no money). */
 export const STAGE6_DV_SETTING_KEYS = ['risk.operations', 'collection.list', 'collection.outcomes', 'collection.promises', 'reminders.schedule', 'waivers.validityDays', 'marginCall.noticeApproval'] as const satisfies readonly (keyof typeof SETTINGS)[];
 /** Stage 3b: operational placeholders (defaults until MMGC sets them; listed in the contract report). */

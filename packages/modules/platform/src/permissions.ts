@@ -143,6 +143,15 @@ export const PERMISSIONS = [
   'recovery.manage',
   'recovery.approveSale',
   'recovery.sell',
+  'ipm.view',
+  'ipm.manage',
+  'ipm.stop',
+  'ipm.kyc.verify',
+  'ipm.account.verify',
+  'institutions.view',
+  'institutions.manage',
+  'institutions.approve',
+  'institutions.stop',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -342,6 +351,17 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   'recovery.manage': ['MD', 'OH'],
   'recovery.approveSale': ['MD'],
   'recovery.sell': ['MD', 'OH'],
+  // Stage 7 · A (spec §6): IPM members and institutions. The Banker proposes; Compliance verifies member KYC; Accounts
+  // (or an MD) verifies a member's bank account; an MD approves institutions and rate cards; the OH or an MD stops.
+  'ipm.view': ['MD', 'OH', 'BANKER', 'ACCOUNTS', 'COMPLIANCE'],
+  'ipm.manage': ['BANKER'],
+  'ipm.stop': ['MD', 'OH'],
+  'ipm.kyc.verify': ['COMPLIANCE'],
+  'ipm.account.verify': ['MD', 'ACCOUNTS'],
+  'institutions.view': ['MD', 'OH', 'BANKER', 'ACCOUNTS'],
+  'institutions.manage': ['BANKER'],
+  'institutions.approve': ['MD'],
+  'institutions.stop': ['MD', 'OH'],
 };
 
 export interface Actor {

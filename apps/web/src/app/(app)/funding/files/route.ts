@@ -1,0 +1,73 @@
+// Stage 7 · A. /funding/files — an IPM member's files.
+//   POST multipart (file, memberId, idempotencyKey) → { ok, fileKey }: stores one KYC / agreement / account-proof file
+//        (ipm.manage; storeIpmMemberFile sniffs the type and strips photo metadata). Same guards as the custody photo
+//        route: same-origin, session, multipart only, the body counted while read, withIdempotency bound to the payload.
+//   GET  ?member=<id>&kind=kyc&n=1 | kind=agreement | kind=account&account=<id> → the file (ipm.view, branch-scoped),
+//        through vaultPhotoResponse (private, no-store; never a public S3 URL).
+// Excluded from the proxy matcher with a path boundary (`funding/files(?:/|$)`).
+import { randomBytes } from 'node:crypto';
+import { NextResponse } from 'next/server';
+import { getTranslations } from 'next-intl/server';
+import { IPM_FILE_MAX_BYTES, locateIpmMemberFile, storeIpmMemberFile, type IpmFileRef } from '@mmgc/funding';
+import { DomainError, IdempotencyBusyError, ValidationError, errorSummary, idempotencyPayloadHash, withIdempotency } from '@mmgc/platform';
+import { IDEMPOTENCY_FIELD } from '@/lib/idempotency';
+import { getDb } from '@/server/db';
+import { authenticateRoute, getFilesS3 } from '@/server/documents';
+import { isMultipart, isSameOrigin, readCappedBody } from '@/server/route-guards';
+import { photoIndex, vaultPhotoResponse } from '@/server/vault-photo';
+
+export const dynamic = 'force-dynamic';
+
+const BODY_CAP = IPM_FILE_MAX_BYTES + 256 * 1024;
+
+export async function GET(req: Request) {
+  const q = new URL(req.url).searchParams;
+  const memberId = q.get('member') ?? '';
+  const kind = q.get('kind');
+  const ref: IpmFileRef = kind === 'agreement' ? { memberId, kind }
+    : kind === 'account' ? { memberId, kind, accountId: q.get('account') ?? '' }
+    : { memberId, kind: 'kyc', n: photoIndex(q.get('n') ?? '') };
+  return vaultPhotoResponse('ipm.view', (actor) => locateIpmMemberFile(getDb(), actor, ref));
+}
+
+export async function POST(req: Request) {
+  const t = await getTranslations('funding.files');
+  const fail = (status: number, message: string) => NextResponse.json({ ok: false, message }, { status });
+  if (!isSameOrigin(req)) return fail(403, t('failed'));
+  const auth = await authenticateRoute('ipm.manage');
+  if (!auth.ok) return fail(auth.status, auth.message);
+  const { actor } = auth.user;
+  const contentType = req.headers.get('content-type');
+  if (!isMultipart(contentType)) return fail(415, t('failed'));
+  if (Number(req.headers.get('content-length') ?? '0') > BODY_CAP) return fail(413, t('tooLarge'));
+  try {
+    const raw = await readCappedBody(req.body, BODY_CAP);
+    if (raw === null) return fail(413, t('tooLarge'));
+    let fd: FormData;
+    try {
+      fd = await new Response(raw as Uint8Array<ArrayBuffer>, { headers: { 'content-type': contentType! } }).formData();
+    } catch {
+      throw new ValidationError(t('failed'));
+    }
+    const file = fd.get('file');
+    const memberId = fd.get('memberId');
+    const key = fd.get(IDEMPOTENCY_FIELD);
+    if (!(file instanceof File) || file.size === 0 || typeof memberId !== 'string' || typeof key !== 'string') throw new ValidationError(t('failed'));
+    if (file.size > IPM_FILE_MAX_BYTES) throw new ValidationError(t('tooLarge'));
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const s3 = await getFilesS3();
+    const payloadHash = idempotencyPayloadHash(
+      [...fd.entries()].map(([name, v]) => [name, typeof v === 'string' ? v : `file:${v.name}:${v.size}:${v.type}`] as const),
+    );
+    const r = await withIdempotency(getDb(), actor, key, 'funding.ipmFile', (tx) => storeIpmMemberFile(tx, s3, actor, { memberId, file: { bytes } }), { payloadHash });
+    return NextResponse.json({ ok: true, fileKey: r.fileKey });
+  } catch (e) {
+    if (e instanceof ValidationError) return fail(400, e.message);
+    if (e instanceof IdempotencyBusyError) {
+      return NextResponse.json({ ok: false, message: e.message }, { status: 503, headers: { 'Retry-After': '2', 'Cache-Control': 'no-store' } });
+    }
+    if (e instanceof DomainError) return fail(e.code === 'FORBIDDEN' ? 403 : e.code === 'NOT_FOUND' ? 404 : 409, e.message);
+    console.error('[funding] file upload failed', { ref: randomBytes(4).toString('hex').toUpperCase(), error: errorSummary(e) });
+    return fail(500, t('failed'));
+  }
+}

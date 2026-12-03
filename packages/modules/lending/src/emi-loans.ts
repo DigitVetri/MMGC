@@ -25,7 +25,7 @@ import {
   ConflictError, NotFoundError, ValidationError, assertCan, branchScope, completeActionItemsByDedupeKey, createActionItem, getSetting, parseInput, recordAudit,
   toAuditJson, type Actor,
 } from '@mmgc/platform';
-import { raiseRequest } from '@mmgc/workflow';
+import { raiseRequest, requestCustomerId } from '@mmgc/workflow';
 import { closeLoanInTx } from './closing';
 import { assertFlaggedLoanPolicy } from './flagged';
 import { nextLoanSubHead } from './loan-series';
@@ -234,7 +234,7 @@ async function finalAgreementFor(tx: Tx, customerId: string) {
  */
 export async function emiLoanPayoutTerms(tx: Tx, _actor: Actor, request: RequestRecord): Promise<PayoutTerms> {
   const d = requestData(request);
-  await finalAgreementFor(tx, request.customerId);
+  await finalAgreementFor(tx, requestCustomerId(request));
   const s = await emiSchemeVersion(tx, d.schemeId, d.schemeVersion, d.loanType);
   if (s.concernId !== d.concernId) throw new ValidationError('The request’s scheme is not of its concern.');
   const sched = scheduleFor({ principalPaise: BigInt(d.amountPaise), disbursedOn: todayIST(), tenureMonths: d.tenureMonths, config: s.config });
@@ -268,18 +268,18 @@ export async function bookEmiLoan(tx: Tx, actor: Actor, input: PayoutCompletionI
   if (r.status !== 'PENDING') throw new ConflictError('This request is no longer open.');
   if (r.loanId) throw new ConflictError('A loan has already been booked for this request.');
   const d = requestData(r);
-  await assertFlaggedLoanPolicy(tx, r.customerId);
+  await assertFlaggedLoanPolicy(tx, requestCustomerId(r));
   const [p] = await tx.select().from(payouts).where(eq(payouts.id, input.payout.id)).for('update');
   if (!p || p.requestId !== r.id) throw new NotFoundError('This payout was not found for the request.');
   if (p.status !== 'PREPARED') throw new ConflictError('This payout was already checked or cancelled.');
-  if (p.purpose !== 'LOAN_DISBURSAL' || p.customerId !== r.customerId) throw new ValidationError('This payout is not the disbursal of this loan.');
+  if (p.purpose !== 'LOAN_DISBURSAL' || p.customerId !== requestCustomerId(r)) throw new ValidationError('This payout is not the disbursal of this loan.');
 
   const s = await emiSchemeVersion(tx, d.schemeId, d.schemeVersion, d.loanType);
   if (s.concernId !== d.concernId) throw new ValidationError('The request’s scheme is not of its concern.');
   const [concern] = await tx.select({ id: concerns.id, code: concerns.code, active: concerns.active }).from(concerns).where(eq(concerns.id, d.concernId));
   if (!concern) throw new ValidationError('The concern of this request was not found.');
   if (!concern.active) throw new ValidationError(`This loan’s concern has been switched off, so it cannot be booked. ${CANNOT_BOOK_WAY_OUT}`);
-  const template = await finalAgreementFor(tx, r.customerId);
+  const template = await finalAgreementFor(tx, requestCustomerId(r));
   const principal = BigInt(d.amountPaise);
   const terms = { principalPaise: principal, disbursedOn: input.businessDate, tenureMonths: d.tenureMonths, config: s.config };
   const sched = scheduleFor(terms);
@@ -297,7 +297,7 @@ export async function bookEmiLoan(tx: Tx, actor: Actor, input: PayoutCompletionI
 
   const subHead = await nextLoanSubHead(tx, concern.code, d.loanType);
   const [loan] = await tx.insert(loans).values({
-    customerId: r.customerId, concernId: concern.id, type: d.loanType, subHead, status: 'OPEN', principalPaise: principal,
+    customerId: requestCustomerId(r), concernId: concern.id, type: d.loanType, subHead, status: 'OPEN', principalPaise: principal,
     roiBpsPerMonth: s.config.rateBasis === 'REDUCING_PER_MONTH' ? s.config.rateBps : null, loanDate: input.businessDate, source: 'NATIVE',
     schemeId: d.schemeId, schemeVersion: d.schemeVersion, agreementTemplateId: template.id, createdBy: actor.staffId,
   }).returning({ id: loans.id });
@@ -328,12 +328,12 @@ export async function bookEmiLoan(tx: Tx, actor: Actor, input: PayoutCompletionI
   const now = new Date();
   if (d.checklist.length) {
     await tx.insert(customerChecklistItems).values(d.checklist.map((c) => ({
-      customerId: r.customerId, requestType: EMI_CHECKLIST_TYPE[d.loanType], itemCode: c.itemCode, loanId, status: c.status, note: c.note ?? null,
+      customerId: requestCustomerId(r), requestType: EMI_CHECKLIST_TYPE[d.loanType], itemCode: c.itemCode, loanId, status: c.status, note: c.note ?? null,
       markedBy: c.status === 'NOT_MARKED' ? null : r.raisedBy, markedAt: c.status === 'NOT_MARKED' ? null : now,
     })));
   }
   await tx.insert(customerEvents).values({
-    customerId: r.customerId, kind: 'LOAN_BOOKED', actorStaffId: actor.staffId, entityType: 'loan', entityId: loanId,
+    customerId: requestCustomerId(r), kind: 'LOAN_BOOKED', actorStaffId: actor.staffId, entityType: 'loan', entityId: loanId,
     summary: toAuditJson({ subHead, loanType: d.loanType, principalPaise: principal, emiPaise: sched.emiPaise, tenureMonths: d.tenureMonths, mode: p.mode }) as Record<string, unknown>,
   });
   await recordAudit(tx, {

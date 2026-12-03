@@ -1,5 +1,5 @@
 // Owner: 3a track C (Workflow engine). Replace the body, keep the signature.
-import { and, asc, customers, eq, lt, lte, requestHistory, requests, sql, staff, type Db, type DbOrTx } from '@mmgc/db';
+import { and, asc, customers, eq, ipmMembers, lt, lte, requestHistory, requests, sql, staff, type Db, type DbOrTx } from '@mmgc/db';
 import type { Department, Role } from '@mmgc/domain';
 import {
   SettingNotSetError, SettingUnreadableError, completeActionItemsByDedupeKey, createActionItem, getRequiredSetting, getSetting, toAuditJson,
@@ -75,7 +75,9 @@ export async function escalateOverdue(db: Db, now: Date = new Date()): Promise<E
       if (!step) return out;
       const role: Role = r.assigneeRole ?? step.assigneeRole;
       const key = stepPendingKey(r.id, r.round, step.code);
-      const [c] = await tx.select({ name: customers.fullName }).from(customers).where(eq(customers.id, r.customerId));
+      const [c] = r.customerId
+        ? await tx.select({ name: customers.fullName }).from(customers).where(eq(customers.id, r.customerId))
+        : await tx.select({ name: ipmMembers.fullName }).from(ipmMembers).where(eq(ipmMembers.id, r.subjectId ?? '00000000-0000-0000-0000-000000000000'));
       const params = stepParams(r.ref, step.code, c?.name ?? '');
       const href = `/approvals?open=${r.id}`;
       const base = { branchId: r.branchId, entityType: 'request', entityId: r.id, href, params, dueAt: r.slaDueAt };

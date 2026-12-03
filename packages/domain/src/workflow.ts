@@ -17,6 +17,8 @@ export const REQUEST_TYPES = [
   'TAKEOVER', 'TAKEOVER_FUNDING', 'TAKEOVER_EXCEPTION', 'TAKEOVER_LOSS', 'TAKEOVER_PAYMENT_CORRECTION',
   // Stage 6 · F: a waiver of interest / penal (completion SERVICE: posted with the payment).
   'WAIVER',
+  // Stage 7 · A: adding an IPM member, or new limits / fee for one (subject IPM_MEMBER; completion SERVICE).
+  'IPM_MEMBER_CHANGE',
 ] as const;
 export type RequestType = (typeof REQUEST_TYPES)[number];
 export const REQUEST_TYPE_PATTERN = /^[A-Z][A-Z0-9_]{1,39}$/;
@@ -65,6 +67,8 @@ export const STEP_LIMIT_SETTINGS = [
   'takeover.lossApproval.secondMdAbovePaise',
   // Stage 6 · F: the OH approves a waiver up to this amount.
   'waivers.approvals.ohMaxPaise',
+  'ipm.approvals.ohMaxPaise',
+  'ipm.approvals.oneMdMaxPaise',
 ] as const;
 export type StepLimitSetting = (typeof STEP_LIMIT_SETTINGS)[number];
 

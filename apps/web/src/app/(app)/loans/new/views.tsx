@@ -9,7 +9,7 @@ import {
 } from '@mmgc/lending';
 import { NotFoundError, can, getSetting, type Actor, type Permission } from '@mmgc/platform';
 import { Alert, Badge, Card, CardBody, CardHeader, buttonClass, cn, type BadgeTone } from '@mmgc/ui';
-import { getRequest, type RequestDetail } from '@mmgc/workflow';
+import { getRequest, requestCustomerId, type RequestDetail } from '@mmgc/workflow';
 import { goldLoanAppraisalHref, goldLoanRequestHref, goldLoanResubmitOnHref, loanHref, newLoanHref, registerCustomerForLoanHref } from '@/lib/loan-links';
 import { getDb } from '@/server/db';
 import type { CurrentUser } from '@/server/session';
@@ -363,7 +363,7 @@ export async function RequestStatusView({ user, requestId, useAppraisalId = null
   } | null = null;
   if (r.status === 'RETURNED' && r.can.resubmit && can(user.actor, 'requests.raise', { branchId: r.branchId })) {
     const ownId = data.success ? data.data.appraisalId : r.appraisalId;
-    const others = (await listJourneyAppraisals(db, user.actor, r.customerId))
+    const others = (await listJourneyAppraisals(db, user.actor, requestCustomerId(r)))
       .filter((x) => x.status === 'COMPLETED' && !x.openRequest && x.id !== ownId);
     const target = resubmitTarget(ownId, others.map((x) => x.id), useAppraisalId);
     const a = target.id ? await loadOrNull(() => getJourneyAppraisal(db, user.actor, target.id!)) : null;
@@ -461,8 +461,8 @@ export async function RequestStatusView({ user, requestId, useAppraisalId = null
                 }}
                 headingLevel={3}
                 staffId={user.actor.staffId}
-                customer={{ name: r.customerName, cid: r.customerCid }}
-                flagged={await flaggedLoanCheck(getDb(), r.customerId)}
+                customer={{ name: r.customerName, cid: r.customerCid ?? '' }}
+                flagged={await flaggedLoanCheck(getDb(), requestCustomerId(r))}
                 {...resubmit.steps.data}
               />
             </>

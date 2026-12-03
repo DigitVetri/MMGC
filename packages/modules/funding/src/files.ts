@@ -1,0 +1,50 @@
+// Stage 7 · A — an IPM member's files (KYC, signed agreement, bank-account proof): stored under ipm-members/<memberId>/
+// (type sniffed, photo metadata stripped), served only through the app to people with ipm.view in the member's branch.
+import { randomUUID } from 'node:crypto';
+import { eq, ipmMemberAccounts, ipmMembers, type DbOrTx } from '@mmgc/db';
+import { stripPhotoMetadata } from '@mmgc/lending';
+import { NotFoundError, ValidationError, assertCan, can, filesBucket, putObject, sniffDocumentMime, type Actor } from '@mmgc/platform';
+import { z } from 'zod';
+import { IPM_FILE_KEY } from './ipm-members';
+
+type S3Client = Parameters<typeof putObject>[0];
+export const IPM_FILE_MAX_BYTES = 10 * 1024 * 1024;
+const EXT = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'application/pdf': 'pdf' } as const;
+const MIME = Object.fromEntries(Object.entries(EXT).map(([m, e]) => [e, m])) as Record<string, string>;
+const NOT_ALLOWED = 'Upload a JPEG, PNG, WebP photo or a PDF of at most 10 MB.';
+
+/** ipm.manage — stores one file of a member and returns its key (the form then saves it with the member). */
+export async function storeIpmMemberFile(db: DbOrTx, s3: S3Client, actor: Actor, input: { memberId: string; file: { bytes: Uint8Array } }): Promise<{ fileKey: string }> {
+  assertCan(actor, 'ipm.manage');
+  if (!z.uuid().safeParse(input.memberId).success) throw new NotFoundError('This IPM member was not found.');
+  const [m] = await db.select({ branchId: ipmMembers.branchId }).from(ipmMembers).where(eq(ipmMembers.id, input.memberId));
+  if (!m || !can(actor, 'ipm.manage', { branchId: m.branchId })) throw new NotFoundError('This IPM member was not found.');
+  const { bytes } = input.file;
+  if (bytes.byteLength === 0 || bytes.byteLength > IPM_FILE_MAX_BYTES) throw new ValidationError(NOT_ALLOWED, { file: NOT_ALLOWED });
+  const mime = sniffDocumentMime(bytes);
+  if (!mime) throw new ValidationError(NOT_ALLOWED, { file: NOT_ALLOWED });
+  const clean = mime === 'application/pdf' ? bytes : stripPhotoMetadata(bytes, mime);
+  const fileKey = `ipm-members/${input.memberId}/${randomUUID()}.${EXT[mime]}`;
+  await putObject(s3, filesBucket(), fileKey, clean, mime);
+  return { fileKey };
+}
+
+export type IpmFileRef = { memberId: string; kind: 'kyc'; n: number } | { memberId: string; kind: 'agreement' } | { memberId: string; kind: 'account'; accountId: string };
+
+/** ipm.view — where one of a member's files is (NotFound outside the actor's branch scope). */
+export async function locateIpmMemberFile(db: DbOrTx, actor: Actor, ref: IpmFileRef): Promise<{ s3Key: string; mime: string; fileName: string }> {
+  assertCan(actor, 'ipm.view');
+  if (!z.uuid().safeParse(ref.memberId).success) throw new NotFoundError('This file was not found.');
+  const [m] = await db.select().from(ipmMembers).where(eq(ipmMembers.id, ref.memberId));
+  if (!m || !can(actor, 'ipm.view', { branchId: m.branchId })) throw new NotFoundError('This file was not found.');
+  let key: string | null = null;
+  if (ref.kind === 'kyc') key = m.kycFileKeys[ref.n - 1] ?? null;
+  else if (ref.kind === 'agreement') key = m.agreementFileKey;
+  else if (z.uuid().safeParse(ref.accountId).success) {
+    const [a] = await db.select({ key: ipmMemberAccounts.proofFileKey, memberId: ipmMemberAccounts.memberId }).from(ipmMemberAccounts).where(eq(ipmMemberAccounts.id, ref.accountId));
+    key = a?.memberId === m.id ? a.key : null;
+  }
+  if (!key || !IPM_FILE_KEY.test(key)) throw new NotFoundError('This file was not found.');
+  const ext = key.slice(key.lastIndexOf('.') + 1);
+  return { s3Key: key, mime: MIME[ext] ?? 'application/octet-stream', fileName: `${m.ref}-${ref.kind}.${ext}` };
+}
