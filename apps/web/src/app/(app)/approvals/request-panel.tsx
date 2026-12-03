@@ -71,6 +71,8 @@ export async function RequestPanel({ r, people, roles, actor }: { r: RequestDeta
             <Alert tone="info">{t('panel.payoutStep')}</Alert>
             <Link href="/accounts/payouts" className={buttonClass('secondary')}>{t('panel.openPayouts')}</Link>
           </div>
+        ) : r.can.decide && (r.type === 'TAKEOVER' || r.type === 'TAKEOVER_FUNDING') ? (
+          <p className="text-sm text-muted">{t('panel.decideInSummary')}</p>
         ) : r.can.decide ? (
           section(t('decide.title'), <DecideForm {...target} />, `dec-${r.id}`)
         ) : (

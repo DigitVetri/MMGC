@@ -6,5 +6,102 @@
   "settings": {
     "title": "Payouts and escalation",
     "desc": "Approval limits, branch cash, payment modes, overpay tolerance, escalation, operations."
+  },
+  "sectionTitle": "Paying the lenders",
+  "atRisk": "Money at risk: {amount}",
+  "level": {
+    "0": "Not escalated",
+    "1": "Raiser told",
+    "2": "Department head told",
+    "3": "OH told",
+    "4": "MDs told"
+  },
+  "approvedAmount": "approved {amount}",
+  "paid": "Paid {amount}",
+  "confirmedBadge": "Lender confirmed",
+  "branchCash": "Branch cash",
+  "cancelledLine": "Cancelled payout {amount}: {reason}",
+  "preparedLine": "Prepared {amount} by {mode} from {source}",
+  "proofAttached": "Transfer proof attached",
+  "proofMissing": "Transfer proof missing",
+  "otherChecks": "Another Accounts person checks it.",
+  "check": "Check and mark paid",
+  "checkConfirm": "Yes, the money went out",
+  "cancel": "Cancel this payout",
+  "cancelConfirm": "Yes, cancel it",
+  "reason": "Reason",
+  "lenderConfirmed": "Lender confirmed the money arrived",
+  "lenderConfirmedConfirm": "Yes, confirmed",
+  "failed": "The transfer failed",
+  "failedConfirm": "Yes, it failed",
+  "prepare": {
+    "submit": "Prepare payout",
+    "mode": "Pay by",
+    "modes": {
+      "BANK": "Bank transfer",
+      "UPI": "UPI",
+      "CASH": "Cash"
+    },
+    "source": "From MMGC account",
+    "sourceHint": "Accounts marked unavailable are not listed.",
+    "choose": "Choose…",
+    "lenderAccount": "Into the lender's account",
+    "noAccount": "No verified account of this lender: record and verify one on the lender's page.",
+    "amount": "Amount (₹)",
+    "amountHint": "The lender's closing figure today. A little above the approval is allowed (Settings).",
+    "reference": "UTR / UPI reference"
+  },
+  "proof": {
+    "label": "Transfer proof",
+    "hint": "Bank or UPI screenshot / slip, at most 10 MB.",
+    "failed": "The proof could not be saved. Try again."
+  },
+  "decide": {
+    "lines": "Each lender loan",
+    "approve": "Approve",
+    "reject": "Reject",
+    "hint": "Amounts are not changed here: send it back to correct them.",
+    "reason": "Reason (needed to send back or reject)",
+    "approveTakeover": "Approve the takeover",
+    "approveConfirm": "Yes, approve",
+    "sendBack": "Send back",
+    "sendBackConfirm": "Yes, send back",
+    "rejectTakeover": "Reject the takeover",
+    "rejectConfirm": "Yes, reject"
+  },
+  "summary": {
+    "kycOk": "KYC verified",
+    "kycNot": "KYC not verified",
+    "approved": "Approved",
+    "rejected": "Rejected",
+    "value": "Gold value today",
+    "payment": "To pay the lenders",
+    "cover": "Cover",
+    "atRisk": "Money at risk",
+    "usable": "MMGC's usable balances (shown only)",
+    "notEligible": "Not eligible"
+  },
+  "bank": {
+    "none": "No MMGC bank account yet.",
+    "available": "Available",
+    "unavailable": "Unavailable",
+    "markUnavailable": "Mark unavailable",
+    "makeAvailable": "Make available again",
+    "yes": "Yes, change it",
+    "reason": "Why it cannot be used"
+  },
+  "done": {
+    "decided": {
+      "APPROVE": "Decision saved.",
+      "RETURN": "Sent back to the person who raised it.",
+      "REJECT": "Takeover rejected."
+    },
+    "prepared": "Payout prepared. Another Accounts person checks it.",
+    "checked": "Payout checked: the lender is paid.",
+    "cancelled": "Payout cancelled.",
+    "confirmed": "Lender's confirmation recorded.",
+    "failed": "Transfer failure recorded; the OH was told.",
+    "markedUnavailable": "Account marked unavailable.",
+    "markedAvailable": "Account available again."
   }
 }

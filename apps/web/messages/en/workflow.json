@@ -120,7 +120,8 @@
     "payoutStep": "This step is the payout. Accounts prepare it and a second person checks it on the Payouts screen.",
     "openPayouts": "Open Payouts",
     "cannotDecide": "You cannot decide this step. It needs a different person from the one who raised the request, appraised the gold or decided an earlier step.",
-    "closed": "This request is closed."
+    "closed": "This request is closed.",
+    "decideInSummary": "Decide this takeover in its summary above: each lender loan is approved or rejected there."
   },
   "history": {
     "SUBMITTED": "Raised",
