@@ -955,7 +955,20 @@ BEGIN
     IF h.lot_id IS DISTINCT FROM NEW.lot_id OR h.status::text <> 'PENDING_RECEIPT' OR NEW.kind::text <> expected THEN
       RAISE EXCEPTION 'custody_events: this receipt does not match an open hand-over of the lot' USING ERRCODE = 'P0001';
     END IF;
-    IF (NEW.from_kind, NEW.from_location_id, NEW.from_staff_id) IS DISTINCT FROM (h.from_kind, h.from_location_id, h.from_staff_id)
+    IF h.jewel_ids IS NOT NULL THEN
+      -- 3b final review C-3 (0029, kept here): a part release's hand-back — the jewels leave, the lot (the jewels kept)
+      -- stays where it is with its holder; the receiver is still another person on another device.
+      IF (NEW.from_kind, NEW.from_location_id, NEW.from_staff_id) IS DISTINCT FROM (h.from_kind, h.from_location_id, h.from_staff_id)
+         OR NOT (CASE l.location::text
+                   WHEN 'STAFF' THEN NEW.to_kind::text = 'STAFF' AND NEW.to_location_id IS NULL AND NEW.to_staff_id IS NOT DISTINCT FROM l.holder_staff_id
+                   ELSE NEW.to_kind::text = 'LOCATION' AND NEW.to_location_id IS NOT DISTINCT FROM l.location_id AND NEW.to_staff_id IS NOT DISTINCT FROM l.holder_staff_id
+                 END)
+         OR (h.to_staff_id IS NOT NULL AND NEW.recorded_by IS DISTINCT FROM h.to_staff_id)
+         OR NEW.recorded_by = h.from_staff_id
+         OR NEW.device_id IS NOT DISTINCT FROM h.giver_device_id THEN
+        RAISE EXCEPTION 'custody_events: a part hand-back keeps the lot where it is; another person on another device records it' USING ERRCODE = 'P0001';
+      END IF;
+    ELSIF (NEW.from_kind, NEW.from_location_id, NEW.from_staff_id) IS DISTINCT FROM (h.from_kind, h.from_location_id, h.from_staff_id)
        OR (NEW.to_kind, NEW.to_location_id) IS DISTINCT FROM (h.to_kind, h.to_location_id)
        OR (h.to_staff_id IS NOT NULL AND NEW.recorded_by IS DISTINCT FROM h.to_staff_id)
        OR (NEW.to_kind::text IN ('LOCATION', 'STAFF') AND NEW.to_staff_id IS DISTINCT FROM NEW.recorded_by)
