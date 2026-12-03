@@ -5,10 +5,10 @@ import {
   actionItems, and, appraisals, desc, eq, goldLots, isNull, jewels, moneyAtRisk, schemes, schemeVersions, sql, takeoverConversions, takeovers, type DbOrTx, type Tx,
 } from '@mmgc/db';
 import {
-  confirmConversionInputSchema, convertToLoanInputSchema, formatINR, gapDaysInterest, notImplemented5, quoteConversionInputSchema, takeoverFee,
+  confirmConversionInputSchema, convertToLoanInputSchema, convertToSaleInputSchema, formatINR, gapDaysInterest, quoteConversionInputSchema, takeoverFee,
   takeoverSettingsSnapshotSchema, todayIST,
 } from '@mmgc/domain';
-import { bookTakeoverLoanInTx } from '@mmgc/lending';
+import { bookTakeoverLoanInTx, registerTakeoverSaleCompleter, startPurchase, takeoverSaleSettlementOn, type TakeoverSaleCompleter } from '@mmgc/lending';
 import { ConflictError, NotFoundError, ValidationError, assertCan, parseInput, completeActionItemsByDedupeKey, createActionItem, recordAudit, type Actor } from '@mmgc/platform';
 import { closeMoneyAtRiskInTx } from './money-at-risk';
 import { approvedShortfallPaise } from './shortfall';
@@ -136,12 +136,53 @@ export async function confirmConversion(db: DbOrTx, actor: Actor, input: unknown
   });
 }
 
-/** takeover.convert — starts the TAKEOVER_LOT purchase (settlement = takeoverSaleSettlement). */
-export async function convertToSale(_db: DbOrTx, _actor: Actor, _input: unknown): Promise<{ purchaseId: string }> {
-  return notImplemented5('c', 'convertToSale');
+/**
+ * takeover.convert — starts the TAKEOVER_LOT purchase (3b: consent, second person, MD approval, payout) of all the
+ * re-appraised gold; settlement = takeoverSaleSettlement. The purchase's payout check closes the takeover
+ * (completeTakeoverSale: SALE conversion, money at risk closed).
+ */
+export async function convertToSale(db: DbOrTx, actor: Actor, input: unknown): Promise<{ purchaseId: string }> {
+  const i = parseInput(convertToSaleInputSchema, input);
+  const [t] = await db.select().from(takeovers).where(eq(takeovers.id, i.takeoverId));
+  if (!t) throw new NotFoundError('This takeover was not found.');
+  assertCan(actor, 'takeover.convert', { branchId: t.branchId });
+  if (t.reappraisalId !== i.appraisalId) throw new ValidationError('Sell with this takeover\'s re-appraisal.');
+  const all = await db.select({ id: jewels.id }).from(jewels).where(eq(jewels.appraisalId, i.appraisalId));
+  if (all.length === 0 || all.length !== new Set(i.jewelIds).size || all.some((j) => !i.jewelIds.includes(j.id))) {
+    throw new ValidationError('Selling part of the gold this way is not possible: sell every jewel, or convert part of it to a loan first.');
+  }
+  const [open] = await db.select({ id: actionItems.id }).from(actionItems).where(and(eq(actionItems.dedupeKey, confirmKey(t.id)), isNull(actionItems.doneAt)));
+  if (open) throw new ConflictError('A loan conversion of this takeover already waits for its second person.');
+  return db.transaction(async (tx) => {
+    const { purchaseId } = await startPurchase(tx, actor, { source: 'TAKEOVER_LOT', customerId: t.customerId, takeoverId: t.id });
+    await toConverting(tx, t.id);
+    return { purchaseId };
+  });
 }
 
+/** COLLECTED / REAPPRAISED → CONVERTING (a conversion is under way). */
+async function toConverting(tx: DbOrTx, takeoverId: string): Promise<void> {
+  const [t] = await tx.select({ status: takeovers.status, version: takeovers.version }).from(takeovers).where(eq(takeovers.id, takeoverId)).for('update');
+  if (t && (t.status === 'COLLECTED' || t.status === 'REAPPRAISED')) await tx.update(takeovers).set({ status: 'CONVERTING', version: t.version + 1 }).where(eq(takeovers.id, takeoverId));
+}
+
+/** The purchase's payout check (3b completePurchase) calls this in its transaction: the SALE conversion closes the takeover. */
+export const completeTakeoverSale: TakeoverSaleCompleter = async (tx, actor, i) => {
+  await toConverting(tx, i.takeoverId);
+  const [conv] = await tx.insert(takeoverConversions).values({
+    takeoverId: i.takeoverId, kind: 'SALE', purchaseId: i.purchaseId, appraisalId: i.appraisalId, jewelIds: i.jewelIds, receivableClearedPaise: i.receivablePaise,
+    lotChangeId: i.lotChangeId, preparedBy: i.preparedBy, confirmedBy: actor.staffId, ledgerTransactionId: i.ledgerTransactionId,
+  }).returning({ id: takeoverConversions.id });
+  await closeMoneyAtRiskInTx(tx, actor, { takeoverId: i.takeoverId, conversionId: conv!.id, repaymentId: null });
+  await recordAudit(tx, {
+    actorStaffId: actor.staffId, action: 'takeover.converted_to_sale', entityType: 'takeover', entityId: i.takeoverId,
+    after: { purchaseId: i.purchaseId, conversionId: conv!.id, receivableClearedPaise: i.receivablePaise }, ip: actor.ip,
+  });
+};
+registerTakeoverSaleCompleter(completeTakeoverSale);
+
 /** 3b purchase TAKEOVER_LOT settlement hook (receivable + gap interest when sameOnSale). */
-export async function takeoverSaleSettlement(_tx: Tx, _input: { takeoverId: string; asOf: string }): Promise<{ settlementPaise: bigint; gapInterestPaise: bigint }> {
-  return notImplemented5('c', 'takeoverSaleSettlement');
+export async function takeoverSaleSettlement(tx: Tx, input: { takeoverId: string; asOf: string }): Promise<{ settlementPaise: bigint; gapInterestPaise: bigint }> {
+  const s = await takeoverSaleSettlementOn(tx, input.takeoverId);
+  return { settlementPaise: s.totalPaise, gapInterestPaise: s.gapInterestPaise };
 }

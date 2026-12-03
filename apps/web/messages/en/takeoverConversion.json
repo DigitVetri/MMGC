@@ -62,7 +62,8 @@
     "backedOut": "Back-out recorded; the OH is told.",
     "lossRequested": "Loss sent to the MDs for approval.",
     "requestRaised": "Sent for approval.",
-    "applied": "Approval applied."
+    "applied": "Approval applied.",
+    "saleStarted": "The gold purchase is started. Open it to print the consent form."
   },
   "reason": "Reason",
   "apply": "Apply the approval",
@@ -104,5 +105,12 @@
     "submit": "Ask for a shortfall exception",
     "amount": "Shortfall (₹)",
     "hint": "How much the loan would be above what the scheme allows."
+  },
+  "sale": {
+    "submit": "Sell the gold to MMGC instead",
+    "yes": "Yes, start the gold purchase",
+    "hint": "MMGC buys all of the re-appraised gold. The purchase clears what MMGC paid the lenders and pays the customer the rest, after the consent form, the MD’s approval and the payout.",
+    "inProgress": "The gold is being sold to MMGC:",
+    "sold": "The gold was sold to MMGC:"
   }
 }

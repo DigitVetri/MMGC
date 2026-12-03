@@ -13,12 +13,12 @@ import { z } from 'zod';
 import {
   actionItems, and, appraisals, asc, branches, counters, customerEvents, customers, desc, documentJobs, documents, eq, generatedDocuments, goldLotChanges, goldLots,
   goldPurchases, inArray, isNull, jewels, ledgerAccounts, ledgerEntries, ledgerTransactions, loanEvents, loans, or, payouts, requests, schemeVersions, sql, staff,
-  staffRoles, type Db, type DbOrTx, type Tx,
+  staffRoles, concerns, takeovers, type Db, type DbOrTx, type Tx,
 } from '@mmgc/db';
 import {
   EngineRuleRequiredError, LoanEventError, PURCHASE_DEDUCTION_CODES, SchemeConfigError, addDays, adjustmentInPayloadSchema, appraisalValuationSchema,
   divHalfUp, eventColumnsFor, formatGrams, formatINR, formatPurchaseRef, goldPurchaseRequestDataSchema, interestToRecognise, isIsoDate,
-  parseStoredSchemeConfig, purchaseDeductionLinesSchema, settlementQuote, todayIST, valueGold, type AppraisalValuationSnapshot, type GoldValuation,
+  parseStoredSchemeConfig, purchaseDeductionLinesSchema, settlementQuote, takeoverSettingsSnapshotSchema, todayIST, valueGold, type AppraisalValuationSnapshot, type GoldValuation,
   type LoanEventLike, type PurchaseDeductionAccounting, type PurchaseDeductionCode, type PurchaseDeductionLine, type PurchaseDeductionsSetting,
   type PurchaseShortfallRule, type PurchaseSource, type PurchaseStatus, type GoldLotOwnerKind, type Role,
 } from '@mmgc/domain';
@@ -108,6 +108,8 @@ const version = z.coerce.number().int().min(1);
 const startSchema = z.discriminatedUnion('source', [
   z.object({ source: z.literal('FRESH_APPRAISAL'), customerId: uuid('Choose the customer'), appraisalId: uuid('Choose the appraisal of the gold') }),
   z.object({ source: z.literal('LOAN_LOT'), customerId: uuid('Choose the customer'), loanId: uuid('Choose the loan whose gold is bought') }),
+  // Stage 5: a takeover's collected, re-appraised gold sold to MMGC (the sale clears the takeover receivable).
+  z.object({ source: z.literal('TAKEOVER_LOT'), customerId: uuid('Choose the customer'), takeoverId: uuid('Choose the takeover whose gold is bought') }),
 ], 'Choose where the gold comes from');
 const quoteSchema = z.union([z.object({ purchaseId: uuid('Pick a purchase') }), startSchema]);
 const consentSchema = z.object({ purchaseId: uuid('Pick a purchase'), documentId: uuid('Upload the signed consent form'), expectedVersion: version });
@@ -246,6 +248,7 @@ interface SourceGold {
   appraisalVersion: number | null;
   loanId: string | null;
   lotId: string | null;
+  takeoverId: string | null;
   jewels: GoldJewel[];
 }
 
@@ -265,7 +268,29 @@ async function sourceGold(db: DbOrTx, actor: Actor, v: StartInput, lock: boolean
         ? 'This appraisal is already used by a loan request or another purchase. Appraise the gold again.'
         : 'Choose a completed appraisal of the gold.');
     }
-    return { source: v.source, customerId: c.id, branchId: c.branchId, appraisalId: a.id, appraisalVersion: a.version, loanId: null, lotId: null, jewels: await jewelsOf(db, { appraisalId: a.id, lotId: null }) };
+    return { source: v.source, customerId: c.id, branchId: c.branchId, appraisalId: a.id, appraisalVersion: a.version, loanId: null, lotId: null, takeoverId: null, jewels: await jewelsOf(db, { appraisalId: a.id, lotId: null }) };
+  }
+  if (v.source === 'TAKEOVER_LOT') {
+    const tq = db.select().from(takeovers).where(eq(takeovers.id, v.takeoverId));
+    const [t] = lock ? await tq.for('update') : await tq;
+    if (!t || t.customerId !== c.id) throw new NotFoundError('This takeover was not found for the customer.');
+    if (!['COLLECTED', 'REAPPRAISED', 'CONVERTING'].includes(t.status) || !t.goldLotId || !t.reappraisalId) {
+      throw new ValidationError('Only a takeover whose gold is collected and re-appraised can be sold to MMGC.');
+    }
+    const aq = db.select().from(appraisals).where(eq(appraisals.id, t.reappraisalId));
+    const [a] = lock ? await aq.for('update') : await aq;
+    if (!a || a.status !== 'COMPLETED') {
+      throw new ValidationError(a?.status === 'USED'
+        ? 'This takeover’s re-appraisal is already used by a conversion or another purchase.'
+        : 'The re-appraisal of this takeover’s gold is not completed yet.');
+    }
+    const lot = lock ? await lockLot(db as Tx, t.goldLotId) : (await db.select().from(goldLots).where(eq(goldLots.id, t.goldLotId)))[0];
+    if (!lot) throw new NotFoundError('This takeover’s gold lot was not found.');
+    assertTakeoverLotBuyable(lot);
+    return {
+      source: v.source, customerId: c.id, branchId: c.branchId, appraisalId: a.id, appraisalVersion: a.version, loanId: null, lotId: lot.id, takeoverId: t.id,
+      jewels: await jewelsOf(db, { appraisalId: a.id, lotId: null }),
+    };
   }
   const q = db.select({ id: loans.id, customerId: loans.customerId, status: loans.status, type: loans.type, lotId: loans.goldLotId }).from(loans).where(eq(loans.id, v.loanId));
   const [l] = lock ? await q.for('update') : await q;
@@ -276,7 +301,7 @@ async function sourceGold(db: DbOrTx, actor: Actor, v: StartInput, lock: boolean
   const lot = lock ? await lockLot(db as Tx, l.lotId) : (await db.select().from(goldLots).where(eq(goldLots.id, l.lotId)))[0];
   if (!lot) throw new NotFoundError('This loan’s gold lot was not found.');
   assertLotBuyable(lot);
-  return { source: v.source, customerId: c.id, branchId: c.branchId, appraisalId: null, appraisalVersion: null, loanId: l.id, lotId: lot.id, jewels: await jewelsOf(db, { appraisalId: null, lotId: lot.id }) };
+  return { source: v.source, customerId: c.id, branchId: c.branchId, appraisalId: null, appraisalVersion: null, loanId: l.id, lotId: lot.id, takeoverId: null, jewels: await jewelsOf(db, { appraisalId: null, lotId: lot.id }) };
 }
 
 /** Hard blocks (Stage 4): a frozen lot is never sold; gold pledged out to an institution is not in MMGC's hands. */
@@ -288,6 +313,54 @@ function assertLotBuyable(lot: { frozen: boolean; status: string; ownerKind: str
       : 'This gold is not held for a loan any more, so it cannot be bought.');
   }
 }
+
+/** Stage 5: a takeover's lot is sold only while it is the takeover's (not frozen by a weight difference). */
+function assertTakeoverLotBuyable(lot: { frozen: boolean; ownerKind: string }): void {
+  if (lot.frozen) throw new ValidationError('The collected gold is frozen (weight difference): the OH and an MD clear it first.');
+  if (lot.ownerKind !== 'TAKEOVER') throw new ValidationError('This gold is no longer held for the takeover, so it cannot be bought.');
+}
+
+export interface TakeoverSaleSettlement {
+  takeoverId: string;
+  ref: string;
+  concernId: string;
+  concernCode: string;
+  /** The takeover receivable (what MMGC paid the lenders, less what came back). */
+  receivablePaise: bigint;
+  /** Gap-days interest charged on a sale (SL 5#12 sameOnSale) — 0 in every case built (the others are refused). */
+  gapInterestPaise: bigint;
+  totalPaise: bigint;
+}
+
+/**
+ * Stage 5 (spec §4.7): what a sale of the takeover's gold must clear — the takeover receivable, from the settings snapshot
+ * taken when the takeover was submitted. Refused (plain words, nothing assumed) while a piece is not built: a takeover fee
+ * (GST waits for the CA), lender charges not added to the amount, and gap-days interest charged on a sale (the rule has no
+ * rate for a sale, or a separate rate whose income account the CA has not named).
+ */
+export async function takeoverSaleSettlementOn(db: DbOrTx, takeoverId: string): Promise<TakeoverSaleSettlement> {
+  const [t] = await db.select({ id: takeovers.id, ref: takeovers.ref, concernId: takeovers.concernId, snapshot: takeovers.settingsSnapshot, code: concerns.code })
+    .from(takeovers).innerJoin(concerns, eq(concerns.id, takeovers.concernId)).where(eq(takeovers.id, takeoverId));
+  if (!t) throw new NotFoundError('This takeover was not found.');
+  const snap = takeoverSettingsSnapshotSchema.safeParse(t.snapshot);
+  if (!snap.success) throw new ValidationError('This takeover’s settings could not be read, so its sale cannot be worked out. Ask IT.');
+  if (snap.data.lenderCharges.bearer !== 'CUSTOMER_ADDED') throw new ValidationError('A sale with lender charges not added to the amount is not built yet.');
+  if (snap.data.gapDaysInterest.sameOnSale && snap.data.gapDaysInterest.rule.kind !== 'NONE') {
+    throw new ValidationError('Settings say the gap days are charged on a sale as on a loan, and charging them on a sale is not built yet (a sale has no scheme rate, and the CA has not named the income account). An MD can turn “the same on a sale” off in Settings.');
+  }
+  const receivable = BigInt(((await db.execute(sql`SELECT takeover_receivable_paise(${t.id}) AS b`)).rows[0] as { b: string }).b);
+  if (receivable <= 0n) throw new ValidationError('This takeover has nothing left to clear, so its gold cannot be sold through it.');
+  const fee = snap.data.fee.fee;
+  if (fee.kind !== 'NONE') throw new ValidationError('A takeover fee on a sale is not built yet (its GST treatment waits for the CA). An MD can set the takeover fee to none in Settings.');
+  return { takeoverId: t.id, ref: t.ref, concernId: t.concernId, concernCode: t.code, receivablePaise: receivable, gapInterestPaise: 0n, totalPaise: receivable };
+}
+
+/** Stage 5: the takeovers module closes the takeover (conversion row, money at risk) when its sale completes. */
+export type TakeoverSaleCompleter = (tx: Tx, actor: Actor, input: {
+  takeoverId: string; purchaseId: string; preparedBy: string; appraisalId: string; jewelIds: string[]; receivablePaise: bigint; lotChangeId: string; ledgerTransactionId: string;
+}) => Promise<void>;
+let takeoverSaleCompleter: TakeoverSaleCompleter | null = null;
+export function registerTakeoverSaleCompleter(fn: TakeoverSaleCompleter): void { takeoverSaleCompleter = fn; }
 
 /** Final review C-2: plain refusals when a part release and a purchase of the same loan's gold would overlap. */
 export const PURCHASE_GOLD_MESSAGES = {
@@ -354,6 +427,7 @@ interface WorkedQuote {
   valuation: GoldValuation;
   figures: PurchaseFigures;
   settlement: LoanSettlement | null;
+  takeover: TakeoverSaleSettlement | null;
   accounting: PurchaseDeductionAccounting;
 }
 
@@ -364,26 +438,28 @@ async function workQuote(db: DbOrTx, g: SourceGold, today: string): Promise<Work
   const accounting = await getRequiredSetting(db, 'purchase.deductionAccounting');
   const valuation = await valueAtLatestRate(db, g.jewels, today);
   const settlement = g.loanId ? await loanSettlementOn(db, g.loanId, today) : null;
-  const figures = purchaseFigures({ goldValuePaise: valuation.metalValuePaise, deductions, settlementPaise: settlement?.totalPaise ?? 0n, shortfall });
-  if (accounting === 'FEE_INCOME' && !settlement && figures.deductionsPaise > 0n) {
+  const takeover = g.takeoverId ? await takeoverSaleSettlementOn(db, g.takeoverId) : null;
+  const figures = purchaseFigures({ goldValuePaise: valuation.metalValuePaise, deductions, settlementPaise: settlement?.totalPaise ?? takeover?.totalPaise ?? 0n, shortfall });
+  if (accounting === 'FEE_INCOME' && !settlement && !takeover && figures.deductionsPaise > 0n) {
     throw new ValidationError('Settings say purchase deductions are fee income, but fresh gold belongs to no concern, so there is no fee-income account to book them in. Ask the CA (open question D-6) — or choose “a lower purchase price” in Settings.');
   }
-  return { quote: quoteFrom(g.source, valuation, figures, settlement), valuation, figures, settlement, accounting };
+  return { quote: quoteFrom(g.source, valuation, figures, settlement, takeover), valuation, figures, settlement, takeover, accounting };
 }
 
-function quoteFrom(source: PurchaseSource, v: GoldValuation, f: PurchaseFigures, s: LoanSettlement | null): PurchaseQuote {
+function quoteFrom(source: PurchaseSource, v: GoldValuation, f: PurchaseFigures, s: LoanSettlement | null, tk: TakeoverSaleSettlement | null = null): PurchaseQuote {
   const explain = [
     ...v.byPurity.map((p) => `${p.purityPpt}: ${formatGrams(p.netMg)} × ${formatINR(p.ratePaisePerGram, { paise: 'always' })} a gram = ${formatINR(p.valuePaise, { paise: 'always' })}`),
     `Gold value at the approved rates of ${dayLabel(v.rateDate)}: ${formatINR(v.metalValuePaise, { paise: 'always' })}`,
     ...f.lines.map((l) => `${PURCHASE_DEDUCTION_LABELS[l.code]}: ${l.kind === 'FIXED' ? 'a fixed amount' : `${(l.bps! / 100).toFixed(2)} % of the value`} = ${formatINR(BigInt(l.amountPaise), { paise: 'always' })}`),
     ...(s ? [`Loan ${s.subHead} to close today: ${formatINR(s.totalPaise, { paise: 'always' })} (principal ${formatINR(s.principalPaise, { paise: 'always' })}, interest ${formatINR(s.interestPaise, { paise: 'always' })}, penal ${formatINR(s.penalPaise, { paise: 'always' })})`] : []),
+    ...(tk ? [`Takeover ${tk.ref} to clear (paid to the lenders): ${formatINR(tk.totalPaise, { paise: 'always' })}`] : []),
     f.shortfallPaise > 0n
       ? `The loan is more than the gold after deductions: the customer would pay the difference, ${formatINR(f.shortfallPaise, { paise: 'always' })}`
       : `Paid to the customer: ${formatINR(f.netPayablePaise, { paise: 'always' })}`,
   ];
   return {
     source, rateDate: v.rateDate, netMg: v.totalNetMg, goldValuePaise: v.metalValuePaise, deductions: f.lines, deductionsPaise: f.deductionsPaise,
-    loanSettlementPaise: s?.totalPaise ?? 0n, netPayablePaise: f.netPayablePaise, shortfallPaise: f.shortfallPaise, explain,
+    loanSettlementPaise: s?.totalPaise ?? tk?.totalPaise ?? 0n, netPayablePaise: f.netPayablePaise, shortfallPaise: f.shortfallPaise, explain,
   };
 }
 
@@ -397,6 +473,7 @@ function storedQuote(p: PurchaseRow): PurchaseQuote {
     `Gold value at the approved rates of ${dayLabel(p.rateDate)}: ${formatINR(p.goldValuePaise, { paise: 'always' })}`,
     ...deductions.map((l) => `${PURCHASE_DEDUCTION_LABELS[l.code]}: ${l.kind === 'FIXED' ? 'a fixed amount' : `${(l.bps! / 100).toFixed(2)} % of the value`} = ${formatINR(BigInt(l.amountPaise), { paise: 'always' })}`),
     ...(p.sourceLoanId ? [`Loan to close: ${formatINR(p.loanSettlementPaise, { paise: 'always' })}`] : []),
+    ...(p.takeoverId ? [`Takeover to clear (paid to the lenders): ${formatINR(p.loanSettlementPaise, { paise: 'always' })}`] : []),
     p.shortfallPaise > 0n ? `The customer pays the difference: ${formatINR(p.shortfallPaise, { paise: 'always' })}` : `Paid to the customer: ${formatINR(p.netPayablePaise, { paise: 'always' })}`,
   ];
   return {
@@ -480,13 +557,13 @@ export async function startPurchase(db: DbOrTx, actor: Actor, input: unknown): P
     let row: PurchaseRow;
     try {
       [row] = await tx.insert(goldPurchases).values({
-        ref, customerId: g.customerId, branchId: g.branchId, source: g.source, appraisalId: g.appraisalId, sourceLoanId: g.loanId, lotId: g.lotId,
+        ref, customerId: g.customerId, branchId: g.branchId, source: g.source, appraisalId: g.appraisalId, sourceLoanId: g.loanId, lotId: g.lotId, takeoverId: g.takeoverId,
         rateDate: w.valuation.rateDate, valuation: snapshotOf(w.valuation), goldValuePaise: w.valuation.metalValuePaise, deductionLines: w.figures.lines,
-        deductionsPaise: w.figures.deductionsPaise, loanSettlementPaise: w.settlement?.totalPaise ?? 0n, netPayablePaise: w.figures.netPayablePaise,
+        deductionsPaise: w.figures.deductionsPaise, loanSettlementPaise: w.settlement?.totalPaise ?? w.takeover?.totalPaise ?? 0n, netPayablePaise: w.figures.netPayablePaise,
         shortfallPaise: w.figures.shortfallPaise, createdBy: actor.staffId,
       }).returning() as [PurchaseRow];
     } catch (e) {
-      if (isUnique(e)) throw new ConflictError(g.loanId ? 'This loan’s gold already has a purchase in progress.' : 'This appraisal already has a purchase in progress.');
+      if (isUnique(e)) throw new ConflictError(g.loanId ? 'This loan’s gold already has a purchase in progress.' : g.takeoverId ? 'This takeover’s gold already has a purchase in progress.' : 'This appraisal already has a purchase in progress.');
       throw e;
     }
     if (g.appraisalId) {
@@ -503,8 +580,8 @@ export async function startPurchase(db: DbOrTx, actor: Actor, input: unknown): P
     await recordAudit(tx, {
       actorStaffId: actor.staffId, action: 'purchase.started', entityType: 'gold_purchase', entityId: row.id,
       after: {
-        ref, source: g.source, appraisalId: g.appraisalId, loanId: g.loanId, lotId: g.lotId, rateDate: w.valuation.rateDate,
-        goldValuePaise: w.valuation.metalValuePaise, deductionsPaise: w.figures.deductionsPaise, loanSettlementPaise: w.settlement?.totalPaise ?? 0n,
+        ref, source: g.source, appraisalId: g.appraisalId, loanId: g.loanId, lotId: g.lotId, takeoverId: g.takeoverId, rateDate: w.valuation.rateDate,
+        goldValuePaise: w.valuation.metalValuePaise, deductionsPaise: w.figures.deductionsPaise, loanSettlementPaise: w.settlement?.totalPaise ?? w.takeover?.totalPaise ?? 0n,
         netPayablePaise: w.figures.netPayablePaise,
       },
       ip: actor.ip,
@@ -537,7 +614,7 @@ export async function quotePurchase(db: DbOrTx, actor: Actor, input: unknown): P
     if (p.status === 'COMPLETED' || p.status === 'CANCELLED') return storedQuote(p);
     const g: SourceGold = {
       source: p.source, customerId: p.customerId, branchId: p.branchId, appraisalId: p.appraisalId, appraisalVersion: null, loanId: p.sourceLoanId,
-      lotId: p.lotId, jewels: await jewelsOf(db, { appraisalId: p.appraisalId, lotId: p.appraisalId ? null : p.lotId }),
+      lotId: p.lotId, takeoverId: p.takeoverId, jewels: await jewelsOf(db, { appraisalId: p.appraisalId, lotId: p.appraisalId ? null : p.lotId }),
     };
     return (await workQuote(db, g, today)).quote;
   }
@@ -686,9 +763,10 @@ export async function submitPurchase(db: DbOrTx, actor: Actor, input: unknown): 
       await assertNoPartReleaseInFlight(tx, l.id);
       assertLotBuyable(await lockLot(tx, p.lotId!));
     }
+    if (p.takeoverId) assertTakeoverLotBuyable(await lockLot(tx, p.lotId!));
     const g: SourceGold = {
       source: p.source, customerId: p.customerId, branchId: p.branchId, appraisalId: p.appraisalId, appraisalVersion: null, loanId: p.sourceLoanId,
-      lotId: p.lotId, jewels: await jewelsOf(tx, { appraisalId: p.appraisalId, lotId: p.appraisalId ? null : p.lotId }),
+      lotId: p.lotId, takeoverId: p.takeoverId, jewels: await jewelsOf(tx, { appraisalId: p.appraisalId, lotId: p.appraisalId ? null : p.lotId }),
     };
     const worked = await workQuote(tx, g, todayIST());
     const now = worked.quote;
@@ -937,6 +1015,16 @@ async function purchaseOfRequest(tx: DbOrTx, r: RequestRecord, lock: boolean): P
  * net is what the customer signed for, so a purchase whose loan no longer settles for the approved amount is refused
  * (no rule decides who would bear the difference) — close the request and start a new purchase.
  */
+/** Stage 5: a takeover's receivable does not grow, but a payment correction may move it: the signed amount must still clear it. */
+async function assertTakeoverSettlementUnchanged(tx: DbOrTx, p: PurchaseRow): Promise<TakeoverSaleSettlement | null> {
+  if (!p.takeoverId) return null;
+  const s = await takeoverSaleSettlementOn(tx, p.takeoverId);
+  if (s.totalPaise !== p.loanSettlementPaise) {
+    throw new ValidationError(`Takeover ${s.ref} now has ${formatINR(s.totalPaise)} to clear, not the ${formatINR(p.loanSettlementPaise)} the customer signed for and the MD approved, so this purchase cannot be paid out. An OH or MD must close this request on the Approvals screen; then start a new purchase.`);
+  }
+  return s;
+}
+
 async function assertSettlementUnchanged(tx: DbOrTx, p: PurchaseRow, asOf: string): Promise<LoanSettlement | null> {
   if (!p.sourceLoanId) return null;
   const s = await loanSettlementOn(tx, p.sourceLoanId, asOf);
@@ -953,8 +1041,9 @@ export async function purchasePayoutTerms(tx: Tx, _actor: Actor, request: Reques
   const p = await purchaseOfRequest(tx, request, false);
   await assertSameJewels(tx, p);
   const s = await assertSettlementUnchanged(tx, p, todayIST());
+  const tk = await assertTakeoverSettlementUnchanged(tx, p);
   await assertRateStillGood(tx, p, todayIST());
-  return { amountPaise: p.netPayablePaise, loanId: null, concernId: s?.concernId ?? null };
+  return { amountPaise: p.netPayablePaise, loanId: null, concernId: s?.concernId ?? tk?.concernId ?? null };
 }
 
 /** Interest and penal already receivable on the loan (the ledger's DR − CR on those accounts for the loan). */
@@ -1001,8 +1090,29 @@ export async function completePurchase(tx: Tx, actor: Actor, input: PayoutComple
   let lotId: string;
   let lotBefore: { ownerKind: GoldLotOwnerKind; status: 'UNDER_LOAN' | 'IN_TRANSIT' | 'PLEDGED_OUT' | 'FOR_SALE' | 'RELEASED' };
   let settlement: LoanSettlement | null = null;
+  let takeover: TakeoverSaleSettlement | null = null;
   let adjustmentEventId: string | null = null;
-  if (p.sourceLoanId) {
+  if (p.takeoverId) {
+    // Stage 5: the takeover's lot (owner TAKEOVER) — its re-appraisal's jewels go into it, then it goes to stock.
+    if (!takeoverSaleCompleter) throw new Error('The takeovers module is not loaded (registerTakeoverSaleCompleter)');
+    const [t] = await tx.select().from(takeovers).where(eq(takeovers.id, p.takeoverId)).for('update');
+    if (!t || !['COLLECTED', 'REAPPRAISED', 'CONVERTING'].includes(t.status) || t.goldLotId !== p.lotId) {
+      throw new ConflictError('This takeover is no longer waiting for its gold to be converted, so its gold cannot be bought now. Cancel this payout; an OH or MD can then close the request.');
+    }
+    const lot = await lockLot(tx, t.goldLotId!);
+    assertTakeoverLotBuyable(lot);
+    const [a] = await tx.select({ status: appraisals.status }).from(appraisals).where(eq(appraisals.id, p.appraisalId!)).for('update');
+    if (a?.status !== 'USED') throw new ValidationError('The re-appraisal of this purchase is not held for it.');
+    const bought = await jewelsOf(tx, { appraisalId: p.appraisalId, lotId: null });
+    if (bought.length === 0) throw new ValidationError('The re-appraisal has no jewels.');
+    if ((await tx.select({ id: jewels.id }).from(jewels).where(and(eq(jewels.appraisalId, p.appraisalId!), sql`${jewels.goldLotId} IS NOT NULL`))).length) {
+      throw new ConflictError('These jewels are already in a gold lot.');
+    }
+    takeover = (await assertTakeoverSettlementUnchanged(tx, p))!;
+    lotId = lot.id;
+    lotBefore = { ownerKind: lot.ownerKind, status: lot.status };
+    await tx.update(jewels).set({ goldLotId: lot.id }).where(eq(jewels.appraisalId, p.appraisalId!));
+  } else if (p.sourceLoanId) {
     const [l] = await tx.select({ id: loans.id, status: loans.status, lotId: loans.goldLotId, subHead: loans.subHead }).from(loans).where(eq(loans.id, p.sourceLoanId)).for('update');
     if (!l || l.status !== 'OPEN') throw new ConflictError('The loan of this purchase is already closed, so its gold cannot be bought now. Cancel this payout; an OH or MD can then close the request.');
     const lot = await lockLot(tx, l.lotId!);
@@ -1063,28 +1173,31 @@ export async function completePurchase(tx: Tx, actor: Actor, input: PayoutComple
   // The posting (stock at cost per purchase.deductionAccounting; the loan's buckets; the payout's source).
   const stock = await ensureStockGoldAccount(tx, p.branchId);
   void stock;
-  if (accounting === 'FEE_INCOME' && p.deductionsPaise > 0n && settlement) {
+  const owner = settlement ?? takeover;
+  if (accounting === 'FEE_INCOME' && p.deductionsPaise > 0n && owner) {
     await ensureAccount(tx, {
-      code: `FEE_INCOME:${settlement.concernCode}:GOLD`, name: `${settlement.concernCode} gold — fee income`, type: 'INCOME', kind: 'FEE_INCOME',
-      concernId: settlement.concernId, loanType: 'GOLD',
+      code: `FEE_INCOME:${owner.concernCode}:GOLD`, name: `${owner.concernCode} gold — fee income`, type: 'INCOME', kind: 'FEE_INCOME',
+      concernId: owner.concernId, loanType: 'GOLD',
     });
   }
   const posted = await post(tx, actor, postGoldPurchase({
-    purchaseId: p.id, purchaseRef: p.ref, branchId: p.branchId, branchCode: b.code, concernId: settlement?.concernId ?? null,
-    concernCode: settlement?.concernCode ?? null, businessDate, goldValuePaise: p.goldValuePaise, deductionsPaise: p.deductionsPaise, deductionAccounting: accounting,
+    purchaseId: p.id, purchaseRef: p.ref, branchId: p.branchId, branchCode: b.code, concernId: owner?.concernId ?? null,
+    concernCode: owner?.concernCode ?? null, businessDate, goldValuePaise: p.goldValuePaise, deductionsPaise: p.deductionsPaise, deductionAccounting: accounting,
     settlement: {
       loanId: p.sourceLoanId, principalPaise: settlement?.principalPaise ?? 0n, interestPaise: settlement?.interestPaise ?? 0n, penalPaise: settlement?.penalPaise ?? 0n,
     },
     netPayablePaise: p.netPayablePaise, shortfallPaise: p.shortfallPaise, payoutSourceAccountCode: src.code,
+    takeover: takeover ? { takeoverId: takeover.takeoverId, receivablePaise: takeover.totalPaise } : null,
   }));
 
   // Stage 4: the gold becomes MMGC's stock (no physical move — it stays where its custody chain says).
   const [change] = await tx.insert(goldLotChanges).values({
     lotId, kind: 'TO_STOCK', ownerKindBefore: lotBefore.ownerKind, ownerKindAfter: 'STOCK', statusBefore: lotBefore.status, statusAfter: 'FOR_SALE',
     loanFromId: p.sourceLoanId, requestId: r.id, recordedBy: actor.staffId,
-    reason: p.sourceLoanId ? `Bought from the customer by purchase ${p.ref}; loan settled` : `Fresh gold bought from the customer by purchase ${p.ref}`,
+    reason: p.sourceLoanId ? `Bought from the customer by purchase ${p.ref}; loan settled`
+      : takeover ? `Takeover ${takeover.ref}'s gold bought from the customer by purchase ${p.ref}` : `Fresh gold bought from the customer by purchase ${p.ref}`,
   }).returning({ id: goldLotChanges.id });
-  if (p.sourceLoanId) await tx.update(goldLots).set({ ownerKind: 'STOCK', status: 'FOR_SALE', version: sql`${goldLots.version} + 1` }).where(eq(goldLots.id, lotId));
+  if (p.sourceLoanId || takeover) await tx.update(goldLots).set({ ownerKind: 'STOCK', status: 'FOR_SALE', version: sql`${goldLots.version} + 1` }).where(eq(goldLots.id, lotId));
 
   if (p.sourceLoanId) {
     await closeLoanInTx(tx, actor, {
@@ -1094,6 +1207,13 @@ export async function completePurchase(tx: Tx, actor: Actor, input: PayoutComple
     await assertBooksClear(tx, { id: p.sourceLoanId, subHead: settlement!.subHead, concernCode: settlement!.concernCode, type: 'GOLD' });
   }
   await tx.update(goldPurchases).set({ status: 'COMPLETED', payoutId: pay.id, lotId, lotChangeId: change!.id, version: p.version + 1 }).where(eq(goldPurchases.id, p.id));
+  if (takeover) {
+    await takeoverSaleCompleter!(tx, actor, {
+      takeoverId: takeover.takeoverId, purchaseId: p.id, preparedBy: p.createdBy, appraisalId: p.appraisalId!,
+      jewelIds: (await jewelsOf(tx, { appraisalId: p.appraisalId, lotId: null })).map((j) => j.id), receivablePaise: takeover.totalPaise,
+      lotChangeId: change!.id, ledgerTransactionId: posted.transactionId,
+    });
+  }
   await tx.insert(customerEvents).values({
     customerId: p.customerId, kind: 'GOLD_SOLD', actorStaffId: actor.staffId, entityType: 'gold_purchase', entityId: p.id,
     summary: toAuditJson({ ref: p.ref, netPayablePaise: p.netPayablePaise, loanId: p.sourceLoanId, mode: pay.mode }) as Record<string, unknown>,

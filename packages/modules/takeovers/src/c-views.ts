@@ -1,5 +1,5 @@
 // Stage 5 · C — what the takeover page needs for collection → re-appraisal → conversion (one read).
-import { actionItems, and, appraisals, eq, goldLots, inArray, isNull, loans, moneyAtRisk, requests, schemes, sql, staff, staffRoles, takeoverConversions, takeovers, type DbOrTx } from '@mmgc/db';
+import { actionItems, and, appraisals, eq, goldLots, goldPurchases, inArray, isNull, loans, ne, moneyAtRisk, requests, schemes, sql, staff, staffRoles, takeoverConversions, takeovers, type DbOrTx } from '@mmgc/db';
 import { NotFoundError, assertCan, type Actor } from '@mmgc/platform';
 import { backOutDue } from './back-out';
 
@@ -10,6 +10,8 @@ export interface CollectionState {
   reappraisal: { id: string; status: string; schemes: { schemeId: string; schemeVersion: number; name: string; eligible: boolean; eligiblePaise: bigint }[]; jewelIds: string[] } | null;
   pendingConversion: { id: string; preparedBy: string; amount: string } | null;
   loan: { id: string; subHead: string } | null;
+  /** The gold sold to MMGC: its purchase (live or completed), if any. */
+  sale: { id: string; ref: string; status: string } | null;
   runners: { id: string; name: string }[];
   backOut: { totalPaise: bigint; paidPaise: bigint; interestPaise: bigint; chargesPaise: bigint; days: number } | null;
   moneyAtRiskOpen: boolean;
@@ -50,6 +52,8 @@ export async function collectionState(db: DbOrTx, actor: Actor, takeoverId: stri
     reappraisal: a ? { id: a.id, status: a.status, jewelIds: jewelRows.map((j) => j.id), schemes: elig.filter((x) => ownSchemes.has(x.schemeId)).map((s) => ({ ...s, eligiblePaise: BigInt(s.eligiblePaise) })) } : null,
     pendingConversion: conv && p?.preparedBy ? { id: conv.id, preparedBy: p.preparedBy, amount: p.amount ?? '' } : null,
     loan: done ?? null,
+    sale: (await db.select({ id: goldPurchases.id, ref: goldPurchases.ref, status: goldPurchases.status }).from(goldPurchases)
+      .where(and(eq(goldPurchases.takeoverId, t.id), ne(goldPurchases.status, 'CANCELLED'))).limit(1))[0] ?? null,
     backOut: t.status === 'BACKED_OUT' ? await backOutDue(db, t.id) : null,
     moneyAtRiskOpen: mr?.status === 'OPEN',
     requests: reqRows.filter((r) => !r.withdrawnAt).map((r) => {

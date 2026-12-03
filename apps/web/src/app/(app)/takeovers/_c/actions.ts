@@ -5,7 +5,7 @@ import { getTranslations } from 'next-intl/server';
 import { parseRupees } from '@mmgc/domain';
 import { ValidationError } from '@mmgc/platform';
 import {
-  acceptCollectionDifference, completeCollectionDifference, completeTakeoverLoss, confirmConversion, convertToLoan, recordBackOut, requestShortfallException,
+  acceptCollectionDifference, completeCollectionDifference, completeTakeoverLoss, confirmConversion, convertToLoan, convertToSale, recordBackOut, requestShortfallException,
   requestTakeoverLoss, startCollection, startReappraisal,
 } from '@mmgc/takeovers';
 import type { ActionState } from '@/lib/action-state';
@@ -40,6 +40,16 @@ export async function convertToLoanAction(_p: ActionState, fd: FormData): Promis
     });
     refresh(str(fd, 'takeoverId'));
     return msg('prepared');
+  });
+}
+
+/** The whole re-appraised gold sold to MMGC: starts its gold purchase (consent, approval and payout on the purchase screen). */
+export async function convertToSaleAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: 'takeover.convert', idempotency: { form: fd, action: 'takeover.convert.sale' } }, async (u, db) => {
+    await convertToSale(db, u.actor, { takeoverId: str(fd, 'takeoverId'), appraisalId: str(fd, 'appraisalId'), jewelIds: str(fd, 'jewelIds').split(',') });
+    refresh(str(fd, 'takeoverId'));
+    revalidatePath('/purchases');
+    return msg('saleStarted');
   });
 }
 

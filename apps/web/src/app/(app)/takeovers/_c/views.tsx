@@ -8,7 +8,7 @@ import { Button, Field, Input, Select } from '@mmgc/ui';
 import { ActionForm, ConfirmForm } from '@/components/takeover-forms';
 import { IDEMPOTENCY_FIELD, newIdempotencyKey } from '@/lib/idempotency';
 import {
-  acceptDifferenceAction, applyApprovalAction, backOutAction, confirmConversionAction, convertToLoanAction, requestLossAction, shortfallAction, startCollectionAction,
+  acceptDifferenceAction, applyApprovalAction, backOutAction, confirmConversionAction, convertToLoanAction, convertToSaleAction, requestLossAction, shortfallAction, startCollectionAction,
   startReappraisalAction,
 } from './actions';
 
@@ -91,6 +91,15 @@ export function ConvertToLoan({ takeoverId, appraisalId, jewelIds, schemes }: { 
         </Field>
       )}
     </ActionForm>
+  );
+}
+
+export function ConvertToSale({ takeoverId, appraisalId, jewelIds }: { takeoverId: string; appraisalId: string; jewelIds: string[] }) {
+  const t = useTranslations('takeoverConversion.sale');
+  return (
+    <ConfirmForm action={convertToSaleAction} hidden={{ takeoverId, appraisalId, jewelIds: jewelIds.join(',') }} variant="secondary" label={t('submit')} confirmLabel={t('yes')} resetKey={appraisalId}>
+      <p className="text-sm text-muted">{t('hint')}</p>
+    </ConfirmForm>
   );
 }
 

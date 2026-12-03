@@ -8,7 +8,7 @@ import { can, type Actor } from '@mmgc/platform';
 import { collectionState } from '@mmgc/takeovers';
 import { Alert, Badge, Card, CardBody, CardHeader } from '@mmgc/ui';
 import { getDb } from '@/server/db';
-import { AcceptDifference, ApplyApproval, AskShortfall, BackOut, CollectForm, ConfirmConversion, ConvertToLoan, RecordLoss, SendRunner, StartReappraisal } from '../_c/views';
+import { AcceptDifference, ApplyApproval, AskShortfall, BackOut, CollectForm, ConfirmConversion, ConvertToLoan, ConvertToSale, RecordLoss, SendRunner, StartReappraisal } from '../_c/views';
 
 export async function CollectionConversion({ actor, takeoverId }: { actor: Actor; takeoverId: string }) {
   const s = await collectionState(getDb(), actor, takeoverId);
@@ -35,6 +35,12 @@ export async function CollectionConversion({ actor, takeoverId }: { actor: Actor
         {s.status === 'COLLECTED' && !s.reappraisal && !s.lot?.frozen && mayConvert && <StartReappraisal takeoverId={takeoverId} appraisers={opts(s.appraisers)} />}
         {s.reappraisal && s.reappraisal.status === 'DRAFT' && (
           <p className="text-sm">{t('reappraisalOpen')} <Link className="underline" href={`/appraisals/${s.reappraisal.id}`}>{t('openAppraisal')}</Link></p>
+        )}
+        {s.reappraisal?.status === 'COMPLETED' && !s.pendingConversion && !s.loan && !s.sale && mayConvert && (
+          <ConvertToSale takeoverId={takeoverId} appraisalId={s.reappraisal.id} jewelIds={s.reappraisal.jewelIds} />
+        )}
+        {s.sale && (
+          <p className="text-sm">{t(s.sale.status === 'COMPLETED' ? 'sale.sold' : 'sale.inProgress')} <Link className="font-mono underline" href={`/purchases/${s.sale.id}`}>{s.sale.ref}</Link></p>
         )}
         {s.reappraisal?.status === 'COMPLETED' && !s.pendingConversion && !s.loan && mayConvert && (
           <ConvertToLoan takeoverId={takeoverId} appraisalId={s.reappraisal.id} jewelIds={s.reappraisal.jewelIds}
