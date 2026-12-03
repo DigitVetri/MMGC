@@ -18,7 +18,8 @@ test('an MD changes LTV bands; it is versioned and audited', async ({ page }) =>
   const before = await versionOf(card);
   await card.getByLabel('Safe below (%)').fill('85');
   await card.getByLabel('Watch below (%)').fill('95');
-  await card.getByLabel('High below (%) — Critical above').fill('110');
+  await card.getByLabel('High below (%)', { exact: true }).fill('100');
+  await card.getByLabel('Critical below (%) — High critical above').fill('110');
   await card.getByLabel('Reason for this change').fill('Align with proposal');
   await card.getByRole('button', { name: 'Save' }).click();
   await expect(card.getByText('Saved as a new version.')).toBeVisible();

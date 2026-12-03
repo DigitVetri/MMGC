@@ -16,26 +16,26 @@ afterAll(async () => { await t.drop(); });
 
 describe('settings', () => {
   it('returns defaults before anything is saved', async () => {
-    expect(await getSetting(t.db, 'ltv.bands')).toEqual({ safeBelowBps: 9000, watchBelowBps: 10000, highBelowBps: 12000 });
+    expect(await getSetting(t.db, 'ltv.bands')).toEqual({ safeBelowBps: 9000, watchBelowBps: 10000, highBelowBps: 10500, criticalBelowBps: 11000 });
     expect((await getSetting(t.db, 'gold.purities')).map((p) => p.ppt)).toEqual([999, 916, 750]);
   });
 
   it('saves a new version, audits before/after and keeps history', async () => {
-    const r = await updateSetting(t.db, md.actor, 'ltv.bands', { safeBelowBps: 8500, watchBelowBps: 9000, highBelowBps: 9500 }, 'Proposal bands');
+    const r = await updateSetting(t.db, md.actor, 'ltv.bands', { safeBelowBps: 8500, watchBelowBps: 9000, highBelowBps: 9500, criticalBelowBps: 9800 }, 'Proposal bands');
     expect(r.version).toBe(1);
-    await updateSetting(t.db, md.actor, 'ltv.bands', { safeBelowBps: 9000, watchBelowBps: 10000, highBelowBps: 12000 });
+    await updateSetting(t.db, md.actor, 'ltv.bands', { safeBelowBps: 9000, watchBelowBps: 10000, highBelowBps: 10500, criticalBelowBps: 11000 });
     expect((await getSetting(t.db, 'ltv.bands')).safeBelowBps).toBe(9000);
     const hist = await settingHistory(t.db, 'ltv.bands');
     expect(hist.map((h) => h.version)).toEqual([2, 1]);
     expect(hist[0]!.createdByName).toBe('Senthil MD');
     const audit = await listAudit(t.db, { entityType: 'setting', entityId: 'ltv.bands' });
     expect(audit[1]!.reason).toBe('Proposal bands');
-    expect(audit[1]!.before).toEqual({ safeBelowBps: 9000, watchBelowBps: 10000, highBelowBps: 12000 });
+    expect(audit[1]!.before).toEqual({ safeBelowBps: 9000, watchBelowBps: 10000, highBelowBps: 10500, criticalBelowBps: 11000 });
     expect((await listSettings(t.db)).find((s) => s.key === 'ltv.bands')?.version).toBe(2);
   });
 
   it('validates values', async () => {
-    await expect(updateSetting(t.db, md.actor, 'ltv.bands', { safeBelowBps: 9000, watchBelowBps: 8000, highBelowBps: 12000 })).rejects.toThrow(ValidationError);
+    await expect(updateSetting(t.db, md.actor, 'ltv.bands', { safeBelowBps: 9000, watchBelowBps: 8000, highBelowBps: 10500, criticalBelowBps: 11000 })).rejects.toThrow(ValidationError);
     await expect(updateSetting(t.db, md.actor, 'whatsapp.templates', { reminder: 'Dear {name}, pay {amount} now please' })).rejects.toThrow(ValidationError);
     await expect(updateSetting(t.db, md.actor, 'cash.limits', { receiptBlockAtPaise: '-5', loanCashBlockAtPaise: '2000000' })).rejects.toThrow(ValidationError);
     await expect(
@@ -118,9 +118,9 @@ describe('settings', () => {
     await t.db.insert(settings).values({ key: 'ltv.bands', version: 50, value: { nonsense: true }, createdBy: md.actor.staffId });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
-      expect(await getSetting(t.db, 'ltv.bands')).toEqual({ safeBelowBps: 9000, watchBelowBps: 10000, highBelowBps: 12000 });
+      expect(await getSetting(t.db, 'ltv.bands')).toEqual({ safeBelowBps: 9000, watchBelowBps: 10000, highBelowBps: 10500, criticalBelowBps: 11000 });
       const l = (await listSettings(t.db)).find((s) => s.key === 'ltv.bands')!;
-      expect(l.value).toEqual({ safeBelowBps: 9000, watchBelowBps: 10000, highBelowBps: 12000 });
+      expect(l.value).toEqual({ safeBelowBps: 9000, watchBelowBps: 10000, highBelowBps: 10500, criticalBelowBps: 11000 });
       expect(l.version).toBe(50);
       expect(warn).toHaveBeenCalled();
       expect(JSON.stringify(warn.mock.calls)).not.toContain('nonsense');
