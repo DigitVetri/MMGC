@@ -18,7 +18,8 @@ import { requestOverpayApproval } from './shortfall';
 import { decideStep } from '@mmgc/workflow';
 import { setBankAccountUnavailable } from './bank-accounts';
 import { moneyAtRiskTile } from './money-at-risk';
-import { runMoneyAtRiskWatch } from './money-at-risk-watch';
+import { raiseApprovalLapses, runMoneyAtRiskWatch } from './money-at-risk-watch';
+import { actionItems } from '@mmgc/db';
 
 let t: TestDb;
 let ops: TestStaff; let oh: TestStaff; let md: TestStaff; let acc1: TestStaff; let acc2: TestStaff;
@@ -61,6 +62,10 @@ describe('track B main path', () => {
       lines: [{ lenderLoanId: l1.lenderLoanId, approved: true }, { lenderLoanId: l2.lenderLoanId, approved: false }] });
     expect(decided).toEqual({ approved: 1, rejected: 1 });
     expect((await t.db.select().from(takeovers).where(eq(takeovers.id, takeoverId)))[0]!.status).toBe('APPROVED');
+    // DV 5.072: no lender paid within the validity → the OH is told once (not before; not twice).
+    expect(await raiseApprovalLapses(t.db, new Date(), 1)).toBe(0);
+    expect(await raiseApprovalLapses(t.db, new Date(Date.now() + 2 * 86_400_000), 1)).toBe(1);
+    expect(await raiseApprovalLapses(t.db, new Date(Date.now() + 3 * 86_400_000), 1)).toBe(0);
 
     const x = await addBankAccount(t.db, md.actor, { name: 'Bank X', bankName: 'SBI', last4: '1111' });
     const y = await addBankAccount(t.db, md.actor, { name: 'Bank Y', bankName: 'HDFC', last4: '2222' });
@@ -105,8 +110,12 @@ describe('track B main path', () => {
 
     const later = new Date(Date.now() + 30 * 3_600_000);
     const w1 = await runMoneyAtRiskWatch(t.db, later);
-    expect(w1.raised).toBe(1);
+    // The escalation, and DV 5.100's lender delay to the MDs (gold not collected 30 h after payment).
+    expect(w1.raised).toBe(2);
     expect((await runMoneyAtRiskWatch(t.db, later)).raised).toBe(0);
+    const kinds = (await t.db.select({ kind: actionItems.kind }).from(actionItems).where(eq(actionItems.entityId, takeoverId))).map((a) => a.kind);
+    expect(kinds).toContain('takeover.lenderDelay');
+    expect(kinds).not.toContain('takeover.lawyerLetter');
     const [m2] = await t.db.select().from(moneyAtRisk).where(eq(moneyAtRisk.takeoverId, takeoverId));
     expect(m2!.escalationLevel).toBe(3);
 
