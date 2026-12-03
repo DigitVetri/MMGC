@@ -160,6 +160,7 @@ export const PERMISSIONS = [
   'pledges.notice.decide',
   'pledges.opening.differences',
   'pledges.opening.signoff',
+  'pledges.optimiser',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -371,6 +372,8 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   'pledges.notice.decide': ['MD'],
   'pledges.opening.differences': ['OH'],
   'pledges.opening.signoff': ['MD'],
+  /** Stage 7 · C (DV 7.163): ask the optimiser for a plan; dismiss a recommendation with a reason. */
+  'pledges.optimiser': ['BANKER', 'OH', 'MD'],
   'ipm.manage': ['BANKER'],
   'ipm.stop': ['MD', 'OH'],
   'ipm.kyc.verify': ['COMPLIANCE'],

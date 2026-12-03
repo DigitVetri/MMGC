@@ -989,3 +989,28 @@ export function PledgeOperationsForm({ value, meta }: { value: { memberStatement
     </Shell>
   );
 }
+
+/** Stage 7 · C: the pledge optimiser (DigitalVetri defaults DV 7.055, 7.088–7.092, 7.161, 7.162; the bank reserve is MMGC's). */
+export function OptimiserRulesForm({ value, meta }: { value: { bufferBps: number; unknownValuationBps: number; closingSoonDays: number; plansShown: number; minMonthlySavingPaise: string; suggestMoves: boolean; keepInBankPaise: string | null } | null; meta: SettingMeta }) {
+  const t = useTranslations('funding.settings');
+  const toPaise = (v: string) => { const [r, p = ''] = v.trim().split('.'); return (BigInt(r || '0') * 100n + BigInt((p + '00').slice(0, 2))).toString(); };
+  const fromPaise = (v: string) => `${BigInt(v) / 100n}`;
+  const build = (fd: FormData) => ({
+    bufferBps: Math.round(Number(s(fd, 'buffer')) * 100), unknownValuationBps: Math.round(Number(s(fd, 'unknown')) * 100), closingSoonDays: Number(s(fd, 'soon')),
+    plansShown: Number(s(fd, 'plans')), minMonthlySavingPaise: toPaise(s(fd, 'minSaving')), suggestMoves: s(fd, 'suggestMoves') === 'true',
+    keepInBankPaise: s(fd, 'keep').trim() === '' ? null : toPaise(s(fd, 'keep')),
+  });
+  return (
+    <Shell settingKey="optimiser.rules" meta={meta} build={build}>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Field label={t('optBuffer')} htmlFor="or-buffer"><Input id="or-buffer" name="buffer" inputMode="decimal" required defaultValue={value ? String(value.bufferBps / 100) : ''} /></Field>
+        <Field label={t('optUnknown')} htmlFor="or-unknown"><Input id="or-unknown" name="unknown" inputMode="decimal" required defaultValue={value ? String(value.unknownValuationBps / 100) : ''} /></Field>
+        <Field label={t('optSoon')} htmlFor="or-soon"><Input id="or-soon" name="soon" type="number" min={0} max={365} required defaultValue={value?.closingSoonDays ?? ''} /></Field>
+        <Field label={t('optPlans')} htmlFor="or-plans"><Input id="or-plans" name="plans" type="number" min={1} max={5} required defaultValue={value?.plansShown ?? ''} /></Field>
+        <Field label={t('optMinSaving')} htmlFor="or-min"><Input id="or-min" name="minSaving" inputMode="decimal" required defaultValue={value ? fromPaise(value.minMonthlySavingPaise) : ''} /></Field>
+        <Field label={t('optKeep')} htmlFor="or-keep" hint={t('optKeepHint')}><Input id="or-keep" name="keep" inputMode="decimal" defaultValue={value?.keepInBankPaise ? fromPaise(value.keepInBankPaise) : ''} /></Field>
+      </div>
+      <Radios name="suggestMoves" options={['true', 'false']} value={value === null ? undefined : String(value.suggestMoves)} label={t('suggestMoves')} t={t as never} />
+    </Shell>
+  );
+}

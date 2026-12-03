@@ -9,7 +9,7 @@ import { GeoField, type RunnerLocationRule } from '../custody/_components/geo-fi
 import { ActionForm, UploadField } from './forms';
 import {
   acceptPledgeGapAction, applyPledgeApprovalAction, applyPledgeReleaseAction, cancelPledgeAction, confirmPledgeMoneyAction, confirmPledgeReceiptAction,
-  confirmPledgeReleasePaymentAction, proposePledgeAction, readPledgeReceiptAction, recordPledgeReceiptAction, recordPledgeReleasePaymentAction, requestPledgeReleaseAction,
+  confirmPledgeReleasePaymentAction, dismissRecommendationAction, proposePledgeAction, readPledgeReceiptAction, recordPledgeReceiptAction, recordPledgeReleasePaymentAction, requestPledgeReleaseAction,
   startPledgeCollectionAction, startPledgeDeliveryAction,
   confirmPledgeInterestAction, confirmPledgeRenewalAction, decideMarginCallAction, recordInstitutionNoticeAction, recordPledgeInterestAction, recordPledgeRenewalAction,
   resolvePledgeNoticeAction, setPledgeDuePlanAction,
@@ -22,25 +22,29 @@ type Opt = { id: string; label: string };
 const Reason = ({ id, label }: { id: string; label: string }) => (
   <Field label={label} htmlFor={id}><Textarea id={id} name="reason" rows={2} minLength={3} maxLength={500} required /></Field>
 );
-const Pick = ({ id, name, label, options }: { id: string; name: string; label: string; options: Opt[] }) => (
+const Pick = ({ id, name, label, options, value = '' }: { id: string; name: string; label: string; options: Opt[]; value?: string }) => (
   <Field label={label} htmlFor={id}>
-    <Select id={id} name={name} required defaultValue="">
+    <Select id={id} name={name} required defaultValue={value}>
       <option value="" disabled>—</option>
       {options.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
     </Select>
   </Field>
 );
 
-export function ProposePledgeForm({ members, institutionBranches, lots }: {
+export interface PledgePrefill { memberId: string; institutionBranchId: string; lotIds: string[]; amountRupees: string; tenureDays: number }
+
+export function ProposePledgeForm({ members, institutionBranches, lots, prefill }: {
   members: Opt[]; institutionBranches: (Opt & { tenures: number[] })[]; lots: (Opt & { branch: string })[];
+  /** Stage 7 · C: a plan chosen on the optimiser opens the form filled in (the Banker still checks and proposes). */
+  prefill?: PledgePrefill | null;
 }) {
   const t = useTranslations('funding.pledge');
-  const [ib, setIb] = useState('');
+  const [ib, setIb] = useState(prefill?.institutionBranchId ?? '');
   const tenures = institutionBranches.find((x) => x.id === ib)?.tenures ?? [];
   return (
     <ActionForm action={proposePledgeAction} hidden={{}} submit={t('propose')}>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Pick id="pp-member" name="memberId" label={t('member')} options={members} />
+        <Pick id="pp-member" name="memberId" label={t('member')} options={members} value={prefill?.memberId} />
         <Field label={t('institution')} htmlFor="pp-ib">
           <Select id="pp-ib" name="institutionBranchId" required value={ib} onChange={(e) => setIb(e.target.value)}>
             <option value="" disabled>—</option>
@@ -53,15 +57,15 @@ export function ProposePledgeForm({ members, institutionBranches, lots }: {
         <div className="max-h-72 space-y-1 overflow-y-auto rounded-lg border border-line p-2">
           {lots.map((l) => (
             <label key={l.id} className="flex min-h-11 items-center gap-2 text-sm">
-              <input type="checkbox" name="lotId" value={l.id} className="size-5" /> {l.label}
+              <input type="checkbox" name="lotId" value={l.id} defaultChecked={prefill?.lotIds.includes(l.id)} className="size-5" /> {l.label}
             </label>
           ))}
         </div>
       </fieldset>
       <div className="grid gap-4 sm:grid-cols-3">
-        <Field label={t('amount')} htmlFor="pp-amount"><Input id="pp-amount" name="amount" inputMode="decimal" required /></Field>
+        <Field label={t('amount')} htmlFor="pp-amount"><Input id="pp-amount" name="amount" inputMode="decimal" required defaultValue={prefill?.amountRupees} /></Field>
         <Field label={t('tenure')} htmlFor="pp-tenure">
-          <Select id="pp-tenure" name="tenureDays" required defaultValue="">
+          <Select id="pp-tenure" name="tenureDays" required defaultValue={prefill ? String(prefill.tenureDays) : ''}>
             <option value="" disabled>—</option>
             {tenures.map((d) => <option key={d} value={d}>{d}</option>)}
           </Select>
@@ -491,5 +495,19 @@ export function ComplaintStepForm({ pledgeId, complaintId, step, today }: { pled
       {step === 'send' && <Field label={t('sentOn')} htmlFor={`cs-${complaintId}`}><Input id={`cs-${complaintId}`} name="sentOn" type="date" max={today} defaultValue={today} required /></Field>}
       {step === 'resolve' && <Field label={t('resolution')} htmlFor={`cv-${complaintId}`}><Textarea id={`cv-${complaintId}`} name="resolution" rows={2} minLength={3} maxLength={1000} required /></Field>}
     </ActionForm>
+  );
+}
+
+export function DismissRecommendationForm({ recommendationId }: { recommendationId: string }) {
+  const t = useTranslations('funding.optimiser');
+  return (
+    <details>
+      <summary className="cursor-pointer text-xs">{t('dismiss')}</summary>
+      <div className="pt-2">
+        <ActionForm action={dismissRecommendationAction} hidden={{ recommendationId }} submit={t('dismissSubmit')} variant="secondary">
+          <Reason id={`dr-${recommendationId}`} label={t('dismissReason')} />
+        </ActionForm>
+      </div>
+    </details>
   );
 }

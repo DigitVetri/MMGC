@@ -14,7 +14,7 @@ import {
 } from '@mmgc/db';
 import {
   MARGIN_CALL_OPTIONS, PLEDGE_APPROVAL_LAPSE_DAYS, PLEDGE_DUE_PLANS, addDays, geoSchema, marginCallDeadline, pledgeAmountGap, pledgeDueStage, pledgeInterestOwed,
-  pledgeRateOf, pledgeRefOf, pledgeWorkingDueDate, type PledgeInterestMethod, type PledgeStatus, type RateCardTerms,
+  pledgeGoldViolations, pledgeRateOf, pledgeTermViolations, pledgeRefOf, pledgeWorkingDueDate, type PledgeInterestMethod, type PledgeStatus, type RateCardTerms,
 } from '@mmgc/domain';
 import { registerPledgeCustodyRecorder, registerReleaseGate, startHandover, weighingTolerance, type ReleaseAuthorisation } from '@mmgc/custody';
 import { ensureAccount, post } from '@mmgc/ledger';
@@ -65,7 +65,7 @@ async function event(tx: DbOrTx, actor: Actor | null, pledgeId: string, kind: (t
 }
 
 /** The amount open on a member's pledges (proposed through releasing), in all or one institution. */
-async function memberOpenPaise(tx: DbOrTx, memberId: string, institutionId?: string): Promise<bigint> {
+export async function memberOpenPaise(tx: DbOrTx, memberId: string, institutionId?: string): Promise<bigint> {
   const [r] = await tx.select({ s: sql<string>`coalesce(sum(coalesce(${pledges.receivedPaise}, ${pledges.amountPaise})), 0)` }).from(pledges)
     .innerJoin(institutionBranches, eq(institutionBranches.id, pledges.institutionBranchId))
     .where(and(eq(pledges.memberId, memberId), inArray(pledges.status, [...OPEN_STATUSES]), institutionId ? eq(institutionBranches.institutionId, institutionId) : undefined));
@@ -119,16 +119,14 @@ export async function assertPledgeAllowed(tx: Tx, actor: Actor, inp: z.output<ty
   if (!card) throw new ValidationError(`${ib.i.name} (${ib.b.name}) has no approved rate card in force.`, { institutionBranchId: 'Ask an MD to approve its rate card' });
   const t: RateCardTerms = card.terms;
   const amount = BigInt(inp.amountPaise);
-  if (amount < BigInt(t.minPerPledgePaise)) throw new ValidationError('Below the institution\'s minimum per pledge.', { amountPaise: 'Below the minimum' });
-  if (t.maxPerPledgePaise !== null && amount > BigInt(t.maxPerPledgePaise)) throw new ValidationError('Above the institution\'s maximum per pledge.', { amountPaise: 'Above the maximum' });
-  if (!t.tenuresDays.includes(inp.tenureDays)) throw new ValidationError(`The institution lends for ${t.tenuresDays.join(' / ')} days.`, { tenureDays: 'Choose one of its tenures' });
-  if (t.perPersonCapPaise !== null && await memberOpenPaise(tx, m.id, ib.i.id) + amount > BigInt(t.perPersonCapPaise)) {
-    throw new ValidationError(`${ib.i.name} lends at most its per-person cap to ${m.fullName}.`, { amountPaise: 'Above the institution\'s per-person cap' });
-  }
-  if (await memberOpenPaise(tx, m.id) + amount > m.outstandingCapPaise) throw new ValidationError(`Above ${m.fullName}'s total limit.`, { amountPaise: 'Above the member\'s limit' });
-  if (await memberOpenPaise(tx, m.id, ib.i.id) + amount > (m.perInstitutionCapPaise ?? 0n)) {
-    throw new ValidationError(`Above ${m.fullName}'s limit with ${ib.i.name}.`, { amountPaise: 'Above the member\'s limit there' });
-  }
+  // The amount / tenure rules — the same pure checker the optimiser plans with (Stage 7 · C).
+  const openThere = await memberOpenPaise(tx, m.id, ib.i.id);
+  const ruleBase = {
+    memberHeadroomPaise: m.outstandingCapPaise - await memberOpenPaise(tx, m.id), memberInstitutionHeadroomPaise: (m.perInstitutionCapPaise ?? 0n) - openThere,
+    memberOpenWithInstitutionPaise: openThere, terms: t, maxCustomersPerPledge: limits.maxCustomersPerPledge, names: { member: m.fullName, institution: ib.i.name },
+  };
+  const termIssue = pledgeTermViolations(amount, inp.tenureDays, { ...ruleBase, consent: 'AGREEMENT_COVERS', consentedCustomerIds: new Set(), cap: { mode: 'NO_CAP' } })[0];
+  if (termIssue) throw new ValidationError(termIssue.message, { [termIssue.field]: termIssue.fieldMessage });
 
   // The lots: whole lots, one MMGC branch, in MMGC's hands.
   const ids = [...new Set(inp.lotIds)];
@@ -160,32 +158,22 @@ export async function assertPledgeAllowed(tx: Tx, actor: Actor, inp: z.output<ty
     }
   }
   const customerIds = [...new Set(picks.flatMap((p) => (p.customerId ? [p.customerId] : [])))];
-  if (customerIds.length > limits.maxCustomersPerPledge) {
-    throw new ValidationError(`At most ${limits.maxCustomersPerPledge} customers' gold in one pledge.`, { lotIds: 'Fewer customers' });
-  }
-  if (customerIds.length) {
-    const consent = await getRequiredSetting(tx, 'pledging.consentRule');
-    if (consent.customerLots === 'NEVER') throw new ValidationError('Customers\' gold is not pledged (Settings: pledge consent). Choose MMGC\'s own stock.', { lotIds: 'Own stock only' });
-    if (consent.customerLots === 'SEPARATE_CONSENT') {
-      const withConsent = await tx.selectDistinct({ c: documents.customerId }).from(documents)
-        .where(and(inArray(documents.customerId, customerIds), eq(documents.category, 'PLEDGE'), eq(documents.verificationStatus, 'VERIFIED'), isNull(documents.supersededAt)));
-      const missing = customerIds.filter((c) => !withConsent.some((w) => w.c === c));
-      if (missing.length) {
-        const names = await tx.select({ n: customers.fullName }).from(customers).where(inArray(customers.id, missing));
-        throw new ValidationError(`No verified pledge consent on file for ${names.map((x) => x.n).join(', ')}.`, { lotIds: 'Consent needed' });
-      }
+  if (branchIds.size === 1) {
+    // The gold rules — the same pure checker the optimiser plans with (Stage 7 · C).
+    const consent = customerIds.length ? await getRequiredSetting(tx, 'pledging.consentRule') : { customerLots: 'AGREEMENT_COVERS' as const };
+    const cap = customerIds.length && consent.customerLots !== 'NEVER' ? await getRequiredSetting(tx, 'pledging.capVsCustomerDues') : { mode: 'NO_CAP' as const };
+    const consented = consent.customerLots === 'SEPARATE_CONSENT' ? new Set((await tx.selectDistinct({ c: documents.customerId }).from(documents)
+      .where(and(inArray(documents.customerId, customerIds), eq(documents.category, 'PLEDGE'), eq(documents.verificationStatus, 'VERIFIED'), isNull(documents.supersededAt))))
+      .flatMap((w) => (w.c ? [w.c] : []))) : new Set<string>();
+    const names = consent.customerLots === 'SEPARATE_CONSENT' && customerIds.length
+      ? new Map((await tx.select({ id: customers.id, n: customers.fullName }).from(customers).where(inArray(customers.id, customerIds))).map((x) => [x.id, x.n])) : undefined;
+    const ruleLots = [];
+    for (const p of picks) {
+      ruleLots.push({ lotId: p.lotId, lotNo: p.lotNo, branchId, customerId: p.customerId, netMg: p.netMg,
+        owedPaise: p.loanId && cap.mode !== 'NO_CAP' ? (await loanDues(tx, p.loanId, today)).totalOutstandingPaise : 0n });
     }
-    const cap = await getRequiredSetting(tx, 'pledging.capVsCustomerDues');
-    if (cap.mode !== 'NO_CAP') {
-      let owed = 0n;
-      for (const p of picks) if (p.loanId) owed += (await loanDues(tx, p.loanId, today)).totalOutstandingPaise;
-      const totalNet = picks.reduce((s, p) => s + BigInt(p.netMg), 0n);
-      const customerNet = picks.reduce((s, p) => s + (p.customerId ? BigInt(p.netMg) : 0n), 0n);
-      // The part of the amount on customers' gold, by net weight (own stock carries the rest).
-      const onCustomers = (amount * customerNet + totalNet - 1n) / totalNet;
-      const allowed = cap.mode === 'NEVER_MORE_THAN_OWED' ? owed : (owed * BigInt(cap.percentBps)) / 10_000n;
-      if (onCustomers > allowed) throw new ValidationError('More than the cap against what these customers owe (Settings: pledge cap).', { amountPaise: 'Above the cap on customers\' gold' });
-    }
+    const goldIssue = pledgeGoldViolations(amount, ruleLots, { ...ruleBase, consent: consent.customerLots, consentedCustomerIds: consented, cap, names: { ...ruleBase.names, customers: names } })[0];
+    if (goldIssue) throw new ValidationError(goldIssue.message, { [goldIssue.field]: goldIssue.fieldMessage });
   }
   const rate = pledgeRateOf(t.interest.rateBpsPerYear, inp.rateBpsPerYear);
   if (rate.source === 'OVERRIDE' && (inp.rateReason ?? '').trim().length < 3) throw new ValidationError('Say why the rate differs from the rate card.', { rateReason: 'Write a few words' });

@@ -247,6 +247,8 @@ export const ACTION_ITEM_KINDS = {
   'funding.ipmStatementToSend': { manualDone: false },
   'funding.ipmStatementToConfirm': { manualDone: false },
   'funding.ipmStatementDisputed': { manualDone: true },
+  /** C: the morning's new release / move recommendations (DV 7.163) — the Banker reads them and closes it. */
+  'funding.optimiserRecommendations': { manualDone: true },
   /** C: a TAKEOVER_LOSS request waits for the MD(s). */
   'takeover.lossToDecide': { manualDone: false },
   /** C: an approved loss is handed to legal recovery (until Stage 6's openRecoveryCaseFromTakeover). */
@@ -416,5 +418,5 @@ export const STAGE7_ACTION_ITEM_KINDS = [
   'funding.pledgeRenewalToConfirm', 'funding.pledgeNotice', 'funding.pledgeMarginCallToDecide', 'funding.pledgeMarginCallToResolve',
   'funding.pledgeOpeningToConfirm', 'funding.pledgeOpeningDifferences', 'funding.pledgeOpeningToSignOff',
   'funding.pledgePartReleaseToPay', 'funding.pledgePartReleasePaymentToConfirm', 'funding.pledgeComplaint', 'funding.pledgeComplaintLetter', 'funding.pledgeComplaintToSend', 'funding.pledgeComplaintToResolve',
-  'funding.ipmStatementToSend', 'funding.ipmStatementToConfirm', 'funding.ipmStatementDisputed',
+  'funding.ipmStatementToSend', 'funding.ipmStatementToConfirm', 'funding.ipmStatementDisputed', 'funding.optimiserRecommendations',
 ] as const satisfies readonly ActionItemKind[];

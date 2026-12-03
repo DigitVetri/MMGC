@@ -8,6 +8,7 @@ describe('Stage 7 worker jobs', () => {
       ['pledge-accrual', '30 0 * * *'],
       ['pledge-due-watch', '25 * * * *'],
       ['ipm-member-statements', '40 7 1,2 * *'],
+      ['optimiser-refresh', '45 6 * * *'],
     ]);
   });
 });

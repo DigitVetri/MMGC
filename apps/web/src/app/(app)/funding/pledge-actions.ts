@@ -5,7 +5,7 @@ import { redirect } from 'next/navigation';
 import { getTranslations } from 'next-intl/server';
 import { parseRupees } from '@mmgc/domain';
 import {
-  readPledgeReceipt, type PledgeReceiptReader, type PledgeReceiptSuggestion,
+  dismissRecommendation, readPledgeReceipt, type PledgeReceiptReader, type PledgeReceiptSuggestion,
   confirmPledgeInterestPayment, confirmPledgeRenewal, decideMarginCall, recordInstitutionNotice, recordPledgeInterestPayment, recordPledgeRenewal, resolvePledgeNotice,
   setPledgeDuePlan,
   applyPledgePartRelease, approvePledgeComplaintLetter, cancelPledgeChange, confirmPartReleasePayment, raisePledgeComplaint, recordPartReleasePayment,
@@ -268,5 +268,14 @@ export async function readPledgeReceiptAction(pledgeId: string, fileKey: string)
   return gatedAction<PledgeReceiptSuggestion>({ permission: 'pledges.manage', idempotency: false }, async (u, db) => {
     const data = await readPledgeReceipt(db, await getFilesS3(), u.actor, { pledgeId, fileKey }, getAiProvider(db) as unknown as PledgeReceiptReader | null);
     return { data };
+  });
+}
+
+/** Stage 7 · C: not acting on a recommendation, with the reason (DV 7.165). */
+export async function dismissRecommendationAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: 'pledges.optimiser', idempotency: { form: fd, action: 'optimiser.dismiss' } }, async (u, db) => {
+    await dismissRecommendation(db, u.actor, { recommendationId: str(fd, 'recommendationId'), reason: str(fd, 'reason') });
+    revalidatePath('/funding/pledges/optimiser');
+    return { message: (await getTranslations('funding.optimiser'))('dismissed') };
   });
 }
