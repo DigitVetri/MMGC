@@ -21,7 +21,8 @@ const notFound = (what: string) => new NotFoundError(`This ${what} was not found
 // ---------------------------------------------------------------- a hand-over (receive / cancel)
 
 export interface HandoverView {
-  handover: HandoverRow & { toLocationKind: CustodyLocationKind | null; giverPhotoCount: number; cancelReason: string | null };
+  /** partialJewelCount: a part release's hand-back (final review C-3) — those jewels leave, the lot stays; null = whole lot. */
+  handover: HandoverRow & { toLocationKind: CustodyLocationKind | null; giverPhotoCount: number; cancelReason: string | null; partialJewelCount: number | null };
   lot: { id: string; lotNo: string; frozen: boolean; referenceGrossMg: number; referenceNetMg: number; referencePhotoCount: number };
   /** The receiving person may record it now (another person, another phone, the named receiver or their role there). */
   canReceive: boolean;
@@ -64,7 +65,7 @@ export async function getHandoverView(db: DbOrTx, actor: Actor, handoverId: stri
     received = { byName: e?.by ?? null, eventId: h.receiveEventId, differenceMg: e?.d ?? null, at: h.receivedAt };
   }
   return {
-    handover: { ...row!, toLocationKind: toKind, giverPhotoCount: h.giverPhotoKeys.length, cancelReason: h.cancelReason },
+    handover: { ...row!, toLocationKind: toKind, giverPhotoCount: h.giverPhotoKeys.length, cancelReason: h.cancelReason, partialJewelCount: h.jewelIds?.length ?? null },
     lot: {
       id: lot!.id, lotNo: lot!.lotNo, frozen: lot!.frozen, referenceGrossMg: lot!.referenceGrossMg, referenceNetMg: lot!.referenceNetMg,
       referencePhotoCount: lot!.referencePhotoKeys.length,

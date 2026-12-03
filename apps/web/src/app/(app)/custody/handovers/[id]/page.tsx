@@ -66,6 +66,9 @@ export default async function Page({ params, searchParams }: {
             <div className="sm:col-span-2"><dt className="text-muted">{t('lot.referenceGross')}</dt>
               <dd className="tabular-nums">{t('receive.reference', { gross: grams(h.referenceGrossMg), net: grams(h.referenceNetMg) })}</dd></div>
           </dl>
+          {h.partialJewelCount !== null && (
+            <p className="mt-3 text-sm font-medium" data-testid="partial-return">{t('receive.partialReturn', { count: h.partialJewelCount })}</p>
+          )}
           {!pending && v.received && (
             <p className="mt-3 text-sm">
               {t(`receive.done.${h.status as 'RECEIVED'}`, { name: v.received.byName ?? '', at: v.received.at ? istDayTime(v.received.at) : '', diff: diff === null ? '' : signedGrams(diff) })}

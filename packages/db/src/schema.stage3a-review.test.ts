@@ -346,7 +346,7 @@ describe('loans: NATIVE needs a bookable (stored v2) scheme version', () => {
 });
 
 describe('jewels: released once', () => {
-  it('a jewel in a lot may be released once (with the request), nothing else changes', async () => {
+  it('a jewel in a lot is released only with its request and PART_RELEASE lot change, nothing else changes', async () => {
     const a = await appraisal();
     const [j] = await t.db.insert(jewels).values({
       appraisalId: a.id, lineNo: 1, description: 'Ring', category: 'RING', grossMg: 5000, stoneMg: 0, netMg: 5000, testedPurityPpt: 916, purityPpt: 916,
@@ -363,7 +363,8 @@ describe('jewels: released once', () => {
     await expect(t.db.update(jewels).set({ releasedAt: new Date() }).where(eq(jewels.id, j!.id))).rejects.toSatisfy(isCheckViolation);
     await expect(t.db.update(jewels).set({ releasedAt: new Date(), releasedByRequestId: r.id, description: 'x' }).where(eq(jewels.id, j!.id)))
       .rejects.toSatisfy(isRaisedException);
-    await t.db.update(jewels).set({ releasedAt: new Date(), releasedByRequestId: r.id }).where(eq(jewels.id, j!.id));
+    // Final review m-C3: the request alone is not enough — only its PART_RELEASE lot change in the same transaction
+    // releases a jewel (the lending part-release tests release one for real).
     await expect(t.db.update(jewels).set({ releasedAt: new Date(), releasedByRequestId: r.id }).where(eq(jewels.id, j!.id))).rejects.toSatisfy(isRaisedException);
   });
 });

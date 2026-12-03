@@ -260,20 +260,57 @@ export async function freezeLotInTx(tx: Tx, actor: Actor | null, input: FreezeIn
 }
 
 /**
+ * Jewels of the lot released by a part release (3b) that are still physically in it: released_at set and not named by a
+ * received RETURN_TO_CUSTOMER hand-over. While any wait, the lot's reference is already the kept jewels' only (final
+ * review I-8), so only their hand-back may weigh the lot.
+ */
+export async function jewelsWaitingToLeave(tx: DbOrTx, lotId: string): Promise<string[]> {
+  const released = await tx.select({ id: jewels.id }).from(jewels)
+    .where(and(eq(jewels.goldLotId, lotId), sql`${jewels.releasedAt} IS NOT NULL`)).orderBy(asc(jewels.lineNo));
+  if (released.length === 0) return [];
+  const handed = await tx.select({ jewelIds: custodyHandovers.jewelIds }).from(custodyHandovers)
+    .where(and(eq(custodyHandovers.lotId, lotId), eq(custodyHandovers.purpose, 'RETURN_TO_CUSTOMER'), inArray(custodyHandovers.status, ['RECEIVED', 'RECEIVED_FROZEN'])));
+  const gone = new Set(handed.flatMap((h) => h.jewelIds ?? []));
+  return released.map((j) => j.id).filter((id) => !gone.has(id));
+}
+
+const sameSet = (a: readonly string[], b: readonly string[]): boolean => {
+  const x = new Set(a);
+  return x.size === new Set(b).size && b.every((id) => x.has(id));
+};
+
+/**
  * Refuses a move the lot cannot make (call it with the lot locked): RELEASED; a purpose whose stage has not landed
  * (custodyReleaseGate null → "This comes with Stage 3b / 5 / 7"); frozen except a VERIFICATION (the DB also requires the
  * designated OH); a VERIFICATION of a lot that is not frozen; an open hand-over already waiting.
+ *
+ * Final review C-3: a RETURN_TO_CUSTOMER names what leaves (`jewelIds`, null = the whole lot) and the gate must
+ * authorise exactly that. I-8: while part-released jewels wait to be handed back, no other move weighs the lot.
  */
-export async function assertLotMovable(tx: Tx, lot: LockedLot, purpose: HandoverPurpose): Promise<void> {
+export async function assertLotMovable(tx: Tx, lot: LockedLot, purpose: HandoverPurpose, jewelIds: readonly string[] | null = null): Promise<void> {
   if (lot.status === 'RELEASED') throw new ConflictError(`Lot ${lot.lotNo} has been released; it is no longer in custody.`);
   const stage = PURPOSE_STAGE[purpose];
-  if (stage !== '4' && !(await custodyReleaseGate(tx, { lotId: lot.id, purpose, jewelIds: null }))) {
-    throw new ValidationError(`This comes with Stage ${stage}.`);
+  if (stage !== '4') {
+    const auth = await custodyReleaseGate(tx, { lotId: lot.id, purpose, jewelIds });
+    if (!auth) {
+      if (purpose === 'RETURN_TO_CUSTOMER' && (await custodyReleaseGate(tx, { lotId: lot.id, purpose, jewelIds: null }))) {
+        throw new ConflictError(`That is not what may be handed back from lot ${lot.lotNo} now. Open the loan's hand-back page again.`);
+      }
+      throw new ValidationError(`This comes with Stage ${stage}.`);
+    }
+    if (purpose === 'RETURN_TO_CUSTOMER' && (jewelIds === null ? auth.jewelIds !== null : auth.jewelIds === null || !sameSet(auth.jewelIds, jewelIds))) {
+      throw new ConflictError(`That is not what may be handed back from lot ${lot.lotNo} now. Open the loan's hand-back page again.`);
+    }
+  } else if (jewelIds !== null) {
+    throw new ValidationError('Only a hand-back to the customer names jewels.');
   }
   if (lot.frozen && purpose !== 'VERIFICATION') {
     throw new ConflictError(`Lot ${lot.lotNo} is frozen. It moves only to the OH who designated its verification.`);
   }
   if (!lot.frozen && purpose === 'VERIFICATION') throw new ValidationError('Only a frozen lot is handed over for verification.');
+  if (purpose !== 'RETURN_TO_CUSTOMER' && (await jewelsWaitingToLeave(tx, lot.id)).length > 0) {
+    throw new ConflictError(`Lot ${lot.lotNo} has jewels released by a part release that are still waiting to be handed back to the customer. Hand them back first; then the lot can move.`);
+  }
   const [pending] = await tx.select({ ref: custodyHandovers.ref }).from(custodyHandovers)
     .where(and(eq(custodyHandovers.lotId, lot.id), eq(custodyHandovers.status, 'PENDING_RECEIPT')));
   if (pending) throw new ConflictError(`Lot ${lot.lotNo} already has hand-over ${pending.ref} waiting to be received.`);
@@ -323,6 +360,22 @@ const releaseGates: ReleaseGate[] = [];
  */
 export function registerReleaseGate(gate: ReleaseGate): void {
   if (!releaseGates.includes(gate)) releaseGates.push(gate);
+}
+
+/**
+ * Final review C-3: what the later stage records when a RETURN_TO_CUSTOMER of the whole lot is received within
+ * tolerance (3b: the CLOSURE_RELEASE lot change and the lot RELEASED, in the receipt's transaction, the lot locked).
+ */
+export type ReleaseRecorder = (tx: Tx, actor: Actor, input: { lotId: string; handoverId: string; handoverRef: string }) => Promise<void>;
+let releaseRecorder: ReleaseRecorder | null = null;
+/** Registered by the package index next to the gate (this file never imports @mmgc/lending). */
+export function registerReleaseRecorder(fn: ReleaseRecorder): void {
+  releaseRecorder = fn;
+}
+/** Runs the registered recorder; refuses (rolls the receipt back) when none is registered, never leaves the lot half released. */
+export async function recordWholeLotRelease(tx: Tx, actor: Actor, input: { lotId: string; handoverId: string; handoverRef: string }): Promise<void> {
+  if (!releaseRecorder) throw new Error('recordWholeLotRelease: no release recorder is registered (registerReleaseRecorder)');
+  await releaseRecorder(tx, actor, input);
 }
 
 /**

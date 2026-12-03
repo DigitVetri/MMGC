@@ -5,7 +5,7 @@
 // lot / jewels may leave.
 import { z } from 'zod';
 import {
-  and, asc, custodyHandovers, desc, eq, goldLots, inArray, isNotNull, jewels, loanEvents, loans, requests, sql, staff, staffRoles, type DbOrTx, type Tx,
+  and, asc, custodyHandovers, desc, eq, goldLotChanges, goldLots, inArray, isNotNull, jewels, loanEvents, loans, requests, sql, staff, staffRoles, type DbOrTx, type Tx,
 } from '@mmgc/db';
 import { custodyPhotoKeyInput, geoSchema, type HandoverPurpose } from '@mmgc/domain';
 import type { ReleaseAuthorisation } from '@mmgc/custody/kernel';
@@ -83,10 +83,29 @@ export async function servicingReleaseGate(
     const from = waiting.find((w) => asked.every((j) => w.jewelIds.includes(j)));
     return from ? { requestId: from.requestId, jewelIds: asked } : null;
   }
+  // Final review C-3 / I-8: jewels a part release took out go first (the lot's reference is already the kept jewels'),
+  // even when the loan has since been closed; then the whole lot of a loan closed at the counter.
+  const first = waiting[0];
+  if (first) return { requestId: first.requestId, jewelIds: first.jewelIds };
   const last = await lastLoanOfLot(tx, input.lotId);
   if (last && last.status === 'CLOSED' && last.closedByClosure) return { requestId: null, jewelIds: null };
-  const first = waiting[0];
-  return first ? { requestId: first.requestId, jewelIds: first.jewelIds } : null;
+  return null;
+}
+
+/**
+ * Final review C-3 (registered with Stage 4 as its release recorder): the whole lot of a loan closed at the counter was
+ * handed back within tolerance — CLOSURE_RELEASE lot change and the lot RELEASED, in the receipt's transaction (the lot
+ * locked there). The gate has just authorised the whole lot, so the loan is the closed one of this lot.
+ */
+export async function recordServicingRelease(tx: Tx, actor: Actor, input: { lotId: string; handoverId: string; handoverRef: string }): Promise<void> {
+  const last = await lastLoanOfLot(tx, input.lotId);
+  if (!last || last.status !== 'CLOSED' || !last.closedByClosure) throw new ConflictError('This lot’s loan is not closed, so its gold cannot be released.');
+  const [lot] = await tx.select({ status: goldLots.status }).from(goldLots).where(eq(goldLots.id, input.lotId));
+  await tx.insert(goldLotChanges).values({
+    lotId: input.lotId, kind: 'CLOSURE_RELEASE', statusBefore: lot!.status, statusAfter: 'RELEASED', loanFromId: last.id, recordedBy: actor.staffId,
+    reason: `Handed back to the customer (hand-over ${input.handoverRef}); loan closed`,
+  });
+  await tx.update(goldLots).set({ status: 'RELEASED', version: sql`${goldLots.version} + 1` }).where(eq(goldLots.id, input.lotId));
 }
 
 // ---------------------------------------------------------------- the page

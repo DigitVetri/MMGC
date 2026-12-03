@@ -22,7 +22,7 @@ import {
 import {
   checkGeo, isRunnerOnly, isUniqueViolation, uniqueConstraint, mayReceiveAt, nextHandoverRef, pendingForMe, raiseLocationUnavailable, requireDevice, staffInfo,
 } from './a-common';
-import { assertLotMovable, custodySettings, lockLot, partyAtLot, recordCustodyEventInTx } from './core';
+import { assertLotMovable, custodyReleaseGate, custodySettings, lockLot, partyAtLot, recordCustodyEventInTx, recordWholeLotRelease } from './core';
 import { checkTransitCover } from './insurance-check';
 import type { HandoverRow, LockedLot, LotRow, MyHandovers, ReceivedHandover, StartedHandover } from './types';
 
@@ -91,7 +91,7 @@ export async function startHandover(db: DbOrTx, actor: Actor, input: unknown): P
       }
     }
     const lot = await lockLot(tx, v.lotId);
-    await assertLotMovable(tx, lot, v.purpose);
+    await assertLotMovable(tx, lot, v.purpose, v.jewelIds);
     const { from, branchId: fromBranchId } = await giverSide(tx, actor, lot);
     const leg = findHandoverLeg(v.purpose, from.kind, v.to.kind);
     if (!leg) throw new ValidationError('Gold cannot be handed over that way.', { to: 'Choose another receiver' });
@@ -143,7 +143,7 @@ export async function startHandover(db: DbOrTx, actor: Actor, input: unknown): P
         startGeoStatus: geo.geo.status, startGeoLat: geo.geo.status === 'OK' ? geo.geo.lat : null, startGeoLng: geo.geo.status === 'OK' ? geo.geo.lng : null,
         startGeoAccuracyM: geo.geo.status === 'OK' ? geo.geo.accuracyM : null,
         startGeoReason: geo.geo.status === 'DENIED' || geo.geo.status === 'UNAVAILABLE' ? geo.geo.reason : null,
-        giverPhotoKeys: [...v.giverPhotoKeys], referenceGrossMg: lot.referenceGrossMg, referenceNetMg: lot.referenceNetMg,
+        giverPhotoKeys: [...v.giverPhotoKeys], jewelIds: v.jewelIds ? [...v.jewelIds] : null, referenceGrossMg: lot.referenceGrossMg, referenceNetMg: lot.referenceNetMg,
         clientActionId: v.clientActionId, deviceRecordedAt: v.deviceRecordedAt ? new Date(v.deviceRecordedAt) : null,
       }).returning({ id: custodyHandovers.id });
       id = h!.id;
@@ -228,7 +228,8 @@ export async function receiveHandover(db: DbOrTx, actor: Actor, input: unknown):
     // Items first (see the lock-order note at the top): the hand-over's own, the counter ones when the lot leaves the
     // counter, the "put it in a locker" one when it arrives at a counter, the OH's no-location alert.
     await closeHandoverItems(tx, h.id, actor.staffId);
-    if (fromKindOfLocation === 'COUNTER' && toKindOfLocation !== 'COUNTER') {
+    // A part release's hand-back leaves the lot where it is (C-3): its counter items stay.
+    if (!(h.purpose === 'RETURN_TO_CUSTOMER' && h.jewelIds !== null) && fromKindOfLocation === 'COUNTER' && toKindOfLocation !== 'COUNTER') {
       await completeActionItemsByDedupeKey(tx, `custody.toLocker:${lot.id}`, actor.staffId);
       await completeActionItemsByDedupeKey(tx, `custody.counterOverdue:${lot.id}`, actor.staffId);
     }
@@ -240,8 +241,21 @@ export async function receiveHandover(db: DbOrTx, actor: Actor, input: unknown):
     }
     if (geo.alert) await raiseLocationUnavailable(tx, lot, h.id, 'receive');
 
+    // Final review C-3: a hand-back is received only while 3b still authorises exactly what it names (the loan may
+    // have changed since the start: cancel it then).
+    if (h.purpose === 'RETURN_TO_CUSTOMER') {
+      const auth = await custodyReleaseGate(tx, { lotId: lot.id, purpose: h.purpose, jewelIds: h.jewelIds });
+      const exact = auth && (h.jewelIds === null ? auth.jewelIds === null
+        : auth.jewelIds !== null && auth.jewelIds.length === new Set(h.jewelIds).size && h.jewelIds.every((j) => auth.jewelIds!.includes(j)));
+      if (!exact) throw new ConflictError(`Hand-back ${h.ref} is no longer allowed for lot ${lot.lotNo}. The giver must cancel it.`);
+    }
+    const partial = h.purpose === 'RETURN_TO_CUSTOMER' && h.jewelIds !== null;
     const from: CustodyParty = { kind: h.fromKind, locationId: h.fromLocationId, staffId: h.fromStaffId };
-    const to: CustodyParty = { kind: h.toKind, locationId: h.toLocationId, staffId: actor.staffId };
+    // A part release's jewels leave; the lot (the jewels kept) stays where it is with its holder, and the witness weighs
+    // what stays against the lot's reference (already the kept jewels' since the part release).
+    const to: CustodyParty = partial
+      ? (lot.location === 'STAFF' ? { kind: 'STAFF', locationId: null, staffId: lot.holderStaffId } : { kind: 'LOCATION', locationId: lot.locationId, staffId: lot.holderStaffId })
+      : { kind: h.toKind, locationId: h.toLocationId, staffId: actor.staffId };
     const mismatchNote = v.photoMismatch ? v.photoMismatchNote : null;
     const r = await recordCustodyEventInTx(tx, actor, {
       lotId: lot.id, kind: PURPOSE_EVENT_KIND[h.purpose] as 'HANDOVER' | 'VERIFICATION_WEIGH', from, to, weighedGrossMg: v.weighedGrossGrams,
@@ -250,6 +264,11 @@ export async function receiveHandover(db: DbOrTx, actor: Actor, input: unknown):
     });
     // RECEIVED_FROZEN exactly when this weighing did not match (the DB checks the same equivalence).
     const status = !r.withinTolerance || mismatchNote !== null ? 'RECEIVED_FROZEN' as const : 'RECEIVED' as const;
+    // C-3: the whole lot handed back within tolerance is released (3b's CLOSURE_RELEASE lot change, status RELEASED).
+    // A frozen receipt is not: the lot stays recorded with the customer, frozen, for an MD to decide.
+    if (h.purpose === 'RETURN_TO_CUSTOMER' && !partial && status === 'RECEIVED') {
+      await recordWholeLotRelease(tx, actor, { lotId: lot.id, handoverId: h.id, handoverRef: h.ref });
+    }
     await tx.update(custodyHandovers).set({
       status, receivedBy: actor.staffId, receivedDeviceId: deviceId, receivedAt: new Date(), receiveEventId: r.eventId, version: sql`${custodyHandovers.version} + 1`,
     }).where(eq(custodyHandovers.id, h.id));
