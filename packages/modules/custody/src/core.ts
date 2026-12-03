@@ -307,6 +307,7 @@ export async function unfreezeLotInTx(tx: Tx, input: {
   }).where(eq(goldLots.id, input.lotId));
 }
 
+/**
  * Jewels of the lot released by a part release (3b) that are still physically in it: released_at set and not named by a
  * received RETURN_TO_CUSTOMER hand-over. While any wait, the lot's reference is already the kept jewels' only (final
  * review I-8), so only their hand-back may weigh the lot.
