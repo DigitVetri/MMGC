@@ -11,7 +11,8 @@ import { NextResponse } from 'next/server';
 import { getTranslations } from 'next-intl/server';
 import { getAiProvider } from '@mmgc/ai';
 import { DomainError, ValidationError, errorSummary, idempotencyPayloadHash, withIdempotency } from '@mmgc/platform';
-import { RECEIPT_MAX_BYTES, storeLenderAccountProof, storeReceipt, type ReceiptReader } from '@mmgc/takeovers';
+import { RECEIPT_MAX_BYTES, storeLenderAccountProof, storeReceipt, uploadLenderPayoutProof, type ReceiptReader } from '@mmgc/takeovers';
+import { attachPayoutProof } from '@mmgc/lending';
 import { IDEMPOTENCY_FIELD } from '@/lib/idempotency';
 import { getDb } from '@/server/db';
 import { authenticateRoute, getFilesS3 } from '@/server/documents';
@@ -25,8 +26,10 @@ export async function POST(req: Request) {
   const t = await getTranslations('takeovers.receiptRoute');
   const fail = (status: number, message: string) => NextResponse.json({ ok: false, message }, { status });
   if (!isSameOrigin(req)) return fail(403, t('failed'));
-  const proof = new URL(req.url).searchParams.get('purpose') === 'proof';
-  const auth = await authenticateRoute(proof ? 'lenderAccounts.record' : 'takeover.raise');
+  const purpose = new URL(req.url).searchParams.get('purpose');
+  const proof = purpose === 'proof';
+  const payoutProof = purpose === 'payoutProof';
+  const auth = await authenticateRoute(proof ? 'lenderAccounts.record' : payoutProof ? 'takeover.pay.prepare' : 'takeover.raise');
   if (!auth.ok) return fail(auth.status, auth.message);
   const { actor } = auth.user;
   const contentType = req.headers.get('content-type');
@@ -51,6 +54,17 @@ export async function POST(req: Request) {
     const payloadHash = idempotencyPayloadHash(
       [...fd.entries()].map(([name, v]) => [name, typeof v === 'string' ? v : `file:${v.name}:${v.size}:${v.type}`] as const),
     );
+    if (payoutProof) {
+      // Stage 5 B: the preparer's transfer slip of a lender payout — stored, then attached to the prepared payout (one key).
+      const payoutId = String(fd.get('payoutId') ?? '');
+      const version = Number(fd.get('version') ?? '0');
+      const r = await withIdempotency(db, actor, key, 'takeovers.payoutProof', async (tx) => {
+        const { documentId } = await uploadLenderPayoutProof(tx, s3, actor, { payoutId, file: { bytes, mime: file.type, name: file.name } });
+        await attachPayoutProof(tx, actor, { payoutId, expectedVersion: version, proofDocumentId: documentId });
+        return { documentId };
+      }, { payloadHash });
+      return NextResponse.json({ ok: true, documentId: r.documentId });
+    }
     if (proof) {
       const lenderId = String(fd.get('lenderId') ?? '');
       const r = await withIdempotency(db, actor, key, 'takeovers.lenderAccountProof', () => storeLenderAccountProof(s3, actor, { lenderId, file: { bytes, mime: file.type } }), { payloadHash });

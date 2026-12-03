@@ -15,6 +15,8 @@ export async function decideAction(_p: ActionState, fd: FormData): Promise<Actio
   return gatedAction({ permission: 'requests.view', idempotency: { form: fd, action: 'requests.decide' } }, async (user, db) => {
     const t = await getTranslations('workflow.decide');
     const decision = str(fd, 'decision');
+    const req = await getRequest(db, user.actor, str(fd, 'requestId'));
+    if (req.type === 'TAKEOVER' || req.type === 'TAKEOVER_FUNDING') throw new ValidationError('Decide a takeover in its summary: each lender loan is approved or rejected there.');
     await decideStep(db, user.actor, { requestId: str(fd, 'requestId'), expectedVersion: int(fd, 'expectedVersion'), decision, reason: opt(fd, 'reason') });
     revalidatePath('/approvals');
     return { message: decision === 'APPROVE' || decision === 'RETURN' || decision === 'REJECT' ? t(`done.${decision}`) : undefined };
