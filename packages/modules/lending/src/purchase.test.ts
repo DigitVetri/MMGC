@@ -13,7 +13,7 @@ import {
 } from '@mmgc/db';
 import { createTestDb, insertTestScheme, TEST_SCHEME_CONFIG_V2_MMGC, type TestDb } from '@mmgc/db/testing';
 import { accountCode, isBalanced, todayIST } from '@mmgc/domain';
-import { ConflictError, NotFoundError, TwoPersonViolation, ValidationError, ensureBucket, filesBucket, getObjectBytes, s3FromEnv, updateSetting } from '@mmgc/platform';
+import { ConflictError, ForbiddenError, NotFoundError, TwoPersonViolation, ValidationError, ensureBucket, filesBucket, getObjectBytes, s3FromEnv, updateSetting } from '@mmgc/platform';
 import { STAGE3B_TEST_SETTINGS, makeStaff, saveStage3bTestSettings, type TestStaff } from '@mmgc/platform/testing';
 import { addTemplateVersion } from '@mmgc/pdf';
 import { decideStep } from '@mmgc/workflow';
@@ -406,7 +406,7 @@ describe('screen lookups', () => {
     expect((await findPurchaseCustomer(t.db, w.ops.actor, c!.id)).cid).toBe(cid);
     await expect(findPurchaseCustomer(t.db, w.ops.actor, 'not a cid')).rejects.toBeInstanceOf(ValidationError);
     await expect(findPurchaseCustomer(t.db, w.ops.actor, 'CID999999999')).rejects.toBeInstanceOf(NotFoundError);
-    await expect(findPurchaseCustomer(t.db, w.acc1.actor, cid)).rejects.toThrow(); // Accounts cannot start a purchase
+    await expect(findPurchaseCustomer(t.db, w.acc1.actor, cid)).rejects.toBeInstanceOf(ForbiddenError); // Accounts cannot start a purchase (P-I11)
     // A new customer has nothing to sell yet.
     expect(await purchaseSources(t.db, w.ops.actor, c!.id)).toEqual({ appraisals: [], loans: [] });
   });

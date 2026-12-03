@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { actionItems, and, eq, type Tx } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { renderClosureSlip, mmgcLogoPng } from '@mmgc/pdf';
-import { ConflictError, ValidationError } from '@mmgc/platform';
+import { ConflictError, ForbiddenError, ValidationError } from '@mmgc/platform';
 import { decideStep } from '@mmgc/workflow';
 import { requests } from '@mmgc/db';
 import { fakePostPaymentInTx } from './test-support/fake-payment';
@@ -112,7 +112,7 @@ describe('startHandback', () => {
     const items = await t.db.select().from(actionItems).where(and(eq(actionItems.kind, 'closing.pledgeReleaseNeeded'), eq(actionItems.entityId, p.lotId)));
     expect(items).toHaveLength(1);
     // Operations cannot give gold (custody.handover.give).
-    await expect(startHandback(t.db, w.ops.actor, { loanId: a.loanId, witnessStaffId: w.witness.id })).rejects.toThrow();
+    await expect(startHandback(t.db, w.ops.actor, { loanId: a.loanId, witnessStaffId: w.witness.id })).rejects.toBeInstanceOf(ForbiddenError); // P-I11
   });
 });
 

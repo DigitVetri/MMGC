@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { actionItems, auditLog, customerEvents, desc, eq, loanEvents, loans, requests, and } from '@mmgc/db';
 import { TEST_SCHEME_CONFIG_V2_MMGC, createTestDb, insertTestScheme, type TestDb } from '@mmgc/db/testing';
 import { accountCode } from '@mmgc/domain';
-import { SettingNotSetError } from '@mmgc/platform';
+import { ForbiddenError, SettingNotSetError } from '@mmgc/platform';
 import { decideStep } from '@mmgc/workflow';
 import {
   aiSchemeSuggester, assignImportedScheme, assignableSchemes, clearSchemeSuggestionCache, listImportedLoansWithoutScheme, rateMatchSuggestion,
@@ -134,7 +134,7 @@ describe('assigning a scheme to an imported loan', () => {
     await expect(assignImportedScheme(t.db, w.md.actor, { loanId, ...w.scheme, reason: 'Matches the sheet' }))
       .rejects.toMatchObject({ fieldErrors: { openingAnchor: expect.stringContaining('Choose where interest') } });
     // Only an MD may assign.
-    await expect(assignImportedScheme(t.db, w.ops.actor, { loanId, ...w.scheme, openingAnchor: 'AS_OF_DATE', reason: 'Matches the sheet' })).rejects.toThrow();
+    await expect(assignImportedScheme(t.db, w.ops.actor, { loanId, ...w.scheme, openingAnchor: 'AS_OF_DATE', reason: 'Matches the sheet' })).rejects.toBeInstanceOf(ForbiddenError); // P-I11
     expect(await assignImportedScheme(t.db, w.md.actor, { loanId, ...w.scheme, openingAnchor: 'AS_OF_DATE', reason: 'Matches the sheet' })).toEqual({ loanId });
     const [l] = await t.db.select().from(loans).where(eq(loans.id, loanId));
     expect(l).toMatchObject({ schemeId: w.scheme.schemeId, schemeVersion: 1, openingAnchor: 'AS_OF_DATE' });
