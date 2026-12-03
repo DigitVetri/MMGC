@@ -571,3 +571,91 @@ export function WaiverValidityForm({ value, meta }: { value: number; meta: Setti
     </Shell>
   );
 }
+
+const pct = (bps: number | undefined) => (bps === undefined ? '' : String(bps / 100));
+const bpsOf = (fd: FormData, k: string) => Math.round(Number(s(fd, k)) * 100);
+
+/** Stage 6 · E1 (6.131 — required): which band raises a margin call. None preselected. */
+export function MarginCallTriggerForm({ value, meta }: { value: { kind: 'TOP_BAND' | 'TOP_TWO_BANDS' } | { kind: 'LTV_AT_LEAST'; ltvBps: number } | null; meta: SettingMeta }) {
+  const t = useTranslations('marginCalls.settings');
+  const build = (fd: FormData) => (s(fd, 'mcTrigger') === 'LTV_AT_LEAST' ? { kind: 'LTV_AT_LEAST', ltvBps: bpsOf(fd, 'mcTriggerPct') } : { kind: s(fd, 'mcTrigger') });
+  return (
+    <Shell settingKey="marginCall.trigger" meta={meta} build={build}>
+      <fieldset className="space-y-1">
+        <legend className="text-sm font-medium">{t('trigger')}</legend>
+        {value === null && <p className="text-xs text-muted">{t('notSet')}</p>}
+        {(['TOP_BAND', 'TOP_TWO_BANDS', 'LTV_AT_LEAST'] as const).map((k) => (
+          <label key={k} className="flex min-h-11 items-center gap-2 text-sm"><input type="radio" name="mcTrigger" value={k} required defaultChecked={value?.kind === k} /> {t(k)}</label>
+        ))}
+        <Input aria-label={t('LTV_AT_LEAST')} name="mcTriggerPct" inputMode="decimal" className="max-w-32" defaultValue={value?.kind === 'LTV_AT_LEAST' ? pct(value.ltvBps) : ''} />
+      </fieldset>
+    </Shell>
+  );
+}
+
+/** Stage 6 · E1 (6.132 — required): the level a call must bring the loan back below. */
+export function MarginCallCureForm({ value, meta }: { value: { kind: 'SAFE_BAND' } | { kind: 'LTV_BELOW'; ltvBps: number } | null; meta: SettingMeta }) {
+  const t = useTranslations('marginCalls.settings');
+  const build = (fd: FormData) => (s(fd, 'mcCure') === 'LTV_BELOW' ? { kind: 'LTV_BELOW', ltvBps: bpsOf(fd, 'mcCurePct') } : { kind: s(fd, 'mcCure') });
+  return (
+    <Shell settingKey="marginCall.cure" meta={meta} build={build}>
+      <fieldset className="space-y-1">
+        <legend className="text-sm font-medium">{t('cure')}</legend>
+        {value === null && <p className="text-xs text-muted">{t('notSet')}</p>}
+        {(['SAFE_BAND', 'LTV_BELOW'] as const).map((k) => (
+          <label key={k} className="flex min-h-11 items-center gap-2 text-sm"><input type="radio" name="mcCure" value={k} required defaultChecked={value?.kind === k} /> {t(k)}</label>
+        ))}
+        <Input aria-label={t('LTV_BELOW')} name="mcCurePct" inputMode="decimal" className="max-w-32" defaultValue={value?.kind === 'LTV_BELOW' ? pct(value.ltvBps) : ''} />
+      </fieldset>
+    </Shell>
+  );
+}
+
+type MarginTerms = { deadlineDays: number; extension: { by: 'OH' | 'MD'; maxDays: number }; onLapse: { kind: 'SECOND_NOTICE'; days: number } | { kind: 'RECOVERY' } | { kind: 'MD_DECIDES' } };
+/** Stage 6 · E1 (6.135, 6.142–6.144 — required): days, extensions, what follows a missed deadline. */
+export function MarginCallTermsForm({ value, meta }: { value: MarginTerms | null; meta: SettingMeta }) {
+  const t = useTranslations('marginCalls.settings');
+  const build = (fd: FormData) => ({
+    deadlineDays: Number(s(fd, 'mcDays')),
+    extension: { by: s(fd, 'mcExtBy'), maxDays: Number(s(fd, 'mcExtMax')) },
+    onLapse: s(fd, 'mcLapse') === 'SECOND_NOTICE' ? { kind: 'SECOND_NOTICE', days: Number(s(fd, 'mcLapseDays')) } : { kind: s(fd, 'mcLapse') },
+  });
+  return (
+    <Shell settingKey="marginCall.terms" meta={meta} build={build}>
+      {value === null && <p className="text-xs text-muted">{t('notSet')}</p>}
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Field label={t('deadlineDays')} htmlFor="mc-days"><Input id="mc-days" name="mcDays" type="number" min={1} max={90} required defaultValue={value?.deadlineDays ?? ''} /></Field>
+        <Field label={t('extensionBy')} htmlFor="mc-ext-by">
+          <Select id="mc-ext-by" name="mcExtBy" required defaultValue={value?.extension.by ?? ''}>
+            <option value="" disabled>{t('choose')}</option><option value="OH">{t('OH')}</option><option value="MD">{t('MD')}</option>
+          </Select>
+        </Field>
+        <Field label={t('maxDays')} htmlFor="mc-ext-max"><Input id="mc-ext-max" name="mcExtMax" type="number" min={0} max={90} required defaultValue={value?.extension.maxDays ?? ''} /></Field>
+      </div>
+      <fieldset className="space-y-1">
+        <legend className="text-sm font-medium">{t('onLapse')}</legend>
+        {(['SECOND_NOTICE', 'RECOVERY', 'MD_DECIDES'] as const).map((k) => (
+          <label key={k} className="flex min-h-11 items-center gap-2 text-sm"><input type="radio" name="mcLapse" value={k} required defaultChecked={value?.onLapse.kind === k} /> {t(k)}</label>
+        ))}
+        <Field label={t('secondDays')} htmlFor="mc-lapse-days">
+          <Input id="mc-lapse-days" name="mcLapseDays" type="number" min={1} max={90} className="max-w-32" defaultValue={value?.onLapse.kind === 'SECOND_NOTICE' ? value.onLapse.days : ''} />
+        </Field>
+      </fieldset>
+    </Shell>
+  );
+}
+
+/** Stage 6 · E1 (DV 6.136, DigitalVetri suggestion): the OH approves each notice, or notices go without approval. */
+export function MarginCallNoticeApprovalForm({ value, meta }: { value: 'OH_APPROVES' | 'AUTOMATIC'; meta: SettingMeta }) {
+  const t = useTranslations('marginCalls.settings');
+  return (
+    <Shell settingKey="marginCall.noticeApproval" meta={meta} build={(fd) => s(fd, 'mcApproval')}>
+      <fieldset className="space-y-1">
+        <legend className="text-sm font-medium">{t('noticeApproval')}</legend>
+        {(['OH_APPROVES', 'AUTOMATIC'] as const).map((k) => (
+          <label key={k} className="flex min-h-11 items-center gap-2 text-sm"><input type="radio" name="mcApproval" value={k} defaultChecked={value === k} /> {t(k)}</label>
+        ))}
+      </fieldset>
+    </Shell>
+  );
+}

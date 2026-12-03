@@ -249,7 +249,7 @@ export async function buildReminders(db: DbOrTx, now = new Date()): Promise<Buil
     const message = template ? renderTemplate(template.body, {
       name: c!.name, loans: loanNos, amount: formatINR(amount), dueDate: dmy(p.loans.map((l) => l.date).sort()[0]!),
       breakup: breakup.map((b) => `${BUCKET_WORDS[lang]![b.bucket] ?? b.bucket.toLowerCase()} ${formatINR(BigInt(b.paise))}`).join(', '),
-      upiLink: link ?? '', collector: collector ? names.get(collector) ?? NO_COLLECTOR[lang]! : NO_COLLECTOR[lang]!,
+      upiLink: link ?? '', collector: collector ? names.get(collector) ?? NO_COLLECTOR[lang]! : NO_COLLECTOR[lang]!, grams: '',
     }) : null;
     const [row] = await db.insert(reminders).values({
       id, customerId: p.customerId, businessDate: today, kinds, loanIds: p.loans.map((l) => l.id), amountPaise: amount, breakup, language: p.language as 'ta' | 'en',

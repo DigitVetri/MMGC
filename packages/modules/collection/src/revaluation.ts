@@ -12,6 +12,7 @@ import {
 } from '@mmgc/domain';
 import { lotPurityBreakdowns } from '@mmgc/custody';
 import { currentCollector } from './lists';
+import { applyMarginCallInTx, marginCallContext } from './margin-calls';
 import { loanDues } from '@mmgc/lending';
 import { assertCan, completeActionItemsByDedupeKey, createActionItem, getSetting, getSettingStrict, type Actor } from '@mmgc/platform';
 
@@ -35,7 +36,7 @@ export async function riskSettings(db: DbOrTx): Promise<{ bands: LtvBandsV2 | nu
   };
 }
 
-export interface RevaluationResult { written: number; skipped: number; valueUnknown: number; owedUnknown: number; bandTasksRaised: number; bandTasksClosed: number; waitingForSettings: boolean }
+export interface RevaluationResult { written: number; skipped: number; valueUnknown: number; owedUnknown: number; bandTasksRaised: number; bandTasksClosed: number; waitingForSettings: boolean; marginCallsRaised?: number; marginCallsClosed?: number }
 
 /**
  * Revalues the live gold loans of the customers of `loanIds` (all live gold loans when null) — every loan of a customer
@@ -93,6 +94,12 @@ export async function revalueLoansInTx(tx: Tx, input: { loanIds: readonly string
   for (const f of facts) byCustomer.set(f.customerId, [...(byCustomer.get(f.customerId) ?? []), f]);
   const customerLtvOf = new Map([...byCustomer].map(([c, fs]) => [c, customerLtv(fs.map((f) => ({ valuePaise: f.value, owedPaise: f.owed })))]));
 
+  // E1: margin calls (nothing raised while a rule is unset — the MDs get one item).
+  const mc = await marginCallContext(tx, bands);
+  const rate916 = rateOf.get(916);
+  const mcCtx = mc ? { ...mc, bands, valuePerGram916Paise: rate916 ? valueForLtv(rate916.ratePaisePerGram, basis) : null } : null;
+  result.marginCallsRaised = 0;
+  result.marginCallsClosed = 0;
   // 3. One row per loan; band of the scope's subject.
   for (const f of facts) {
     const cLtv = customerLtvOf.get(f.customerId) ?? null;
@@ -111,6 +118,14 @@ export async function revalueLoansInTx(tx: Tx, input: { loanIds: readonly string
     if (f.value === null) {
       result.valueUnknown++;
       await createActionItem(tx, { kind: 'risk.valueUnknown', assigneeRole: 'OH', branchId: f.branchId, entityType: 'loan', entityId: f.id, href: `/loans/${f.id}`, params: { loanNo: f.loanNo }, dedupeKey: `risk.valueUnknown:${f.id}` });
+    }
+    if (mcCtx) {
+      const m = await applyMarginCallInTx(tx, mcCtx, {
+        loanId: f.id, customerId: f.customerId, branchId: f.branchId, loanNo: f.loanNo, owedPaise: f.owed, valuePaise: f.value,
+        drivingLtv: scope === null ? f.ltv : drivingLtv, revaluationId: row.id, now: input.now,
+      });
+      if (m === 'RAISED') result.marginCallsRaised++;
+      if (m === 'CLOSED') result.marginCallsClosed++;
     }
     if (band !== null && bands && scope && drivingLtv !== null) {
       const subject = scope === 'CUSTOMER_TOTAL' ? { kind: 'CUSTOMER' as const, id: f.customerId, loanId: null } : { kind: 'LOAN' as const, id: f.id, loanId: f.id };

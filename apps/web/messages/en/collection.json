@@ -54,7 +54,12 @@
     "promiseBroken": "Promise of {amount} due {date} {time} was broken (paid {paid}) — follow up",
     "promiseBrokenCopy": "Broken promise of {amount} due {date} — {count, plural, one {# broken} other {# broken}} in 30 days",
     "manyPromises": "{count} promises this month from this customer",
-    "paymentTrace": "Customer says they paid earlier — trace the payment. Collector's note: {note}"
+    "paymentTrace": "Customer says they paid earlier — trace the payment. Collector's note: {note}",
+    "marginApprove": "Margin call {ref} on {loanNo} ({amount}): approve the notice",
+    "marginSend": "Send margin-call notice {ref} on {loanNo} ({amount}) on WhatsApp",
+    "marginNear": "Margin call {ref} on {loanNo}: the deadline is {deadline}",
+    "marginLapsed": "Margin call {ref} on {loanNo} missed its deadline ({deadline}) — next step: {next, select, RECOVERY {move to recovery} MD_DECIDES {an MD decides} other {decide}}",
+    "marginSettings": "No margin calls are raised: an MD must set {names} in Settings"
   },
   "settings": {
     "title": "Collection list",

@@ -132,6 +132,11 @@ export const PERMISSIONS = [
   // Stage 6 · F: ask for a waiver (collector, counter; the collection head is a COLLECTION staff member); the monthly report.
   'waivers.request',
   'waivers.report',
+  // Stage 6 · E1: margin calls — see, approve the notice (DV 6.136), extend (marginCall.terms decides OH or MD), send.
+  'marginCall.view',
+  'marginCall.approve',
+  'marginCall.extend',
+  'marginCall.send',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -322,6 +327,10 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   'collection.targets': ['MD', 'OH'],
   'waivers.request': ['COLLECTION', 'OPERATIONS'],
   'waivers.report': ['MD', 'OH'],
+  'marginCall.view': ['MD', 'OH', 'COLLECTION'],
+  'marginCall.approve': ['MD', 'OH'],
+  'marginCall.extend': ['MD', 'OH'],
+  'marginCall.send': ['OH', 'COLLECTION'],
 };
 
 export interface Actor {

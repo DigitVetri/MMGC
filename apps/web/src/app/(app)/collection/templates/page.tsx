@@ -12,7 +12,7 @@ import { ApproveButton, DraftForm, WithdrawButton } from '../reminders/forms';
 
 export const dynamic = 'force-dynamic';
 
-const SAMPLE = { name: 'Selvi Murugan', loans: 'GRC 5970', amount: '₹6,750', dueDate: '10-12-2026', breakup: 'interest ₹6,500, penal ₹250', upiLink: 'upi://pay?pa=…', collector: 'Ravi' };
+const SAMPLE = { name: 'Selvi Murugan', loans: 'GRC 5970', amount: '₹6,750', dueDate: '10-12-2026', breakup: 'interest ₹6,500, penal ₹250', upiLink: 'upi://pay?pa=…', collector: 'Ravi', grams: '3.704 g' };
 
 export default async function Page() {
   const user = await requireUser({ anyPermission: ['templates.edit', 'templates.approve'] });

@@ -13,6 +13,7 @@ describe('Stage 6 risk worker jobs', () => {
       ['promises-watch', '*/10 * * * *'],
       ['reminders-build', '*/15 * * * *'],
       ['reminders-carry', '55 23 * * *'],
+      ['margin-call-watch', '7 * * * *'],
     ]);
   });
 });
