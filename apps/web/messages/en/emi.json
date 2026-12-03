@@ -202,7 +202,7 @@
       "lateAmount": "",
       "lateRate": "",
       "lateGraceDays": "Days after the due date before the charge applies.",
-      "bounceCharge": "For an automatic bank debit that fails (only customers who chose automatic debit). Cheques are not accepted.",
+      "bounceCharge": "For an automatic bank debit that fails (only customers who chose automatic debit). Cheques are not accepted. Automatic debit comes later (Stage 11): until then this charge is never applied.",
       "bounceAmount": "",
       "foreclosureAfter": "0 means any time.",
       "foreclosureCharge": "",
