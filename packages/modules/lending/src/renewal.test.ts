@@ -124,6 +124,9 @@ describe('requestRenewal refusals with no default', () => {
       expect(q.schemes).toEqual([]);
       expect([q.oldLoanClosingRules, q.renewalDayInterest]).toEqual([null, null]);
       expect(q.explain.join(' ')).toContain('An MD must choose whether the renewal day is charged');
+      // P-M17: the screen reads the unset settings from this list, not by matching the words.
+      expect(q.notSet).toHaveLength(3);
+      expect(q.notSet.every((l) => q.explain.includes(l))).toBe(true);
       const ask = () => requestRenewal(t2.db, w2.ops.actor, { loanId, schemeId: w2.scheme.schemeId, schemeVersion: 1, expectedRequiredPaymentPaise: '30000' });
       await expect(ask()).rejects.toThrow('An MD must choose whether the closing rules apply to the old loan on a renewal, in Settings.');
       await updateSetting(t2.db, w2.md.actor, 'servicing.renewal.oldLoanClosingRules', 'NOT_APPLY');

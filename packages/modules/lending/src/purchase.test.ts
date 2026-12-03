@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   actionItems, and, appraisalGoldRates, appraisals, auditLog, custodyEvents, customerEvents, customers, documentJobs, documents, eq, goldLotChanges, goldLotFreezes,
   goldLots, goldPurchases, goldRates, jewels, ledgerAccounts, ledgerEntries, ledgerTransactions, loanEvents, loans, payouts, requests, settings, sql,
-  isCheckViolation, type Tx,
+  isCheckViolation, isUniqueViolation, type Tx,
 } from '@mmgc/db';
 import { createTestDb, insertTestScheme, TEST_SCHEME_CONFIG_V2_MMGC, type TestDb } from '@mmgc/db/testing';
 import { accountCode, isBalanced, todayIST } from '@mmgc/domain';
@@ -71,6 +71,10 @@ async function freshAppraisal(opts: { small?: boolean } = {}): Promise<string> {
 }
 
 /** The customer's signed-form photo as a PURCHASE_CONSENT document uploaded by `by`. */
+/** P-M3: the consent-to-confirm items of a purchase (one per person told). */
+const consentItems = (purchaseId: string) => t.db.select().from(actionItems)
+  .where(sql`starts_with(${actionItems.dedupeKey}, ${`purchase.consentToConfirm:${purchaseId}`})`);
+
 async function consentDoc(by: TestStaff, customerId = w.customerId): Promise<string> {
   const [d] = await t.db.insert(documents).values({
     customerId, type: 'PURCHASE_CONSENT', category: 'GOLD', s3Key: `vault/customers/${customerId}/purchase-consents/x/${crypto.randomUUID()}.jpg`, sha256: 'a'.repeat(64),
@@ -169,7 +173,7 @@ describe('fresh gold: start → consent → approval → payout → stock', () =
     await recordConsent(t.db, w.ops.actor, { purchaseId, documentId: await consentDoc(w.ops), expectedVersion: 1 });
     await cancelPurchase(t.db, w.ops.actor, { purchaseId, expectedVersion: 2, reason: 'Customer changed mind' });
     expect((await t.db.select().from(appraisals).where(eq(appraisals.id, appraisalId)))[0]!.status).toBe('COMPLETED');
-    expect((await t.db.select().from(actionItems).where(eq(actionItems.dedupeKey, `purchase.consentToConfirm:${purchaseId}`)))[0]!.doneAt).not.toBeNull();
+    expect((await consentItems(purchaseId)).every((i) => i.doneAt !== null)).toBe(true);
     await startPurchase(t.db, w.ops.actor, { source: 'FRESH_APPRAISAL', customerId: w.customerId, appraisalId });
   });
 
@@ -188,15 +192,18 @@ describe('fresh gold: start → consent → approval → payout → stock', () =
     await expect(recordConsent(t.db, w.ops.actor, { purchaseId, documentId: await consentDoc(ops2), expectedVersion: 1 })).rejects.toThrow(/uploaded yourself/);
     const docId = await consentDoc(w.ops);
     await recordConsent(t.db, w.ops.actor, { purchaseId, documentId: docId, expectedVersion: 1 });
-    const item = await t.db.select().from(actionItems).where(eq(actionItems.dedupeKey, `purchase.consentToConfirm:${purchaseId}`));
-    expect(item.map((i) => [i.kind, i.assigneeRole, i.doneAt])).toEqual([['purchase.consentToConfirm', 'OH', null]]);
+    // P-M3: every other holder of purchase.request in the branch is told (ops2 among them); never the uploader.
+    const items = await consentItems(purchaseId);
+    expect(items.every((i) => i.kind === 'purchase.consentToConfirm' && i.doneAt === null && i.assigneeStaffId !== null)).toBe(true);
+    expect(items.map((i) => i.assigneeStaffId)).toContain(ops2.id);
+    expect(items.map((i) => i.assigneeStaffId)).not.toContain(w.ops.id);
     await expect(confirmConsent(t.db, w.ops.actor, { purchaseId, expectedVersion: 2 })).rejects.toBeInstanceOf(TwoPersonViolation);
     // The DB refuses it too (CHECK gold_purchases_two_person).
     const e = await t.db.update(goldPurchases).set({ consentConfirmedBy: w.ops.id, consentConfirmedAt: new Date(), status: 'CONSENT_CONFIRMED' })
       .where(eq(goldPurchases.id, purchaseId)).catch((x: unknown) => x);
     expect(isCheckViolation(e)).toBe(true);
     await confirmConsent(t.db, ops2.actor, { purchaseId, expectedVersion: 2 });
-    expect((await t.db.select().from(actionItems).where(eq(actionItems.dedupeKey, `purchase.consentToConfirm:${purchaseId}`)))[0]!.doneAt).not.toBeNull();
+    expect((await consentItems(purchaseId)).every((i) => i.doneAt !== null)).toBe(true);
     expect((await row(purchaseId)).status).toBe('CONSENT_CONFIRMED');
   });
 
@@ -278,7 +285,8 @@ describe('fresh gold: start → consent → approval → payout → stock', () =
     const lotsBefore = (await t.db.select({ n: sql<number>`count(*)::int` }).from(goldLots))[0]!.n;
     // The slip outbox row already exists for this purchase → the unique (kind, source) refuses at the very end.
     await t.db.insert(documentJobs).values({ kind: 'PURCHASE_SLIP', sourceType: 'gold_purchase', sourceId: purchaseId, customerId: w.customerId });
-    await expect(payOut(requestId)).rejects.toThrow();
+    // P-M25: the late failure is the outbox row's unique violation, not any error.
+    await expect(payOut(requestId)).rejects.toSatisfy((e: unknown) => isUniqueViolation(e));
     expect((await row(purchaseId)).status).toBe('SUBMITTED');
     expect((await t.db.select({ n: sql<number>`count(*)::int` }).from(goldLots))[0]!.n).toBe(lotsBefore);
     expect((await t.db.select().from(ledgerTransactions).where(eq(ledgerTransactions.sourceId, purchaseId))).length).toBe(0);

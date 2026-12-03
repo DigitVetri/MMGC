@@ -20,7 +20,7 @@ import {
   ConflictError, NotFoundError, SETTINGS, StaleEditError, ValidationError, assertCan, branchScope, can, completeActionItemsByDedupeKey,
   createActionItem, getRequiredSetting, getSetting, getSettingStrict, parseInput, recordAudit, toAuditJson, type Actor,
 } from '@mmgc/platform';
-import { raiseRequest, resubmitRequest } from '@mmgc/workflow';
+import { WITHDRAWN_APPROVAL_MESSAGE, closeToCompleteItem, raiseRequest, resubmitRequest } from '@mmgc/workflow';
 import { schemeCandidates } from './appraisal';
 import { closeLoanInTx } from './closing';
 import { raiseTopUpOffers } from './topup';
@@ -150,6 +150,7 @@ async function computeRenewal(db: DbOrTx, loan: ServicedLoan, asOf: string): Pro
       'The interest and penal are paid first and never added to the new loan (provisional answer 1.5); the new loan gets a new number linked to this one (1.6).',
       ...s.notSet,
     ],
+    notSet: s.notSet,
     goldRateIds: valuation.byPurity.map((p) => p.goldRateId),
   };
 }
@@ -316,7 +317,7 @@ export async function renewalAtCounter(db: DbOrTx, actor: Actor, loanId: string)
   const loan = await loadServicedLoan(db, actor, 'renewal.request', loanId);
   if (loan.status !== 'OPEN') return null;
   const [r] = await db.select().from(requests)
-    .where(and(eq(requests.loanId, loan.id), eq(requests.type, 'LOAN_RENEWAL'), eq(requests.status, 'COMPLETED')))
+    .where(and(eq(requests.loanId, loan.id), eq(requests.type, 'LOAN_RENEWAL'), eq(requests.status, 'COMPLETED'), isNull(requests.withdrawnAt)))
     .orderBy(sql`${requests.updatedAt} desc`).limit(1);
   if (!r) return null;
   const d = renewalRequestDataSchema.safeParse(r.data);
@@ -360,6 +361,8 @@ export async function completeRenewal(db: DbOrTx, actor: Actor, input: unknown):
     const [r] = await tx.select().from(requests).where(eq(requests.id, i.requestId)).for('update');
     if (!r || r.type !== 'LOAN_RENEWAL' || !can(actor, 'renewal.request', { branchId: r.branchId })) throw new NotFoundError('This request was not found.');
     if (r.status !== 'COMPLETED') throw new ValidationError('This renewal is not approved yet.');
+    if (r.withdrawnAt) throw new ConflictError(WITHDRAWN_APPROVAL_MESSAGE);
+    await closeToCompleteItem(tx, r.id, actor.staffId); // P-I2: the raiser's "carry it out" item
     const parsed = renewalRequestDataSchema.safeParse(r.data);
     if (!parsed.success || r.loanId !== parsed.data.loanId) throw new ValidationError('This renewal request’s details could not be read.');
     const d = parsed.data;

@@ -20,7 +20,7 @@ import {
   ConflictError, NotFoundError, ValidationError, assertCan, can, filesBucket, parseInput, putObject, recordAudit,
   sniffDocumentMime, toAuditJson, type Actor,
 } from '@mmgc/platform';
-import { raiseRequest, resubmitRequest } from '@mmgc/workflow';
+import { WITHDRAWN_APPROVAL_MESSAGE, closeToCompleteItem, raiseRequest, resubmitRequest } from '@mmgc/workflow';
 import { raisePledgeReleaseNeeded } from './closing';
 import { postPaymentInTx } from './payments';
 import { checkPhotoSize, stripPhotoMetadata } from './photo-image';
@@ -163,7 +163,7 @@ export async function partReleaseView(db: DbOrTx, actor: Actor, loanId: string):
     id: requests.id, ref: requests.ref, status: requests.status, version: requests.version, raisedBy: requests.raisedBy, currentStep: requests.currentStep,
     data: requests.data,
   }).from(requests)
-    .where(and(eq(requests.loanId, loan.id), eq(requests.type, 'LOAN_PART_RELEASE'), inArray(requests.status, ['PENDING', 'RETURNED', 'COMPLETED'])))
+    .where(and(eq(requests.loanId, loan.id), eq(requests.type, 'LOAN_PART_RELEASE'), inArray(requests.status, ['PENDING', 'RETURNED', 'COMPLETED']), isNull(requests.withdrawnAt)))
     .orderBy(asc(requests.raisedAt));
   const done = new Set(loan.events.filter((e) => e.kind === 'PART_RELEASE').map((e) => (e.payload as { requestId: string }).requestId));
   const live = open.filter((r) => !done.has(r.id)).at(-1) ?? null;
@@ -246,10 +246,11 @@ export async function uploadPartReleasePhoto(
   const mime = sniffDocumentMime(input.file.bytes);
   if (!mime || !PHOTO_EXT[mime]) throw new ValidationError(notPhoto);
   if (checkPhotoSize(input.file.bytes, mime) !== 'ok') throw new ValidationError('This photo cannot be used (unreadable or too large). Take it again.');
-  const [r] = await db.select({ id: requests.id, type: requests.type, status: requests.status, branchId: requests.branchId, data: requests.data })
+  const [r] = await db.select({ id: requests.id, type: requests.type, status: requests.status, branchId: requests.branchId, data: requests.data, withdrawnAt: requests.withdrawnAt })
     .from(requests).where(eq(requests.id, input.requestId));
   if (!r || r.type !== 'LOAN_PART_RELEASE' || !can(actor, 'partRelease.request', { branchId: r.branchId })) throw new NotFoundError('This request was not found.');
   if (r.status !== 'COMPLETED') throw new ConflictError('This part release is not approved yet.');
+  if (r.withdrawnAt) throw new ConflictError(WITHDRAWN_APPROVAL_MESSAGE);
   const d = partReleaseRequestDataSchema.parse(r.data);
   const key = `${partReleasePhotoPrefix(d.lotId, r.id)}${randomUUID()}.${PHOTO_EXT[mime]}`;
   await putObject(s3, filesBucket(), key, stripPhotoMetadata(input.file.bytes, mime), mime);
@@ -310,12 +311,15 @@ export async function completePartRelease(db: DbOrTx, actor: Actor, input: unkno
   return db.transaction(async (tx) => {
     const [r] = await tx.select({
       id: requests.id, ref: requests.ref, type: requests.type, status: requests.status, branchId: requests.branchId, loanId: requests.loanId, data: requests.data,
+      withdrawnAt: requests.withdrawnAt,
     }).from(requests).where(eq(requests.id, v.requestId)).for('update');
     if (!r || r.type !== 'LOAN_PART_RELEASE' || !can(actor, 'partRelease.request', { branchId: r.branchId })) throw new NotFoundError('This request was not found.');
     if (r.status !== 'COMPLETED') throw new ConflictError(`Request ${r.ref} is not approved yet.`);
+    if (r.withdrawnAt) throw new ConflictError(WITHDRAWN_APPROVAL_MESSAGE);
     const d = partReleaseRequestDataSchema.parse(r.data);
     if (r.loanId !== d.loanId) throw new ValidationError('This request does not match its loan.');
     await assertPartReleasePhotos(tx, d.lotId, r.id, v.referencePhotoKeys);
+    await closeToCompleteItem(tx, r.id, actor.staffId); // P-I2: the raiser's "carry it out" item
     const loan = await loadServicingLoan(tx, d.loanId, { lock: true });
     if (loan.events.some((e) => e.kind === 'PART_RELEASE' && (e.payload as { requestId?: string }).requestId === r.id)) {
       throw new ConflictError(`Part release ${r.ref} is already done.`);
@@ -401,6 +405,18 @@ export async function completePartRelease(db: DbOrTx, actor: Actor, input: unkno
     });
     return { partReleaseEventId: ev!.id, lotChangeId: change!.id, paymentId };
   });
+}
+
+/**
+ * Final review P-M9: the loan of a LOAN_PART_RELEASE request (to resume a returned one on its loan's screen), scoped like
+ * every other read — null when it is not a part release or not in the person's branch.
+ */
+export async function partReleaseRequestLoan(db: DbOrTx, actor: Actor, requestId: string): Promise<string | null> {
+  assertCan(actor, 'partRelease.request');
+  if (!z.uuid().safeParse(requestId).success) return null;
+  const [r] = await db.select({ loanId: requests.loanId, type: requests.type, branchId: requests.branchId }).from(requests).where(eq(requests.id, requestId));
+  if (!r || r.type !== 'LOAN_PART_RELEASE' || !r.loanId || !can(actor, 'partRelease.request', { branchId: r.branchId })) return null;
+  return r.loanId;
 }
 
 /** Re-exported so the request screens name the rule's date the same way. */

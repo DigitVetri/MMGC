@@ -17,7 +17,9 @@ import { TINY_PNG, fakeS3, putKeys, uploadedPartReleasePhoto } from './test-supp
 import { bookedLoan, freezeLot, loanLedgerNet, setupClosingWorld, type ClosingWorld } from './test-support/closing-world';
 
 vi.mock('./payments', async (importOriginal) => ({ ...(await importOriginal<typeof import('./payments')>()), postPaymentInTx: fakePostPaymentInTx }));
-const { completePartRelease, partReleaseView, quotePartRelease, requestPartRelease, servicingReleaseGate, uploadPartReleasePhoto } = await import('./index');
+const {
+  completePartRelease, partReleaseRequestLoan, partReleaseView, quotePartRelease, requestPartRelease, servicingReleaseGate, uploadPartReleasePhoto,
+} = await import('./index');
 
 let t: TestDb;
 let w: ClosingWorld;
@@ -212,6 +214,10 @@ describe('final review P-I1: the reference photos must be this part release’s 
     expect(key.startsWith(`vault/gold-lots/${l.lotId}/part-release/${requestId}/`)).toBe(true);
     expect(putKeys.at(-1)).toBe(key);
     expect(await t.db.select().from(auditLog).where(and(eq(auditLog.entityId, requestId), eq(auditLog.action, 'part_release.photo_uploaded')))).toHaveLength(1);
+    // Final review P-M9: the request → loan lookup is scoped too (another branch's staff get nothing).
+    expect(await partReleaseRequestLoan(t.db, w.ops.actor, requestId)).toBe(l.loanId);
+    expect(await partReleaseRequestLoan(t.db, { ...opsB2.actor, branchId: b2.id }, requestId)).toBeNull();
+    expect(await partReleaseRequestLoan(t.db, w.ops.actor, 'not-a-uuid')).toBeNull();
   });
 });
 

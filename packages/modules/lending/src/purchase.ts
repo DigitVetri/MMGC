@@ -11,15 +11,15 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
-  and, appraisals, asc, branches, counters, customerEvents, customers, desc, documentJobs, documents, eq, generatedDocuments, goldLotChanges, goldLots,
-  goldPurchases, inArray, isNull, jewels, ledgerAccounts, ledgerEntries, loanEvents, loans, payouts, requests, schemeVersions, sql, type Db, type DbOrTx, type Tx,
+  actionItems, and, appraisals, asc, branches, counters, customerEvents, customers, desc, documentJobs, documents, eq, generatedDocuments, goldLotChanges, goldLots,
+  goldPurchases, inArray, isNull, jewels, ledgerAccounts, ledgerEntries, loanEvents, loans, or, payouts, requests, schemeVersions, sql, staff, staffRoles, type Db, type DbOrTx, type Tx,
 } from '@mmgc/db';
 import {
   EngineRuleRequiredError, LoanEventError, PURCHASE_DEDUCTION_CODES, SchemeConfigError, addDays, adjustmentInPayloadSchema, appraisalValuationSchema,
   divHalfUp, eventColumnsFor, formatGrams, formatINR, formatPurchaseRef, goldPurchaseRequestDataSchema, interestToRecognise, isIsoDate,
   parseStoredSchemeConfig, purchaseDeductionLinesSchema, settlementQuote, todayIST, valueGold, type AppraisalValuationSnapshot, type GoldValuation,
   type LoanEventLike, type PurchaseDeductionAccounting, type PurchaseDeductionCode, type PurchaseDeductionLine, type PurchaseDeductionsSetting,
-  type PurchaseShortfallRule, type PurchaseSource, type PurchaseStatus,
+  type PurchaseShortfallRule, type PurchaseSource, type PurchaseStatus, type Role,
 } from '@mmgc/domain';
 import { ensureCounterLocation, lockLot, recordIntakeInTx } from '@mmgc/custody/kernel';
 import {
@@ -32,7 +32,7 @@ import {
 import {
   ConflictError, ForbiddenError, NotFoundError, StaleEditError, ValidationError, assertCan, assertDifferentPeople, branchScope, can,
   completeActionItemsByDedupeKey, createActionItem, deleteObjects, filesBucket, getRequiredSetting, getSetting, parseInput, putObject, recordAudit,
-  sniffDocumentMime, toAuditJson, type Actor,
+  rolesWith, sniffDocumentMime, toAuditJson, type Actor,
 } from '@mmgc/platform';
 import { cancelRequest, raiseRequest } from '@mmgc/workflow';
 import { approvedGoldRatesOn, dayLabel } from './appraisal';
@@ -370,6 +370,31 @@ async function nextPurchaseRef(tx: DbOrTx): Promise<string> {
 
 const consentItemKey = (purchaseId: string) => `purchase.consentToConfirm:${purchaseId}`;
 
+/**
+ * Final review P-M3: who is told to confirm a signed consent form — every active holder of purchase.request in the
+ * purchase's branch except the uploader (confirmConsent's own rule: purchase.request there, a different person).
+ */
+async function consentConfirmers(tx: DbOrTx, branchId: string, uploaderId: string): Promise<string[]> {
+  const rows = await tx.select({ id: staff.id, branchId: staff.branchId, role: staffRoles.role }).from(staff)
+    .innerJoin(staffRoles, eq(staffRoles.staffId, staff.id))
+    .where(and(eq(staff.active, true), inArray(staffRoles.role, [...rolesWith('purchase.request')])));
+  const byStaff = new Map<string, { branchId: string | null; roles: Role[] }>();
+  for (const r of rows) {
+    const e = byStaff.get(r.id) ?? { branchId: r.branchId, roles: [] };
+    e.roles.push(r.role);
+    byStaff.set(r.id, e);
+  }
+  return [...byStaff].filter(([id, e]) => id !== uploaderId && can({ staffId: id, roles: e.roles, branchId: e.branchId, ip: null }, 'purchase.request', { branchId }))
+    .map(([id]) => id);
+}
+
+/** P-M3: closes the consent items (one per person, or the fallback role item). */
+async function closeConsentItems(tx: DbOrTx, purchaseId: string, by: string): Promise<void> {
+  const key = consentItemKey(purchaseId);
+  await tx.update(actionItems).set({ doneAt: sql`now()`, doneBy: by })
+    .where(and(isNull(actionItems.doneAt), or(eq(actionItems.dedupeKey, key), sql`starts_with(${actionItems.dedupeKey}, ${`${key}:to:`})`)));
+}
+
 // ---------------------------------------------------------------------------------------------------------------- services
 
 /**
@@ -518,7 +543,7 @@ export async function uploadConsentPhoto(
  * purchase.request: the signed consent photo `{ purchaseId, documentId }` (uploader recorded).
  * The document must be a PURCHASE_CONSENT the actor uploaded for this customer — never the generated (unsigned) form,
  * nor a photo another purchase uses. DRAFT → CONSENT_UPLOADED (a new photo may replace it until it is confirmed);
- * My-actions item purchase.consentToConfirm for the branch's OH (placeholder role, reported).
+ * My-actions item purchase.consentToConfirm for every other holder of purchase.request in the branch (P-M3).
  */
 export async function recordConsent(db: DbOrTx, actor: Actor, input: unknown): Promise<void> {
   assertCan(actor, 'purchase.request');
@@ -538,10 +563,15 @@ export async function recordConsent(db: DbOrTx, actor: Actor, input: unknown): P
     await tx.update(goldPurchases).set({
       consentDocumentId: v.documentId, consentUploadedBy: actor.staffId, consentUploadedAt: new Date(), status: 'CONSENT_UPLOADED', version: p.version + 1,
     }).where(eq(goldPurchases.id, p.id));
-    await createActionItem(tx, {
-      kind: 'purchase.consentToConfirm', assigneeRole: 'OH', branchId: p.branchId, entityType: 'gold_purchase', entityId: p.id,
-      href: `/purchases/${p.id}`, params: { ref: p.ref }, dedupeKey: consentItemKey(p.id),
-    });
+    // P-M3: a new photo replaces the old one — the earlier items close and the confirmers are told again.
+    await closeConsentItems(tx, p.id, actor.staffId);
+    const item = { kind: 'purchase.consentToConfirm', branchId: p.branchId, entityType: 'gold_purchase', entityId: p.id, href: `/purchases/${p.id}`, params: { ref: p.ref } };
+    const confirmers = await consentConfirmers(tx, p.branchId, actor.staffId);
+    if (confirmers.length === 0) {
+      // Nobody else may confirm it yet: one OH item for the branch, so it is never lost.
+      await createActionItem(tx, { ...item, assigneeRole: 'OH', dedupeKey: consentItemKey(p.id) });
+    }
+    for (const id of confirmers) await createActionItem(tx, { ...item, assigneeStaffId: id, dedupeKey: `${consentItemKey(p.id)}:to:${id}` });
     await recordAudit(tx, {
       actorStaffId: actor.staffId, action: 'purchase.consent_recorded', entityType: 'gold_purchase', entityId: p.id,
       before: { status: p.status, documentId: p.consentDocumentId }, after: { status: 'CONSENT_UPLOADED', documentId: v.documentId }, ip: actor.ip,
@@ -564,7 +594,7 @@ export async function confirmConsent(db: DbOrTx, actor: Actor, input: unknown): 
     assertDifferentPeople(p.consentUploadedBy, actor.staffId, 'upload the signed consent form and also confirm it');
     await tx.update(goldPurchases).set({ consentConfirmedBy: actor.staffId, consentConfirmedAt: new Date(), status: 'CONSENT_CONFIRMED', version: p.version + 1 })
       .where(eq(goldPurchases.id, p.id));
-    await completeActionItemsByDedupeKey(tx, consentItemKey(p.id), actor.staffId);
+    await closeConsentItems(tx, p.id, actor.staffId);
     await recordAudit(tx, {
       actorStaffId: actor.staffId, action: 'purchase.consent_confirmed', entityType: 'gold_purchase', entityId: p.id,
       before: { status: p.status }, after: { status: 'CONSENT_CONFIRMED', documentId: p.consentDocumentId, uploadedBy: p.consentUploadedBy }, ip: actor.ip,
@@ -652,7 +682,7 @@ export async function cancelPurchase(db: DbOrTx, actor: Actor, input: unknown): 
         });
       }
     }
-    await completeActionItemsByDedupeKey(tx, consentItemKey(p.id), actor.staffId);
+    await closeConsentItems(tx, p.id, actor.staffId);
     await recordAudit(tx, {
       actorStaffId: actor.staffId, action: 'purchase.cancelled', entityType: 'gold_purchase', entityId: p.id,
       before: { status: p.status }, after: { status: 'CANCELLED' }, reason: v.reason, ip: actor.ip,

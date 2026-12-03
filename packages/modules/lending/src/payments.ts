@@ -19,7 +19,7 @@ import {
   ConflictError, ForbiddenError, NotFoundError, ValidationError, assertCan, branchScope, can, completeActionItemsByDedupeKey, createActionItem, deleteObjects, filesBucket,
   getRequiredSetting, getSettingStrict, parseInput, putObject, recordAudit, sniffDocumentMime, toAuditJson, type Actor,
 } from '@mmgc/platform';
-import { raiseRequest } from '@mmgc/workflow';
+import { WITHDRAWN_APPROVAL_MESSAGE, closeToCompleteItem, raiseRequest } from '@mmgc/workflow';
 import { duesProviderFor, planPayment } from './dues-provider';
 import { emiSettlementDues } from './emi-loans';
 
@@ -195,6 +195,7 @@ export async function quotePayment(db: DbOrTx, actor: Actor, input: unknown): Pr
   if (p.paysOff && !v.settlement) explain.push(PAYMENT_MESSAGES.fullPayoff);
   return {
     loanId: l.id, subHead: l.subHead, businessDate, dues: p.dues, plan: { ...p.split, explain }, cashBlockAtPaise: await cashBlockAt(db), creditPaise,
+    paysOff: p.paysOff && !v.settlement,
   };
 }
 
@@ -251,6 +252,7 @@ async function lockBackdateRequest(tx: Tx, v: PostPaymentParsed, reference: stri
   const [r] = await tx.select().from(requests).where(eq(requests.id, v.backdateRequestId!)).for('update');
   if (!r || r.type !== 'PAYMENT_BACKDATE' || r.loanId !== v.loanId) throw new ValidationError(PAYMENT_MESSAGES.backdateNeeded);
   if (r.status !== 'COMPLETED') throw new ConflictError(PAYMENT_MESSAGES.backdateNotApproved);
+  if (r.withdrawnAt) throw new ConflictError(WITHDRAWN_APPROVAL_MESSAGE);
   const d = paymentBackdateRequestDataSchema.safeParse(r.data);
   if (!d.success) throw new ValidationError('This back-dated payment request could not be read.');
   const [used] = await tx.select({ id: payments.id }).from(payments).where(eq(payments.backdateRequestId, r.id));
@@ -447,7 +449,8 @@ export async function uploadPaymentProof(
   try {
     await db.transaction(async (tx) => {
       await tx.insert(documents).values({
-        id: documentId, customerId: l.customerId, type: 'PAYMENT_PROOF', category: 'PAYMENT', s3Key, sha256: createHash('sha256').update(bytes).digest('hex'),
+        // Final review P-M26: the proof is filed on its loan (the loan's documents list shows it), as the consent photo is.
+        id: documentId, customerId: l.customerId, loanId: l.id, type: 'PAYMENT_PROOF', category: 'PAYMENT', s3Key, sha256: createHash('sha256').update(bytes).digest('hex'),
         mime, sizeBytes: bytes.byteLength, originalName: null, uploadedBy: actor.staffId,
       });
       await recordAudit(tx, {
@@ -514,7 +517,7 @@ export async function approvedBackdates(db: DbOrTx, actor: Actor, loanId: string
   assertCan(actor, 'payments.post');
   const rows = await db.select({ id: requests.id, ref: requests.ref, data: requests.data }).from(requests)
     .leftJoin(payments, eq(payments.backdateRequestId, requests.id))
-    .where(and(eq(requests.type, 'PAYMENT_BACKDATE'), eq(requests.loanId, loanId), eq(requests.status, 'COMPLETED'), isNull(payments.id)))
+    .where(and(eq(requests.type, 'PAYMENT_BACKDATE'), eq(requests.loanId, loanId), eq(requests.status, 'COMPLETED'), isNull(requests.withdrawnAt), isNull(payments.id)))
     .orderBy(desc(requests.raisedAt));
   return rows.flatMap((r) => {
     const d = paymentBackdateRequestDataSchema.safeParse(r.data);
@@ -566,6 +569,8 @@ export async function reversePayment(db: DbOrTx, actor: Actor, input: unknown): 
     if (!r || r.type !== 'PAYMENT_REVERSAL') throw new NotFoundError('This reversal request was not found.');
     if (r.raisedBy !== actor.staffId && !can(actor, 'payments.reverse.request', { branchId: r.branchId })) throw new ForbiddenError();
     if (r.status !== 'COMPLETED') throw new ConflictError('This reversal is not approved yet.');
+    if (r.withdrawnAt) throw new ConflictError(WITHDRAWN_APPROVAL_MESSAGE);
+    await closeToCompleteItem(tx, r.id, actor.staffId); // P-I2: the raiser's "carry it out" item
     const d = paymentReversalRequestDataSchema.parse(r.data);
     const [p] = await tx.select().from(payments).where(eq(payments.id, d.paymentId)).for('update');
     if (!p || p.loanId !== d.loanId) throw new NotFoundError('This payment was not found.');
@@ -663,13 +668,15 @@ export async function paymentDetail(db: DbOrTx, actor: Actor, paymentId: string)
   const [p] = await db.select().from(payments).where(eq(payments.id, paymentId));
   const [doc] = await db.select({ jobId: documentJobs.id, documentId: documentJobs.documentId, doneAt: documentJobs.doneAt }).from(documentJobs)
     .where(and(eq(documentJobs.kind, 'PAYMENT_RECEIPT'), eq(documentJobs.sourceType, 'payment'), eq(documentJobs.sourceId, paymentId)));
-  const [rev] = p!.reversedByRequestId ? [] : await db.select({ id: requests.id, ref: requests.ref, status: requests.status }).from(requests)
-    .where(and(eq(requests.type, 'PAYMENT_REVERSAL'), sql`${requests.data}->>'paymentId' = ${paymentId}`, inArray(requests.status, ['PENDING', 'RETURNED', 'COMPLETED'])))
+  const [rev] = p!.reversedByRequestId ? [] : await db.select({ id: requests.id, ref: requests.ref, status: requests.status, raisedBy: requests.raisedBy }).from(requests)
+    .where(and(eq(requests.type, 'PAYMENT_REVERSAL'), sql`${requests.data}->>'paymentId' = ${paymentId}`, inArray(requests.status, ['PENDING', 'RETURNED', 'COMPLETED']), isNull(requests.withdrawnAt)))
     .orderBy(desc(requests.raisedAt)).limit(1);
   return {
     ...row, reference: p!.reference, interestPaise: p!.interestPaise, penalPaise: p!.penalPaise, principalPaise: p!.principalPaise, feesPaise: p!.feesPaise,
     excessPaise: p!.excessPaise, excessHandling: p!.excessHandling, customerId: p!.customerId, concernId: p!.concernId,
     reversedAt: p!.reversedAt, receiptDocumentId: doc?.documentId ?? null, receiptJobId: doc?.jobId ?? null, reversalRequest: rev ?? null,
+    // Final review P-M18: the loan's type, so the customer's message names a gold loan only when it is one.
+    loanType: (await db.select({ type: loans.type }).from(loans).where(eq(loans.id, p!.loanId)))[0]?.type ?? null,
   };
 }
 

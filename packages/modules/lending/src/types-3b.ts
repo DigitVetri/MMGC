@@ -54,6 +54,8 @@ export interface PaymentQuote {
   cashBlockAtPaise: bigint;
   /** The customer's credit in this loan's concern (shown; used only by an approved adjustment). */
   creditPaise: bigint;
+  /** Final review P-M17: the amount pays the whole loan off (close it instead) — a flag, so screens never match the words. */
+  paysOff: boolean;
 }
 
 /** postPayment / postPaymentInTx input (validated inside). */
@@ -199,6 +201,8 @@ export interface RenewalQuote {
     ltvAfterBps: number | null;
   }[];
   explain: string[];
+  /** Final review P-M17: the renewal settings an MD has not saved yet (their messages; also in `explain`). */
+  notSet: string[];
 }
 
 export interface CompletedRenewal {
