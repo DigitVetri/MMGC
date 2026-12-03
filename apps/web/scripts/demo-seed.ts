@@ -17,7 +17,7 @@ import { dirname, join, resolve } from 'node:path';
 import sharp from 'sharp';
 import { branches, concerns, count, customerChecklistItems, createDb, customers, desc, documents, documentTemplateVersions, and, eq, requests, staff, staffRoles, takeovers, ledgerAccounts, takeoverLenderLoans, lenderPaymentAccounts, loans, ne } from '@mmgc/db';
 import { LTV_BAND_PRESETS, accountCode, addDays, todayIST, type Department, type Role } from '@mmgc/domain';
-import { addHoliday, assignCustomers, buildMorningList, buildReminders, logFollowUp, runRevaluation } from '@mmgc/collection';
+import { addHoliday, assignCustomers, buildMorningList, buildReminders, logFollowUp, openRecoveryCase, recordRecoveryStep, runRevaluation } from '@mmgc/collection';
 import {
   createBranch, createConcern, createStaff, encryptSecret, ensureBucket, filesBucket, putObject, hashPin, newTotpSecret, recordAudit, s3FromEnv,
   newDeviceId, totpUri, updateSetting, getSetting, validateNewPin, type Actor,
@@ -779,6 +779,25 @@ async function seedRisk(who: Record<string, Person>) {
     if (!asked) step(`Waiver sample skipped: no gold loan with interest due that the counter or a collector may ask on (${gold.length} looked at)`);
   } catch (e) {
     step(`Waiver sample skipped: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  // E2: recovery — stand-in process (MMGC's legal adviser has not answered 6.150–6.166) and one case opened by the OH on
+  // the oldest gold loan, with its first notice recorded.
+  try {
+    const st = (kind: string, minDaysAfterPrevious = 0) => ({ kind, name: null, minDaysAfterPrevious });
+    await updateSetting(db, md, 'recovery.process', { steps: [st('FIRST_NOTICE'), st('SECOND_NOTICE', 15), st('FINAL_NOTICE', 15), st('VALUATION'), st('MD_APPROVAL'), st('SALE', 7), st('SURPLUS_OR_SHORTFALL'), st('CLOSE')] }, note);
+    await updateSetting(db, md, 'recovery.opening', { by: 'OH', scope: 'THIS_LOAN' }, note);
+    await updateSetting(db, md, 'recovery.noticeDelivery', ['REGISTERED_POST_AD', 'HAND_DELIVERY', 'WHATSAPP'], note);
+    await updateSetting(db, md, 'recovery.valuation', { valuers: 'BOTH', reservePriceBps: 9000 }, note);
+    const oh = who.s2!.actor;
+    const [oldest] = await db.select({ id: loans.id, subHead: loans.subHead }).from(loans).where(and(ne(loans.status, 'CLOSED'), eq(loans.type, 'GOLD'))).orderBy(loans.loanDate).limit(1);
+    if (oldest) {
+      const r = await openRecoveryCase(db, oh, { loanId: oldest.id, reason: 'Sample: unpaid long past maturity, customer not reachable' });
+      const c = r.cases[0]!;
+      await recordRecoveryStep(db, oh, { caseId: c.id, kind: 'FIRST_NOTICE', doneOn: todayIST(), delivery: 'REGISTERED_POST_AD', reference: 'RA000000000IN (sample)' });
+      step(`Recovery ${c.ref} on ${oldest.subHead}: opened by the OH, first notice sent (/collection/recovery); stand-in recovery rules set in Settings`);
+    }
+  } catch (e) {
+    step(`Recovery sample skipped: ${e instanceof Error ? e.message : String(e)}`);
   }
 }
 
