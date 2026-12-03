@@ -98,11 +98,13 @@ export function CompanyForm({ value, meta }: { value: { name: string; legalName:
 export function LtvBandsForm({ value, meta }: { value: { limitsBps: number[]; labels: string[] } | null; meta: SettingMeta }) {
   const t = useTranslations('settings.ltv');
   const pct = (b: number) => formatBps(b).replace('%', '');
-  const [v, setV] = useState({ limits: (value?.limitsBps ?? []).map(pct), labels: value?.labels ?? [] });
-  const [round, setRound] = useState(0);
+  // A preset fills the fields until the next save; after a save the form shows what was saved.
+  const [filled, setFilled] = useState<{ version: number | null; round: number; limits: string[]; labels: string[] } | null>(null);
+  const saved = { limits: (value?.limitsBps ?? []).map(pct), labels: value?.labels ?? [] };
+  const v = filled && filled.version === meta.version ? filled : saved;
+  const round = filled && filled.version === meta.version ? filled.round : 0;
   const preset = (p: keyof typeof LTV_BAND_PRESETS) => {
-    setV({ limits: LTV_BAND_PRESETS[p].limitsBps.map(pct), labels: [...LTV_BAND_PRESETS[p].labels] });
-    setRound((r) => r + 1);
+    setFilled((f) => ({ version: meta.version, round: (f?.round ?? 0) + 1, limits: LTV_BAND_PRESETS[p].limitsBps.map(pct), labels: [...LTV_BAND_PRESETS[p].labels] }));
   };
   const build = (fd: FormData) => {
     const limits = [0, 1, 2, 3].map((i) => s(fd, `limit${i}`).trim()).filter((x) => x !== '');

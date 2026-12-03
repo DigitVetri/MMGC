@@ -222,7 +222,7 @@ const listQuery = z.object({
 
 /** collection.view.own (a collector's own list) / collection.view.all (MD, OH, the collection head: any list, the pool). */
 export async function collectionList(db: DbOrTx, actor: Actor, input: unknown, now = new Date()): Promise<{
-  date: string; built: boolean; manager: boolean; rows: ListItemRow[]; counts: { todo: number; done: number };
+  date: string; built: boolean; manager: boolean; canAssign: boolean; rows: ListItemRow[]; counts: { todo: number; done: number };
 }> {
   const q = parseInput(listQuery, input);
   const manager = await canManage(db, actor, 'collection.view.all');
@@ -251,7 +251,7 @@ export async function collectionList(db: DbOrTx, actor: Actor, input: unknown, n
   const counts = { todo: visible.filter((r) => !r.i.doneAt).length, done: visible.filter((r) => r.i.doneAt).length };
   const tab = q.tab ?? 'TODO';
   return {
-    date, built: Boolean(run), manager, counts,
+    date, built: Boolean(run), manager, counts, canAssign: await canManage(db, actor, 'collection.assign'),
     rows: visible.filter((r) => (tab === 'DONE') === (r.i.doneAt !== null)).map(({ i, name, cid, mobile, collectorName }) => ({
       id: i.id, customerId: i.customerId, customerName: name, customerCid: cid, mobile, branchId: i.branchId,
       collectorStaffId: i.collectorStaffId, collectorName, overflow: i.overflowFromStaffId !== null,
