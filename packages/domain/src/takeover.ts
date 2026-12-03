@@ -518,7 +518,11 @@ export const recordOpeningTakeoverInputSchema = z.object({
   customerId: uuid, branchId: uuid, concernId: uuid, paidOn: isoDate, goldPlace: z.enum(['AT_LENDER', 'WITH_MMGC']),
   lines: z.array(z.object({ lenderId: uuid, lenderLoanNo: trimmed(40), paidPaise: positivePaise, grossMg: mg.nullable() })).min(1),
 });
-export const confirmOpeningTakeoverInputSchema = z.object({ openingId: uuid, version: z.number().int().min(1) });
+export const confirmOpeningTakeoverInputSchema = z.object({
+  openingId: uuid, version: z.number().int().min(1),
+  /** Gold already WITH_MMGC: where it is kept (an active counter / locker of the branch) and the confirming OH's photos of it. */
+  locationId: uuid.nullable().default(null), photoKeys: z.array(z.string().min(1)).max(8).default([]),
+});
 
 // ---------------------------------------------------------------- pure money / time rules (plan §3.2)
 

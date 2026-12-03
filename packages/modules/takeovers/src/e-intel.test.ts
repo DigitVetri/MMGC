@@ -2,10 +2,11 @@
 // the OH → takeover PAID (is_opening), money at risk from the real payment date, receivable posted once; intelligence
 // counts it; export audited; others refused.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { auditLog, customers, eq, moneyAtRisk, sql, takeovers } from '@mmgc/db';
+import { auditLog, customers, eq, goldLots, moneyAtRisk, sql, takeovers } from '@mmgc/db';
+import { custodyConsistencyViolations, ensureCounterLocation } from '@mmgc/custody';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
-import { addDays, todayIST } from '@mmgc/domain';
-import { ForbiddenError, ValidationError } from '@mmgc/platform';
+import { addDays, custodyPhotoS3Key, todayIST } from '@mmgc/domain';
+import { ForbiddenError, ValidationError, newDeviceId } from '@mmgc/platform';
 import { makeStaff, seedConcern, saveStage5TestSettings, type TestStaff } from '@mmgc/platform/testing';
 import { addLender, approveLender } from './lenders';
 import { confirmOpeningTakeover, listOpeningTakeovers, recordOpeningTakeover, rejectOpeningTakeover } from './openings';
@@ -51,7 +52,7 @@ describe('track E', () => {
     expect(String((rec.rows[0] as { b: string }).b)).toBe('5000000');
     expect((await listOpeningTakeovers(t.db, oh.actor)).find((r) => r.id === openingId)?.status).toBe('CONFIRMED');
   });
-  it('opening: the OH rejects with a reason; gold already with MMGC is refused at confirm (not built)', async () => {
+  it('opening: the OH rejects with a reason; gold with MMGC but without the gross weights is refused at confirm', async () => {
     const { openingId } = await recordOpeningTakeover(t.db, acc1.actor, { customerId: await customer('Open Two'), branchId: ops.actor.branchId, concernId, paidOn: todayIST(), goldPlace: 'WITH_MMGC', lines: [{ lenderId, lenderLoanNo: 'OB-3', paidPaise: '100000', grossMg: null }] });
     await expect(confirmOpeningTakeover(t.db, oh.actor, { openingId, version: 1 })).rejects.toBeInstanceOf(ValidationError);
     await rejectOpeningTakeover(t.db, oh.actor, { openingId, version: 1, reason: 'Keep it on paper' });
@@ -68,5 +69,19 @@ describe('track E', () => {
     const x = await exportTakeoverIntelligence(t.db, md.actor, {});
     expect(x.bytes.byteLength).toBeGreaterThan(1000);
     expect((await t.db.select().from(auditLog).where(eq(auditLog.action, 'takeover.intelligence_exported')))).toHaveLength(1);
+  });
+  it('opening, gold already WITH_MMGC: the confirming OH registers its takeover lot (place, photos) → COLLECTED, waiting for re-appraisal', async () => {
+    const customerId = await customer('Open Three');
+    const { openingId } = await recordOpeningTakeover(t.db, acc1.actor, { customerId, branchId: ops.actor.branchId, concernId, paidOn: addDays(todayIST(), -3), goldPlace: 'WITH_MMGC', lines: [{ lenderId, lenderLoanNo: 'OB-4', paidPaise: '400000', grossMg: 12_000 }] });
+    const ohDevice = { ...oh.actor, deviceId: newDeviceId() };
+    await expect(confirmOpeningTakeover(t.db, ohDevice, { openingId, version: 1 })).rejects.toThrow('where the gold is kept');
+    const counter = await ensureCounterLocation(t.db, ops.actor.branchId);
+    const plannedLot = crypto.randomUUID();
+    const photoKeys = [custodyPhotoS3Key(plannedLot, openingId, crypto.randomUUID(), 'image/jpeg')];
+    const { takeoverId } = await confirmOpeningTakeover(t.db, ohDevice, { openingId, version: 1, locationId: counter.id, photoKeys });
+    const [tk] = await t.db.select().from(takeovers).where(eq(takeovers.id, takeoverId));
+    expect(tk).toMatchObject({ status: 'COLLECTED', goldLotId: plannedLot, isOpening: true });
+    expect((await t.db.select().from(goldLots).where(eq(goldLots.id, plannedLot)))[0]).toMatchObject({ ownerKind: 'TAKEOVER', location: 'COUNTER', referenceGrossMg: 12_000, customerId });
+    expect(await custodyConsistencyViolations(t.db)).toEqual([]);
   });
 });

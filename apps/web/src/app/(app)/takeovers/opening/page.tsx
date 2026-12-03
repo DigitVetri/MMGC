@@ -5,6 +5,7 @@ import { getTranslations } from 'next-intl/server';
 import { formatINR, todayIST } from '@mmgc/domain';
 import { can } from '@mmgc/platform';
 import { listOpeningTakeovers } from '@mmgc/takeovers';
+import { listLocations } from '@mmgc/custody';
 import { Badge, Card, CardBody, CardHeader } from '@mmgc/ui';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
@@ -17,6 +18,7 @@ export default async function Page() {
   const t = await getTranslations('takeoverReports');
   const db = getDb();
   const rows = await listOpeningTakeovers(db, user.actor);
+  const places = rows.some((r) => r.goldPlace === 'WITH_MMGC' && r.status === 'PENDING_CONFIRMATION') && can(user.actor, 'custody.view') ? await listLocations(db, user.actor) : [];
   const mayRecord = can(user.actor, 'takeover.opening.record');
   const concerns = mayRecord ? (await db.query.concerns.findMany({ columns: { id: true, code: true, name: true, active: true } })).filter((c) => c.active) : [];
   const lenders = mayRecord ? await db.query.lenders.findMany({ where: (l, { eq }) => eq(l.status, 'ACTIVE'), columns: { id: true, name: true } }) : [];
@@ -41,7 +43,7 @@ export default async function Page() {
                   {r.goldPlace === 'WITH_MMGC' && <Badge tone="neutral">{t('form.withMmgc')}</Badge>}
                   {r.takeoverId && <Link className="underline" href={`/takeovers/${r.takeoverId}`}>{t('openTakeover')}</Link>}
                 </p>
-                {r.status === 'PENDING_CONFIRMATION' && can(user.actor, 'takeover.opening.confirm') && r.recordedById !== user.actor.staffId && <DecideOpening openingId={r.id} version={r.version} />}
+                {r.status === 'PENDING_CONFIRMATION' && can(user.actor, 'takeover.opening.confirm') && r.recordedById !== user.actor.staffId && <DecideOpening openingId={r.id} version={r.version} withMmgc={r.goldPlace === 'WITH_MMGC'} places={places.filter((p) => p.branchId === r.branchId && p.active).map((p) => ({ value: p.id, label: `${p.kind === 'COUNTER' ? t('counter') : t('locker')} ${p.name}` }))} />}
               </li>
             ))}
           </ul>

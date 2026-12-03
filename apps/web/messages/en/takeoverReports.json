@@ -52,6 +52,9 @@
     "goldPlace": "Where the gold is",
     "atLender": "Still with the lender",
     "withMmgc": "Already with MMGC",
+    "keptAt": "Where the gold is kept",
+    "photos": "Photos of the gold",
+    "photosHint": "Weigh and photograph the whole lot; it is registered as this takeover's lot and waits for re-appraisal",
     "line": "Lender loan {n}",
     "lender": "Lender",
     "noLine": "No more lenders",
@@ -68,5 +71,7 @@
     "recorded": "Recorded. An OH confirms it.",
     "confirmed": "Confirmed: the takeover and its money at risk are created.",
     "rejected": "Rejected."
-  }
+  },
+  "counter": "Counter",
+  "locker": "Locker"
 }

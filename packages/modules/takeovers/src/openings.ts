@@ -2,10 +2,13 @@
 // where the gold is); an OH — not the recorder — confirms it. Confirming creates the takeover in its real state (PAID, lines
 // approved and paid), opens money at risk from the real payment date and posts the opening receivable once
 // (Dr takeover receivable / Cr opening equity — to be agreed with the CA with the Stage 8 opening balances).
-// Gold already WITH_MMGC is not built yet (it needs Stage 4's opening-lot registration): such a record is refused at confirm.
+// Gold already WITH_MMGC: the confirming OH also registers its takeover lot (where it is kept, photos; Stage 4's OPENING
+// event) and the takeover starts COLLECTED, waiting for its re-appraisal.
 import {
-  concerns, customers, eq, lenders, staff, takeoverLenderLoans, takeoverOpenings, takeovers, type DbOrTx,
+  concerns, custodyLocations, customers, eq, goldLots, lenders, staff, takeoverLenderLoans, takeoverOpenings, takeovers, type DbOrTx, type Tx,
 } from '@mmgc/db';
+import { plannedLotIdFromPhotos, recordOpeningInTx } from '@mmgc/custody';
+import { nextGoldLotNo } from '@mmgc/lending';
 import { accountCode, confirmOpeningTakeoverInputSchema, recordOpeningTakeoverInputSchema, todayIST } from '@mmgc/domain';
 import { ensureAccount, ensureTakeoverReceivableAccount, post } from '@mmgc/ledger';
 import {
@@ -68,7 +71,13 @@ export async function confirmOpeningTakeover(db: DbOrTx, actor: Actor, input: un
   assertCan(actor, 'takeover.opening.confirm');
   return db.transaction(async (tx) => {
     const o = await lockOpening(tx, actor, i.openingId, i.version);
-    if (o.goldPlace === 'WITH_MMGC') throw new ValidationError('A takeover whose gold is already with MMGC is not built yet (its gold must first be registered as an opening lot). Reject it and keep it on paper for now.');
+    const withMmgc = o.goldPlace === 'WITH_MMGC';
+    const grossMg = (o.lines as Line[]).reduce((a, l) => a + (l.grossMg ?? 0), 0);
+    if (withMmgc) {
+      if ((o.lines as Line[]).some((l) => !l.grossMg)) throw new ValidationError('Gold already with MMGC needs the gross weight of every lender loan. Reject the record and enter it again.');
+      if (!i.locationId) throw new ValidationError('Choose where the gold is kept.', { locationId: 'Choose the counter or locker' });
+      if (i.photoKeys.length === 0) throw new ValidationError('Take at least one photo of the gold.', { photoKeys: 'Take a photo' });
+    }
     const ref = await nextTakeoverRef(tx);
     const [t] = await tx.insert(takeovers).values({
       ref, customerId: o.customerId, branchId: o.branchId, concernId: o.concernId, raisedBy: o.recordedBy, expectedOutcome: 'LOAN', status: 'PAID', isOpening: true,
@@ -88,6 +97,7 @@ export async function confirmOpeningTakeover(db: DbOrTx, actor: Actor, input: un
       });
     }
     const m = await openMoneyAtRiskInTx(tx, actor, { takeoverId: t!.id, payoutId: null, amountPaise: o.totalPaidPaise, openedAt: paidAt, kind: 'TAKEOVER' });
+    if (withMmgc) await registerOpeningTakeoverLot(tx as Tx, actor, { takeoverId: t!.id, ref, openingId: o.id, customerId: o.customerId, branchId: o.branchId, grossMg, locationId: i.locationId!, photoKeys: i.photoKeys });
     const [k] = await tx.select({ code: concerns.code }).from(concerns).where(eq(concerns.id, o.concernId));
     await ensureTakeoverReceivableAccount(tx, { concernId: o.concernId, concernCode: k!.code });
     await ensureAccount(tx, { code: accountCode.openingEquity(k!.code), name: `Opening balances (${k!.code})`, type: 'EQUITY', kind: 'OTHER' });
@@ -102,6 +112,28 @@ export async function confirmOpeningTakeover(db: DbOrTx, actor: Actor, input: un
     await completeActionItemsByDedupeKey(tx, `takeover.openingToConfirm:${o.id}`, actor.staffId);
     await recordAudit(tx, { actorStaffId: actor.staffId, action: 'takeover.opening_confirmed', entityType: 'takeover', entityId: t!.id, after: { ref, openingId: o.id, moneyAtRiskId: m.moneyAtRiskId, totalPaidPaise: o.totalPaidPaise }, ip: actor.ip });
     return { takeoverId: t!.id, moneyAtRiskId: m.moneyAtRiskId };
+  });
+}
+
+/**
+ * The takeover lot of gold already WITH_MMGC at go-live: inserted at the chosen counter / locker, its OPENING custody event
+ * on the confirming OH's device, then the takeover COLLECTED (DB: the lot is set with its first event in this transaction).
+ * The reference net weight is the gross until the re-appraisal measures it.
+ */
+async function registerOpeningTakeoverLot(tx: Tx, actor: Actor, i: { takeoverId: string; ref: string; openingId: string; customerId: string; branchId: string; grossMg: number; locationId: string; photoKeys: string[] }): Promise<void> {
+  const lotId = plannedLotIdFromPhotos(i.openingId, i.photoKeys);
+  const [loc] = await tx.select({ kind: custodyLocations.kind, branchId: custodyLocations.branchId }).from(custodyLocations).where(eq(custodyLocations.id, i.locationId));
+  if (!loc || loc.branchId !== i.branchId || (loc.kind !== 'COUNTER' && loc.kind !== 'LOCKER')) throw new ValidationError('Choose a counter or locker of the takeover\'s branch.', { locationId: 'Choose another' });
+  await tx.insert(goldLots).values({
+    id: lotId, lotNo: await nextGoldLotNo(tx), ownerKind: 'TAKEOVER', customerId: i.customerId, branchId: i.branchId, referenceGrossMg: i.grossMg, referenceNetMg: i.grossMg,
+    referencePhotoKeys: i.photoKeys, location: loc.kind, locationId: i.locationId, holderStaffId: actor.staffId, createdBy: actor.staffId,
+  });
+  await recordOpeningInTx(tx, actor, { lotId, locationId: i.locationId, holderStaffId: actor.staffId, photoKeys: i.photoKeys });
+  const [t] = await tx.select({ version: takeovers.version }).from(takeovers).where(eq(takeovers.id, i.takeoverId));
+  await tx.update(takeovers).set({ status: 'COLLECTED', goldLotId: lotId, version: t!.version + 1 }).where(eq(takeovers.id, i.takeoverId));
+  await createActionItem(tx, {
+    kind: 'takeover.reappraisalDue', assigneeRole: 'OH', branchId: i.branchId, entityType: 'takeover', entityId: i.takeoverId, href: `/takeovers/${i.takeoverId}`,
+    params: { ref: i.ref }, dedupeKey: `takeover.reappraisalDue:${i.takeoverId}`,
   });
 }
 
@@ -129,6 +161,6 @@ export async function listOpeningTakeovers(db: DbOrTx, actor: Actor): Promise<Op
     .sort((a, b) => Number(b.o.status === 'PENDING_CONFIRMATION') - Number(a.o.status === 'PENDING_CONFIRMATION'))
     .map((r) => ({
       id: r.o.id, customerId: r.o.customerId, customerName: r.name, paidOn: r.o.paidOn, totalPaidPaise: r.o.totalPaidPaise, status: r.o.status, recordedBy: r.by,
-      recordedById: r.o.recordedBy, version: r.o.version, goldPlace: r.o.goldPlace, takeoverId: r.o.takeoverId, lineCount: (r.o.lines as Line[]).length,
+      recordedById: r.o.recordedBy, version: r.o.version, goldPlace: r.o.goldPlace, branchId: r.o.branchId, takeoverId: r.o.takeoverId, lineCount: (r.o.lines as Line[]).length,
     }));
 }
