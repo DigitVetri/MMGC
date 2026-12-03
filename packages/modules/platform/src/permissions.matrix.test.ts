@@ -135,6 +135,15 @@ const EXPECTED: Record<Permission, readonly Role[]> = {
   'recovery.manage': ['MD', 'OH'],
   'recovery.approveSale': ['MD'],
   'recovery.sell': ['MD', 'OH'],
+  'ipm.view': ['MD', 'OH', 'BANKER', 'ACCOUNTS', 'COMPLIANCE'],
+  'ipm.manage': ['BANKER'],
+  'ipm.stop': ['MD', 'OH'],
+  'ipm.kyc.verify': ['COMPLIANCE'],
+  'ipm.account.verify': ['MD', 'ACCOUNTS'],
+  'institutions.view': ['MD', 'OH', 'BANKER', 'ACCOUNTS'],
+  'institutions.manage': ['BANKER'],
+  'institutions.approve': ['MD'],
+  'institutions.stop': ['MD', 'OH'],
 };
 
 describe('permission matrix', () => {

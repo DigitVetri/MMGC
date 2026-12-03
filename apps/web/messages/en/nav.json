@@ -63,5 +63,8 @@
   "collectionReports": "Collection reports",
   "waivers": "Waivers",
   "marginCalls": "Margin calls",
-  "recovery": "Recovery"
+  "recovery": "Recovery",
+  "sectionFunding": "Funding",
+  "ipmMembers": "IPM members",
+  "institutions": "Institutions"
 }

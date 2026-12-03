@@ -207,6 +207,13 @@ export const ACTION_ITEM_KINDS = {
   'collection.recoveryStep': { manualDone: false },
   // E2: a recovery sale left a shortfall — the MDs follow it up (legal action, write-off or their decision).
   'collection.recoveryShortfall': { manualDone: true },
+  // Stage 7 · A: an IPM member's KYC waits for Compliance; their bank account for Accounts; KYC and the agreement are due
+  // for their yearly re-check (DV 7.042); an institution or a rate card waits for an MD (closes when decided).
+  'funding.ipmKycToVerify': { manualDone: false },
+  'funding.ipmAccountToVerify': { manualDone: false },
+  'funding.ipmReviewDue': { manualDone: false },
+  'funding.institutionToApprove': { manualDone: false },
+  'funding.rateCardToApprove': { manualDone: false },
   /** C: a TAKEOVER_LOSS request waits for the MD(s). */
   'takeover.lossToDecide': { manualDone: false },
   /** C: an approved loss is handed to legal recovery (until Stage 6's openRecoveryCaseFromTakeover). */
@@ -366,4 +373,8 @@ export const STAGE5_ACTION_ITEM_KINDS = [
 export const STAGE6_ACTION_ITEM_KINDS = [
   'risk.bandTask', 'risk.bandTaskCopy', 'risk.topBand', 'risk.settingsMissing', 'risk.rateMissing', 'risk.valueUnknown', 'risk.bandChanges', 'collection.carriedOver', 'collection.promiseBroken', 'collection.promiseBrokenCopy', 'collection.manyPromises', 'collection.paymentTrace', 'reminders.templateMissing', 'reminders.unsent',
   'collection.marginApprove', 'collection.marginSend', 'collection.marginNear', 'collection.marginLapsed', 'collection.marginSettings', 'collection.recoveryStep', 'collection.recoveryShortfall',
+] as const satisfies readonly ActionItemKind[];
+/** Stage 7 · funding, treasury and profit. Grows with each Stage 7 part. */
+export const STAGE7_ACTION_ITEM_KINDS = [
+  'funding.ipmKycToVerify', 'funding.ipmAccountToVerify', 'funding.ipmReviewDue', 'funding.institutionToApprove', 'funding.rateCardToApprove',
 ] as const satisfies readonly ActionItemKind[];

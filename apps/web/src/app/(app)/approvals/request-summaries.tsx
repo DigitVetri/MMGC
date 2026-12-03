@@ -7,6 +7,7 @@ import type { Actor } from '@mmgc/platform';
 import { Alert, Badge, Money } from '@mmgc/ui';
 import { getDb } from '@/server/db';
 import { EmiLoanSummary } from './summaries/emi-loan-summary';
+import { IpmChangeSummary } from './summaries/ipm-change-summary';
 import { PartReleaseSummary } from './summaries/part-release-summary';
 import { PaymentRequestSummary } from './summaries/payments-summary';
 import { PolicyEvidenceSummary } from './summaries/policy-evidence';
@@ -39,6 +40,7 @@ export async function RequestTypeSummary({ requestId, type, data, appraisalId, a
         return <PaymentRequestSummary {...props} />;
       // Stage 6 · F.
       case 'WAIVER': return <WaiverSummary data={data} />;
+      case 'IPM_MEMBER_CHANGE': return <IpmChangeSummary data={data} />;
       default: return null;
     }
   })();

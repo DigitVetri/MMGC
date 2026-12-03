@@ -15,7 +15,7 @@ import {
 } from '@mmgc/platform';
 import { NO_FINAL_AGREEMENT_MESSAGE, agreementForBooking } from '@mmgc/pdf';
 import { assertFlaggedLoanPolicy } from './flagged';
-import { cancelRequest, closeRequest, raiseRequest, resubmitRequest } from '@mmgc/workflow';
+import { cancelRequest, closeRequest, raiseRequest, resubmitRequest, requestCustomerId } from '@mmgc/workflow';
 import { appraisalCompletedItemKey, approvedGoldRatesOn, dayLabel, freeAppraisal } from './appraisal';
 
 /** The settings `documents.checklists` entry the journey uses. */
@@ -393,9 +393,9 @@ export async function resubmitGoldLoanRequest(db: DbOrTx, actor: Actor, input: u
     }
   }
   await assertRatesCurrent(db, a, todayIST());
-  const warned = await assertFlaggedLoanPolicy(db, r.customerId);
+  const warned = await assertFlaggedLoanPolicy(db, requestCustomerId(r));
   const data = { ...(await buildRequestData(db, a, v)), ...(warned.length ? { riskFlagsWarned: warned } : {}) };
-  await assertBookingSetUp(db, data.concernId, r.customerId);
+  await assertBookingSetUp(db, data.concernId, requestCustomerId(r));
   await resubmitRequest(db, actor, {
     requestId: r.id, expectedVersion: v.expectedVersion, data, amountPaise: data.amountPaise,
     // M9: the workflow re-checks, under its lock, that the appraisal is still the version this choice was checked against.

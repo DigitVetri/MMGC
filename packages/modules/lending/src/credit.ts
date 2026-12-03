@@ -14,7 +14,7 @@ import { ensureCustomerPayableAccount, ensureServicingAccounts, post, postCredit
 import {
   ConflictError, ForbiddenError, NotFoundError, ValidationError, assertCan, can, parseInput, recordAudit, toAuditJson, type Actor,
 } from '@mmgc/platform';
-import { WITHDRAWN_APPROVAL_MESSAGE, closeToCompleteItem, raiseRequest } from '@mmgc/workflow';
+import { WITHDRAWN_APPROVAL_MESSAGE, closeToCompleteItem, raiseRequest, requestCustomerId } from '@mmgc/workflow';
 import { planPayment } from './dues-provider';
 import { closeEmiLoanIfRepaid, emiLoanDues } from './emi-loans';
 import { creditBalance, lockCustomerCredit } from './payments';
@@ -259,7 +259,7 @@ export async function requestRefund(db: DbOrTx, actor: Actor, input: unknown): P
 export async function refundPayoutTerms(tx: Tx, _actor: Actor, request: RequestRecord): Promise<PayoutTerms> {
   const d = creditRefundRequestDataSchema.safeParse(request.data);
   if (!d.success || request.amountPaise == null) throw new ValidationError('This refund request’s details could not be read.');
-  const have = await creditBalance(tx, request.customerId, d.data.concernId);
+  const have = await creditBalance(tx, requestCustomerId(request), d.data.concernId);
   if (have < BigInt(d.data.amountPaise)) throw new ConflictError(`${CREDIT_MESSAGES.notEnough(have)} Close this request and raise a new refund.`);
   return { amountPaise: BigInt(d.data.amountPaise), loanId: null, concernId: d.data.concernId };
 }
@@ -275,8 +275,8 @@ export async function completeRefund(tx: Tx, actor: Actor, input: PayoutCompleti
   if (!d.success) throw new ValidationError('This refund request’s details could not be read.');
   const amount = BigInt(d.data.amountPaise);
   if (p.amountPaise !== amount || p.customerId !== r.customerId) throw new ValidationError('The payout does not match the approved refund. Cancel it and prepare it again.');
-  await lockCustomerCredit(tx, r.customerId, d.data.concernId);
-  const have = await creditBalance(tx, r.customerId, d.data.concernId);
+  await lockCustomerCredit(tx, requestCustomerId(r), d.data.concernId);
+  const have = await creditBalance(tx, requestCustomerId(r), d.data.concernId);
   if (have < amount) throw new ConflictError(CREDIT_MESSAGES.notEnough(have));
   const [concern] = await tx.select({ code: concerns.code }).from(concerns).where(eq(concerns.id, d.data.concernId));
   const [src] = await tx.select({ code: ledgerAccounts.code }).from(ledgerAccounts).where(eq(ledgerAccounts.id, p.sourceAccountId));
@@ -287,11 +287,11 @@ export async function completeRefund(tx: Tx, actor: Actor, input: PayoutCompleti
     sourceAccountCode: src.code,
   }));
   const [entry] = await tx.insert(customerCreditEntries).values({
-    customerId: r.customerId, concernId: d.data.concernId, deltaPaise: -amount, source: 'REFUND', sourceId: p.id, loanId: null,
+    customerId: requestCustomerId(r), concernId: d.data.concernId, deltaPaise: -amount, source: 'REFUND', sourceId: p.id, loanId: null,
     ledgerTransactionId: posted.transactionId, note: `Refunded (${r.ref})`, createdBy: actor.staffId,
   }).returning({ id: customerCreditEntries.id });
   await tx.insert(customerEvents).values({
-    customerId: r.customerId, kind: 'CREDIT_REFUNDED', actorStaffId: actor.staffId, entityType: 'payout', entityId: p.id,
+    customerId: requestCustomerId(r), kind: 'CREDIT_REFUNDED', actorStaffId: actor.staffId, entityType: 'payout', entityId: p.id,
     summary: toAuditJson({ ref: r.ref, amountPaise: amount, mode: p.mode }) as Record<string, unknown>,
   });
   return { kind: 'REFUND_COMPLETED', loanId: null, ledgerTransactionId: posted.transactionId, creditEntryId: entry!.id };

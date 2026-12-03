@@ -1,4 +1,5 @@
 // Owner: 3a track D. Replace the body, keep the signature.
+import { requestCustomerId } from '@mmgc/workflow';
 import {
   and, appraisalGoldRates, appraisals, asc, concerns, customerChecklistItems, customerEvents, customers, eq,
   goldLots, goldRates, jewels, ledgerAccounts, loanDocumentJobs, loanEvents, loanGoldRates, loans, payouts, requests, schemeVersions, schemes, type Tx,
@@ -57,12 +58,12 @@ export async function bookGoldLoan(tx: Tx, actor: Actor, input: BookGoldLoanInpu
   if (!data.success) throw new ValidationError('This request’s details could not be read. Ask the person who raised it to check it.');
   const d = data.data;
   // Decision 30 Nov: the MD's flagged-customer policy is checked again at booking (a flag may have appeared since).
-  await assertFlaggedLoanPolicy(tx, r.customerId);
+  await assertFlaggedLoanPolicy(tx, requestCustomerId(r));
 
   const [p] = await tx.select().from(payouts).where(eq(payouts.id, input.payoutId)).for('update');
   if (!p || p.requestId !== r.id) throw new NotFoundError('This payout was not found for the request.');
   if (p.status !== 'PREPARED') throw new ConflictError('This payout was already checked or cancelled.');
-  if (p.purpose !== 'LOAN_DISBURSAL' || p.customerId !== r.customerId) throw new ValidationError('This payout is not the disbursal of this gold loan.');
+  if (p.purpose !== 'LOAN_DISBURSAL' || p.customerId !== requestCustomerId(r)) throw new ValidationError('This payout is not the disbursal of this gold loan.');
   if (p.amountPaise !== r.amountPaise || BigInt(d.amountPaise) !== p.amountPaise) {
     throw new ValidationError('The payout amount does not match the approved loan amount. Cancel the payout and prepare it again.');
   }
@@ -177,7 +178,7 @@ export async function bookGoldLoan(tx: Tx, actor: Actor, input: BookGoldLoanInpu
   const now = new Date();
   if (d.checklist.length) {
     await tx.insert(customerChecklistItems).values(d.checklist.map((c) => ({
-      customerId: r.customerId, requestType: 'GOLD_LOAN', itemCode: c.itemCode, loanId, status: c.status, note: c.note ?? null,
+      customerId: requestCustomerId(r), requestType: 'GOLD_LOAN', itemCode: c.itemCode, loanId, status: c.status, note: c.note ?? null,
       markedBy: c.status === 'NOT_MARKED' ? null : r.raisedBy, markedAt: c.status === 'NOT_MARKED' ? null : now,
     })));
   }

@@ -28,7 +28,7 @@ export interface ShellNavItem {
   href: string;
   label: string;
   icon: IconName;
-  section: 'work' | 'takeovers' | 'custody' | 'manage';
+  section: 'work' | 'takeovers' | 'custody' | 'funding' | 'manage';
 }
 
 export interface ShellLabels {
@@ -37,6 +37,7 @@ export interface ShellLabels {
   takeovers: string;
   /** Stage 4: "Gold & custody". */
   custody: string;
+  funding: string;
   manage: string;
   search: string;
   searchLabel: string;
@@ -137,7 +138,7 @@ export function AppShell({
 
   const navList = (
     <nav aria-label={labels.main} className="flex-1 space-y-6 overflow-y-auto px-3 py-4">
-      {(['work', 'takeovers', 'custody', 'manage'] as const).map((section) => {
+      {(['work', 'takeovers', 'custody', 'funding', 'manage'] as const).map((section) => {
         const items = nav.filter((i) => i.section === section);
         if (items.length === 0) return null;
         return (

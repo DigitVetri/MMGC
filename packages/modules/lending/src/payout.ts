@@ -17,7 +17,7 @@ import {
 } from '@mmgc/platform';
 // Minor 1: the one byte sniffer (platform), shared with customer documents and jewel photos.
 import { sniffDocumentMime as sniffProofMime } from '@mmgc/platform';
-import { REQUEST_TYPE_REGISTRY, completePayoutStep, requestTypeEntry } from '@mmgc/workflow';
+import { REQUEST_TYPE_REGISTRY, completePayoutStep, requestTypeEntry, requestCustomerId } from '@mmgc/workflow';
 import { completePayout, payoutAmountPreview, payoutTermsFor, type PayoutAmountPreview } from './payout-completion';
 import { checkPhotoSize, stripPhotoMetadata } from './photo-image';
 import type { FundingCheck, PayoutRow } from './types-3a';
@@ -448,7 +448,7 @@ export async function cancelPayout(db: DbOrTx, actor: Actor, input: unknown): Pr
         if (r.currentStep) await completeActionItemsByDedupeKey(tx, `workflow.step:${r.id}:${r.round}:${r.currentStep}`, actor.staffId);
         await createActionItem(tx, {
           kind: 'workflow.stepPending', assigneeRole: prepare.assigneeRole, branchId: r.branchId, entityType: 'request', entityId: r.id,
-          href: '/accounts/payouts', params: { ref: r.ref, step: prepare.code, customer: (await tx.select({ cid: customers.cid }).from(customers).where(eq(customers.id, r.customerId)))[0]?.cid ?? '' }, dedupeKey: `workflow.step:${r.id}:${round}:${prepare.code}`,
+          href: '/accounts/payouts', params: { ref: r.ref, step: prepare.code, customer: (await tx.select({ cid: customers.cid }).from(customers).where(eq(customers.id, requestCustomerId(r))))[0]?.cid ?? '' }, dedupeKey: `workflow.step:${r.id}:${round}:${prepare.code}`,
           dueAt,
         });
       }
@@ -511,7 +511,7 @@ export async function uploadPayoutProof(
   }
   const documentId = randomUUID();
   const ext = PAYMENT_PROOF_MIME_TYPES[mime]!;
-  const s3Key = `${payoutProofPrefix(r.customerId, r.id)}${documentId}.${ext}`;
+  const s3Key = `${payoutProofPrefix(requestCustomerId(r), r.id)}${documentId}.${ext}`;
   // Security m3: a phone photo of a bank slip keeps no GPS / camera metadata (a PDF is stored as uploaded).
   const bytes = mime === 'application/pdf' ? input.file.bytes : stripPhotoMetadata(input.file.bytes, mime);
   const sha256 = createHash('sha256').update(bytes).digest('hex');
@@ -520,7 +520,7 @@ export async function uploadPayoutProof(
   try {
     await db.transaction(async (tx) => {
       await tx.insert(documents).values({
-        id: documentId, customerId: r.customerId, type: 'PAYMENT_PROOF', category: 'PAYMENT', s3Key, sha256, mime,
+        id: documentId, customerId: requestCustomerId(r), type: 'PAYMENT_PROOF', category: 'PAYMENT', s3Key, sha256, mime,
         sizeBytes: bytes.byteLength, originalName: input.file.name ? safeFileName(input.file.name, `payment-proof.${ext}`) : null,
         uploadedBy: actor.staffId,
       });
@@ -700,17 +700,17 @@ export async function listPayoutsToPrepare(db: DbOrTx, actor: Actor): Promise<Pa
     })
     .from(kycSecrets)
     .where(and(
-      inArray(kycSecrets.customerId, waiting.map((w) => w.customerId)), inArray(kycSecrets.kind, ['BANK_ACCOUNT', 'UPI_ID']), isNull(kycSecrets.supersededAt),
+      inArray(kycSecrets.customerId, waiting.map((w) => requestCustomerId(w))), inArray(kycSecrets.kind, ['BANK_ACCOUNT', 'UPI_ID']), isNull(kycSecrets.supersededAt),
     ));
   const sources = new Map<string, PayoutPrepareRow['sourceAccounts']>();
   for (const b of new Set(waiting.map((w) => w.branchId))) sources.set(b, await payoutSourceAccounts(db, b));
   const amounts = new Map<string, PayoutAmountPreview>();
   for (const w of waiting) amounts.set(w.requestId, await payoutAmountPreview(db, w));
   return waiting.map((w) => ({
-    requestId: w.requestId, ref: w.ref, version: w.version, customerId: w.customerId, customerCid: w.customerCid, customerName: w.customerName,
+    requestId: w.requestId, ref: w.ref, version: w.version, customerId: requestCustomerId(w), customerCid: w.customerCid, customerName: w.customerName,
     branchId: w.branchId, ...amounts.get(w.requestId)!, raisedBy: w.raisedBy, raisedByName: w.raisedByName, stepStartedAt: w.stepStartedAt,
     slaDueAt: w.slaDueAt,
-    bankAccounts: secrets.filter((s) => s.customerId === w.customerId && s.kind === 'BANK_ACCOUNT')
+    bankAccounts: secrets.filter((s) => s.customerId === requestCustomerId(w) && s.kind === 'BANK_ACCOUNT')
       .map((s) => ({ id: s.id, bankName: s.bankName, last4: s.last4, ifsc: s.ifsc })),
     upiIds: secrets.filter((s) => s.customerId === w.customerId && s.kind === 'UPI_ID').map((s) => ({ id: s.id, masked: maskUpiId(s.last4, s.upiHandle ?? '') })),
     sourceAccounts: sources.get(w.branchId) ?? [],
