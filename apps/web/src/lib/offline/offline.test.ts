@@ -228,6 +228,24 @@ describe('sending the queue (sync client)', () => {
     expect(await countQueued(db)).toBe(0);
   });
 
+  it('final review I2: two sends at once on one phone (the field screen and sign-out) take turns: the photo goes up once and the receipt is sent once', async () => {
+    const r = await receipt();
+    const s = server(json({ ok: true, key: 'vault/gold-lots/l/custody/h/p.jpg' }), recordAll());
+    const [a, b] = await Promise.all([syncQueue(db, { fetch: s.fetch }), syncQueue(db, { fetch: s.fetch })]);
+    expect(s.calls.map((x) => x.url)).toEqual([PHOTO_URL, SYNC_URL]);
+    expect([...a.sent, ...b.sent].map((o) => [o.id, o.result])).toEqual([[r.id, 'APPLIED']]);
+    expect(await countQueued(db)).toBe(0);
+  });
+
+  it('final review I2: a photo still being saved by another send (503) is tried again later, never sent as a refused photo', async () => {
+    const r = await receipt();
+    const s = server(json({ ok: false, message: 'This is still being saved.' }, 503));
+    const report = await syncQueue(db, { fetch: s.fetch });
+    expect(s.calls.map((x) => x.url)).toEqual([PHOTO_URL]);
+    expect(report.stopped?.reason).toBe('TRY_AGAIN');
+    expect((await listQueued(db)).map((x) => x.id)).toEqual([r.id]);
+  });
+
   it('sends at most 50 steps per call and keeps going until the queue is empty', async () => {
     for (let i = 0; i < SYNC_BATCH_MAX + 2; i++) await checkpoint(i % 60);
     const s = server(recordAll(), recordAll());

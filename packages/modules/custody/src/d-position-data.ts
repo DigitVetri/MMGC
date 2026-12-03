@@ -15,7 +15,17 @@ import type { PurityLine } from './types';
 export type HeldLot = Omit<PositionLotData, 'lines'> & { loanId: string | null; appraisalId: string | null };
 
 /**
- * Every lot still held (status ≠ RELEASED) in one branch or all (null), with its open loan's concern and sub-head.
+ * Whose gold a branch holds (final review I1): the lots at its counters and lockers (whichever branch booked them), plus
+ * its own lots not at a counter or locker (on the road with a person, at an institution). Each lot is in exactly one
+ * branch, so the branch positions add up to the all-branch one, and every counter / locker row is the branch's own.
+ */
+const heldInBranch = (branchId: string) => sql`CASE WHEN ${goldLots.location} IN ('COUNTER', 'LOCKER')
+  THEN EXISTS (SELECT 1 FROM custody_locations cl WHERE cl.id = ${goldLots.locationId} AND cl.branch_id = ${branchId})
+  ELSE ${goldLots.branchId} = ${branchId} END`;
+
+/**
+ * Every lot still held (status ≠ RELEASED) in one branch (heldInBranch) or all (null), with its open loan's concern and
+ * sub-head.
  * `onlyInTransit`: only the lots held by a person on the move (location STAFF) — the pickup check runs under C's locks
  * and compares only the gold on the road, so it never reads the counters and lockers (review I4).
  */
@@ -32,7 +42,7 @@ export async function loadHeldLots(db: DbOrTx, branchId: string | null, opts: { 
     .leftJoin(loans, and(eq(loans.goldLotId, goldLots.id), ne(loans.status, 'CLOSED')))
     .leftJoin(staff, eq(staff.id, goldLots.holderStaffId))
     .where(and(
-      ne(goldLots.status, 'RELEASED'), branchId ? eq(goldLots.branchId, branchId) : undefined, opts.onlyInTransit ? eq(goldLots.location, 'STAFF') : undefined,
+      ne(goldLots.status, 'RELEASED'), branchId ? heldInBranch(branchId) : undefined, opts.onlyInTransit ? eq(goldLots.location, 'STAFF') : undefined,
     ))
     .orderBy(asc(goldLots.lotNo));
   return rows.map((r) => ({ ...r, holderName: r.location === 'STAFF' ? r.holderName : null }));

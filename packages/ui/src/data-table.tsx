@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import {
   flexRender, getCoreRowModel, getSortedRowModel, useReactTable, type ColumnDef, type SortingState,
 } from '@tanstack/react-table';
@@ -57,25 +57,14 @@ export function DataTable<T>({
     el?.scrollIntoView?.({ block: 'nearest' });
   }, [activeRowId]);
 
-  // A table taller or wider than its box scrolls: then the box takes keyboard focus (named by the caption) so it can be
-  // scrolled without a mouse (WCAG 2.1.1; axe scrollable-region-focusable — seen on a long insurance history, laptop-s).
-  const [scrolls, setScrolls] = useState(false);
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
-    const check = () => setScrolls(el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1);
-    check();
-    if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(check);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [data.length]);
-
   const colCount = columns.length;
   return (
     <div
-      ref={containerRef} className="overflow-auto rounded-xl border border-line bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:max-h-[calc(100dvh-13rem)]"
-      {...(scrolls ? { tabIndex: 0, role: 'region', 'aria-label': caption } : {})}
+      ref={containerRef}
+      className="overflow-auto rounded-xl border border-line bg-surface focus-visible:outline-2 focus-visible:outline-accent sm:max-h-[calc(100dvh-13rem)]"
+      // A table whose rows do not open has nothing to focus inside: its scroll box is a labelled region the keyboard can
+      // reach and scroll (axe scrollable-region-focusable). Rows that open are the tab stops otherwise.
+      {...(onRowOpen ? {} : { tabIndex: 0, role: 'region', 'aria-label': caption })}
     >
       <table data-cards className="w-full border-collapse text-sm">
         <caption className="sr-only">{caption}</caption>

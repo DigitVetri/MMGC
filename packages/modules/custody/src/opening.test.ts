@@ -172,6 +172,24 @@ describe('opening lots', () => {
       .rejects.toThrow(/already has its gold lot/);
   });
 
+  it('final review I5: a registration tells the second people (OH and Compliance of the branch, one item each); the decision closes them; Compliance sees the pending list', async () => {
+    const openToConfirm = (openingId: string) => t.db.select({ role: actionItems.assigneeRole, branchId: actionItems.branchId, href: actionItems.href })
+      .from(actionItems).where(and(eq(actionItems.kind, 'custody.openingToConfirm'), eq(actionItems.entityId, openingId), isNull(actionItems.doneAt)));
+    const loan = await importedLoan();
+    const r = await registerOpeningLot(t.db, dev(locker, 'l1'), { loanId: loan.id, lines: LINES, photoKeys: photos(randomUUID(), loan.id) });
+    expect((await openToConfirm(r.openingId)).sort((a, b) => a.role!.localeCompare(b.role!)))
+      .toEqual([{ role: 'COMPLIANCE', branchId, href: '/custody/opening' }, { role: 'OH', branchId, href: '/custody/opening' }]);
+    const compliance = await makeStaff(t.db, { roles: ['COMPLIANCE'] });
+    expect((await listPendingOpenings(t.db, compliance.actor)).map((o) => o.openingId)).toContain(r.openingId);
+    await confirmOpeningLot(t.db, dev(compliance, 'cp'), { openingId: r.openingId, decision: 'CONFIRM' });
+    expect(await openToConfirm(r.openingId)).toEqual([]);
+    const loan2 = await importedLoan();
+    const r2 = await registerOpeningLot(t.db, dev(locker, 'l1'), { loanId: loan2.id, lines: LINES, photoKeys: photos(randomUUID(), loan2.id) });
+    expect(await openToConfirm(r2.openingId)).toHaveLength(2);
+    await confirmOpeningLot(t.db, dev(oh, 'oh'), { openingId: r2.openingId, decision: 'REJECT', note: 'Weigh again' });
+    expect(await openToConfirm(r2.openingId)).toEqual([]);
+  });
+
   it('two people confirm the same registration at once: one lot, the other is told it was decided', async () => {
     const compliance = await makeStaff(t.db, { roles: ['COMPLIANCE'] });
     const loan = await importedLoan();

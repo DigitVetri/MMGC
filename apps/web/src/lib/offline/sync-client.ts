@@ -85,11 +85,31 @@ function wireStep(a: QueuedAction, photoKeys: string[], photosRefused = false) {
 const outcome = (a: QueuedAction, result: SyncOutcome['result'], reason: string | null, now: Date): SyncOutcome =>
   ({ id: a.id, kind: a.kind, label: a.label, result, reason, at: now.toISOString() });
 
+/** Sends of this page, one after another (the fallback when the browser has no Web Locks). */
+let sending: Promise<unknown> = Promise.resolve();
+
+/**
+ * One send at a time on this phone (final review I2): the field screen, sign-out and another tab each start their own
+ * send; run together, the same photo went up twice and the second upload's "still being saved" turned a good receipt into
+ * a refused one. Web Locks serialise across tabs; without them, sends of this page queue behind each other.
+ */
+function oneAtATime<T>(run: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator !== 'undefined' ? (navigator as Navigator & { locks?: LockManager }).locks : undefined;
+  if (locks?.request) return locks.request('mmgc-field-sync', run) as Promise<T>;
+  const next = sending.then(run, run);
+  sending = next.catch(() => undefined);
+  return next;
+}
+
 /**
  * One send of the queue (call it when the phone comes back online, after a new step, or from the "Send now" button).
- * Never throws for a network or server problem: the report says why it stopped.
+ * Never throws for a network or server problem: the report says why it stopped. Sends take turns (oneAtATime).
  */
-export async function syncQueue(db: FieldDb, opts: { fetch?: typeof fetch; now?: () => Date } = {}): Promise<SyncReport> {
+export function syncQueue(db: FieldDb, opts: { fetch?: typeof fetch; now?: () => Date } = {}): Promise<SyncReport> {
+  return oneAtATime(() => sendQueue(db, opts));
+}
+
+async function sendQueue(db: FieldDb, opts: { fetch?: typeof fetch; now?: () => Date }): Promise<SyncReport> {
   const doFetch = opts.fetch ?? fetch;
   const now = opts.now ?? (() => new Date());
   const sent: SyncOutcome[] = [];

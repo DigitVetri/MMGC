@@ -11,9 +11,9 @@ import {
 } from '@mmgc/domain';
 import { ALL_BRANCH_ROLES, NotFoundError, assertCan, can, rolesWith, type Actor } from '@mmgc/platform';
 import { isRunnerOnly, lotScope, lotVisible, mayReceiveAt, pendingForMe, staffInfo } from './a-common';
-import { custodySettings } from './core';
+import { custodySetting, custodySettings, weighingTolerance } from './core';
 import { latestVerificationWeigh, staleVerification, type StaleVerification } from './freeze';
-import { handoverRows, lotRows } from './handover';
+import { handoverRows, lotRows, mayCancelAsOh } from './handover';
 import type { HandoverRow, LotRow } from './types';
 
 const notFound = (what: string) => new NotFoundError(`This ${what} was not found.`);
@@ -28,6 +28,8 @@ export interface HandoverView {
   /** Why this person cannot receive it (a plain reason), when they otherwise could see it. */
   cannotReceiveReason: 'GIVER' | 'SAME_DEVICE' | 'NOT_FOR_YOU' | 'NO_DEVICE' | null;
   canCancel: boolean;
+  /** Final review I4: this person cancels as the branch OH (not the giver), e.g. the lot froze or the giver is away. */
+  cancelAsOh: boolean;
   /** The leg records the phone's location (a STAFF side), and what happens without one (custody.runnerLocation). */
   gpsRequired: boolean;
   runnerLocationRule: 'REFUSE' | 'ALLOW_WITH_REASON_AND_ALERT' | null;
@@ -48,7 +50,8 @@ export async function getHandoverView(db: DbOrTx, actor: Actor, handoverId: stri
   const [row] = await handoverRows(db, eq(custodyHandovers.id, h.id), new Date(), 1);
   const [lot] = await db.select().from(goldLots).where(eq(goldLots.id, h.lotId));
   const toKind = h.toLocationId ? (await db.select({ k: custodyLocations.kind }).from(custodyLocations).where(eq(custodyLocations.id, h.toLocationId)))[0]?.k ?? null : null;
-  const s = await custodySettings(db);
+  // Only what the screen needs (final review minor 3).
+  const s = { ...(await weighingTolerance(db)), runnerLocation: await custodySetting(db, 'custody.runnerLocation') };
   const leg = findHandoverLeg(h.purpose, h.fromKind, h.toKind);
   let reason: HandoverView['cannotReceiveReason'] = null;
   if (h.status === 'PENDING_RECEIPT') {
@@ -57,6 +60,7 @@ export async function getHandoverView(db: DbOrTx, actor: Actor, handoverId: stri
     else if (!actor.deviceId) reason = 'NO_DEVICE';
     else if (actor.deviceId === h.giverDeviceId) reason = 'SAME_DEVICE';
   }
+  const cancelAsOh = h.status === 'PENDING_RECEIPT' && h.fromStaffId !== actor.staffId && (await mayCancelAsOh(db, actor, h));
   let received: HandoverView['received'] = null;
   if (h.receiveEventId) {
     const [e] = await db.select({ d: custodyEvents.differenceMg, by: staff.name }).from(custodyEvents).innerJoin(staff, eq(staff.id, custodyEvents.recordedBy))
@@ -71,7 +75,8 @@ export async function getHandoverView(db: DbOrTx, actor: Actor, handoverId: stri
     },
     canReceive: h.status === 'PENDING_RECEIPT' && reason === null && can(actor, 'custody.handover.receive'),
     cannotReceiveReason: reason,
-    canCancel: h.status === 'PENDING_RECEIPT' && h.fromStaffId === actor.staffId,
+    canCancel: h.status === 'PENDING_RECEIPT' && (h.fromStaffId === actor.staffId || cancelAsOh),
+    cancelAsOh,
     gpsRequired: Boolean(leg?.gpsRequired),
     runnerLocationRule: s.runnerLocation?.whenUnavailable ?? null,
     toleranceMg: s.weightToleranceMg,
@@ -145,7 +150,7 @@ export async function handoverStartOptions(db: DbOrTx, actor: Actor, lotId: stri
     people,
     roles: receiveRoles.filter((r) => !ALL_BRANCH_ROLES.has(r) || r === 'OH'),
     gpsRequiredFor: { LOCATION: gps('LOCATION'), STAFF: gps('STAFF') },
-    runnerLocationRule: (await custodySettings(db)).runnerLocation?.whenUnavailable ?? null,
+    runnerLocationRule: (await custodySetting(db, 'custody.runnerLocation'))?.whenUnavailable ?? null,
   };
 }
 

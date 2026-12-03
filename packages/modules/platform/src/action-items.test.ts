@@ -75,7 +75,7 @@ describe('Stage 4 item kinds (plan §3.7)', () => {
       'custody.handoverPending': false, 'custody.handoverOverdue': false, 'custody.toLocker': false, 'custody.counterOverdue': false,
       'custody.lotFrozen': false, 'custody.unfreezeToDecide': false, 'custody.transitOverdue': false, 'custody.syncConflict': false,
       'custody.locationUnavailable': true, 'custody.auditDue': false, 'custody.auditToCountersign': false, 'custody.auditOverdue': false,
-      'custody.auditReport': true, 'custody.auditLotMoved': true, 'custody.settingsMissing': false, 'custody.openingToRegister': false, 'insurance.exceedsCover': false,
+      'custody.auditReport': true, 'custody.auditLotMoved': true, 'custody.settingsMissing': false, 'custody.openingToRegister': false, 'custody.openingToConfirm': false, 'insurance.exceedsCover': false,
       'insurance.expiring': false, 'insurance.noPolicy': false, 'insurance.checkBlocked': false,
     } as const;
     expect([...STAGE4_ACTION_ITEM_KINDS].sort()).toEqual(Object.keys(kinds4).sort());

@@ -30,6 +30,12 @@ import { custodySettings, ensureCounterLocation, freezeLotInTx, recordOpeningInT
 import type { ConfirmedOpening, OpeningCandidate, RegisteredOpening } from './types';
 
 const toRegisterKey = (loanId: string) => `custody.openingToRegister:${loanId}`;
+/** Final review I5: the second people of a registration — the branch OH and Compliance (custody.opening.confirm). */
+const CONFIRMER_ROLES = ['OH', 'COMPLIANCE'] as const;
+const toConfirmKey = (openingId: string, role: string) => `custody.openingToConfirm:${openingId}:${role}`;
+async function closeToConfirm(db: DbOrTx, openingId: string, by: string): Promise<void> {
+  for (const role of CONFIRMER_ROLES) await completeActionItemsByDedupeKey(db, toConfirmKey(openingId, role), by);
+}
 
 /** The loans an opening lot is for: imported, gold, open, no lot yet (the DB guard checks the same at insert). */
 const candidateLoan = and(eq(loans.source, 'IMPORT'), eq(loans.type, 'GOLD'), eq(loans.status, 'OPEN'), isNull(loans.goldLotId));
@@ -156,6 +162,13 @@ export async function registerOpeningLot(db: DbOrTx, actor: Actor, input: unknow
         openingId: o!.id, lineNo: n + 1, purityPpt: l.purityPpt, grossMg: l.grossGrams, netMg: l.netGrams, jewelCount: l.jewelCount, description: l.description,
       })));
       await completeActionItemsByDedupeKey(tx, toRegisterKey(loan.id), actor.staffId);
+      // Tell the second people (I5). A registrar who is an OH sees the item too; confirming refuses them (two people).
+      for (const role of CONFIRMER_ROLES) {
+        await createActionItem(tx, {
+          kind: 'custody.openingToConfirm', assigneeRole: role, branchId: loan.branchId, entityType: 'gold_lot_opening', entityId: o!.id,
+          href: '/custody/opening', params: { subHead: loan.subHead }, dedupeKey: toConfirmKey(o!.id, role),
+        });
+      }
       await recordAudit(tx, {
         actorStaffId: actor.staffId, action: 'custody.opening_registered', entityType: 'gold_lot_opening', entityId: o!.id,
         after: { loanId: loan.id, subHead: loan.subHead, grossMg, netMg, jewelCount, lines: i.lines.length, photoKeys: i.photoKeys }, ip: actor.ip,
@@ -194,6 +207,7 @@ export async function confirmOpeningLot(db: DbOrTx, actor: Actor, input: unknown
     const decided = { decidedBy: actor.staffId, decidedDeviceId: deviceId, decidedAt: new Date(), decisionNote: i.note, version: o.version + 1 };
     if (i.decision === 'REJECT') {
       await tx.update(goldLotOpenings).set({ ...decided, status: 'REJECTED' }).where(eq(goldLotOpenings.id, o.id));
+      await closeToConfirm(tx, o.id, actor.staffId);
       await recordAudit(tx, {
         actorStaffId: actor.staffId, action: 'custody.opening_rejected', entityType: 'gold_lot_opening', entityId: o.id,
         after: { loanId: o.loanId }, reason: i.note, ip: actor.ip,
@@ -211,6 +225,7 @@ export async function confirmOpeningLot(db: DbOrTx, actor: Actor, input: unknown
     }
     // Closed before the lot number and the new lot (lock order: action items here, then counters → lot → freeze → audit).
     await completeActionItemsByDedupeKey(tx, toRegisterKey(o.loanId), actor.staffId);
+    await closeToConfirm(tx, o.id, actor.staffId);
     const lotNo = await nextGoldLotNo(tx);
     await tx.insert(goldLots).values({
       id: lotId, lotNo, ownerKind: 'LOAN', customerId: loan.customerId, branchId: o.branchId, status: 'UNDER_LOAN', referenceGrossMg: o.grossMg,

@@ -16,7 +16,7 @@ vi.mock('@mmgc/platform', async (orig) => ({
 vi.mock('@/server/documents', () => ({ authenticateRoute: auth, getFilesS3: async () => ({}) }));
 
 const { POST } = await import('./route');
-const { ConflictError, ValidationError } = await import('@mmgc/platform');
+const { ConflictError, IdempotencyBusyError, ValidationError } = await import('@mmgc/platform');
 
 const ORIGIN = 'http://localhost:3200';
 const URL_ = `${ORIGIN}/custody/insurance/upload`;
@@ -94,5 +94,10 @@ describe('POST /custody/insurance/upload', () => {
     expect((await bad.json()).message).toMatch(/PDF/);
     upload.mockRejectedValueOnce(new ConflictError('This policy already has its document.'));
     expect((await POST(good())).status).toBe(409);
+    // Final review I2: the same upload still being saved is "try again", not a refusal.
+    upload.mockRejectedValueOnce(new IdempotencyBusyError());
+    const busy = await POST(good());
+    expect(busy.status).toBe(503);
+    expect(busy.headers.get('retry-after')).toBe('2');
   });
 });

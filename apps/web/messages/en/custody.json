@@ -217,6 +217,7 @@
       "CANCELLED": "Cancelled: {reason}"
     },
     "cancelTitle": "Cancel this hand-over",
+    "cancelAsOh": "This hand-over is still waiting. As the branch OH you can cancel it with a reason, for example when the lot is frozen or the giver is away.",
     "cancelReason": "Why it is cancelled",
     "cancel": "Cancel hand-over",
     "cancelConfirm": "Yes, cancel it",
@@ -378,6 +379,7 @@
     "auditLotMoved": "Lot {lotNo} moved after surprise audit {ref} was planned: check where it is",
     "auditReport": "Surprise audit {ref} is complete. Read the report",
     "settingsMissing": "An MD must set {setting} in Settings",
-    "openingToRegister": "Register the gold of imported loan {subHead}"
+    "openingToRegister": "Register the gold of imported loan {subHead}",
+    "openingToConfirm": "Confirm the registered gold of imported loan {subHead} on your own phone"
   }
 }

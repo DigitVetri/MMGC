@@ -104,8 +104,8 @@
   "export": {
     "sheetSummary": "Position",
     "sheetLots": "Lots",
-    "title": "Gold position on {date}",
-    "titleBranch": "Gold position on {date} · {branch}",
+    "title": "Gold held on {today}, valued at the rate of {date}",
+    "titleBranch": "Gold held on {today}, valued at the rate of {date} · {branch}",
     "importedTemplate": "Imported gold loans not yet in custody records (not in these totals): {count}",
     "purities": "Purities (net)",
     "yes": "Yes",

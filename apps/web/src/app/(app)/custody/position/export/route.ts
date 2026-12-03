@@ -35,7 +35,8 @@ export async function GET(req: Request) {
     const tx = await getTranslations('goldPosition.export');
     const labels: PositionExportLabels = {
       sheetSummary: tx('sheetSummary'), sheetLots: tx('sheetLots'),
-      title: branch ? tx('titleBranch', { date: dayLabel(asOf), branch: branch.name }) : tx('title', { date: dayLabel(asOf) }),
+      // The holdings are today's; only the rates are of asOf (final review minor 7).
+      title: branch ? tx('titleBranch', { today: dayLabel(today), date: dayLabel(asOf), branch: branch.name }) : tx('title', { today: dayLabel(today), date: dayLabel(asOf) }),
       rateAt: t('rate.at', { date: '{date}' }), rateOlder: t('rate.older', { date: '{date}' }), rateNone: t('rate.none', { date: '{date}' }),
       importedLine: tx('importedTemplate', { count: '{count}' }),
       sections: { location: t('sections.location'), concern: t('sections.concern'), purity: t('sections.purity'), status: t('sections.status'), other: t('sections.other') },

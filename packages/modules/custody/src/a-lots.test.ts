@@ -131,7 +131,9 @@ describe('findLots (POST)', () => {
     const byNo = await findLots(t.db, banker, { query: c.lot.lotNo });
     expect(byNo.map((r) => r.id)).toEqual([c.lot.id]);
     expect(byNo[0]).toMatchObject({ customerCid: null, customerName: null, loanSubHead: c.subHead });
-    expect((await findLots(t.db, banker, { query: 'sundari' })).map((r) => r.id)).toEqual([c.lot.id]);
+    // Final review minor 8: without customers.view, a name or CID never matches (it would say whose lot it is).
+    expect(await findLots(t.db, banker, { query: 'sundari' })).toEqual([]);
+    expect(await findLots(t.db, banker, { query: c.cid })).toEqual([]);
     expect((await findLots(t.db, w.locker1.actor, { query: c.subHead })).map((r) => r.id)).toEqual([c.lot.id]);
     expect((await findLots(t.db, w.locker1.actor, { query: c.cid })).map((r) => r.id)).toEqual([c.lot.id]);
     expect((await findLots(t.db, w.locker1.actor, { query: 'sundari amm' })).map((r) => r.id)).toEqual([c.lot.id]);
@@ -372,7 +374,10 @@ describe('screen read models', () => {
     expect(await getHandoverView(t.db, w.appraiser.actor, h.handoverId)).toMatchObject({ canReceive: false, cannotReceiveReason: 'GIVER', canCancel: true });
     expect(await getHandoverView(t.db, { ...w.runner.actor, deviceId: w.appraiser.actor.deviceId }, h.handoverId)).toMatchObject({ canReceive: false, cannotReceiveReason: 'SAME_DEVICE' });
     expect(await getHandoverView(t.db, { ...w.runner.actor, deviceId: null }, h.handoverId)).toMatchObject({ cannotReceiveReason: 'NO_DEVICE' });
-    expect(await getHandoverView(t.db, w.locker1.actor, h.handoverId)).toMatchObject({ canReceive: false, cannotReceiveReason: 'NOT_FOR_YOU' });
+    expect(await getHandoverView(t.db, w.locker1.actor, h.handoverId)).toMatchObject({ canReceive: false, cannotReceiveReason: 'NOT_FOR_YOU', canCancel: false });
+    // Final review I4: the branch OH may cancel a waiting hand-over (shown as the OH's cancel).
+    expect(await getHandoverView(t.db, w.oh.actor, h.handoverId)).toMatchObject({ canCancel: true, cancelAsOh: true });
+    expect(await getHandoverView(t.db, w.appraiser.actor, h.handoverId)).toMatchObject({ cancelAsOh: false });
     await expect(getHandoverView(t.db, b2.person.actor, h.handoverId)).rejects.toBeInstanceOf(NotFoundError);
     await cancelHandover(t.db, w.appraiser.actor, { handoverId: h.handoverId, reason: 'test' });
     expect(await getHandoverView(t.db, w.appraiser.actor, h.handoverId)).toMatchObject({ canReceive: false, canCancel: false, handover: { status: 'CANCELLED', cancelReason: 'test' } });

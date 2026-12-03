@@ -62,6 +62,16 @@ describe('DataTable', () => {
     fireEvent.click(screen.getAllByRole('row')[1]!);
     expect(onOpen).toHaveBeenCalledWith('a');
   });
+  it('a table whose rows do not open is still reachable by keyboard when it scrolls (axe scrollable-region-focusable): its scroll box is a focusable, labelled region', () => {
+    render(<DataTable columns={columns} data={data} getRowId={(r) => r.id} caption="Coverages" emptyText="None" />);
+    const region = screen.getByRole('region', { name: 'Coverages' });
+    expect(region.tabIndex).toBe(0);
+    expect(region.querySelector('table')).not.toBeNull();
+  });
+  it('a table whose rows open keeps its rows as the tab stops (no extra stop on the scroll box)', () => {
+    render(<Harness onOpen={() => undefined} />);
+    expect(screen.queryByRole('region')).toBeNull();
+  });
   it('labels cells for the phone card layout and shows the empty state', () => {
     const { container, rerender } = render(<Harness />);
     expect(container.querySelector('td[data-label="LTV"]')).not.toBeNull();

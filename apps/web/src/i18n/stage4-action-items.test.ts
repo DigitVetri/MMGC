@@ -17,6 +17,7 @@ describe('Stage 4 action-item messages', () => {
       expect(text, kind).not.toContain('{');
       expect(text, kind).not.toBe(key);
     }
-    expect(STAGE4_ACTION_ITEM_KINDS).toHaveLength(20);
+    // 21: final review I5 added custody.openingToConfirm.
+    expect(STAGE4_ACTION_ITEM_KINDS).toHaveLength(21);
   });
 });

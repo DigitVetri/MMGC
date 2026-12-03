@@ -19,7 +19,7 @@ import {
   FROZEN_LOT_EVENT_KINDS, PURPOSE_STAGE, compareWeight, placeAfter, type CustodyLocationKind, type CustodyParty, type FreezeCause, type HandoverPurpose,
 } from '@mmgc/domain';
 import {
-  ConflictError, NotFoundError, ValidationError, createActionItem, getSettingStrict, isDeviceId, recordAudit, type Actor,
+  ConflictError, NotFoundError, ValidationError, createActionItem, getSettingStrict, isDeviceId, recordAudit, type Actor, type AuditEntryInput, type SettingKey, type SettingValue,
 } from '@mmgc/platform';
 import type {
   ConsistencyViolation, CustodyEventDraft, CustodySettings, FreezeInput, FreezeResult, LockedLot, PurityLine, RecordedCustodyEvent,
@@ -82,6 +82,20 @@ export async function custodySettings(db: DbOrTx): Promise<CustodySettings> {
   };
 }
 
+/**
+ * One setting, strictly (final review minor 3): a step reads only the settings it needs, so a stored value of an
+ * unrelated setting that no longer validates never blocks it (the setting read still fails closed).
+ */
+export function custodySetting<K extends SettingKey>(db: DbOrTx, key: K): Promise<SettingValue<K>> {
+  return getSettingStrict(db, key);
+}
+
+/** The weighing tolerance alone (every weighing): unset → 0 mg with toleranceSet false; unreadable → SettingUnreadableError. */
+export async function weighingTolerance(db: DbOrTx): Promise<{ weightToleranceMg: number; toleranceSet: boolean }> {
+  const tol = await getSettingStrict(db, 'custody.weightToleranceMg');
+  return { weightToleranceMg: tol ?? 0, toleranceSet: tol !== null };
+}
+
 /** The branch's COUNTER location (every branch gets one from the DB trigger; this creates it if somehow missing). */
 export async function ensureCounterLocation(tx: DbOrTx, branchId: string): Promise<{ id: string }> {
   const find = () => tx.select({ id: custodyLocations.id }).from(custodyLocations)
@@ -107,7 +121,7 @@ export async function recordIntakeInTx(
   if (lot.lastEventSeq !== 0) throw new ValidationError('This gold lot already has its first custody event.');
   if (input.photoKeys.length === 0) throw new ValidationError('Take at least one photo of the whole lot before it is booked.');
   const counter = await ensureCounterLocation(tx, lot.branchId);
-  const { weightToleranceMg } = await custodySettings(tx);
+  const { weightToleranceMg } = await weighingTolerance(tx);
   const cmp = compareWeight(lot.referenceGrossMg, lot.referenceGrossMg, weightToleranceMg);
   const [e] = await tx.insert(custodyEvents).values({
     lotId: lot.id, seq: 1, kind: 'INTAKE', fromKind: 'CUSTOMER', toKind: 'LOCATION', toLocationId: counter.id, toStaffId: input.holderStaffId,
@@ -119,6 +133,14 @@ export async function recordIntakeInTx(
     .where(eq(goldLots.id, lot.id));
   return { eventId: e!.id, seq: 1, differenceMg: 0, toleranceMg: weightToleranceMg, withinTolerance: true, frozen: false, freezeId: null };
 }
+
+/**
+ * deferFreezeAudit (final review I3): when this weighing freezes the lot, the freeze's audit row is NOT written; it is
+ * returned as `freezeAudit` and the caller MUST write it (recordAudit) before its own audit row. For callers that touch
+ * rows they have not locked after the weighing (the receipt's in-transit insurance check), so the audit-chain lock is
+ * taken last (plan §3.3).
+ */
+export interface KernelOptions { deferFreezeAudit?: boolean }
 
 /** The person's device for a custody step: the session's server-made id, else "sign in again" (never a body value). */
 function deviceOf(actor: Actor): string {
@@ -153,14 +175,16 @@ function frozenReason(cause: FreezeCause, differenceMg: number | null | undefine
  * only an approved unfreeze lifts it). Writes no audit row of its own except the freeze's (last): the caller updates only
  * rows it already locked afterwards, then writes its audit row.
  */
-export async function recordCustodyEventInTx(tx: Tx, actor: Actor, draft: CustodyEventDraft): Promise<RecordedCustodyEvent> {
+export async function recordCustodyEventInTx(
+  tx: Tx, actor: Actor, draft: CustodyEventDraft, opts: KernelOptions = {},
+): Promise<RecordedCustodyEvent & { freezeAudit?: AuditEntryInput }> {
   const deviceId = deviceOf(actor);
   const lot = await lockLot(tx, draft.lotId);
   if (draft.photoKeys.length === 0) throw new ValidationError('Take at least one photo of the whole lot.');
   if (lot.frozen && !(FROZEN_LOT_EVENT_KINDS as readonly string[]).includes(draft.kind)) {
     throw new ConflictError(`Lot ${lot.lotNo} is frozen. It can only be weighed for verification or audit until an MD approves its unfreeze.`);
   }
-  const { weightToleranceMg } = await custodySettings(tx);
+  const { weightToleranceMg } = await weighingTolerance(tx);
   const cmp = compareWeight(lot.referenceGrossMg, draft.weighedGrossMg, weightToleranceMg);
   const mismatchNote = draft.photoMismatchNote?.trim() || null;
   const seq = lot.lastEventSeq + 1;
@@ -184,17 +208,19 @@ export async function recordCustodyEventInTx(tx: Tx, actor: Actor, draft: Custod
 
   const mismatch = !cmp.withinTolerance || mismatchNote !== null;
   let freezeId: string | null = null;
+  let freezeAudit: AuditEntryInput | undefined;
   if (mismatch && !lot.frozen) {
     const cause: FreezeCause = draft.kind === 'AUDIT_WEIGH' ? 'AUDIT_MISMATCH' : !cmp.withinTolerance ? 'WEIGHT_MISMATCH' : 'PHOTO_MISMATCH';
     const f = await freezeLotInTx(tx, cause === 'PHOTO_MISMATCH' ? actor : null, {
       lotId: lot.id, cause, eventId: e!.id, handoverId: draft.handoverId ?? null, auditItemId: draft.auditItemId ?? null,
       offlineActionId: draft.offlineActionId ?? null, differenceMg: cmp.differenceMg, note: mismatchNote,
-    });
+    }, { deferAudit: opts.deferFreezeAudit });
     freezeId = f.freezeId;
+    freezeAudit = f.audit;
   }
   return {
     eventId: e!.id, seq, differenceMg: cmp.differenceMg, toleranceMg: weightToleranceMg, withinTolerance: cmp.withinTolerance,
-    frozen: lot.frozen || mismatch, freezeId,
+    frozen: lot.frozen || mismatch, freezeId, ...(freezeAudit ? { freezeAudit } : {}),
   };
 }
 
@@ -214,7 +240,7 @@ export async function recordOpeningInTx(
   if (loc.branchId !== lot.branchId || (loc.kind !== 'COUNTER' && loc.kind !== 'LOCKER') || !loc.active) {
     throw new ValidationError('Choose an active counter or locker of the lot\'s branch.');
   }
-  const { weightToleranceMg } = await custodySettings(tx);
+  const { weightToleranceMg } = await weighingTolerance(tx);
   const [e] = await tx.insert(custodyEvents).values({
     lotId: lot.id, seq: 1, kind: 'OPENING', fromKind: 'CUSTOMER', toKind: 'LOCATION', toLocationId: input.locationId, toStaffId: input.holderStaffId,
     weighedGrossMg: lot.referenceGrossMg, weightSource: 'SCALE', referenceGrossMg: lot.referenceGrossMg, referenceNetMg: lot.referenceNetMg,
@@ -231,7 +257,9 @@ export async function recordOpeningInTx(
  * STAFF_FLAG and PHOTO_MISMATCH need the person. A lot with an open freeze is left as it is ({ alreadyFrozen: true }).
  * Lock order: the lot (locked here if the caller has not), then the freeze rows.
  */
-export async function freezeLotInTx(tx: Tx, actor: Actor | null, input: FreezeInput): Promise<FreezeResult> {
+export async function freezeLotInTx(
+  tx: Tx, actor: Actor | null, input: FreezeInput, opts: { deferAudit?: boolean } = {},
+): Promise<FreezeResult & { audit?: AuditEntryInput }> {
   const lot = await lockLot(tx, input.lotId);
   const [open] = await tx.select({ id: goldLotFreezes.id }).from(goldLotFreezes)
     .where(and(eq(goldLotFreezes.lotId, lot.id), isNull(goldLotFreezes.unfrozenAt)));
@@ -251,12 +279,32 @@ export async function freezeLotInTx(tx: Tx, actor: Actor | null, input: FreezeIn
   const item = { kind: 'custody.lotFrozen', entityType: 'gold_lot', entityId: lot.id, href: `/custody/freezes/${f!.id}`, params: { lotNo: lot.lotNo } };
   await createActionItem(tx, { ...item, assigneeRole: 'OH', branchId: lot.branchId, dedupeKey: `custody.lotFrozen:${f!.id}:OH` });
   await createActionItem(tx, { ...item, assigneeRole: 'MD', dedupeKey: `custody.lotFrozen:${f!.id}:MD` });
-  await recordAudit(tx, {
+  const audit: AuditEntryInput = {
     actorStaffId: actor?.staffId ?? null, action: 'custody.lot_frozen', entityType: 'gold_lot', entityId: lot.id,
     after: { freezeId: f!.id, lotNo: lot.lotNo, cause: input.cause, eventId: input.eventId ?? null, differenceMg: input.differenceMg ?? null },
     ip: actor?.ip ?? null,
-  });
+  };
+  // Deferred (final review I3): the caller still touches rows it has not locked (e.g. the in-transit insurance check's
+  // shared items) and writes this row itself, just before its own audit row — the audit-chain lock is taken last.
+  if (opts.deferAudit) return { freezeId: f!.id, alreadyFrozen: false, audit };
+  await recordAudit(tx, audit);
   return { freezeId: f!.id, alreadyFrozen: false };
+}
+
+/**
+ * Lifts a lot's open freeze for an approved unfreeze request (final review minor 5: only the kernel writes lot state):
+ * the freeze row closed by the request, gold_lots unfrozen and — for an approved reference correction — its new
+ * reference. The caller (decideUnfreeze) has locked the lot and the freeze, checked the two people and written the
+ * REFERENCE_CORRECTION lot change first; the DB guards check the rest. Writes no audit row (the caller's is last).
+ */
+export async function unfreezeLotInTx(tx: Tx, input: {
+  lotId: string; freezeId: string; requestId: string; at: Date; reference: { grossMg: number; netMg: number; photoKeys: string[] } | null;
+}): Promise<void> {
+  await tx.update(goldLotFreezes).set({ unfrozenByRequestId: input.requestId, unfrozenAt: input.at }).where(eq(goldLotFreezes.id, input.freezeId));
+  await tx.update(goldLots).set({
+    frozen: false, frozenReason: null, frozenAt: null, frozenBy: null, version: sql`${goldLots.version} + 1`,
+    ...(input.reference ? { referenceGrossMg: input.reference.grossMg, referenceNetMg: input.reference.netMg, referencePhotoKeys: input.reference.photoKeys } : {}),
+  }).where(eq(goldLots.id, input.lotId));
 }
 
 /**

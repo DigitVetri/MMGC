@@ -9,7 +9,7 @@ import { NextResponse } from 'next/server';
 import { getTranslations } from 'next-intl/server';
 import { uploadCustodyPhoto } from '@mmgc/custody';
 import { LOT_PHOTO_MAX_BYTES } from '@mmgc/lending';
-import { DomainError, ValidationError, errorSummary, idempotencyPayloadHash, withIdempotency } from '@mmgc/platform';
+import { DomainError, IdempotencyBusyError, ValidationError, errorSummary, idempotencyPayloadHash, withIdempotency } from '@mmgc/platform';
 import { IDEMPOTENCY_FIELD } from '@/lib/idempotency';
 import { getDb } from '@/server/db';
 import { authenticateRoute, getFilesS3 } from '@/server/documents';
@@ -56,6 +56,10 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true, key: r.key });
   } catch (e) {
     if (e instanceof ValidationError) return fail(400, e.message);
+    // The same upload is still being saved by another send (final review I2): "try again", never a refusal for good.
+    if (e instanceof IdempotencyBusyError) {
+      return NextResponse.json({ ok: false, message: e.message }, { status: 503, headers: { 'Retry-After': '2', 'Cache-Control': 'no-store' } });
+    }
     if (e instanceof DomainError) return fail(e.code === 'FORBIDDEN' ? 403 : e.code === 'NOT_FOUND' ? 404 : 409, e.message);
     console.error('[custody] photo upload failed', { ref: randomBytes(4).toString('hex').toUpperCase(), error: errorSummary(e) });
     return fail(500, t('failed'));

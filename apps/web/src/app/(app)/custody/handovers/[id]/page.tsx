@@ -1,5 +1,5 @@
 // Owner: Stage 4 track A. One hand-over: the receiver re-weighs (big gram input, live difference vs reference),
-// photographs and confirms on their own phone (two-step); the giver may cancel it with a reason. After receipt it shows
+// photographs and confirms on their own phone (two-step); the giver (or the branch OH) may cancel it with a reason. After receipt it shows
 // the outcome — RECEIVED, or RECEIVED_FROZEN (the gold is with the receiver, frozen). Unknown / out-of-scope ids show an
 // in-page message.
 import Link from 'next/link';
@@ -92,7 +92,7 @@ export default async function Page({ params, searchParams }: {
         <Card>
           <CardHeader title={t('receive.cancelTitle')} />
           <CardBody className="space-y-3">
-            <p className="text-sm text-muted">{t('receive.cannot.GIVER')}</p>
+            <p className="text-sm text-muted">{t(v.cancelAsOh ? 'receive.cancelAsOh' : 'receive.cannot.GIVER')}</p>
             <CancelHandoverForm handoverId={h.id} lotId={v.lot.id} />
           </CardBody>
         </Card>

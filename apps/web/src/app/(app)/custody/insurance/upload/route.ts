@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { getTranslations } from 'next-intl/server';
 import { POLICY_FILE_MAX_BYTES, uploadPolicyFile } from '@mmgc/custody';
-import { DomainError, ValidationError, errorSummary, idempotencyPayloadHash, withIdempotency } from '@mmgc/platform';
+import { DomainError, IdempotencyBusyError, ValidationError, errorSummary, idempotencyPayloadHash, withIdempotency } from '@mmgc/platform';
 import { IDEMPOTENCY_FIELD } from '@/lib/idempotency';
 import { getDb } from '@/server/db';
 import { authenticateRoute, getFilesS3 } from '@/server/documents';
@@ -51,6 +51,10 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (e) {
     if (e instanceof ValidationError) return fail(400, e.message);
+    // The same upload is still being saved by another send (final review I2): "try again", never a refusal for good.
+    if (e instanceof IdempotencyBusyError) {
+      return NextResponse.json({ ok: false, message: e.message }, { status: 503, headers: { 'Retry-After': '2', 'Cache-Control': 'no-store' } });
+    }
     if (e instanceof DomainError) return fail(e.code === 'FORBIDDEN' ? 403 : e.code === 'NOT_FOUND' ? 404 : 409, e.message);
     console.error('[insurance] policy file upload failed', { ref: randomBytes(4).toString('hex').toUpperCase(), error: errorSummary(e) });
     return fail(500, t('uploadFailed'));

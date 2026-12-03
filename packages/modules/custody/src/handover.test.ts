@@ -380,6 +380,33 @@ describe('cancelHandover', () => {
   });
 });
 
+describe('cancelHandover by the branch OH (final review I4)', () => {
+  it('a frozen lot whose giver is away: the branch OH cancels the waiting hand-over with a reason, then verification can start', async () => {
+    const lot = await lotAtCounter(t.db, w);
+    const h = await toLocker1(lot.id);
+    const f = await flagLot(t.db, w.oh.actor, { lotId: lot.id, note: 'Seal looks different' });
+    // Another OH of the branch (the flagger is not special); the reason is required.
+    await expect(cancelHandover(t.db, w.oh2.actor, { handoverId: h.handoverId, reason: '' })).rejects.toBeInstanceOf(ValidationError);
+    // People who are neither the giver nor an OH of the lot's branch cannot.
+    await expect(cancelHandover(t.db, w.locker1.actor, { handoverId: h.handoverId, reason: 'not mine' })).rejects.toBeInstanceOf(ForbiddenError);
+    // OH is an all-branch role here; an MD (neither gives nor verifies) cannot cancel.
+    await expect(cancelHandover(t.db, w.md.actor, { handoverId: h.handoverId, reason: 'not mine' })).rejects.toBeInstanceOf(ForbiddenError);
+    await cancelHandover(t.db, w.oh2.actor, { handoverId: h.handoverId, reason: 'Giver on leave; lot frozen' });
+    expect(await hoRow(h.handoverId)).toMatchObject({ status: 'CANCELLED', cancelledBy: w.oh2.id, cancelReason: 'Giver on leave; lot frozen' });
+    for (const k of [`custody.handoverPending:${h.handoverId}`, `custody.handoverOverdue:${h.handoverId}:OH`]) expect(await openItems(k)).toEqual([]);
+    const [last] = await t.db.select().from(auditLog).orderBy(desc(auditLog.seq)).limit(1);
+    expect(last).toMatchObject({ action: 'custody.handover_cancelled', entityId: h.handoverId, actorStaffId: w.oh2.id });
+    expect(last!.after).toMatchObject({ byOh: true });
+    // The dead end is gone: the OH designates the verification and the holder hands the lot over to them.
+    await designateVerification(t.db, w.oh2.actor, { freezeId: f.freezeId });
+    const v = await startHandover(t.db, w.appraiser.actor, {
+      lotId: lot.id, purpose: 'VERIFICATION', to: { kind: 'STAFF', locationId: null, staffId: w.oh2.id, role: null }, geo: HERE,
+    });
+    expect(v.status).toBe('PENDING_RECEIPT');
+    expect(await custodyConsistencyViolations(t.db)).toEqual([]);
+  });
+});
+
 describe('listMyHandovers', () => {
   it('to receive (named or my role at my branch, not my own), started by me, lots I hold, with age and the tolerance flag', async () => {
     const lot = await lotAtCounter(t.db, w);

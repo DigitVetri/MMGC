@@ -65,3 +65,48 @@ BEGIN
   RETURN NEW;
 END
 $$;
+--> statement-breakpoint
+-- Final review minor 4 (fixer, 3 Dec): the DB backstop for "a mismatch always freezes". custody_assert_lot_consistent()
+-- (0021, the deferred "every gram traceable" check) is replaced with its 0021 body plus one rule: a custody event of this
+-- transaction that is out of tolerance or photo-flagged leaves its lot frozen at commit. Guards Stage 3b / 5 / 7 writers.
+-- No table, column or grant changes.
+CREATE OR REPLACE FUNCTION custody_assert_lot_consistent(p_lot uuid) RETURNS void LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+DECLARE
+  l gold_lots%ROWTYPE;
+  first_kind text;
+  e custody_events%ROWTYPE;
+  loc_kind text;
+  ok boolean;
+BEGIN
+  SELECT * INTO l FROM gold_lots WHERE id = p_lot;
+  IF NOT FOUND THEN
+    RETURN;
+  END IF;
+  SELECT kind::text INTO first_kind FROM custody_events WHERE lot_id = p_lot AND seq = 1;
+  IF first_kind IS NULL OR first_kind NOT IN ('INTAKE', 'OPENING', 'COLLECTION') THEN
+    RAISE EXCEPTION 'custody: lot % has no INTAKE / OPENING / COLLECTION event (every gram traceable from the first gram)', l.lot_no USING ERRCODE = 'P0001';
+  END IF;
+  SELECT * INTO e FROM custody_events WHERE lot_id = p_lot ORDER BY seq DESC LIMIT 1;
+  IF e.seq <> l.last_event_seq THEN
+    RAISE EXCEPTION 'custody: lot % says its last event is %, but it is %', l.lot_no, l.last_event_seq, e.seq USING ERRCODE = 'P0001';
+  END IF;
+  ok := CASE e.to_kind::text
+    WHEN 'LOCATION' THEN l.location::text = (SELECT kind::text FROM custody_locations WHERE id = e.to_location_id)
+                     AND l.location_id = e.to_location_id AND l.holder_staff_id IS NOT DISTINCT FROM e.to_staff_id
+    WHEN 'STAFF' THEN l.location::text = 'STAFF' AND l.location_id IS NULL AND l.holder_staff_id = e.to_staff_id
+    ELSE l.location::text = e.to_kind::text AND l.location_id IS NULL AND l.holder_staff_id IS NULL
+  END;
+  IF NOT ok THEN
+    RAISE EXCEPTION 'custody: lot % is not where its last event put it', l.lot_no USING ERRCODE = 'P0001';
+  END IF;
+  IF l.frozen <> EXISTS (SELECT 1 FROM gold_lot_freezes WHERE lot_id = p_lot AND unfrozen_at IS NULL) THEN
+    RAISE EXCEPTION 'custody: lot %''s frozen flag does not match its freezes', l.lot_no USING ERRCODE = 'P0001';
+  END IF;
+  -- Final review minor 4: "a mismatch always freezes" — a weighing of this transaction beyond its tolerance (either
+  -- sign) or with a photo-mismatch note leaves the lot frozen (by this weighing's freeze, or one already open).
+  IF NOT l.frozen AND EXISTS (SELECT 1 FROM custody_events WHERE lot_id = p_lot AND created_txid = pg_current_xact_id()
+                                AND (NOT within_tolerance OR photo_mismatch)) THEN
+    RAISE EXCEPTION 'custody: lot % was weighed out of tolerance (or its photos did not match) but is not frozen', l.lot_no USING ERRCODE = 'P0001';
+  END IF;
+END
+$$;
