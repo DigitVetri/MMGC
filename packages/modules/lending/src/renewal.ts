@@ -165,8 +165,9 @@ async function dueRows(db: DbOrTx, branchId: string | null, today: string): Prom
       maturity = d.detail.maturity;
       outstanding = d.totalPaise;
     } catch (e) {
-      if (e instanceof ValidationError) continue; // unreadable figures are never listed as ₹0
-      throw e;
+      // Unreadable figures are never listed as ₹0; m-B4: one loan never fails the list or the job (name only logged).
+      if (!(e instanceof ValidationError)) console.error('[renewals-due] loan skipped', { name: e instanceof Error ? e.name : typeof e });
+      continue;
     }
     if (maturity > until) continue;
     out.push({ loanId: loan.id, subHead: loan.subHead, customerCid: loan.customerCid, customerName: loan.customerName, maturityDate: maturity, outstandingPaise: outstanding, branchId: loan.branchId });

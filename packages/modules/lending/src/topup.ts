@@ -67,7 +67,7 @@ async function computeTopUp(
     dues: { principalPaise: dues.principalPaise, interestDuePaise: dues.interestDuePaise, penalDuePaise: dues.penalDuePaise, closed: dues.detail.closedOn !== null },
     requestedPaise,
   });
-  const rules = await getSettingStrict(db, 'servicing.topUp');
+  const rules = settings ? settings.rules : await getSettingStrict(db, 'servicing.topUp');
   return {
     loanId: loan.id, subHead: loan.subHead, asOf, rateDate: rates.rateDate, goldRateIds: valuation.byPurity.map((p) => p.goldRateId),
     eligible: e.eligible, reasons: e.reasons, eligibleTotalPaise: e.eligibleTotalPaise, maxTopUpPaise: e.maxTopUpPaise, topUpPaise: e.topUpPaise,
@@ -106,15 +106,22 @@ export async function listTopUpEligible(db: DbOrTx, actor: Actor, query: { page?
 
 /** Every listed loan of a branch (null = all) with its quote — shared by the list and the worker's offers. */
 async function eligibleRows(db: DbOrTx, branchId: string | null, today: string): Promise<{ row: TopUpEligibleRow; loan: ServicedLoan }[]> {
+  // m-B4: the settings are read once for the whole list (not per loan); one loan that cannot be quoted never fails it.
   const min = BigInt(await getSetting(db, 'servicing.topUpListMinPaise'));
+  let rules: TopUpQuote['rules'] = null;
+  try {
+    rules = await getSettingStrict(db, 'servicing.topUp');
+  } catch (e) {
+    if (!(e instanceof SettingUnreadableError)) throw e; // unreadable: the list still shows what can be lent (rules null)
+  }
   const out: { row: TopUpEligibleRow; loan: ServicedLoan }[] = [];
   for (const loan of await openGoldLoansWithLot(db, branchId)) {
     let q: TopUpQuote;
     try {
-      q = await computeTopUp(db, loan, today, null);
+      q = await computeTopUp(db, loan, today, null, { rules });
     } catch (e) {
-      if (e instanceof ValidationError) continue;
-      throw e;
+      if (!(e instanceof ValidationError)) console.error('[top-up list] loan skipped', { name: e instanceof Error ? e.name : typeof e });
+      continue;
     }
     if (!q.eligible || q.maxTopUpPaise < min) continue;
     out.push({ loan, row: { loanId: loan.id, subHead: loan.subHead, customerCid: loan.customerCid, customerName: loan.customerName, maxTopUpPaise: q.maxTopUpPaise, rateDate: q.rateDate } });
