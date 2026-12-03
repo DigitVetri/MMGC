@@ -9,12 +9,12 @@ import {
   schemeVersions, schemes, sql, type DbOrTx, type Tx,
 } from '@mmgc/db';
 import {
-  PAYMENT_MODES, SchemeConfigError, addDays, assertBookableSchemeConfig, eligibilityForSchemes, eventColumnsFor, formatINR,
-  isBookableSchemeConfig, paiseString, parseStoredSchemeConfig, renewalPayloadSchema, renewalRequestDataSchema, renewalRequirement, servicingDues,
+  PAYMENT_MODES, SchemeConfigError, accountCode, addDays, assertBookableSchemeConfig, eligibilityForSchemes, eventColumnsFor, formatINR,
+  isBookableSchemeConfig, paiseString, parseStoredSchemeConfig, renewalPayloadSchema, schemeConfigForAccrual, renewalRequestDataSchema, renewalRequirement, servicingDues,
   todayIST, valueGold, type ClosingRulesChoice, type GoldValuation, type JewelMeasure, type RenewalDayInterest, type RenewalRefusal,
   type RenewalRequestData, type SchemeCandidate,
 } from '@mmgc/domain';
-import { ensureServicingAccounts, post, postRenewal } from '@mmgc/ledger';
+import { ensureAccount, ensureServicingAccounts, post, postClosure, postRenewal } from '@mmgc/ledger';
 import { NO_FINAL_AGREEMENT_MESSAGE, agreementForBooking } from '@mmgc/pdf';
 import {
   ConflictError, NotFoundError, SETTINGS, StaleEditError, ValidationError, assertCan, branchScope, can, completeActionItemsByDedupeKey,
@@ -435,6 +435,11 @@ export async function completeRenewal(db: DbOrTx, actor: Actor, input: unknown):
       businessDate: today, newLoanId, newSubHead: subHead, renewalInEventId: inEv!.id, principalPaise: carried,
     }));
     ledgerTransactionIds.push(posted.transactionId);
+    // M2 I-14: the old loan's books must be clear once its principal has moved (as a closure requires): principal and
+    // penal receivable 0; a rounding difference on the interest receivable within the MD's closing.roundingTolerancePaise
+    // is cleared to ROUNDING (the closure's posting), anything more refuses the renewal for Accounts.
+    const rounding = await clearOldLoanBooks(tx as Tx, actor, loan, closed.closureEventId, r.branchId, today);
+    if (rounding) ledgerTransactionIds.push(rounding);
 
     // 5. Record, documents, items, audit (last).
     await tx.insert(customerEvents).values({
@@ -455,6 +460,23 @@ export async function completeRenewal(db: DbOrTx, actor: Actor, input: unknown):
     });
     return { oldLoanId: loan.id, newLoanId, newSubHead: subHead, ledgerTransactionIds };
   });
+}
+
+/** M2 I-14: after the RENEWAL posting, the old loan's subledger is zero (rounding within tolerance cleared), else refused. */
+async function clearOldLoanBooks(tx: Tx, actor: Actor, loan: ServicedLoan, closureEventId: string, branchId: string, today: string): Promise<string | null> {
+  const sub = await loanSubledger(tx, { id: loan.id, concernCode: loan.concernCode, type: 'GOLD' });
+  const books = `The books of loan ${loan.subHead} do not match its figures after the renewal (left: principal ${formatINR(sub.principalPaise)}, interest ${formatINR(sub.interestReceivablePaise)}, penal ${formatINR(sub.penalReceivablePaise)}). Ask Accounts to check before renewing.`;
+  if (sub.principalPaise !== 0n || sub.penalReceivablePaise !== 0n) throw new ConflictError(books);
+  if (sub.interestReceivablePaise === 0n) return null;
+  const tolerance = BigInt(await getRequiredSetting(tx, 'closing.roundingTolerancePaise'));
+  if (sub.interestReceivablePaise > tolerance || sub.interestReceivablePaise < -tolerance) throw new ConflictError(books);
+  const roundingCode = accountCode.rounding(loan.concernCode);
+  await ensureAccount(tx, { code: roundingCode, name: `${loan.concernCode} — rounding`, type: 'EXPENSE', kind: 'ROUNDING', concernId: loan.concernId });
+  const draft = postClosure({
+    loanId: loan.id, subHead: loan.subHead, concernId: loan.concernId, concernCode: loan.concernCode, loanType: 'GOLD', branchId, businessDate: today,
+    closureEventId, roundingPaise: sub.interestReceivablePaise, roundingAccountCode: roundingCode,
+  });
+  return draft ? (await post(tx, actor, draft)).transactionId : null;
 }
 
 /**
