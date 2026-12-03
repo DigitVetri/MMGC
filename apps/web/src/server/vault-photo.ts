@@ -3,8 +3,10 @@ import 'server-only';
 // loan's lot reference photo. Signed-in staff with the permission (the locator checks branch scope), one cache policy
 // (private, no-store), a missing object (NoSuchKey) is a 404, and no per-view audit row (gold photos are not ID images;
 // ID images go through the documents route, getDocumentFile). Never a public S3 URL; errors carry no file or customer data.
+import { getCustodyFile, type CustodyFileRef } from '@mmgc/custody';
 import { NotFoundError, filesBucket, getObjectBytes, isNoSuchKey, type Actor, type Permission } from '@mmgc/platform';
 import { authenticateRoute, contentDisposition, getFilesS3, routeError, routeTranslations } from './documents';
+import { getDb } from './db';
 
 export interface VaultPhoto {
   s3Key: string;
@@ -44,4 +46,14 @@ export async function vaultPhotoResponse(permission: Permission, locate: (actor:
     const { status, body } = await routeError(e);
     return text(body.message, status);
   }
+}
+
+/**
+ * Stage 4 entry point (contracts): a custody photo of a lot's event (custody.view) or an insurance policy file
+ * (insurance.view), located by @mmgc/custody getCustodyFile (track A; the policy branch delegates to track D) and served
+ * by vaultPhotoResponse — the one photo path, never a public S3 URL.
+ */
+export function custodyFileResponse(ref: CustodyFileRef): Promise<Response> {
+  const permission: Permission = ref.kind === 'insurancePolicyFile' ? 'insurance.view' : 'custody.view';
+  return vaultPhotoResponse(permission, (actor) => getCustodyFile(getDb(), actor, ref));
 }

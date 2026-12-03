@@ -132,5 +132,11 @@
     "escalationTitle": "Overdue approval steps",
     "escalationDesc": "Each role’s department, and how many hours after a step’s deadline it goes to the department head and then the OH.",
     "escalationLink": "Open escalation settings"
+  },
+  "custody": {
+    "title": "Custody",
+    "desc": "Gold custody rules. Each must be set by an MD; until then the feature that needs it waits (the weight tolerance counts as 0 mg, so any difference freezes).",
+    "set": "Set",
+    "notSet": "Not set"
   }
 }

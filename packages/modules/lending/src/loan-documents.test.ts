@@ -2,10 +2,10 @@ import sharp from 'sharp';
 import { getDocumentProxy } from 'unpdf';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
-  actionItems, and, appraisals, isNull, loanDocumentJobs, sql, concerns, customers, documentTemplateVersions, documents, eq, generatedDocuments, goldLots, jewels, ledgerAccounts, ledgerEntries, ledgerTransactions, loans,
+  actionItems, and, appraisals, isNull, loanDocumentJobs, sql, concerns, customers, documentTemplateVersions, documents, eq, generatedDocuments, jewels, ledgerAccounts, ledgerEntries, ledgerTransactions, loans,
   payouts, requests,
 } from '@mmgc/db';
-import { createTestDb, insertTestScheme, type TestDb } from '@mmgc/db/testing';
+import { createTestDb, insertTestGoldLot, insertTestScheme, type TestDb } from '@mmgc/db/testing';
 import { DEFAULT_GOLD_LOAN_CHAIN_VERSION } from '@mmgc/domain';
 import { currentTemplate } from '@mmgc/pdf';
 import { ALL_BRANCH_ROLES, ForbiddenError, ValidationError, filesBucket, rolesWith, getObjectBytes, putObject, s3FromEnv, ensureBucket } from '@mmgc/platform';
@@ -104,13 +104,19 @@ async function bookedLoan(opts: BookedLoanOptions = {}) {
     metalValuePaise: 39_168_000n,
   }).where(eq(appraisals.id, a!.id));
   await t.db.update(appraisals).set({ status: 'USED' }).where(eq(appraisals.id, a!.id));
-  const [lot] = await t.db.insert(goldLots).values({
+  // Stage 4: the lot with its INTAKE event and the loan pointing at it, in one transaction.
+  let loan: typeof loans.$inferSelect | undefined;
+  await insertTestGoldLot(t.db, {
     lotNo: `LOT${String(n).padStart(6, '0')}`, ownerKind: 'LOAN', customerId, branchId, referenceGrossMg: 55_550, referenceNetMg: 54_400,
-  }).returning();
-  const [loan] = await t.db.insert(loans).values({
-    customerId, concernId, type: 'GOLD', subHead: `GRC GL/${String(n).padStart(4, '0')}`, principalPaise: 1_500_000n, source: 'NATIVE', ...scheme,
-    loanDate: '2026-11-28', appraisalId: a!.id, goldLotId: lot!.id, agreementTemplateId: opts.agreementTemplateId ?? agreementV2, createdBy: acc2.id,
-  }).returning();
+  }, {
+    holderStaffId: acc2.id,
+    alsoInTx: async (tx, l) => {
+      [loan] = await tx.insert(loans).values({
+        customerId, concernId, type: 'GOLD', subHead: `GRC GL/${String(n).padStart(4, '0')}`, principalPaise: 1_500_000n, source: 'NATIVE', ...scheme,
+        loanDate: '2026-11-28', appraisalId: a!.id, goldLotId: l.id, agreementTemplateId: opts.agreementTemplateId ?? agreementV2, createdBy: acc2.id,
+      }).returning();
+    },
+  });
   if (opts.paid !== false) {
     const [r] = await t.db.insert(requests).values({
       ref: `REQ${String(n).padStart(6, '0')}`, type: 'GOLD_LOAN', chainVersion: DEFAULT_GOLD_LOAN_CHAIN_VERSION, customerId, branchId,

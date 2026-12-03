@@ -27,5 +27,15 @@
   "ledger": "Ledger",
   "workflow": "Approval chains",
   "templates": "Document templates",
-  "appraisals": "Appraisals"
+  "appraisals": "Appraisals",
+  "sectionCustody": "Gold & custody",
+  "field": "My runs",
+  "custody": "Hand-overs",
+  "custodyLots": "Gold lots",
+  "custodyTransit": "In transit",
+  "goldPosition": "Gold position",
+  "custodyAudits": "Locker audits",
+  "custodyOpening": "Imported gold",
+  "custodyLocations": "Lockers",
+  "insurance": "Insurance"
 }

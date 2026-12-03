@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { branches, eq, idempotencyKeys, type Tx } from '@mmgc/db';
-import { ConflictError, ValidationError } from './errors';
+import { ConflictError, IdempotencyBusyError, ValidationError } from './errors';
 import { IDEMPOTENCY_KEY_FIELD, idempotencyPayloadHash, isIdempotencyKey, withIdempotency } from './idempotency';
 import { sha256Hex } from './crypto';
 import { MASKED } from './audit';
@@ -64,7 +64,11 @@ describe('withIdempotency', () => {
     const slow = withIdempotency(t.db, a.actor, k, 'test.slow', () => new Promise<{ message: string }>((r) => { started = true; release = () => r({ message: 'done' }); }));
     await vi.waitFor(() => expect(started).toBe(true));
     const fn = vi.fn(async () => ({}));
-    await expect(withIdempotency(t.db, a.actor, k, 'test.slow', fn)).rejects.toThrow(/still being saved/);
+    const busy = withIdempotency(t.db, a.actor, k, 'test.slow', fn);
+    await expect(busy).rejects.toThrow(/still being saved/);
+    // Final review I2: its own error (a ConflictError), so upload routes answer "try again" (503), not a refusal.
+    await expect(busy).rejects.toBeInstanceOf(IdempotencyBusyError);
+    await expect(busy).rejects.toBeInstanceOf(ConflictError);
     expect(fn).not.toHaveBeenCalled();
     release();
     expect(await slow).toEqual({ message: 'done' });

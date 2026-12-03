@@ -46,6 +46,25 @@ export const PERMISSIONS = [
   'ledger.openingBalances.post',
   'workflow.manage',
   'templates.manage',
+  // Stage 4 (gold custody) — plan §3.5; role lists are the Q16 proposal.
+  'custody.view',
+  'custody.handover.give',
+  'custody.handover.receive',
+  'custody.freeze.flag',
+  'custody.verify',
+  'custody.unfreeze.propose',
+  'custody.unfreeze.confirm',
+  'custody.locations.manage',
+  'custody.audit.run',
+  'custody.audit.countersign',
+  'custody.audit.schedule',
+  'custody.audit.view',
+  'custody.conflicts.resolve',
+  'custody.opening.register',
+  'custody.opening.confirm',
+  'insurance.manage',
+  'insurance.view',
+  'goldPosition.view',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -117,6 +136,38 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   'workflow.manage': ['MD'],
   /** Edit agreement / slip / receipt templates (new version, audited). */
   'templates.manage': ['MD'],
+  // Stage 4 (plan §3.5, Q16 proposal). Two-person rules sit on top in the service and the DB: giver ≠ receiver on
+  // another device, unfreeze proposer (OH) ≠ confirmer (MD), auditor ≠ countersigner, opening registrar ≠ confirmer.
+  /** See lots, hand-overs and the lot page (branch-scoped; a field runner sees only lots they hold or are due to receive — service). */
+  'custody.view': ['MD', 'OH', 'LOCKER', 'APPRAISER', 'OPERATIONS', 'BANKER', 'FIELD_RUNNER', 'COMPLIANCE', 'ACCOUNTS'],
+  /** Start a hand-over of gold one holds (or from one's counter / locker). */
+  'custody.handover.give': ['OH', 'LOCKER', 'APPRAISER', 'FIELD_RUNNER', 'BANKER'],
+  /** Receive (re-weigh, photograph, confirm) — Operations as the witness of a 3b hand-back. */
+  'custody.handover.receive': ['OH', 'LOCKER', 'APPRAISER', 'FIELD_RUNNER', 'BANKER', 'OPERATIONS'],
+  /** Freeze a lot on a visible mismatch (STAFF_FLAG, with a note). */
+  'custody.freeze.flag': ['MD', 'OH', 'LOCKER', 'APPRAISER', 'FIELD_RUNNER', 'BANKER', 'COMPLIANCE'],
+  /** Designate / take a VERIFICATION hand-over of a frozen lot and weigh it for verification. */
+  'custody.verify': ['OH'],
+  /** Spec §2.6's custody.unfreeze, split so two people are needed by construction (Q7: the OH proposes, an MD confirms). */
+  'custody.unfreeze.propose': ['OH'],
+  'custody.unfreeze.confirm': ['MD'],
+  /** Lockers of a branch (create, rename, switch off when empty). */
+  'custody.locations.manage': ['MD', 'OH'],
+  /** Start and weigh a surprise audit. */
+  'custody.audit.run': ['LOCKER'],
+  /** The audit's second person (further limited by custody.audit.secondPersonRoles). */
+  'custody.audit.countersign': ['OH', 'COMPLIANCE'],
+  /** Audit settings and cancelling an audit (with a reason). */
+  'custody.audit.schedule': ['MD'],
+  'custody.audit.view': ['MD', 'OH', 'COMPLIANCE'],
+  /** Resolve an offline sync conflict (note; the stale action is never re-applied). */
+  'custody.conflicts.resolve': ['OH'],
+  /** Q14 (product owner, 1 Dec: yes): register an imported loan's gold / confirm it as the second person. */
+  'custody.opening.register': ['LOCKER', 'OH'],
+  'custody.opening.confirm': ['OH', 'COMPLIANCE'],
+  'insurance.manage': ['MD'],
+  'insurance.view': ['MD', 'OH', 'ACCOUNTS'],
+  'goldPosition.view': ['MD', 'OH', 'ACCOUNTS', 'BANKER', 'COMPLIANCE'],
 };
 
 export interface Actor {
@@ -127,6 +178,12 @@ export interface Actor {
   ip: string | null;
   /** Hashed id of the session the actor is using, when there is one. */
   sessionId?: string;
+  /**
+   * Stage 4: the server-made device id of that session (cookie mmgc_device copied to sessions.device_id at sign-in) —
+   * the only source of "another device" for custody two-person rules; never taken from a request body. Null / absent
+   * for system actors and sessions from before Stage 4 (custody steps then ask the person to sign in again).
+   */
+  deviceId?: string | null;
 }
 
 /** Roles that work across every branch (D1). Everyone else is limited to their own branch. */

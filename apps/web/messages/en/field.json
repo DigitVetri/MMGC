@@ -1,0 +1,163 @@
+{
+  "title": "My runs",
+  "subtitle": "The gold you carry, deliveries and checkpoints.",
+  "notRunner": "This screen is for field runners. Hand-overs between other staff are on Gold & custody.",
+  "openCustody": "Open Gold & custody",
+  "noDevice": "Sign out and sign in again on this phone before you carry gold (this sign-in has no device id).",
+  "toleranceUnset": "The MD has not set a weight tolerance yet: any difference from the reference freezes the lot.",
+  "tolerance": "Tolerance: {tolerance}",
+  "asOf": "As of {time}",
+  "status": {
+    "label": "Sending",
+    "online": "Signal",
+    "offline": "No signal",
+    "offlineHelp": "What you record now is saved on this phone and sent when the signal comes back.",
+    "queued": "{count, plural, =0 {Nothing waiting to send} one {# step waiting to send} other {# steps waiting to send}}",
+    "sendNow": "Send now",
+    "sending": "Sending…",
+    "allSent": "Everything is sent.",
+    "previousWaiting": "{count, plural, one {# unsent field step of another person is on this phone.} other {# unsent field steps of another person are on this phone.}} They record gold that moved: that person must sign in here and send them. Until then this phone cannot save field steps.",
+    "storageBlocked": "This phone does not allow saving steps for later (private browsing or storage turned off). You can work only with a signal.",
+    "stopped": {
+      "OFFLINE": "No signal. The steps stay on this phone and are sent when the signal comes back.",
+      "SIGNED_OUT": "Your sign-in has ended. Sign in again on this phone to send the saved steps.",
+      "WAITING_FOR_SETTING": "A step is waiting for a setting the MD must make. It and the steps after it stay on this phone.",
+      "TRY_AGAIN": "The steps could not be sent now. They stay on this phone; try again in a few minutes.",
+      "REFUSED": "The server did not take these steps. They stay on this phone; tell your OH."
+    }
+  },
+  "toReceive": {
+    "title": "To receive",
+    "empty": "Nothing is waiting for you.",
+    "fromPlace": "From {place}",
+    "fromPerson": "From {name}",
+    "startedAt": "Started {time}",
+    "reference": "Reference {gross} gross",
+    "receive": "Receive",
+    "receiveLabel": "Receive lot {lotNo}",
+    "needsSignal": "A hand-over from another person is confirmed online (both phones need a signal).",
+    "receiveOnline": "Receive on the hand-over screen",
+    "receiveOnlineLabel": "Receive lot {lotNo} on the hand-over screen"
+  },
+  "carried": {
+    "title": "Gold I carry",
+    "empty": "You carry no gold.",
+    "since": "With you since {time}",
+    "reference": "Reference {gross} gross · {net} net",
+    "frozen": "Frozen",
+    "frozenHelp": "Frozen: it can move only by a verification the OH arranges.",
+    "receiptQueued": "Received on this phone — waiting to send",
+    "deliveryQueued": "Delivery started on this phone — waiting to send",
+    "deliveryWaiting": "Delivery {ref} started — waiting for the receiver",
+    "deliver": "Deliver",
+    "deliverLabel": "Deliver lot {lotNo}"
+  },
+  "receive": {
+    "title": "Receive lot {lotNo}",
+    "from": "Hand-over {ref} from {from}",
+    "reference": "Reference: {gross} gross, {net} net",
+    "weight": "Weight on the scale (gross, in g)",
+    "weightHint": "Weigh the whole lot and type the gross weight, like 12.345",
+    "matches": "Matches the reference",
+    "heavier": "{diff} heavier than the reference",
+    "lighter": "{diff} lighter than the reference",
+    "freezes": "Beyond the tolerance ({tolerance}): the lot will be frozen and the OH and MDs told. Weigh again if unsure.",
+    "photos": "Photos of the whole lot",
+    "photosHint": "At least one photo, at most 8. JPEG, PNG or WebP, up to 10 MB each.",
+    "photoCount": "{count, plural, =0 {No photo yet} one {# photo taken} other {# photos taken}}",
+    "mismatch": "The gold looks different from the reference photos",
+    "mismatchNote": "What looks different",
+    "confirm": "Confirm receipt",
+    "confirmAgain": "Yes, I have received it",
+    "saved": "Receipt of lot {lotNo} saved on this phone.",
+    "errors": {
+      "weight": "Enter the gross weight in grams, like 12.345.",
+      "noPhoto": "Take at least one photo of the whole lot.",
+      "tooManyPhotos": "Take at most 8 photos.",
+      "photoTooLarge": "A photo is larger than 10 MB. Take it again at a lower size.",
+      "photoType": "Use a JPEG, PNG or WebP photo.",
+      "mismatchNote": "Say what looks different (at least 3 characters)."
+    }
+  },
+  "deliver": {
+    "title": "Deliver lot {lotNo}",
+    "where": "Deliver to",
+    "locker": "{name} ({code}) — {branch}",
+    "noLockers": "No locker is set up yet. Ask your OH.",
+    "toRunner": "To another runner",
+    "toRunnerHelp": "A hand-over between two people is confirmed online: both of you need a signal.",
+    "toRunnerOpen": "Open the hand-over screen",
+    "confirm": "Start the delivery",
+    "confirmAgain": "Yes, start it",
+    "saved": "Delivery of lot {lotNo} saved on this phone. The Locker person there receives it.",
+    "errors": {
+      "locker": "Choose the locker you deliver to."
+    }
+  },
+  "checkpoint": {
+    "title": "Checkpoint",
+    "help": "Record where you are with the gold you carry ({count, plural, one {# lot} other {# lots}}).",
+    "nothing": "You carry no gold, so there is nothing to record.",
+    "kind": "What is happening",
+    "DEPARTED": "Leaving now",
+    "ARRIVED": "Arrived",
+    "PING": "On the way",
+    "record": "Record checkpoint",
+    "saved": "Checkpoint saved on this phone."
+  },
+  "location": {
+    "title": "Location",
+    "finding": "Finding your location…",
+    "found": "Location found (within {accuracy} m).",
+    "foundNoAccuracy": "Location found.",
+    "denied": "Location is turned off for this app.",
+    "unavailable": "The phone could not find its location.",
+    "retry": "Try again",
+    "reason": "Why is there no location?",
+    "reasonHint": "At least 3 characters. Your OH is told.",
+    "checkpointReason": "Why is there no location? (optional)",
+    "refused": "Turn on location on this phone (and allow it for this app), then try again. Gold cannot move on the road without it.",
+    "notSet": "An MD must set what happens when a runner's phone has no location (Settings → Custody). Until then gold cannot move on the road.",
+    "reasonShort": "Say why there is no location (at least 3 characters)."
+  },
+  "back": "Back",
+  "cancel": "Cancel",
+  "outcomes": {
+    "title": "Recently sent",
+    "empty": "Nothing sent yet.",
+    "APPLIED": "Done",
+    "CONFLICT": "Conflict — sent to the OH",
+    "REJECTED": "Not applied — sent to the OH",
+    "NOT_SENT": "Not sent — tell your OH",
+    "kind": {
+      "START_HANDOVER": "Delivery",
+      "RECEIVE_HANDOVER": "Receipt",
+      "CHECKPOINT": "Checkpoint"
+    }
+  },
+  "reasons": {
+    "HANDOVER_CANCELLED": "The hand-over was cancelled before your receipt reached the server.",
+    "HANDOVER_TAKEN": "Someone else had already received this hand-over.",
+    "LOT_FROZEN": "The lot was frozen before your step reached the server.",
+    "LOT_MOVED": "The lot had moved before your step reached the server.",
+    "REFERENCE_CHANGED": "The lot's reference weight changed before your step reached the server.",
+    "LOT_HAS_OPEN_HANDOVER": "A hand-over of this lot was already waiting.",
+    "LOT_NOT_HELD": "You no longer carry one of these lots.",
+    "REFUSED_BY_DATABASE": "The step was refused by a custody rule.",
+    "NOT_FOR_YOU": "This hand-over is not addressed to you.",
+    "UNKNOWN_HANDOVER": "This hand-over does not exist.",
+    "UNKNOWN_LOT": "This lot does not exist.",
+    "NOT_A_FIELD_LEG": "This move cannot be done from My runs.",
+    "NEEDS_SIGNAL": "A hand-over between two people must be confirmed online.",
+    "FORBIDDEN": "You may not do this step.",
+    "LOCATION_REFUSED": "The step had no location, and the MD's rule needs one.",
+    "LOCATION_REASON_MISSING": "The step had no location and no reason.",
+    "LOCATION_NOT_TAKEN": "The step had no location.",
+    "PHOTOS_REFUSED": "The server refused the photo, so the receipt was not recorded. Tell your OH who has the gold."
+  },
+  "sync": {
+    "failed": "The saved steps could not be read. Reload the page and try again.",
+    "tooLarge": "Too many steps at once. Send again.",
+    "failedRef": "The saved steps could not be sent (reference {ref}). They stay on the phone; try again in a few minutes."
+  }
+}

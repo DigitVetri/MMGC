@@ -5,6 +5,7 @@ import { useTranslations } from 'next-intl';
 import { Alert, Button, Card, CardHeader, EmptyState, Input } from '@mmgc/ui';
 import { GLOBAL_SEARCH_EVENT, GLOBAL_SEARCH_MAX, takeGlobalSearch } from '@/lib/global-search';
 import { globalSearchAction, type GlobalSearchResult } from './actions';
+import { GoldLotResults } from './gold-lot-results-list';
 
 const session = () => { try { return window.sessionStorage; } catch { return null; } };
 
@@ -44,7 +45,7 @@ export function GlobalSearch({ canOpenStaff }: { canOpenStaff: boolean }) {
   }, [run]);
 
   const onSubmit = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); run(text); };
-  const nothing = result && result.customers.length === 0 && result.staff.length === 0;
+  const nothing = result && result.customers.length === 0 && result.staff.length === 0 && (result.lots ?? []).length === 0;
 
   return (
     <div className="space-y-4">
@@ -83,6 +84,7 @@ export function GlobalSearch({ canOpenStaff }: { canOpenStaff: boolean }) {
           )}
         </Card>
       )}
+      {result?.lots && result.lots.length > 0 && <GoldLotResults lots={result.lots} />}
       {result && result.staff.length > 0 && (
         <Card>
           <CardHeader title={t('search.staffGroup')} />

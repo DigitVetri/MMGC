@@ -16,6 +16,14 @@ export function sessionCookieName(secure: boolean): string {
   return secure ? '__Host-mmgc_session' : 'mmgc_session';
 }
 
+/**
+ * Stage 4: the server-made device id cookie (set at sign-in, httpOnly, 400 days). `__Host-` over https like the session
+ * cookie; plain `mmgc_device` only when SESSION_COOKIE_SECURE=false (local http, E2E).
+ */
+export function deviceCookieName(secure: boolean): string {
+  return secure ? '__Host-mmgc_device' : 'mmgc_device';
+}
+
 export const CSP_REPORT_PATH = '/api/csp-report';
 
 export function newNonce(): string {

@@ -1,0 +1,105 @@
+{
+  "title": "Gold in transit",
+  "subtitle": "Gold held by a runner on the move.",
+  "board": {
+    "title": "Gold on the road",
+    "caption": "Gold held by a person on the move",
+    "empty": "No gold is on the road now.",
+    "valuesUnavailable": "The values could not be loaded just now. The gold, its runner and its time are shown.",
+    "alertNotSet": "No transit alert is sent yet: an MD must set when gold in transit is escalated (Settings → Custody). The board still shows all gold on the road.",
+    "alertRule": "Alerts: the OH after {oh} minutes, the MDs after {md} minutes on the road.",
+    "lot": "Lot",
+    "runner": "Runner",
+    "since": "On the road since",
+    "lastCheckpoint": "Last checkpoint",
+    "net": "Net weight",
+    "value": "Value",
+    "state": "State",
+    "noCheckpoint": "None yet",
+    "notValued": "Not valued",
+    "frozen": "Frozen",
+    "overdueOh": "Over the OH limit",
+    "overdueMd": "Over the MD limit",
+    "onTime": "Within the limit",
+    "ping": {
+      "DEPARTED": "Left {time}",
+      "ARRIVED": "Arrived {time}",
+      "PING": "On the way {time}"
+    },
+    "minutes": "{count, plural, one {# minute} other {# minutes}}",
+    "hoursMinutes": "{hours} h {minutes} min",
+    "openLot": "Open lot {lotNo}"
+  },
+  "conflicts": {
+    "title": "Sync conflicts",
+    "help": "Runner steps recorded on a phone that no longer matched the gold when they reached the server. Nothing was overwritten; check what happened and note it.",
+    "empty": "No sync conflict is open.",
+    "kind": {
+      "START_HANDOVER": "Delivery started offline",
+      "RECEIVE_HANDOVER": "Receipt recorded offline",
+      "CHECKPOINT": "Checkpoint recorded offline"
+    },
+    "CONFLICT": "Conflict",
+    "REJECTED": "Not applied",
+    "lotFrozen": "Lot frozen",
+    "noLot": "No lot",
+    "by": "By {name}",
+    "phoneTime": "On the phone {time}",
+    "serverTime": "Reached the server {time}",
+    "clockAhead": "The phone's clock was ahead of the server",
+    "note": "What you found",
+    "noteHint": "At least 3 characters. The step is never applied again.",
+    "resolve": "Record what was found",
+    "resolveConfirm": "Yes, record it",
+    "resolveLabel": "Record what was found for lot {lotNo}",
+    "resolved": "Recorded. The conflict is closed.",
+    "onlyOh": "The OH of the lot's branch records what was found.",
+    "reasons": {
+      "HANDOVER_CANCELLED": "The hand-over was cancelled before the receipt reached the server.",
+      "HANDOVER_TAKEN": "Someone else had already received the hand-over.",
+      "LOT_FROZEN": "The lot was frozen before the step reached the server.",
+      "LOT_MOVED": "The lot had moved before the step reached the server.",
+      "REFERENCE_CHANGED": "The lot's reference weight changed before the step reached the server.",
+      "LOT_HAS_OPEN_HANDOVER": "A hand-over of the lot was already waiting.",
+      "LOT_NOT_HELD": "The runner no longer carried a lot named in the step.",
+      "REFUSED_BY_DATABASE": "A custody rule refused the step.",
+      "NOT_FOR_YOU": "The hand-over was addressed to someone else.",
+      "UNKNOWN_HANDOVER": "The hand-over does not exist.",
+      "UNKNOWN_LOT": "The lot does not exist.",
+      "NOT_A_FIELD_LEG": "This move cannot be done from the runner's phone.",
+      "NEEDS_SIGNAL": "A hand-over between two people was recorded offline; it must be confirmed online.",
+      "FORBIDDEN": "The runner may not do this step.",
+      "LOCATION_REFUSED": "The step had no location, and the MD's rule needs one.",
+      "LOCATION_REASON_MISSING": "The step had no location and no reason.",
+      "LOCATION_NOT_TAKEN": "The step had no location.",
+      "PHOTOS_REFUSED": "A receipt recorded offline whose photo the server refused: not applied. Check who holds the gold."
+    }
+  },
+  "settings": {
+    "title": "Runners and transit",
+    "desc": "Transit alerts, runner location, and offline sync conflicts. Each is required: until an MD sets it, what depends on it waits.",
+    "lastChanged": "Version {version} · {name} · {date}",
+    "transitAlert": {
+      "title": "When gold in transit is escalated",
+      "notSet": "Not set: the board shows gold on the road, but no alert is sent.",
+      "oh": "Tell the OH after (minutes on the road)",
+      "md": "Tell the MDs after (minutes on the road)",
+      "hint": "Whole minutes. The MDs' limit must be at least the OH's.",
+      "errors": "Enter whole minutes (1 or more); the MDs' limit must be at least the OH's."
+    },
+    "runnerLocation": {
+      "title": "When a runner's phone has no location",
+      "notSet": "Not set: runner deliveries and receipts on the road wait until it is set.",
+      "REFUSE": "Refuse the step (gold does not move without a location)",
+      "ALLOW_WITH_REASON_AND_ALERT": "Allow it with the runner's reason, and tell the OH",
+      "choose": "Choose what happens without a location."
+    },
+    "syncConflict": {
+      "title": "When an offline step conflicts",
+      "notSet": "Not set: a conflict is recorded, the OH is told, and the lot is frozen (the safe choice) until it is set.",
+      "yes": "Freeze the lot as well (the OH and an MD unfreeze it)",
+      "no": "Do not freeze; record it and tell the OH",
+      "choose": "Choose whether a conflict freezes the lot."
+    }
+  }
+}

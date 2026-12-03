@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { actionItems, and, auditLog, branches, eq } from '@mmgc/db';
-import { ACTION_ITEM_KINDS, completeActionItem, completeActionItemsByDedupeKey, createActionItem, listMyActionItems } from './action-items';
+import { ACTION_ITEM_KINDS, STAGE4_ACTION_ITEM_KINDS, completeActionItem, completeActionItemsByDedupeKey, createActionItem, listMyActionItems } from './action-items';
 import { ValidationError } from './errors';
 import { latestJobRun, recordJobRun } from './job-runs';
 import { makeStaff, type TestStaff } from './testing/fixtures';
@@ -69,6 +69,20 @@ describe('Stage 3a item kinds (integration)', () => {
   });
 });
 
+describe('Stage 4 item kinds (plan §3.7)', () => {
+  it('every custody / insurance kind is registered; only the location reminder, the audit report and a moved audit lot are dismissible', () => {
+    const kinds4 = {
+      'custody.handoverPending': false, 'custody.handoverOverdue': false, 'custody.toLocker': false, 'custody.counterOverdue': false,
+      'custody.lotFrozen': false, 'custody.unfreezeToDecide': false, 'custody.transitOverdue': false, 'custody.syncConflict': false,
+      'custody.locationUnavailable': true, 'custody.auditDue': false, 'custody.auditToCountersign': false, 'custody.auditOverdue': false,
+      'custody.auditReport': true, 'custody.auditLotMoved': true, 'custody.settingsMissing': false, 'custody.openingToRegister': false, 'custody.openingToConfirm': false, 'insurance.exceedsCover': false,
+      'insurance.expiring': false, 'insurance.noPolicy': false, 'insurance.checkBlocked': false,
+    } as const;
+    expect([...STAGE4_ACTION_ITEM_KINDS].sort()).toEqual(Object.keys(kinds4).sort());
+    for (const [kind, manualDone] of Object.entries(kinds4)) expect(ACTION_ITEM_KINDS[kind as keyof typeof ACTION_ITEM_KINDS].manualDone, kind).toBe(manualDone);
+  });
+});
+
 describe('closing by hand (I5)', () => {
   it('only kinds declared dismissible can be marked done by hand; every manual close is audited', async () => {
     expect(Object.entries(ACTION_ITEM_KINDS).filter(([, k]) => k.manualDone).map(([kind]) => kind).sort())
@@ -76,9 +90,11 @@ describe('closing by hand (I5)', () => {
       // appraisal.completed (3a): the hand-back to Operations; it also closes itself when the appraisal is used, reopened
       // or cancelled, but a customer who walks away leaves nothing to clear it. appraisal.duplicatePhoto (3a): Compliance's
       // review of a photo seen on another customer's jewel — no system condition clears it; the person closes it (audited).
+      // custody.auditLotMoved (Stage 4, decision 1 Dec): the branch OH checks where a sampled lot that moved after planning
+      // is now, then closes it — no system condition says the check was done.
       .toEqual([
-        'appraisal.completed', 'appraisal.duplicatePhoto', 'customer360.complaintOverdue', 'customer360.mention', 'customers.qrPhotoNotStored',
-        'documents.rejected',
+        'appraisal.completed', 'appraisal.duplicatePhoto', 'custody.auditLotMoved', 'custody.auditReport', 'custody.locationUnavailable', 'customer360.complaintOverdue',
+        'customer360.mention', 'customers.qrPhotoNotStored', 'documents.rejected',
       ]);
     const mention = await createActionItem(t.db, { kind: 'customer360.mention', assigneeStaffId: ops.id, entityType: 'customer', entityId: null });
     expect(await completeActionItem(t.db, ops.actor, mention!.id)).toBe(true);

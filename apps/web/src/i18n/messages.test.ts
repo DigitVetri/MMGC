@@ -21,6 +21,9 @@ describe('per-namespace messages', () => {
   it('has a namespace for each Stage 3a track', () => {
     for (const ns of ['interest', 'appraisal', 'workflow', 'payout', 'ledger', 'pdf', 'goldLoan']) expect(NAMESPACES).toContain(ns);
   });
+  it('has a namespace for each Stage 4 track', () => {
+    for (const ns of ['custody', 'lockers', 'audits', 'field', 'transit', 'insurance', 'goldPosition']) expect(NAMESPACES).toContain(ns);
+  });
   it('keeps the Stage 1 keys', () => {
     expect(messages.common.unexpectedError).toMatch(/Something went wrong/);
     expect(messages.auth).toBeTypeOf('object');

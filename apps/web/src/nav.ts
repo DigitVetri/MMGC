@@ -3,14 +3,20 @@ import { can, type Permission, type Role } from '@mmgc/platform';
 export type IconName =
   | 'inbox' | 'search' | 'coins' | 'users' | 'building' | 'percent' | 'settings' | 'scroll'
   | 'contact' | 'complaint' | 'handshake' | 'upload'
-  | 'loan' | 'approval' | 'wallet' | 'ledger' | 'workflow' | 'template' | 'gem';
+  | 'loan' | 'approval' | 'wallet' | 'ledger' | 'workflow' | 'template' | 'gem'
+  // Stage 4
+  | 'vault' | 'package' | 'chart' | 'audit' | 'lock' | 'shield' | 'truck' | 'mapPin' | 'archive';
 
 export interface NavItem {
   href: string;
   key: string;
   icon: IconName;
-  section: 'work' | 'manage';
+  section: 'work' | 'custody' | 'manage';
   permission?: Permission;
+  /** Shown when the person has any of these (final review I5 / minor 6: confirmers and auditors reach their screens). */
+  anyPermission?: readonly Permission[];
+  /** Stage 4: only for these roles too (the runner's /field home). */
+  roles?: readonly Role[];
 }
 
 export const NAV: NavItem[] = [
@@ -24,6 +30,16 @@ export const NAV: NavItem[] = [
   { href: '/approvals', key: 'approvals', icon: 'approval', section: 'work', permission: 'requests.view' },
   { href: '/accounts/payouts', key: 'payouts', icon: 'wallet', section: 'work', permission: 'payout.check' },
   { href: '/complaints', key: 'complaints', icon: 'complaint', section: 'work', permission: 'complaints.manage' },
+  // Stage 4: "Gold & custody" (plan §3.9). The runner's phone-first home is /field (FIELD_RUNNER lands there).
+  { href: '/field', key: 'field', icon: 'mapPin', section: 'custody', permission: 'custody.view', roles: ['FIELD_RUNNER'] },
+  { href: '/custody', key: 'custody', icon: 'vault', section: 'custody', permission: 'custody.view' },
+  { href: '/custody/lots', key: 'custodyLots', icon: 'package', section: 'custody', permission: 'custody.view' },
+  { href: '/custody/transit', key: 'custodyTransit', icon: 'truck', section: 'custody', permission: 'goldPosition.view' },
+  { href: '/custody/position', key: 'goldPosition', icon: 'chart', section: 'custody', permission: 'goldPosition.view' },
+  { href: '/custody/audits', key: 'custodyAudits', icon: 'audit', section: 'custody', anyPermission: ['custody.audit.view', 'custody.audit.run'] },
+  { href: '/custody/opening', key: 'custodyOpening', icon: 'archive', section: 'custody', anyPermission: ['custody.opening.register', 'custody.opening.confirm'] },
+  { href: '/custody/locations', key: 'custodyLocations', icon: 'lock', section: 'custody', permission: 'custody.locations.manage' },
+  { href: '/custody/insurance', key: 'insurance', icon: 'shield', section: 'custody', permission: 'insurance.view' },
   { href: '/admin/gold-rates', key: 'goldRates', icon: 'coins', section: 'manage', permission: 'goldRate.propose' },
   { href: '/referrals', key: 'referrals', icon: 'handshake', section: 'manage', permission: 'referrals.manage' },
   { href: '/accounts/ledger', key: 'ledger', icon: 'ledger', section: 'manage', permission: 'ledger.view' },
@@ -37,4 +53,9 @@ export const NAV: NavItem[] = [
   { href: '/admin/audit', key: 'audit', icon: 'scroll', section: 'manage', permission: 'audit.view' },
 ];
 
-export const navFor = (roles: readonly Role[]) => NAV.filter((i) => !i.permission || can(roles, i.permission));
+export const navFor = (roles: readonly Role[]) =>
+  NAV.filter((i) => (!i.permission || can(roles, i.permission)) && (!i.anyPermission || i.anyPermission.some((p) => can(roles, p)))
+    && (!i.roles || i.roles.some((r) => roles.includes(r))));
+
+/** Stage 4: staff whose only role is FIELD_RUNNER land on /field (the phone-first runner home) instead of /. */
+export const landsOnField = (roles: readonly Role[]) => roles.length > 0 && roles.every((r) => r === 'FIELD_RUNNER');

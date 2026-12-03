@@ -12,6 +12,8 @@ export interface LoginInput {
   pin: string;
   ip?: string | null;
   userAgent?: string | null;
+  /** Stage 4: the server-made device id from the mmgc_device cookie (copied to the session). */
+  deviceId?: string | null;
 }
 
 export type LoginFailure =
@@ -103,7 +105,7 @@ export async function loginWithPin(db: DbOrTx, input: LoginInput, now = new Date
   // With 2-step set up, the sign-in is complete only after the code (verifySessionMfa).
   if (row.totpEnabledAt === null) await noteCleanSignIn(db, row.id, now);
   const roles = await rolesOf(db, row.id);
-  const token = await createSession(db, row.id, { mfaVerified: false, ip, userAgent: input.userAgent }, now);
+  const token = await createSession(db, row.id, { mfaVerified: false, ip, userAgent: input.userAgent, deviceId: input.deviceId }, now);
   await recordAudit(db, { actorStaffId: row.id, action: 'auth.login', entityType: 'staff', entityId: row.id, ip });
   return {
     ok: true,

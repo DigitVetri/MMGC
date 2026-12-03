@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { TEST_SCHEME_CONFIG_V2, createTestDb, insertTestScheme, type TestDb } from '@mmgc/db/testing';
+import { TEST_SCHEME_CONFIG_V2, createTestDb, insertTestGoldLot, insertTestScheme, type TestDb } from '@mmgc/db/testing';
 import {
-  auditLog, documentTemplateVersions, documents, eq, generatedDocuments, goldLots, loans, staff, type Db,
+  auditLog, documentTemplateVersions, documents, eq, generatedDocuments, loans, staff, type Db,
 } from '@mmgc/db';
 import { listCustomerLoans } from '@mmgc/customers';
 import { accrue, parseStoredSchemeConfig, todayIST, type LoanBalanceResult } from '@mmgc/domain';
@@ -252,11 +252,11 @@ describe('getLoanFile (photos)', () => {
     const ho = await seedBranch(db, 'HO');
     const c = await seedCustomer(db, ho.id, 'Broken Scheme Photos');
     const { loanId } = await seedImportedLoan(db, { customerId: c.id, concernId: grc.id, staffId: md.id, subHead: 'GRC 1300' });
-    const [lot] = await db.insert(goldLots).values({
+    // Stage 4: the loan points at its lot in the transaction of the lot's first custody event.
+    await insertTestGoldLot(db, {
       lotNo: 'LOT777001', ownerKind: 'LOAN', customerId: c.id, branchId: ho.id, referenceGrossMg: 1_000, referenceNetMg: 900,
       referencePhotoKeys: ['vault/gold-lots/b/reference/1.jpg'],
-    }).returning();
-    await db.update(loans).set({ ...broken, goldLotId: lot!.id }).where(eq(loans.id, loanId));
+    }, { holderStaffId: md.id, alsoInTx: (tx, lot) => tx.update(loans).set({ ...broken, goldLotId: lot.id }).where(eq(loans.id, loanId)) });
     await expect(getLoanDetail(db, md.actor, loanId)).rejects.toThrow();
     expect(await getLoanFile(db, ops.actor, loanId, { kind: 'lotPhoto', index: 1 })).toEqual({
       s3Key: 'vault/gold-lots/b/reference/1.jpg', mime: 'image/jpeg', fileName: 'GRC_1300-LOT777001-1.jpg',

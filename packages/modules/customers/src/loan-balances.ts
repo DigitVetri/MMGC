@@ -29,16 +29,16 @@ export async function deriveLoanBalances(
   const out = new Map<string, DerivedLoanBalance>();
   if (loanIds.length === 0) return out;
   const ids = [...new Set(loanIds)];
-  const [loanRows, events] = await Promise.all([
-    db.select({
-      id: loans.id, source: loans.source, loanDate: loans.loanDate, openingAnchor: loans.openingAnchor, schemeId: loans.schemeId,
-      schemeVersion: loans.schemeVersion,
-    }).from(loans).where(inArray(loans.id, ids)),
-    db.select({
-      loanId: loanEvents.loanId, seq: loanEvents.seq, kind: loanEvents.kind, eventDate: loanEvents.eventDate,
-      principalPaise: loanEvents.principalPaise, interestPaise: loanEvents.interestPaise, payload: loanEvents.payload,
-    }).from(loanEvents).where(inArray(loanEvents.loanId, ids)).orderBy(asc(loanEvents.loanId), asc(loanEvents.seq)),
-  ]);
+  // One query at a time: callers may pass a transaction (one connection), where pg 8 warns about and pg 9 refuses
+  // queries in flight together (Stage 4 integration; D's insurance check runs this inside C's / A's receipt transaction).
+  const loanRows = await db.select({
+    id: loans.id, source: loans.source, loanDate: loans.loanDate, openingAnchor: loans.openingAnchor, schemeId: loans.schemeId,
+    schemeVersion: loans.schemeVersion,
+  }).from(loans).where(inArray(loans.id, ids));
+  const events = await db.select({
+    loanId: loanEvents.loanId, seq: loanEvents.seq, kind: loanEvents.kind, eventDate: loanEvents.eventDate,
+    principalPaise: loanEvents.principalPaise, interestPaise: loanEvents.interestPaise, payload: loanEvents.payload,
+  }).from(loanEvents).where(inArray(loanEvents.loanId, ids)).orderBy(asc(loanEvents.loanId), asc(loanEvents.seq));
   const pins = [...new Map(loanRows.filter((l) => l.schemeId && l.schemeVersion !== null)
     .map((l) => [`${l.schemeId}:${l.schemeVersion}`, { schemeId: l.schemeId!, version: l.schemeVersion! }])).values()];
   const configs = new Map<string, StoredSchemeConfig | 'UNREADABLE'>();

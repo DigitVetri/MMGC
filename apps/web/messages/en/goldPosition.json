@@ -1,0 +1,116 @@
+{
+  "title": "Gold position",
+  "subtitle": "Gold held by location, concern, purity and status.",
+  "card": {
+    "title": "Gold held",
+    "open": "Open the gold position",
+    "lots": "{count, plural, one {# lot} other {# lots}}",
+    "valueAt": "at the rate of {date}",
+    "noRate": "No approved gold rate yet",
+    "notValued": "Not valued — open the position to see why",
+    "inTransit": "In transit: {net}",
+    "frozen": "Frozen: {count, plural, one {# lot} other {# lots}}",
+    "imported": "{count, plural, one {# imported loan} other {# imported loans}} not yet in custody records",
+    "failed": "The gold position could not be loaded. Open it to try again.",
+    "atLeast": "At least {value} · {count, plural, one {# lot} other {# lots}} not valued"
+  },
+  "filters": {
+    "legend": "Show the position",
+    "asOf": "Value at the rate of",
+    "asOfHint": "Gold held now; the value uses the latest approved rate on or before this day.",
+    "branch": "Branch",
+    "allBranches": "All branches",
+    "show": "Show",
+    "export": "Download Excel"
+  },
+  "rate": {
+    "at": "Valued at the approved gold rate of {date}.",
+    "older": "Valued at the latest approved gold rate, from {date} (no rate approved since).",
+    "none": "No gold rate has been approved on or before {date}, so no values are shown. Weights and counts are complete.",
+    "partial": "Some gold has no value: no approved rate on {date} for {purities}. Ask an MD to approve it.",
+    "corrected": "Some lots had their weight corrected after a check, so part of their weight is not split by purity and is not valued."
+  },
+  "imported": "{count, plural, one {# imported gold loan is} other {# imported gold loans are}} not yet in custody records. Their gold is not in these totals until its opening lot is registered.",
+  "liveNote": "Gold held now. Open any line to see the lots behind it.",
+  "total": "All gold held",
+  "lotsLabel": "Lots",
+  "netLabel": "Net weight",
+  "valueLabel": "Value",
+  "sections": {
+    "location": "By location",
+    "concern": "By concern",
+    "purity": "By purity",
+    "status": "By status",
+    "other": "Frozen"
+  },
+  "captions": {
+    "location": "Gold held by location",
+    "concern": "Gold held by concern",
+    "purity": "Gold held by purity",
+    "status": "Gold held by status",
+    "other": "Frozen gold"
+  },
+  "columns": {
+    "group": "Line",
+    "lots": "Lots",
+    "net": "Net weight",
+    "value": "Value"
+  },
+  "openLine": "Open the lots of {group}",
+  "openTotalPrefix": "Open the lots behind:",
+  "empty": "No gold here.",
+  "notValued": "Not valued",
+  "fixed": {
+    "TOTAL": "All gold held",
+    "TRANSIT": "In transit (held by a person)",
+    "INSTITUTION": "Banks and NBFCs (none yet — Stage 7)",
+    "OTHER_CUSTOMER": "With the customer (not released)",
+    "FROZEN": "Frozen lots",
+    "OWNER_STOCK": "MMGC stock",
+    "OWNER_PLEDGE": "Pledged gold",
+    "NO_OPEN_LOAN": "No open loan",
+    "PURITY_UNSPLIT": "Not split by purity (weight corrected)",
+    "STATUS_UNDER_LOAN": "Under loan",
+    "STATUS_PLEDGED_OUT": "Pledged out",
+    "STATUS_FOR_SALE": "For sale",
+    "STATUS_IN_TRANSIT": "In transit",
+    "STATUS_RELEASED": "Released"
+  },
+  "statuses": {
+    "UNDER_LOAN": "Under loan",
+    "PLEDGED_OUT": "Pledged out",
+    "FOR_SALE": "For sale",
+    "IN_TRANSIT": "In transit",
+    "RELEASED": "Released"
+  },
+  "drill": {
+    "count": "{count, plural, one {# lot} other {# lots}}",
+    "purityNote": "For a purity, each lot shows only the part of that purity.",
+    "empty": "No lots behind this number.",
+    "lot": "Lot",
+    "place": "Where",
+    "status": "Status",
+    "frozen": "Frozen",
+    "net": "Net weight",
+    "value": "Value",
+    "loan": "Loan",
+    "page": "Page {page} of {pages}",
+    "prevPage": "Previous page",
+    "nextPage": "Next page",
+    "notFound": "This line was not found. Close the panel and open it again.",
+    "failed": "The lots could not be loaded. Close the panel and try again.",
+    "inTransitWith": "In transit — held by {name}"
+  },
+  "export": {
+    "sheetSummary": "Position",
+    "sheetLots": "Lots",
+    "title": "Gold held on {today}, valued at the rate of {date}",
+    "titleBranch": "Gold held on {today}, valued at the rate of {date} · {branch}",
+    "importedTemplate": "Imported gold loans not yet in custody records (not in these totals): {count}",
+    "purities": "Purities (net)",
+    "yes": "Yes",
+    "failed": "The Excel file could not be made. Try again."
+  },
+  "atLeast": "At least {value}",
+  "notValuedCount": "{count, plural, one {# lot} other {# lots}} not valued"
+}

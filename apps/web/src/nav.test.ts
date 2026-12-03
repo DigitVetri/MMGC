@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { navFor } from './nav';
+import { landsOnField, navFor } from './nav';
 
 const keys = (roles: Parameters<typeof navFor>[0]) => navFor(roles).map((i) => i.key);
 
@@ -8,23 +8,45 @@ describe('navFor', () => {
     expect(keys(['COLLECTION'])).toEqual(['myActions', 'search', 'customers', 'loans']);
   });
   it('operations see customers and complaints; compliance also sees the audit log', () => {
-    expect(keys(['OPERATIONS'])).toEqual(['myActions', 'search', 'customers', 'loans', 'approvals', 'complaints']);
-    expect(keys(['COMPLIANCE'])).toEqual(['myActions', 'search', 'customers', 'loans', 'approvals', 'complaints', 'ledger', 'audit']);
+    expect(keys(['OPERATIONS'])).toEqual(['myActions', 'search', 'customers', 'loans', 'approvals', 'complaints', 'custody', 'custodyLots']);
+    expect(keys(['COMPLIANCE'])).toEqual([
+      'myActions', 'search', 'customers', 'loans', 'approvals', 'complaints', 'custody', 'custodyLots', 'custodyTransit', 'goldPosition', 'custodyAudits',
+      // Final review I5: Compliance confirms opening lots.
+      'custodyOpening', 'ledger', 'audit',
+    ]);
   });
   it('marketing manages referral partners only', () => {
     expect(keys(['MARKETING'])).toEqual(['myActions', 'search', 'referrals']);
   });
   it('an MD sees business settings and gold rates', () => {
     expect(keys(['MD'])).toEqual([
-      'myActions', 'search', 'customers', 'loans', 'approvals', 'complaints', 'goldRates', 'referrals', 'ledger', 'staff', 'org', 'schemes',
-      'workflow', 'templates', 'settings', 'import', 'audit',
+      'myActions', 'search', 'customers', 'loans', 'approvals', 'complaints', 'custody', 'custodyLots', 'custodyTransit', 'goldPosition',
+      'custodyAudits', 'custodyLocations', 'insurance', 'goldRates', 'referrals', 'ledger', 'staff', 'org', 'schemes', 'workflow', 'templates',
+      'settings', 'import', 'audit',
     ]);
   });
   it('Stage 3a: accounts prepare/check payouts and see the ledger; appraisers see their queue, loans and approvals', () => {
-    expect(keys(['ACCOUNTS'])).toEqual(['myActions', 'search', 'customers', 'loans', 'approvals', 'payouts', 'goldRates', 'ledger']);
-    expect(keys(['APPRAISER'])).toEqual(['myActions', 'search', 'customers', 'loans', 'appraisals', 'approvals']);
+    expect(keys(['ACCOUNTS'])).toEqual([
+      'myActions', 'search', 'customers', 'loans', 'approvals', 'payouts', 'custody', 'custodyLots', 'custodyTransit', 'goldPosition', 'insurance',
+      'goldRates', 'ledger',
+    ]);
+    expect(keys(['APPRAISER'])).toEqual(['myActions', 'search', 'customers', 'loans', 'appraisals', 'approvals', 'custody', 'custodyLots']);
   });
   it('IT Admin manages staff and branches but not business rules', () => {
     expect(keys(['IT_ADMIN'])).toEqual(['myActions', 'search', 'staff', 'org', 'import', 'audit']);
+  });
+  it('Stage 4: the Gold & custody section — the runner\'s /field home, the Locker\'s lots, audits and opening lots, the OH\'s lockers', () => {
+    expect(keys(['FIELD_RUNNER'])).toEqual(['myActions', 'search', 'field', 'custody', 'custodyLots']);
+    // Final review minor 6: the Locker person runs audits, so they see the audits list too.
+    expect(keys(['LOCKER'])).toEqual(['myActions', 'search', 'customers', 'loans', 'custody', 'custodyLots', 'custodyAudits', 'custodyOpening']);
+    expect(keys(['OH'])).toEqual(expect.arrayContaining(['custody', 'custodyLots', 'custodyTransit', 'goldPosition', 'custodyAudits', 'custodyOpening',
+      'custodyLocations', 'insurance']));
+    expect(navFor(['OH']).filter((i) => i.section === 'custody').every((i) => i.href.startsWith('/custody'))).toBe(true);
+    expect(keys(['BANKER'])).toEqual(['myActions', 'search', 'custody', 'custodyLots', 'custodyTransit', 'goldPosition']);
+  });
+  it('Stage 4: only a field runner lands on /field', () => {
+    expect(landsOnField(['FIELD_RUNNER'])).toBe(true);
+    expect(landsOnField(['FIELD_RUNNER', 'LOCKER'])).toBe(false);
+    expect(landsOnField([])).toBe(false);
   });
 });

@@ -13,7 +13,7 @@ import { safeNext } from '@/lib/safe-next';
 import { gatedAction, str } from '@/server/action';
 import { getDb } from '@/server/db';
 import { getRequestInfo } from '@/server/request';
-import { clearSessionCookie, currentToken, setSessionCookie } from '@/server/session';
+import { clearSessionCookie, currentToken, ensureDeviceCookie, setSessionCookie } from '@/server/session';
 import { webAuthnConfig } from '@/server/webauthn';
 
 // Locks can last 24 hours (D9), so the day is part of the time shown.
@@ -28,7 +28,9 @@ async function failureMessage(r: LoginFailure, invalidKey: 'invalid' | 'passkeyF
 
 export async function loginAction(_prev: ActionState, fd: FormData): Promise<ActionState> {
   const { ip, userAgent } = await getRequestInfo();
-  const r = await loginWithPin(getDb(), { mobile: str(fd, 'mobile'), pin: str(fd, 'pin'), ip, userAgent });
+  // Stage 4: the server-made device id goes with the session (custody: another person on another device).
+  const deviceId = await ensureDeviceCookie();
+  const r = await loginWithPin(getDb(), { mobile: str(fd, 'mobile'), pin: str(fd, 'pin'), ip, userAgent, deviceId });
   if (!r.ok) return { status: 'error', message: await failureMessage(r, 'invalid') };
   const old = await currentToken();
   if (old) await revokeSession(getDb(), old);
@@ -100,7 +102,8 @@ export async function finishPasskeyLoginAction(challengeId: string, response: Au
   if (!isUuid(challengeId)) return failed;
   if (!response || typeof response !== 'object' || typeof response.id !== 'string') return failed;
   const { ip, userAgent } = await getRequestInfo();
-  const r = await finishPasskeyLogin(getDb(), webAuthnConfig(), { challengeId, response, ip, userAgent });
+  const deviceId = await ensureDeviceCookie();
+  const r = await finishPasskeyLogin(getDb(), webAuthnConfig(), { challengeId, response, ip, userAgent, deviceId });
   if (!r.ok) return { status: 'error', message: await failureMessage(r, 'passkeyFailed') };
   const old = await currentToken();
   if (old) await revokeSession(getDb(), old);

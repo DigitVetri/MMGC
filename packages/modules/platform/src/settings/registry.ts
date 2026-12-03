@@ -1,7 +1,9 @@
 import { z } from 'zod';
 import { parseInput } from '../errors';
 import {
-  BEST_FIT_RULES, CUSTOMER_LANGUAGES, DEPARTMENTS, DOCUMENT_TYPES, LOAN_TYPES, ROLES, ltvBandsSchema, positivePaiseString as positivePaise,
+  BEST_FIT_RULES, CUSTOMER_LANGUAGES, DEPARTMENTS, DOCUMENT_TYPES, LOAN_TYPES, ROLES, auditSettingSchema, counterToLockerSettingSchema,
+  handoverAlertSettingSchema, insuranceCheckSettingSchema, ltvBandsSchema, openingLotsSettingSchema, positivePaiseString as positivePaise,
+  runnerLocationSettingSchema, syncConflictSettingSchema, transitAlertSettingSchema, unfreezeSettingSchema, weightToleranceSettingSchema,
 } from '@mmgc/domain';
 
 export const TEMPLATE_PLACEHOLDERS = ['name', 'staff', 'company', 'type', 'loan', 'due', 'months'] as const;
@@ -104,6 +106,10 @@ export const SETTINGS = {
       approvalOh: z.number().int().min(1).max(720),
       approvalMd: z.number().int().min(1).max(720),
       takeoverOpen: z.number().int().min(1).max(720),
+      /**
+       * NO LONGER READ — replaced by custody.transitAlert, Stage 4 (plan §9 conflict 4: the 4 h here was a Stage 1 assumed
+       * default). Kept in the schema so saved values still read; the settings screen hides it (HIDDEN_SLA_FIELDS).
+       */
       goldInTransit: z.number().int().min(1).max(72),
       // Stage 3a chain steps (approval chain steps name these keys as `slaKey`). Defaulted so older saved values read;
       // placeholders until MMGC sets them.
@@ -230,7 +236,40 @@ export const SETTINGS = {
   'documents.uploaderMayVerify': required(z.boolean('Choose yes or no')),
   /** Days after a commit that an import's row copies (names, phones, addresses, DOBs) are kept; issues and totals stay. */
   'imports.rowDataRetentionDays': def(z.number().int('Use a whole number').min(1, 'At least 1 day').max(3650, 'At most 3650 days'), 90),
+  // ---- Stage 4 (gold custody), plan §3.6 / s4-open-questions.md. Every one is an MD choice with NO default. ----
+  /**
+   * Q1: how far (mg) a re-weighed lot may differ from its reference before it freezes. Required — but while unset the
+   * custody kernel uses 0 mg (decision 28 Nov 2026, confirmed by the product owner 1 Dec: any difference freezes and
+   * hand-overs keep working), with a banner on the hand-over screens. Read only through custodySettings().
+   */
+  'custody.weightToleranceMg': required(weightToleranceSettingSchema, 'An MD must set the weight tolerance in Settings. Until then any difference freezes the lot.'),
+  /** Q3: remind the receiver, then tell the OH, about a hand-over not yet received. Unset: items show their age, no escalation. */
+  'custody.handoverAlert': required(handoverAlertSettingSchema, 'An MD must set when unreceived hand-overs are escalated in Settings.'),
+  /** Q5: how long gold may stay at the counter after booking. Unset: no overdue alert. */
+  'custody.counterToLocker': required(counterToLockerSettingSchema, 'An MD must set when gold at the counter is overdue for the locker in Settings.'),
+  /** Q7 (b, c): exclude staff involved in the hand-over; allow a reference correction. Unset: unfreezing is refused. */
+  'custody.unfreeze': required(unfreezeSettingSchema, 'An MD must set the unfreeze rules in Settings before a lot can be unfrozen.'),
+  /** Q11 / Q12: surprise audit frequency, sample, start window, hours to complete, second person's roles. Unset: no audits. */
+  'custody.audit': required(auditSettingSchema, 'An MD must set the surprise audit rules in Settings before audits are scheduled.'),
+  /** Q14 follow-up: an opening weighing that differs from the GOLD MASTERSHEET. Unset: opening registration is refused. */
+  'custody.openingLots': required(openingLotsSettingSchema, 'An MD must choose what happens when an opening weighing differs from the sheet, in Settings.'),
+  /** Q4: tell the OH, then the MDs, about gold on the road too long (replaces sla.hours.goldInTransit). Unset: no alert. */
+  'custody.transitAlert': required(transitAlertSettingSchema, 'An MD must set when gold in transit is escalated in Settings.'),
+  /** Q10: a runner leg without a location. Unset: runner legs are refused. */
+  'custody.runnerLocation': required(runnerLocationSettingSchema, 'An MD must choose what happens when a runner\'s phone has no location, in Settings.'),
+  /** Q8: freeze the lot on an offline sync conflict. Unset: the conflict is recorded, the OH told, and the lot frozen (fail closed). */
+  'custody.syncConflict': required(syncConflictSettingSchema, 'An MD must choose whether a sync conflict freezes the lot, in Settings. Until then it does.'),
+  /** Q13: how held gold is valued against the cover, the expiry warning, an optional early warning. Unset: SETTING_NOT_SET + MD item. */
+  'insurance.check': required(insuranceCheckSettingSchema, 'An MD must set how the insurance check values the gold, in Settings.'),
 } as const;
+
+/** sla.hours fields the settings screen no longer shows (still in the schema so saved values read). */
+export const HIDDEN_SLA_FIELDS = ['goldInTransit'] as const;
+/** Stage 4: every custody / insurance setting (each required, no default; custody.weightToleranceMg reads 0 while unset). */
+export const CUSTODY_SETTING_KEYS = [
+  'custody.weightToleranceMg', 'custody.handoverAlert', 'custody.counterToLocker', 'custody.unfreeze', 'custody.audit', 'custody.openingLots',
+  'custody.transitAlert', 'custody.runnerLocation', 'custody.syncConflict', 'insurance.check',
+] as const satisfies readonly (keyof typeof SETTINGS)[];
 
 export type SettingKey = keyof typeof SETTINGS;
 /** The saved value; `null` only for a required setting an MD has not saved yet. */

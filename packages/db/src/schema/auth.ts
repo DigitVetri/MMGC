@@ -1,4 +1,5 @@
-import { bigint, boolean, index, pgEnum, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
+import { bigint, boolean, check, index, pgEnum, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 import { staff } from './org';
 
 const ts = (name: string) => timestamp(name, { withTimezone: true, mode: 'date' });
@@ -16,8 +17,14 @@ export const sessions = pgTable(
     ip: text('ip'),
     userAgent: text('user_agent'),
     revokedAt: ts('revoked_at'),
+    /**
+     * Stage 4: the server-made device id (httpOnly cookie mmgc_device, set at sign-in) copied to the session, so
+     * "another person on another device" (hand-overs, audits, openings) is checked against the server's value, never the
+     * request body. Null for sessions created before Stage 4 (custody steps then ask to sign in again).
+     */
+    deviceId: text('device_id'),
   },
-  (t) => [index('sessions_staff_idx').on(t.staffId)],
+  (t) => [index('sessions_staff_idx').on(t.staffId), check('sessions_device_id', sql`${t.deviceId} IS NULL OR ${t.deviceId} ~ '^[A-Za-z0-9_-]{16,64}$'`)],
 );
 
 /** WebAuthn credentials ("fingerprint / Face ID unlock"). id = base64url credential id. */

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  and, approvals, auditLog, count, customerChecklistItems, customerEvents, customers, desc, documents, eq, goldLots, jewels, kycSecrets, ledgerAccounts, ledgerEntries,
+  actionItems, and, appraisals, approvals, auditLog, custodyEvents, custodyLocations, count, customerChecklistItems, customerEvents, customers, desc, documents, eq, goldLots, jewels, kycSecrets, ledgerAccounts, ledgerEntries,
   ledgerTransactions, loanDocumentJobs, loanEvents, loanGoldRates, loans, payouts, requestHistory, requests, schemeVersions, settings, sql, goldRates,
   isCheckViolation, isRaisedException,
 } from '@mmgc/db';
@@ -219,6 +219,27 @@ describe('checkPayout = booking (one transaction)', () => {
     expect(await t.db.select().from(documents).where(eq(documents.loanId, booked.loanId))).toHaveLength(0);
     expect(await t.db.select().from(loanDocumentJobs).where(eq(loanDocumentJobs.loanId, booked.loanId)))
       .toEqual([expect.objectContaining({ loanId: booked.loanId, attempts: 0, doneAt: null })]);
+  });
+  it('Stage 4: booking records the lot\'s INTAKE at the branch COUNTER, held by the appraiser of record (Q6), and raises custody.toLocker — before its audit row', async () => {
+    const p = await prepared();
+    const booked = await checkPayout(t.db, { ...w.acc2.actor, deviceId: 'device-cccccccccccccccc' }, { payoutId: p.payoutId, expectedVersion: p.payout.version });
+    const [a] = await t.db.select({ appraiser: appraisals.appraiserStaffId }).from(appraisals).where(eq(appraisals.id, p.appraisalId));
+    const [lot] = await t.db.select().from(goldLots).where(eq(goldLots.id, booked.goldLotId));
+    const [counter] = await t.db.select().from(custodyLocations).where(and(eq(custodyLocations.branchId, lot!.branchId), eq(custodyLocations.kind, 'COUNTER')));
+    expect(lot).toMatchObject({ location: 'COUNTER', locationId: counter!.id, holderStaffId: a!.appraiser, lastEventSeq: 1, frozen: false });
+    const events = await t.db.select().from(custodyEvents).where(eq(custodyEvents.lotId, booked.goldLotId));
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      seq: 1, kind: 'INTAKE', fromKind: 'CUSTOMER', toKind: 'LOCATION', toLocationId: counter!.id, toStaffId: a!.appraiser, weightSource: 'APPRAISAL',
+      weighedGrossMg: 14_500, referenceGrossMg: 14_500, referenceNetMg: 14_000, differenceMg: 0, withinTolerance: true, recordedBy: w.acc2.id,
+      deviceId: 'device-cccccccccccccccc', photoKeys: lot!.referencePhotoKeys,
+    });
+    const items = await t.db.select().from(actionItems).where(eq(actionItems.dedupeKey, `custody.toLocker:${booked.goldLotId}`));
+    expect(items).toMatchObject([{ kind: 'custody.toLocker', assigneeStaffId: a!.appraiser, href: `/custody/lots/${booked.goldLotId}`, params: { lotNo: booked.lotNo } }]);
+    // The booking's audit row stays the last row written (the INTAKE and the item come before it).
+    const [last] = await t.db.select({ action: auditLog.action, at: auditLog.at }).from(auditLog).where(eq(auditLog.entityId, booked.loanId)).orderBy(desc(auditLog.seq)).limit(1);
+    expect(last!.action).toBe('loan.booked');
+    expect(events[0]!.createdAt.getTime()).toBeLessThanOrEqual(last!.at.getTime());
   });
   it('I6: a replayed check (same idempotency key, in its transaction) returns the stored result and books nothing twice', async () => {
     const p = await prepared();

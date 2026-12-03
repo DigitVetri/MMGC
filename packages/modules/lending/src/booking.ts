@@ -6,10 +6,11 @@ import {
 import {
   addDays, assertBookableSchemeConfig, disbursalPayloadSchema, goldLoanRequestDataSchema, isIsoDate, parseStoredSchemeConfig, SchemeConfigError,
 } from '@mmgc/domain';
+import { ensureCounterLocation, recordIntakeInTx } from '@mmgc/custody/kernel';
 import { NO_FINAL_AGREEMENT_MESSAGE, agreementForBooking } from '@mmgc/pdf';
 import { ensureLoanAccounts, post, postDisbursal } from '@mmgc/ledger';
 import {
-  ConflictError, NotFoundError, ValidationError, assertCan, getRequiredSetting, recordAudit, toAuditJson, type Actor,
+  ConflictError, NotFoundError, ValidationError, assertCan, createActionItem, getRequiredSetting, recordAudit, toAuditJson, type Actor,
 } from '@mmgc/platform';
 import { approvedGoldRatesOn, dayLabel } from './appraisal';
 import { assertFlaggedLoanPolicy } from './flagged';
@@ -30,7 +31,8 @@ const CANNOT_BOOK_WAY_OUT =
  * gold lot, current agreement template, loan_date = businessDate) → loan_gold_rates from appraisal_gold_rates →
  * jewels.gold_lot_id → post(postDisbursal(...)) → DISBURSAL loan event (seq 1, disbursalPayloadSchema — it carries
  * the ledgerTransactionId, so the posting comes first) → requests.loan_id → checklist copied to
- * customer_checklist_items (request type GOLD_LOAN, loan_id) → customer event LOAN_BOOKED → audit 'loan.booked' (last).
+ * customer_checklist_items (request type GOLD_LOAN, loan_id) → customer event LOAN_BOOKED → documents outbox → Stage 4: INTAKE custody
+ * event at the branch COUNTER held by the appraiser of record (recordIntakeInTx) + custody.toLocker item → audit 'loan.booked' (last).
  * Refuses: a scheme version that is not bookable (assertBookableSchemeConfig; the DB trigger loans_native_scheme
  * repeats it); a gold rate that is not the approved rate of the appraisal's date (D8 stale rate); an appraisal whose
  * rate date is more than setting appraisal.maxRateAgeDays (getRequiredSetting — required, no default: booking is
@@ -124,11 +126,16 @@ export async function bookGoldLoan(tx: Tx, actor: Actor, input: BookGoldLoanInpu
   const gross = jewelRows.reduce((s, j) => s + j.grossMg, 0);
   const net = jewelRows.reduce((s, j) => s + j.netMg, 0);
   if (!Number.isSafeInteger(gross) || net <= 0) throw new ValidationError('The jewels’ weights could not be added up.');
+  // Stage 4: the lot starts at the branch COUNTER, held by the appraiser of record (Q6 — they weighed it and have it);
+  // its INTAKE custody event is written below (recordIntakeInTx, the custody kernel), before booking's audit row.
+  const holderStaffId = a.appraiserStaffId;
+  if (!holderStaffId) throw new ValidationError('The appraisal has no appraiser of record.');
+  const counter = await ensureCounterLocation(tx, r.branchId);
   const [lot] = await tx
     .insert(goldLots)
     .values({
       lotNo, ownerKind: 'LOAN', customerId: r.customerId, branchId: r.branchId, status: 'UNDER_LOAN', referenceGrossMg: gross, referenceNetMg: net,
-      referencePhotoKeys: input.referencePhotoKeys, location: 'COUNTER', createdBy: actor.staffId,
+      referencePhotoKeys: input.referencePhotoKeys, location: 'COUNTER', locationId: counter.id, holderStaffId, createdBy: actor.staffId,
     })
     .returning({ id: goldLots.id });
   const [loan] = await tx
@@ -175,6 +182,13 @@ export async function bookGoldLoan(tx: Tx, actor: Actor, input: BookGoldLoanInpu
   // D-7: the documents (agreement, slip, receipt) are generated after the commit from this outbox row — never lost,
   // never inside the money transaction.
   await tx.insert(loanDocumentJobs).values({ loanId });
+  // Stage 4 (contracts): every gram traceable from the first gram — the INTAKE event, and the holder is asked to put the
+  // gold in a locker (closed by the hand-over that takes it off the counter). Before the audit row (written last).
+  await recordIntakeInTx(tx, actor, { lotId: lot!.id, holderStaffId, photoKeys: input.referencePhotoKeys });
+  await createActionItem(tx, {
+    kind: 'custody.toLocker', assigneeStaffId: holderStaffId, branchId: r.branchId, entityType: 'gold_lot', entityId: lot!.id,
+    href: `/custody/lots/${lot!.id}`, params: { lotNo }, dedupeKey: `custody.toLocker:${lot!.id}`,
+  });
   await recordAudit(tx, {
     actorStaffId: actor.staffId, action: 'loan.booked', entityType: 'loan', entityId: loanId,
     after: {

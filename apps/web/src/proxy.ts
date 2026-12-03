@@ -24,7 +24,9 @@ export const config = {
       // (documents 10 MiB, Aadhaar QR 9.5 MB, import 20 MB, payout proof 10 MB — D-6). Their JSON responses keep
       // next.config's static headers; the payout proof view (same prefix) sends its own sandboxing CSP. The proof prefix
       // ends at a path boundary, so a future page such as /accounts/payouts/proofs still gets the proxy's headers.
-      source: '/((?!_next/static|_next/image|favicon.ico|brand/|api/documents/upload|api/aadhaar/decode|admin/import/upload|accounts/payouts/proof(?:/|$)).*)',
+      // Stage 4: the custody photo upload (10 MB, track A) and the insurance policy file upload (10 MB, track D), with the
+      // same path boundary.
+      source: '/((?!_next/static|_next/image|favicon.ico|brand/|api/documents/upload|api/aadhaar/decode|admin/import/upload|accounts/payouts/proof(?:/|$)|custody/photos(?:/|$)|custody/insurance/upload(?:/|$)).*)',
       missing: [
         { type: 'header', key: 'next-router-prefetch' },
         { type: 'header', key: 'purpose', value: 'prefetch' },

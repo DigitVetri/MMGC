@@ -1,9 +1,10 @@
 import { desc, eq, isUniqueViolation, settings, staff, type DbOrTx } from '@mmgc/db';
+import { completeActionItemsByDedupeKey } from '../action-items';
 import { recordAudit } from '../audit';
 import { ConflictError, DomainError, NotFoundError, StaleEditError } from '../errors';
 import { assertCan, type Actor } from '../permissions';
 import {
-  SETTINGS, SETTING_KEYS, isSettingKey, parseSettingValue, settingSchema, type RequiredSettingKey, type SettingKey, type SettingValue,
+  CUSTODY_SETTING_KEYS, SETTINGS, SETTING_KEYS, isSettingKey, parseSettingValue, settingSchema, type RequiredSettingKey, type SettingKey, type SettingValue,
 } from './registry';
 
 function assertKnown(key: unknown): asserts key is SettingKey {
@@ -120,6 +121,12 @@ export async function updateSetting<K extends SettingKey>(
       if (expectedVersion !== undefined && (cur?.version ?? 0) !== expectedVersion) throw new StaleEditError();
       const version = (cur?.version ?? 0) + 1;
       await tx.insert(settings).values({ key, version, value: parsed, createdBy: actor.staffId });
+      // Stage 4 (final review minor 1): the MDs' "set it in Settings" item closes as soon as the MD saves it, not at the
+      // next watch run (and insurance.check's "cannot be read" one, since the new value reads). Before the audit row.
+      if ((CUSTODY_SETTING_KEYS as readonly string[]).includes(key)) {
+        await completeActionItemsByDedupeKey(tx, `custody.settingsMissing:${key}`, actor.staffId);
+        if (key === 'insurance.check') await completeActionItemsByDedupeKey(tx, 'insurance.checkBlocked:SETTING', actor.staffId);
+      }
       await recordAudit(tx, {
         actorStaffId: actor.staffId,
         action: 'settings.updated',

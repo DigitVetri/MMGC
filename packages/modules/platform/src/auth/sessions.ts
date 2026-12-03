@@ -1,5 +1,6 @@
 import { and, eq, gt, isNull, ne, sessions, staff, staffRoles, type DbOrTx } from '@mmgc/db';
 import type { Department, Role } from '@mmgc/domain';
+import { randomBytes } from 'node:crypto';
 import { randomToken, sha256Hex } from '../crypto';
 import { requiresMfa, type Actor } from '../permissions';
 
@@ -28,11 +29,22 @@ export interface SessionStaff {
 
 export interface SessionContext {
   sessionId: string;
+  /** Stage 4: the server-made device id stored with the session at sign-in (null for sessions from before Stage 4). */
+  deviceId: string | null;
   staff: SessionStaff;
   roles: Role[];
   mfaVerified: boolean;
   mfaRequired: boolean;
 }
+
+/**
+ * Stage 4: the server-made device id (cookie mmgc_device, set at sign-in — newDeviceId) — 16 to 64 URL-safe characters
+ * (DB CHECK sessions_device_id). Anything else is ignored, so the session simply has no device id.
+ */
+export const DEVICE_ID_PATTERN = /^[A-Za-z0-9_-]{16,64}$/;
+export const isDeviceId = (v: unknown): v is string => typeof v === 'string' && DEVICE_ID_PATTERN.test(v);
+/** A fresh device id: 24 random bytes, base64url (32 characters). */
+export const newDeviceId = (): string => randomBytes(24).toString('base64url');
 
 export async function rolesOf(db: DbOrTx, staffId: string): Promise<Role[]> {
   const rows = await db.select({ role: staffRoles.role }).from(staffRoles).where(eq(staffRoles.staffId, staffId));
@@ -42,7 +54,7 @@ export async function rolesOf(db: DbOrTx, staffId: string): Promise<Role[]> {
 export async function createSession(
   db: DbOrTx,
   staffId: string,
-  opts: { mfaVerified: boolean; ip?: string | null; userAgent?: string | null },
+  opts: { mfaVerified: boolean; ip?: string | null; userAgent?: string | null; deviceId?: string | null },
   now = new Date(),
 ): Promise<string> {
   const token = randomToken();
@@ -50,6 +62,7 @@ export async function createSession(
     id: sha256Hex(token),
     staffId,
     mfaVerified: opts.mfaVerified,
+    deviceId: isDeviceId(opts.deviceId) ? opts.deviceId : null,
     ip: opts.ip ?? null,
     userAgent: opts.userAgent?.slice(0, 300) ?? null,
     createdAt: now,
@@ -77,6 +90,7 @@ export async function getSessionContext(db: DbOrTx, token: string, now = new Dat
   const roles = await rolesOf(db, r.st.id);
   return {
     sessionId: id,
+    deviceId: r.s.deviceId ?? null,
     staff: {
       id: r.st.id,
       name: r.st.name,
@@ -95,7 +109,7 @@ export async function getSessionContext(db: DbOrTx, token: string, now = new Dat
 
 /** The actor for audited changes made in this session. Pass the request's client IP so audit rows record it. */
 export function actorFromSession(ctx: SessionContext, ip: string | null = null): Actor {
-  return { staffId: ctx.staff.id, roles: ctx.roles, branchId: ctx.staff.branchId, ip, sessionId: ctx.sessionId };
+  return { staffId: ctx.staff.id, roles: ctx.roles, branchId: ctx.staff.branchId, ip, sessionId: ctx.sessionId, deviceId: ctx.deviceId };
 }
 
 /** Marks a live session of exactly this staff member as 2-step verified. False if it is not theirs or not live. */
@@ -118,7 +132,7 @@ export async function rotateSessionAfterMfa(db: DbOrTx, sessionId: string, staff
     .update(sessions)
     .set({ revokedAt: now })
     .where(and(eq(sessions.id, sessionId), eq(sessions.staffId, staffId), isNull(sessions.revokedAt), gt(sessions.expiresAt, now)))
-    .returning({ ip: sessions.ip, userAgent: sessions.userAgent, expiresAt: sessions.expiresAt });
+    .returning({ ip: sessions.ip, userAgent: sessions.userAgent, expiresAt: sessions.expiresAt, deviceId: sessions.deviceId });
   if (!old) return null;
   const token = randomToken();
   await db.insert(sessions).values({
@@ -127,6 +141,8 @@ export async function rotateSessionAfterMfa(db: DbOrTx, sessionId: string, staff
     mfaVerified: true,
     ip: old.ip,
     userAgent: old.userAgent,
+    // Stage 4: the same phone keeps its device id through the 2-step rotation.
+    deviceId: old.deviceId,
     createdAt: now,
     lastSeenAt: now,
     expiresAt: old.expiresAt,

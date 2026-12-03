@@ -59,7 +59,13 @@ export function DataTable<T>({
 
   const colCount = columns.length;
   return (
-    <div ref={containerRef} className="overflow-auto rounded-xl border border-line bg-surface sm:max-h-[calc(100dvh-13rem)]">
+    <div
+      ref={containerRef}
+      className="overflow-auto rounded-xl border border-line bg-surface focus-visible:outline-2 focus-visible:outline-accent sm:max-h-[calc(100dvh-13rem)]"
+      // A table whose rows do not open has nothing to focus inside: its scroll box is a labelled region the keyboard can
+      // reach and scroll (axe scrollable-region-focusable). Rows that open are the tab stops otherwise.
+      {...(onRowOpen ? {} : { tabIndex: 0, role: 'region', 'aria-label': caption })}
+    >
       <table data-cards className="w-full border-collapse text-sm">
         <caption className="sr-only">{caption}</caption>
         <thead className="sticky top-0 z-10 bg-sunken text-left text-xs uppercase tracking-wide text-muted">

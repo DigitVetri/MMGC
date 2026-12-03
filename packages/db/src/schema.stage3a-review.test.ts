@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
 import { ACCOUNT_KINDS, ACCOUNT_KIND_TYPES, ACCOUNT_TYPES, DEFAULT_GOLD_LOAN_CHAIN_VERSION, isAllowedAccountType, schemeConfigV2For } from '@mmgc/domain';
-import { TEST_SCHEME_CONFIG_V2, createTestDb, insertTestScheme, type TestDb } from './testing';
+import { TEST_SCHEME_CONFIG_V2, createTestDb, insertTestGoldLot, insertTestScheme, type TestDb } from './testing';
 import {
-  appraisalGoldRates, appraisals, approvals, branches, concerns, customers, documents, goldLots, goldRates, jewels, kycSecrets, ledgerAccounts,
+  appraisalGoldRates, appraisals, approvals, branches, concerns, customers, documents, goldRates, jewels, kycSecrets, ledgerAccounts,
   ledgerEntries, ledgerTransactions, loans, payouts, requests, settings, staff,
 } from './schema';
 import { isCheckViolation, isRaisedException } from './errors';
@@ -358,7 +358,7 @@ describe('jewels: released once', () => {
       status: 'COMPLETED', completedAt: new Date(), rateDate: '2026-11-28', valuation: {}, eligibility: {}, totalNetMg: 1, metalValuePaise: 1n,
     }).where(eq(appraisals.id, a.id));
     await t.db.update(appraisals).set({ status: 'USED' }).where(eq(appraisals.id, a.id));
-    const [l] = await t.db.insert(goldLots).values({ lotNo: 'LOT700001', ownerKind: 'LOAN', customerId, branchId, referenceGrossMg: 5000, referenceNetMg: 5000 }).returning();
+    const l = await insertTestGoldLot(t.db, { lotNo: 'LOT700001', ownerKind: 'LOAN', customerId, branchId, referenceGrossMg: 5000, referenceNetMg: 5000 }, { holderStaffId: appraiser });
     await t.db.update(jewels).set({ goldLotId: l!.id }).where(eq(jewels.id, j!.id));
     await expect(t.db.update(jewels).set({ releasedAt: new Date() }).where(eq(jewels.id, j!.id))).rejects.toSatisfy(isCheckViolation);
     await expect(t.db.update(jewels).set({ releasedAt: new Date(), releasedByRequestId: r.id, description: 'x' }).where(eq(jewels.id, j!.id)))

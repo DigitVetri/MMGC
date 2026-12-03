@@ -1,0 +1,132 @@
+{
+  "title": "Insurance",
+  "subtitle": "Policies covering the gold, and the daily check.",
+  "settings": {
+    "title": "Insurance check",
+    "desc": "How the gold is valued against the cover, and when to warn.",
+    "notSet": "Not set yet. Until an MD chooses, the daily check records \"setting not set\" and compares nothing.",
+    "basisLegend": "Value the gold held as",
+    "basis": {
+      "METAL_VALUE_LATEST_APPROVED_RATE": "Metal value at the latest approved gold rate (what MMGC would lose)",
+      "METAL_VALUE_BOOKING_RATE": "Metal value at the rate used when each loan was booked",
+      "LOAN_PRINCIPAL_OUTSTANDING": "The principal still owed on each loan"
+    },
+    "expiryDays": "Warn before a policy ends (days)",
+    "expiryDaysHint": "0 to 365. For example 30: a policy ending within 30 days raises an item for the MDs.",
+    "earlyLegend": "Early warning before the cover is reached",
+    "earlyNo": "No early warning — alert only when the gold held is above the cover",
+    "earlyYes": "Also warn when the gold held reaches this percent of the cover",
+    "earlyPercent": "Percent of the cover (1 to 100)",
+    "chooseBasis": "Choose how the gold is valued.",
+    "chooseEarly": "Choose whether to warn early.",
+    "wholeDays": "Enter the days as a whole number from 0 to 365.",
+    "wholePercent": "Enter the percent as a whole number from 1 to 100."
+  },
+  "policies": {
+    "title": "Policies",
+    "add": "Add a policy",
+    "addTitle": "New insurance policy",
+    "editTitle": "Correct policy {policyNo}",
+    "caption": "Insurance policies",
+    "empty": "No insurance policy yet. Until one is added, the check reports the gold as not covered.",
+    "insurer": "Insurer",
+    "policyNo": "Policy number",
+    "cover": "Cover (₹)",
+    "coverHint": "The sum insured, in rupees (for example 50000000 or 5,00,00,000.00).",
+    "scope": "What it covers",
+    "scopes": {
+      "LOCATIONS": "Gold in counters and lockers",
+      "IN_TRANSIT": "Gold in transit (held by a runner)"
+    },
+    "branch": "Branch",
+    "allBranches": "All branches",
+    "lockers": "Counters and lockers covered",
+    "lockersHint": "Policies that name exactly the same counters and lockers add their cover together.",
+    "validFrom": "Valid from",
+    "validTo": "Valid to",
+    "validity": "Valid",
+    "status": "Status",
+    "statuses": {
+      "ACTIVE": "Active",
+      "WITHDRAWN": "Withdrawn"
+    },
+    "document": "Policy document",
+    "documentHint": "A PDF or a photo, up to 10 MB. It is kept in the vault and cannot be changed later.",
+    "uploading": "Uploading…",
+    "uploaded": "Document saved.",
+    "uploadFailed": "The document could not be saved. Try again.",
+    "tooLarge": "The document must be at most 10 MB.",
+    "openDocument": "Open the policy document",
+    "noDocument": "No document uploaded.",
+    "edit": "Correct this policy",
+    "editHint": "Saving makes a new policy and withdraws this one (a policy is never changed). The document is kept.",
+    "withdraw": "Withdraw this policy",
+    "withdrawConfirm": "Yes, withdraw it",
+    "withdrawReason": "Why is it withdrawn?",
+    "withdrawn": "Policy withdrawn.",
+    "withdrawnBy": "Withdrawn on {date}: {reason}",
+    "saved": "Policy saved.",
+    "replaces": "Corrects an earlier policy.",
+    "createdBy": "Added by",
+    "notFound": "This policy was not found. Close the panel and pick it again.",
+    "scopeAll": "All branches",
+    "coverLabel": "Cover"
+  },
+  "check": {
+    "title": "Latest check",
+    "historyTitle": "Last 30 days",
+    "never": "The check has not run yet. It runs every morning at 6:00.",
+    "ranOn": "Daily check of {date}",
+    "runNow": "Run the check now",
+    "ran": "The check ran. {count, plural, one {# new alert} other {# new alerts}} for the MDs.",
+    "caption": "Insurance check by coverage",
+    "historyCaption": "Insurance checks of the last 30 days",
+    "coverage": "Coverage",
+    "held": "Gold held",
+    "cover": "Cover",
+    "status": "Result",
+    "date": "Date",
+    "trigger": "Check",
+    "triggers": {
+      "DAILY": "Daily",
+      "PICKUP": "Runner pickup {ref}"
+    },
+    "statuses": {
+      "OK": "Covered",
+      "EXCEEDS_COVER": "Above the cover",
+      "NO_POLICY": "No policy",
+      "EXPIRING": "Policy ending soon",
+      "NO_RATE": "Could not be valued",
+      "SETTING_NOT_SET": "Setting not set"
+    },
+    "earlyWarning": "Near the cover",
+    "coveredUntil": "Covered until {date}",
+    "notValued": "Not valued",
+    "settingNotSet": "An MD must choose how the gold is valued in Settings before the check can compare anything.",
+    "empty": "Nothing to compare: no gold held and no policy.",
+    "atLeast": "At least {value} · {count, plural, one {# lot} other {# lots}} not valued",
+    "coverages": {
+      "transitAll": "Gold in transit (all branches)",
+      "transitBranch": "Gold in transit · {branch}",
+      "transitSomeBranch": "Gold in transit · a branch no longer listed",
+      "removedLocker": "a locker no longer listed",
+      "joiner": " + "
+    },
+    "unvaluedTitle": "Why some gold has no value",
+    "unvalued": {
+      "NO_APPROVED_RATE": "{count, plural, one {# lot} other {# lots}}: no approved gold rate for its purity",
+      "REFERENCE_CORRECTED": "{count, plural, one {# lot} other {# lots}}: weight corrected after a check (not split by purity until re-appraised)",
+      "NO_BOOKING_RATE": "{count, plural, one {# lot} other {# lots}}: the rate used at booking is not known",
+      "NO_OPEN_LOAN": "{count, plural, one {# lot} other {# lots}}: no open loan",
+      "BALANCE_UNREADABLE": "{count, plural, one {# lot} other {# lots}}: the loan balance could not be worked out",
+      "SETTING_NOT_SET": "{count, plural, one {# lot} other {# lots}}: the valuation setting is not set",
+      "UNKNOWN": "{count, plural, one {# lot} other {# lots}}: no value (reason not recorded)"
+    }
+  },
+  "actionItems": {
+    "exceedsCover": "Gold held is above the insurance cover ({coverage})",
+    "expiring": "Insurance policy {policyNo} expires on {date}",
+    "noPolicy": "No insurance policy covers {coverage}",
+    "checkBlocked": "The insurance check could not run: {reason}"
+  }
+}
