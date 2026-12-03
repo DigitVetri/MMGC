@@ -18,7 +18,6 @@ let col: TestStaff;
 let loanId: string;
 let due: string;
 let day: string;
-let others: { stopped: string; optOut: string };
 const at = (d: string, hhmm = '07:00') => new Date(`${d}T${hhmm}:00+05:30`);
 
 beforeAll(async () => {
@@ -34,7 +33,6 @@ beforeAll(async () => {
   const optOut = (await seedCustomer(t.db, w.branchId, 'Opted Out')).id;
   await bookedLoan(t.db, w, { daysAgo: 10, customerId: stopped });
   await bookedLoan(t.db, w, { daysAgo: 10, customerId: optOut });
-  others = { stopped, optOut };
   let n = 0;
   for (const c of [w.customerId, stopped, optOut]) {
     await t.db.insert(customerPhones).values({ customerId: c, phone: `98765432${String(++n).padStart(2, '0')}`, phoneHash: String(n).repeat(64), isPrimary: true, whatsapp: true });
