@@ -727,6 +727,11 @@ async function seedRisk(who: Record<string, Person>) {
   const note = 'Demo: stand-in value for the presentation — not an MMGC decision';
   await updateSetting(db, md, 'risk.ltvBasis', { owed: 'PRINCIPAL_INTEREST_PENAL', sellingDeductionBps: 0 }, note);
   await updateSetting(db, md, 'risk.ltvScope', 'EACH_LOAN', note);
+  // E1: stand-in margin-call rules (MMGC has not answered 6.131–6.144). Demo loans are all Safe: approve a much lower gold
+  // rate and press "Revalue now" (/risk/bands) to see a margin call raised.
+  await updateSetting(db, md, 'marginCall.trigger', { kind: 'TOP_TWO_BANDS' }, note);
+  await updateSetting(db, md, 'marginCall.cure', { kind: 'SAFE_BAND' }, note);
+  await updateSetting(db, md, 'marginCall.terms', { deadlineDays: 7, extension: { by: 'OH', maxDays: 5 }, onLapse: { kind: 'SECOND_NOTICE', days: 3 } }, note);
   const collector = Object.values(who).find((p) => p.roles.includes('COLLECTION'));
   const oh = Object.values(who).find((p) => p.roles.includes('OH'));
   if (collector && oh) {
