@@ -9,7 +9,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   actionItems, and, asc, counters, customers, desc, documents, eq, goldLotChanges, goldLots, gte, holidays, inArray, institutionBranches, institutions, ipmMemberAccounts,
-  ipmMembers, isNotNull, isNull, ledgerAccounts, loans, lte, pledgeEvents, pledgeInterestPayments, pledgeLots, pledgeNotices, pledgeRenewals, pledges, requests, sql, staff,
+  ipmMembers, isNotNull, isNull, ledgerAccounts, loans, lte, pledgeChanges, pledgeComplaints, pledgeEvents, pledgeInterestPayments, pledgeLots, pledgeNotices, pledgeRenewals, pledges, requests, sql, staff,
   custodyHandovers, type DbOrTx, type Tx,
 } from '@mmgc/db';
 import {
@@ -313,6 +313,10 @@ export async function pledgeReleaseGate(tx: Tx, input: { lotId: string; purpose:
   if (input.purpose === 'PLEDGE_DELIVERY') {
     return (r.p.status === 'APPROVED' || r.p.status === 'DELIVERING') && !r.pl.deliveredAt && !lapsed(r.p) ? { requestId: r.p.requestId, jewelIds: null } : null;
   }
+  if (r.p.status === 'ACTIVE' && r.pl.releaseChangeId && r.pl.deliveredAt) {
+    const [c] = await tx.select({ requestId: pledgeChanges.requestId }).from(pledgeChanges).where(eq(pledgeChanges.id, r.pl.releaseChangeId));
+    return { requestId: c!.requestId, jewelIds: null };
+  }
   return r.p.status === 'RELEASING' && r.p.releaseConfirmedBy && r.pl.deliveredAt ? { requestId: r.p.releaseRequestId, jewelIds: null } : null;
 }
 
@@ -341,7 +345,12 @@ export async function recordPledgeCustody(tx: Tx, actor: Actor, input: { lotId: 
     await tx.update(pledgeLots).set({ returnedAt: now, returnHandoverId: input.handoverId, open: false }).where(eq(pledgeLots.id, r.pl.id));
     await event(tx, actor, r.p.id, 'RETURNED', istToday(), { note: input.handoverRef });
     const [left] = await tx.select({ n: sql<number>`count(*)::int` }).from(pledgeLots).where(and(eq(pledgeLots.pledgeId, r.p.id), eq(pledgeLots.open, true)));
-    if (!left?.n) {
+    // B2c: a part release — the pledge runs on; the collect item closes when its freed lots are all back.
+    const [freed] = await tx.select({ n: sql<number>`count(*)::int` }).from(pledgeLots)
+      .where(and(eq(pledgeLots.pledgeId, r.p.id), eq(pledgeLots.open, true), isNotNull(pledgeLots.releaseChangeId)));
+    if (r.p.status === 'ACTIVE') {
+      if (!freed?.n) await completeActionItemsByDedupeKey(tx, `funding.pledgeGoldToCollect:${r.p.id}`, actor.staffId);
+    } else if (!left?.n) {
       await tx.update(pledges).set({ status: 'RELEASED', releasedAt: now, version: sql`${pledges.version} + 1` }).where(eq(pledges.id, r.p.id));
       await completeActionItemsByDedupeKey(tx, `funding.pledgeGoldToCollect:${r.p.id}`, actor.staffId);
     }
@@ -529,10 +538,26 @@ async function accruedSoFar(tx: DbOrTx, pledgeId: string): Promise<bigint> {
   return BigInt(r?.s ?? '0');
 }
 
+/**
+ * B2c: the terms interest runs on now. After a confirmed principal change (an amount change at a renewal, a part release)
+ * interest runs on the new amount from its effective day, with no least-days rule, on top of what was owed to that day
+ * (carried). Before any change: the receipt's terms from the money-in day.
+ */
+export type CurrentTerms = { terms: ReturnType<typeof termsOf>; basePaise: bigint; principalPaise: bigint };
+export async function currentTerms(tx: DbOrTx, p: PledgeRow): Promise<CurrentTerms> {
+  const t = termsOf(p);
+  const [c] = await tx.select().from(pledgeChanges).where(and(eq(pledgeChanges.pledgeId, p.id), isNotNull(pledgeChanges.confirmedAt)))
+    .orderBy(desc(pledgeChanges.confirmedAt)).limit(1);
+  if (!c) return { terms: t, basePaise: 0n, principalPaise: t.principalPaise };
+  return { terms: { ...t, principalPaise: c.newPrincipalPaise, startDate: c.effectiveDate!, minimumDays: 0 }, basePaise: c.carriedInterestPaise!, principalPaise: c.newPrincipalPaise };
+}
+/** All interest owed on the pledge to `asOf` under the current terms (cumulative since the money came in). */
+export const owedWith = (ct: CurrentTerms, asOf: string): bigint => (asOf < ct.terms.startDate ? ct.basePaise : ct.basePaise + pledgeInterestOwed(ct.terms, asOf));
+
 /** Accrues one pledge to `asOf` (the pledge locked): posts the difference to what is payable. Returns the paise posted. */
 async function accrueOne(tx: DbOrTx, p: PledgeRow, asOf: string): Promise<bigint> {
   if (!p.moneyInDate || asOf < p.moneyInDate || !p.interestPayableAccountId) return 0n;
-  const owed = pledgeInterestOwed(termsOf(p), asOf);
+  const owed = owedWith(await currentTerms(tx, p), asOf);
   const already = await accruedSoFar(tx, p.id);
   const diff = owed - already;
   if (diff <= 0n) return 0n;
@@ -581,10 +606,13 @@ export async function requestPledgeRelease(db: DbOrTx, actor: Actor, input: unkn
       const [r] = await tx.select({ ref: requests.ref, status: requests.status }).from(requests).where(eq(requests.id, p.releaseRequestId));
       if (r && (r.status === 'PENDING' || r.status === 'RETURNED' || r.status === 'COMPLETED')) throw new ConflictError(`Release request ${r.ref} is already raised.`);
     }
-    const interest = pledgeInterestOwed(termsOf(p), istToday());
+    const ct = await currentTerms(tx, p);
+    const interest = maxBig(owedWith(ct, istToday()) - (await interestPaidToPayable(tx, p.id)), 0n);
+    const [open] = await tx.select({ id: pledgeChanges.id }).from(pledgeChanges).where(and(eq(pledgeChanges.pledgeId, p.id), isNull(pledgeChanges.confirmedAt), isNull(pledgeChanges.cancelledAt)));
+    if (open) throw new ConflictError('An amount change or part release of this pledge is open. Finish or cancel it first.');
     const r = await raiseRequest(tx, actor, {
-      type: 'PLEDGE_RELEASE', subject: { type: 'PLEDGE', id: p.id }, amountPaise: String(p.receivedPaise),
-      data: { pledgeId: p.id, ref: p.ref, principalPaise: String(p.receivedPaise), interestPaise: String(interest), reason: inp.reason, closingRequestId: null },
+      type: 'PLEDGE_RELEASE', subject: { type: 'PLEDGE', id: p.id }, amountPaise: String(ct.principalPaise),
+      data: { pledgeId: p.id, ref: p.ref, principalPaise: String(ct.principalPaise), interestPaise: String(interest), reason: inp.reason, closingRequestId: null },
     });
     await tx.update(pledges).set({ releaseRequestId: r.requestId, releaseReason: inp.reason, version: p.version + 1 }).where(eq(pledges.id, p.id));
     await recordAudit(tx, { actorStaffId: actor.staffId, action: 'pledge.release_requested', entityType: 'pledge', entityId: p.id, after: { request: r.ref }, reason: inp.reason, ip: actor.ip });
@@ -633,7 +661,8 @@ export async function recordPledgeReleasePayment(db: DbOrTx, actor: Actor, input
       releasePaidOn: inp.paidOn, releaseInterestPaise: BigInt(inp.interestPaise), releaseFromAccountId: inp.fromAccountId, releasePaymentRef: inp.paymentRef,
       releaseSlipFileKey: inp.slipFileKey, releasePaidBy: actor.staffId, version: p.version + 1,
     }).where(eq(pledges.id, p.id));
-    await event(tx, actor, p.id, 'RELEASE_PAID', inp.paidOn, { amountPaise: p.receivedPaise! + BigInt(inp.interestPaise), note: inp.paymentRef });
+    const principal = (await currentTerms(tx, p)).principalPaise;
+    await event(tx, actor, p.id, 'RELEASE_PAID', inp.paidOn, { amountPaise: principal + BigInt(inp.interestPaise), note: inp.paymentRef });
     await completeActionItemsByDedupeKey(tx, `funding.pledgeReleaseToPay:${p.id}`, actor.staffId);
     await createActionItem(tx, item(p, 'funding.pledgeReleasePaymentToConfirm', 'ACCOUNTS'));
     await recordAudit(tx, { actorStaffId: actor.staffId, action: 'pledge.release_paid', entityType: 'pledge', entityId: p.id, after: { paidOn: inp.paidOn, interestPaise: inp.interestPaise }, ip: actor.ip });
@@ -658,17 +687,18 @@ export async function confirmPledgeReleasePayment(db: DbOrTx, actor: Actor, inpu
     const accrued = (await accruedSoFar(tx, p.id)) - (await interestPaidToPayable(tx, p.id));
     const paidInterest = p.releaseInterestPaise!;
     const [bank] = await tx.select({ code: ledgerAccounts.code }).from(ledgerAccounts).where(eq(ledgerAccounts.id, p.releaseFromAccountId!));
-    const entries: { accountCode: string; side: 'DR' | 'CR'; amountPaise: bigint }[] = [{ accountCode: `PLEDGE_LOAN:${p.ref}`, side: 'DR', amountPaise: p.receivedPaise! }];
+    const principal = (await currentTerms(tx, p)).principalPaise;
+    const entries: { accountCode: string; side: 'DR' | 'CR'; amountPaise: bigint }[] = [{ accountCode: `PLEDGE_LOAN:${p.ref}`, side: 'DR', amountPaise: principal }];
     if (accrued > 0n) entries.push({ accountCode: `PLEDGE_INTEREST_PAYABLE:${p.ref}`, side: 'DR', amountPaise: accrued });
     if (paidInterest > accrued) entries.push({ accountCode: 'PLEDGE_INTEREST_EXPENSE', side: 'DR', amountPaise: paidInterest - accrued });
     if (paidInterest < accrued) entries.push({ accountCode: 'PLEDGE_INTEREST_EXPENSE', side: 'CR', amountPaise: accrued - paidInterest });
-    entries.push({ accountCode: bank!.code, side: 'CR', amountPaise: p.receivedPaise! + paidInterest });
+    entries.push({ accountCode: bank!.code, side: 'CR', amountPaise: principal + paidInterest });
     const t = await post(tx, actor, {
       kind: 'PLEDGE_RELEASE', businessDate: p.releasePaidOn!, branchId: p.branchId, source: { type: 'pledge', id: p.id },
       narration: `Pledge ${p.ref} released: money borrowed and interest paid (${p.releasePaymentRef})`, entries,
     });
     await tx.update(pledges).set({ releaseConfirmedBy: actor.staffId, releaseConfirmedAt: new Date(), releaseTransactionId: t.transactionId, version: sql`${pledges.version} + 1` }).where(eq(pledges.id, p.id));
-    await event(tx, actor, p.id, 'RELEASE_CONFIRMED', p.releasePaidOn!, { amountPaise: p.receivedPaise! + paidInterest });
+    await event(tx, actor, p.id, 'RELEASE_CONFIRMED', p.releasePaidOn!, { amountPaise: principal + paidInterest });
     await completeActionItemsByDedupeKey(tx, `funding.pledgeReleasePaymentToConfirm:${p.id}`, actor.staffId);
     await closePledgeItems(tx, p.id, DUE_ITEM_KINDS, actor.staffId);
     await createActionItem(tx, item(p, 'funding.pledgeGoldToCollect', 'BANKER'));
@@ -689,8 +719,9 @@ export async function startPledgeCollection(db: DbOrTx, actor: Actor, input: unk
   const inp = parseInput(collectionSchema, input);
   return db.transaction(async (tx) => {
     const p = await lockPledge(tx, actor, inp.pledgeId, 'custody.handover.give');
-    if (p.status !== 'RELEASING' || !p.releaseConfirmedBy) throw new ConflictError('The gold is collected once the release payment is confirmed.');
     const [pl] = await tx.select().from(pledgeLots).where(and(eq(pledgeLots.pledgeId, p.id), eq(pledgeLots.lotId, inp.lotId)));
+    const partFreed = p.status === 'ACTIVE' && !!pl?.releaseChangeId;
+    if (!partFreed && (p.status !== 'RELEASING' || !p.releaseConfirmedBy)) throw new ConflictError('The gold is collected once the release payment is confirmed.');
     if (!pl || !pl.open || !pl.deliveredAt) throw new NotFoundError('This lot is not at the institution on this pledge.');
     const h = await startHandover(tx, actor, {
       lotId: inp.lotId, purpose: 'PLEDGE_COLLECTION', to: { kind: 'STAFF', locationId: null, staffId: inp.carrierStaffId, role: null },
@@ -754,6 +785,8 @@ export interface PledgeDetail {
   lots: {
     lotId: string; lotNo: string; grossMg: number; netMg: number; customerName: string | null; loanId: string | null; subHead: string | null; deliveredAt: Date | null; returnedAt: Date | null;
     open: boolean; location: string; holderStaffId: string | null; pendingHandover: { ref: string; purpose: string } | null;
+    /** B2c: freed by a confirmed part release (collected while the pledge runs on). */
+    freed: boolean;
   }[];
   events: { kind: string; onDate: string; amountPaise: bigint | null; cumulativePaise: bigint | null; note: string | null; by: string | null }[];
   request: { id: string; ref: string; status: string } | null;
@@ -770,6 +803,10 @@ export interface PledgeDetail {
   interestPayments: (typeof pledgeInterestPayments.$inferSelect)[];
   notices: (typeof pledgeNotices.$inferSelect)[];
   interestPaidPaise: bigint;
+  /** B2c: what is borrowed now; amount changes and part releases (with their requests); complaints about jewels that came back. */
+  principalPaise: bigint | null;
+  changes: (typeof pledgeChanges.$inferSelect & { request: { id: string; ref: string; status: string } | null })[];
+  complaints: (typeof pledgeComplaints.$inferSelect)[];
   workingDueDate: string | null;
 }
 
@@ -797,6 +834,12 @@ export async function getPledge(db: DbOrTx, actor: Actor, pledgeId: string): Pro
     ? await db.select({ lotId: custodyHandovers.lotId, ref: custodyHandovers.ref, purpose: custodyHandovers.purpose }).from(custodyHandovers)
       .where(and(inArray(custodyHandovers.lotId, lots.map((l) => l.pl.lotId)), eq(custodyHandovers.status, 'PENDING_RECEIPT')))
     : [];
+  const [changes, complaints, ct] = await Promise.all([
+    db.select().from(pledgeChanges).where(eq(pledgeChanges.pledgeId, p.id)).orderBy(asc(pledgeChanges.raisedAt)),
+    db.select().from(pledgeComplaints).where(eq(pledgeComplaints.pledgeId, p.id)).orderBy(asc(pledgeComplaints.raisedAt)),
+    p.moneyInDate ? currentTerms(db, p) : Promise.resolve(null),
+  ]);
+  const changeReqs = changes.length ? await db.select({ id: requests.id, ref: requests.ref, status: requests.status }).from(requests).where(inArray(requests.id, changes.map((c) => c.requestId))) : [];
   const [renewals, interestPayments, notices] = await Promise.all([
     db.select().from(pledgeRenewals).where(eq(pledgeRenewals.pledgeId, p.id)).orderBy(asc(pledgeRenewals.recordedAt)),
     db.select().from(pledgeInterestPayments).where(eq(pledgeInterestPayments.pledgeId, p.id)).orderBy(asc(pledgeInterestPayments.recordedAt)),
@@ -805,7 +848,8 @@ export async function getPledge(db: DbOrTx, actor: Actor, pledgeId: string): Pro
   const interestPaid = interestPayments.filter((x) => x.confirmedBy).reduce((sum, x) => sum + x.amountPaise, 0n);
   const ids = [p.proposedBy, p.receiptRecordedBy, p.receiptConfirmedBy, p.moneyInBy, p.releasePaidBy, p.releaseConfirmedBy, p.gapAcceptedBy, p.cancelledBy, p.duePlanBy,
     ...renewals.flatMap((x) => [x.recordedBy, x.confirmedBy]), ...interestPayments.flatMap((x) => [x.recordedBy, x.confirmedBy]),
-    ...notices.flatMap((x) => [x.recordedBy, x.chosenBy, x.resolvedBy])].filter((x): x is string => !!x);
+    ...notices.flatMap((x) => [x.recordedBy, x.chosenBy, x.resolvedBy]), ...changes.flatMap((x) => [x.raisedBy, x.paidBy, x.confirmedBy, x.cancelledBy]),
+    ...complaints.flatMap((x) => [x.raisedBy, x.letterApprovedBy, x.sentBy, x.resolvedBy])].filter((x): x is string => !!x);
   const names = Object.fromEntries(people.filter((s) => ids.includes(s.id)).map((s) => [s.id, s.name]));
   const accrued = evs.filter((e) => e.e.kind === 'INTEREST_ACCRUED').reduce((s, e) => s + (e.e.amountPaise ?? 0n), 0n);
   const live = p.moneyInDate && !p.releaseTransactionId;
@@ -815,14 +859,17 @@ export async function getPledge(db: DbOrTx, actor: Actor, pledgeId: string): Pro
     institution: { id: ib!.i.id, name: ib!.i.name, branchName: ib!.b.name, type: ib!.i.type },
     lots: lots.map((l) => ({
       lotId: l.pl.lotId, lotNo: l.lotNo, grossMg: l.pl.grossMg, netMg: l.pl.netMg, customerName: l.customer, loanId: l.pl.loanId, subHead: l.subHead,
-      deliveredAt: l.pl.deliveredAt, returnedAt: l.pl.returnedAt, open: l.pl.open, location: l.location, holderStaffId: l.holder,
+      deliveredAt: l.pl.deliveredAt, returnedAt: l.pl.returnedAt, open: l.pl.open, location: l.location, holderStaffId: l.holder, freed: l.pl.releaseChangeId !== null,
       pendingHandover: pending.find((h) => h.lotId === l.pl.lotId) ?? null,
     })),
     events: evs.map((e) => ({ kind: e.e.kind, onDate: e.e.onDate, amountPaise: e.e.amountPaise, cumulativePaise: e.e.cumulativePaise, note: e.e.note, by: e.by })),
     request: reqs.find((r) => r.id === p.requestId) ?? null,
     releaseRequest: reqs.find((r) => r.id === p.releaseRequestId) ?? null,
     accruedPaise: accrued,
-    owedTodayPaise: live ? maxBig(pledgeInterestOwed(termsOf(p), istToday()) - interestPaid, 0n) : null,
+    owedTodayPaise: live && ct ? maxBig(owedWith(ct, istToday()) - interestPaid, 0n) : null,
+    principalPaise: ct?.principalPaise ?? null,
+    changes: changes.map((c) => ({ ...c, request: changeReqs.find((r) => r.id === c.requestId) ?? null })),
+    complaints,
     renewals, interestPayments, notices, interestPaidPaise: interestPaid,
     workingDueDate: p.dueDate ? pledgeWorkingDueDate(p.dueDate, await holidaySet(db, p.dueDate)) : null,
     lapsed: lapsed(p),
@@ -999,6 +1046,8 @@ export async function confirmPledgeInterestPayment(db: DbOrTx, actor: Actor, inp
 const renewalSchema = z.object({
   pledgeId: uuid, newDueDate: isoDate, newInstitutionPledgeNo: z.string().trim().max(60).nullable().default(null), receiptFileKey: z.string(),
   note: z.string().trim().max(500).nullable().default(null),
+  /** B2c: the approved amount change this renewal carries (DV 7.130). */
+  changeId: uuid.nullable().default(null),
 }).strict();
 
 /**
@@ -1015,7 +1064,15 @@ export async function recordPledgeRenewal(db: DbOrTx, actor: Actor, input: unkno
     if (inp.newDueDate <= p.dueDate) throw new ValidationError('The new due date must be after the current one.', { newDueDate: `After ${p.dueDate}` });
     const [open] = await tx.select({ id: pledgeRenewals.id }).from(pledgeRenewals).where(and(eq(pledgeRenewals.pledgeId, p.id), isNull(pledgeRenewals.confirmedBy)));
     if (open) throw new ConflictError('A renewal of this pledge is already waiting to be confirmed.');
+    if (inp.changeId) {
+      const [c] = await tx.select({ c: pledgeChanges, status: requests.status }).from(pledgeChanges).innerJoin(requests, eq(requests.id, pledgeChanges.requestId))
+        .where(and(eq(pledgeChanges.id, inp.changeId), eq(pledgeChanges.pledgeId, p.id)));
+      if (!c || c.c.kind !== 'AMOUNT_CHANGE' || c.c.confirmedAt || c.c.cancelledAt) throw new ValidationError('Choose the amount change approved for this renewal.', { changeId: 'Choose the approved change' });
+      if (c.status !== 'COMPLETED') throw new ValidationError('The amount change is not approved yet.', { changeId: 'Wait for the approval' });
+      await closeToCompleteItem(tx, c.c.requestId, actor.staffId);
+    }
     const [row] = await tx.insert(pledgeRenewals).values({
+      changeId: inp.changeId,
       pledgeId: p.id, oldDueDate: p.dueDate, newDueDate: inp.newDueDate, oldInstitutionPledgeNo: p.institutionPledgeNo, newInstitutionPledgeNo: inp.newInstitutionPledgeNo,
       receiptFileKey: pledgeFileOf(p.id, inp.receiptFileKey, 'receiptFileKey', 'renewal receipt'), note: inp.note, recordedBy: actor.staffId,
     }).returning({ id: pledgeRenewals.id });
@@ -1028,7 +1085,8 @@ export async function recordPledgeRenewal(db: DbOrTx, actor: Actor, input: unkno
 /** pledges.receipt.confirm — Accounts (≠ the Banker) checks the renewal receipt; the pledge's due date moves (DB-checked). */
 export async function confirmPledgeRenewal(db: DbOrTx, actor: Actor, input: unknown): Promise<{ dueDate: string }> {
   assertCan(actor, 'pledges.receipt.confirm');
-  const inp = parseInput(z.object({ pledgeId: uuid }).strict(), input);
+  // B2c: a renewal carrying an amount change also says when and through which bank account the money moved.
+  const inp = parseInput(z.object({ pledgeId: uuid, moneyDate: isoDate.nullable().default(null), accountId: uuid.nullable().default(null), paymentRef: z.string().trim().max(60).nullable().default(null) }).strict(), input);
   return db.transaction(async (tx) => {
     const p = await lockPledge(tx, actor, inp.pledgeId, 'pledges.receipt.confirm');
     const [r] = await tx.select().from(pledgeRenewals).where(and(eq(pledgeRenewals.pledgeId, p.id), isNull(pledgeRenewals.confirmedBy))).for('update');
@@ -1039,12 +1097,62 @@ export async function confirmPledgeRenewal(db: DbOrTx, actor: Actor, input: unkn
       dueDate: r.newDueDate, institutionPledgeNo: r.newInstitutionPledgeNo ?? p.institutionPledgeNo, duePlan: null, duePlanBy: null, duePlanAt: null, version: p.version + 1,
     }).where(eq(pledges.id, p.id));
     await event(tx, actor, p.id, 'RENEWED', istToday(), { note: `${r.oldDueDate} → ${r.newDueDate}` });
+    if (r.changeId) {
+      if (!inp.moneyDate || !inp.accountId) throw new ValidationError('The amount changed: say when the money moved and through which bank account.', { accountId: 'Choose the bank account' });
+      const [c] = await tx.select().from(pledgeChanges).where(eq(pledgeChanges.id, r.changeId)).for('update');
+      await confirmPrincipalChangeInTx(tx, actor, p, c!, { effectiveDate: inp.moneyDate, accountId: inp.accountId, paymentRef: inp.paymentRef });
+    }
     await completeActionItemsByDedupeKey(tx, `funding.pledgeRenewalToConfirm:${p.id}`, actor.staffId);
     await closePledgeItems(tx, p.id, DUE_ITEM_KINDS, actor.staffId);
     await recordAudit(tx, { actorStaffId: actor.staffId, action: 'pledge.renewed', entityType: 'pledge', entityId: p.id, before: { dueDate: r.oldDueDate }, after: { dueDate: r.newDueDate }, ip: actor.ip });
     return { dueDate: r.newDueDate };
   });
 }
+
+// ------------------------------------------------------------------------------------------- B2c principal changes
+
+/**
+ * Confirms a principal change in the caller's transaction (the pledge and the change locked; its request approved): accrues
+ * to the effective day on the old terms, carries what is owed to that day, posts PLEDGE_PRINCIPAL_CHANGE (more borrowed:
+ * Dr bank, Cr the pledge loan; repaid: Dr the pledge loan, Cr bank) and records the change. Interest then runs on the new
+ * amount from that day. (Back-dated: accrual already posted for later days is not reversed; it is absorbed as interest
+ * catches up.)
+ */
+export async function confirmPrincipalChangeInTx(
+  tx: DbOrTx, actor: Actor, p: PledgeRow, c: typeof pledgeChanges.$inferSelect, i: { effectiveDate: string; accountId: string; paymentRef: string | null },
+): Promise<{ transactionId: string }> {
+  if (c.confirmedAt || c.cancelledAt) throw new ConflictError('This change was already decided.');
+  const [rq] = await tx.select({ status: requests.status, withdrawnAt: requests.withdrawnAt }).from(requests).where(eq(requests.id, c.requestId));
+  if (!rq || rq.status !== 'COMPLETED' || rq.withdrawnAt) throw new ValidationError('The change is not approved yet.');
+  if (i.effectiveDate > istToday()) throw new ValidationError('Not a future date.', { moneyDate: 'Not in the future' });
+  const before = await currentTerms(tx, p);
+  if (i.effectiveDate < before.terms.startDate) throw new ValidationError(`Not before ${before.terms.startDate}.`, { moneyDate: `On or after ${before.terms.startDate}` });
+  if (before.principalPaise !== c.oldPrincipalPaise) throw new ConflictError('The amount borrowed changed since this was raised. Cancel it and raise it again.');
+  await accrueOne(tx, p, i.effectiveDate);
+  const carried = owedWith(before, i.effectiveDate);
+  const bank = await bankAccountCode(tx, i.accountId);
+  const delta = c.newPrincipalPaise - c.oldPrincipalPaise;
+  const loan = `PLEDGE_LOAN:${p.ref}`;
+  const t = await post(tx, actor, {
+    kind: 'PLEDGE_PRINCIPAL_CHANGE', businessDate: i.effectiveDate, branchId: p.branchId, source: { type: 'pledge_change', id: c.id },
+    narration: c.kind === 'PART_RELEASE' ? `Pledge ${p.ref}: part repaid to release some gold` : `Pledge ${p.ref}: amount changed at renewal`,
+    entries: delta > 0n
+      ? [{ accountCode: bank.code, side: 'DR', amountPaise: delta }, { accountCode: loan, side: 'CR', amountPaise: delta }]
+      : [{ accountCode: loan, side: 'DR', amountPaise: -delta }, { accountCode: bank.code, side: 'CR', amountPaise: -delta }],
+  });
+  await tx.update(pledgeChanges).set({
+    effectiveDate: i.effectiveDate, accountId: bank.id, paymentRef: c.paymentRef ?? i.paymentRef, confirmedBy: actor.staffId, confirmedAt: sql`now()`,
+    carriedInterestPaise: carried, transactionId: t.transactionId,
+  }).where(eq(pledgeChanges.id, c.id));
+  await event(tx, actor, p.id, c.kind === 'PART_RELEASE' ? 'PART_RELEASED' : 'AMOUNT_CHANGED', i.effectiveDate, { amountPaise: c.newPrincipalPaise, note: `${String(c.oldPrincipalPaise)} → ${String(c.newPrincipalPaise)} paise` });
+  await recordAudit(tx, {
+    actorStaffId: actor.staffId, action: c.kind === 'PART_RELEASE' ? 'pledge.part_release_confirmed' : 'pledge.amount_changed', entityType: 'pledge', entityId: p.id,
+    before: { principalPaise: String(c.oldPrincipalPaise) }, after: { principalPaise: String(c.newPrincipalPaise), carriedInterestPaise: String(carried), transactionId: t.transactionId }, ip: actor.ip,
+  });
+  return { transactionId: t.transactionId };
+}
+
+export { accrueOne as accruePledgeTo, bankAccountCode as pledgeBankAccount, event as pledgeEvent, item as pledgeItem, lockPledge };
 
 // ------------------------------------------------------------------------------------------- notices and margin calls
 

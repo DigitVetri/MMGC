@@ -245,7 +245,7 @@ export const STAGE3B_REQUEST_DATA_SCHEMAS = {
   CREDIT_REFUND: creditRefundRequestDataSchema,
   IMPORTED_SCHEME_ASSIGN: importedSchemeAssignRequestDataSchema,
   OPENING_CORRECTION: openingCorrectionRequestDataSchema,
-} as const satisfies Record<Exclude<RequestType, 'GOLD_LOAN' | TakeoverRequestType | 'WAIVER' | 'IPM_MEMBER_CHANGE' | 'PLEDGE' | 'PLEDGE_RELEASE'>, z.ZodType>;
+} as const satisfies Record<Exclude<RequestType, 'GOLD_LOAN' | TakeoverRequestType | 'WAIVER' | 'IPM_MEMBER_CHANGE' | 'PLEDGE' | 'PLEDGE_RELEASE' | 'PLEDGE_AMOUNT_CHANGE' | 'PLEDGE_PART_RELEASE'>, z.ZodType>;
 export type Stage3bRequestType = keyof typeof STAGE3B_REQUEST_DATA_SCHEMAS;
 
 // ---------------------------------------------------------------------------------------------------------------------

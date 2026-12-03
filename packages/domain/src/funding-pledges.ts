@@ -17,6 +17,8 @@ export const PLEDGE_EVENT_KINDS = [
   'DUE_PLAN', 'RENEWED', 'NOTICE', 'MARGIN_CALL',
   // Stage 7 · B2b: a pledge running at go-live, signed off by an MD.
   'OPENING',
+  // Stage 7 · B2c: the amount changed at a renewal; part of the gold released; a complaint about a jewel that came back.
+  'AMOUNT_CHANGED', 'PART_RELEASED', 'COMPLAINT',
 ] as const;
 export type PledgeEventKind = (typeof PLEDGE_EVENT_KINDS)[number];
 
@@ -247,3 +249,27 @@ export const pledgeOpeningLineSchema = z.object({
   netMg: z.number().int().min(1, 'The net weight on the statement'),
 }).strict().refine((l) => l.netMg <= l.grossMg, { message: 'Net is not more than gross', path: ['netMg'] });
 export type PledgeOpeningLine = z.infer<typeof pledgeOpeningLineSchema>;
+
+// ------------------------------------------------------------------------------------- Stage 7 · B2c principal changes
+
+/**
+ * A change to what is borrowed on a running pledge (needs full approval — DV 7.130, 7.153): AMOUNT_CHANGE = at a renewal,
+ * more borrowed or part repaid; PART_RELEASE = some customers' gold comes back, part of the money repaid (where the
+ * institution's card allows part release). Confirmed with its posting; interest then runs on the new amount from that
+ * day, the interest owed before it carried forward.
+ */
+export const PLEDGE_CHANGE_KINDS = ['AMOUNT_CHANGE', 'PART_RELEASE'] as const;
+export type PledgeChangeKind = (typeof PLEDGE_CHANGE_KINDS)[number];
+
+export const pledgeAmountChangeDataSchema = z.object({
+  pledgeId: z.uuid(), ref: z.string().regex(/^IPL-\d{4,}$/), changeId: z.uuid(), oldPrincipalPaise: positivePaise, newPrincipalPaise: positivePaise, reason: z.string().min(3).max(500),
+}).strict();
+export const pledgePartReleaseDataSchema = z.object({
+  pledgeId: z.uuid(), ref: z.string().regex(/^IPL-\d{4,}$/), changeId: z.uuid(), principalPaise: positivePaise, newPrincipalPaise: positivePaise,
+  lotNos: z.array(z.string().min(1).max(40)).min(1).max(200), reason: z.string().min(3).max(500),
+}).strict();
+
+/** DV 7.145: a jewel missing or damaged when gold comes back from an institution. */
+export const PLEDGE_COMPLAINT_KINDS = ['MISSING', 'DAMAGED'] as const;
+export const PLEDGE_COMPLAINT_STATUSES = ['LETTER_TO_APPROVE', 'LETTER_APPROVED', 'SENT', 'RESOLVED'] as const;
+export type PledgeComplaintStatus = (typeof PLEDGE_COMPLAINT_STATUSES)[number];

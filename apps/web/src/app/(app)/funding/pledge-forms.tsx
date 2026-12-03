@@ -12,6 +12,8 @@ import {
   startPledgeCollectionAction, startPledgeDeliveryAction,
   confirmPledgeInterestAction, confirmPledgeRenewalAction, decideMarginCallAction, recordInstitutionNoticeAction, recordPledgeInterestAction, recordPledgeRenewalAction,
   resolvePledgeNoticeAction, setPledgeDuePlanAction,
+  applyPledgePartReleaseAction, approvePledgeComplaintLetterAction, cancelPledgeChangeAction, confirmPartReleasePaymentAction, raisePledgeComplaintAction,
+  recordPartReleasePaymentAction, requestPledgeAmountChangeAction, requestPledgePartReleaseAction, resolvePledgeComplaintAction, sendPledgeComplaintAction,
   confirmPledgeOpeningAction, registerPledgeOpeningAction, rejectPledgeOpeningAction, signOffPledgeOpeningAction, signPledgeOpeningDifferencesAction,
 } from './pledge-actions';
 
@@ -198,7 +200,7 @@ export function DuePlanForm({ pledgeId, current }: { pledgeId: string; current: 
   );
 }
 
-export function RenewalForm({ pledgeId, minDate }: { pledgeId: string; minDate: string }) {
+export function RenewalForm({ pledgeId, minDate, changes = [] }: { pledgeId: string; minDate: string; changes?: Opt[] }) {
   const t = useTranslations('funding.pledge');
   const f = useTranslations('funding.files');
   return (
@@ -206,6 +208,14 @@ export function RenewalForm({ pledgeId, minDate }: { pledgeId: string; minDate: 
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label={t('newDueDate')} htmlFor="rn-due"><Input id="rn-due" name="newDueDate" type="date" min={minDate} required /></Field>
         <Field label={t('newPledgeNo')} htmlFor="rn-no"><Input id="rn-no" name="newPledgeNo" maxLength={60} /></Field>
+        {changes.length > 0 && (
+          <Field label={t('renewalChange')} htmlFor="rn-change">
+            <Select id="rn-change" name="changeId" defaultValue="">
+              <option value="">{t('sameAmount')}</option>
+              {changes.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+            </Select>
+          </Field>
+        )}
       </div>
       <UploadField owner={{ pledgeId }} name="receiptFileKey" label={f('renewal')} inputId="rn-file" />
       <Field label={t('note')} htmlFor="rn-note"><Input id="rn-note" name="note" maxLength={500} /></Field>
@@ -213,9 +223,19 @@ export function RenewalForm({ pledgeId, minDate }: { pledgeId: string; minDate: 
   );
 }
 
-export function ConfirmRenewalForm({ pledgeId }: { pledgeId: string }) {
+export function ConfirmRenewalForm({ pledgeId, money }: { pledgeId: string; money?: { accounts: Opt[]; today: string } }) {
   const t = useTranslations('funding.pledge');
-  return <ActionForm action={confirmPledgeRenewalAction} hidden={{ pledgeId }} submit={t('confirmRenewal')} />;
+  return (
+    <ActionForm action={confirmPledgeRenewalAction} hidden={{ pledgeId }} submit={t('confirmRenewal')}>
+      {money && (
+        <div className="grid gap-4 sm:grid-cols-3">
+          <Field label={t('moneyMovedOn')} htmlFor="cr-date"><Input id="cr-date" name="moneyDate" type="date" max={money.today} defaultValue={money.today} required /></Field>
+          <Pick id="cr-acct" name="accountId" label={t('bankAccount')} options={money.accounts} />
+          <Field label={t('paymentRef')} htmlFor="cr-ref"><Input id="cr-ref" name="paymentRef" maxLength={60} /></Field>
+        </div>
+      )}
+    </ActionForm>
+  );
 }
 
 export function InterestPaymentForm({ pledgeId, accounts, today }: { pledgeId: string; accounts: Opt[]; today: string }) {
@@ -357,6 +377,96 @@ export function RejectOpeningForm({ openingId, version }: { openingId: string; v
   return (
     <ActionForm action={rejectPledgeOpeningAction} hidden={{ openingId, version: String(version) }} submit={t('do.reject')}>
       <Reason id={`po-rej-${openingId}`} label={t('rejectReason')} />
+    </ActionForm>
+  );
+}
+
+// ------------------------------------------------------------------- B2c amount changes, part releases, complaints
+
+export function AmountChangeForm({ pledgeId }: { pledgeId: string }) {
+  const t = useTranslations('funding.pledge');
+  return (
+    <ActionForm action={requestPledgeAmountChangeAction} hidden={{ pledgeId }} submit={t('askAmountChange')}>
+      <Field label={t('newAmount')} htmlFor="ac-amt"><Input id="ac-amt" name="newAmount" inputMode="decimal" required /></Field>
+      <Reason id="ac-reason" label={t('reason')} />
+    </ActionForm>
+  );
+}
+
+export function PartReleaseForm({ pledgeId, lots }: { pledgeId: string; lots: Opt[] }) {
+  const t = useTranslations('funding.pledge');
+  return (
+    <ActionForm action={requestPledgePartReleaseAction} hidden={{ pledgeId }} submit={t('askPartRelease')}>
+      <fieldset className="space-y-1">
+        <legend className="text-sm font-medium text-ink">{t('partLots')}</legend>
+        {lots.map((l) => (
+          <label key={l.id} className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" name="lotId" value={l.id} className="size-5" /> {l.label}</label>
+        ))}
+      </fieldset>
+      <Field label={t('repay')} htmlFor="pr-amt"><Input id="pr-amt" name="repay" inputMode="decimal" required /></Field>
+      <Reason id="pr-reason" label={t('reason')} />
+    </ActionForm>
+  );
+}
+
+export function ChangeStepForm({ pledgeId, changeId, step }: { pledgeId: string; changeId: string; step: 'apply' | 'confirm' }) {
+  const t = useTranslations('funding.pledge');
+  return <ActionForm action={step === 'apply' ? applyPledgePartReleaseAction : confirmPartReleasePaymentAction} hidden={{ pledgeId, changeId }} submit={t(step === 'apply' ? 'applyPartRelease' : 'confirmPartPayment')} />;
+}
+
+export function CancelChangeForm({ pledgeId, changeId }: { pledgeId: string; changeId: string }) {
+  const t = useTranslations('funding.pledge');
+  return (
+    <ActionForm action={cancelPledgeChangeAction} hidden={{ pledgeId, changeId }} submit={t('cancelChange')} variant="secondary">
+      <Reason id={`cc-${changeId}`} label={t('reason')} />
+    </ActionForm>
+  );
+}
+
+export function PartPaymentForm({ pledgeId, changeId, accounts, today }: { pledgeId: string; changeId: string; accounts: Opt[]; today: string }) {
+  const t = useTranslations('funding.pledge');
+  const f = useTranslations('funding.files');
+  return (
+    <ActionForm action={recordPartReleasePaymentAction} hidden={{ pledgeId, changeId }} submit={t('recordPartPayment')}>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Field label={t('paidOn')} htmlFor="pp-date"><Input id="pp-date" name="paidOn" type="date" max={today} defaultValue={today} required /></Field>
+        <Pick id="pp-acct" name="accountId" label={t('bankAccount')} options={accounts} />
+        <Field label={t('paymentRef')} htmlFor="pp-ref"><Input id="pp-ref" name="paymentRef" required minLength={3} maxLength={60} /></Field>
+      </div>
+      <UploadField owner={{ pledgeId }} name="slipFileKey" label={f('slip')} inputId="pp-slip" />
+    </ActionForm>
+  );
+}
+
+export function ComplaintForm({ pledgeId, lots }: { pledgeId: string; lots: Opt[] }) {
+  const t = useTranslations('funding.pledge');
+  const f = useTranslations('funding.files');
+  return (
+    <ActionForm action={raisePledgeComplaintAction} hidden={{ pledgeId }} submit={t('raiseComplaint')}>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Pick id="pc-lot" name="lotId" label={t('complaintLot')} options={lots} />
+        <Field label={t('complaintKind')} htmlFor="pc-kind">
+          <Select id="pc-kind" name="kind" required defaultValue="">
+            <option value="" disabled>—</option>
+            <option value="MISSING">{t('complaint_MISSING')}</option>
+            <option value="DAMAGED">{t('complaint_DAMAGED')}</option>
+          </Select>
+        </Field>
+      </div>
+      <Field label={t('complaintWhat')} htmlFor="pc-desc"><Textarea id="pc-desc" name="description" rows={2} minLength={3} maxLength={2000} required /></Field>
+      <Field label={t('complaintLetter')} htmlFor="pc-letter"><Textarea id="pc-letter" name="letterText" rows={5} minLength={10} maxLength={5000} required /></Field>
+      <UploadField owner={{ pledgeId }} name="photoFileKey" label={f('notice')} inputId="pc-photo" />
+    </ActionForm>
+  );
+}
+
+export function ComplaintStepForm({ pledgeId, complaintId, step, today }: { pledgeId: string; complaintId: string; step: 'approve' | 'send' | 'resolve'; today: string }) {
+  const t = useTranslations('funding.pledge');
+  const action = step === 'approve' ? approvePledgeComplaintLetterAction : step === 'send' ? sendPledgeComplaintAction : resolvePledgeComplaintAction;
+  return (
+    <ActionForm action={action} hidden={{ pledgeId, complaintId }} submit={t(`complaintDo_${step}`)}>
+      {step === 'send' && <Field label={t('sentOn')} htmlFor={`cs-${complaintId}`}><Input id={`cs-${complaintId}`} name="sentOn" type="date" max={today} defaultValue={today} required /></Field>}
+      {step === 'resolve' && <Field label={t('resolution')} htmlFor={`cv-${complaintId}`}><Textarea id={`cv-${complaintId}`} name="resolution" rows={2} minLength={3} maxLength={1000} required /></Field>}
     </ActionForm>
   );
 }

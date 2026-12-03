@@ -42,7 +42,7 @@ export async function RequestTypeSummary({ requestId, type, data, appraisalId, a
       // Stage 6 · F.
       case 'WAIVER': return <WaiverSummary data={data} />;
       case 'IPM_MEMBER_CHANGE': return <IpmChangeSummary data={data} />;
-      case 'PLEDGE': case 'PLEDGE_RELEASE': return <PledgeSummary type={type} data={data} />;
+      case 'PLEDGE': case 'PLEDGE_RELEASE': case 'PLEDGE_AMOUNT_CHANGE': case 'PLEDGE_PART_RELEASE': return <PledgeSummary type={type} data={data} />;
       default: return null;
     }
   })();

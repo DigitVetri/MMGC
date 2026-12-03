@@ -2,7 +2,7 @@
 // (what MMGC pays back, and why), with a link to the pledge.
 import Link from 'next/link';
 import { getTranslations } from 'next-intl/server';
-import { pledgeReleaseDataSchema, pledgeRequestDataSchema } from '@mmgc/domain';
+import { pledgeAmountChangeDataSchema, pledgePartReleaseDataSchema, pledgeReleaseDataSchema, pledgeRequestDataSchema } from '@mmgc/domain';
 import { Money } from '@mmgc/ui';
 
 const row = (label: string, value: React.ReactNode) => <div className="contents"><dt className="text-muted">{label}</dt><dd>{value}</dd></div>;
@@ -24,6 +24,36 @@ export async function PledgeSummary({ type, data }: { type: string; data: unknow
           {row(t('rate'), t('rateValue', { pct: (p.rateBpsPerYear / 100).toFixed(2), source: t(`source_${p.rateSource}`), days: p.tenureDays }))}
           {p.rateReason && row(t('rateReason'), p.rateReason)}
           {row(t('lots'), t('lotsValue', { n: p.lotNos.length, lots: p.lotNos.join(', '), customers: p.customers, stock: p.ownStockLots }))}
+        </dl>
+      </section>
+    );
+  }
+  const link = (id: string, ref: string) => <Link className="text-accent underline-offset-2 hover:underline" href={`/funding/pledges/${id}`}>{ref}</Link>;
+  if (type === 'PLEDGE_AMOUNT_CHANGE') {
+    const c = pledgeAmountChangeDataSchema.safeParse(data);
+    if (!c.success) return null;
+    return (
+      <section aria-label={t('changeTitle')} className={box}>
+        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+          {row(t('pledge'), link(c.data.pledgeId, c.data.ref))}
+          {row(t('borrowedNow'), <Money paise={c.data.oldPrincipalPaise} />)}
+          {row(t('newAmount'), <Money paise={c.data.newPrincipalPaise} />)}
+          {row(t('reason'), c.data.reason)}
+        </dl>
+      </section>
+    );
+  }
+  if (type === 'PLEDGE_PART_RELEASE') {
+    const c = pledgePartReleaseDataSchema.safeParse(data);
+    if (!c.success) return null;
+    return (
+      <section aria-label={t('partTitle')} className={box}>
+        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+          {row(t('pledge'), link(c.data.pledgeId, c.data.ref))}
+          {row(t('repaid'), <Money paise={c.data.principalPaise} />)}
+          {row(t('newAmount'), <Money paise={c.data.newPrincipalPaise} />)}
+          {row(t('lots'), c.data.lotNos.join(', '))}
+          {row(t('reason'), c.data.reason)}
         </dl>
       </section>
     );

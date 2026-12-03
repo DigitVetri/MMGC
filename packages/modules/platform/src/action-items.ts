@@ -238,6 +238,12 @@ export const ACTION_ITEM_KINDS = {
   'funding.pledgeOpeningToConfirm': { manualDone: false },
   'funding.pledgeOpeningDifferences': { manualDone: false },
   'funding.pledgeOpeningToSignOff': { manualDone: false },
+  'funding.pledgePartReleaseToPay': { manualDone: false },
+  'funding.pledgePartReleasePaymentToConfirm': { manualDone: false },
+  'funding.pledgeComplaint': { manualDone: false },
+  'funding.pledgeComplaintLetter': { manualDone: false },
+  'funding.pledgeComplaintToSend': { manualDone: false },
+  'funding.pledgeComplaintToResolve': { manualDone: false },
   /** C: a TAKEOVER_LOSS request waits for the MD(s). */
   'takeover.lossToDecide': { manualDone: false },
   /** C: an approved loss is handed to legal recovery (until Stage 6's openRecoveryCaseFromTakeover). */
@@ -406,4 +412,5 @@ export const STAGE7_ACTION_ITEM_KINDS = [
   'funding.pledgeDueSoon', 'funding.pledgeDuePlanNeeded', 'funding.pledgeOverdue', 'funding.pledgeLapsed', 'funding.pledgeGoldNotBack', 'funding.pledgeInterestToConfirm',
   'funding.pledgeRenewalToConfirm', 'funding.pledgeNotice', 'funding.pledgeMarginCallToDecide', 'funding.pledgeMarginCallToResolve',
   'funding.pledgeOpeningToConfirm', 'funding.pledgeOpeningDifferences', 'funding.pledgeOpeningToSignOff',
+  'funding.pledgePartReleaseToPay', 'funding.pledgePartReleasePaymentToConfirm', 'funding.pledgeComplaint', 'funding.pledgeComplaintLetter', 'funding.pledgeComplaintToSend', 'funding.pledgeComplaintToResolve',
 ] as const satisfies readonly ActionItemKind[];
