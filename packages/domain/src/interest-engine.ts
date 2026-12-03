@@ -209,6 +209,8 @@ interface MonthAtRate {
    * that price (a settlement never re-prices what it charged). Absent / ≤ from: the whole month at the monthly rate.
    */
   byDaysUntil?: number;
+  /** Final review: byDaysUntil is the last due boundary inside the month (closing-only month; days already due keep their price). */
+  dueByDays?: boolean;
 }
 
 interface Ctx {
@@ -529,7 +531,12 @@ function interestEndFor(ctx: Ctx, chargeEnd: number, closing: boolean, asOf = fa
 /** The months priced at the monthly rate on this computation: those settled as one month, and the as-of part month. */
 function monthsFor(ctx: Ctx, ie: InterestEnd): MonthAtRate[] {
   const months: MonthAtRate[] = ctx.settledMonths.filter((m) => m.monthStart !== ie.monthAtRate?.monthStart);
-  if (ie.monthAtRate) months.push({ ...ie.monthAtRate, byDaysUntil: ctx.chargedByDays.get(ie.monthAtRate.monthStart)?.until });
+  if (ie.monthAtRate) {
+    const settled = ctx.chargedByDays.get(ie.monthAtRate.monthStart)?.until;
+    const due = ie.monthAtRate.byDaysUntil;
+    const byDaysUntil = settled === undefined ? due : due === undefined ? settled : Math.max(settled, due);
+    months.push({ ...ie.monthAtRate, byDaysUntil });
+  }
   return months;
 }
 
@@ -726,6 +733,15 @@ export function computeServicing(tl: AccrualTimeline, c: SchemeConfigV2, asOf: s
 
   // 2. Interest on the outstanding principal, per period (split at principal changes, due dates and month/year ends).
   const ie = interestEndFor(ctx, ctx.E, closing, true);
+  // Final review (3 Dec, CI seed 1888974599): a part month counted as one month ONLY on closing must not re-price the days
+  // of it that already fell due in an earlier interest cycle (their interest, and the penal on it, may already be paid).
+  // Those days keep their by-days price, as days a settlement charged by days do; the rest of the month follows the
+  // scheme's partMonthAfterByDays rule. Closing only ever adds.
+  if (closing && c.partMonthAppliesOn === 'CLOSING_ONLY' && ie.monthAtRate) {
+    const m = ie.monthAtRate;
+    const dueUntil = dueBoundaries(ctx, ctx.E).filter((b) => b > m.from && b < m.to).at(-1);
+    if (dueUntil !== undefined) ie.monthAtRate = { ...m, byDaysUntil: dueUntil, dueByDays: true };
+  }
   const raw = interestLines(ctx, ie);
   if (ie.endsOnMonthlyDate !== undefined) {
     const last = raw.at(-1);
@@ -745,6 +761,11 @@ export function computeServicing(tl: AccrualTimeline, c: SchemeConfigV2, asOf: s
     if (m.monthStart === ie.monthAtRate?.monthStart) continue;
     const note = ` — part month from ${formatDay(m.monthStart)} counted as one month at the monthly rate when it was settled on ${formatDay(m.settledOn)}`;
     for (const l of raw) if (l.from >= Math.max(m.from, m.byDaysUntil ?? m.from) && l.to <= m.to && !l.suffix) l.suffix = note;
+  }
+  if (ie.monthAtRate?.dueByDays && ie.monthAtRate.byDaysUntil !== undefined) {
+    const { monthStart: mb, byDaysUntil: until, from } = ie.monthAtRate;
+    const note = ' — already due before closing: charged by days (closing counts only the rest of this part month as one month)';
+    for (const l of raw) if (l.from >= Math.max(mb, from) && l.to <= until) l.suffix = note;
   }
   for (const [mb, x] of ctx.chargedByDays) {
     const counted = ie.monthAtRate?.monthStart === mb || ctx.settledMonths.some((m) => m.monthStart === mb);

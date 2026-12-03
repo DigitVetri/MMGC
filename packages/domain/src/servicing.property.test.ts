@@ -252,6 +252,33 @@ describe('servicing engine properties', () => {
     }));
   });
 
+  it('final review (CI seed 1888974599): closing never re-prices a part month already due — closing-only one month at the rate', () => {
+    // Imported loan anchored 5 days back (30 Dec 2023), months from the 30th, dues at each calendar month end; ₹1.14 of penal
+    // paid on 6 Apr 2024, then the closing quote the same day. Before the fix the closing counted 30 Mar – 30 Apr as one
+    // month, re-priced 30 Mar – 1 Apr (already due in March's cycle), lowered March's penal by a paisa and threw.
+    const c = schemeConfigV2Schema.parse({
+      schemaVersion: 2, interestBasis: 'MONTHLY_RATE', rateBps: 1, dayCount: 'LOAN_DAY_CHARGED_ASOF_NOT', monthlyToDaily: 'DIV_30', annualToDaily: null,
+      minimumDays: 0, graceDays: 0, penalRateBps: 84, penalBasis: 'OVERDUE_INTEREST', penalStart: 'AFTER_INTEREST_DUE', penalFrom: 'DUE_DATE',
+      partMonthAsFull: { thresholdDays: 1 }, partMonthCharge: 'ONE_MONTH_AT_MONTHLY_RATE', partMonthAppliesOn: 'CLOSING_ONLY', partMonthAfterByDays: 'MONTH_COSTS_ONE_MONTH',
+      monthCounting: 'CALENDAR_FROM_LOAN_DATE', interestDueCycle: { kind: 'CALENDAR_MONTH_END' }, firstStubCycle: 'OWN_CYCLE', roundingMode: 'PAISA',
+      roundingTieBreak: 'HALF_UP', roundingApplies: 'PER_STATEMENT', allocationOrder: ['PENAL', 'INTEREST', 'PRINCIPAL'], loanPerGramPaise: { 916: '500000' },
+      maxLtvBps: 7500, tenure: { unit: 'DAYS', count: 30 }, minAmountPaise: null, maxAmountPaise: null, emiMethod: null,
+    });
+    const rules = { tenure: 'KEEP_MATURITY', minimumDaysOnTopUp: 'APPLY' } as const;
+    const r = {
+      c, start: '2024-01-04', p: 40_322_581n, endGap: 0, imported: { interest: 0n, anchor: 'ORIGINAL_LOAN_DATE', back: 5 }, partMonthAfterByDays: 'MONTH_COSTS_ONE_MONTH',
+      schemeRuleOnly: true,
+      steps: [{ gap: 46, action: 'PAY', share: 0, extra: 0n, rules }, { gap: 47, action: 'PAY', share: 0, extra: 114n, rules }],
+    } as unknown as Loan;
+    const { b, s, d, o } = simulate(r);
+    const asOf = isoOf(d + r.endGap);
+    const dues = servicingDues(b.events, s, asOf, o);
+    const q = settlementQuote(b.events, s, asOf, { customerCreditPaise: 0n }, o);
+    // Closing only adds: never less interest or penal than the dues of that day.
+    expect(q.interestDuePaise >= dues.interestDuePaise).toBe(true);
+    expect(q.penalDuePaise).toBe(dues.penalDuePaise);
+  });
+
   it('a reversal restores the state without the reversed event (re-derived, never patched)', () => {
     fc.assert(fc.property(arbLoan, fc.nat(), (r, pick) => {
       const { b, s, d, o } = simulate(r);

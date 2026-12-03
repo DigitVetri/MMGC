@@ -6,7 +6,7 @@
 import {
   concerns, customers, eq, lenders, staff, takeoverLenderLoans, takeoverOpenings, takeovers, type DbOrTx,
 } from '@mmgc/db';
-import { accountCode, confirmOpeningTakeoverInputSchema, recordOpeningTakeoverInputSchema } from '@mmgc/domain';
+import { accountCode, confirmOpeningTakeoverInputSchema, recordOpeningTakeoverInputSchema, todayIST } from '@mmgc/domain';
 import { ensureAccount, ensureTakeoverReceivableAccount, post } from '@mmgc/ledger';
 import {
   ConflictError, NotFoundError, ValidationError, assertCan, can, completeActionItemsByDedupeKey, createActionItem, parseInput, recordAudit, type Actor,
@@ -28,7 +28,7 @@ export async function recordOpeningTakeover(db: DbOrTx, actor: Actor, input: unk
     if (!c) throw new NotFoundError('This customer was not found.');
     const [k] = await tx.select({ active: concerns.active }).from(concerns).where(eq(concerns.id, i.concernId));
     if (!k?.active) throw new ValidationError('Choose a concern in use.', { concernId: 'Choose another' });
-    if (i.paidOn > new Date().toISOString().slice(0, 10)) throw new ValidationError('The payment date cannot be in the future.', { paidOn: 'Today or earlier' });
+    if (i.paidOn > todayIST()) throw new ValidationError('The payment date cannot be in the future.', { paidOn: 'Today or earlier' });
     for (const l of i.lines) {
       const [x] = await tx.select({ status: lenders.status }).from(lenders).where(eq(lenders.id, l.lenderId));
       if (!x || x.status !== 'ACTIVE') throw new ValidationError('Every lender must be a checked lender.', { lines: 'Choose checked lenders' });

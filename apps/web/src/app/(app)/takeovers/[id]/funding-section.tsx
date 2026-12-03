@@ -44,7 +44,7 @@ export async function FundingSection({ actor, takeoverId }: { actor: Actor; take
             {f.status === 'LATE' && manage && <DecideLate takeoverId={takeoverId} fundingId={f.id} />}
             {f.handedOver ? <p>{t('delivered')}</p>
               : f.pendingHandoverRef ? <p>{t('deliveryPending', { ref: f.pendingHandoverRef })} <Link className="underline" href="/custody/handovers">{t('openHandovers')}</Link></p>
-              : s.actorHoldsLot || manage ? <Delivery takeoverId={takeoverId} fundingId={f.id} receivers={opts(s.receivers)} /> : null}
+              : s.actorHoldsLot || can(actor, 'custody.handover.give', { branchId: s.branchId }) ? <Delivery takeoverId={takeoverId} fundingId={f.id} receivers={opts(s.receivers)} /> : null}
           </>
         )}
       </CardBody>
