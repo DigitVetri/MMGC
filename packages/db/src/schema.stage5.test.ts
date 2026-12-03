@@ -8,7 +8,7 @@ import { eq, sql } from 'drizzle-orm';
 import { createTestDb, type TestDb } from './testing';
 import type { Tx } from './client';
 import {
-  branches, concerns, custodyEvents, customers, documents, goldLotChanges, goldLots, ledgerAccounts, ledgerEntries, ledgerTransactions, lenderPaymentAccounts,
+  branches, concerns, custodyEvents, customers, documents, goldLots, ledgerAccounts, ledgerEntries, ledgerTransactions, lenderPaymentAccounts,
   lenders, moneyAtRisk, moneyAtRiskEvents, payouts, requests, staff, staffRoles, takeoverConversions, takeoverLenderLoans, takeoverReceipts, takeovers,
   takeoverOpenings,
 } from './schema';
