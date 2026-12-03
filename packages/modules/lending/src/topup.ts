@@ -3,7 +3,9 @@
 // with parseInput; functions that compose into one business transaction take Tx. I6: callers run them inside
 // gatedAction's transaction; S3 / PDFs only through the document_jobs outbox.
 import { z } from 'zod';
-import { customerEvents, customers, documentJobs, eq, ledgerAccounts, loanEvents, loans, requests, type DbOrTx, type Tx } from '@mmgc/db';
+import {
+  actionItems, and, customerEvents, customers, documentJobs, eq, isNull, ledgerAccounts, loanEvents, requests, type DbOrTx, type Tx,
+} from '@mmgc/db';
 import {
   eligibilityForSchemes, eventColumnsFor, formatINR, interestToRecognise, paiseString, positivePaiseString, servicingDues,
   todayIST, topUpEligibility, topUpPayloadSchema, topUpRequestDataSchema, valueGold, type TopUpRefusal, type TopUpRequestData,
@@ -313,23 +315,33 @@ export async function completeTopUp(tx: Tx, actor: Actor, input: PayoutCompletio
 
 // ---------------------------------------------------------------- top-up offers (opt-in customers only)
 
-/** One offer per loan per month at most (operational placeholder, not a money rule): `renewal.topUpOffer:<loanId>:<YYYY-MM>`. */
-export const topUpOfferKeyPrefix = (loanId: string) => `renewal.topUpOffer:${loanId}:`;
+export { closeTopUpOffers, topUpOfferKeyPrefix } from './topup-renewal-shared';
 const monthOf = (iso: string) => iso.slice(0, 7);
 
 /**
  * Raises a `renewal.topUpOffer` My-actions item (Operations of the loan's branch) for each listed loan whose customer opted in
- * to offers (Stage 2 marketing opt-in) — no message is sent by 3b. Idempotent per loan and month.
+ * to offers (Stage 2 marketing opt-in) — no message is sent by 3b. Once per loan and month: I-16 an offer done (or
+ * dismissed) this month is not raised again the next morning. m-B1: offers of loans no longer listed are closed.
  */
 export async function raiseTopUpOffers(db: DbOrTx, today: string): Promise<number> {
   let raised = 0;
+  const listed = new Set<string>();
   for (const { row, loan } of await eligibleRows(db, null, today)) {
     if (!loan.marketingOptIn) continue;
+    listed.add(loan.id);
+    const dedupeKey = topUpOfferKeyPrefix(loan.id) + monthOf(today);
+    const [seen] = await db.select({ id: actionItems.id }).from(actionItems).where(eq(actionItems.dedupeKey, dedupeKey)).limit(1);
+    if (seen) continue; // open, done or dismissed this month: never raised twice (I-16)
     const item = await createActionItem(db, {
       kind: 'renewal.topUpOffer', assigneeRole: 'OPERATIONS', branchId: loan.branchId, entityType: 'loan', entityId: loan.id, href: `/loans/${loan.id}/top-up`,
-      params: { customer: loan.customerName, subHead: loan.subHead, amount: formatINR(row.maxTopUpPaise) }, dedupeKey: topUpOfferKeyPrefix(loan.id) + monthOf(today),
+      params: { customer: loan.customerName, subHead: loan.subHead, amount: formatINR(row.maxTopUpPaise) }, dedupeKey,
     });
     if (item) raised += 1;
+  }
+  const open = await db.select({ key: actionItems.dedupeKey }).from(actionItems).where(and(eq(actionItems.kind, 'renewal.topUpOffer'), isNull(actionItems.doneAt)));
+  for (const o of open) {
+    const loanId = o.key?.split(':')[1];
+    if (loanId && !listed.has(loanId)) await closeTopUpOffers(db, loanId, null);
   }
   return raised;
 }

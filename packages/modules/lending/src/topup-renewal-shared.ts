@@ -3,7 +3,7 @@
 // latest approved gold rate within appraisal.maxRateAgeDays, the engine's refusals as plain messages (AM-15), and what
 // the ledger already holds as the loan's interest / penal receivable (for the difference posting, 3a M-7).
 import {
-  and, asc, concerns, customers, desc, eq, goldRates, inArray, isNull, jewels, ledgerAccounts, ledgerEntries, loanEvents, loans, lte, requests,
+  actionItems, and, asc, concerns, customers, desc, eq, goldRates, inArray, isNull, jewels, ledgerAccounts, ledgerEntries, loanEvents, loans, lte, requests,
   schemeVersions, schemes, sql, type DbOrTx,
 } from '@mmgc/db';
 import {
@@ -269,4 +269,15 @@ export async function servicingRequestForEdit(db: DbOrTx, actor: Actor, requestI
   const scope = branchScope(actor, permission);
   if (!r || r.type !== type || !r.loanId || (scope && r.branchId !== scope)) throw new NotFoundError('This request was not found.');
   return { ...r, loanId: r.loanId, mine: r.raisedBy === actor.staffId };
+}
+
+/** One offer per loan per month at most (operational placeholder, not a money rule): `renewal.topUpOffer:<loanId>:<YYYY-MM>`. */
+export const topUpOfferKeyPrefix = (loanId: string) => `renewal.topUpOffer:${loanId}:`;
+
+/** m-B1: closes every open top-up offer of a loan (closed, renewed, topped up, or no longer eligible). */
+export async function closeTopUpOffers(db: DbOrTx, loanId: string, doneBy: string | null): Promise<number> {
+  const r = await db.update(actionItems).set({ doneAt: sql`now()`, doneBy })
+    .where(and(eq(actionItems.kind, 'renewal.topUpOffer'), isNull(actionItems.doneAt), sql`${actionItems.dedupeKey} LIKE ${`${topUpOfferKeyPrefix(loanId)}%`}`))
+    .returning({ id: actionItems.id });
+  return r.length;
 }

@@ -232,6 +232,7 @@ export async function closeLoanInTx(tx: Tx, actor: Actor, input: CloseLoanInput)
   }).returning({ id: loanEvents.id });
   const closureEventId = ev!.id;
   await tx.update(loans).set({ status: 'CLOSED' }).where(eq(loans.id, loan.id));
+  await closeTopUpOffers(tx, loan.id, actor.staffId); // M2 m-B1: a closed loan is offered no top-up
 
   let ledgerTransactionId: string | null = null;
   if (roundingPaise !== 0n) {
