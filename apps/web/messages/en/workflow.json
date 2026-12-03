@@ -22,7 +22,9 @@
     "TAKEOVER_LOSS": "Takeover loss",
     "TAKEOVER_PAYMENT_CORRECTION": "Takeover payment correction",
     "WAIVER": "Waiver of interest / penal",
-    "IPM_MEMBER_CHANGE": "IPM member: add or change limits"
+    "IPM_MEMBER_CHANGE": "IPM member: add or change limits",
+    "PLEDGE": "Pledge: gold with a bank or NBFC",
+    "PLEDGE_RELEASE": "Pledge release"
   },
   "actionItems": {
     "stepPending": "{ref}: {step, select, APPRAISER_CHECK {Appraiser check} OH_APPROVAL {OH approval} MD_APPROVAL {MD approval} MD_CONFIRM {MD confirmation} PAYOUT_PREPARE {Prepare payout} PAYOUT_CHECK {Check payout} other {{stepName}}} for {customer} is waiting for you",

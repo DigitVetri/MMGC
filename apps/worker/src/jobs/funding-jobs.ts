@@ -1,0 +1,19 @@
+// Stage 7: funding jobs (IST cron). Each body is idempotent: one accrual event per pledge per day; one review item per
+// member per due date.
+import type PgBoss from 'pg-boss';
+import type { Db } from '@mmgc/db';
+import { raiseIpmReviewDueItems, runPledgeAccrual } from '@mmgc/funding';
+
+export interface FundingJob {
+  name: string;
+  cron: string;
+  queue: Omit<PgBoss.Queue, 'name'>;
+  run: (db: Db) => Promise<unknown>;
+}
+
+export const FUNDING_JOBS: readonly FundingJob[] = [
+  // A: the yearly KYC review of each IPM member falls due → the Banker.
+  { name: 'ipm-review-due', cron: '20 6 * * *', queue: { retryLimit: 1, retryDelay: 300, expireInSeconds: 900 }, run: (db) => raiseIpmReviewDueItems(db) },
+  // B: the interest owed on every live pledge, posted as a payable each day (the difference from what is already booked).
+  { name: 'pledge-accrual', cron: '30 0 * * *', queue: { retryLimit: 2, retryDelay: 600, expireInSeconds: 3600 }, run: (db) => runPledgeAccrual(db) },
+];

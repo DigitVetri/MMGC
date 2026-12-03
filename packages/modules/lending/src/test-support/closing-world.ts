@@ -76,12 +76,15 @@ export async function freezeLot(db: Db, w: ClosingWorld, lotId: string): Promise
   await db.transaction((tx) => freezeLotInTx(tx, w.oh.actor, { lotId, cause: 'STAFF_FLAG', note: 'Seal looks broken' }));
 }
 
-/** Puts the lot PLEDGED_OUT with its PLEDGE_OUT lot change (what Stage 7 will do). */
+/** Puts the lot PLEDGED_OUT with its PLEDGE_OUT lot change. Stage 7 · B's guard lets a lot out only on an approved
+ *  pledge (the real flow is tested in @mmgc/funding); lending's tests only need the end state, so the guard is skipped here. */
 export async function pledgeOut(db: Db, w: ClosingWorld, lotId: string): Promise<void> {
   await db.transaction(async (tx) => {
+    await tx.execute(sql`SET LOCAL session_replication_role = replica`);
     await tx.insert(goldLotChanges).values({
       lotId, kind: 'PLEDGE_OUT', statusBefore: 'UNDER_LOAN', statusAfter: 'PLEDGED_OUT', reason: 'Pledged with the bank (test)', recordedBy: w.banker.id,
     });
+    await tx.execute(sql`SET LOCAL session_replication_role = origin`);
     await tx.update(goldLots).set({ status: 'PLEDGED_OUT' }).where(eq(goldLots.id, lotId));
   });
 }

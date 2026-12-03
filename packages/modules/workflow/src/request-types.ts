@@ -3,7 +3,7 @@
 // is resubmitted, the raise permission and the payout purpose). GOLD_LOAN keeps its exact 3a behaviour. The approval
 // screen's per-type summary is the web slot `approvals/summaries/<type>.tsx` (lending cannot be imported here).
 import {
-  REQUEST_TYPES, STAGE3B_REQUEST_DATA_SCHEMAS, STAGE5_REQUEST_DATA_SCHEMAS, goldLoanRequestDataSchema, ipmMemberChangeDataSchema, waiverRequestDataSchema, type PayoutPurpose, type RequestType,
+  REQUEST_TYPES, STAGE3B_REQUEST_DATA_SCHEMAS, STAGE5_REQUEST_DATA_SCHEMAS, goldLoanRequestDataSchema, ipmMemberChangeDataSchema, pledgeRequestDataSchema, pledgeReleaseDataSchema, waiverRequestDataSchema, type PayoutPurpose, type RequestType,
 } from '@mmgc/domain';
 import { ValidationError, parseInput, type Permission } from '@mmgc/platform';
 import type { z } from 'zod';
@@ -35,7 +35,7 @@ export interface RequestTypeEntry {
   /** What the chain's payout steps pay (null: the chain has no payout). Used by preparePayout and the payout dispatcher. */
   payoutPurpose: PayoutPurpose | null;
   /** The track that owns the type's services (contract report §9). */
-  owner: '3a' | '3b-a' | '3b-b' | '3b-c' | '3b-d' | '3b-e' | 's5-a' | 's5-b' | 's5-c' | 's5-d' | 's6-f' | 's7-a';
+  owner: '3a' | '3b-a' | '3b-b' | '3b-c' | '3b-d' | '3b-e' | 's5-a' | 's5-b' | 's5-c' | 's5-d' | 's6-f' | 's7-a' | 's7-b';
   /**
    * Who finishes the work once the chain is COMPLETED (review m3). PAYOUT: the payout check completes it
    * (completePayout). SERVICE: the type's own completing service (reversePayment, postPaymentInTx with the back-date,
@@ -195,6 +195,18 @@ export const REQUEST_TYPE_REGISTRY: Record<RequestType, RequestTypeEntry> = {
     assertDataMatches(data, cols) { sameAmount({ amountPaise: (data as { limits: { outstandingCapPaise: string } }).limits.outstandingCapPaise }, cols, 'member\'s total limit'); },
     returnedHref: requestHref, resubmit: 'GENERIC', payoutPurpose: null, owner: 's7-a', completion: { by: 'SERVICE', permission: 'ipm.manage' },
   },
+  // Stage 7 · B: about a pledge (subject). The amount is the pledge amount (PLEDGE) or the money borrowed (PLEDGE_RELEASE);
+  // the chains read pledging.approvalLimits; the Banker carries it out once approved (applyPledgeApproval / applyPledgeRelease).
+  PLEDGE: {
+    type: 'PLEDGE', dataSchema: pledgeRequestDataSchema, raisePermission: 'pledges.manage', appraisal: 'NONE', loan: 'NONE', amount: 'REQUIRED',
+    assertDataMatches(data, cols) { sameAmount({ amountPaise: (data as { amountPaise: string }).amountPaise }, cols, 'pledge amount'); },
+    returnedHref: requestHref, resubmit: 'GENERIC', payoutPurpose: null, owner: 's7-b', completion: { by: 'SERVICE', permission: 'pledges.manage' },
+  },
+  PLEDGE_RELEASE: {
+    type: 'PLEDGE_RELEASE', dataSchema: pledgeReleaseDataSchema, raisePermission: 'pledges.manage', appraisal: 'NONE', loan: 'NONE', amount: 'REQUIRED',
+    assertDataMatches(data, cols) { sameAmount({ amountPaise: (data as { principalPaise: string }).principalPaise }, cols, 'money borrowed'); },
+    returnedHref: requestHref, resubmit: 'GENERIC', payoutPurpose: null, owner: 's7-b', completion: { by: 'SERVICE', permission: 'pledges.manage' },
+  },
 };
 
 /** The registry entry of a request type (ValidationError for a type the registry does not know). */
@@ -211,6 +223,7 @@ export function completeHrefFor(type: string, r: { id: string; loanId: string | 
     case 'OPENING_CORRECTION': return r.loanId ? `/loans/${r.loanId}#payment` : requestHref(r.id);
     case 'CREDIT_ADJUSTMENT': return r.loanId ? `/loans/${r.loanId}` : requestHref(r.id);
     case 'IMPORTED_SCHEME_ASSIGN': return `/admin/imported-loans?request=${r.id}`;
+    case 'PLEDGE': case 'PLEDGE_RELEASE': { const p = (r.data as { pledgeId?: unknown } | null)?.pledgeId; return typeof p === 'string' ? `/funding/pledges/${p}` : requestHref(r.id); }
     case 'IPM_MEMBER_CHANGE': { const m = (r.data as { memberId?: unknown } | null)?.memberId; return typeof m === 'string' ? `/funding/ipm-members/${m}` : requestHref(r.id); }
     default: return requestHref(r.id);
   }

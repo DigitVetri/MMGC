@@ -1,11 +1,15 @@
 // Stage 7 · A — IPM members, their bank accounts, institutions, institution branches (each an INSTITUTION custody
 // location), rate cards. Guards appended to the generated migration (0046).
 import { sql } from 'drizzle-orm';
-import { bigint, check, date, index, integer, jsonb, pgEnum, pgTable, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
-import { INSTITUTION_FLAGS, INSTITUTION_STATUSES, INSTITUTION_TYPES, IPM_MEMBER_STATUSES } from '@mmgc/domain';
+import { bigint, boolean, check, date, index, integer, jsonb, pgEnum, pgTable, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import {
+  INSTITUTION_FLAGS, INSTITUTION_STATUSES, INSTITUTION_TYPES, IPM_MEMBER_STATUSES, PLEDGE_EVENT_KINDS, PLEDGE_INTEREST_METHODS, PLEDGE_RATE_SOURCES, PLEDGE_STATUSES,
+} from '@mmgc/domain';
 import { customers } from './customers';
-import { custodyLocations } from './gold';
-import { ledgerAccounts } from './ledger';
+import { custodyHandovers } from './custody';
+import { custodyLocations, goldLotStatusEnum, goldLots } from './gold';
+import { loans } from './loans';
+import { ledgerAccounts, ledgerTransactions } from './ledger';
 import { branches, staff } from './org';
 import { requests } from './workflow';
 
@@ -13,6 +17,10 @@ export const institutionTypeEnum = pgEnum('institution_type', INSTITUTION_TYPES)
 export const ipmMemberStatusEnum = pgEnum('ipm_member_status', IPM_MEMBER_STATUSES);
 export const institutionStatusEnum = pgEnum('institution_status', INSTITUTION_STATUSES);
 export const institutionFlagEnum = pgEnum('institution_flag', INSTITUTION_FLAGS);
+export const pledgeStatusEnum = pgEnum('pledge_status', PLEDGE_STATUSES);
+export const pledgeEventKindEnum = pgEnum('pledge_event_kind', PLEDGE_EVENT_KINDS);
+export const pledgeRateSourceEnum = pgEnum('pledge_rate_source', PLEDGE_RATE_SOURCES);
+export const pledgeInterestMethodEnum = pgEnum('pledge_interest_method', PLEDGE_INTEREST_METHODS);
 
 const ts = (name: string) => timestamp(name, { withTimezone: true, mode: 'date' });
 const paise = (name: string) => bigint(name, { mode: 'bigint' });
@@ -204,5 +212,150 @@ export const institutionRateCards = pgTable(
     check('institution_rate_cards_two_person', sql`(${t.approvedBy} IS NULL OR ${t.approvedBy} <> ${t.proposedBy}) AND (${t.rejectedBy} IS NULL OR ${t.rejectedBy} <> ${t.proposedBy})`),
     check('institution_rate_cards_decided', sql`(${t.approvedBy} IS NULL) = (${t.approvedAt} IS NULL) AND (${t.rejectedBy} IS NULL) = (${t.rejectedAt} IS NULL)
       AND NOT (${t.approvedBy} IS NOT NULL AND ${t.rejectedBy} IS NOT NULL) AND (${t.rejectedBy} IS NULL OR length(trim(coalesce(${t.rejectReason}, ''))) >= 3)`),
+  ],
+);
+
+// ---------------------------------------------------------------- Stage 7 · B — pledges (guards in 0047)
+
+/**
+ * A pledge (PDF §7.6): whole lots of one MMGC branch handed to an institution branch in an IPM member's name. DRAFT
+ * (its PLEDGE request open) → APPROVED → DELIVERING (first lot on its way) → ACTIVE (receipt confirmed by a second
+ * person, money in posted) → RELEASING (release approved) → RELEASED (paid by two people, every lot back, slip on file);
+ * CANCELLED before any lot is delivered. Status only moves forward (DB guard); never deleted. The interest terms are
+ * the rate card's when proposed (or an override with a reason); the receipt fields are the institution's.
+ */
+export const pledges = pgTable(
+  'pledges',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ref: text('ref').notNull().unique(),
+    branchId: uuid('branch_id').notNull().references(() => branches.id),
+    memberId: uuid('member_id').notNull().references(() => ipmMembers.id),
+    institutionBranchId: uuid('institution_branch_id').notNull().references(() => institutionBranches.id),
+    rateCardId: uuid('rate_card_id').notNull().references(() => institutionRateCards.id),
+    status: pledgeStatusEnum('status').notNull().default('DRAFT'),
+    amountPaise: paise('amount_paise').notNull(),
+    rateBpsPerYear: integer('rate_bps_per_year').notNull(),
+    rateSource: pledgeRateSourceEnum('rate_source').notNull(),
+    rateReason: text('rate_reason'),
+    interestMethod: pledgeInterestMethodEnum('interest_method').notNull(),
+    minimumDays: integer('minimum_days').notNull(),
+    tenureDays: integer('tenure_days').notNull(),
+    proposedBy: uuid('proposed_by').notNull().references(() => staff.id),
+    proposedAt: ts('proposed_at').notNull().defaultNow(),
+    requestId: uuid('request_id').references(() => requests.id),
+    approvedAt: ts('approved_at'),
+    cancelledBy: uuid('cancelled_by').references(() => staff.id),
+    cancelledAt: ts('cancelled_at'),
+    cancelReason: text('cancel_reason'),
+    // The institution's receipt (DV 7.104), recorded by the Banker, confirmed by Accounts (≠, DV 7.105).
+    receiptFileKey: text('receipt_file_key'),
+    institutionPledgeNo: text('institution_pledge_no'),
+    receiptDate: date('receipt_date', { mode: 'string' }),
+    receivedPaise: paise('received_paise'),
+    receiptRateBpsPerYear: integer('receipt_rate_bps_per_year'),
+    chargesPaise: paise('charges_paise'),
+    dueDate: date('due_date', { mode: 'string' }),
+    institutionGrossMg: integer('institution_gross_mg'),
+    institutionNetMg: integer('institution_net_mg'),
+    institutionValuationPaise: paise('institution_valuation_paise'),
+    nameOnReceipt: text('name_on_receipt'),
+    receiptRecordedBy: uuid('receipt_recorded_by').references(() => staff.id),
+    receiptRecordedAt: ts('receipt_recorded_at'),
+    receiptConfirmedBy: uuid('receipt_confirmed_by').references(() => staff.id),
+    receiptConfirmedAt: ts('receipt_confirmed_at'),
+    /** DV 7.100–7.102: less than proposed by more than 5 %, or a higher rate — accepted by an MD. */
+    gapAcceptedBy: uuid('gap_accepted_by').references(() => staff.id),
+    gapAcceptedAt: ts('gap_accepted_at'),
+    // Money in (DV 7.107): Accounts confirms from the bank statement; ledger PLEDGE_RECEIPT.
+    moneyInDate: date('money_in_date', { mode: 'string' }),
+    moneyInBy: uuid('money_in_by').references(() => staff.id),
+    moneyInAccountId: uuid('money_in_account_id').references(() => ledgerAccounts.id),
+    moneyInTransactionId: uuid('money_in_transaction_id').references(() => ledgerTransactions.id),
+    loanAccountId: uuid('loan_account_id').references(() => ledgerAccounts.id),
+    interestPayableAccountId: uuid('interest_payable_account_id').references(() => ledgerAccounts.id),
+    // Release: request (or the customer's closing), payment recorded by one person and confirmed by another.
+    releaseRequestId: uuid('release_request_id').references(() => requests.id),
+    releaseForLoanId: uuid('release_for_loan_id').references(() => loans.id),
+    releaseReason: text('release_reason'),
+    releaseApprovedAt: ts('release_approved_at'),
+    releasePaidOn: date('release_paid_on', { mode: 'string' }),
+    releaseInterestPaise: paise('release_interest_paise'),
+    releaseFromAccountId: uuid('release_from_account_id').references(() => ledgerAccounts.id),
+    releasePaymentRef: text('release_payment_ref'),
+    releasePaidBy: uuid('release_paid_by').references(() => staff.id),
+    releaseConfirmedBy: uuid('release_confirmed_by').references(() => staff.id),
+    releaseConfirmedAt: ts('release_confirmed_at'),
+    releaseTransactionId: uuid('release_transaction_id').references(() => ledgerTransactions.id),
+    releaseSlipFileKey: text('release_slip_file_key'),
+    releasedAt: ts('released_at'),
+    version: integer('version').notNull().default(1),
+  },
+  (t) => [
+    index('pledges_member_idx').on(t.memberId),
+    index('pledges_institution_branch_idx').on(t.institutionBranchId),
+    index('pledges_status_idx').on(t.status),
+    check('pledges_amount', sql`${t.amountPaise} > 0 AND ${t.rateBpsPerYear} BETWEEN 1 AND 10000 AND ${t.tenureDays} >= 1 AND ${t.minimumDays} >= 0`),
+    check('pledges_rate_reason', sql`(${t.rateSource} = 'OVERRIDE') = (length(trim(coalesce(${t.rateReason}, ''))) >= 3)`),
+    check('pledges_cancelled', sql`(${t.status} = 'CANCELLED') = (${t.cancelledBy} IS NOT NULL AND ${t.cancelledAt} IS NOT NULL AND length(trim(coalesce(${t.cancelReason}, ''))) >= 3)`),
+    check('pledges_receipt_two_people', sql`${t.receiptConfirmedBy} IS NULL OR (${t.receiptRecordedBy} IS NOT NULL AND ${t.receiptConfirmedBy} <> ${t.receiptRecordedBy})`),
+    check('pledges_release_two_people', sql`${t.releaseConfirmedBy} IS NULL OR (${t.releasePaidBy} IS NOT NULL AND ${t.releaseConfirmedBy} <> ${t.releasePaidBy})`),
+    check('pledges_receipt_complete', sql`${t.receiptRecordedBy} IS NULL OR (${t.receiptFileKey} IS NOT NULL AND ${t.institutionPledgeNo} IS NOT NULL AND ${t.receiptDate} IS NOT NULL
+      AND ${t.receivedPaise} > 0 AND ${t.receiptRateBpsPerYear} > 0 AND ${t.chargesPaise} >= 0 AND ${t.dueDate} IS NOT NULL AND ${t.dueDate} > ${t.receiptDate})`),
+    check('pledges_active', sql`${t.status}::text NOT IN ('ACTIVE', 'RELEASING', 'RELEASED')
+      OR (${t.receiptConfirmedBy} IS NOT NULL AND ${t.moneyInTransactionId} IS NOT NULL AND ${t.moneyInDate} IS NOT NULL)`),
+    check('pledges_released', sql`(${t.status} = 'RELEASED') = (${t.releasedAt} IS NOT NULL) AND (${t.releasedAt} IS NULL OR (${t.releaseTransactionId} IS NOT NULL AND ${t.releaseSlipFileKey} IS NOT NULL))`),
+  ],
+);
+
+/** The lots of a pledge (whole lots). `open` until the lot is back (or the pledge cancelled): one open pledge per lot. */
+export const pledgeLots = pgTable(
+  'pledge_lots',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    pledgeId: uuid('pledge_id').notNull().references(() => pledges.id),
+    lotId: uuid('lot_id').notNull().references(() => goldLots.id),
+    /** The customer loan the lot secures; null for MMGC's own stock (DV 7.083). */
+    loanId: uuid('loan_id').references(() => loans.id),
+    customerId: uuid('customer_id').references(() => customers.id),
+    /** The lot's status before it went out; PLEDGE_RETURN puts it back. */
+    statusBefore: goldLotStatusEnum('status_before').notNull(),
+    grossMg: integer('gross_mg').notNull(),
+    netMg: integer('net_mg').notNull(),
+    open: boolean('open').notNull().default(true),
+    deliveryHandoverId: uuid('delivery_handover_id').references(() => custodyHandovers.id),
+    deliveredAt: ts('delivered_at'),
+    returnHandoverId: uuid('return_handover_id').references(() => custodyHandovers.id),
+    returnedAt: ts('returned_at'),
+  },
+  (t) => [
+    unique('pledge_lots_once').on(t.pledgeId, t.lotId),
+    uniqueIndex('pledge_lots_one_open_per_lot').on(t.lotId).where(sql`${t.open}`),
+    check('pledge_lots_weights', sql`${t.grossMg} > 0 AND ${t.netMg} > 0 AND ${t.netMg} <= ${t.grossMg}`),
+    check('pledge_lots_loan_customer', sql`(${t.loanId} IS NULL) = (${t.customerId} IS NULL)`),
+    check('pledge_lots_order', sql`(${t.deliveredAt} IS NULL) = (${t.deliveryHandoverId} IS NULL) AND (${t.returnedAt} IS NULL) = (${t.returnHandoverId} IS NULL)
+      AND (${t.returnedAt} IS NULL OR ${t.deliveredAt} IS NOT NULL) AND (${t.returnedAt} IS NULL OR NOT ${t.open})`),
+  ],
+);
+
+/** Append-only history of a pledge; INTEREST_ACCRUED once per pledge per day (cumulative = owed if released that day). */
+export const pledgeEvents = pgTable(
+  'pledge_events',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    pledgeId: uuid('pledge_id').notNull().references(() => pledges.id),
+    kind: pledgeEventKindEnum('kind').notNull(),
+    onDate: date('on_date', { mode: 'string' }).notNull(),
+    amountPaise: paise('amount_paise'),
+    cumulativePaise: paise('cumulative_paise'),
+    transactionId: uuid('transaction_id').references(() => ledgerTransactions.id),
+    recordedBy: uuid('recorded_by').references(() => staff.id),
+    note: text('note'),
+    createdAt: ts('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    index('pledge_events_pledge_idx').on(t.pledgeId, t.onDate),
+    uniqueIndex('pledge_events_one_accrual_per_day').on(t.pledgeId, t.onDate).where(sql`${t.kind} = 'INTEREST_ACCRUED'`),
+    check('pledge_events_accrual', sql`${t.kind} <> 'INTEREST_ACCRUED' OR (${t.amountPaise} > 0 AND ${t.cumulativePaise} >= ${t.amountPaise} AND ${t.transactionId} IS NOT NULL)`),
   ],
 );

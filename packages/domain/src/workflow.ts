@@ -19,6 +19,8 @@ export const REQUEST_TYPES = [
   'WAIVER',
   // Stage 7 · A: adding an IPM member, or new limits / fee for one (subject IPM_MEMBER; completion SERVICE).
   'IPM_MEMBER_CHANGE',
+  // Stage 7 · B: a pledge (about the pledge) and its release.
+  'PLEDGE', 'PLEDGE_RELEASE',
 ] as const;
 export type RequestType = (typeof REQUEST_TYPES)[number];
 export const REQUEST_TYPE_PATTERN = /^[A-Z][A-Z0-9_]{1,39}$/;
@@ -69,6 +71,8 @@ export const STEP_LIMIT_SETTINGS = [
   'waivers.approvals.ohMaxPaise',
   'ipm.approvals.ohMaxPaise',
   'ipm.approvals.oneMdMaxPaise',
+  'pledging.approvalLimits.pledge.ohMaxPaise', 'pledging.approvalLimits.pledge.oneMdMaxPaise',
+  'pledging.approvalLimits.release.ohMaxPaise', 'pledging.approvalLimits.release.oneMdMaxPaise',
 ] as const;
 export type StepLimitSetting = (typeof STEP_LIMIT_SETTINGS)[number];
 

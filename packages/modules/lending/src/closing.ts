@@ -346,6 +346,15 @@ async function raisePledgeReleaseNeeded(tx: DbOrTx, loan: ServicingLoan, lot: { 
     kind: 'closing.pledgeReleaseNeeded', assigneeRole: 'BANKER', branchId: loan.branchId, entityType: 'gold_lot', entityId: lot.id,
     href: `/loans/${loan.id}/hand-back`, params: { subHead: loan.subHead, lotNo: lot.lotNo }, dedupeKey: pledgeReleaseKey(lot.id),
   });
+  // Stage 7 · B: the pledge raises and links its release (PDF §7.4) — registered by @mmgc/funding.
+  if (pledgedLotClosingHook) await pledgedLotClosingHook(tx as Tx, { lotId: lot.id, loanId: loan.id, subHead: loan.subHead });
+}
+
+type PledgedLotClosingHook = (tx: Tx, input: { lotId: string; loanId: string; subHead: string }) => Promise<void>;
+let pledgedLotClosingHook: PledgedLotClosingHook | null = null;
+/** Stage 7 · B: what happens to a pledge when a customer closes a loan whose gold is pledged out. */
+export function registerPledgedLotClosingHook(fn: PledgedLotClosingHook): void {
+  pledgedLotClosingHook = fn;
 }
 
 export const pledgeReleaseKey = (lotId: string): string => `closing.pledgeReleaseNeeded:${lotId}`;

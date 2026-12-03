@@ -1,4 +1,4 @@
-// Stage 7 · A. /funding/files — an IPM member's files.
+// Stage 7 · A / B. /funding/files — an IPM member's files; a pledge's receipt and release slip (?for=pledge / ?pledge=).
 //   POST multipart (file, memberId, idempotencyKey) → { ok, fileKey }: stores one KYC / agreement / account-proof file
 //        (ipm.manage; storeIpmMemberFile sniffs the type and strips photo metadata). Same guards as the custody photo
 //        route: same-origin, session, multipart only, the body counted while read, withIdempotency bound to the payload.
@@ -8,7 +8,7 @@
 import { randomBytes } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { getTranslations } from 'next-intl/server';
-import { IPM_FILE_MAX_BYTES, locateIpmMemberFile, storeIpmMemberFile, type IpmFileRef } from '@mmgc/funding';
+import { IPM_FILE_MAX_BYTES, locateIpmMemberFile, locatePledgeFile, storeIpmMemberFile, storePledgeFile, type IpmFileRef } from '@mmgc/funding';
 import { DomainError, IdempotencyBusyError, ValidationError, errorSummary, idempotencyPayloadHash, withIdempotency } from '@mmgc/platform';
 import { IDEMPOTENCY_FIELD } from '@/lib/idempotency';
 import { getDb } from '@/server/db';
@@ -22,6 +22,11 @@ const BODY_CAP = IPM_FILE_MAX_BYTES + 256 * 1024;
 
 export async function GET(req: Request) {
   const q = new URL(req.url).searchParams;
+  // Stage 7 · B: ?pledge=<id>&kind=receipt|slip — a pledge's institution receipt or release slip (pledges.view).
+  if (q.has('pledge')) {
+    const ref = { pledgeId: q.get('pledge') ?? '', kind: q.get('kind') === 'slip' ? 'slip' as const : 'receipt' as const };
+    return vaultPhotoResponse('pledges.view', (actor) => locatePledgeFile(getDb(), actor, ref));
+  }
   const memberId = q.get('member') ?? '';
   const kind = q.get('kind');
   const ref: IpmFileRef = kind === 'agreement' ? { memberId, kind }
@@ -34,7 +39,9 @@ export async function POST(req: Request) {
   const t = await getTranslations('funding.files');
   const fail = (status: number, message: string) => NextResponse.json({ ok: false, message }, { status });
   if (!isSameOrigin(req)) return fail(403, t('failed'));
-  const auth = await authenticateRoute('ipm.manage');
+  // Stage 7 · B: ?for=pledge — a pledge's receipt / release slip (the service lets the Banker or Accounts store it).
+  const forPledge = new URL(req.url).searchParams.get('for') === 'pledge';
+  const auth = await authenticateRoute(forPledge ? 'pledges.view' : 'ipm.manage');
   if (!auth.ok) return fail(auth.status, auth.message);
   const { actor } = auth.user;
   const contentType = req.headers.get('content-type');
@@ -50,16 +57,18 @@ export async function POST(req: Request) {
       throw new ValidationError(t('failed'));
     }
     const file = fd.get('file');
-    const memberId = fd.get('memberId');
+    const ownerId = fd.get(forPledge ? 'pledgeId' : 'memberId');
     const key = fd.get(IDEMPOTENCY_FIELD);
-    if (!(file instanceof File) || file.size === 0 || typeof memberId !== 'string' || typeof key !== 'string') throw new ValidationError(t('failed'));
+    if (!(file instanceof File) || file.size === 0 || typeof ownerId !== 'string' || typeof key !== 'string') throw new ValidationError(t('failed'));
     if (file.size > IPM_FILE_MAX_BYTES) throw new ValidationError(t('tooLarge'));
     const bytes = new Uint8Array(await file.arrayBuffer());
     const s3 = await getFilesS3();
     const payloadHash = idempotencyPayloadHash(
       [...fd.entries()].map(([name, v]) => [name, typeof v === 'string' ? v : `file:${v.name}:${v.size}:${v.type}`] as const),
     );
-    const r = await withIdempotency(getDb(), actor, key, 'funding.ipmFile', (tx) => storeIpmMemberFile(tx, s3, actor, { memberId, file: { bytes } }), { payloadHash });
+    const r = forPledge
+      ? await withIdempotency(getDb(), actor, key, 'funding.pledgeFile', (tx) => storePledgeFile(tx, s3, actor, { pledgeId: ownerId, file: { bytes } }), { payloadHash })
+      : await withIdempotency(getDb(), actor, key, 'funding.ipmFile', (tx) => storeIpmMemberFile(tx, s3, actor, { memberId: ownerId, file: { bytes } }), { payloadHash });
     return NextResponse.json({ ok: true, fileKey: r.fileKey });
   } catch (e) {
     if (e instanceof ValidationError) return fail(400, e.message);

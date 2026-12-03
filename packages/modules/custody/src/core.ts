@@ -490,6 +490,17 @@ export async function recordTakeoverReturn(tx: Tx, actor: Actor, input: { lotId:
   await takeoverReturnRecorder(tx, actor, input);
 }
 
+/** Stage 7 · B: what the pledge records when its gold reaches the institution or comes back from it (in the receipt's transaction). */
+export type PledgeCustodyRecorder = (tx: Tx, actor: Actor, input: { lotId: string; handoverId: string; handoverRef: string; purpose: 'PLEDGE_DELIVERY' | 'PLEDGE_COLLECTION' }) => Promise<void>;
+let pledgeCustodyRecorder: PledgeCustodyRecorder | null = null;
+export function registerPledgeCustodyRecorder(fn: PledgeCustodyRecorder): void {
+  pledgeCustodyRecorder = fn;
+}
+export async function recordPledgeCustody(tx: Tx, actor: Actor, input: Parameters<PledgeCustodyRecorder>[2]): Promise<void> {
+  if (!pledgeCustodyRecorder) throw new Error('recordPledgeCustody: no pledge recorder is registered (registerPledgeCustodyRecorder)');
+  await pledgeCustodyRecorder(tx, actor, input);
+}
+
 export async function recordWholeLotRelease(tx: Tx, actor: Actor, input: { lotId: string; handoverId: string; handoverRef: string }): Promise<void> {
   if (!releaseRecorder) throw new Error('recordWholeLotRelease: no release recorder is registered (registerReleaseRecorder)');
   await releaseRecorder(tx, actor, input);

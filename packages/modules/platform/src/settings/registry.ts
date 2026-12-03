@@ -4,6 +4,7 @@ import {
   BEST_FIT_RULES, CUSTOMER_LANGUAGES, DEPARTMENTS, DOCUMENT_TYPES, LOAN_TYPES, ROLES, auditSettingSchema, counterToLockerSettingSchema,
   handoverAlertSettingSchema, insuranceCheckSettingSchema, ltvBandsSchemaV2, ltvBasisSchema, ltvScopeSchema, riskOperationsSchema, RISK_OPERATIONS_DV, collectionListSchema, COLLECTION_LIST_DV, collectionOutcomesSchema, COLLECTION_OUTCOMES_DV, collectionPromisesSchema, COLLECTION_PROMISES_DV, remindersScheduleSchema, REMINDERS_SCHEDULE_DV, waiverLimitsSchema, waiverApprovalsSchema, waiverValiditySchema, WAIVER_VALIDITY_DV,
   recoveryProcessSchema, recoveryOpeningSchema, recoverySaleApprovalSchema, recoverySaleRulesSchema, recoveryProceedsOrderSchema, recoveryAfterSaleSchema, recoveryNoticeDeliverySchema, recoveryValuationSchema, pledgingEnabledSchema, ipmApprovalsSchema,
+  pledgingConsentRuleSchema, pledgingCapVsDuesSchema, pledgingApprovalLimitsSchema, pledgingCarriersSchema, pledgingMoneyRouteSchema, pledgingAccountingSchema, pledgingClosingReturnSchema,
   marginCallTriggerSchema, marginCallCureSchema, marginCallTermsSchema, marginCallNoticeApprovalSchema, MARGIN_CALL_NOTICE_APPROVAL_DV, openingLotsSettingSchema, positivePaiseString as positivePaise,
   runnerLocationSettingSchema, syncConflictSettingSchema, transitAlertSettingSchema, unfreezeSettingSchema, weightToleranceSettingSchema,
   backdateSettingSchema, dailyReportTimeSettingSchema, insuranceReminderDaysSettingSchema, interestRecognitionSettingSchema,
@@ -104,6 +105,14 @@ export const SETTINGS = {
   // Stage 7 · A: pledging through IPM members is regulated (PDF §17) — off until an MD records the advisor's word.
   'pledging.enabled': required(pledgingEnabledSchema, 'An MD must record whether MMGC pledges gold with other lenders, and with which kinds, on the advisor\'s word, in Settings.'),
   'ipm.approvals': required(ipmApprovalsSchema, 'An MD must set who approves adding an IPM member or changing their limits, in Settings.'),
+  // Stage 7 · B: the pledge rules MMGC has not given yet (spec §7) — each refuses its step until an MD sets it.
+  'pledging.consentRule': required(pledgingConsentRuleSchema, 'An MD must set whether customers\' gold may be pledged, and on what consent, in Settings.'),
+  'pledging.capVsCustomerDues': required(pledgingCapVsDuesSchema, 'An MD must set how much may be borrowed on a customer\'s gold against what they owe, in Settings.'),
+  'pledging.approvalLimits': required(pledgingApprovalLimitsSchema, 'An MD must set who approves pledges and releases, in Settings.'),
+  'pledging.carriers': required(pledgingCarriersSchema, 'An MD must set who carries pledged gold, in Settings.'),
+  'pledging.moneyRoute': required(pledgingMoneyRouteSchema, 'An MD must set where pledge money comes in, in Settings.'),
+  'pledging.accounting': required(pledgingAccountingSchema, 'The CA\'s choice of how pledge money is booked must be set by an MD in Settings before pledge money is recorded.'),
+  'pledging.closingReturn': required(pledgingClosingReturnSchema, 'An MD must set how pledged gold comes back for a customer who closes, in Settings.'),
   /**
    * The OH approves loan requests up to ohMaxPaise; above it the MD approves. Required, no default (Stage 3a
    * integration: the Stage 1 ₹2,00,000 was an assumed MMGC number) — raising a request is refused until an MD sets it.
@@ -447,7 +456,10 @@ export const STAGE5_REQUIRED_CHECKLISTS = ['TAKEOVER', 'TAKEOVER_FUNDING'] as co
 /** Stage 6: the collection and live-gold-value rules (each required, no default; spec §7). Grows with each Stage 6 part. */
 export const STAGE6_REQUIRED_SETTING_KEYS = ['ltv.bands', 'risk.ltvBasis', 'risk.ltvScope', 'waivers.limits', 'waivers.approvals', 'marginCall.trigger', 'marginCall.cure', 'marginCall.terms', 'recovery.process', 'recovery.opening', 'recovery.noticeDelivery', 'recovery.valuation', 'recovery.saleApproval', 'recovery.saleRules', 'recovery.proceedsOrder', 'recovery.afterSale'] as const satisfies readonly (keyof typeof SETTINGS)[];
 /** Stage 7: funding, treasury and profit rules (each required, no default; spec §7). Grows with each Stage 7 part. */
-export const STAGE7_REQUIRED_SETTING_KEYS = ['pledging.enabled', 'ipm.approvals'] as const satisfies readonly (keyof typeof SETTINGS)[];
+export const STAGE7_REQUIRED_SETTING_KEYS = [
+  'pledging.enabled', 'ipm.approvals', 'pledging.consentRule', 'pledging.capVsCustomerDues', 'pledging.approvalLimits', 'pledging.carriers',
+  'pledging.moneyRoute', 'pledging.accounting', 'pledging.closingReturn',
+] as const satisfies readonly (keyof typeof SETTINGS)[];
 /** Stage 6: DigitalVetri defaults (seeded through def — editable, move no money). */
 export const STAGE6_DV_SETTING_KEYS = ['risk.operations', 'collection.list', 'collection.outcomes', 'collection.promises', 'reminders.schedule', 'waivers.validityDays', 'marginCall.noticeApproval'] as const satisfies readonly (keyof typeof SETTINGS)[];
 /** Stage 3b: operational placeholders (defaults until MMGC sets them; listed in the contract report). */

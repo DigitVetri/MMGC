@@ -16,6 +16,7 @@ import { LEDGER_OPENING_BALANCES_CRON, LEDGER_OPENING_BALANCES_JOB, runLedgerOpe
 import { CUSTODY_JOBS } from './jobs/custody-jobs';
 import { TAKEOVER_JOBS } from './jobs/takeover-jobs';
 import { RISK_JOBS } from './jobs/risk-jobs';
+import { FUNDING_JOBS } from './jobs/funding-jobs';
 import { STAGE3B_JOBS } from './jobs/stage3b-jobs';
 
 const url = process.env.DATABASE_URL;
@@ -63,6 +64,8 @@ const jobs: { name: string; cron: string; queue: Omit<PgBoss.Queue, 'name'>; run
   ...TAKEOVER_JOBS.map((j) => ({ name: j.name, cron: j.cron, queue: j.queue, run: () => j.run(db) })),
   // Stage 6: live gold value — revaluation, nightly, rate missing, band repeats, band changes (jobs/risk-jobs.ts).
   ...RISK_JOBS.map((j) => ({ name: j.name, cron: j.cron, queue: j.queue, run: () => j.run(db) })),
+  // Stage 7: the IPM member review reminder (A) and the daily pledge interest (B) — jobs/funding-jobs.ts.
+  ...FUNDING_JOBS.map((j) => ({ name: j.name, cron: j.cron, queue: j.queue, run: () => j.run(db) })),
 ];
 
 // D10: in production the worker must not run as a superuser or the table owner (it could switch off the guards).

@@ -62,6 +62,7 @@ export const NAV: NavItem[] = [
   // Stage 7: "Funding" — IPM members and institutions (A); pledges, investors, treasury follow.
   { href: '/funding/ipm-members', key: 'ipmMembers', icon: 'users', section: 'funding', permission: 'ipm.view' },
   { href: '/funding/institutions', key: 'institutions', icon: 'landmark', section: 'funding', permission: 'institutions.view' },
+  { href: '/funding/pledges', key: 'pledges', icon: 'landmark', section: 'funding', permission: 'pledges.view' },
   { href: '/accounts/bank-accounts', key: 'bankAccounts', icon: 'wallet', section: 'manage', permission: 'bankAccounts.setUnavailable' },
   // Stage 4: "Gold & custody" (plan §3.9). The runner's phone-first home is /field (FIELD_RUNNER lands there).
   { href: '/field', key: 'field', icon: 'mapPin', section: 'custody', permission: 'custody.view', roles: ['FIELD_RUNNER'] },

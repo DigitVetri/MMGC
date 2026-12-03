@@ -19,6 +19,8 @@ export const ACCOUNT_KINDS = [
   'TAKEOVER_RECEIVABLE',
   // Stage 6 · F: interest and penal waived (an income-side account with a debit balance — income less waivers).
   'INTEREST_WAIVED',
+  // Stage 7 · B: money borrowed on a pledge (per pledge), the interest owed on it, and its cost.
+  'PLEDGE_LOAN', 'INTEREST_PAYABLE', 'INTEREST_EXPENSE',
 ] as const;
 export type AccountKind = (typeof ACCOUNT_KINDS)[number];
 
@@ -32,6 +34,7 @@ export const ACCOUNT_KIND_TYPES: Record<Exclude<AccountKind, 'OTHER'>, readonly 
   INTEREST_INCOME: ['INCOME'], PENAL_INCOME: ['INCOME'], SUSPENSE: ['ASSET', 'LIABILITY'],
   FEE_INCOME: ['INCOME'], CUSTOMER_PAYABLE: ['LIABILITY'], ROUNDING: ['INCOME', 'EXPENSE'], GST_PAYABLE: ['LIABILITY'], STOCK_GOLD: ['ASSET'],
   PENAL_RECEIVABLE: ['ASSET'], FEE_RECEIVABLE: ['ASSET'], TAKEOVER_RECEIVABLE: ['ASSET'], INTEREST_WAIVED: ['INCOME'],
+  PLEDGE_LOAN: ['LIABILITY'], INTEREST_PAYABLE: ['LIABILITY'], INTEREST_EXPENSE: ['EXPENSE'],
 };
 export const isAllowedAccountType = (kind: AccountKind, type: AccountType): boolean =>
   kind === 'OTHER' || ACCOUNT_KIND_TYPES[kind].includes(type);
@@ -53,6 +56,8 @@ export const LEDGER_TXN_KINDS = [
   'TAKEOVER_PAYOUT', 'TAKEOVER_CONVERSION', 'TAKEOVER_FUNDING_REPAYMENT', 'TAKEOVER_LOSS',
   // Stage 6 · E2: the gold sold in recovery — proceeds in, the loan's buckets out, any surplus to the customer payable.
   'RECOVERY_SALE',
+  // Stage 7 · B: pledge money in, the daily interest owed, the release paid.
+  'PLEDGE_RECEIPT', 'PLEDGE_INTEREST', 'PLEDGE_RELEASE',
 ] as const;
 
 /**
@@ -67,6 +72,8 @@ export const LEDGER_TXN_KINDS_ONE_PER_SOURCE = [
   'WAIVER',
   // Stage 6 · E2: a recovery sale posts once (source = its recovery_sales row).
   'RECOVERY_SALE',
+  // Stage 7 · B: once per pledge (receipt, release) and per accrual event.
+  'PLEDGE_RECEIPT', 'PLEDGE_INTEREST', 'PLEDGE_RELEASE',
 ] as const satisfies readonly LedgerTxnKind[];
 export type LedgerTxnKind = (typeof LEDGER_TXN_KINDS)[number];
 

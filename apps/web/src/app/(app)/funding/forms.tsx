@@ -16,7 +16,7 @@ import {
 type Action = (p: ActionState, fd: FormData) => Promise<ActionState>;
 
 /** One form: hidden fields, the fields, a banner on error, the message when done. */
-function ActionForm({ action, hidden, children, submit, variant, keepOpen }: {
+export function ActionForm({ action, hidden, children, submit, variant, keepOpen }: {
   action: Action; hidden: Record<string, string>; children?: ReactNode; submit: string; variant?: 'primary' | 'secondary' | 'danger'; keepOpen?: boolean;
 }) {
   const f = useFormAction(action, IDLE as ActionState);
@@ -38,8 +38,8 @@ const Reason = ({ id, label }: { id: string; label: string }) => (
   <Field label={label} htmlFor={id}><Textarea id={id} name="reason" rows={2} minLength={3} maxLength={1000} required /></Field>
 );
 
-/** Uploads one file of a member; on success its key goes with the form as `name`. */
-function MemberFile({ memberId, name, label, inputId }: { memberId: string; name: string; label: string; inputId: string }) {
+/** Uploads one file of a member or a pledge; on success its key goes with the form as `name`. */
+export function UploadField({ owner, name, label, inputId }: { owner: { memberId: string } | { pledgeId: string }; name: string; label: string; inputId: string }) {
   const t = useTranslations('funding.files');
   const [state, setState] = useState<{ kind: 'idle' | 'uploading' } | { kind: 'saved'; key: string } | { kind: 'error'; message: string }>({ kind: 'idle' });
   const onChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -48,10 +48,10 @@ function MemberFile({ memberId, name, label, inputId }: { memberId: string; name
     setState({ kind: 'uploading' });
     const body = new FormData();
     body.set('file', file, file.name);
-    body.set('memberId', memberId);
+    for (const [k, v] of Object.entries(owner)) body.set(k, v);
     body.set(IDEMPOTENCY_FIELD, newIdempotencyKey());
     try {
-      const res = await fetch('/funding/files', { method: 'POST', body, credentials: 'same-origin' });
+      const res = await fetch('pledgeId' in owner ? '/funding/files?for=pledge' : '/funding/files', { method: 'POST', body, credentials: 'same-origin' });
       const j = (await res.json().catch(() => null)) as { ok?: boolean; fileKey?: string; message?: string } | null;
       setState(res.ok && j?.ok && j.fileKey ? { kind: 'saved', key: j.fileKey } : { kind: 'error', message: j?.message ?? t('failed') });
     } catch {
@@ -68,6 +68,8 @@ function MemberFile({ memberId, name, label, inputId }: { memberId: string; name
     </div>
   );
 }
+
+const MemberFile = ({ memberId, ...rest }: { memberId: string; name: string; label: string; inputId: string }) => <UploadField owner={{ memberId }} {...rest} />;
 
 // ------------------------------------------------------------------------------------------------------------ members
 
