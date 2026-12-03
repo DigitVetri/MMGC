@@ -49,7 +49,9 @@
     "noAccount": "No verified account of this lender: record and verify one on the lender's page.",
     "amount": "Amount (₹)",
     "amountHint": "The lender's closing figure today. A little above the approval is allowed (Settings).",
-    "reference": "UTR / UPI reference"
+    "reference": "UTR / UPI reference",
+    "paidOn": "Paid on (only if earlier than today)",
+    "paidOnHint": "Leave empty for today. An earlier date needs an OH's approval"
   },
   "proof": {
     "label": "Transfer proof",
@@ -103,7 +105,8 @@
     "failed": "Transfer failure recorded; the OH was told.",
     "markedUnavailable": "Account marked unavailable.",
     "markedAvailable": "Account available again.",
-    "overpayRequested": "Sent for approval ({ref}). Once approved, Accounts may pay up to this figure."
+    "overpayRequested": "Sent for approval ({ref}). Once approved, Accounts may pay up to this figure.",
+    "backdateApproved": "Date approved; Accounts can check the payment."
   },
   "overpay": {
     "open": "The lender's figure today is higher than approved",
@@ -119,5 +122,11 @@
     "whatsapp": "Send on WhatsApp",
     "waEn": "Dear {name}, MMGC has paid {amount} to your lender(s) for takeover {ref}. Please sign the acknowledgement at the branch.",
     "waTa": "அன்புள்ள {name}, டேக்ஓவர் {ref}க்காக MMGC உங்கள் கடன் வழங்குநருக்கு {amount} செலுத்தியுள்ளது. கிளையில் ஒப்புகையில் கையெழுத்திடவும்."
+  },
+  "backdate": {
+    "waiting": "Dated {date} — an OH must approve the date",
+    "approved": "Dated {date} (approved by an OH)",
+    "approve": "Approve the earlier date",
+    "approveYes": "Yes, the money left that day"
   }
 }

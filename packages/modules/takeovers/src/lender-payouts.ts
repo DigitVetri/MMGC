@@ -10,7 +10,7 @@ import {
   moneyAtRisk, sql, type DbOrTx, type Tx,
 } from '@mmgc/db';
 import { accountCode, overpayAllowed, prepareLenderPayoutInputSchema, checkLenderPayoutInputSchema, cancelLenderPayoutInputSchema,
-  recordLenderConfirmationInputSchema, recordTransferFailureInputSchema, takeoverSettingsSnapshotSchema, todayIST } from '@mmgc/domain';
+  recordLenderConfirmationInputSchema, recordTransferFailureInputSchema, takeoverSettingsSnapshotSchema, todayIST, daysBetween } from '@mmgc/domain';
 import { ensureBranchCashAccount, ensureTakeoverReceivableAccount, post, reverse } from '@mmgc/ledger';
 import {
   PAYMENT_PROOF_MAX_BYTES, PAYMENT_PROOF_MIME_TYPES, assertCashAllowed, assertKycVerifiedForPayout, assertSourceAvailable, payoutProofPrefix, safeFileName,
@@ -88,6 +88,13 @@ export async function prepareLenderPayout(db: DbOrTx, actor: Actor, input: unkno
     const [lender] = await tx.select().from(lenders).where(eq(lenders.id, x.lenderId));
     if (lender?.status !== 'ACTIVE') throw new ValidationError('This lender is not approved yet; an OH or MD must check it first.');
 
+    // DV 5.139: a payment dated back (the money left on an earlier day), at most backdateMaxDays; an OH approves it before the check.
+    const paidOn = v.paidOn && v.paidOn < todayIST() ? v.paidOn : null;
+    if (v.paidOn && v.paidOn > todayIST()) throw new ValidationError('The payment date cannot be in the future.', { paidOn: 'Not in the future' });
+    if (paidOn) {
+      const maxDays = (await getSetting(tx, 'takeover.operations')).backdateMaxDays;
+      if (daysBetween(paidOn, todayIST()) > maxDays) throw new ValidationError(`A payment may be dated at most ${maxDays} day(s) back (Settings).`, { paidOn: 'Too far back' });
+    }
     const snapshot = takeoverSettingsSnapshotSchema.parse(t.settingsSnapshot);
     const approved = lineApprovedPaise(x);
     const over = overpayAllowed(approved, amountPaise, snapshot.overpayTolerance);
@@ -129,7 +136,7 @@ export async function prepareLenderPayout(db: DbOrTx, actor: Actor, input: unkno
       const [p] = await tx.insert(payouts).values({
         requestId: r.id, purpose: 'TAKEOVER_LENDER', beneficiaryType: 'LENDER', customerId: t.customerId, beneficiaryName: lender.name, branchId: t.branchId,
         amountPaise, mode: v.mode, reference: v.mode === 'CASH' ? null : v.reference, sourceAccountId, beneficiaryLenderAccountId: lenderAccountId,
-        takeoverLenderLoanId: x.id, preparedBy: actor.staffId,
+        takeoverLenderLoanId: x.id, preparedBy: actor.staffId, businessDate: paidOn,
       }).returning({ id: payouts.id });
       payoutId = p!.id;
     } catch (e) {
@@ -189,6 +196,21 @@ async function lockPayout(tx: DbOrTx, payoutId: string) {
 }
 
 /** takeover.pay.check — payout PAID → TAKEOVER_PAYOUT posting → line paid → openMoneyAtRiskInTx / addMoneyAtRiskInTx → items → audit last. */
+/** requests.approve.oh — DV 5.139: an OH (not the preparer) approves a lender payment's earlier date. */
+export async function approveBackdatedPayout(db: DbOrTx, actor: Actor, input: unknown): Promise<void> {
+  const v = parseInput(z.object({ payoutId: z.uuid(), version: z.number().int().min(1) }), input);
+  await db.transaction(async (tx) => {
+    const p = await lockPayout(tx, v.payoutId);
+    assertCan(actor, 'requests.approve.oh', { branchId: p.branchId });
+    if (p.purpose !== 'TAKEOVER_LENDER' || p.status !== 'PREPARED' || !p.businessDate) throw new ConflictError('Only a prepared, back-dated lender payment needs this approval.');
+    if (p.version !== v.version) throw new StaleEditError();
+    if (p.backdateApprovedBy) throw new ConflictError('The date is already approved.');
+    assertDifferentPeople(p.preparedBy, actor.staffId, 'prepare a back-dated payment and approve its date');
+    await tx.update(payouts).set({ backdateApprovedBy: actor.staffId, version: p.version + 1 }).where(eq(payouts.id, p.id));
+    await recordAudit(tx, { actorStaffId: actor.staffId, action: 'takeover.payout_backdate_approved', entityType: 'payout', entityId: p.id, after: { businessDate: p.businessDate }, ip: actor.ip });
+  });
+}
+
 export async function checkLenderPayout(db: DbOrTx, actor: Actor, input: unknown): Promise<{ payoutId: string; ledgerTransactionId: string; moneyAtRiskId: string }> {
   assertCan(actor, 'takeover.pay.check');
   const v = parseInput(checkLenderPayoutInputSchema, input);
@@ -209,7 +231,9 @@ export async function checkLenderPayout(db: DbOrTx, actor: Actor, input: unknown
     }
     await assertKycVerifiedForPayout(tx, t.customerId);
     const now = new Date();
-    await assertBeforeCutoff(tx, now);
+    // DV 5.139: a back-dated payment needs its OH approval; the day's cut-off is for today's payments only.
+    if (p.businessDate && !p.backdateApprovedBy) throw new ValidationError(`This payment is dated ${p.businessDate}; an OH must approve the date before it is checked.`);
+    if (!p.businessDate) await assertBeforeCutoff(tx, now);
     await assertCashAllowed(tx, p.amountPaise, p.mode);
     const [src] = await tx.select().from(ledgerAccounts).where(eq(ledgerAccounts.id, p.sourceAccountId));
     if (!src) throw new NotFoundError('The paying account was not found.');
@@ -218,7 +242,7 @@ export async function checkLenderPayout(db: DbOrTx, actor: Actor, input: unknown
     const [c] = await tx.select({ id: concerns.id, code: concerns.code }).from(concerns).where(eq(concerns.id, t.concernId));
     const receivable = await ensureTakeoverReceivableAccount(tx, { concernId: c!.id, concernCode: c!.code });
     const posted = await post(tx, actor, {
-      kind: 'TAKEOVER_PAYOUT', businessDate: todayIST(now), narration: `Takeover ${t.ref}: lender loan ${x.lineNo} paid`, branchId: t.branchId, concernId: c!.id,
+      kind: 'TAKEOVER_PAYOUT', businessDate: p.businessDate ?? todayIST(now), narration: `Takeover ${t.ref}: lender loan ${x.lineNo} paid`, branchId: t.branchId, concernId: c!.id,
       loanId: null, takeoverId: t.id, source: { type: 'payout', id: p.id },
       entries: [
         { accountCode: receivable.code, side: 'DR', amountPaise: p.amountPaise, loanId: null, memo: null },
@@ -342,7 +366,7 @@ export async function listLenderPayouts(db: DbOrTx, actor: Actor, takeoverId: st
   return db.select({
     id: payouts.id, lenderLoanId: payouts.takeoverLenderLoanId, status: payouts.status, mode: payouts.mode, amountPaise: payouts.amountPaise, reference: payouts.reference,
     proofDocumentId: payouts.proofDocumentId, preparedBy: payouts.preparedBy, checkedBy: payouts.checkedBy, preparedAt: payouts.preparedAt, cancelReason: payouts.cancelReason,
-    sourceName: ledgerAccounts.name, sourceLast4: ledgerAccounts.bankAccountLast4, version: payouts.version,
+    sourceName: ledgerAccounts.name, sourceLast4: ledgerAccounts.bankAccountLast4, version: payouts.version, businessDate: payouts.businessDate, backdateApprovedBy: payouts.backdateApprovedBy,
   }).from(payouts).innerJoin(takeoverLenderLoans, eq(takeoverLenderLoans.id, payouts.takeoverLenderLoanId))
     .innerJoin(ledgerAccounts, eq(ledgerAccounts.id, payouts.sourceAccountId))
     .where(and(eq(takeoverLenderLoans.takeoverId, takeoverId), eq(payouts.purpose, 'TAKEOVER_LENDER'))).orderBy(asc(payouts.preparedAt));

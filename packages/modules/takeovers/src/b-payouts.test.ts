@@ -3,9 +3,9 @@
 // from bank Y → Accounts 2 checks → TAKEOVER_PAYOUT posted, money at risk opened, takeover PAID; the hourly watch
 // escalates once per level; the tile counts it.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { customers, documents, eq, goldRates, moneyAtRisk, payouts, requests, takeovers } from '@mmgc/db';
+import { customers, documents, eq, goldRates, moneyAtRisk, payouts, requests, sql, takeovers } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
-import { TAKEOVER_OPERATIONS_DV, todayIST } from '@mmgc/domain';
+import { TAKEOVER_OPERATIONS_DV, addDays, todayIST } from '@mmgc/domain';
 import { addBankAccount } from '@mmgc/ledger';
 import { TwoPersonViolation, ValidationError, updateSetting } from '@mmgc/platform';
 import { makeStaff, seedConcern, saveStage5TestSettings, type TestStaff } from '@mmgc/platform/testing';
@@ -13,7 +13,7 @@ import { addLender, approveLender } from './lenders';
 import { recordLenderAccount, verifyLenderAccount } from './lender-accounts';
 import { addLenderLoan, getTakeover, startTakeover, submitTakeover } from './takeover';
 import { decideTakeoverLines, takeoverApprovalSummary } from './approval-summary';
-import { approvedOverpayPaise, cancelLenderPayout, checkLenderPayout, prepareLenderPayout } from './lender-payouts';
+import { approveBackdatedPayout, approvedOverpayPaise, cancelLenderPayout, checkLenderPayout, prepareLenderPayout } from './lender-payouts';
 import { requestOverpayApproval } from './shortfall';
 import { decideStep } from '@mmgc/workflow';
 import { setBankAccountUnavailable } from './bank-accounts';
@@ -71,8 +71,8 @@ describe('track B main path', () => {
 
     const x = await addBankAccount(t.db, md.actor, { name: 'Bank X', bankName: 'SBI', last4: '1111' });
     const y = await addBankAccount(t.db, md.actor, { name: 'Bank Y', bankName: 'HDFC', last4: '2222' });
-    const prep = (sourceAccountId: string, reference: string) => prepareLenderPayout(t.db, acc1.actor, {
-      lenderLoanId: l1.lenderLoanId, mode: 'BANK', sourceAccountId, lenderAccountId, amountPaise: '5050000', reference,
+    const prep = (sourceAccountId: string, reference: string, paidOn: string | null = null) => prepareLenderPayout(t.db, acc1.actor, {
+      lenderLoanId: l1.lenderLoanId, mode: 'BANK', sourceAccountId, lenderAccountId, amountPaise: '5050000', reference, paidOn,
     });
     // Overpay above the tolerance (lower of ₹1,000 / 1 %) is refused.
     await expect(prepareLenderPayout(t.db, acc1.actor, { lenderLoanId: l1.lenderLoanId, mode: 'BANK', sourceAccountId: x.id, lenderAccountId, amountPaise: '5100501', reference: 'U0' }))
@@ -96,15 +96,21 @@ describe('track B main path', () => {
     await expect(checkLenderPayout(t.db, acc2.actor, { payoutId: first.payoutId, version: 1 })).rejects.toBeInstanceOf(ValidationError);
     await cancelLenderPayout(t.db, acc1.actor, { payoutId: first.payoutId, version: 1, reason: 'Bank X frozen' });
     await expect(prep(x.id, 'UTR-X-2')).rejects.toBeInstanceOf(ValidationError);
-    const second = await prep(y.id, 'UTR-Y-1');
+    // DV 5.139: dated back at most backdateMaxDays (1); an OH approves the date before the check.
+    await expect(prep(y.id, 'UTR-Y-0', addDays(todayIST(), -3))).rejects.toThrow('at most');
+    const second = await prep(y.id, 'UTR-Y-1', addDays(todayIST(), -1));
 
     // The preparer's proof (stored directly here; the upload route is covered by the web layer).
     const [p] = await t.db.select().from(payouts).where(eq(payouts.id, second.payoutId));
     const [doc] = await t.db.insert(documents).values({ customerId: c!.id, type: 'PAYMENT_PROOF', category: 'PAYMENT', s3Key: `vault/customers/${c!.id}/payout-proofs/${p!.requestId}/${crypto.randomUUID()}.png`, sha256: crypto.randomUUID().replace(/-/g, '').padEnd(64, '0'), mime: 'image/png', sizeBytes: 10, uploadedBy: acc1.id }).returning();
     await t.db.update(payouts).set({ proofDocumentId: doc!.id, version: 2 }).where(eq(payouts.id, second.payoutId));
 
-    await expect(checkLenderPayout(t.db, acc1.actor, { payoutId: second.payoutId, version: 2 })).rejects.toBeInstanceOf(TwoPersonViolation);
-    const done = await checkLenderPayout(t.db, acc2.actor, { payoutId: second.payoutId, version: 2 });
+    await expect(checkLenderPayout(t.db, acc2.actor, { payoutId: second.payoutId, version: 2 })).rejects.toThrow('OH must approve');
+    await expect(approveBackdatedPayout(t.db, acc2.actor, { payoutId: second.payoutId, version: 2 })).rejects.toThrow();
+    await approveBackdatedPayout(t.db, oh.actor, { payoutId: second.payoutId, version: 2 });
+    await expect(checkLenderPayout(t.db, acc1.actor, { payoutId: second.payoutId, version: 3 })).rejects.toBeInstanceOf(TwoPersonViolation);
+    const done = await checkLenderPayout(t.db, acc2.actor, { payoutId: second.payoutId, version: 3 });
+    expect((await t.db.execute(sql`SELECT business_date::text AS d FROM ledger_transactions WHERE source_type = 'payout' AND source_id = ${second.payoutId}`)).rows[0]).toEqual({ d: addDays(todayIST(), -1) });
     const [m] = await t.db.select().from(moneyAtRisk).where(eq(moneyAtRisk.takeoverId, takeoverId));
     expect(m!.id).toBe(done.moneyAtRiskId);
     expect(m!.amountPaise).toBe(5_050_000n);

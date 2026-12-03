@@ -13,7 +13,7 @@ import { IDEMPOTENCY_FIELD, newIdempotencyKey } from '@/lib/idempotency';
 import { Result } from '@/components/takeover-forms';
 import {
   bankAccountUnavailableAction, cancelLenderPayoutAction, checkLenderPayoutAction, decideTakeoverAction, lenderConfirmedAction, prepareLenderPayoutAction,
-  overpayApprovalAction, transferFailedAction,
+  approveBackdateAction, overpayApprovalAction, transferFailedAction,
 } from './actions';
 
 export function DecideTakeover({ requestId, version, lines }: { requestId: string; version: number; lines: { id: string; label: string }[] }) {
@@ -87,6 +87,7 @@ export function PreparePayout({ takeoverId, lenderLoanId, amountRupees, modes, b
           {mode !== 'CASH' && (
             <Field label={t('reference')} htmlFor={`pu-${id}`} error={fe.reference}><Input id={`pu-${id}`} name="reference" required maxLength={64} autoComplete="off" /></Field>
           )}
+          <Field label={t('paidOn')} htmlFor={`pd-${id}`} hint={t('paidOnHint')} error={fe.paidOn}><Input id={`pd-${id}`} name="paidOn" type="date" /></Field>
         </>
       )}
     </ActionForm>
@@ -151,6 +152,11 @@ export function OverpayApproval({ takeoverId, lenderLoanId }: { takeoverId: stri
       </ActionForm>
     </details>
   );
+}
+
+export function ApproveBackdate({ takeoverId, payoutId, version }: { takeoverId: string; payoutId: string; version: number }) {
+  const t = useTranslations('takeoverPayouts');
+  return <ConfirmForm action={approveBackdateAction} hidden={{ takeoverId, payoutId, version: String(version) }} label={t('backdate.approve')} confirmLabel={t('backdate.approveYes')} resetKey={payoutId} />;
 }
 
 export function TransferFailed({ takeoverId, payoutId }: { takeoverId: string; payoutId: string }) {

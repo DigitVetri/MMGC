@@ -6,7 +6,7 @@ import { getTranslations } from 'next-intl/server';
 import { parseRupees } from '@mmgc/domain';
 import { ValidationError } from '@mmgc/platform';
 import {
-  cancelLenderPayout, checkLenderPayout, decideTakeoverLines, prepareLenderPayout, recordLenderConfirmation, recordTransferFailure, requestOverpayApproval, setBankAccountUnavailable,
+  approveBackdatedPayout, cancelLenderPayout, checkLenderPayout, decideTakeoverLines, prepareLenderPayout, recordLenderConfirmation, recordTransferFailure, requestOverpayApproval, setBankAccountUnavailable,
 } from '@mmgc/takeovers';
 import type { ActionState } from '@/lib/action-state';
 import { gatedAction, int, str } from '@/server/action';
@@ -32,7 +32,7 @@ export async function prepareLenderPayoutAction(_p: ActionState, fd: FormData): 
     const mode = str(fd, 'mode');
     await prepareLenderPayout(db, u.actor, {
       lenderLoanId: str(fd, 'lenderLoanId'), mode, sourceAccountId: str(fd, 'sourceAccountId'), lenderAccountId: mode === 'CASH' ? null : opt(fd, 'lenderAccountId'),
-      amountPaise, reference: mode === 'CASH' ? null : opt(fd, 'reference'),
+      amountPaise, reference: mode === 'CASH' ? null : opt(fd, 'reference'), paidOn: opt(fd, 'paidOn'),
     });
     refresh(str(fd, 'takeoverId'));
     return msg('prepared');
@@ -46,6 +46,14 @@ export async function overpayApprovalAction(_p: ActionState, fd: FormData): Prom
     const r = await requestOverpayApproval(db, u.actor, { lenderLoanId: str(fd, 'lenderLoanId'), dayFigurePaise, reason: str(fd, 'reason') });
     refresh(str(fd, 'takeoverId'));
     return { message: (await getTranslations('takeoverPayouts'))('done.overpayRequested', { ref: r.ref }) };
+  });
+}
+
+export async function approveBackdateAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: 'requests.approve.oh', idempotency: { form: fd, action: 'takeover.payout.backdate' } }, async (u, db) => {
+    await approveBackdatedPayout(db, u.actor, { payoutId: str(fd, 'payoutId'), version: int(fd, 'version') });
+    refresh(str(fd, 'takeoverId'));
+    return msg('backdateApproved');
   });
 }
 

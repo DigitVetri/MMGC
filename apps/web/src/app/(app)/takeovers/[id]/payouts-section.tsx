@@ -11,7 +11,7 @@ import { Badge, Card, CardBody, CardHeader, buttonClass } from '@mmgc/ui';
 import { getDocumentContact, whatsAppLink } from '@mmgc/kyc';
 import { documentFileUrl } from '@/server/documents';
 import { getDb } from '@/server/db';
-import { CancelPayout, CheckPayout, LenderConfirmed, OverpayApproval, PayoutProof, PreparePayout, TransferFailed } from '../_b/views';
+import { ApproveBackdate, CancelPayout, CheckPayout, LenderConfirmed, OverpayApproval, PayoutProof, PreparePayout, TransferFailed } from '../_b/views';
 
 export async function PayoutsSection({ actor, takeoverId }: { actor: Actor; takeoverId: string }) {
   const db = getDb();
@@ -77,6 +77,12 @@ export async function PayoutsSection({ actor, takeoverId }: { actor: Actor; take
                 <div className="space-y-2 text-sm">
                   <p>{t('preparedLine', { amount: formatINR(prepared.amountPaise), mode: prepared.mode, source: `${prepared.sourceName}${prepared.sourceLast4 ? ` ···${prepared.sourceLast4}` : ''}` })}
                     {prepared.reference ? ` · UTR ${prepared.reference}` : ''}</p>
+                  {prepared.businessDate && (
+                    <p>
+                      <Badge tone={prepared.backdateApprovedBy ? 'ok' : 'warn'}>{t(prepared.backdateApprovedBy ? 'backdate.approved' : 'backdate.waiting', { date: prepared.businessDate })}</Badge>
+                      {!prepared.backdateApprovedBy && prepared.preparedBy !== actor.staffId && can(actor, 'requests.approve.oh', { branchId: tk.branchId }) && <ApproveBackdate takeoverId={tk.id} payoutId={prepared.id} version={prepared.version} />}
+                    </p>
+                  )}
                   {prepared.mode !== 'CASH' && <Badge tone={prepared.proofDocumentId ? 'ok' : 'warn'}>{prepared.proofDocumentId ? t('proofAttached') : t('proofMissing')}</Badge>}
                   {prepared.preparedBy === actor.staffId && prepared.mode !== 'CASH' && <PayoutProof payoutId={prepared.id} version={prepared.version} />}
                   {mayCheck && prepared.preparedBy !== actor.staffId && <CheckPayout takeoverId={tk.id} payoutId={prepared.id} version={prepared.version} />}

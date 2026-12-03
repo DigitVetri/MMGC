@@ -473,6 +473,8 @@ export const recordEnquiryInputSchema = z.object({
 // B — approval summary, lender payouts, money at risk
 export const prepareLenderPayoutInputSchema = z.object({
   lenderLoanId: uuid, mode: z.enum(['BANK', 'UPI', 'CASH']), sourceAccountId: uuid, lenderAccountId: uuid.nullable(), amountPaise: positivePaise, reference: z.string().trim().max(64).nullable(),
+  /** DV 5.139: the day the money left, when earlier than today (up to takeover.operations.backdateMaxDays back; an OH approves it). */
+  paidOn: isoDate.nullable().default(null),
 });
 export const checkLenderPayoutInputSchema = z.object({ payoutId: uuid, version: z.number().int().min(1) });
 export const cancelLenderPayoutInputSchema = z.object({ payoutId: uuid, version: z.number().int().min(1), reason: note });
