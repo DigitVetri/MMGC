@@ -84,7 +84,9 @@ export function topUpAddendumValues(data: TopUpAddendumData, opts: RenderOptions
     companyName: branding.companyName, companyLegalName: branding.companyLegalName, companyAddress: branding.companyAddress, branchName: data.branchName,
     customerName: data.customer.name, customerCid: data.customer.cid, loanNo: data.loan.subHead, topUpDate: pdfDate(data.topUpDate),
     topUpAmount: pdfMoney(data.topUpPaise), topUpAmountInWords: amountInWords(data.topUpPaise),
-    interestDeducted: pdfMoney(data.interestDeductedPaise + data.penalDeductedPaise),
+    // M2 m-B5: the interest alone (penal has its own placeholder); the net paid to the customer too.
+    interestDeducted: pdfMoney(data.interestDeductedPaise), penalDeducted: pdfMoney(data.penalDeductedPaise),
+    netPayout: pdfMoney(data.netPayoutPaise), netPayoutInWords: amountInWords(data.netPayoutPaise),
     principalBefore: pdfMoney(data.principalBeforePaise), principalAfter: pdfMoney(data.principalAfterPaise),
     goldRateDate: pdfDate(data.goldRateDate), eligibleAmount: pdfMoney(data.eligiblePaise), schemeTerms: termsOf(data).join(' '),
   };
