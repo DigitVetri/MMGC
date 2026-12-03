@@ -514,6 +514,11 @@ export async function quoteForeclosure(db: DbOrTx, actor: Actor, input: unknown)
 /** Which instalments are overdue does not depend on the late-charge rule (so a rule still TBC never hides an overdue EMI). */
 const withoutLateCharge = (s: EmiLoanState): EmiSchemeConfig => ({ ...s.config, lateCharge: { kind: 'NONE' } });
 
+/** m-E6: a loan the overdue list / job cannot read is skipped and logged (the error's name only — no personal data). */
+function skippedLoan(where: string, e: unknown): void {
+  console.error(`[${where}] loan skipped`, { name: e instanceof Error ? e.name : typeof e });
+}
+
 async function openEmiLoanIds(db: DbOrTx, scope: string | null): Promise<string[]> {
   const rows = await db.selectDistinct({ id: loans.id }).from(loans)
     .innerJoin(emiSchedules, eq(emiSchedules.loanId, loans.id))
@@ -526,8 +531,15 @@ async function openEmiLoanIds(db: DbOrTx, scope: string | null): Promise<string[
 async function overdueRows(db: DbOrTx, scope: string | null, asOf: string): Promise<(EmiOverdueRow & { overdue: EmiDues['overdue']; branchId: string })[]> {
   const out: (EmiOverdueRow & { overdue: EmiDues['overdue']; branchId: string })[] = [];
   for (const id of await openEmiLoanIds(db, scope)) {
-    const s = await loadEmiLoan(db, id);
-    const d = emiDues(s.schedule, s.payments, s.fees, asOf, withoutLateCharge(s));
+    let s: EmiLoanState;
+    let d: EmiDues;
+    try {
+      s = await loadEmiLoan(db, id);
+      d = emiDues(s.schedule, s.payments, s.fees, asOf, withoutLateCharge(s));
+    } catch (e) {
+      skippedLoan('emi-overdue list', e); // m-E6: one unreadable loan never fails the list
+      continue;
+    }
     const late = d.overdue.filter((o) => o.daysPastDue > 0);
     if (late.length === 0) continue;
     const [c] = await db.select({ cid: customers.cid, name: customers.fullName }).from(customers).where(eq(customers.id, s.customerId));
@@ -558,8 +570,15 @@ export async function runEmiOverdue(db: DbOrTx, now: Date = new Date()): Promise
   const asOf = todayIST(now);
   let raised = 0;
   for (const id of await openEmiLoanIds(db, null)) {
-    const s = await loadEmiLoan(db, id);
-    const d = emiDues(s.schedule, s.payments, s.fees, asOf, withoutLateCharge(s));
+    let s: EmiLoanState;
+    let d: EmiDues;
+    try {
+      s = await loadEmiLoan(db, id);
+      d = emiDues(s.schedule, s.payments, s.fees, asOf, withoutLateCharge(s));
+    } catch (e) {
+      skippedLoan('emi-overdue job', e); // m-E6: one unreadable loan never fails the job
+      continue;
+    }
     const late = new Map(d.overdue.filter((o) => o.daysPastDue > 0).map((o) => [o.no, o]));
     for (const r of s.schedule) {
       if (r.dueDate >= asOf) break;
