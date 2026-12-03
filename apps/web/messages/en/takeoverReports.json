@@ -73,5 +73,11 @@
     "rejected": "Rejected."
   },
   "counter": "Counter",
-  "locker": "Locker"
+  "locker": "Locker",
+  "drillTitle": "The {count} takeover(s) behind this figure",
+  "drillClose": "Close the list",
+  "ref": "Takeover",
+  "customer": "Customer",
+  "status": "Status",
+  "raisedOn": "Raised on"
 }

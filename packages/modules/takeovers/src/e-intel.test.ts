@@ -10,7 +10,7 @@ import { ForbiddenError, ValidationError, newDeviceId } from '@mmgc/platform';
 import { makeStaff, seedConcern, saveStage5TestSettings, type TestStaff } from '@mmgc/platform/testing';
 import { addLender, approveLender } from './lenders';
 import { confirmOpeningTakeover, listOpeningTakeovers, recordOpeningTakeover, rejectOpeningTakeover } from './openings';
-import { takeoverIntelligence } from './intelligence';
+import { intelligenceTakeovers, takeoverIntelligence } from './intelligence';
 import { exportTakeoverIntelligence } from './intelligence-export';
 import './index';
 
@@ -65,6 +65,11 @@ describe('track E', () => {
     expect(r.byLender).toEqual([expect.objectContaining({ lenderName: 'Old Bank', takeovers: 1, amountPaise: 5_000_000n, loanPerGramPaise: 333_333n })]);
     expect(r.takeoverToLoanBps).toBe(0);
     expect(r.enquiryToTakeoverBps).toBe(10_000);
+    // Drill-down: the takeovers behind the lender's count (and nothing for an unknown key or another month).
+    const drilled = await intelligenceTakeovers(t.db, md.actor, {}, { by: 'LENDER', key: lenderId });
+    expect(drilled).toEqual([expect.objectContaining({ amountPaise: 5_000_000n, customerName: 'Open One' })]);
+    expect(await intelligenceTakeovers(t.db, md.actor, {}, { by: 'MONTH', key: '1999-01' })).toEqual([]);
+    expect(await intelligenceTakeovers(t.db, md.actor, {}, { by: 'BRANCH', key: 'not-a-uuid' })).toEqual([]);
     await expect(takeoverIntelligence(t.db, ops.actor, {})).rejects.toBeInstanceOf(ForbiddenError);
     const x = await exportTakeoverIntelligence(t.db, md.actor, {});
     expect(x.bytes.byteLength).toBeGreaterThan(1000);
