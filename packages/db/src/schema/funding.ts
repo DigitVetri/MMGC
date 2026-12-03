@@ -4,7 +4,7 @@ import { sql } from 'drizzle-orm';
 import { bigint, boolean, check, date, index, integer, jsonb, pgEnum, pgTable, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import {
   INSTITUTION_FLAGS, INSTITUTION_STATUSES, INSTITUTION_TYPES, IPM_MEMBER_STATUSES, MARGIN_CALL_OPTIONS, PLEDGE_DUE_PLANS, PLEDGE_EVENT_KINDS, PLEDGE_INTEREST_METHODS,
-  IPM_STATEMENT_STATUSES, PLEDGE_CHANGE_KINDS, PLEDGE_COMPLAINT_KINDS, PLEDGE_COMPLAINT_STATUSES, PLEDGE_NOTICE_KINDS, PLEDGE_NOTICE_STATUSES, PLEDGE_OPENING_STATUSES, PLEDGE_RATE_SOURCES, PLEDGE_STATUSES,
+  IPM_STATEMENT_STATUSES, OPTIMISER_RECOMMENDATION_KINDS, OPTIMISER_RECOMMENDATION_STATUSES, PLEDGE_CHANGE_KINDS, PLEDGE_COMPLAINT_KINDS, PLEDGE_COMPLAINT_STATUSES, PLEDGE_NOTICE_KINDS, PLEDGE_NOTICE_STATUSES, PLEDGE_OPENING_STATUSES, PLEDGE_RATE_SOURCES, PLEDGE_STATUSES,
 } from '@mmgc/domain';
 import { customers } from './customers';
 import { custodyHandovers } from './custody';
@@ -31,6 +31,8 @@ export const pledgeChangeKindEnum = pgEnum('pledge_change_kind', PLEDGE_CHANGE_K
 export const pledgeComplaintKindEnum = pgEnum('pledge_complaint_kind', PLEDGE_COMPLAINT_KINDS);
 export const pledgeComplaintStatusEnum = pgEnum('pledge_complaint_status', PLEDGE_COMPLAINT_STATUSES);
 export const ipmStatementStatusEnum = pgEnum('ipm_statement_status', IPM_STATEMENT_STATUSES);
+export const optimiserRecKindEnum = pgEnum('optimiser_rec_kind', OPTIMISER_RECOMMENDATION_KINDS);
+export const optimiserRecStatusEnum = pgEnum('optimiser_rec_status', OPTIMISER_RECOMMENDATION_STATUSES);
 
 const ts = (name: string) => timestamp(name, { withTimezone: true, mode: 'date' });
 const paise = (name: string) => bigint(name, { mode: 'bigint' });
@@ -664,5 +666,39 @@ export const ipmMemberStatements = pgTable(
       AND (${t.status} IN ('CONFIRMED', 'DISPUTED')) = (${t.answeredBy} IS NOT NULL AND ${t.answeredAt} IS NOT NULL)
       AND (${t.status} <> 'CONFIRMED' OR ${t.signedFileKey} IS NOT NULL)
       AND (${t.status} <> 'DISPUTED' OR length(trim(coalesce(${t.note}, ''))) >= 3)`),
+  ],
+);
+
+/**
+ * Stage 7 · C (DV 7.160–7.165): the morning's release / move recommendations. The figures never change; an OPEN one is
+ * dismissed with a reason (the saving lost is reported monthly), done (the pledge was released / moved) or superseded
+ * by a later morning's. At most one OPEN per pledge and kind (DB).
+ */
+export const optimiserRecommendations = pgTable(
+  'optimiser_recommendations',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    runDate: date('run_date', { mode: 'string' }).notNull(),
+    kind: optimiserRecKindEnum('kind').notNull(),
+    pledgeId: uuid('pledge_id').notNull().references(() => pledges.id),
+    toInstitutionBranchId: uuid('to_institution_branch_id').references(() => institutionBranches.id),
+    rateBps: integer('rate_bps').notNull(),
+    toRateBps: integer('to_rate_bps'),
+    monthlySavingPaise: paise('monthly_saving_paise').notNull(),
+    cashNeededPaise: paise('cash_needed_paise').notNull(),
+    status: optimiserRecStatusEnum('status').notNull().default('OPEN'),
+    dismissedBy: uuid('dismissed_by').references(() => staff.id),
+    dismissedAt: ts('dismissed_at'),
+    dismissReason: text('dismiss_reason'),
+    closedAt: ts('closed_at'),
+    createdAt: ts('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('optimiser_recommendations_open_uq').on(t.pledgeId, t.kind).where(sql`${t.status} = 'OPEN'`),
+    index('optimiser_recommendations_run_idx').on(t.runDate),
+    check('optimiser_recommendations_move', sql`(${t.kind} = 'MOVE') = (${t.toInstitutionBranchId} IS NOT NULL AND ${t.toRateBps} IS NOT NULL)`),
+    check('optimiser_recommendations_money', sql`${t.cashNeededPaise} >= 0`),
+    check('optimiser_recommendations_dismissed', sql`(${t.status} = 'DISMISSED') = (${t.dismissedBy} IS NOT NULL AND ${t.dismissedAt} IS NOT NULL AND length(trim(coalesce(${t.dismissReason}, ''))) >= 3)
+      AND (${t.status} IN ('DONE', 'SUPERSEDED')) = (${t.closedAt} IS NOT NULL)`),
   ],
 );

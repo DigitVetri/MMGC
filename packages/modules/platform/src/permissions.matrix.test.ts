@@ -144,6 +144,7 @@ const EXPECTED: Record<Permission, readonly Role[]> = {
   'pledges.notice.decide': ['MD'],
   'pledges.opening.differences': ['OH'],
   'pledges.opening.signoff': ['MD'],
+  'pledges.optimiser': ['BANKER', 'OH', 'MD'],
   'ipm.manage': ['BANKER'],
   'ipm.stop': ['MD', 'OH'],
   'ipm.kyc.verify': ['COMPLIANCE'],

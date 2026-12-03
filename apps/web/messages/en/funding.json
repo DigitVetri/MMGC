@@ -35,7 +35,8 @@
     "pledgeComplaintToResolve": "Record how the complaint on pledge {ref} ended",
     "ipmStatementToSend": "Send IPM member {ref} the statement of pledges in their name (to {date})",
     "ipmStatementToConfirm": "Get IPM member {ref}'s signed statement (to {date}) back",
-    "ipmStatementDisputed": "IPM member {ref} disputes the statement of pledges in their name (to {date})"
+    "ipmStatementDisputed": "IPM member {ref} disputes the statement of pledges in their name (to {date})",
+    "optimiserRecommendations": "New pledge release / move recommendations ({date})"
   },
   "files": {
     "failed": "The file could not be saved. Try again.",
@@ -121,7 +122,17 @@
     "memberStatement_OFF": "Not sent",
     "aiReadReceipts": "AI reads pledge receipts",
     "aiReadReceipts_true": "On (the Banker checks every figure)",
-    "aiReadReceipts_false": "Off (staff type every figure)"
+    "aiReadReceipts_false": "Off (staff type every figure)",
+    "optBuffer": "Buffer on the amount needed (%)",
+    "optUnknown": "Value where an institution has no rate (% of ours)",
+    "optSoon": "Loans closing within (days) left out",
+    "optPlans": "Plans shown",
+    "optMinSaving": "Smallest saving worth a release or move (₹ a month)",
+    "optKeep": "Money to keep in the bank (₹)",
+    "optKeepHint": "For an MD to set — leave empty until it is set (no early releases are recommended until then).",
+    "suggestMoves": "Suggest moving pledges to a cheaper institution",
+    "suggestMoves_true": "Yes",
+    "suggestMoves_false": "No"
   },
   "members": {
     "title": "IPM members",
@@ -399,7 +410,8 @@
     "colStatus": "Status",
     "openOnly": "Open pledges",
     "all": "All pledges",
-    "opening": "Pledges running at go-live"
+    "opening": "Pledges running at go-live",
+    "optimiser": "Optimiser: raise funds, release or move"
   },
   "pledgeStatus": {
     "DRAFT": "Waiting for approval",
@@ -615,7 +627,8 @@
     "aiDone": "Filled from the receipt. Check every figure against the receipt before saving.",
     "aiCheck": "AI not sure: check this",
     "aiNotRead": "AI could not read this: type it",
-    "aiFailed": "The AI could not read this receipt. Type the figures."
+    "aiFailed": "The AI could not read this receipt. Type the figures.",
+    "fromPlan": "Filled in from the optimiser's plan. Check the gold, the amount and the tenure, then propose."
   },
   "pledgeSummary": {
     "title": "Pledge",
@@ -734,5 +747,43 @@
     "waDue": "due {date}",
     "waTotal": "Total: {total}",
     "waAsk": "Please check and sign the printed statement when we bring it. Tell us at once if anything is not right."
+  },
+  "optimiser": {
+    "title": "Pledge optimiser",
+    "subtitle": "Which gold to pledge, with whom and where, at the lowest cost — and which pledges to release or move first.",
+    "askTitle": "Raise funds",
+    "amount": "Amount needed (₹)",
+    "days": "Needed for (days)",
+    "plan": "Show plans",
+    "askError": "Enter the amount in rupees.",
+    "rulesLine": "Plans add a {buffer} % buffer, value gold an institution has no rate for at {unknown} % of ours, and leave out loans closing within {soon} days where they can (Settings).",
+    "noPlan": "No plan raises {target}. What stops it:",
+    "target": "To raise: {target} (with the buffer).",
+    "best": "Best plan",
+    "alternative": "Alternative {n}",
+    "costBadge": "cost {cost}",
+    "why": "Cost {cost} (interest for the days needed plus charges) · {soon} loans likely to close soon · {pledges} pledges · {avoid} with institutions marked to avoid.",
+    "pledgeLine": "{amount} through {member} with {institution} at {pct} % for {days} days (cost {cost})",
+    "pref_PREFERRED": "preferred",
+    "pref_AVOID": "avoid",
+    "stock": "MMGC stock",
+    "usePledge": "Propose this pledge",
+    "recsTitle": "Release and move recommendations (each morning)",
+    "reserveNotSet": "The money to keep in the bank is not set (Settings: optimiser), so only customers' closings and moves are recommended.",
+    "reserveLine": "Money above {keep} in the bank counts as spare; a saving under {min} a month is not recommended.",
+    "noRecs": "Nothing to recommend this morning.",
+    "releaseLine": "{cash} spare — release pledge {ref} at {pct} % to save about {saving} a month.",
+    "closingLine": "A customer is closing: release pledge {ref} at {pct} % ({cash}); saves about {saving} a month.",
+    "moveLine": "Move pledge {ref} from {institution} ({pct} %) to {to} ({toPct} %) to save about {saving} a month.",
+    "open": "Open the pledge",
+    "since": "Recommended on {date}",
+    "dismiss": "Not acting on it",
+    "dismissSubmit": "Dismiss with this reason",
+    "dismissReason": "Why it is not acted on",
+    "dismissed": "Dismissed.",
+    "lost": "Saving given up this month by dismissed recommendations: {amount} a month ({n})",
+    "kind_CLOSING_RELEASE": "closing release",
+    "kind_RELEASE": "release",
+    "kind_MOVE": "move"
   }
 }

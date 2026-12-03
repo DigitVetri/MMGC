@@ -2,7 +2,7 @@
 // member per due date.
 import type PgBoss from 'pg-boss';
 import type { Db } from '@mmgc/db';
-import { raiseIpmReviewDueItems, runIpmMemberStatements, runPledgeAccrual, runPledgeDueWatch } from '@mmgc/funding';
+import { raiseIpmReviewDueItems, runIpmMemberStatements, runOptimiserRefresh, runPledgeAccrual, runPledgeDueWatch } from '@mmgc/funding';
 
 export interface FundingJob {
   name: string;
@@ -20,4 +20,6 @@ export const FUNDING_JOBS: readonly FundingJob[] = [
   { name: 'pledge-due-watch', cron: '25 * * * *', queue: { retryLimit: 1, retryDelay: 300, expireInSeconds: 1800 }, run: (db) => runPledgeDueWatch(db) },
   // B2d: on the 1st (and again on the 2nd in case the 1st failed), each IPM member's statement for the period just ended.
   { name: 'ipm-member-statements', cron: '40 7 1,2 * *', queue: { retryLimit: 2, retryDelay: 900, expireInSeconds: 1800 }, run: (db) => runIpmMemberStatements(db) },
+  // C (DV 7.164): every morning, the release / move recommendations for the live pledges.
+  { name: 'optimiser-refresh', cron: '45 6 * * *', queue: { retryLimit: 1, retryDelay: 600, expireInSeconds: 1800 }, run: (db) => runOptimiserRefresh(db) },
 ];

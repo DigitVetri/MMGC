@@ -8,7 +8,7 @@ import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { addDays, custodyPhotoS3Key, ipmStatementPeriod, todayIST, type RateCardTerms } from '@mmgc/domain';
 import { custodyConsistencyViolations, receiveHandover, startHandover } from '@mmgc/custody';
 import { bookedLoan, setupPaymentsWorld, trialBalanceZero, type PaymentsWorld } from '@mmgc/lending/testing/payments-world';
-import { ForbiddenError, newDeviceId, updateSetting, type Actor } from '@mmgc/platform';
+import { ForbiddenError, completeActionItemsByDedupeKey, createActionItem, newDeviceId, updateSetting, type Actor } from '@mmgc/platform';
 import { makeStaff, type TestStaff } from '@mmgc/platform/testing';
 import { decideStep, getRequest } from '@mmgc/workflow';
 import {
@@ -16,7 +16,7 @@ import {
   approvePledgeComplaintLetter, confirmPartReleasePayment, confirmPledgeMoney, confirmPledgeReceipt, confirmPledgeReleasePayment, confirmPledgeRenewal, createIpmMember,
   decideRateCard, getPledge, proposeInstitution, proposePledge, proposeRateCard, raiseIpmMemberChange, raisePledgeComplaint, recordPartReleasePayment, recordPledgeReceipt,
   recordPledgeReleasePayment, recordPledgeRenewal, requestPledgeAmountChange, requestPledgePartRelease, requestPledgeRelease, resolvePledgeComplaint, runPledgeAccrual,
-  answerIpmStatement, listIpmStatements, markIpmStatementSent, pledgesDueTile, readPledgeReceipt, runIpmMemberStatements,
+  answerIpmStatement, dismissRecommendation, listIpmStatements, listRecommendations, planFunding, runOptimiserRefresh, markIpmStatementSent, pledgesDueTile, readPledgeReceipt, runIpmMemberStatements,
   sendPledgeComplaint, setIpmMemberFiles, startPledgeCollection, startPledgeDelivery, verifyIpmMemberAccount, verifyIpmMemberKyc,
 } from './index';
 
@@ -260,6 +260,38 @@ describe('B2c: an active pledge of two lots', () => {
     expect((await t.db.select().from(ipmMemberStatements).where(eq(ipmMemberStatements.id, next.id)))[0]!.status).toBe('CONFIRMED');
     await updateSetting(t.db, w.md.actor, 'pledging.operations', { memberStatement: 'OFF', aiReadReceipts: true });
     expect((await runIpmMemberStatements(t.db, addDays(asOf, 62))).period).toBeNull();
+  });
+
+  it('C optimiser: a plan or the rules that block it (never a pledge); morning refresh, dismissed with a reason, not raised again', async () => {
+    await expect(planFunding(t.db, w.acc1.actor, { shortfallPaise: '100000', neededDays: 30 })).rejects.toBeInstanceOf(ForbiddenError);
+    const huge = await planFunding(t.db, banker.actor, { shortfallPaise: '999999999999', neededDays: 30 });
+    expect(huge.ok).toBe(false);
+    if (!huge.ok) expect(huge.blockedBy.length).toBeGreaterThan(0);
+    const before = await t.db.select({ n: sql<number>`count(*)::int` }).from(pledges);
+    await planFunding(t.db, banker.actor, { shortfallPaise: '1000000', neededDays: 45 });
+    expect(await t.db.select({ n: sql<number>`count(*)::int` }).from(pledges)).toEqual(before);
+
+    // The reserve not set: no early release from spare money (IPL-0001 is not for a closing).
+    expect(await runOptimiserRefresh(t.db, today)).toMatchObject({ added: 0, spareCashPaise: null });
+    // Reserve ₹0 and any saving: ₹1,00,000 at 9 % = ₹750 a month — recommended once.
+    await updateSetting(t.db, w.md.actor, 'optimiser.rules', { bufferBps: 1000, unknownValuationBps: 7000, closingSoonDays: 30, plansShown: 3, minMonthlySavingPaise: '0', suggestMoves: true, keepInBankPaise: '0' });
+    // The bank holds ₹1,00,000: less than the loan plus its interest — the money does not reach.
+    expect(await runOptimiserRefresh(t.db, today)).toMatchObject({ added: 0, spareCashPaise: 10_000_000n });
+    // A customer closing waits for this gold (DV 7.152): recommended first, the money coming from the closing.
+    await createActionItem(t.db, { kind: 'funding.pledgeReleaseForClosing', assigneeRole: 'BANKER', branchId: w.branchId, entityType: 'pledge', entityId: pledgeId, href: '/', params: { ref: 'IPL-0001' }, dedupeKey: `funding.pledgeReleaseForClosing:${pledgeId}` });
+    expect((await runOptimiserRefresh(t.db, today)).added).toBe(1);
+    expect((await runOptimiserRefresh(t.db, today)).added).toBe(0);
+    const list = await listRecommendations(t.db, w.md.actor);
+    expect(list.open.map((x) => [x.kind, x.ref, x.monthlySavingPaise])).toEqual([['CLOSING_RELEASE', 'IPL-0001', 75_000n]]);
+    expect((await t.db.select().from(actionItems).where(eq(actionItems.kind, 'funding.optimiserRecommendations'))).map((i) => i.assigneeRole)).toEqual(['BANKER']);
+    await expect(dismissRecommendation(t.db, w.acc1.actor, { recommendationId: list.open[0]!.id, reason: 'Keep cash' })).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(dismissRecommendation(t.db, banker.actor, { recommendationId: list.open[0]!.id, reason: '' })).rejects.toThrow(/correct/);
+    await dismissRecommendation(t.db, banker.actor, { recommendationId: list.open[0]!.id, reason: 'Cash kept for the Pongal rush' });
+    expect(await listRecommendations(t.db, w.md.actor)).toMatchObject({ open: [], lostMonthlyPaise: 75_000n });
+    expect((await runOptimiserRefresh(t.db, today)).added).toBe(0);
+    await expect(t.db.execute(sql`UPDATE optimiser_recommendations SET monthly_saving_paise = 1`)).rejects.toMatchObject(dbError(/only an open/));
+    await completeActionItemsByDedupeKey(t.db, `funding.pledgeReleaseForClosing:${pledgeId}`);
+    await updateSetting(t.db, w.md.actor, 'optimiser.rules', { bufferBps: 1000, unknownValuationBps: 7000, closingSoonDays: 30, plansShown: 3, minMonthlySavingPaise: '500000', suggestMoves: true, keepInBankPaise: null });
   });
 
   it('the rest released: the request carries what is borrowed now (₹1,00,000); gold back; loan and interest cleared', async () => {
