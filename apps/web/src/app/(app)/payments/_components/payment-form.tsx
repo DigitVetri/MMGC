@@ -146,7 +146,7 @@ export function PaymentForm({ loanId, banks, closeHref }: { loanId: string; bank
  * H (track A For H): the optional proof of a UPI / bank payment — uploaded when chosen (POST /payments/proof), its
  * document id posted with the payment (only its uploader may attach it; the service checks).
  */
-function ProofField({ loanId }: { loanId: string }) {
+export function ProofField({ loanId, inputId = 'pay-proof' }: { loanId: string; inputId?: string }) {
   const t = useTranslations('payments');
   const [state, setState] = useState<{ kind: 'idle' | 'uploading' } | { kind: 'saved'; documentId: string } | { kind: 'error'; message: string }>({ kind: 'idle' });
   const onChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -166,9 +166,9 @@ function ProofField({ loanId }: { loanId: string }) {
     }
   };
   return (
-    <Field label={t('form.proof')} htmlFor="pay-proof" hint={t('form.proofHint')} error={state.kind === 'error' ? state.message : undefined}>
+    <Field label={t('form.proof')} htmlFor={inputId} hint={t('form.proofHint')} error={state.kind === 'error' ? state.message : undefined}>
       <div className="space-y-1">
-        <input id="pay-proof" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={onChange} disabled={state.kind === 'uploading'}
+        <input id={inputId} type="file" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={onChange} disabled={state.kind === 'uploading'}
           className="block min-h-11 text-sm" />
         {state.kind === 'uploading' && <p className="text-xs text-muted" role="status">{t('form.proofUploading')}</p>}
         {state.kind === 'saved' && (

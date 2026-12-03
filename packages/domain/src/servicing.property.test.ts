@@ -307,20 +307,23 @@ describe('servicing engine properties', () => {
     }));
   });
 
-  it('a back-dated payment (recorded later, dated earlier) re-derives to the same loan as if recorded in date order', () => {
-    fc.assert(fc.property(arbLoan, fc.nat(), (r, pick) => {
+  it('final review C-1: a back-dated payment the service lets through (nothing dated after it) leaves the loan readable as of today', () => {
+    // The real flow: the payment is planned on the dues as of its own date D (paymentPlan on servicingDues(D)) and recorded
+    // last (seq after every event). The service refuses it when any event is dated after D (payments.ts
+    // assertNothingRecordedAfter); here D is on or after the last event's date, at most `back` days before "today".
+    fc.assert(fc.property(arbLoan, fc.nat({ max: 30 }), fc.integer({ min: 1, max: 1_000 }), (r, back, share) => {
       const { b, s, d, o } = simulate(r);
-      const payments = b.events.filter((e) => e.kind === 'PAYMENT');
-      fc.pre(payments.length > 0);
-      const moved = payments[pick % payments.length]!;
-      // Recorded last (seq after every other event), keeping its date.
-      const reordered = [...b.events.filter((e) => e !== moved), moved].map((e, i) => ({ ...e, seq: i + 1 }));
-      const asOf = isoOf(d + r.endGap);
-      const fig = (events: readonly LoanEventLike[]) => {
-        const x = servicingDues(events, s, asOf, o);
-        return [x.principalPaise, x.interestDuePaise, x.penalDuePaise, x.detail.items.map((i) => [i.dueDate, i.amountPaise, i.status]), x.detail.overdue];
-      };
-      expect(fig(reordered)).toEqual(fig(b.events));
+      const today = d + r.endGap;
+      const last = Math.max(...b.events.map((e) => dayNo(e.eventDate)));
+      const D = Math.max(last, today - back);
+      const before = servicingDues(b.events, s, isoOf(D), o);
+      const amount = (before.interestDuePaise + before.penalDuePaise) * BigInt(share) / 1_000n;
+      fc.pre(amount > 0n);
+      const plan = paymentPlan(amount, before, r.c.allocationOrder, { excessChoice: 'CUSTOMER_CREDIT' });
+      if (!plan.ok) throw new Error('a choice was given');
+      b.pay(isoOf(D), { interest: plan.split.interestPaise, penal: plan.split.penalPaise, principal: plan.split.principalPaise });
+      const after = servicingDues(b.events, s, isoOf(today), o);
+      expect(after.interestDuePaise >= 0n && after.penalDuePaise >= 0n && after.principalPaise >= 0n).toBe(true);
     }));
   });
 

@@ -110,6 +110,8 @@ export async function requestBackdateAction(_p: ActionState, fd: FormData): Prom
     const r = await requestBackdatedPayment(db, user.actor, {
       loanId: str(fd, 'loanId'), businessDate: str(fd, 'businessDate'), amountPaise: paiseOf(fd, 'amount'), mode: str(fd, 'mode'),
       reference: opt(fd, 'reference'), excessChoice: opt(fd, 'excessChoice'), reason: str(fd, 'reason'),
+      // Final review m-A3: the proof is uploaded with the request; the posting takes it from the approved request.
+      proofDocumentId: str(fd, 'mode') === 'CASH' ? null : opt(fd, 'proofDocumentId'),
     });
     revalidatePath(`/loans/${str(fd, 'loanId')}`);
     return { message: t('backdate.raised', { ref: r.ref }) };

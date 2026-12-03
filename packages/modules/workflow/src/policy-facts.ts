@@ -36,14 +36,13 @@ export async function loanRepaymentFacts(db: DbOrTx, loanId: string, months: num
   if (!l) return unreadable(loanId, 'NO_LOAN');
   // An imported loan is worked out only after an MD assigned its scheme and opening anchor (as loanBalance).
   if (!l.schemeId || l.schemeVersion === null || (l.source === 'IMPORT' && l.openingAnchor === null)) return unreadable(loanId, 'NO_SCHEME');
-  const [[v], events] = await Promise.all([
-    db.select({ config: schemeVersions.config }).from(schemeVersions)
-      .where(and(eq(schemeVersions.schemeId, l.schemeId), eq(schemeVersions.version, l.schemeVersion))),
-    db.select({
-      id: loanEvents.id, seq: loanEvents.seq, kind: loanEvents.kind, eventDate: loanEvents.eventDate, principalPaise: loanEvents.principalPaise,
-      interestPaise: loanEvents.interestPaise, payload: loanEvents.payload,
-    }).from(loanEvents).where(eq(loanEvents.loanId, loanId)).orderBy(asc(loanEvents.seq)),
-  ]);
+  // Final review m-A4: one query after the other — inside a transaction `db` is one connection (pg 9 refuses overlap).
+  const [v] = await db.select({ config: schemeVersions.config }).from(schemeVersions)
+    .where(and(eq(schemeVersions.schemeId, l.schemeId), eq(schemeVersions.version, l.schemeVersion)));
+  const events = await db.select({
+    id: loanEvents.id, seq: loanEvents.seq, kind: loanEvents.kind, eventDate: loanEvents.eventDate, principalPaise: loanEvents.principalPaise,
+    interestPaise: loanEvents.interestPaise, payload: loanEvents.payload,
+  }).from(loanEvents).where(eq(loanEvents.loanId, loanId)).orderBy(asc(loanEvents.seq));
   if (!v) return unreadable(loanId, 'UNREADABLE');
   try {
     // The opening anchor exactly as loanBalance builds it (domain loan-figures.ts).
@@ -61,11 +60,10 @@ export async function loanRepaymentFacts(db: DbOrTx, loanId: string, months: num
 
 /** KYC verified = none of the identity flags of decision 2.7 (Aadhaar not verified, imported record unchecked) — F-8. */
 async function customerFacts(db: DbOrTx, customerId: string): Promise<{ kycVerified: boolean; closedLoans: number } | null> {
-  const [[c], [closed]] = await Promise.all([
-    db.select({ riskFlags: customers.riskFlags }).from(customers).where(eq(customers.id, customerId)),
-    // F-3 (as recommended, confirm): earlier closed loans in every MMGC company.
-    db.select({ n: count() }).from(loans).where(and(eq(loans.customerId, customerId), eq(loans.status, 'CLOSED'))),
-  ]);
+  // m-A4: one after the other on one connection.
+  const [c] = await db.select({ riskFlags: customers.riskFlags }).from(customers).where(eq(customers.id, customerId));
+  // F-3 (as recommended, confirm): earlier closed loans in every MMGC company.
+  const [closed] = await db.select({ n: count() }).from(loans).where(and(eq(loans.customerId, customerId), eq(loans.status, 'CLOSED')));
   if (!c) return null;
   const flags = c.riskFlags as readonly string[];
   return { kycVerified: !FLAGGED_LOAN_RISK_FLAGS.some((f) => flags.includes(f)), closedLoans: Number(closed?.n ?? 0) };

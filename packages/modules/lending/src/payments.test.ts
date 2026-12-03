@@ -14,6 +14,7 @@ import {
   PAYMENT_MESSAGES, getPayment, listReceipts, postPaymentInTx, quotePayment, requestBackdatedPayment, requestPaymentReversal, reversePayment, takePayment,
 } from './payments';
 import { SERVICING_MESSAGES } from './servicing-state';
+import { dayLabel } from './appraisal';
 import {
   accountNet, bookedLoan, confirmedPayment, engineVsLedger, importedLoan, setupPaymentsWorld, trialBalanceZero, type PaymentsWorld,
 } from './test-support/payments-world';
@@ -210,6 +211,59 @@ describe('back-dated payments (PAYMENT_BACKDATE, bounded by payments.backdate)',
   });
 });
 
+describe('final review C-1: a back-dated payment never goes in before something recorded later', () => {
+  const backdate = async (loanId: string, date: string, amount: bigint) => {
+    const req = await requestBackdatedPayment(t.db, w.ops.actor, { loanId, businessDate: date, amountPaise: amount.toString(), mode: 'CASH', reason: 'Paid at the camp' });
+    await approveAll(req.requestId, w.oh);
+    return confirmedPayment(t.db, w, w.ops.actor, loanId, amount, { businessDate: date, backdateRequestId: req.requestId });
+  };
+  const said = (date: string) => PAYMENT_MESSAGES.backdateLater(dayLabel(date));
+
+  it('a payment already recorded today: the back-dated request is refused (the same interest would be settled twice)', async () => {
+    const { loanId } = await bookedLoan(t.db, w, { daysAgo: 45 });
+    await takePayment(t.db, w.ops.actor, await confirmedPayment(t.db, w, w.ops.actor, loanId, 200_000n));
+    const date = addDays(todayIST(), -2);
+    await expect(requestBackdatedPayment(t.db, w.ops.actor, { loanId, businessDate: date, amountPaise: '200000', mode: 'CASH', reason: 'Paid at the camp' }))
+      .rejects.toThrow(said(date));
+  });
+
+  it('approved first, then a payment taken today: posting the back-dated one is refused and nothing is written; the loan stays readable', async () => {
+    const { loanId } = await bookedLoan(t.db, w, { daysAgo: 45 });
+    const date = addDays(todayIST(), -2);
+    const input = await backdate(loanId, date, 200_000n);
+    await takePayment(t.db, w.ops.actor, await confirmedPayment(t.db, w, w.ops.actor, loanId, 200_000n));
+    await expect(takePayment(t.db, w.ops.actor, input)).rejects.toThrow(ConflictError);
+    await expect(takePayment(t.db, w.ops.actor, input)).rejects.toThrow(said(date));
+    expect(await t.db.select().from(payments).where(eq(payments.loanId, loanId))).toHaveLength(1);
+    const cmp = await engineVsLedger(t.db, loanId);
+    expect(cmp.ledger).toEqual(cmp.engine);
+    expect(await trialBalanceZero(t.db)).toBe(true);
+  });
+
+  it('two back-dated payments: the one dated earlier cannot follow the later-dated one', async () => {
+    const { loanId } = await bookedLoan(t.db, w, { daysAgo: 45 });
+    const one = await backdate(loanId, addDays(todayIST(), -1), 100_000n);
+    const two = await backdate(loanId, addDays(todayIST(), -3), 100_000n);
+    await takePayment(t.db, w.ops.actor, one);
+    await expect(takePayment(t.db, w.ops.actor, two)).rejects.toThrow(said(addDays(todayIST(), -3)));
+  });
+
+  it('a later payment that was reversed does not block (it is no longer in force)', async () => {
+    const { loanId } = await bookedLoan(t.db, w, { daysAgo: 45 });
+    const date = addDays(todayIST(), -2);
+    const input = await backdate(loanId, date, 200_000n);
+    const p = await takePayment(t.db, w.ops.actor, await confirmedPayment(t.db, w, w.ops.actor, loanId, 300_000n));
+    const rev = await requestPaymentReversal(t.db, w.acc1.actor, { paymentId: p.paymentId, reason: 'Entered on the wrong loan' });
+    await approveAll(rev.requestId, w.md);
+    await reversePayment(t.db, w.acc1.actor, { requestId: rev.requestId });
+    const r = await takePayment(t.db, w.ops.actor, input);
+    expect(r.paymentId).toBeTruthy();
+    const cmp = await engineVsLedger(t.db, loanId);
+    expect(cmp.ledger.principalPaise).toBe(cmp.engine.principalPaise);
+    expect(await trialBalanceZero(t.db)).toBe(true);
+  });
+});
+
 describe('reversal (PAYMENT_REVERSAL, an MD approves)', () => {
   it('re-derives the loan as if the payment never happened; the postings are mirrored; the receipt is marked once', async () => {
     const { loanId } = await bookedLoan(t.db, w, { daysAgo: 45 });
@@ -235,16 +289,31 @@ describe('reversal (PAYMENT_REVERSAL, an MD approves)', () => {
     expect(again.ledger).toEqual(again.engine);
   });
 
-  it('refuses to reverse an earlier payment a later one depends on? no — reversing the earlier one keeps the later valid; reversing credit already used is refused', async () => {
+  it('final review I-17: a payment with a later payment in force is not reversed (its split was made with it); the latest first, then it', async () => {
     const { loanId } = await bookedLoan(t.db, w, { daysAgo: 45 });
     const a = await takePayment(t.db, w.ops.actor, await confirmedPayment(t.db, w, w.ops.actor, loanId, 100_000n));
-    await takePayment(t.db, w.ops.actor, await confirmedPayment(t.db, w, w.ops.actor, loanId, 100_000n));
-    const req = await requestPaymentReversal(t.db, w.oh.actor, { paymentId: a.paymentId, reason: 'Duplicate entry' });
-    await approveAll(req.requestId, w.md);
-    await reversePayment(t.db, w.oh.actor, { requestId: req.requestId });
+    // Raised before the later payment exists (allowed then), refused when it is carried out.
+    const reqA = await requestPaymentReversal(t.db, w.oh.actor, { paymentId: a.paymentId, reason: 'Duplicate entry' });
+    const b = await takePayment(t.db, w.ops.actor, await confirmedPayment(t.db, w, w.ops.actor, loanId, 100_000n));
+    await approveAll(reqA.requestId, w.md);
+    await expect(reversePayment(t.db, w.oh.actor, { requestId: reqA.requestId })).rejects.toThrow(PAYMENT_MESSAGES.reverseLater);
+    const [stillLive] = await t.db.select().from(payments).where(eq(payments.id, a.paymentId));
+    expect(stillLive!.reversedByRequestId).toBeNull();
+    // Reverse B first (the latest), then A goes through.
+    const reqB = await requestPaymentReversal(t.db, w.oh.actor, { paymentId: b.paymentId, reason: 'Duplicate entry' });
+    await approveAll(reqB.requestId, w.md);
+    await reversePayment(t.db, w.oh.actor, { requestId: reqB.requestId });
+    await reversePayment(t.db, w.oh.actor, { requestId: reqA.requestId });
     const cmp = await engineVsLedger(t.db, loanId);
     expect(cmp.engine.principalPaise).toBe(cmp.ledger.principalPaise);
     expect(await trialBalanceZero(t.db)).toBe(true);
+  });
+
+  it('final review I-17: raising a reversal of a payment that has a later one in force is refused up front', async () => {
+    const { loanId } = await bookedLoan(t.db, w, { daysAgo: 45 });
+    const a = await takePayment(t.db, w.ops.actor, await confirmedPayment(t.db, w, w.ops.actor, loanId, 100_000n));
+    await takePayment(t.db, w.ops.actor, await confirmedPayment(t.db, w, w.ops.actor, loanId, 100_000n));
+    await expect(requestPaymentReversal(t.db, w.oh.actor, { paymentId: a.paymentId, reason: 'Duplicate entry' })).rejects.toThrow(PAYMENT_MESSAGES.reverseLater);
     void ValidationError;
   });
 });
@@ -269,5 +338,56 @@ describe('payment vs closing at the same time (the loan lock serialises them)', 
     const paymentsOnLoan = await t.db.select().from(payments).where(eq(payments.loanId, loanId));
     expect(paymentsOnLoan).toHaveLength(1);
     expect(await trialBalanceZero(t.db)).toBe(true);
+  });
+});
+
+describe('final review I-5: a closed loan’s payment is not reversed (a closing cannot be undone yet) — the message says so', () => {
+  it('raising the reversal of the closing payment is refused with the plain message', async () => {
+    const { closeLoan, quoteClosing } = await import('./closing');
+    const { loanId } = await bookedLoan(t.db, w, { daysAgo: 20 });
+    const q = await quoteClosing(t.db, w.ops.actor, { loanId });
+    await closeLoan(t.db, w.ops.actor, { loanId, expectedTotalPaise: q.totalPaise.toString(), mode: 'BANK', reference: 'CLOSEREF0009' });
+    const [p] = await t.db.select().from(payments).where(eq(payments.loanId, loanId));
+    await expect(requestPaymentReversal(t.db, w.acc1.actor, { paymentId: p!.id, reason: 'The transfer bounced' })).rejects.toThrow(PAYMENT_MESSAGES.reverseClosed);
+  });
+});
+
+describe('final review m-A3: a back-dated UPI payment keeps the proof its request was raised with', () => {
+  it('the proof uploaded with the request is on the posted payment (posted by another person)', async () => {
+    const { documents } = await import('@mmgc/db');
+    const { paymentProofPrefix } = await import('./payments');
+    const { loanId } = await bookedLoan(t.db, w, { daysAgo: 45 });
+    const [doc] = await t.db.insert(documents).values({
+      customerId: w.customerId, type: 'PAYMENT_PROOF', category: 'PAYMENT', s3Key: `${paymentProofPrefix(w.customerId, loanId)}${randomUUID()}.png`,
+      sha256: 'b'.repeat(64), mime: 'image/png', sizeBytes: 10, uploadedBy: w.ops.id,
+    }).returning({ id: documents.id });
+    const date = addDays(todayIST(), -1);
+    const req = await requestBackdatedPayment(t.db, w.ops.actor, {
+      loanId, businessDate: date, amountPaise: '100000', mode: 'UPI', reference: 'UTRPROOF0001', proofDocumentId: doc!.id, reason: 'Paid by UPI on Sunday',
+    });
+    await approveAll(req.requestId, w.oh);
+    const r = await takePayment(t.db, w.ops2.actor, await confirmedPayment(t.db, w, w.ops2.actor, loanId, 100_000n, {
+      businessDate: date, backdateRequestId: req.requestId, mode: 'UPI', reference: 'UTRPROOF0001',
+    }));
+    const [p] = await t.db.select().from(payments).where(eq(payments.id, r.paymentId));
+    expect(p!.proofDocumentId).toBe(doc!.id);
+  });
+});
+
+describe('final review m-A5: a reversal closes the payment’s "credit held" item', () => {
+  it('the payments.creditHeld item of the reversed payment is done', async () => {
+    const { createActionItem } = await import('@mmgc/platform');
+    const { loanId } = await bookedLoan(t.db, w, { daysAgo: 45 });
+    const r = await takePayment(t.db, w.ops.actor, await confirmedPayment(t.db, w, w.ops.actor, loanId, 100_000n));
+    // The item as a payment with an excess raises it (an ordinary gold payment has none; an EMI one can).
+    await createActionItem(t.db, {
+      kind: 'payments.creditHeld', assigneeRole: 'ACCOUNTS', branchId: w.branchId, entityType: 'customer', entityId: w.customerId, href: '/customers',
+      params: { customer: 'Kumar Selvam', amount: '₹1.00', concern: 'GRC' }, dedupeKey: `payments.creditHeld:${r.paymentId}`,
+    });
+    const req = await requestPaymentReversal(t.db, w.acc1.actor, { paymentId: r.paymentId, reason: 'Bounced' });
+    await approveAll(req.requestId, w.md);
+    await reversePayment(t.db, w.acc1.actor, { requestId: req.requestId });
+    const [item] = await t.db.select().from(actionItems).where(eq(actionItems.dedupeKey, `payments.creditHeld:${r.paymentId}`));
+    expect(item!.doneAt).not.toBeNull();
   });
 });
