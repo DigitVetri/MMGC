@@ -1,0 +1,25 @@
+// Stage 6 · A: live gold value jobs (IST cron; cadences are operational, the times are risk.operations — DV 6.009, 6.011,
+// 6.021, 6.022). Every body is idempotent: a revaluation row is written once per (loan, rate set, day, trigger).
+import type PgBoss from 'pg-boss';
+import type { Db } from '@mmgc/db';
+import { runBandChangesDigest, runBandTaskRepeat, runNightlyRevaluationIfDue, runRateMissingCheck, runRevaluation } from '@mmgc/collection';
+
+export interface RiskJob {
+  name: string;
+  cron: string;
+  queue: Omit<PgBoss.Queue, 'name'>;
+  run: (db: Db) => Promise<unknown>;
+}
+
+export const RISK_JOBS: readonly RiskJob[] = [
+  // An approved gold rate revalues every live gold loan (the outbox decideGoldRate / an MD's rate writes).
+  { name: 'risk-revaluation', cron: '*/5 * * * *', queue: { retryLimit: 1, retryDelay: 60, expireInSeconds: 1500 }, run: (db) => runRevaluation(db) },
+  // Nightly, once, after risk.operations.nightlyRevaluationAt.
+  { name: 'risk-nightly-revaluation', cron: '*/30 * * * *', queue: { retryLimit: 1, retryDelay: 300, expireInSeconds: 1800 }, run: (db) => runNightlyRevaluationIfDue(db) },
+  // No rate approved by risk.operations.rateMissingAlertAt → the MDs (once a day).
+  { name: 'risk-rate-missing', cron: '*/15 * * * *', queue: { retryLimit: 0, expireInSeconds: 600 }, run: (db) => runRateMissingCheck(db) },
+  // An open band task with no action repeats every risk.operations.bandTaskRepeatDays.
+  { name: 'risk-band-task-repeat', cron: '0 9 * * *', queue: { retryLimit: 1, retryDelay: 300, expireInSeconds: 1800 }, run: (db) => runBandTaskRepeat(db) },
+  // The morning list of band changes to the MDs and OH.
+  { name: 'risk-band-changes', cron: '0 8 * * *', queue: { retryLimit: 1, retryDelay: 300, expireInSeconds: 1800 }, run: (db) => runBandChangesDigest(db) },
+];

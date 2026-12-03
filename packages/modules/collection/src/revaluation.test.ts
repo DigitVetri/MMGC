@@ -8,6 +8,8 @@ import { proposeGoldRate } from '@mmgc/lending';
 import { bookedLoan, setupPaymentsWorld, type PaymentsWorld } from '@mmgc/lending/testing/payments-world';
 import { updateSetting } from '@mmgc/platform';
 import { latestRevaluation, runNightlyRevaluation, runRevaluation } from './revaluation';
+import { listBandLoans, loanBook, riskSectionForLoan, runStressTest, worstLtvForCustomer } from './risk-views';
+import { ForbiddenError } from '@mmgc/platform';
 
 let t: TestDb;
 let w: PaymentsWorld;
@@ -75,5 +77,20 @@ describe('revaluation (PDF §9.1)', () => {
     expect((await runNightlyRevaluation(t.db)).skipped).toBe(1);
     await expect(t.db.execute(sql`UPDATE loan_revaluations SET owed_paise = 1 WHERE loan_id = ${loanId}`)).rejects.toThrow();
     await expect(t.db.execute(sql`DELETE FROM risk_band_tasks`)).rejects.toThrow();
+  });
+
+  it('screens: the band list and counts, the loan risk section, the customer LTV, the gold-fall test, the loan book', async () => {
+    const list = await listBandLoans(t.db, w.md.actor);
+    expect(list.counts).toEqual([1, 0, 0, 0, 0]);
+    expect(list.settingsMissing).toEqual([]);
+    expect(list.rows[0]).toMatchObject({ loanId, ltvBps: 6429, band: 0 });
+    expect((await listBandLoans(t.db, w.md.actor, { band: 4 })).rows).toEqual([]);
+    expect(await riskSectionForLoan(t.db, w.oh.actor, loanId)).toMatchObject({ ltvBps: 6429, bandLabel: 'Safe', openTask: false });
+    expect(await worstLtvForCustomer(t.db, w.md.actor, w.customerId)).toMatchObject({ customerLtvBps: 6429, worstLtvBps: 6429, bandLabel: 'Safe' });
+    // ₹90,000 on ₹1,40,000: a 40 % fall → ₹84,000 → 10 714 bps (Critical, not yet the top band); 45 % → 11 688 (top).
+    expect(await runStressTest(t.db, w.md.actor, { fallBps: 4000 })).toMatchObject({ now: [1, 0, 0, 0, 0], after: [0, 0, 0, 1, 0], toTop: [] });
+    expect((await runStressTest(t.db, w.md.actor, { fallBps: 4500 })).toTop).toEqual([expect.objectContaining({ loanId, stressedLtvBps: 11_688 })]);
+    await expect(runStressTest(t.db, w.ops.actor, { fallBps: 1000 })).rejects.toBeInstanceOf(ForbiddenError);
+    expect(await loanBook(t.db, w.md.actor)).toEqual([expect.objectContaining({ concern: 'GRC', loanType: 'GOLD', principalPaise: 9_000_000n, loans: 1 })]);
   });
 });

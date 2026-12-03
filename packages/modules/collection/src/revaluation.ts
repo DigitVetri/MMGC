@@ -215,6 +215,18 @@ export async function runNightlyRevaluation(db: DbOrTx, now = new Date()): Promi
   return db.transaction((tx) => revalueLoansInTx(tx, { loanIds: null, trigger: 'NIGHTLY', now }));
 }
 
+/** The worker's nightly slot: runs once a day, at or after risk.operations.nightlyRevaluationAt (IST). */
+export async function runNightlyRevaluationIfDue(db: DbOrTx, now = new Date()): Promise<RevaluationResult | null> {
+  const ops = await getSetting(db, 'risk.operations');
+  if (istHhmm(now) < ops.nightlyRevaluationAt) return null;
+  const [done] = await db.select({ id: loanRevaluations.id }).from(loanRevaluations)
+    .where(and(eq(loanRevaluations.trigger, 'NIGHTLY'), eq(loanRevaluations.businessDate, todayIST(now)))).limit(1);
+  if (done) return null;
+  return runNightlyRevaluation(db, now);
+}
+
+const istHhmm = (now: Date) => new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false }).format(now);
+
 /** risk.revalue (MANUAL): an OH or MD revalues some loans now (after correcting a weight, for example). */
 export async function revalueNow(db: DbOrTx, actor: Actor, loanIds: readonly string[], now = new Date()): Promise<RevaluationResult> {
   assertCan(actor, 'risk.revalue');
@@ -225,8 +237,7 @@ export async function revalueNow(db: DbOrTx, actor: Actor, loanIds: readonly str
 export async function runRateMissingCheck(db: DbOrTx, now = new Date()): Promise<{ raised: boolean }> {
   const today = todayIST(now);
   const ops = await getSetting(db, 'risk.operations');
-  const hhmm = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false }).format(now);
-  if (hhmm < ops.rateMissingAlertAt) return { raised: false };
+  if (istHhmm(now) < ops.rateMissingAlertAt) return { raised: false };
   const [approved] = await db.select({ id: goldRates.id }).from(goldRates).where(and(eq(goldRates.status, 'APPROVED'), eq(goldRates.rateDate, today))).limit(1);
   if (approved) return { raised: false };
   const latest = await latestApprovedRates(db, today);
