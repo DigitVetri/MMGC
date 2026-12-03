@@ -2,10 +2,12 @@
 // recovery hook are implemented here; every track function is a stub with its exact signature (contract.test.ts lists
 // them). Loading this package registers the takeover release gate with the Stage 4 kernel (purposes TAKEOVER_COLLECTION
 // and TAKEOVER_FUNDING_DELIVERY only).
-import { registerReleaseGate } from '@mmgc/custody';
+import { registerDeliveryRecorder, registerReleaseGate } from '@mmgc/custody';
+import { recordDeliveryToNewLender } from './funding-handover';
 import { takeoverReleaseGate } from './release-gate';
 
 registerReleaseGate(takeoverReleaseGate);
+registerDeliveryRecorder(recordDeliveryToNewLender);
 
 export * from './types';
 export * from './settings';
@@ -44,3 +46,4 @@ export * from './intelligence';
 export * from './intelligence-export';
 export * from './openings';
 export * from './c-views';
+export * from './funding-views';

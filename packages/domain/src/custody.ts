@@ -542,7 +542,8 @@ const offlineFields = {
 /** The receiving side of a new hand-over: a location (with a named person or a role there) or a named person. */
 export const handoverToSchema = z
   .object({
-    kind: z.enum(['LOCATION', 'STAFF', 'CUSTOMER', 'INSTITUTION'], 'Choose where the gold goes'),
+    // Stage 5 D: EXTERNAL_LENDER = a funded takeover's gold to its new lender (TAKEOVER_FUNDING_DELIVERY; a second staff receives).
+    kind: z.enum(['LOCATION', 'STAFF', 'CUSTOMER', 'INSTITUTION', 'EXTERNAL_LENDER'], 'Choose where the gold goes'),
     locationId: z.uuid().nullable().default(null),
     staffId: z.uuid().nullable().default(null),
     role: z.enum(ROLES).nullable().default(null),
