@@ -419,6 +419,8 @@ export async function completeRenewal(db: DbOrTx, actor: Actor, input: unknown):
     await tx.insert(loanGoldRates).values(valuation.byPurity.map((p) => ({ loanId: newLoanId, purity: p.purityPpt, goldRateId: p.goldRateId })));
     const inPayload = renewalPayloadSchema.parse({
       direction: 'IN', requestId: r.id, otherLoanId: loan.id, principalPaise: carried.toString(), renewalDayInterest: d.renewalDayInterest,
+      // M2 I-18: the OLD loan's scheme decides whether it charged the renewal day (the new scheme may count days otherwise).
+      oldLoanChargedRenewalDay: schemeConfigForAccrual(pinnedScheme(loan).stored).dayCount === 'BOTH_DAYS_CHARGED',
     });
     const inCols = eventColumnsFor('RENEWAL', inPayload);
     const [inEv] = await tx.insert(loanEvents).values({
