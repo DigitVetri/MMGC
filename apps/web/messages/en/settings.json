@@ -22,8 +22,9 @@
     "desc": "Gold loans are grouped by how close the loan is to the gold's value.",
     "safeBelow": "Safe below (%)",
     "watchBelow": "Watch below (%)",
-    "highBelow": "High below (%) — Critical above",
-    "preview": "Safe < {safe} · Watch {safe}–{watch} · High {watch}–{high} · Critical {high}+"
+    "highBelow": "High below (%)",
+    "criticalBelow": "Critical below (%) — High critical above",
+    "preview": "Safe < {safe} · Watch {safe}–{watch} · High {watch}–{high} · Critical {high}–{critical} · High critical {critical}+"
   },
   "approval": {
     "title": "Approval limits",

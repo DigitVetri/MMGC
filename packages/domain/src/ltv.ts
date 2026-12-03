@@ -1,15 +1,15 @@
 import { z } from 'zod';
 import { divHalfUp, type Paise } from './money';
 
-export const LTV_BANDS = ['SAFE', 'WATCH', 'HIGH', 'CRITICAL'] as const;
+export const LTV_BANDS = ['SAFE', 'WATCH', 'HIGH', 'CRITICAL', 'HIGH_CRITICAL'] as const;
 export type LtvBand = (typeof LTV_BANDS)[number];
 
 const bps = z.number().int().min(1).max(100_000);
 
 export const ltvBandsSchema = z
-  .object({ safeBelowBps: bps, watchBelowBps: bps, highBelowBps: bps })
-  .refine((b) => b.safeBelowBps < b.watchBelowBps && b.watchBelowBps < b.highBelowBps, {
-    message: 'Bands must increase: Safe < Watch < High',
+  .object({ safeBelowBps: bps, watchBelowBps: bps, highBelowBps: bps, criticalBelowBps: bps })
+  .refine((b) => b.safeBelowBps < b.watchBelowBps && b.watchBelowBps < b.highBelowBps && b.highBelowBps < b.criticalBelowBps, {
+    message: 'Bands must increase: Safe < Watch < High < Critical',
   });
 export type LtvBands = z.infer<typeof ltvBandsSchema>;
 
@@ -23,5 +23,6 @@ export function ltvBandFor(ltvBps: number, bands: LtvBands): LtvBand {
   if (ltvBps < bands.safeBelowBps) return 'SAFE';
   if (ltvBps < bands.watchBelowBps) return 'WATCH';
   if (ltvBps < bands.highBelowBps) return 'HIGH';
-  return 'CRITICAL';
+  if (ltvBps < bands.criticalBelowBps) return 'CRITICAL';
+  return 'HIGH_CRITICAL';
 }

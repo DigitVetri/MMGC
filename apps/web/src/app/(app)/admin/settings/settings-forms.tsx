@@ -91,17 +91,18 @@ export function CompanyForm({ value, meta }: { value: { name: string; legalName:
   );
 }
 
-export function LtvBandsForm({ value, meta }: { value: { safeBelowBps: number; watchBelowBps: number; highBelowBps: number }; meta: SettingMeta }) {
+export function LtvBandsForm({ value, meta }: { value: { safeBelowBps: number; watchBelowBps: number; highBelowBps: number; criticalBelowBps: number }; meta: SettingMeta }) {
   const t = useTranslations('settings.ltv');
   const pct = (b: number) => formatBps(b).replace('%', '');
   return (
-    <Shell settingKey="ltv.bands" meta={meta} build={(fd) => ({ safeBelowBps: parsePercentToBps(s(fd, 'safe')), watchBelowBps: parsePercentToBps(s(fd, 'watch')), highBelowBps: parsePercentToBps(s(fd, 'high')) })}>
-      <div className="grid gap-4 sm:grid-cols-3">
+    <Shell settingKey="ltv.bands" meta={meta} build={(fd) => ({ safeBelowBps: parsePercentToBps(s(fd, 'safe')), watchBelowBps: parsePercentToBps(s(fd, 'watch')), highBelowBps: parsePercentToBps(s(fd, 'high')), criticalBelowBps: parsePercentToBps(s(fd, 'critical')) })}>
+      <div className="grid gap-4 sm:grid-cols-2">
         <Field label={t('safeBelow')} htmlFor="ltv-safe"><Input id="ltv-safe" name="safe" inputMode="decimal" defaultValue={pct(value.safeBelowBps)} /></Field>
         <Field label={t('watchBelow')} htmlFor="ltv-watch"><Input id="ltv-watch" name="watch" inputMode="decimal" defaultValue={pct(value.watchBelowBps)} /></Field>
         <Field label={t('highBelow')} htmlFor="ltv-high"><Input id="ltv-high" name="high" inputMode="decimal" defaultValue={pct(value.highBelowBps)} /></Field>
+        <Field label={t('criticalBelow')} htmlFor="ltv-critical"><Input id="ltv-critical" name="critical" inputMode="decimal" defaultValue={pct(value.criticalBelowBps)} /></Field>
       </div>
-      <p className="text-xs text-muted">{t('preview', { safe: formatBps(value.safeBelowBps), watch: formatBps(value.watchBelowBps), high: formatBps(value.highBelowBps) })}</p>
+      <p className="text-xs text-muted">{t('preview', { safe: formatBps(value.safeBelowBps), watch: formatBps(value.watchBelowBps), high: formatBps(value.highBelowBps), critical: formatBps(value.criticalBelowBps) })}</p>
     </Shell>
   );
 }
