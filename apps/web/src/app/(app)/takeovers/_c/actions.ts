@@ -5,7 +5,7 @@ import { getTranslations } from 'next-intl/server';
 import { parseRupees } from '@mmgc/domain';
 import { ValidationError } from '@mmgc/platform';
 import {
-  acceptCollectionDifference, completeCollectionDifference, completeTakeoverLoss, confirmConversion, convertToLoan, convertToSale, recordBackOut, requestShortfallException,
+  acceptCollectionDifference, completeCollectionDifference, completeTakeoverLoss, confirmConversion, handBackTakeoverGold, recordBackOutRepayment, convertToLoan, convertToSale, recordBackOut, requestShortfallException,
   requestTakeoverLoss, startCollection, startReappraisal,
 } from '@mmgc/takeovers';
 import type { ActionState } from '@/lib/action-state';
@@ -72,6 +72,22 @@ export async function backOutAction(_p: ActionState, fd: FormData): Promise<Acti
     await recordBackOut(db, u.actor, { takeoverId: str(fd, 'takeoverId'), reason: str(fd, 'reason') });
     refresh(str(fd, 'takeoverId'));
     return msg('backedOut');
+  });
+}
+
+export async function backOutRepaymentAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: 'takeover.backOut', idempotency: { form: fd, action: 'takeover.backOut.repay' } }, async (u, db) => {
+    const r = await recordBackOutRepayment(db, u.actor, { takeoverId: str(fd, 'takeoverId'), expectedTotalPaise: str(fd, 'expectedTotalPaise'), mode: 'CASH' });
+    refresh(str(fd, 'takeoverId'));
+    return msg(r.moneyAtRiskClosed ? 'backOutRepaidClosed' : 'backOutRepaid');
+  });
+}
+
+export async function handBackGoldAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: 'custody.handover.give', idempotency: { form: fd, action: 'takeover.backOut.handBack' } }, async (u, db) => {
+    await handBackTakeoverGold(db, u.actor, { takeoverId: str(fd, 'takeoverId'), witnessStaffId: str(fd, 'witnessStaffId') });
+    refresh(str(fd, 'takeoverId'));
+    return msg('handBackStarted');
   });
 }
 

@@ -1,7 +1,7 @@
 // Stage 5 · C — what the takeover page needs for collection → re-appraisal → conversion (one read).
 import { actionItems, and, appraisals, eq, goldLots, goldPurchases, inArray, isNull, loans, ne, moneyAtRisk, requests, schemes, sql, staff, staffRoles, takeoverConversions, takeovers, type DbOrTx } from '@mmgc/db';
 import { NotFoundError, assertCan, type Actor } from '@mmgc/platform';
-import { backOutDue } from './back-out';
+import { backOutDue, repaymentPosting } from './back-out';
 
 export interface CollectionState {
   status: string; branchId: string;
@@ -23,6 +23,10 @@ export interface CollectionState {
   sale: { id: string; ref: string; status: string } | null;
   runners: { id: string; name: string }[];
   backOut: { totalPaise: bigint; paidPaise: bigint; interestPaise: bigint; chargesPaise: bigint; days: number } | null;
+  /** A backed-out customer's repayment is recorded (the gold, if collected, still to go back). */
+  backOutRepaid: boolean;
+  /** Who may receive the gold's hand-back (not the viewer). */
+  witnesses: { id: string; name: string }[];
   moneyAtRiskOpen: boolean;
   requests: { id: string; ref: string; type: string; kind: string | null; status: string; amountPaise: bigint; applied: boolean }[];
   appraisers: { id: string; name: string }[];
@@ -68,6 +72,8 @@ export async function collectionState(db: DbOrTx, actor: Actor, takeoverId: stri
     sale: (await db.select({ id: goldPurchases.id, ref: goldPurchases.ref, status: goldPurchases.status }).from(goldPurchases)
       .where(and(eq(goldPurchases.takeoverId, t.id), ne(goldPurchases.status, 'CANCELLED'))).limit(1))[0] ?? null,
     backOut: t.status === 'BACKED_OUT' ? await backOutDue(db, t.id) : null,
+    backOutRepaid: t.status === 'BACKED_OUT' && (await repaymentPosting(db, t.id)) !== null,
+    witnesses: t.status === 'BACKED_OUT' && lot && lot.status !== 'RELEASED' ? (await staffWithRoles(db, ['OH', 'LOCKER', 'APPRAISER'])).filter((x) => x.id !== actor.staffId) : [],
     moneyAtRiskOpen: mr?.status === 'OPEN',
     requests: reqRows.filter((r) => !r.withdrawnAt).map((r) => {
       const kind = (r.data as { kind?: string }).kind ?? null;

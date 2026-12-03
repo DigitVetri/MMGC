@@ -8,7 +8,7 @@ import { can, type Actor } from '@mmgc/platform';
 import { collectionState } from '@mmgc/takeovers';
 import { Alert, Badge, Card, CardBody, CardHeader } from '@mmgc/ui';
 import { getDb } from '@/server/db';
-import { AcceptDifference, ApplyApproval, AskShortfall, BackOut, CollectForm, ConfirmConversion, ConvertToLoan, ConvertToSale, RecordLoss, SendRunner, StartReappraisal } from '../_c/views';
+import { AcceptDifference, ApplyApproval, AskShortfall, BackOut, BackOutRepayment, CollectForm, ConfirmConversion, ConvertToLoan, ConvertToSale, HandBackGold, RecordLoss, SendRunner, StartReappraisal } from '../_c/views';
 
 export async function CollectionConversion({ actor, takeoverId }: { actor: Actor; takeoverId: string }) {
   const s = await collectionState(getDb(), actor, takeoverId);
@@ -57,6 +57,11 @@ export async function CollectionConversion({ actor, takeoverId }: { actor: Actor
               : <p className="text-xs text-muted">{t('otherConfirms')}</p>}
           </div>
         )}
+        {s.loans.length > 0 && can(actor, 'topup.request', { branchId: s.branchId }) && (
+          <p className="text-sm text-muted">{t('extraCash')}{' '}
+            {s.loans.map((l, i) => <span key={l.id}>{i > 0 && ', '}<Link className="underline" href={`/loans/${l.id}/top-up`}>{t('topUp', { subHead: l.subHead })}</Link></span>)}
+          </p>
+        )}
         {s.loans.length > 0 && (
           <p className="text-sm">{t(s.loan ? 'converted' : 'partConverted', { left: formatINR(s.leftPaise) })}{' '}
             {s.loans.map((l, i) => <span key={l.id}>{i > 0 && ', '}<Link className="font-mono underline" href={`/loans/${l.id}`}>{l.subHead}</Link></span>)}
@@ -81,6 +86,13 @@ export async function CollectionConversion({ actor, takeoverId }: { actor: Actor
         {s.backOut && (
           <Alert tone="warn">{t('backOut.due', { total: formatINR(s.backOut.totalPaise), paid: formatINR(s.backOut.paidPaise), interest: formatINR(s.backOut.interestPaise), days: s.backOut.days, charges: formatINR(s.backOut.chargesPaise) })}</Alert>
         )}
+        {s.backOut && !s.backOutRepaid && can(actor, 'takeover.backOut', { branchId: s.branchId }) && (
+          <BackOutRepayment takeoverId={takeoverId} totalPaise={s.backOut.totalPaise.toString()} label={formatINR(s.backOut.totalPaise)} />
+        )}
+        {s.backOutRepaid && s.lot && (
+          <Alert tone="info">{t('backOut.repaidGoldBack')} <Link className="underline" href={`/custody/lots/${s.lot.id}`}>{s.lot.lotNo}</Link></Alert>
+        )}
+        {s.backOutRepaid && s.lot && s.witnesses.length > 0 && can(actor, 'custody.handover.give', { branchId: s.branchId }) && <HandBackGold takeoverId={takeoverId} witnesses={s.witnesses} />}
         {(can(actor, 'takeover.backOut', { branchId: s.branchId }) && ['PAYING', 'PAID', 'COLLECTED', 'REAPPRAISED'].includes(s.status)) || (s.moneyAtRiskOpen && can(actor, 'takeover.loss.request', { branchId: s.branchId })) ? (
           <details className="text-sm">
             <summary className="min-h-11 cursor-pointer py-2">{t('problems')}</summary>

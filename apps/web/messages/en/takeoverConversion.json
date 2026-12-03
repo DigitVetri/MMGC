@@ -64,6 +64,9 @@
     "prepared": "Loan prepared. Accounts confirm it.",
     "confirmed": "Loan booked; the money at risk is closed.",
     "backedOut": "Back-out recorded; the OH is told.",
+    "backOutRepaid": "Repayment recorded. Hand the gold back to the customer to close the takeover.",
+    "backOutRepaidClosed": "Repayment recorded; the takeover is closed.",
+    "handBackStarted": "Hand-back started. The receiver confirms it on their phone.",
     "lossRequested": "Loss sent to the MDs for approval.",
     "requestRaised": "Sent for approval.",
     "applied": "Approval applied.",
@@ -86,7 +89,15 @@
   "backOut": {
     "submit": "The customer backed out",
     "yes": "Yes, record it",
-    "due": "The customer backed out. Owed today: {total} = paid {paid} + interest {interest} ({days} days) + charges {charges}. Collecting it is not built yet."
+    "due": "The customer backed out. Owed today: {total} = paid {paid} + interest {interest} ({days} days) + charges {charges}.",
+    "repay": "The customer paid {total} in cash",
+    "repayYes": "Yes, the cash is received",
+    "repaidGoldBack": "The customer repaid. Hand the gold back; another person weighs it on their phone, and that closes the takeover. Lot:",
+    "handBack": "Hand the gold back to the customer",
+    "handBackYes": "Yes, start the hand-back",
+    "witness": "Who receives it",
+    "witnessHint": "They weigh and photograph the gold on their own phone",
+    "choose": "Choose"
   },
   "loss": {
     "submit": "Record a loss",
@@ -117,5 +128,7 @@
     "inProgress": "The gold is being sold to MMGC:",
     "sold": "The gold was sold to MMGC:"
   },
-  "partConverted": "Part converted ({left} left to clear):"
+  "partConverted": "Part converted ({left} left to clear):",
+  "extraCash": "Extra cash for the customer is a top-up of the new loan (same approval and payout as any top-up):",
+  "topUp": "Top up {subHead}"
 }

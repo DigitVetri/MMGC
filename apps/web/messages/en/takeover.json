@@ -14,6 +14,7 @@
     "lenderDelay": "{lender} has not released the gold of takeover {ref} after being paid",
     "moneyAtRiskOverdue": "Money at risk on takeover {ref} has been open for {hours} hours",
     "backOutDue": "The customer of takeover {ref} backed out and has not repaid yet",
+    "backOutGoldReturn": "Takeover {ref}: the customer repaid; hand the gold back",
     "lossToDecide": "Decide the loss reported on takeover {ref}",
     "recoveryHandOff": "Takeover {ref} is a loss — hand it to legal recovery",
     "fundingRepaymentDue": "The new lender's repayment for takeover {ref} is due",

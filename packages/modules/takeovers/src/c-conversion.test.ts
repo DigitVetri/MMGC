@@ -5,7 +5,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { appraisals, customers, documents, eq, goldLotChanges, goldLots, goldPurchases, goldRates, jewels, loans, moneyAtRisk, payouts, requests, takeoverConversions, takeovers, sql } from '@mmgc/db';
 import { insertTestScheme } from '@mmgc/db/testing';
-import { custodyConsistencyViolations } from '@mmgc/custody';
+import { custodyConsistencyViolations, receiveHandover, startHandover } from '@mmgc/custody';
 import { addDays, custodyPhotoS3Key } from '@mmgc/domain';
 import { publishFinalAgreementForTests } from '../../lending/src/test-support/final-agreement';
 import { createTestDb, moveTestGoldLot, type TestDb } from '@mmgc/db/testing';
@@ -25,7 +25,7 @@ import { recordCollection, startCollection } from './collection';
 import { startReappraisal } from './reappraisal';
 import { confirmConversion, convertToLoan, convertToSale, quoteConversion } from './conversion';
 import { completeTakeoverLoss, requestTakeoverLoss } from './loss';
-import { backOutDue, recordBackOut } from './back-out';
+import { backOutDue, handBackTakeoverGold, recordBackOut, recordBackOutRepayment } from './back-out';
 import { decideStep } from '@mmgc/workflow';
 import './index';
 
@@ -275,6 +275,54 @@ describe('track C: part conversion — one jewel to a loan, the rest sold to MMG
     expect((await t.db.select().from(takeovers).where(eq(takeovers.id, takeoverId)))[0]!.status).toBe('CLOSED');
     expect((await t.db.select().from(moneyAtRisk).where(eq(moneyAtRisk.takeoverId, takeoverId)))[0]!.status).toBe('CLOSED');
     expect((await t.db.select().from(takeoverConversions).where(eq(takeoverConversions.takeoverId, takeoverId))).map((c) => c.kind).sort()).toEqual(['LOAN', 'SALE']);
+    expect(await custodyConsistencyViolations(t.db)).toEqual([]);
+  });
+});
+
+describe('track C: the customer repays after backing out (SL 5#20)', () => {
+  it('gold never collected: the repayment clears the receivable and closes the takeover at once', async () => {
+    const oh2 = await makeStaff(t.db, { roles: ['OH'] });
+    const takeoverId = await paidTakeover('BO-R1');
+    await recordBackOut(t.db, oh.actor, { takeoverId, reason: 'Customer changed mind' });
+    const due = (await backOutDue(t.db, takeoverId))!;
+    const input = { takeoverId, expectedTotalPaise: due.totalPaise.toString(), mode: 'CASH' };
+    await expect(recordBackOutRepayment(t.db, oh.actor, input)).rejects.toThrow(/Another person/);
+    await expect(recordBackOutRepayment(t.db, oh2.actor, { ...input, expectedTotalPaise: '1' })).rejects.toThrow(/changed/);
+    const r = await recordBackOutRepayment(t.db, oh2.actor, input);
+    expect(r.moneyAtRiskClosed).toBe(true);
+    expect(((await t.db.execute(sql`SELECT takeover_receivable_paise(${takeoverId}) AS b`)).rows[0] as { b: string }).b).toBe('0');
+    expect((await t.db.select().from(takeovers).where(eq(takeovers.id, takeoverId)))[0]!.status).toBe('CLOSED');
+    expect((await t.db.select().from(takeoverConversions).where(eq(takeoverConversions.takeoverId, takeoverId)))[0]).toMatchObject({ kind: 'CUSTOMER_REPAID', receivableClearedPaise: 5_050_000n });
+    await expect(recordBackOutRepayment(t.db, oh2.actor, input)).rejects.toThrow();
+  });
+
+  it('gold collected: the repayment first, then the hand-back to the customer releases the lot and closes the takeover', async () => {
+    const oh2 = await makeStaff(t.db, { roles: ['OH'] });
+    const witness = { ...(await makeStaff(t.db, { roles: ['OH'] })).actor, deviceId: newDeviceId() };
+    const takeoverId = await paidTakeover('BO-R2');
+    const lenderLoanId = ((await t.db.execute(sql`SELECT id FROM takeover_lender_loans WHERE takeover_id = ${takeoverId}`)).rows[0] as { id: string }).id;
+    await recordLenderConfirmation(t.db, acc1.actor, { lenderLoanId, note: null });
+    await startCollection(t.db, ops.actor, { takeoverId, runnerStaffId: runner.id, secondStaffId: null });
+    const lotId = crypto.randomUUID();
+    await recordCollection(t.db, runner.actor, { takeoverId, lotId, weighedGrossMg: 20_000, photoKeys: [custodyPhotoS3Key(lotId, takeoverId, crypto.randomUUID(), 'image/jpeg')], weighedOutside: false, clientActionId: null, deviceRecordedAt: null });
+    await recordBackOut(t.db, oh.actor, { takeoverId, reason: 'Customer found the money' });
+    const counter = await ensureCounterLocation(t.db, ops.actor.branchId);
+    await moveTestGoldLot(t.db, lotId, { locationId: counter.id, staffId: oh.id }, { giverStaffId: runner.id });
+    const giver = { ...oh.actor, deviceId: newDeviceId() };
+    const handBack = () => handBackTakeoverGold(t.db, giver, { takeoverId, witnessStaffId: witness.staffId });
+    // The custody gate refuses too (not only the takeovers check).
+    await expect(startHandover(t.db, giver, { lotId, purpose: 'RETURN_TO_CUSTOMER', to: { kind: 'CUSTOMER', locationId: null, staffId: witness.staffId, role: null }, geo: { status: 'NOT_REQUIRED' } })).rejects.toThrow();
+    // Not before the repayment.
+    await expect(handBack()).rejects.toThrow(/only after the customer/);
+    const due = (await backOutDue(t.db, takeoverId))!;
+    const r = await recordBackOutRepayment(t.db, oh2.actor, { takeoverId, expectedTotalPaise: due.totalPaise.toString(), mode: 'CASH' });
+    expect(r.moneyAtRiskClosed).toBe(false);
+    expect((await t.db.select().from(takeovers).where(eq(takeovers.id, takeoverId)))[0]!.status).toBe('BACKED_OUT');
+    const { handoverId } = await handBack();
+    await receiveHandover(t.db, witness, { handoverId, weighedGrossGrams: '20.000', photoKeys: [custodyPhotoS3Key(lotId, handoverId, crypto.randomUUID(), 'image/jpeg')], geo: { status: 'NOT_REQUIRED' } });
+    expect((await t.db.select().from(goldLots).where(eq(goldLots.id, lotId)))[0]).toMatchObject({ status: 'RELEASED', location: 'CUSTOMER' });
+    expect((await t.db.select().from(takeovers).where(eq(takeovers.id, takeoverId)))[0]!.status).toBe('CLOSED');
+    expect((await t.db.select().from(moneyAtRisk).where(eq(moneyAtRisk.takeoverId, takeoverId)))[0]!.status).toBe('CLOSED');
     expect(await custodyConsistencyViolations(t.db)).toEqual([]);
   });
 });

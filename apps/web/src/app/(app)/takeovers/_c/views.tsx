@@ -8,7 +8,7 @@ import { Button, Field, Input, Select } from '@mmgc/ui';
 import { ActionForm, ConfirmForm } from '@/components/takeover-forms';
 import { IDEMPOTENCY_FIELD, newIdempotencyKey } from '@/lib/idempotency';
 import {
-  acceptDifferenceAction, applyApprovalAction, backOutAction, confirmConversionAction, convertToLoanAction, convertToSaleAction, requestLossAction, shortfallAction, startCollectionAction,
+  acceptDifferenceAction, applyApprovalAction, backOutAction, backOutRepaymentAction, handBackGoldAction, confirmConversionAction, convertToLoanAction, convertToSaleAction, requestLossAction, shortfallAction, startCollectionAction,
   startReappraisalAction,
 } from './actions';
 
@@ -121,6 +121,23 @@ export function ConvertToSale({ takeoverId, appraisalId, jewelIds }: { takeoverI
 export function ConfirmConversion({ takeoverId, draftId }: { takeoverId: string; draftId: string }) {
   const t = useTranslations('takeoverConversion.confirm');
   return <ConfirmForm action={confirmConversionAction} hidden={{ takeoverId, draftId }} variant="primary" label={t('submit')} confirmLabel={t('yes')} resetKey={draftId} />;
+}
+
+/** The backed-out customer pays in cash at the branch (a bank transfer, with its proof, comes later). */
+export function BackOutRepayment({ takeoverId, totalPaise, label }: { takeoverId: string; totalPaise: string; label: string }) {
+  const t = useTranslations('takeoverConversion.backOut');
+  return <ConfirmForm action={backOutRepaymentAction} hidden={{ takeoverId, expectedTotalPaise: totalPaise }} label={t('repay', { total: label })} confirmLabel={t('repayYes')} resetKey={takeoverId} />;
+}
+
+export function HandBackGold({ takeoverId, witnesses }: { takeoverId: string; witnesses: { id: string; name: string }[] }) {
+  const t = useTranslations('takeoverConversion.backOut');
+  return (
+    <ConfirmForm action={handBackGoldAction} hidden={{ takeoverId }} label={t('handBack')} confirmLabel={t('handBackYes')} resetKey={takeoverId}>
+      <Field label={t('witness')} htmlFor="c-wit" hint={t('witnessHint')}>
+        <Select id="c-wit" name="witnessStaffId" required defaultValue=""><option value="" disabled>{t('choose')}</option>{witnesses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</Select>
+      </Field>
+    </ConfirmForm>
+  );
 }
 
 function Reason({ id }: { id: string }) {
