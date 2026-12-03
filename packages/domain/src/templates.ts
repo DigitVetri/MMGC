@@ -61,6 +61,10 @@ export const TEMPLATE_PLACEHOLDERS_3B = {
     ...COMPANY, 'customerName', 'customerCid', 'purchaseRef', 'purchaseDate', 'jewelTable', 'totalNetWeight', 'goldRate', 'goldRateDate',
     'metalValue', 'deductionTable', 'loanSettlement', 'netPayable', 'netPayableInWords', 'payoutMode', 'payoutReference',
   ],
+  // Stage 5 (DV 5.090): the customer's acknowledgement that MMGC paid their lender(s).
+  TAKEOVER_ACK: [
+    ...COMPANY, 'customerName', 'customerCid', 'takeoverRef', 'paymentDate', 'lenderTable', 'amountPaid', 'amountPaidInWords',
+  ],
 } as const satisfies Partial<Record<(typeof TEMPLATE_KINDS)[number], readonly string[]>>;
 export type Stage3bTemplateKind = keyof typeof TEMPLATE_PLACEHOLDERS_3B;
 export const STAGE3B_TEMPLATE_KINDS = Object.keys(TEMPLATE_PLACEHOLDERS_3B) as Stage3bTemplateKind[];
@@ -121,4 +125,5 @@ export const REQUIRED_TEMPLATE_PLACEHOLDERS_3B: Record<Stage3bTemplateKind, read
   TOPUP_ADDENDUM: [],
   PURCHASE_CONSENT: ['customerName', 'jewelTable', 'totalNetWeight', 'goldRate', 'deductionTable', 'netPayable'],
   PURCHASE_SLIP: [],
+  TAKEOVER_ACK: ['customerName', 'lenderTable', 'amountPaid'],
 };

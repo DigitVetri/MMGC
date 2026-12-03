@@ -23,7 +23,7 @@ import {
 import {
   checkGeo, isRunnerOnly, isUniqueViolation, uniqueConstraint, mayReceiveAt, nextHandoverRef, pendingForMe, raiseLocationUnavailable, requireDevice, staffInfo,
 } from './a-common';
-import { assertLotMovable, custodyReleaseGate, custodySetting, lockLot, partyAtLot, recordCustodyEventInTx, recordFundingDelivery, recordWholeLotRelease, weighingTolerance } from './core';
+import { assertLotMovable, custodyReleaseGate, custodySetting, lockLot, partyAtLot, recordCustodyEventInTx, recordFundingDelivery, recordTakeoverReturn, recordWholeLotRelease, weighingTolerance } from './core';
 import { checkTransitCover } from './insurance-check';
 import type { HandoverRow, LockedLot, LotRow, MyHandovers, ReceivedHandover, StartedHandover } from './types';
 
@@ -271,7 +271,9 @@ export async function receiveHandover(db: DbOrTx, actor: Actor, input: unknown):
     // C-3: the whole lot handed back within tolerance is released (3b's CLOSURE_RELEASE lot change, status RELEASED).
     // A frozen receipt is not: the lot stays recorded with the customer, frozen, for an MD to decide.
     if (h.purpose === 'RETURN_TO_CUSTOMER' && !partial && status === 'RECEIVED') {
-      await recordWholeLotRelease(tx, actor, { lotId: lot.id, handoverId: h.id, handoverRef: h.ref });
+      // Stage 5: a takeover's gold goes back to a customer who repaid after backing out (the takeovers module closes it).
+      if (lot.ownerKind === 'TAKEOVER') await recordTakeoverReturn(tx, actor, { lotId: lot.id, handoverId: h.id, handoverRef: h.ref });
+      else await recordWholeLotRelease(tx, actor, { lotId: lot.id, handoverId: h.id, handoverRef: h.ref });
     }
     // Stage 5 D: the new lender has the gold — the funding records it (and closes money at risk when already repaid).
     if (h.purpose === 'TAKEOVER_FUNDING_DELIVERY' && status === 'RECEIVED') await recordFundingDelivery(tx, actor, { lotId: lot.id, handoverId: h.id });

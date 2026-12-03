@@ -15,8 +15,8 @@
 //                                               (custody.handover.give; startHandover creates the hand-over with that id)
 import { randomUUID } from 'node:crypto';
 import {
-  and, custodyEvents, custodyHandovers, custodyLocations, customers, eq, goldLotChanges, goldLotFreezes, goldLotUnfreezeRequests, goldLots, isNull, jewels,
-  loans, lockerAuditItems, lockerAudits, type DbOrTx,
+  actionItems, and, custodyEvents, custodyHandovers, custodyLocations, customers, eq, goldLotChanges, goldLotFreezes, goldLotUnfreezeRequests, goldLots, isNull, jewels,
+  loans, lockerAuditItems, lockerAudits, takeoverOpenings, type DbOrTx,
 } from '@mmgc/db';
 import { custodyPhotoS3Key, custodyPhotoUploadInputSchema, isUuid } from '@mmgc/domain';
 import { LOT_PHOTO_MAX_BYTES, checkPhotoSize, photoMimeOfKey, stripPhotoMetadata } from '@mmgc/lending';
@@ -29,7 +29,7 @@ import { policyFileLocation } from './insurance';
 import type { CustodyFileLocation, CustodyFileRef } from './types';
 
 type S3 = Parameters<typeof putObject>[0];
-type Scope = 'HANDOVER_RECEIPT' | 'AUDIT_ITEM' | 'FREEZE' | 'FLAG' | 'OPENING' | 'NEW_HANDOVER';
+type Scope = 'HANDOVER_RECEIPT' | 'AUDIT_ITEM' | 'FREEZE' | 'FLAG' | 'OPENING' | 'NEW_HANDOVER' | 'COLLECTION';
 
 const PHOTO_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
@@ -83,6 +83,26 @@ async function authoriseScope(db: DbOrTx, actor: Actor, lotId: string, scopeId: 
       || loan.status !== 'OPEN' || loan.goldLotId) {
       throw new NotFoundError('This loan was not found.');
     }
+    return 'OPENING';
+  }
+
+  // Stage 5: the runner sent to collect a takeover's gold photographs it (lotId = the lot the phone made; the step makes it).
+  const [due] = await db.select({ id: actionItems.id }).from(actionItems)
+    .where(and(eq(actionItems.dedupeKey, `takeover.collectionDue:${scopeId}`), eq(actionItems.assigneeStaffId, actor.staffId), isNull(actionItems.doneAt)));
+  if (due) {
+    assertCan(actor, 'takeover.collect');
+    if (lot) throw new ConflictError('Take the photos again (this lot number is already used).');
+    return 'COLLECTION';
+  }
+
+  // Stage 5: a takeover running at go-live whose gold is already WITH_MMGC — the confirming OH photographs it (lotId = the
+  // planned lot id, as for an imported loan's opening).
+  const [opening] = await db.select({ status: takeoverOpenings.status, goldPlace: takeoverOpenings.goldPlace, branchId: takeoverOpenings.branchId })
+    .from(takeoverOpenings).where(eq(takeoverOpenings.id, scopeId));
+  if (opening) {
+    assertCan(actor, 'takeover.opening.confirm');
+    if (lot) throw new ConflictError('Take the photos again (this lot number is already used).');
+    if (opening.status !== 'PENDING_CONFIRMATION' || opening.goldPlace !== 'WITH_MMGC' || !can(actor, 'takeover.opening.confirm', { branchId: opening.branchId })) throw new NotFoundError('This record was not found.');
     return 'OPENING';
   }
 

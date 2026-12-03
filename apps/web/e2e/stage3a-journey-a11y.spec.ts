@@ -23,6 +23,8 @@ test.afterAll(async () => {
 const DARK_SCREENS = new Set(['journey: review', 'approvals panel', 'payout to check', 'loan page: explain this amount']);
 
 async function axeSerious(page: Page, screen: string) {
+  // Colours are checked at rest: a theme switch or a fade-in caught mid-transition reads as low contrast (flaky in CI).
+  await page.addStyleTag({ content: '*, *::before, *::after { transition: none !important; animation: none !important; }' });
   const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
   const serious = r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${v.id}: ${v.help} (${v.nodes.length})`);
   expect(serious, screen).toEqual([]);

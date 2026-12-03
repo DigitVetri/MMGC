@@ -13,7 +13,7 @@ import { IDEMPOTENCY_FIELD, newIdempotencyKey } from '@/lib/idempotency';
 import { Result } from '@/components/takeover-forms';
 import {
   bankAccountUnavailableAction, cancelLenderPayoutAction, checkLenderPayoutAction, decideTakeoverAction, lenderConfirmedAction, prepareLenderPayoutAction,
-  transferFailedAction,
+  approveBackdateAction, overpayApprovalAction, transferFailedAction,
 } from './actions';
 
 export function DecideTakeover({ requestId, version, lines }: { requestId: string; version: number; lines: { id: string; label: string }[] }) {
@@ -87,6 +87,7 @@ export function PreparePayout({ takeoverId, lenderLoanId, amountRupees, modes, b
           {mode !== 'CASH' && (
             <Field label={t('reference')} htmlFor={`pu-${id}`} error={fe.reference}><Input id={`pu-${id}`} name="reference" required maxLength={64} autoComplete="off" /></Field>
           )}
+          <Field label={t('paidOn')} htmlFor={`pd-${id}`} hint={t('paidOnHint')} error={fe.paidOn}><Input id={`pd-${id}`} name="paidOn" type="date" /></Field>
         </>
       )}
     </ActionForm>
@@ -134,6 +135,30 @@ export function LenderConfirmed({ takeoverId, lenderLoanId }: { takeoverId: stri
   const t = useTranslations('takeoverPayouts');
   return <ConfirmForm action={lenderConfirmedAction} hidden={{ takeoverId, lenderLoanId }} variant="primary" label={t('lenderConfirmed')} confirmLabel={t('lenderConfirmedConfirm')} resetKey={lenderLoanId} />;
 }
+/** SL 5#14: the lender's figure today is above what Accounts may pay — the raiser asks for its approval. */
+export function OverpayApproval({ takeoverId, lenderLoanId }: { takeoverId: string; lenderLoanId: string }) {
+  const t = useTranslations('takeoverPayouts.overpay');
+  const id = lenderLoanId.slice(0, 8);
+  return (
+    <details className="text-sm">
+      <summary className="min-h-11 cursor-pointer py-2">{t('open')}</summary>
+      <ActionForm action={overpayApprovalAction} hidden={{ takeoverId, lenderLoanId }} submitLabel={t('submit')} className="grid gap-3 sm:grid-cols-2">
+        {(fe) => (
+          <>
+            <Field label={t('figure')} htmlFor={`ov-f-${id}`} hint={t('figureHint')} error={fe.dayFigureRupees ?? fe.dayFigurePaise}><Input id={`ov-f-${id}`} name="dayFigureRupees" inputMode="decimal" required /></Field>
+            <Field label={t('reason')} htmlFor={`ov-r-${id}`} error={fe.reason}><Input id={`ov-r-${id}`} name="reason" minLength={3} maxLength={500} required /></Field>
+          </>
+        )}
+      </ActionForm>
+    </details>
+  );
+}
+
+export function ApproveBackdate({ takeoverId, payoutId, version }: { takeoverId: string; payoutId: string; version: number }) {
+  const t = useTranslations('takeoverPayouts');
+  return <ConfirmForm action={approveBackdateAction} hidden={{ takeoverId, payoutId, version: String(version) }} label={t('backdate.approve')} confirmLabel={t('backdate.approveYes')} resetKey={payoutId} />;
+}
+
 export function TransferFailed({ takeoverId, payoutId }: { takeoverId: string; payoutId: string }) {
   const t = useTranslations('takeoverPayouts');
   return (

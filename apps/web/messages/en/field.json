@@ -133,7 +133,7 @@
       "START_HANDOVER": "Delivery",
       "RECEIVE_HANDOVER": "Receipt",
       "CHECKPOINT": "Checkpoint",
-      "COLLECTION": "Collection from a lender"
+      "COLLECTION": "Collection"
     }
   },
   "reasons": {
@@ -160,5 +160,21 @@
     "failed": "The saved steps could not be read. Reload the page and try again.",
     "tooLarge": "Too many steps at once. Send again.",
     "failedRef": "The saved steps could not be sent (reference {ref}). They stay on the phone; try again in a few minutes."
+  },
+  "collect": {
+    "title": "Collect {ref}",
+    "listTitle": "Gold to collect from another lender",
+    "expected": "Expected (lender receipts): {gross} gross",
+    "noExpected": "The lender receipts carry no weight — weigh it carefully",
+    "loanNo": "loan {no}",
+    "freezes": "More than {tolerance} different: the lot will be frozen and the OH asked to accept the difference",
+    "toleranceUnset": "The MD has not set the collection tolerance yet — the step waits for it when sent",
+    "outside": "I weighed it outside the lender's office",
+    "confirm": "Record the collection",
+    "confirmAgain": "Yes, I have the gold",
+    "saved": "Collection {ref} saved — it is sent when the phone has a signal",
+    "queued": "Saved on this phone; it is sent when the phone has a signal",
+    "start": "Collect",
+    "startLabel": "Collect the gold of {ref}"
   }
 }

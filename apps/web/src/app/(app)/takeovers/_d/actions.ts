@@ -5,7 +5,7 @@ import { revalidatePath } from 'next/cache';
 import { getTranslations } from 'next-intl/server';
 import { parseRupees } from '@mmgc/domain';
 import { ValidationError } from '@mmgc/platform';
-import { decideLateFunding, handOverToNewLender, recordCommitment, recordFundingRepayment, startFunding } from '@mmgc/takeovers';
+import { decideLateFunding, handOverToNewLender, recordCommitment, recordFundingRepayment, refundFundingExcess, startFunding } from '@mmgc/takeovers';
 import type { ActionState } from '@/lib/action-state';
 import { gatedAction, str } from '@/server/action';
 
@@ -39,6 +39,14 @@ export async function repaymentAction(_p: ActionState, fd: FormData): Promise<Ac
     });
     refresh(str(fd, 'takeoverId'));
     return msg(r.moneyAtRiskClosed ? 'closed' : r.final ? 'repaid' : 'partRepaid');
+  });
+}
+
+export async function refundExcessAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: 'takeoverFunding.repayment.record', idempotency: { form: fd, action: 'takeover.funding.refundExcess' } }, async (u, db) => {
+    const r = await refundFundingExcess(db, u.actor, { fundingId: str(fd, 'fundingId'), mode: 'BANK' });
+    refresh(str(fd, 'takeoverId'));
+    return { message: (await getTranslations('takeoverFunding'))('done.refundAsked', { ref: r.ref }) };
   });
 }
 

@@ -19,7 +19,7 @@ describe('decision 6.2: required agreement placeholders', () => {
     expect(NO_FINAL_AGREEMENT_MESSAGE).toMatch(/customer name, loan number, amount, jewel list/);
   });
   it('3b MD-worded kinds are editable with their own placeholders; fixed layouts are not', () => {
-    expect(EDITABLE_TEMPLATE_KINDS).toEqual(['LOAN_AGREEMENT', 'PAYMENT_RECEIPT', 'CLOSURE_SLIP', 'TOPUP_ADDENDUM', 'PURCHASE_CONSENT', 'PURCHASE_SLIP']);
+    expect(EDITABLE_TEMPLATE_KINDS).toEqual(['LOAN_AGREEMENT', 'PAYMENT_RECEIPT', 'CLOSURE_SLIP', 'TOPUP_ADDENDUM', 'PURCHASE_CONSENT', 'PURCHASE_SLIP', 'TAKEOVER_ACK']);
     expect(validateTemplateBody('PAYMENT_RECEIPT', '## Receipt\n\nReceived {{amountPaid}} on {{receiptDate}}.')).toContain('{{amountPaid}}');
     expect(() => validateTemplateBody('PAYMENT_RECEIPT', '## Receipt\n\nLoan {{schemeTerms}} received.')).toThrow(/cannot be used in this document/);
     expect(() => validateTemplateBody('PURCHASE_CONSENT', '## Consent\n\nI, {{customerName}}, sell my gold.')).toThrow(/must include \{\{jewelTable\}\}/);

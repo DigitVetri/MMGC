@@ -162,6 +162,11 @@ export const ACTION_ITEM_KINDS = {
   'takeover.moneyAtRiskOverdue': { manualDone: false },
   /** C: a backed-out customer has not repaid (takeover.backOut). */
   'takeover.backOutDue': { manualDone: false },
+  'takeover.backOutGoldReturn': { manualDone: false },
+  'takeover.fundingExcessRefund': { manualDone: false },
+  /** B: DV 5.072 an approval lapsed with no lender paid; DV 5.100 the lawyer's letter is due. */
+  'takeover.approvalLapsed': { manualDone: true },
+  'takeover.lawyerLetter': { manualDone: true },
   /** C: a TAKEOVER_LOSS request waits for the MD(s). */
   'takeover.lossToDecide': { manualDone: false },
   /** C: an approved loss is handed to legal recovery (until Stage 6's openRecoveryCaseFromTakeover). */
@@ -305,6 +310,10 @@ export const STAGE5_ACTION_ITEM_KINDS = [
   'takeover.lenderDelay',
   'takeover.moneyAtRiskOverdue',
   'takeover.backOutDue',
+  'takeover.backOutGoldReturn',
+  'takeover.fundingExcessRefund',
+  'takeover.approvalLapsed',
+  'takeover.lawyerLetter',
   'takeover.lossToDecide',
   'takeover.recoveryHandOff',
   'takeover.fundingRepaymentDue',

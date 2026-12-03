@@ -15,7 +15,7 @@ export interface QueuedAction {
   seq?: number;
   /** The client action id (uuid): the server's idempotency key and custody_offline_actions primary key. */
   id: string;
-  kind: 'START_HANDOVER' | 'RECEIVE_HANDOVER' | 'CHECKPOINT';
+  kind: 'START_HANDOVER' | 'RECEIVE_HANDOVER' | 'CHECKPOINT' | 'COLLECTION';
   /** The staff member who did it on this phone (the server refuses a step of anyone but the signed-in person). */
   staffId: string;
   /** The phone's clock when it was done (ISO with offset). The server's time is authoritative; the gap is noted. */

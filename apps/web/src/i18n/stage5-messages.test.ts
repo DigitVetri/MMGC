@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { STAGE5_ACTION_ITEM_KINDS } from '@mmgc/platform';
 import { messages, NAMESPACES } from './messages';
 
-const PARAMS = { ref: 'TKO000001', lender: 'Indusind Bank', lotNo: 'LOT000001', hours: 7, customer: 'Kumar', setting: 'takeover.estimate', account: 'HDFC ··1234', reason: 'Frozen' };
+const PARAMS = { ref: 'TKO000001', lender: 'Indusind Bank', lotNo: 'LOT000001', hours: 7, customer: 'Kumar', setting: 'takeover.estimate', account: 'HDFC ··1234', reason: 'Frozen', days: 3 };
 
 describe('Stage 5 messages', () => {
   it('every takeover kind has a message that uses its params', () => {

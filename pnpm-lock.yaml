@@ -758,12 +758,18 @@ importers:
       '@mmgc/domain':
         specifier: workspace:*
         version: link:../../domain
+      '@mmgc/kyc':
+        specifier: workspace:*
+        version: link:../kyc
       '@mmgc/ledger':
         specifier: workspace:*
         version: link:../ledger
       '@mmgc/lending':
         specifier: workspace:*
         version: link:../lending
+      '@mmgc/pdf':
+        specifier: workspace:*
+        version: link:../pdf
       '@mmgc/platform':
         specifier: workspace:*
         version: link:../platform

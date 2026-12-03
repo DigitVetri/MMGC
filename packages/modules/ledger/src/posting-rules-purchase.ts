@@ -24,6 +24,8 @@ export interface GoldPurchasePostingInput {
   netPayablePaise: bigint;
   shortfallPaise: bigint;
   payoutSourceAccountCode: string | null;
+  /** Stage 5 TAKEOVER_LOT: the sale clears the takeover receivable (CR TAKEOVER_RECEIVABLE; the posting names the takeover). */
+  takeover?: { takeoverId: string; receivablePaise: bigint } | null;
 }
 
 /**
@@ -32,7 +34,9 @@ export interface GoldPurchasePostingInput {
  */
 export function postGoldPurchase(input: GoldPurchasePostingInput): LedgerTransactionDraft {
   const s = input.settlement;
-  const settled = s.principalPaise + s.interestPaise + s.penalPaise;
+  const tk = input.takeover ?? null;
+  if (tk && (s.loanId || tk.receivablePaise <= 0n)) throw new ValidationError('A takeover sale clears its takeover receivable only (no loan).');
+  const settled = s.principalPaise + s.interestPaise + s.penalPaise + (tk?.receivablePaise ?? 0n);
   const amounts = [input.goldValuePaise, input.deductionsPaise, s.principalPaise, s.interestPaise, s.penalPaise, input.netPayablePaise, input.shortfallPaise];
   if (amounts.some((a) => a < 0n)) throw new ValidationError('A purchase figure cannot be negative.');
   if (input.goldValuePaise <= 0n) throw new ValidationError('A purchase must value the gold at more than zero.');
@@ -41,7 +45,7 @@ export function postGoldPurchase(input: GoldPurchasePostingInput): LedgerTransac
   if (input.goldValuePaise - input.deductionsPaise - settled !== input.netPayablePaise - input.shortfallPaise) {
     throw new ValidationError('The purchase figures do not add up (value − deductions − loan settlement = net payable − shortfall).');
   }
-  if (settled > 0n && (!s.loanId || !input.concernCode)) throw new ValidationError('A loan settlement names its loan and concern.');
+  if (settled > 0n && ((!s.loanId && !tk) || !input.concernCode)) throw new ValidationError('A loan settlement names its loan and concern.');
   const feeIncome = input.deductionAccounting === 'FEE_INCOME' && input.deductionsPaise > 0n;
   if (feeIncome && !input.concernCode) {
     throw new ValidationError('Deductions booked as fee income need a concern: a purchase of fresh gold has none (open question D-6 / D-9 for the CA).');
@@ -58,7 +62,8 @@ export function postGoldPurchase(input: GoldPurchasePostingInput): LedgerTransac
   add(accountCode.stockGold(input.branchCode), 'DR', stockCost);
   add(input.payoutSourceAccountCode ?? '', 'DR', input.shortfallPaise);
   if (feeIncome) add(accountCode.feeIncome(input.concernCode!, 'GOLD'), 'CR', input.deductionsPaise);
-  if (settled > 0n) {
+  if (tk) add(accountCode.takeoverReceivable(input.concernCode!), 'CR', tk.receivablePaise);
+  else if (settled > 0n) {
     const c = input.concernCode!;
     add(accountCode.loanPrincipal(c, 'GOLD'), 'CR', s.principalPaise, s.loanId);
     add(accountCode.interestReceivable(c, 'GOLD'), 'CR', s.interestPaise, s.loanId);
@@ -68,10 +73,11 @@ export function postGoldPurchase(input: GoldPurchasePostingInput): LedgerTransac
   return {
     kind: 'GOLD_PURCHASE',
     businessDate: input.businessDate,
-    narration: s.loanId ? `Gold purchase ${input.purchaseRef} (loan settled)` : `Gold purchase ${input.purchaseRef}`,
+    narration: s.loanId ? `Gold purchase ${input.purchaseRef} (loan settled)` : tk ? `Gold purchase ${input.purchaseRef} (takeover cleared)` : `Gold purchase ${input.purchaseRef}`,
     branchId: input.branchId,
     concernId: input.concernId,
     loanId: s.loanId,
+    ...(tk ? { takeoverId: tk.takeoverId } : {}),
     source: { type: 'gold_purchase', id: input.purchaseId },
     entries,
   };

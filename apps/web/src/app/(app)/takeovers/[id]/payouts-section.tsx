@@ -6,10 +6,12 @@ import { getTranslations } from 'next-intl/server';
 import { formatINR } from '@mmgc/domain';
 import { payoutSourceAccounts } from '@mmgc/ledger';
 import { can, getRequiredSetting, type Actor } from '@mmgc/platform';
-import { getTakeover, lineApprovedPaise, listLenderPayouts, liveVerifiedLenderAccounts, maskLenderAccount, moneyAtRiskOfTakeover } from '@mmgc/takeovers';
-import { Badge, Card, CardBody, CardHeader } from '@mmgc/ui';
+import { getTakeover, lineApprovedPaise, takeoverAckState, listLenderPayouts, liveVerifiedLenderAccounts, maskLenderAccount, moneyAtRiskOfTakeover } from '@mmgc/takeovers';
+import { Badge, Card, CardBody, CardHeader, buttonClass } from '@mmgc/ui';
+import { getDocumentContact, whatsAppLink } from '@mmgc/kyc';
+import { documentFileUrl } from '@/server/documents';
 import { getDb } from '@/server/db';
-import { CancelPayout, CheckPayout, LenderConfirmed, PayoutProof, PreparePayout, TransferFailed } from '../_b/views';
+import { ApproveBackdate, CancelPayout, CheckPayout, LenderConfirmed, OverpayApproval, PayoutProof, PreparePayout, TransferFailed } from '../_b/views';
 
 export async function PayoutsSection({ actor, takeoverId }: { actor: Actor; takeoverId: string }) {
   const db = getDb();
@@ -24,6 +26,15 @@ export async function PayoutsSection({ actor, takeoverId }: { actor: Actor; take
   // The branch cash account is created by the first cash payout of the branch (never on a page load).
   const cash = modes.includes('CASH') ? sources.find((s) => s.kind === 'CASH') ?? null : null;
   const rupees = (p: bigint) => (Number(p) / 100).toString();
+  // DV 5.090: the customer's acknowledgement of payment, and its wa.me message in the customer's language.
+  const ack = await takeoverAckState(db, takeoverId);
+  let waHref: string | null = null;
+  if (ack?.documentId) {
+    try {
+      const contact = await getDocumentContact(db, actor, ack.customerCid);
+      if (contact.whatsappPhone) waHref = whatsAppLink(contact.whatsappPhone, t(contact.preferredLanguage === 'ta' ? 'ack.waTa' : 'ack.waEn', { name: contact.fullName, ref: tk.ref, amount: formatINR(ack.totalPaise) }));
+    } catch { waHref = null; }
+  }
   return (
     <Card>
       <CardHeader title={t('sectionTitle')} />
@@ -32,6 +43,15 @@ export async function PayoutsSection({ actor, takeoverId }: { actor: Actor; take
           <p className="text-sm">
             {t('atRisk', { amount: formatINR(risk.amountPaise) })} <Badge tone={risk.escalationLevel >= 3 ? 'danger' : risk.escalationLevel > 0 ? 'warn' : 'navy'}>{t(`level.${risk.escalationLevel}`)}</Badge>
           </p>
+        )}
+        {ack && (
+          <div className="flex flex-wrap items-center gap-3 text-sm">
+            <span className="font-semibold">{t('ack.title')}</span>
+            {ack.documentId
+              ? <a href={documentFileUrl(ack.documentId, actor.staffId, { download: true })} className={buttonClass('secondary')}>{t('ack.download')}</a>
+              : <Badge tone="warn">{t('ack.waiting')}</Badge>}
+            {waHref && <a href={waHref} target="_blank" rel="noopener noreferrer" className={buttonClass('secondary')}>{t('ack.whatsapp')}</a>}
+          </div>
         )}
         {await Promise.all(tk.lines.filter((l) => l.approved).map(async (l) => {
           const mine = payouts.filter((p) => p.lenderLoanId === l.id);
@@ -46,6 +66,7 @@ export async function PayoutsSection({ actor, takeoverId }: { actor: Actor; take
                 {l.lenderConfirmed && <Badge tone="ok">{t('confirmedBadge')}</Badge>}
               </h3>
               {mine.filter((p) => p.status === 'CANCELLED').map((p) => <p key={p.id} className="text-xs text-muted">{t('cancelledLine', { amount: formatINR(p.amountPaise), reason: p.cancelReason ?? '' })}</p>)}
+              {!l.payoutId && !prepared && can(actor, 'takeover.convert', { branchId: tk.branchId }) && <OverpayApproval takeoverId={tk.id} lenderLoanId={l.id} />}
               {!l.payoutId && !prepared && mayPrepare && (
                 <PreparePayout takeoverId={tk.id} lenderLoanId={l.id} amountRupees={rupees(lineApprovedPaise(l))} modes={modes}
                   bankSources={sources.filter((s) => s.kind === 'BANK').map((s) => ({ value: s.id, label: `${s.name}${s.last4 ? ` ···${s.last4}` : ''}` }))}
@@ -56,6 +77,12 @@ export async function PayoutsSection({ actor, takeoverId }: { actor: Actor; take
                 <div className="space-y-2 text-sm">
                   <p>{t('preparedLine', { amount: formatINR(prepared.amountPaise), mode: prepared.mode, source: `${prepared.sourceName}${prepared.sourceLast4 ? ` ···${prepared.sourceLast4}` : ''}` })}
                     {prepared.reference ? ` · UTR ${prepared.reference}` : ''}</p>
+                  {prepared.businessDate && (
+                    <p>
+                      <Badge tone={prepared.backdateApprovedBy ? 'ok' : 'warn'}>{t(prepared.backdateApprovedBy ? 'backdate.approved' : 'backdate.waiting', { date: prepared.businessDate })}</Badge>
+                      {!prepared.backdateApprovedBy && prepared.preparedBy !== actor.staffId && can(actor, 'requests.approve.oh', { branchId: tk.branchId }) && <ApproveBackdate takeoverId={tk.id} payoutId={prepared.id} version={prepared.version} />}
+                    </p>
+                  )}
                   {prepared.mode !== 'CASH' && <Badge tone={prepared.proofDocumentId ? 'ok' : 'warn'}>{prepared.proofDocumentId ? t('proofAttached') : t('proofMissing')}</Badge>}
                   {prepared.preparedBy === actor.staffId && prepared.mode !== 'CASH' && <PayoutProof payoutId={prepared.id} version={prepared.version} />}
                   {mayCheck && prepared.preparedBy !== actor.staffId && <CheckPayout takeoverId={tk.id} payoutId={prepared.id} version={prepared.version} />}

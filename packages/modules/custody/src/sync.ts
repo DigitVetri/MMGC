@@ -37,7 +37,7 @@ import {
   assertFieldRunner, isRunnerOnly, pgCode, pgConstraint, raiseSettingsMissing, runnerLocationDecision,
   type RunnerLocationDecision,
 } from './c-common';
-import { custodySetting, freezeLotInTx, lockLot, lockLots } from './core';
+import { custodySetting, freezeLotInTx, lockLot, lockLots, registeredCollectionRecorder } from './core';
 import { receiveHandover, startHandover } from './handover';
 import { lotsCarriedCheck, recordCheckpointInTx } from './transit';
 import type { CustodySettings, LockedLot, SyncResult, SyncedAction } from './types';
@@ -327,6 +327,27 @@ async function applyCheckpoint(c: StepContext, a: Extract<FieldAction, { kind: '
   return { result: 'APPLIED', reason: null, handoverId: null, eventId: null, lotNo: carried.lots.map((l) => l.lotNo).join(', '), receivedAt };
 }
 
+/**
+ * Stage 5: a collection from another lender recorded without a signal — replayed through @mmgc/takeovers' recorder in a
+ * savepoint (its refusals become the step's verdict, as for the other steps). The lot is made by the step, so the row is
+ * written after it.
+ */
+async function applyCollection(c: StepContext, a: Extract<FieldAction, { kind: 'COLLECTION' }>): Promise<Recorded> {
+  const recorder = registeredCollectionRecorder();
+  if (!recorder) return recordRejected(c, null, 'NOT_A_FIELD_LEG');
+  let r: Awaited<ReturnType<typeof recorder>>;
+  try {
+    r = await c.tx.transaction((sp) => recorder(sp as Tx, c.actor, { ...a.payload, clientActionId: a.id, deviceRecordedAt: a.deviceRecordedAt }));
+  } catch (e) {
+    const v = refusalVerdict(e);
+    if (!v) throw e;
+    const receivedAt = await insertActionRow(c, { result: v.result, reason: v.reason, lotId: null });
+    return { result: v.result, reason: v.reason, handoverId: null, eventId: null, lotNo: null, receivedAt };
+  }
+  const receivedAt = await insertActionRow(c, { result: 'APPLIED', lotId: r.lotId });
+  return { result: 'APPLIED', reason: null, handoverId: null, eventId: r.eventId || null, lotNo: r.lotNo, receivedAt };
+}
+
 /** A step recorded earlier (the PK exists): its stored outcome. */
 async function storedOutcome(tx: DbOrTx, id: string, actor: Actor): Promise<Recorded | null> {
   const [row] = await tx.select().from(custodyOfflineActions).where(eq(custodyOfflineActions.id, id));
@@ -348,6 +369,7 @@ async function applyStep(tx: Tx, actor: Actor & { deviceId: string }, action: Fi
     ?? await (action.photosRefused ? applyPhotosRefusedReceive(c, action)
       : action.kind === 'RECEIVE_HANDOVER' ? applyReceive(c, action)
       : action.kind === 'START_HANDOVER' ? applyStart(c, action)
+      : action.kind === 'COLLECTION' ? applyCollection(c, action)
         : applyCheckpoint(c, action));
   const deviceAheadOfServer = new Date(action.deviceRecordedAt).getTime() > done.receivedAt.getTime();
   await recordAudit(tx, {

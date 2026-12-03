@@ -6,7 +6,7 @@ import { useTranslations } from 'next-intl';
 import { IDEMPOTENCY_FIELD, newIdempotencyKey } from '@/lib/idempotency';
 import { Field, Input, Select } from '@mmgc/ui';
 import { ActionForm } from '@/components/takeover-forms';
-import { commitmentAction, decideLateAction, deliveryAction, repaymentAction, startFundingAction } from './actions';
+import { commitmentAction, decideLateAction, deliveryAction, refundExcessAction, repaymentAction, startFundingAction } from './actions';
 
 export interface Opt { value: string; label: string }
 const Pick = ({ id, name, opts, choose }: { id: string; name: string; opts: Opt[]; choose: string }) => (
@@ -62,6 +62,11 @@ export function Delivery({ takeoverId, fundingId, receivers }: { takeoverId: str
       {(fe) => <Field label={t('receiver')} htmlFor="d-rcv" hint={t('receiverHint')} error={fe.receiverStaffId}><Pick id="d-rcv" name="receiverStaffId" opts={receivers} choose={t('choose')} /></Field>}
     </ActionForm>
   );
+}
+
+export function RefundExcess({ takeoverId, fundingId, amount }: { takeoverId: string; fundingId: string; amount: string }) {
+  const t = useTranslations('takeoverFunding.form');
+  return <ActionForm action={refundExcessAction} hidden={{ takeoverId, fundingId }} submitLabel={t('refundExcess', { amount })}>{() => <p className="text-sm text-muted">{t('refundExcessHint')}</p>}</ActionForm>;
 }
 
 export function DecideLate({ takeoverId, fundingId }: { takeoverId: string; fundingId: string }) {

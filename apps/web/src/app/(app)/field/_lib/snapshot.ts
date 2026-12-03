@@ -2,6 +2,7 @@
 // IndexedDB for use without a signal). Lot numbers, weights, hand-over references, counter / locker / branch names and
 // the giver's name — never customer data. Pure (server page and client both use it).
 import type { FieldWork } from '@mmgc/custody';
+import type { RunnerCollection } from '@mmgc/takeovers';
 import { parseGramsStrict, type RunnerLocationSetting } from '@mmgc/domain';
 import type { QueuedAction } from '@/lib/offline/db';
 
@@ -34,10 +35,13 @@ export interface FieldSnapshot {
   }[];
   lockers: { id: string; code: string; name: string; branchName: string }[];
   rules: { runnerLocation: RunnerLocationSetting | null; weightToleranceMg: number; toleranceSet: boolean };
+  /** Stage 5: gold to collect from another lender (lender, town, phone, expected weight — no customer data). */
+  collections?: RunnerCollection[];
 }
 
-export function toSnapshot(w: FieldWork): FieldSnapshot {
+export function toSnapshot(w: FieldWork, collections: RunnerCollection[] = []): FieldSnapshot {
   return {
+    collections,
     staffId: w.staffId,
     takenAt: w.serverTime.toISOString(),
     carried: w.carried.map((c) => ({

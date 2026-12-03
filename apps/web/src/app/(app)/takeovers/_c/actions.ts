@@ -5,7 +5,7 @@ import { getTranslations } from 'next-intl/server';
 import { parseRupees } from '@mmgc/domain';
 import { ValidationError } from '@mmgc/platform';
 import {
-  acceptCollectionDifference, completeCollectionDifference, completeTakeoverLoss, confirmConversion, convertToLoan, recordBackOut, requestShortfallException,
+  acceptCollectionDifference, completeCollectionDifference, completeTakeoverLoss, confirmConversion, handBackTakeoverGold, recordBackOutRepayment, convertToLoan, convertToSale, recordBackOut, requestShortfallException,
   requestTakeoverLoss, startCollection, startReappraisal,
 } from '@mmgc/takeovers';
 import type { ActionState } from '@/lib/action-state';
@@ -34,12 +34,28 @@ export async function startReappraisalAction(_p: ActionState, fd: FormData): Pro
 export async function convertToLoanAction(_p: ActionState, fd: FormData): Promise<ActionState> {
   return gatedAction({ permission: 'takeover.convert', idempotency: { form: fd, action: 'takeover.convert.loan' } }, async (u, db) => {
     const [schemeId, schemeVersion] = str(fd, 'scheme').split(':');
+    const jewelIds = fd.getAll('jewelIds').map(String).filter(Boolean);
+    if (jewelIds.length === 0) throw new ValidationError('Choose at least one jewel for this loan.', { jewelIds: 'Choose the jewels' });
+    const part = str(fd, 'receivableRupees');
+    let receivablePaise: string | null = null;
+    if (part !== '') {
+      try { receivablePaise = parseRupees(part).toString(); } catch { throw new ValidationError('Enter the amount in rupees, like 30000.', { receivableRupees: 'Amount in rupees' }); }
+    }
     await convertToLoan(db, u.actor, {
-      takeoverId: str(fd, 'takeoverId'), appraisalId: str(fd, 'appraisalId'), jewelIds: str(fd, 'jewelIds').split(','),
-      schemeId, schemeVersion: Number(schemeVersion), extraCashPaise: '0',
+      takeoverId: str(fd, 'takeoverId'), appraisalId: str(fd, 'appraisalId'), jewelIds, schemeId, schemeVersion: Number(schemeVersion), extraCashPaise: '0', receivablePaise,
     });
     refresh(str(fd, 'takeoverId'));
     return msg('prepared');
+  });
+}
+
+/** The whole re-appraised gold sold to MMGC: starts its gold purchase (consent, approval and payout on the purchase screen). */
+export async function convertToSaleAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: 'takeover.convert', idempotency: { form: fd, action: 'takeover.convert.sale' } }, async (u, db) => {
+    await convertToSale(db, u.actor, { takeoverId: str(fd, 'takeoverId'), appraisalId: str(fd, 'appraisalId'), jewelIds: str(fd, 'jewelIds').split(',') });
+    refresh(str(fd, 'takeoverId'));
+    revalidatePath('/purchases');
+    return msg('saleStarted');
   });
 }
 
@@ -56,6 +72,22 @@ export async function backOutAction(_p: ActionState, fd: FormData): Promise<Acti
     await recordBackOut(db, u.actor, { takeoverId: str(fd, 'takeoverId'), reason: str(fd, 'reason') });
     refresh(str(fd, 'takeoverId'));
     return msg('backedOut');
+  });
+}
+
+export async function backOutRepaymentAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: 'takeover.backOut', idempotency: { form: fd, action: 'takeover.backOut.repay' } }, async (u, db) => {
+    const r = await recordBackOutRepayment(db, u.actor, { takeoverId: str(fd, 'takeoverId'), expectedTotalPaise: str(fd, 'expectedTotalPaise'), mode: 'CASH' });
+    refresh(str(fd, 'takeoverId'));
+    return msg(r.moneyAtRiskClosed ? 'backOutRepaidClosed' : 'backOutRepaid');
+  });
+}
+
+export async function handBackGoldAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: 'custody.handover.give', idempotency: { form: fd, action: 'takeover.backOut.handBack' } }, async (u, db) => {
+    await handBackTakeoverGold(db, u.actor, { takeoverId: str(fd, 'takeoverId'), witnessStaffId: str(fd, 'witnessStaffId') });
+    refresh(str(fd, 'takeoverId'));
+    return msg('handBackStarted');
   });
 }
 

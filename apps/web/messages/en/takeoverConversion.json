@@ -48,7 +48,11 @@
     "submit": "Prepare the loan",
     "scheme": "Scheme",
     "schemeHint": "The loan amount is what MMGC paid the lenders.",
-    "choose": "Choose…"
+    "choose": "Choose…",
+    "jewels": "Jewels in this loan",
+    "jewelsHint": "Leave a jewel unticked to put it in another loan or sell it to MMGC.",
+    "part": "Part of the amount paid this loan carries (₹)",
+    "partHint": "Only when some jewels stay out. {left} is left to clear; the last jewels carry the rest."
   },
   "confirm": {
     "submit": "Confirm and book the loan",
@@ -60,9 +64,13 @@
     "prepared": "Loan prepared. Accounts confirm it.",
     "confirmed": "Loan booked; the money at risk is closed.",
     "backedOut": "Back-out recorded; the OH is told.",
+    "backOutRepaid": "Repayment recorded. Hand the gold back to the customer to close the takeover.",
+    "backOutRepaidClosed": "Repayment recorded; the takeover is closed.",
+    "handBackStarted": "Hand-back started. The receiver confirms it on their phone.",
     "lossRequested": "Loss sent to the MDs for approval.",
     "requestRaised": "Sent for approval.",
-    "applied": "Approval applied."
+    "applied": "Approval applied.",
+    "saleStarted": "The gold purchase is started. Open it to print the consent form."
   },
   "reason": "Reason",
   "apply": "Apply the approval",
@@ -71,6 +79,7 @@
   "req": {
     "COLLECTION_DIFFERENCE": "Weight difference worth {amount}",
     "SHORTFALL": "Shortfall of {amount}",
+    "OVERPAY": "Lender figure above approval by {amount}",
     "LOSS": "Loss of {amount}"
   },
   "reqStatus": {
@@ -81,7 +90,15 @@
   "backOut": {
     "submit": "The customer backed out",
     "yes": "Yes, record it",
-    "due": "The customer backed out. Owed today: {total} = paid {paid} + interest {interest} ({days} days) + charges {charges}. Collecting it is not built yet."
+    "due": "The customer backed out. Owed today: {total} = paid {paid} + interest {interest} ({days} days) + charges {charges}.",
+    "repay": "The customer paid {total} in cash",
+    "repayYes": "Yes, the cash is received",
+    "repaidGoldBack": "The customer repaid. Hand the gold back; another person weighs it on their phone, and that closes the takeover. Lot:",
+    "handBack": "Hand the gold back to the customer",
+    "handBackYes": "Yes, start the hand-back",
+    "witness": "Who receives it",
+    "witnessHint": "They weigh and photograph the gold on their own phone",
+    "choose": "Choose"
   },
   "loss": {
     "submit": "Record a loss",
@@ -104,5 +121,15 @@
     "submit": "Ask for a shortfall exception",
     "amount": "Shortfall (₹)",
     "hint": "How much the loan would be above what the scheme allows."
-  }
+  },
+  "sale": {
+    "submit": "Sell the gold to MMGC instead",
+    "yes": "Yes, start the gold purchase",
+    "hint": "MMGC buys all of the re-appraised gold. The purchase clears what MMGC paid the lenders and pays the customer the rest, after the consent form, the MD’s approval and the payout.",
+    "inProgress": "The gold is being sold to MMGC:",
+    "sold": "The gold was sold to MMGC:"
+  },
+  "partConverted": "Part converted ({left} left to clear):",
+  "extraCash": "Extra cash for the customer is a top-up of the new loan (same approval and payout as any top-up):",
+  "topUp": "Top up {subHead}"
 }

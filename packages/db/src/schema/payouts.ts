@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { bigint, check, customType, index, integer, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid, type AnyPgColumn } from 'drizzle-orm/pg-core';
+import { bigint, check, customType, date, index, integer, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid, type AnyPgColumn } from 'drizzle-orm/pg-core';
 import { PAYOUT_BENEFICIARY_TYPES, PAYOUT_MODES, PAYOUT_PURPOSES, PAYOUT_STATUSES } from '@mmgc/domain';
 import { customers, kycSecrets } from './customers';
 import { documents } from './documents';
@@ -52,6 +52,9 @@ export const payouts = pgTable(
     mode: payoutModeEnum('mode').notNull(),
     /** UTR / UPI reference (required for BANK and UPI). */
     reference: text('reference'),
+    /** Stage 5 (DV 5.139): a takeover lender payment dated back (the day the money left), with the OH who approved it. */
+    businessDate: date('business_date', { mode: 'string' }),
+    backdateApprovedBy: uuid('backdate_approved_by').references(() => staff.id),
     /** Uploaded proof (documents type PAYMENT_PROOF). */
     proofDocumentId: uuid('proof_document_id').references(() => documents.id),
     /** Where the money comes from: the branch cash account or a bank account (ledger credit side). */

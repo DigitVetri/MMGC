@@ -6,7 +6,7 @@ import { parseRupees } from '@mmgc/domain';
 import { ValidationError } from '@mmgc/platform';
 import { confirmOpeningTakeover, recordOpeningTakeover, rejectOpeningTakeover } from '@mmgc/takeovers';
 import type { ActionState } from '@/lib/action-state';
-import { gatedAction, str } from '@/server/action';
+import { gatedAction, str, strs } from '@/server/action';
 
 const msg = async (key: string) => ({ message: (await getTranslations('takeoverReports'))(`done.${key}`) });
 const refresh = () => { revalidatePath('/takeovers/opening'); revalidatePath('/takeovers'); revalidatePath('/takeovers/money-at-risk'); };
@@ -34,7 +34,8 @@ export async function recordOpeningAction(_p: ActionState, fd: FormData): Promis
 
 export async function confirmOpeningAction(_p: ActionState, fd: FormData): Promise<ActionState> {
   return gatedAction({ permission: 'takeover.opening.confirm', idempotency: { form: fd, action: 'takeover.opening.confirm' } }, async (u, db) => {
-    await confirmOpeningTakeover(db, u.actor, { openingId: str(fd, 'openingId'), version: Number(str(fd, 'version')) });
+    const locationId = str(fd, 'locationId').trim();
+    await confirmOpeningTakeover(db, u.actor, { openingId: str(fd, 'openingId'), version: Number(str(fd, 'version')), locationId: locationId === '' ? null : locationId, photoKeys: strs(fd, 'photoKeys') });
     refresh();
     return msg('confirmed');
   });
