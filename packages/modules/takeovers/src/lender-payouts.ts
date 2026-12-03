@@ -259,7 +259,10 @@ export async function checkLenderPayout(db: DbOrTx, actor: Actor, input: unknown
       ],
     });
     await tx.update(payouts).set({ status: 'PAID', checkedBy: actor.staffId, checkedAt: now, ledgerTransactionId: posted.transactionId, version: p.version + 1 }).where(eq(payouts.id, p.id));
-    await tx.update(takeoverLenderLoans).set({ payoutId: p.id, paidPaise: p.amountPaise, paidAt: now, version: x.version + 1 }).where(eq(takeoverLenderLoans.id, x.id));
+    // A back-dated payment (DV 5.139) left MMGC on its own day: the line, and money at risk if it opens here, count from then
+    // (midday IST, as for a go-live takeover) — back-out interest and the overdue alerts run from the real payment day.
+    const paidAt = p.businessDate ? new Date(`${p.businessDate}T12:00:00+05:30`) : now;
+    await tx.update(takeoverLenderLoans).set({ payoutId: p.id, paidPaise: p.amountPaise, paidAt, version: x.version + 1 }).where(eq(takeoverLenderLoans.id, x.id));
 
     // Money at risk: opened with the first lender paid; each further lender adds its amount. A line paid again after a
     // recorded transfer failure was already counted — only an increase over the failed amount is added.
@@ -267,7 +270,7 @@ export async function checkLenderPayout(db: DbOrTx, actor: Actor, input: unknown
     let moneyAtRiskId: string;
     if (!existing) {
       ({ moneyAtRiskId } = await openMoneyAtRiskInTx(tx as Tx, actor, {
-        takeoverId: t.id, payoutId: p.id, amountPaise: p.amountPaise, openedAt: now, kind: t.expectedOutcome === 'FUNDING' ? 'FUNDED_TAKEOVER' : 'TAKEOVER',
+        takeoverId: t.id, payoutId: p.id, amountPaise: p.amountPaise, openedAt: paidAt, kind: t.expectedOutcome === 'FUNDING' ? 'FUNDED_TAKEOVER' : 'TAKEOVER',
       }));
     } else {
       const failed = await tx.select({ amountPaise: payouts.amountPaise }).from(takeoverPayoutFailures).innerJoin(payouts, eq(payouts.id, takeoverPayoutFailures.payoutId))

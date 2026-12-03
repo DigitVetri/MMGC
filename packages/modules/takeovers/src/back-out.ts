@@ -5,7 +5,7 @@
 // never collected closes with the repayment itself (migration 0033).
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { and, concerns, documents, eq, sql as sqlTag, goldLots, ledgerAccounts, ledgerTransactions, moneyAtRisk, takeoverConversions, takeovers, type DbOrTx, type Tx } from '@mmgc/db';
+import { and, concerns, documents, eq, isNotNull, sql as sqlTag, goldLots, takeoverLenderLoans, ledgerAccounts, ledgerTransactions, moneyAtRisk, takeoverConversions, takeovers, type DbOrTx, type Tx } from '@mmgc/db';
 import { accountCode, daysBetween, divHalfUp, recordBackOutInputSchema, takeoverSettingsSnapshotSchema, todayIST } from '@mmgc/domain';
 import { ensureAccount, ensureBranchCashAccount, ensureTakeoverReceivableAccount, post } from '@mmgc/ledger';
 import { startHandover, type ReleaseAuthorisation } from '@mmgc/custody';
@@ -15,14 +15,26 @@ import {
 import { closeMoneyAtRiskInTx } from './money-at-risk';
 import type { ConversionResult } from './types';
 
+/** Σ paid × days since that payment × bps / (10 000 × 30), rounded half up once (each lender from its own payment day). */
+export function backOutInterestPaise(paid: { paidPaise: bigint; paidOn: string }[], today: string, bpsPerMonth: number): bigint {
+  const paidDays = paid.reduce((a, p) => a + p.paidPaise * BigInt(Math.max(0, daysBetween(p.paidOn, today))), 0n);
+  return divHalfUp(paidDays * BigInt(bpsPerMonth), 10_000n * 30n);
+}
+
 /** What a backed-out customer owes today (snapshot rules; arithmetic: paid × bps × days / (10 000 × 30), half up). */
 export async function backOutDue(db: DbOrTx, takeoverId: string, today = todayIST()): Promise<{ paidPaise: bigint; interestPaise: bigint; chargesPaise: bigint; totalPaise: bigint; days: number } | null> {
   const [t] = await db.select().from(takeovers).where(eq(takeovers.id, takeoverId));
   const [m] = await db.select().from(moneyAtRisk).where(eq(moneyAtRisk.takeoverId, takeoverId));
   if (!t || !m || !t.settingsSnapshot) return null;
   const rule = takeoverSettingsSnapshotSchema.parse(t.settingsSnapshot).backOut;
+  // SL 5#20: interest from the payment day — each lender's amount from the day that lender was paid (lenders are often
+  // paid on different days); `days` is counted from the first payment.
+  const lines = await db.select({ paidPaise: takeoverLenderLoans.paidPaise, paidAt: takeoverLenderLoans.paidAt }).from(takeoverLenderLoans)
+    .where(and(eq(takeoverLenderLoans.takeoverId, takeoverId), isNotNull(takeoverLenderLoans.paidAt)));
   const days = Math.max(0, daysBetween(todayIST(m.openedAt), today));
-  const interestPaise = divHalfUp(m.amountPaise * BigInt(rule.interestBpsPerMonth) * BigInt(days), 10_000n * 30n);
+  const interestPaise = lines.length > 0
+    ? backOutInterestPaise(lines.map((l) => ({ paidPaise: l.paidPaise ?? 0n, paidOn: todayIST(l.paidAt!) })), today, rule.interestBpsPerMonth)
+    : backOutInterestPaise([{ paidPaise: m.amountPaise, paidOn: todayIST(m.openedAt) }], today, rule.interestBpsPerMonth);
   const chargesPaise = rule.charges.kind === 'FIXED' ? BigInt(rule.charges.paise) : 0n;
   return { paidPaise: m.amountPaise, interestPaise, chargesPaise, totalPaise: m.amountPaise + interestPaise + chargesPaise, days };
 }

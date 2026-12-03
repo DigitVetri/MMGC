@@ -26,7 +26,7 @@ import { recordCollection, runnerCollections, startCollection } from './collecti
 import { startReappraisal } from './reappraisal';
 import { confirmConversion, convertToLoan, convertToSale, quoteConversion } from './conversion';
 import { completeTakeoverLoss, requestTakeoverLoss } from './loss';
-import { backOutDue, handBackTakeoverGold, recordBackOut, recordBackOutRepayment } from './back-out';
+import { backOutDue, backOutInterestPaise, handBackTakeoverGold, recordBackOut, recordBackOutRepayment } from './back-out';
 import { decideStep } from '@mmgc/workflow';
 import './index';
 
@@ -168,6 +168,9 @@ describe('track C side paths', () => {
     // 5 050 000 × 200 bps × 15 days / (10 000 × 30) = 50 500 paise.
     const due = await backOutDue(t.db, takeoverId, addDays(todayIST(), 15));
     expect(due).toMatchObject({ paidPaise: 5_050_000n, interestPaise: 50_500n, chargesPaise: 0n, totalPaise: 5_100_500n, days: 15 });
+    // Each lender from its own payment day: ₹30,000 paid 15 days ago and ₹20,000 paid 5 days ago at 2 % a month →
+    // (3 000 000 × 15 + 2 000 000 × 5) × 200 / 300 000 = 36 666.7 → 36 667 (not 50 000 from the first payment for both).
+    expect(backOutInterestPaise([{ paidPaise: 3_000_000n, paidOn: '2026-11-01' }, { paidPaise: 2_000_000n, paidOn: '2026-11-11' }], '2026-11-16', 200)).toBe(36_667n);
   });
 });
 
