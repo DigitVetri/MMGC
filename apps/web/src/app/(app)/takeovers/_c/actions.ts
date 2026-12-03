@@ -34,9 +34,15 @@ export async function startReappraisalAction(_p: ActionState, fd: FormData): Pro
 export async function convertToLoanAction(_p: ActionState, fd: FormData): Promise<ActionState> {
   return gatedAction({ permission: 'takeover.convert', idempotency: { form: fd, action: 'takeover.convert.loan' } }, async (u, db) => {
     const [schemeId, schemeVersion] = str(fd, 'scheme').split(':');
+    const jewelIds = fd.getAll('jewelIds').map(String).filter(Boolean);
+    if (jewelIds.length === 0) throw new ValidationError('Choose at least one jewel for this loan.', { jewelIds: 'Choose the jewels' });
+    const part = str(fd, 'receivableRupees');
+    let receivablePaise: string | null = null;
+    if (part !== '') {
+      try { receivablePaise = parseRupees(part).toString(); } catch { throw new ValidationError('Enter the amount in rupees, like 30000.', { receivableRupees: 'Amount in rupees' }); }
+    }
     await convertToLoan(db, u.actor, {
-      takeoverId: str(fd, 'takeoverId'), appraisalId: str(fd, 'appraisalId'), jewelIds: str(fd, 'jewelIds').split(','),
-      schemeId, schemeVersion: Number(schemeVersion), extraCashPaise: '0',
+      takeoverId: str(fd, 'takeoverId'), appraisalId: str(fd, 'appraisalId'), jewelIds, schemeId, schemeVersion: Number(schemeVersion), extraCashPaise: '0', receivablePaise,
     });
     refresh(str(fd, 'takeoverId'));
     return msg('prepared');

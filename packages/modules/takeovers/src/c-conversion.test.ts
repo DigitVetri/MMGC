@@ -8,7 +8,8 @@ import { insertTestScheme } from '@mmgc/db/testing';
 import { custodyConsistencyViolations } from '@mmgc/custody';
 import { addDays, custodyPhotoS3Key } from '@mmgc/domain';
 import { publishFinalAgreementForTests } from '../../lending/src/test-support/final-agreement';
-import { createTestDb, type TestDb } from '@mmgc/db/testing';
+import { createTestDb, moveTestGoldLot, type TestDb } from '@mmgc/db/testing';
+import { ensureCounterLocation } from '@mmgc/custody/kernel';
 import { TAKEOVER_OPERATIONS_DV, todayIST } from '@mmgc/domain';
 import { addBankAccount, ensureBranchCashAccount } from '@mmgc/ledger';
 import { checkPayout, confirmConsent, preparePayout, recordConsent, submitPurchase } from '@mmgc/lending';
@@ -108,6 +109,17 @@ describe('track C main path', () => {
   });
 });
 
+/** 3b purchase settings and FINAL consent / slip forms (once). */
+let purchaseReady = false;
+async function purchaseSetup() {
+  if (purchaseReady) return;
+  purchaseReady = true;
+    await saveStage3bTestSettings(t.db, md.id);
+    await updateSetting(t.db, md.actor, 'appraisal.maxRateAgeDays', 3);
+    await addTemplateVersion(t.db, md.actor, { kind: 'PURCHASE_CONSENT', language: 'en', body: '## Consent to sell gold\n\nI, {{customerName}}, sell these jewels:\n\n{{jewelTable}}\n\n{{totalNetWeight}} at {{goldRate}}.\n\n{{deductionTable}}\n\nNet {{netPayable}}.', isDraft: false, expectedVersion: 0 });
+    await addTemplateVersion(t.db, md.actor, { kind: 'PURCHASE_SLIP', language: 'en', body: '## Purchase slip\n\n{{customerName}} {{purchaseRef}} {{netPayable}} paid by {{payoutMode}}.', isDraft: false, expectedVersion: 0 });
+}
+
 /** A takeover paid to one lender (₹50,500), for the side paths. */
 async function paidTakeover(no: string) {
   const [c] = await t.db.insert(customers).values({ cid: `CID7${String(Math.floor(Math.random() * 1e7)).padStart(7, '0')}`, branchId: ops.actor.branchId, fullName: `Side ${no}`, nameNormalised: `side ${no}`, riskFlags: [] }).returning();
@@ -158,10 +170,7 @@ describe('track C side paths', () => {
 
 describe('track C: the gold sold to MMGC (3b purchase, source TAKEOVER_LOT)', () => {
   it('collected → re-appraised → convertToSale → consent → MD approves → payout: the receivable is cleared, the lot is stock, the takeover closed', async () => {
-    await saveStage3bTestSettings(t.db, md.id);
-    await updateSetting(t.db, md.actor, 'appraisal.maxRateAgeDays', 3);
-    await addTemplateVersion(t.db, md.actor, { kind: 'PURCHASE_CONSENT', language: 'en', body: '## Consent to sell gold\n\nI, {{customerName}}, sell these jewels:\n\n{{jewelTable}}\n\n{{totalNetWeight}} at {{goldRate}}.\n\n{{deductionTable}}\n\nNet {{netPayable}}.', isDraft: false, expectedVersion: 0 });
-    await addTemplateVersion(t.db, md.actor, { kind: 'PURCHASE_SLIP', language: 'en', body: '## Purchase slip\n\n{{customerName}} {{purchaseRef}} {{netPayable}} paid by {{payoutMode}}.', isDraft: false, expectedVersion: 0 });
+    await purchaseSetup();
     const takeoverId = await paidTakeover('SALE-1');
     const [tk] = await t.db.select().from(takeovers).where(eq(takeovers.id, takeoverId));
     const lenderLoanId = ((await t.db.execute(sql`SELECT id FROM takeover_lender_loans WHERE takeover_id = ${takeoverId}`)).rows[0] as { id: string }).id;
@@ -182,7 +191,7 @@ describe('track C: the gold sold to MMGC (3b purchase, source TAKEOVER_LOT)', ()
     const [pur] = await t.db.select().from(goldPurchases).where(eq(goldPurchases.id, purchaseId));
     expect(pur).toMatchObject({ source: 'TAKEOVER_LOT', takeoverId, lotId, appraisalId, loanSettlementPaise: 5_050_000n });
     // The re-appraisal is held by the sale: no loan conversion meanwhile.
-    await expect(convertToSale(t.db, ops.actor, { takeoverId, appraisalId, jewelIds: [j!.id] })).rejects.toThrow(/already used/);
+    await expect(convertToSale(t.db, ops.actor, { takeoverId, appraisalId, jewelIds: [j!.id] })).rejects.toThrow(/being sold to MMGC/);
 
     const [d] = await t.db.insert(documents).values({ customerId: tk!.customerId, type: 'PURCHASE_CONSENT', category: 'GOLD', s3Key: `vault/customers/${tk!.customerId}/purchase-consents/x/${crypto.randomUUID()}.jpg`, sha256: 'a'.repeat(64), mime: 'image/jpeg', sizeBytes: 10, uploadedBy: ops.id }).returning();
     await recordConsent(t.db, ops.actor, { purchaseId, documentId: d!.id, expectedVersion: 1 });
@@ -203,6 +212,69 @@ describe('track C: the gold sold to MMGC (3b purchase, source TAKEOVER_LOT)', ()
     expect(((await t.db.execute(sql`SELECT takeover_receivable_paise(${takeoverId}) AS b`)).rows[0] as { b: string }).b).toBe('0');
     expect((await t.db.select().from(moneyAtRisk).where(eq(moneyAtRisk.takeoverId, takeoverId)))[0]!.status).toBe('CLOSED');
     expect((await t.db.select().from(takeovers).where(eq(takeovers.id, takeoverId)))[0]!.status).toBe('CLOSED');
+    expect(await custodyConsistencyViolations(t.db)).toEqual([]);
+  });
+});
+
+describe('track C: part conversion — one jewel to a loan, the rest sold to MMGC', () => {
+  it('the loan carries the part entered and gets its own lot; the sale clears the rest and closes the takeover', async () => {
+    await purchaseSetup();
+    const takeoverId = await paidTakeover('PART-1');
+    const lenderLoanId = ((await t.db.execute(sql`SELECT id FROM takeover_lender_loans WHERE takeover_id = ${takeoverId}`)).rows[0] as { id: string }).id;
+    await recordLenderConfirmation(t.db, acc1.actor, { lenderLoanId, note: null });
+    await startCollection(t.db, ops.actor, { takeoverId, runnerStaffId: runner.id, secondStaffId: null });
+    const lotId = crypto.randomUUID();
+    await recordCollection(t.db, runner.actor, { takeoverId, lotId, weighedGrossMg: 20_000, photoKeys: [custodyPhotoS3Key(lotId, takeoverId, crypto.randomUUID(), 'image/jpeg')], weighedOutside: false, clientActionId: null, deviceRecordedAt: null });
+    const { appraisalId } = await startReappraisal(t.db, ops.actor, { takeoverId, appraiserStaffId: appraiser.id });
+    const scheme = await insertTestScheme(t.db, concernId);
+    const [rate] = await t.db.select().from(goldRates).limit(1);
+    const [j1, j2] = await t.db.insert(jewels).values([
+      { appraisalId, lineNo: 1, description: 'Chain', category: 'CHAIN', grossMg: 10_300, stoneMg: 300, netMg: 10_000, testedPurityPpt: 916, purityPpt: 916, testMethod: 'TOUCHSTONE', createdBy: appraiser.id, photoKeys: [`vault/appraisals/${appraisalId}/jewels/x/1.jpg`] },
+      { appraisalId, lineNo: 2, description: 'Ring', category: 'RING', grossMg: 3_000, stoneMg: 0, netMg: 3_000, testedPurityPpt: 916, purityPpt: 916, testMethod: 'TOUCHSTONE', createdBy: appraiser.id, photoKeys: [`vault/appraisals/${appraisalId}/jewels/x/2.jpg`] },
+    ]).returning();
+    await t.db.execute(sql`INSERT INTO appraisal_gold_rates (appraisal_id, purity, gold_rate_id) VALUES (${appraisalId}, 916, ${rate!.id})`);
+    // ₹97,500 of gold; this scheme lends ₹52,000 on it all → ₹40,000 on the chain (10 of 13 g).
+    await t.db.update(appraisals).set({
+      status: 'COMPLETED', completedAt: new Date(), rateDate: todayIST(), valuation: {}, totalNetMg: 13_000, metalValuePaise: 9_750_000n,
+      eligibility: { schemes: [{ schemeId: scheme.schemeId, schemeVersion: scheme.schemeVersion, eligible: true, eligiblePaise: '5200000' }] },
+    }).where(eq(appraisals.id, appraisalId));
+    const base = { takeoverId, appraisalId, jewelIds: [j1!.id], schemeId: scheme.schemeId, schemeVersion: scheme.schemeVersion, extraCashPaise: '0' };
+    await expect(convertToLoan(t.db, ops.actor, base)).rejects.toThrow(/enter the part of the amount paid/);
+    await expect(convertToLoan(t.db, ops.actor, { ...base, receivablePaise: '6000000' })).rejects.toThrow(/less than all that is left/);
+    await expect(convertToLoan(t.db, ops.actor, { ...base, receivablePaise: '4500000' })).rejects.toThrow(/cover ₹40,000/);
+    // Splitting happens at the counter: the runner's lot first goes there.
+    const counter = await ensureCounterLocation(t.db, ops.actor.branchId);
+    const prepared = await convertToLoan(t.db, ops.actor, { ...base, receivablePaise: '4000000' });
+    await expect(confirmConversion(t.db, acc2.actor, { conversionDraftId: prepared.conversionId })).rejects.toThrow(/to the counter/);
+    await moveTestGoldLot(t.db, lotId, { locationId: counter.id, staffId: ops.id }, { giverStaffId: runner.id });
+    const done = await confirmConversion(t.db, acc2.actor, { conversionDraftId: prepared.conversionId });
+    expect(done.moneyAtRiskClosed).toBe(false);
+    const [loan] = await t.db.select().from(loans).where(eq(loans.id, done.loanId!));
+    expect(loan).toMatchObject({ takeoverId, principalPaise: 4_000_000n });
+    expect(loan!.goldLotId).not.toBe(lotId);
+    expect((await t.db.select().from(goldLots).where(eq(goldLots.id, loan!.goldLotId!)))[0]).toMatchObject({ ownerKind: 'LOAN', status: 'UNDER_LOAN', referenceGrossMg: 10_300 });
+    expect((await t.db.select().from(goldLots).where(eq(goldLots.id, lotId)))[0]).toMatchObject({ ownerKind: 'TAKEOVER', referenceGrossMg: 9_700 });
+    expect(((await t.db.execute(sql`SELECT takeover_receivable_paise(${takeoverId}) AS b`)).rows[0] as { b: string }).b).toBe('1050000');
+    expect((await t.db.select().from(takeovers).where(eq(takeovers.id, takeoverId)))[0]!.status).toBe('CONVERTING');
+
+    // The ring is sold to MMGC: the sale clears the ₹10,500 left.
+    await expect(convertToSale(t.db, ops.actor, { takeoverId, appraisalId, jewelIds: [j1!.id, j2!.id] })).rejects.toThrow(/every jewel not yet converted/);
+    const { purchaseId } = await convertToSale(t.db, ops.actor, { takeoverId, appraisalId, jewelIds: [j2!.id] });
+    expect((await t.db.select().from(goldPurchases).where(eq(goldPurchases.id, purchaseId)))[0]).toMatchObject({ loanSettlementPaise: 1_050_000n, goldValuePaise: 2_250_000n });
+    const [tk] = await t.db.select().from(takeovers).where(eq(takeovers.id, takeoverId));
+    const [d] = await t.db.insert(documents).values({ customerId: tk!.customerId, type: 'PURCHASE_CONSENT', category: 'GOLD', s3Key: `vault/customers/${tk!.customerId}/purchase-consents/x/${crypto.randomUUID()}.jpg`, sha256: 'a'.repeat(64), mime: 'image/jpeg', sizeBytes: 10, uploadedBy: ops.id }).returning();
+    await recordConsent(t.db, ops.actor, { purchaseId, documentId: d!.id, expectedVersion: 1 });
+    await confirmConsent(t.db, oh.actor, { purchaseId, expectedVersion: 2 });
+    const { requestId } = await submitPurchase(t.db, ops.actor, { purchaseId, expectedVersion: 3 });
+    const v = async () => (await t.db.select().from(requests).where(eq(requests.id, requestId)))[0]!.version;
+    await decideStep(t.db, md.actor, { requestId, expectedVersion: await v(), decision: 'APPROVE' });
+    const cash = await ensureBranchCashAccount(t.db, ops.actor.branchId);
+    const { payoutId } = await preparePayout(t.db, acc1.actor, { requestId, expectedVersion: await v(), purpose: 'GOLD_PURCHASE', mode: 'CASH', sourceAccountId: cash.id });
+    const [p] = await t.db.select().from(payouts).where(eq(payouts.id, payoutId));
+    await checkPayout(t.db, acc2.actor, { payoutId, expectedVersion: p!.version });
+    expect((await t.db.select().from(takeovers).where(eq(takeovers.id, takeoverId)))[0]!.status).toBe('CLOSED');
+    expect((await t.db.select().from(moneyAtRisk).where(eq(moneyAtRisk.takeoverId, takeoverId)))[0]!.status).toBe('CLOSED');
+    expect((await t.db.select().from(takeoverConversions).where(eq(takeoverConversions.takeoverId, takeoverId))).map((c) => c.kind).sort()).toEqual(['LOAN', 'SALE']);
     expect(await custodyConsistencyViolations(t.db)).toEqual([]);
   });
 });

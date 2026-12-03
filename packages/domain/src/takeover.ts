@@ -492,7 +492,11 @@ export const startReappraisalInputSchema = z.object({ takeoverId: uuid, appraise
 export const quoteConversionInputSchema = z.object({
   takeoverId: uuid, parts: z.array(z.object({ kind: z.enum(TAKEOVER_OUTCOMES), appraisalId: uuid.nullable(), jewelIds: z.array(uuid).min(1), schemeId: uuid.nullable(), extraCashPaise: paise })).min(1),
 });
-export const convertToLoanInputSchema = z.object({ takeoverId: uuid, appraisalId: uuid, jewelIds: z.array(uuid).min(1), schemeId: uuid, schemeVersion: z.number().int().min(1), extraCashPaise: paise });
+export const convertToLoanInputSchema = z.object({
+  takeoverId: uuid, appraisalId: uuid, jewelIds: z.array(uuid).min(1), schemeId: uuid, schemeVersion: z.number().int().min(1), extraCashPaise: paise,
+  /** A part conversion (not every jewel left): the part of the amount paid this loan carries. The last one carries the rest (null). */
+  receivablePaise: positivePaise.nullable().default(null),
+});
 export const confirmConversionInputSchema = z.object({ conversionDraftId: uuid });
 export const convertToSaleInputSchema = z.object({ takeoverId: uuid, appraisalId: uuid, jewelIds: z.array(uuid).min(1) });
 export const requestShortfallExceptionInputSchema = z.object({ takeoverId: uuid, shortfallPaise: positivePaise, reason: note });

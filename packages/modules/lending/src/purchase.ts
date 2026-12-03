@@ -136,12 +136,12 @@ function assertCanSee(actor: Actor, branchId: string): void {
 interface GoldJewel { id: string; lineNo: number; description: string; category: string; grossMg: number; stoneMg: number; netMg: number; purityPpt: number; photoKeys: string[] }
 
 /** The jewels a purchase buys: a fresh appraisal's, or the loan lot's jewels still in it (not released by a part release). */
-async function jewelsOf(db: DbOrTx, src: { appraisalId: string | null; lotId: string | null }): Promise<GoldJewel[]> {
+async function jewelsOf(db: DbOrTx, src: { appraisalId: string | null; lotId: string | null; notInLot?: boolean }): Promise<GoldJewel[]> {
   return db.select({
     id: jewels.id, lineNo: jewels.lineNo, description: jewels.description, category: jewels.category, grossMg: jewels.grossMg, stoneMg: jewels.stoneMg,
     netMg: jewels.netMg, purityPpt: jewels.purityPpt, photoKeys: jewels.photoKeys,
   }).from(jewels)
-    .where(src.appraisalId ? eq(jewels.appraisalId, src.appraisalId) : and(eq(jewels.goldLotId, src.lotId!), isNull(jewels.releasedAt)))
+    .where(src.appraisalId ? and(eq(jewels.appraisalId, src.appraisalId), src.notInLot ? isNull(jewels.goldLotId) : undefined) : and(eq(jewels.goldLotId, src.lotId!), isNull(jewels.releasedAt)))
     .orderBy(asc(jewels.lineNo));
 }
 
@@ -279,7 +279,10 @@ async function sourceGold(db: DbOrTx, actor: Actor, v: StartInput, lock: boolean
     }
     const aq = db.select().from(appraisals).where(eq(appraisals.id, t.reappraisalId));
     const [a] = lock ? await aq.for('update') : await aq;
-    if (!a || a.status !== 'COMPLETED') {
+    // After a part conversion to a loan the re-appraisal is USED; the jewels not yet in a lot are still the takeover's.
+    const left = a ? await jewelsOf(db, { appraisalId: a.id, lotId: null, notInLot: true }) : [];
+    const partDone = a ? (await db.select({ id: jewels.id }).from(jewels).where(and(eq(jewels.appraisalId, a.id), sql`${jewels.goldLotId} IS NOT NULL`)).limit(1)).length > 0 : false;
+    if (!a || !(a.status === 'COMPLETED' || (a.status === 'USED' && partDone)) || left.length === 0) {
       throw new ValidationError(a?.status === 'USED'
         ? 'This takeover’s re-appraisal is already used by a conversion or another purchase.'
         : 'The re-appraisal of this takeover’s gold is not completed yet.');
@@ -288,8 +291,8 @@ async function sourceGold(db: DbOrTx, actor: Actor, v: StartInput, lock: boolean
     if (!lot) throw new NotFoundError('This takeover’s gold lot was not found.');
     assertTakeoverLotBuyable(lot);
     return {
-      source: v.source, customerId: c.id, branchId: c.branchId, appraisalId: a.id, appraisalVersion: a.version, loanId: null, lotId: lot.id, takeoverId: t.id,
-      jewels: await jewelsOf(db, { appraisalId: a.id, lotId: null }),
+      source: v.source, customerId: c.id, branchId: c.branchId, appraisalId: a.id, appraisalVersion: a.status === 'COMPLETED' ? a.version : null, loanId: null,
+      lotId: lot.id, takeoverId: t.id, jewels: left,
     };
   }
   const q = db.select({ id: loans.id, customerId: loans.customerId, status: loans.status, type: loans.type, lotId: loans.goldLotId }).from(loans).where(eq(loans.id, v.loanId));
@@ -566,12 +569,12 @@ export async function startPurchase(db: DbOrTx, actor: Actor, input: unknown): P
       if (isUnique(e)) throw new ConflictError(g.loanId ? 'This loan’s gold already has a purchase in progress.' : g.takeoverId ? 'This takeover’s gold already has a purchase in progress.' : 'This appraisal already has a purchase in progress.');
       throw e;
     }
-    if (g.appraisalId) {
-      await tx.update(appraisals).set({ status: 'USED', version: g.appraisalVersion! + 1 }).where(eq(appraisals.id, g.appraisalId));
+    if (g.appraisalId && g.appraisalVersion !== null) {
+      await tx.update(appraisals).set({ status: 'USED', version: g.appraisalVersion + 1 }).where(eq(appraisals.id, g.appraisalId));
       await completeActionItemsByDedupeKey(tx, `appraisal.completed:${g.appraisalId}`, actor.staffId);
     }
     await tx.insert(documentJobs).values({ kind: 'PURCHASE_CONSENT', sourceType: 'gold_purchase', sourceId: row.id, loanId: g.loanId, customerId: g.customerId });
-    if (g.appraisalId) {
+    if (g.appraisalId && g.appraisalVersion !== null) {
       await recordAudit(tx, {
         actorStaffId: actor.staffId, action: 'appraisal.used_by_purchase', entityType: 'appraisal', entityId: g.appraisalId,
         before: { status: 'COMPLETED' }, after: { status: 'USED', purchaseId: row.id, ref }, ip: actor.ip,
@@ -614,7 +617,7 @@ export async function quotePurchase(db: DbOrTx, actor: Actor, input: unknown): P
     if (p.status === 'COMPLETED' || p.status === 'CANCELLED') return storedQuote(p);
     const g: SourceGold = {
       source: p.source, customerId: p.customerId, branchId: p.branchId, appraisalId: p.appraisalId, appraisalVersion: null, loanId: p.sourceLoanId,
-      lotId: p.lotId, takeoverId: p.takeoverId, jewels: await jewelsOf(db, { appraisalId: p.appraisalId, lotId: p.appraisalId ? null : p.lotId }),
+      lotId: p.lotId, takeoverId: p.takeoverId, jewels: await jewelsOf(db, { appraisalId: p.appraisalId, lotId: p.appraisalId ? null : p.lotId, notInLot: !!p.takeoverId }),
     };
     return (await workQuote(db, g, today)).quote;
   }
@@ -766,7 +769,7 @@ export async function submitPurchase(db: DbOrTx, actor: Actor, input: unknown): 
     if (p.takeoverId) assertTakeoverLotBuyable(await lockLot(tx, p.lotId!));
     const g: SourceGold = {
       source: p.source, customerId: p.customerId, branchId: p.branchId, appraisalId: p.appraisalId, appraisalVersion: null, loanId: p.sourceLoanId,
-      lotId: p.lotId, takeoverId: p.takeoverId, jewels: await jewelsOf(tx, { appraisalId: p.appraisalId, lotId: p.appraisalId ? null : p.lotId }),
+      lotId: p.lotId, takeoverId: p.takeoverId, jewels: await jewelsOf(tx, { appraisalId: p.appraisalId, lotId: p.appraisalId ? null : p.lotId, notInLot: !!p.takeoverId }),
     };
     const worked = await workQuote(tx, g, todayIST());
     const now = worked.quote;
@@ -822,7 +825,10 @@ async function cancelPurchaseRow(tx: DbOrTx, actor: Actor, p: PurchaseRow, reaso
     .where(eq(goldPurchases.id, p.id));
   if (p.appraisalId) {
     const [a] = await tx.select({ status: appraisals.status, version: appraisals.version }).from(appraisals).where(eq(appraisals.id, p.appraisalId)).for('update');
-    if (a?.status === 'USED') {
+    const partConverted = p.takeoverId
+      ? (await tx.select({ id: jewels.id }).from(jewels).where(and(eq(jewels.appraisalId, p.appraisalId), sql`${jewels.goldLotId} IS NOT NULL`)).limit(1)).length > 0
+      : false;
+    if (a?.status === 'USED' && !partConverted) {
       await tx.update(appraisals).set({ status: 'COMPLETED', version: a.version + 1 }).where(eq(appraisals.id, p.appraisalId));
       await recordAudit(tx, {
         actorStaffId: actor.staffId, action: 'appraisal.freed_by_purchase', entityType: 'appraisal', entityId: p.appraisalId,
@@ -1091,6 +1097,7 @@ export async function completePurchase(tx: Tx, actor: Actor, input: PayoutComple
   let lotBefore: { ownerKind: GoldLotOwnerKind; status: 'UNDER_LOAN' | 'IN_TRANSIT' | 'PLEDGED_OUT' | 'FOR_SALE' | 'RELEASED' };
   let settlement: LoanSettlement | null = null;
   let takeover: TakeoverSaleSettlement | null = null;
+  let takeoverJewelIds: string[] = [];
   let adjustmentEventId: string | null = null;
   if (p.takeoverId) {
     // Stage 5: the takeover's lot (owner TAKEOVER) — its re-appraisal's jewels go into it, then it goes to stock.
@@ -1103,15 +1110,13 @@ export async function completePurchase(tx: Tx, actor: Actor, input: PayoutComple
     assertTakeoverLotBuyable(lot);
     const [a] = await tx.select({ status: appraisals.status }).from(appraisals).where(eq(appraisals.id, p.appraisalId!)).for('update');
     if (a?.status !== 'USED') throw new ValidationError('The re-appraisal of this purchase is not held for it.');
-    const bought = await jewelsOf(tx, { appraisalId: p.appraisalId, lotId: null });
-    if (bought.length === 0) throw new ValidationError('The re-appraisal has no jewels.');
-    if ((await tx.select({ id: jewels.id }).from(jewels).where(and(eq(jewels.appraisalId, p.appraisalId!), sql`${jewels.goldLotId} IS NOT NULL`))).length) {
-      throw new ConflictError('These jewels are already in a gold lot.');
-    }
+    const bought = await jewelsOf(tx, { appraisalId: p.appraisalId, lotId: null, notInLot: true });
+    if (bought.length === 0) throw new ConflictError('The jewels of this purchase are already in a gold lot.');
+    takeoverJewelIds = bought.map((j) => j.id);
     takeover = (await assertTakeoverSettlementUnchanged(tx, p))!;
     lotId = lot.id;
     lotBefore = { ownerKind: lot.ownerKind, status: lot.status };
-    await tx.update(jewels).set({ goldLotId: lot.id }).where(eq(jewels.appraisalId, p.appraisalId!));
+    await tx.update(jewels).set({ goldLotId: lot.id }).where(inArray(jewels.id, takeoverJewelIds));
   } else if (p.sourceLoanId) {
     const [l] = await tx.select({ id: loans.id, status: loans.status, lotId: loans.goldLotId, subHead: loans.subHead }).from(loans).where(eq(loans.id, p.sourceLoanId)).for('update');
     if (!l || l.status !== 'OPEN') throw new ConflictError('The loan of this purchase is already closed, so its gold cannot be bought now. Cancel this payout; an OH or MD can then close the request.');
@@ -1210,7 +1215,7 @@ export async function completePurchase(tx: Tx, actor: Actor, input: PayoutComple
   if (takeover) {
     await takeoverSaleCompleter!(tx, actor, {
       takeoverId: takeover.takeoverId, purchaseId: p.id, preparedBy: p.createdBy, appraisalId: p.appraisalId!,
-      jewelIds: (await jewelsOf(tx, { appraisalId: p.appraisalId, lotId: null })).map((j) => j.id), receivablePaise: takeover.totalPaise,
+      jewelIds: takeoverJewelIds, receivablePaise: takeover.totalPaise,
       lotChangeId: change!.id, ledgerTransactionId: posted.transactionId,
     });
   }

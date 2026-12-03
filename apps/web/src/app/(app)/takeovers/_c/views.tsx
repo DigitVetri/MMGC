@@ -81,14 +81,29 @@ export function StartReappraisal({ takeoverId, appraisers }: { takeoverId: strin
   );
 }
 
-export function ConvertToLoan({ takeoverId, appraisalId, jewelIds, schemes }: { takeoverId: string; appraisalId: string; jewelIds: string[]; schemes: Opt[] }) {
+export function ConvertToLoan({ takeoverId, appraisalId, jewels, schemes, left }: {
+  takeoverId: string; appraisalId: string; jewels: { id: string; label: string }[]; schemes: Opt[]; left: string;
+}) {
   const t = useTranslations('takeoverConversion.convert');
   return (
-    <ActionForm action={convertToLoanAction} hidden={{ takeoverId, appraisalId, jewelIds: jewelIds.join(',') }} submitLabel={t('submit')}>
+    <ActionForm action={convertToLoanAction} hidden={{ takeoverId, appraisalId }} submitLabel={t('submit')} className="space-y-3">
       {(fe) => (
-        <Field label={t('scheme')} htmlFor="c-scheme" hint={t('schemeHint')} error={fe.schemeId}>
-          <Select id="c-scheme" name="scheme" required defaultValue=""><option value="" disabled>{t('choose')}</option>{schemes.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}</Select>
-        </Field>
+        <>
+          <fieldset className="space-y-1" aria-describedby="c-jewels-hint">
+            <legend className="text-sm font-medium">{t('jewels')}</legend>
+            <p id="c-jewels-hint" className="text-xs text-muted">{t('jewelsHint')}</p>
+            {jewels.map((j) => (
+              <label key={j.id} className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" name="jewelIds" value={j.id} defaultChecked /> {j.label}</label>
+            ))}
+            {fe.jewelIds && <p role="alert" className="text-sm text-danger">{fe.jewelIds}</p>}
+          </fieldset>
+          <Field label={t('part')} htmlFor="c-part" hint={t('partHint', { left })} error={fe.receivableRupees ?? fe.receivablePaise}>
+            <Input id="c-part" name="receivableRupees" inputMode="decimal" className="tabular-nums" />
+          </Field>
+          <Field label={t('scheme')} htmlFor="c-scheme" hint={t('schemeHint')} error={fe.schemeId}>
+            <Select id="c-scheme" name="scheme" required defaultValue=""><option value="" disabled>{t('choose')}</option>{schemes.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}</Select>
+          </Field>
+        </>
       )}
     </ActionForm>
   );

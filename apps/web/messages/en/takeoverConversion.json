@@ -48,7 +48,11 @@
     "submit": "Prepare the loan",
     "scheme": "Scheme",
     "schemeHint": "The loan amount is what MMGC paid the lenders.",
-    "choose": "Choose…"
+    "choose": "Choose…",
+    "jewels": "Jewels in this loan",
+    "jewelsHint": "Leave a jewel unticked to put it in another loan or sell it to MMGC.",
+    "part": "Part of the amount paid this loan carries (₹)",
+    "partHint": "Only when some jewels stay out. {left} is left to clear; the last jewels carry the rest."
   },
   "confirm": {
     "submit": "Confirm and book the loan",
@@ -112,5 +116,6 @@
     "hint": "MMGC buys all of the re-appraised gold. The purchase clears what MMGC paid the lenders and pays the customer the rest, after the consent form, the MD’s approval and the payout.",
     "inProgress": "The gold is being sold to MMGC:",
     "sold": "The gold was sold to MMGC:"
-  }
+  },
+  "partConverted": "Part converted ({left} left to clear):"
 }

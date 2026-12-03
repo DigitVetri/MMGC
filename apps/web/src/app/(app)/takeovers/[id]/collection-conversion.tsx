@@ -16,6 +16,8 @@ export async function CollectionConversion({ actor, takeoverId }: { actor: Actor
   const t = await getTranslations('takeoverConversion');
   const mayConvert = can(actor, 'takeover.convert', { branchId: s.branchId });
   const opts = (r: { id: string; name: string }[]) => r.map((x) => ({ value: x.id, label: x.name }));
+  // The re-appraisal is done and some jewels are not converted yet (after a part conversion it is "used").
+  const canConvertMore = !!s.reappraisal && (s.reappraisal.status === 'COMPLETED' || (s.reappraisal.status === 'USED' && s.reappraisal.jewels.some((j) => j.converted))) && s.reappraisal.jewelIds.length > 0;
   return (
     <Card>
       <CardHeader title={t('title')} />
@@ -36,15 +38,16 @@ export async function CollectionConversion({ actor, takeoverId }: { actor: Actor
         {s.reappraisal && s.reappraisal.status === 'DRAFT' && (
           <p className="text-sm">{t('reappraisalOpen')} <Link className="underline" href={`/appraisals/${s.reappraisal.id}`}>{t('openAppraisal')}</Link></p>
         )}
-        {s.reappraisal?.status === 'COMPLETED' && !s.pendingConversion && !s.loan && !s.sale && mayConvert && (
-          <ConvertToSale takeoverId={takeoverId} appraisalId={s.reappraisal.id} jewelIds={s.reappraisal.jewelIds} />
+        {canConvertMore && !s.pendingConversion && !s.loan && !s.sale && mayConvert && (
+          <ConvertToSale takeoverId={takeoverId} appraisalId={s.reappraisal!.id} jewelIds={s.reappraisal!.jewelIds} />
         )}
         {s.sale && (
           <p className="text-sm">{t(s.sale.status === 'COMPLETED' ? 'sale.sold' : 'sale.inProgress')} <Link className="font-mono underline" href={`/purchases/${s.sale.id}`}>{s.sale.ref}</Link></p>
         )}
-        {s.reappraisal?.status === 'COMPLETED' && !s.pendingConversion && !s.loan && mayConvert && (
-          <ConvertToLoan takeoverId={takeoverId} appraisalId={s.reappraisal.id} jewelIds={s.reappraisal.jewelIds}
-            schemes={s.reappraisal.schemes.filter((x) => x.eligible).map((x) => ({ value: `${x.schemeId}:${x.schemeVersion}`, label: `${x.name} · ${t('upTo', { amount: formatINR(x.eligiblePaise) })}` }))} />
+        {canConvertMore && !s.pendingConversion && !s.loan && !s.sale && mayConvert && (
+          <ConvertToLoan takeoverId={takeoverId} appraisalId={s.reappraisal!.id} left={formatINR(s.leftPaise)}
+            jewels={s.reappraisal!.jewels.filter((j) => !j.converted).map((j) => ({ id: j.id, label: `${j.description} · ${formatGrams(j.netMg)}` }))}
+            schemes={s.reappraisal!.schemes.filter((x) => x.eligible).map((x) => ({ value: `${x.schemeId}:${x.schemeVersion}`, label: `${x.name} · ${t('upTo', { amount: formatINR(x.eligiblePaise) })}` }))} />
         )}
         {s.pendingConversion && (
           <div className="space-y-2 text-sm">
@@ -54,7 +57,11 @@ export async function CollectionConversion({ actor, takeoverId }: { actor: Actor
               : <p className="text-xs text-muted">{t('otherConfirms')}</p>}
           </div>
         )}
-        {s.loan && <p className="text-sm">{t('converted')} <Link className="font-mono underline" href={`/loans/${s.loan.id}`}>{s.loan.subHead}</Link></p>}
+        {s.loans.length > 0 && (
+          <p className="text-sm">{t(s.loan ? 'converted' : 'partConverted', { left: formatINR(s.leftPaise) })}{' '}
+            {s.loans.map((l, i) => <span key={l.id}>{i > 0 && ', '}<Link className="font-mono underline" href={`/loans/${l.id}`}>{l.subHead}</Link></span>)}
+          </p>
+        )}
         {s.lot?.frozen && mayConvert && !s.requests.some((r) => r.kind === 'COLLECTION_DIFFERENCE' && r.status !== 'REJECTED') && <AcceptDifference takeoverId={takeoverId} />}
         {s.reappraisal?.status === 'COMPLETED' && !s.loan && mayConvert && !s.requests.some((r) => r.kind === 'SHORTFALL' && r.status === 'PENDING') && (
           <details className="text-sm"><summary className="min-h-11 cursor-pointer py-2">{t('shortfall.open')}</summary><AskShortfall takeoverId={takeoverId} /></details>
