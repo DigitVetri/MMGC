@@ -15,13 +15,18 @@ import { randomInt } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import sharp from 'sharp';
-import { branches, count, createDb, desc, documentTemplateVersions, and, eq, requests, staff, staffRoles } from '@mmgc/db';
+import { branches, concerns, count, createDb, customers, desc, documentTemplateVersions, and, eq, requests, staff, staffRoles, takeovers } from '@mmgc/db';
 import { accountCode, addDays, todayIST, type Department, type Role } from '@mmgc/domain';
 import {
   createBranch, createConcern, createStaff, encryptSecret, ensureBucket, filesBucket, hashPin, newTotpSecret, recordAudit, s3FromEnv,
   newDeviceId, totpUri, updateSetting, validateNewPin, type Actor,
 } from '@mmgc/platform';
-import { STAGE3B_TEST_SETTINGS } from '@mmgc/platform/testing';
+import { STAGE3B_TEST_SETTINGS, saveStage5TestSettings } from '@mmgc/platform/testing';
+import { FakeAiProvider } from '@mmgc/ai';
+import {
+  addLender, addLenderLoan, approveLender, confirmReceipt, recordEnquiry, recordLenderAccount, startTakeover, storeLenderAccountProof, storeReceipt,
+  submitTakeover, verifyLenderAccount,
+} from '@mmgc/takeovers';
 import { createLocation, receiveHandover, startHandover, uploadCustodyPhoto } from '@mmgc/custody';
 import {
   addJewel, addJewelPhoto, checkPayout, completeAppraisal, createScheme, decideGoldRate, generateLoanDocuments, preparePayout,
@@ -693,6 +698,71 @@ async function seedServicing(who: Record<string, Person>, schemeIds: Record<stri
   void oh;
 }
 
+// ---------------------------------------------------------------- Stage 5 (takeovers)
+
+/** A small receipt-like picture for the sample takeovers (made-up lender, numbers and weights). */
+async function receiptPicture(lender: string, loanNo: string, grams: string, amount: string): Promise<Uint8Array> {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="360"><rect width="600" height="360" fill="#fffdf5" stroke="#999"/>
+    <text x="24" y="48" font-size="26" font-family="sans-serif" font-weight="bold">${lender}</text>
+    <text x="24" y="86" font-size="18" font-family="sans-serif">GOLD LOAN RECEIPT (SAMPLE)</text>
+    <text x="24" y="140" font-size="20" font-family="monospace">Loan No: ${loanNo}</text>
+    <text x="24" y="176" font-size="20" font-family="monospace">Date   : 2026-09-14</text>
+    <text x="24" y="212" font-size="20" font-family="monospace">Gross  : ${grams} g   Items: 3</text>
+    <text x="24" y="248" font-size="20" font-family="monospace">Closing: Rs ${amount}</text></svg>`;
+  return new Uint8Array(await sharp(Buffer.from(svg)).png().toBuffer());
+}
+
+async function seedTakeovers(who: Record<string, Person>) {
+  const md = who.s1!.actor; const oh = who.s2!.actor; const ops = who.s3!.actor; const acc1 = who.s5!.actor; const acc2 = who.s6!.actor;
+  // Stage 5 settings: TEST values (MMGC has not answered the takeover questions — every one is an MD setting to set).
+  await saveStage5TestSettings(db, md.staffId);
+  const s3 = s3FromEnv();
+  // Lenders (made-up names): two checked and active with verified accounts, one new and waiting for the OH's check.
+  const mk = async (kind: 'BANK' | 'NBFC' | 'PAWN_BROKER', name: string, branchName: string, town: string, hours: number) =>
+    (await addLender(db, ops, { kind, name, branchName, town, contactPhone: null, isSource: true, isNewLender: false, usualReleaseHours: hours })).lenderId;
+  const kaveri = await mk('NBFC', 'Kaveri Gold Finance (sample)', 'Gandhipuram', 'Coimbatore', 2);
+  const valley = await mk('BANK', 'Valley Co-operative Bank (sample)', 'RS Puram', 'Coimbatore', 24);
+  const corner = await mk('PAWN_BROKER', 'Corner Pawn Shop (sample)', 'Town Hall', 'Coimbatore', 1);
+  await approveLender(db, oh, { lenderId: kaveri, version: 1 });
+  await approveLender(db, oh, { lenderId: valley, version: 1 });
+  for (const [lenderId, n] of [[kaveri, '502011223344'], [valley, '400099887766']] as const) {
+    const { proofFileKey } = await storeLenderAccountProof(s3, acc1, { lenderId, file: { bytes: await receiptPicture('Passbook (sample)', 'n/a', '-', '-'), mime: 'image/png' } });
+    const { accountId } = await recordLenderAccount(db, acc1, { kind: 'BANK', lenderId, holderName: 'Lender current account', ifsc: 'SBIN0001234', accountNumber: n, bankName: 'State Bank', proofFileKey });
+    await verifyLenderAccount(db, acc2, { accountId });
+  }
+  step('Lenders: 2 checked with verified bank accounts, 1 new waiting for the OH (Corner Pawn Shop)');
+  void corner;
+
+  // Two customers of the counter's branch with KYC marked verified directly (sample only: the demo has no UIDAI key, so the
+  // Aadhaar QR cannot be verified here; in the real app KYC is verified through the Customer screens).
+  const branchCustomers = await db.select({ id: customers.id, name: customers.fullName }).from(customers).where(eq(customers.branchId, ops.branchId)).limit(2);
+  for (const c of branchCustomers) await db.update(customers).set({ riskFlags: [] }).where(eq(customers.id, c.id));
+  const [grc] = await db.select({ id: concerns.id }).from(concerns).where(eq(concerns.code, 'GRC'));
+  const start = (customerId: string) => startTakeover(db, ops, { customerId, branchId: ops.branchId, concernId: grc!.id, expectedOutcome: 'LOAN', referralPartnerId: null, switchReasonCode: 'LOWER_INTEREST', switchReasonNote: null });
+
+  // 1) A draft: two lender loans; one receipt read by the AI (fake reader — made-up figures) waiting for a person to confirm.
+  const a = await start(branchCustomers[0]!.id);
+  await addLenderLoan(db, ops, { takeoverId: a.takeoverId, lenderId: kaveri, lenderLoanNo: 'KGF/2026/0457', loanDate: '2026-08-02', rateBpsPerMonth: 175, grossMg: 24_500, netMg: 23_800, itemCount: 2, closingPaise: P(98_400), lenderChargesPaise: P(300), jewels: [] });
+  const second = await addLenderLoan(db, ops, { takeoverId: a.takeoverId, lenderId: valley, lenderLoanNo: null, loanDate: null, rateBpsPerMonth: null, grossMg: null, netMg: null, itemCount: null, closingPaise: null, lenderChargesPaise: '0', jewels: [] });
+  const reader = new FakeAiProvider({ documents: { LENDER_RECEIPT: {
+    lenderName: { value: 'Valley Co-operative Bank', confidence: 0.97 }, lenderLoanNo: { value: 'VCB-GL-88213', confidence: 0.71 },
+    loanDate: { value: '2026-09-14', confidence: 0.93 }, grossWeightGrams: { value: '31.250', confidence: 0.9 }, netWeightGrams: { value: '30.100', confidence: 0.62 },
+    itemCount: { value: '3', confidence: 0.98 }, closingAmountRupees: { value: '142500', confidence: 0.95 },
+  } } });
+  await storeReceipt(db, s3, ops, { lenderLoanId: second.lenderLoanId, file: { bytes: await receiptPicture('Valley Co-operative Bank', 'VCB-GL-88213', '31.250', '1,42,500'), mime: 'image/png' }, isDuplicate: false, readWithAi: true, ai: reader });
+  step(`Takeover ${a.ref}: draft with 2 lender loans; an AI-read receipt waits for confirmation`);
+
+  // 2) Submitted: one lender loan with its receipt confirmed, waiting for the OH's approval.
+  const b = await start(branchCustomers[1]!.id);
+  const bl = await addLenderLoan(db, ops, { takeoverId: b.takeoverId, lenderId: kaveri, lenderLoanNo: null, loanDate: null, rateBpsPerMonth: 200, grossMg: null, netMg: null, itemCount: null, closingPaise: null, lenderChargesPaise: P(250), jewels: [] });
+  const rb = await storeReceipt(db, s3, ops, { lenderLoanId: bl.lenderLoanId, file: { bytes: await receiptPicture('Kaveri Gold Finance', 'KGF/2026/0612', '18.400', '71,000'), mime: 'image/png' }, isDuplicate: false, readWithAi: false, ai: null });
+  await confirmReceipt(db, ops, { receiptId: rb.receiptId, lenderLoanNo: 'KGF/2026/0612', loanDate: '2026-10-05', grossMg: 18_400, netMg: 17_900, itemCount: 2, closingPaise: P(71_000), rateBpsPerMonth: 200 });
+  const [tb] = await db.select({ version: takeovers.version }).from(takeovers).where(eq(takeovers.id, b.takeoverId));
+  await submitTakeover(db, ops, { takeoverId: b.takeoverId, version: tb!.version });
+  step(`Takeover ${b.ref}: submitted, waiting for the OH's approval`);
+  await recordEnquiry(db, ops, { customerId: null, branchId: ops.branchId, lenderId: null, lenderName: 'Hill Town Finance (sample)', amountPaise: P(60_000), dropReasonCode: 'GOLD_VALUE_TOO_LOW', note: null });
+}
+
 // ---------------------------------------------------------------- run
 
 try {
@@ -708,6 +778,7 @@ try {
   await seedLoans(people, schemeIds, md.actor, concernIds);
   await seedCustody(people);
   await seedServicing(people, schemeIds);
+  await seedTakeovers(people);
 
   const order = ['s1', 's2', 's3', 's4', 's15', 's5', 's6', 's8', 's13', 's9'];
   const lines: string[] = [];
