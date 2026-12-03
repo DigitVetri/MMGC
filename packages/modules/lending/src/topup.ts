@@ -267,7 +267,7 @@ export async function completeTopUp(tx: Tx, actor: Actor, input: PayoutCompletio
   // 2. The TOP_UP event (the engine's payload; columns = eventColumnsFor).
   const payload = topUpPayloadSchema.parse({
     requestId: r.id, amountPaise: amount.toString(), settled: { interestPaise: d.settleInterestPaise, penalPaise: d.settlePenalPaise },
-    netPayoutPaise: d.netPayoutPaise, goldRateIds: d.goldRateIds, rules: d.rules,
+    netPayoutPaise: d.netPayoutPaise, goldRateIds: checkedAt.goldRateIds, rules: d.rules,
   });
   const cols = eventColumnsFor('TOP_UP', payload);
   const [ev] = await tx.insert(loanEvents).values({
@@ -290,12 +290,13 @@ export async function completeTopUp(tx: Tx, actor: Actor, input: PayoutCompletio
   const [job] = await tx.insert(documentJobs).values({
     kind: 'TOPUP_ADDENDUM', sourceType: 'loan_event', sourceId: ev!.id, loanId: loan.id, customerId: loan.customerId,
   }).returning({ id: documentJobs.id });
-  await completeActionItemsByDedupeKey(tx, topUpOfferKeyPrefix(loan.id) + monthOf(businessDate), actor.staffId);
+  await closeTopUpOffers(tx, loan.id, actor.staffId); // m-B1: every open offer of the loan (any month)
   await recordAudit(tx, {
     actorStaffId: actor.staffId, action: 'loan.topped_up', entityType: 'loan', entityId: loan.id,
     after: {
       subHead: loan.subHead, requestId: r.id, ref: r.ref, payoutId: p.id, topUpPaise: amount, settledInterestPaise: settled.interestPaise,
-      settledPenalPaise: settled.penalPaise, netPayoutPaise: BigInt(d.netPayoutPaise), rules: d.rules, goldRateIds: d.goldRateIds,
+      settledPenalPaise: settled.penalPaise, netPayoutPaise: BigInt(d.netPayoutPaise), rules: d.rules, goldRateIds: checkedAt.goldRateIds,
+      approvedGoldRateIds: d.goldRateIds, rateDate: checkedAt.rateDate,
       topUpEventId: ev!.id, ledgerTransactionId: posted.transactionId, recognitionTransactionIds: recognitionIds, documentJobId: job!.id, businessDate,
     },
     ip: actor.ip,
