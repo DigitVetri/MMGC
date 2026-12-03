@@ -270,6 +270,14 @@ export async function buildRemindersIfDue(db: DbOrTx, now = new Date()): Promise
   return buildReminders(db, now);
 }
 
+/** MD / OH: build today's queue now (the job does it each morning; safe to repeat — one reminder per customer per day). */
+export async function buildRemindersNow(db: DbOrTx, actor: Actor, now = new Date()): Promise<BuildResult> {
+  assertCan(actor, 'collection.view.all');
+  const r = await buildReminders(db, now);
+  await recordAudit(db, { actorStaffId: actor.staffId, action: 'reminders.builtNow', entityType: 'reminders', entityId: todayIST(now), after: { ...r }, ip: actor.ip });
+  return r;
+}
+
 /** Worker (23:55 IST, DV 6.063): today's unsent reminders carry to tomorrow; the collection head is told how many. */
 export async function carryReminders(db: DbOrTx, now = new Date()): Promise<{ carried: number }> {
   const today = todayIST(now);

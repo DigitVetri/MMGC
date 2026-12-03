@@ -4,7 +4,7 @@
 import { revalidatePath } from 'next/cache';
 import { getTranslations } from 'next-intl/server';
 import {
-  addHoliday, addStop, approveTemplate, liftStop, markReminderSent, removeHoliday, saveTemplateDraft, skipReminder, withdrawTemplate,
+  addHoliday, addStop, approveTemplate, buildRemindersNow, liftStop, markReminderSent, removeHoliday, saveTemplateDraft, skipReminder, withdrawTemplate,
 } from '@mmgc/collection';
 import type { ActionState } from '@/lib/action-state';
 import { gatedAction, str } from '@/server/action';
@@ -74,5 +74,13 @@ export async function liftStopAction(_p: ActionState, fd: FormData): Promise<Act
   return gatedAction({ permission: 'reminders.stop', idempotency: { form: fd, action: 'reminders.lift' } }, async (u, db) => {
     await liftStop(db, u.actor, str(fd, 'id'));
     return done('/collection/holidays', 'stopLifted');
+  });
+}
+
+export async function buildNowAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: 'collection.view.all', idempotency: { form: fd, action: 'reminders.buildNow' } }, async (u, db) => {
+    const r = await buildRemindersNow(db, u.actor);
+    revalidatePath('/collection/reminders');
+    return { message: (await getTranslations('reminders'))('done.built', { queued: r.queued, call: r.callInstead, missing: r.templateMissing }) };
   });
 }
