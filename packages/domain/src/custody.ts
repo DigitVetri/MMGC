@@ -57,6 +57,8 @@ export const LOT_CHANGE_KINDS = [
   'REFERENCE_CORRECTION', 'OPENING_REFERENCE', 'PART_RELEASE', 'CLOSURE_RELEASE', 'TO_STOCK', 'RENEWAL_REPOINT', 'PLEDGE_OUT', 'PLEDGE_RETURN',
   // Stage 5: a takeover lot converted (part: reference reduced, owner stays TAKEOVER; last: owner TAKEOVER → LOAN).
   'TAKEOVER_CONVERSION',
+  // Stage 6 · E2: the gold of a loan sold in recovery leaves the loan (owner STOCK, FOR_SALE until it is handed to the buyer).
+  'RECOVERY_SALE',
 ] as const;
 export type LotChangeKind = (typeof LOT_CHANGE_KINDS)[number];
 

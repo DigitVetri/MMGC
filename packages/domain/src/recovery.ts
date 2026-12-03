@@ -8,8 +8,8 @@ export const RECOVERY_STEP_KINDS = [
 ] as const;
 export type RecoveryStepKind = (typeof RECOVERY_STEP_KINDS)[number];
 export const RECOVERY_NOTICE_KINDS = ['FIRST_NOTICE', 'SECOND_NOTICE', 'FINAL_NOTICE', 'NEWSPAPER_NOTICE'] as const satisfies readonly RecoveryStepKind[];
-/** Steps E2b records (the sale and its money): a case waits at them until then. */
-export const RECOVERY_LATER_STEPS = ['MD_APPROVAL', 'SALE', 'SURPLUS_OR_SHORTFALL'] as const satisfies readonly RecoveryStepKind[];
+/** Steps recorded by their own action, not the step form: SALE by recording the sale (MD_APPROVAL by the MDs' approval). */
+export const RECOVERY_LATER_STEPS = ['SALE'] as const satisfies readonly RecoveryStepKind[];
 export const RECOVERY_STATUSES = ['OPEN', 'PAUSED', 'SOLD', 'REDEEMED', 'CLOSED', 'CANCELLED'] as const;
 export type RecoveryStatus = (typeof RECOVERY_STATUSES)[number];
 export const RECOVERY_LIVE = ['OPEN', 'PAUSED'] as const;
@@ -52,6 +52,10 @@ export const recoveryOpeningSchema = z.object({
 }).strict();
 export type RecoveryOpening = z.infer<typeof recoveryOpeningSchema>;
 
+/** 6.177 — required: one MD, or both MDs, approve the sale of a customer's gold (the MD_APPROVAL step). */
+export const recoverySaleApprovalSchema = z.enum(['ONE_MD', 'BOTH_MDS'], 'Choose who approves the sale');
+export const saleApprovalsNeeded = (v: z.infer<typeof recoverySaleApprovalSchema>): number => (v === 'BOTH_MDS' ? 2 : 1);
+
 /** 6.157 — required: how notices are delivered (each notice is recorded with one of these). */
 export const recoveryNoticeDeliverySchema = z.array(z.enum(NOTICE_DELIVERY_MODES)).min(1, 'Choose how notices are delivered').max(NOTICE_DELIVERY_MODES.length);
 
@@ -82,4 +86,54 @@ export function reservePricePaise(valuationsPaise: readonly bigint[], reserveBps
   const low = valuationsPaise.reduce((a, v) => (v < a ? v : a));
   const raw = (low * BigInt(reserveBps) + 9_999n) / 10_000n;
   return ((raw + 99n) / 100n) * 100n;
+}
+
+// ---------------------------------------------------------------- the sale (6.167–6.184)
+
+export const RECOVERY_SALE_METHODS = ['AUCTION', 'QUOTES', 'OWN_STOCK'] as const;
+export type RecoverySaleMethod = (typeof RECOVERY_SALE_METHODS)[number];
+
+/** 6.167 / 6.169 / 6.170 — required: how recovered gold may be sold, the least bidders or quotes, and connected buyers. */
+export const recoverySaleRulesSchema = z.object({
+  methods: z.array(z.enum(RECOVERY_SALE_METHODS)).min(1, 'Choose how the gold may be sold').max(RECOVERY_SALE_METHODS.length),
+  minBidders: z.number().int().min(1, 'At least 1').max(50),
+  /** Staff, their relatives or the appraiser buying: never, or only with both MDs' approval of the sale. */
+  connectedBuyers: z.enum(['NEVER', 'BOTH_MDS'], 'Choose whether staff or relatives may buy'),
+}).strict();
+export type RecoverySaleRules = z.infer<typeof recoverySaleRulesSchema>;
+
+export const PROCEEDS_ORDERS = ['PENAL_INTEREST_PRINCIPAL', 'INTEREST_PENAL_PRINCIPAL', 'PRINCIPAL_INTEREST_PENAL'] as const;
+/** 6.181 — required: the order the proceeds are applied in when they do not cover everything owed. */
+export const recoveryProceedsOrderSchema = z.enum(PROCEEDS_ORDERS, 'Choose the order the sale money is applied in');
+export type ProceedsOrder = (typeof PROCEEDS_ORDERS)[number];
+
+/** 6.182 / 6.184 — required: the days to refund a surplus; what follows a shortfall. */
+export const recoveryAfterSaleSchema = z.object({
+  surplusRefundDays: z.number().int().min(1).max(365),
+  shortfall: z.enum(['LEGAL', 'WRITE_OFF', 'MD_DECIDES'], 'Choose what follows a shortfall'),
+}).strict();
+export type RecoveryAfterSale = z.infer<typeof recoveryAfterSaleSchema>;
+
+export interface Buckets { interestPaise: bigint; penalPaise: bigint; principalPaise: bigint }
+
+/**
+ * The proceeds against what is owed: all of it settles the dues when it covers them (the surplus is the customer's);
+ * otherwise it is applied bucket by bucket in `order`, and the rest is the shortfall.
+ */
+export function applyProceeds(pricePaise: bigint, owed: Buckets, order: ProceedsOrder): { split: Buckets; surplusPaise: bigint; shortfallPaise: bigint } {
+  const total = owed.interestPaise + owed.penalPaise + owed.principalPaise;
+  if (pricePaise >= total) return { split: { ...owed }, surplusPaise: pricePaise - total, shortfallPaise: 0n };
+  const keys: Record<ProceedsOrder, (keyof Buckets)[]> = {
+    PENAL_INTEREST_PRINCIPAL: ['penalPaise', 'interestPaise', 'principalPaise'],
+    INTEREST_PENAL_PRINCIPAL: ['interestPaise', 'penalPaise', 'principalPaise'],
+    PRINCIPAL_INTEREST_PENAL: ['principalPaise', 'interestPaise', 'penalPaise'],
+  };
+  const split: Buckets = { interestPaise: 0n, penalPaise: 0n, principalPaise: 0n };
+  let left = pricePaise;
+  for (const k of keys[order]) {
+    const take = left < owed[k] ? left : owed[k];
+    split[k] = take;
+    left -= take;
+  }
+  return { split, surplusPaise: 0n, shortfallPaise: total - pricePaise };
 }

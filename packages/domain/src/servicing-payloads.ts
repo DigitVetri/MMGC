@@ -40,7 +40,8 @@ export type PaymentSplit = z.output<typeof paymentSplitSchema>;
 export type FeeKind = (typeof FEE_KINDS)[number];
 
 /** Why a customer credit entry exists (customer_credit_entries.source). Each (source, source id) once. */
-export const CREDIT_ENTRY_SOURCES = ['PAYMENT_EXCESS', 'ADJUSTMENT', 'REFUND', 'REVERSAL'] as const;
+// Stage 6 · E2: RECOVERY_SURPLUS — what a recovery sale fetched above the dues, held for the customer (refunded like credit).
+export const CREDIT_ENTRY_SOURCES = ['PAYMENT_EXCESS', 'ADJUSTMENT', 'REFUND', 'REVERSAL', 'RECOVERY_SURPLUS'] as const;
 export type CreditEntrySource = (typeof CREDIT_ENTRY_SOURCES)[number];
 
 const sum = (...xs: string[]) => xs.reduce((t, x) => t + BigInt(x), 0n);

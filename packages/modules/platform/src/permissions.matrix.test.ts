@@ -133,6 +133,8 @@ const EXPECTED: Record<Permission, readonly Role[]> = {
   'recovery.view': ['MD', 'OH', 'COLLECTION'],
   'recovery.open': ['MD', 'OH'],
   'recovery.manage': ['MD', 'OH'],
+  'recovery.approveSale': ['MD'],
+  'recovery.sell': ['MD', 'OH'],
 };
 
 describe('permission matrix', () => {

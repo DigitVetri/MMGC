@@ -1,9 +1,11 @@
 // Stage 6 · E2 — recovery cases (PDF §10.1 step 8): one live case per loan; the process copied at opening (set once);
 // steps append-only in that order; valuations append-only. Guards appended to the generated migration.
 import { sql } from 'drizzle-orm';
-import { bigint, check, date, index, integer, jsonb, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
-import { NOTICE_DELIVERY_MODES, RECOVERY_SOURCES, RECOVERY_STATUSES, RECOVERY_STEP_KINDS, VALUER_KINDS } from '@mmgc/domain';
+import { bigint, boolean, check, customType, date, index, integer, jsonb, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { NOTICE_DELIVERY_MODES, RECOVERY_SALE_METHODS, RECOVERY_SOURCES, RECOVERY_STATUSES, RECOVERY_STEP_KINDS, VALUER_KINDS } from '@mmgc/domain';
 import { customers } from './customers';
+import { goldLots } from './gold';
+import { ledgerAccounts, ledgerTransactions } from './ledger';
 import { loans } from './loans';
 import { marginCalls } from './margin-calls';
 import { branches, staff } from './org';
@@ -80,5 +82,70 @@ export const recoveryValuations = pgTable(
     index('recovery_valuations_case').on(t.caseId),
     check('recovery_valuations_value', sql`${t.valuePaise} > 0`),
     check('recovery_valuations_appraiser', sql`(${t.valuerKind} = 'APPRAISER') = (${t.valuerStaffId} IS NOT NULL)`),
+  ],
+);
+
+/** 6.177: each MD's approval of a case's sale (one, or two different MDs, per recovery.saleApproval). Append-only. */
+export const recoverySaleApprovals = pgTable(
+  'recovery_sale_approvals',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    caseId: uuid('case_id').notNull().references(() => recoveryCases.id),
+    mdStaffId: uuid('md_staff_id').notNull().references(() => staff.id),
+    note: text('note'),
+    approvedAt: ts('approved_at').notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('recovery_sale_approvals_once').on(t.caseId, t.mdStaffId)],
+);
+
+export const recoverySaleMethodEnum = pgEnum('recovery_sale_method', RECOVERY_SALE_METHODS);
+export const RECOVERY_SALE_STATUSES = ['AWAITING_DELIVERY', 'DELIVERED', 'IN_STOCK'] as const;
+export const recoverySaleStatusEnum = pgEnum('recovery_sale_status', RECOVERY_SALE_STATUSES);
+const xid8 = customType<{ data: string }>({ dataType: () => 'xid8' });
+const paise = (name: string) => bigint(name, { mode: 'bigint' });
+
+/**
+ * 6.167–6.184: the sale of a recovery case's gold (one per case). The money is settled when it is recorded (RECOVERY_SALE
+ * posting; the loan's ADJUSTMENT_IN; a surplus held as the customer's credit; a shortfall left owing on the loan). An
+ * outside buyer's gold waits for the hand-over (AWAITING_DELIVERY); MMGC's own stock takes it at once (IN_STOCK).
+ */
+export const recoverySales = pgTable(
+  'recovery_sales',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    caseId: uuid('case_id').notNull().references(() => recoveryCases.id),
+    loanId: uuid('loan_id').notNull().references(() => loans.id),
+    lotId: uuid('lot_id').notNull().references(() => goldLots.id),
+    method: recoverySaleMethodEnum('method').notNull(),
+    buyerName: text('buyer_name').notNull(),
+    buyerIdRef: text('buyer_id_ref'),
+    buyerPhone: text('buyer_phone'),
+    connectedBuyer: boolean('connected_buyer').notNull(),
+    bidders: integer('bidders').notNull(),
+    pricePaise: paise('price_paise').notNull(),
+    reservePaise: paise('reserve_paise').notNull(),
+    soldOn: date('sold_on', { mode: 'string' }).notNull(),
+    proceedsAccountId: uuid('proceeds_account_id').references(() => ledgerAccounts.id),
+    reference: text('reference'),
+    interestPaise: paise('interest_paise').notNull(),
+    penalPaise: paise('penal_paise').notNull(),
+    principalPaise: paise('principal_paise').notNull(),
+    surplusPaise: paise('surplus_paise').notNull(),
+    shortfallPaise: paise('shortfall_paise').notNull(),
+    ledgerTransactionId: uuid('ledger_transaction_id').notNull().references(() => ledgerTransactions.id),
+    status: recoverySaleStatusEnum('status').notNull(),
+    note: text('note'),
+    recordedBy: uuid('recorded_by').notNull().references(() => staff.id),
+    recordedAt: ts('recorded_at').notNull().defaultNow(),
+    createdTxid: xid8('created_txid').notNull().default(sql`pg_current_xact_id()`),
+  },
+  (t) => [
+    uniqueIndex('recovery_sales_one_per_case').on(t.caseId),
+    check('recovery_sales_price', sql`${t.pricePaise} > 0 AND ${t.pricePaise} >= ${t.reservePaise} AND ${t.bidders} >= 1`),
+    check('recovery_sales_adds_up', sql`${t.pricePaise} = ${t.interestPaise} + ${t.penalPaise} + ${t.principalPaise} + ${t.surplusPaise}
+      AND ${t.interestPaise} >= 0 AND ${t.penalPaise} >= 0 AND ${t.principalPaise} >= 0 AND ${t.surplusPaise} >= 0 AND ${t.shortfallPaise} >= 0
+      AND (${t.surplusPaise} = 0 OR ${t.shortfallPaise} = 0)`),
+    check('recovery_sales_proceeds', sql`(${t.method} = 'OWN_STOCK') = (${t.proceedsAccountId} IS NULL)`),
+    check('recovery_sales_stock', sql`(${t.method} = 'OWN_STOCK') = (${t.status} = 'IN_STOCK')`),
   ],
 );

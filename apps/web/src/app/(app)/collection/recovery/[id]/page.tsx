@@ -4,12 +4,12 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { getFormatter, getTranslations } from 'next-intl/server';
 import { recoveryCaseDetail } from '@mmgc/collection';
-import { RECOVERY_NOTICE_KINDS, formatBps, formatINR, todayIST } from '@mmgc/domain';
+import { RECOVERY_NOTICE_KINDS, addDays, formatBps, formatINR, todayIST } from '@mmgc/domain';
 import { can } from '@mmgc/platform';
 import { Alert, Badge, PageHeader, buttonClass } from '@mmgc/ui';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
-import { RecoveryStepForm, RecoveryValuationForm } from '../forms';
+import { ApproveSaleForm, RecoverySaleForm, RecoveryStepForm, RecoveryValuationForm } from '../forms';
 
 export const dynamic = 'force-dynamic';
 
@@ -78,7 +78,50 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
         </section>
       )}
 
-      {manage && d.next && (
+      {d.status === 'OPEN' && d.next?.kind === 'MD_APPROVAL' && (
+        <section className="space-y-2 rounded-xl border border-line bg-surface p-4">
+          <h2 className="font-semibold">{t('detail.next', { step: t('step.MD_APPROVAL') })}</h2>
+          {d.saleApprovalsNeeded === null ? <Alert tone="warn">{t('detail.saleRuleMissing')}</Alert> : (
+            <p className="text-sm text-muted">{t('detail.saleApprovals', { done: d.saleApprovals.length, needed: d.saleApprovalsNeeded })}</p>
+          )}
+          {d.saleApprovals.length > 0 && (
+            <ul className="list-disc pl-5 text-sm">{d.saleApprovals.map((a) => <li key={a.mdStaffId}>{t('detail.approvedBy', { name: a.name, when: when(a.approvedAt) })}{a.note ? ` — ${a.note}` : ''}</li>)}</ul>
+          )}
+          {d.reservePaise !== null && <p className="text-sm font-medium">{t('detail.reserve', { pct: formatBps(d.valuationRule.reservePriceBps), amount: formatINR(d.reservePaise) })}</p>}
+          {d.next.earliest && d.next.earliest > today ? <p className="text-sm text-muted">{t('detail.earliest', { date: d.next.earliest })}</p>
+            : d.saleApprovalsNeeded !== null && can(user.actor, 'recovery.approveSale', { branchId: d.branchId }) && !d.saleApprovals.some((a) => a.mdStaffId === user.actor.staffId) && <ApproveSaleForm caseId={d.id} />}
+        </section>
+      )}
+
+      {d.status === 'OPEN' && d.next?.kind === 'SALE' && (
+        <section className="space-y-2 rounded-xl border border-line bg-surface p-4">
+          <h2 className="font-semibold">{t('sale.title')}</h2>
+          {d.reservePaise !== null && <p className="text-sm font-medium">{t('detail.reserve', { pct: formatBps(d.valuationRule.reservePriceBps), amount: formatINR(d.reservePaise) })}</p>}
+          {d.next.earliest && d.next.earliest > today ? <p className="text-sm text-muted">{t('detail.earliest', { date: d.next.earliest })}</p>
+            : !d.saleRules ? <Alert tone="warn">{t('sale.rulesMissing')}</Alert>
+            : can(user.actor, 'recovery.sell', { branchId: d.branchId }) && (
+              <RecoverySaleForm caseId={d.id} methods={d.saleRules.methods} minBidders={d.saleRules.minBidders}
+                connectedAllowed={d.saleRules.connectedBuyers === 'BOTH_MDS'} accounts={d.proceedsAccounts} />
+            )}
+        </section>
+      )}
+
+      {d.sale && (
+        <section className="space-y-2 rounded-xl border border-line bg-surface p-4 text-sm">
+          <h2 className="font-semibold">{t('sale.done')}</h2>
+          <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1">
+            <dt className="text-muted">{t('sale.method')}</dt><dd>{t(`sale.methods.${d.sale.method}`)} · {d.sale.buyerName}{d.sale.connectedBuyer ? ` · ${t('sale.connectedShort')}` : ''}</dd>
+            <dt className="text-muted">{t('sale.soldOn')}</dt><dd className="tabular-nums">{d.sale.soldOn}</dd>
+            <dt className="text-muted">{t('sale.price')}</dt><dd className="tabular-nums">{formatINR(d.sale.pricePaise)} ({t('sale.reserveWas', { amount: formatINR(d.sale.reservePaise) })})</dd>
+            <dt className="text-muted">{t('sale.applied')}</dt><dd className="tabular-nums">{t('sale.split', { principal: formatINR(d.sale.principalPaise), interest: formatINR(d.sale.interestPaise), penal: formatINR(d.sale.penalPaise) })}</dd>
+            {d.sale.surplusPaise > 0n && <><dt className="text-muted">{t('sale.surplus')}</dt><dd className="tabular-nums">{formatINR(d.sale.surplusPaise)}{d.afterSale ? ` — ${t('sale.refundBy', { date: addDays(d.sale.soldOn, d.afterSale.surplusRefundDays) })}` : ''}</dd></>}
+            {d.sale.shortfallPaise > 0n && <><dt className="text-muted">{t('sale.shortfall')}</dt><dd className="tabular-nums">{formatINR(d.sale.shortfallPaise)}{d.afterSale ? ` — ${t(`sale.next.${d.afterSale.shortfall}`)}` : ''}</dd></>}
+            <dt className="text-muted">{t('sale.gold')}</dt><dd>{t(`sale.status.${d.sale.status}`)}</dd>
+          </dl>
+        </section>
+      )}
+
+      {manage && d.next && d.next.kind !== 'MD_APPROVAL' && d.next.kind !== 'SALE' && (
         <section className="space-y-2 rounded-xl border border-line bg-surface p-4">
           <h2 className="font-semibold">{t('detail.next', { step: stepName(d.next.kind, d.next.name) })}</h2>
           {d.laterStep ? <Alert tone="info">{t('detail.laterStep')}</Alert>
