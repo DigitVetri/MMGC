@@ -236,10 +236,19 @@ export async function runNightlyRevaluationIfDue(db: DbOrTx, now = new Date()): 
 
 const istHhmm = (now: Date) => new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false }).format(now);
 
-/** risk.revalue (MANUAL): an OH or MD revalues some loans now (after correcting a weight, for example). */
-export async function revalueNow(db: DbOrTx, actor: Actor, loanIds: readonly string[], now = new Date()): Promise<RevaluationResult> {
+/**
+ * risk.revalue (MANUAL): an OH or MD revalues now — some loans (after correcting a weight) or every live gold loan (null);
+ * pending rate approvals are taken in at the same time. Once per loan, rate set and day (a second run the same day with the
+ * same rates writes nothing).
+ */
+export async function revalueNow(db: DbOrTx, actor: Actor, loanIds: readonly string[] | null, now = new Date()): Promise<RevaluationResult> {
   assertCan(actor, 'risk.revalue');
-  return db.transaction((tx) => revalueLoansInTx(tx, { loanIds, trigger: 'MANUAL', now }));
+  const pending = loanIds === null ? await db.select({ id: revaluationOutbox.id }).from(revaluationOutbox).where(isNull(revaluationOutbox.processedAt)) : [];
+  const r = await db.transaction((tx) => revalueLoansInTx(tx, { loanIds, trigger: 'MANUAL', now }));
+  if (!r.waitingForSettings && pending.length > 0) {
+    await db.update(revaluationOutbox).set({ processedAt: now }).where(and(inArray(revaluationOutbox.id, pending.map((p) => p.id)), isNull(revaluationOutbox.processedAt)));
+  }
+  return r;
 }
 
 /** Worker (DV 6.009): no rate approved for today by risk.operations.rateMissingAlertAt → the MDs are told (once a day). */
