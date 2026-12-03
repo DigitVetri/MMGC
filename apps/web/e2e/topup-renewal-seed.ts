@@ -68,9 +68,18 @@ async function seedLoan(db: Db, o: { customerId: string; branchId: string; conce
     },
   });
   for (const j of js) await db.update(jewels).set({ goldLotId: lot.id }).where(eq(jewels.id, j.id));
+  // The disbursal posted as booking posts it (DR loan principal / CR branch cash), so the books match the engine: the
+  // renewal refuses a loan whose books do not clear (3b final review M2 I-14).
+  const { ensureBranchCashAccount, ensureLoanAccounts, post, postDisbursal } = await import('@mmgc/ledger');
+  const cash = await ensureBranchCashAccount(db, o.branchId);
+  await ensureLoanAccounts(db, { concernId: o.concernId, concernCode: 'GRC', loanType: 'GOLD' });
+  const posted = await post(db, null, postDisbursal({
+    loanId, subHead: o.subHead, concernId: o.concernId, concernCode: 'GRC', loanType: 'GOLD', branchId: o.branchId, businessDate: o.loanDate,
+    amountPaise: o.principalPaise, sourceAccountCode: cash.code, payoutId: randomUUID(),
+  }));
   await db.insert(loanEvents).values({
     loanId, seq: 1, kind: 'DISBURSAL', eventDate: o.loanDate, principalPaise: o.principalPaise, createdBy: o.staffId,
-    payload: { requestId: randomUUID(), payoutId: randomUUID(), mode: 'CASH', ledgerTransactionId: randomUUID() },
+    payload: { requestId: randomUUID(), payoutId: randomUUID(), mode: 'CASH', ledgerTransactionId: posted.transactionId },
   });
   return loanId;
 }
