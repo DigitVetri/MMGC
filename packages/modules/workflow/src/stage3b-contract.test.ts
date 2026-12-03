@@ -4,7 +4,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { approvalChainVersions, approvals, asc, eq, loans, policies, policyVersions, requestHistory, requests } from '@mmgc/db';
 import { createTestDb, insertTestScheme, type TestDb } from '@mmgc/db/testing';
-import { DEFAULT_STAGE3B_CHAINS, REQUEST_TYPES, chainDefinitionSchema } from '@mmgc/domain';
+import { DEFAULT_STAGE3B_CHAINS, DEFAULT_STAGE5_CHAINS, REQUEST_TYPES, chainDefinitionSchema } from '@mmgc/domain';
 import { ForbiddenError, PERMISSIONS, ValidationError } from '@mmgc/platform';
 import { makeStaff, seedConcern, type TestStaff } from '@mmgc/platform/testing';
 import type { PolicyDecision, PolicyRequestView } from './types';
@@ -21,7 +21,8 @@ describe('request-type registry (pure)', () => {
     expect(Object.keys(REQUEST_TYPE_REGISTRY).sort()).toEqual([...REQUEST_TYPES].sort());
     for (const e of Object.values(REQUEST_TYPE_REGISTRY)) {
       expect(PERMISSIONS, e.type).toContain(e.raisePermission);
-      const chain = e.type === 'GOLD_LOAN' ? null : DEFAULT_STAGE3B_CHAINS[e.type];
+      const chain = e.type === 'GOLD_LOAN' ? null : e.type in DEFAULT_STAGE5_CHAINS
+        ? DEFAULT_STAGE5_CHAINS[e.type as keyof typeof DEFAULT_STAGE5_CHAINS] : DEFAULT_STAGE3B_CHAINS[e.type as keyof typeof DEFAULT_STAGE3B_CHAINS];
       if (chain) expect(e.payoutPurpose !== null, e.type).toBe(chain.steps.some((s) => s.kind === 'PAYOUT_PREPARE'));
     }
     expect(REQUEST_TYPE_REGISTRY.GOLD_LOAN).toMatchObject({ raisePermission: 'requests.raise', payoutPurpose: 'LOAN_DISBURSAL', appraisal: 'REQUIRED' });

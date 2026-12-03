@@ -16,7 +16,8 @@ export const APPRAISAL_STATUSES = ['DRAFT', 'COMPLETED', 'USED', 'CANCELLED'] as
 export type AppraisalStatus = (typeof APPRAISAL_STATUSES)[number];
 
 /** Whose gold the lot is: a loan's, MMGC's own stock (3b purchase), or a pledge lot (Stage 7). */
-export const GOLD_LOT_OWNER_KINDS = ['LOAN', 'STOCK', 'PLEDGE'] as const;
+/** Stage 5 appends TAKEOVER: gold collected from another lender, held for the takeover until it is converted. */
+export const GOLD_LOT_OWNER_KINDS = ['LOAN', 'STOCK', 'PLEDGE', 'TAKEOVER'] as const;
 export type GoldLotOwnerKind = (typeof GOLD_LOT_OWNER_KINDS)[number];
 
 /** Lot status (Stage 4 spec §2.1). Frozen is a separate flag (a lot can be frozen in any status). */
@@ -24,7 +25,8 @@ export const GOLD_LOT_STATUSES = ['UNDER_LOAN', 'IN_TRANSIT', 'PLEDGED_OUT', 'FO
 export type GoldLotStatus = (typeof GOLD_LOT_STATUSES)[number];
 
 /** Where the lot is now. Stage 4 adds lockers/institutions as rows; location_ref names the one. */
-export const GOLD_LOT_LOCATIONS = ['COUNTER', 'LOCKER', 'STAFF', 'INSTITUTION', 'CUSTOMER'] as const;
+/** Stage 5 appends EXTERNAL_LENDER: a funded takeover's gold handed to the new lender (RELEASE_TO_LENDER, lot RELEASED). */
+export const GOLD_LOT_LOCATIONS = ['COUNTER', 'LOCKER', 'STAFF', 'INSTITUTION', 'CUSTOMER', 'EXTERNAL_LENDER'] as const;
 export type GoldLotLocation = (typeof GOLD_LOT_LOCATIONS)[number];
 
 /** Gold lot numbers: LOT000001 (counter `gold.lot`). */

@@ -28,7 +28,8 @@ export type CustodyPartyKind = (typeof CUSTODY_PARTY_KINDS)[number];
  * re-weigh (no move); VERIFICATION_WEIGH = the OH's re-weigh of a frozen lot (through a VERIFICATION hand-over, or by
  * the OH already holding it — no move); RELEASE_TO_CUSTOMER (3b); COLLECTION (Stage 5).
  */
-export const CUSTODY_EVENT_KINDS = ['INTAKE', 'OPENING', 'HANDOVER', 'AUDIT_WEIGH', 'VERIFICATION_WEIGH', 'RELEASE_TO_CUSTOMER', 'COLLECTION'] as const;
+// Stage 5 appends RELEASE_TO_LENDER: a funded takeover's gold handed to the new lender (TAKEOVER_FUNDING_DELIVERY).
+export const CUSTODY_EVENT_KINDS = ['INTAKE', 'OPENING', 'HANDOVER', 'AUDIT_WEIGH', 'VERIFICATION_WEIGH', 'RELEASE_TO_CUSTOMER', 'COLLECTION', 'RELEASE_TO_LENDER'] as const;
 export type CustodyEventKind = (typeof CUSTODY_EVENT_KINDS)[number];
 /** The only kinds a lot's first event (seq 1) may have — "every gram traceable from the first gram". */
 export const FIRST_EVENT_KINDS = ['INTAKE', 'OPENING', 'COLLECTION'] as const satisfies readonly CustodyEventKind[];
@@ -39,7 +40,10 @@ export const FROZEN_LOT_EVENT_KINDS = ['VERIFICATION_WEIGH', 'AUDIT_WEIGH'] as c
 export const CUSTODY_WEIGHT_SOURCES = ['SCALE', 'APPRAISAL'] as const;
 export type CustodyWeightSource = (typeof CUSTODY_WEIGHT_SOURCES)[number];
 
-export const HANDOVER_PURPOSES = ['TRANSFER', 'VERIFICATION', 'RETURN_TO_CUSTOMER', 'PLEDGE_DELIVERY', 'PLEDGE_COLLECTION', 'TAKEOVER_COLLECTION'] as const;
+// Stage 5 appends TAKEOVER_FUNDING_DELIVERY (staff → the new lender, two staff on two phones; lot RELEASED).
+export const HANDOVER_PURPOSES = [
+  'TRANSFER', 'VERIFICATION', 'RETURN_TO_CUSTOMER', 'PLEDGE_DELIVERY', 'PLEDGE_COLLECTION', 'TAKEOVER_COLLECTION', 'TAKEOVER_FUNDING_DELIVERY',
+] as const;
 export type HandoverPurpose = (typeof HANDOVER_PURPOSES)[number];
 
 export const HANDOVER_STATUSES = ['PENDING_RECEIPT', 'RECEIVED', 'RECEIVED_FROZEN', 'CANCELLED'] as const;
@@ -51,6 +55,8 @@ export type FreezeCause = (typeof FREEZE_CAUSES)[number];
 /** gold_lot_changes.kind — the only ways a lot's reference, owner or status changes (Stage 4 owns the table; 3b / 7 write their kinds). */
 export const LOT_CHANGE_KINDS = [
   'REFERENCE_CORRECTION', 'OPENING_REFERENCE', 'PART_RELEASE', 'CLOSURE_RELEASE', 'TO_STOCK', 'RENEWAL_REPOINT', 'PLEDGE_OUT', 'PLEDGE_RETURN',
+  // Stage 5: a takeover lot converted (part: reference reduced, owner stays TAKEOVER; last: owner TAKEOVER → LOAN).
+  'TAKEOVER_CONVERSION',
 ] as const;
 export type LotChangeKind = (typeof LOT_CHANGE_KINDS)[number];
 
@@ -76,7 +82,8 @@ export type InsurancePolicyStatus = (typeof INSURANCE_POLICY_STATUSES)[number];
 export const GEO_STATUSES = ['OK', 'DENIED', 'UNAVAILABLE', 'NOT_REQUIRED'] as const;
 export type GeoStatus = (typeof GEO_STATUSES)[number];
 
-export const OFFLINE_ACTION_KINDS = ['START_HANDOVER', 'RECEIVE_HANDOVER', 'CHECKPOINT'] as const;
+/** Stage 5 appends COLLECTION (the runner's collection from a lender, queued offline). */
+export const OFFLINE_ACTION_KINDS = ['START_HANDOVER', 'RECEIVE_HANDOVER', 'CHECKPOINT', 'COLLECTION'] as const;
 export type OfflineActionKind = (typeof OFFLINE_ACTION_KINDS)[number];
 export const OFFLINE_ACTION_RESULTS = ['APPLIED', 'CONFLICT', 'REJECTED'] as const;
 export type OfflineActionResult = (typeof OFFLINE_ACTION_RESULTS)[number];
@@ -110,11 +117,12 @@ export const formatAuditRef = (n: number): string => formatRef('AUD', n);
 /** The stage that brings each purpose. Stage 4 builds TRANSFER and VERIFICATION; the rest are refused by the release gate. */
 export const PURPOSE_STAGE: Record<HandoverPurpose, '4' | '3b' | '5' | '7'> = {
   TRANSFER: '4', VERIFICATION: '4', RETURN_TO_CUSTOMER: '3b', PLEDGE_DELIVERY: '7', PLEDGE_COLLECTION: '7', TAKEOVER_COLLECTION: '5',
+  TAKEOVER_FUNDING_DELIVERY: '5',
 };
 /** The custody event a received hand-over of each purpose writes. */
 export const PURPOSE_EVENT_KIND: Record<HandoverPurpose, CustodyEventKind> = {
   TRANSFER: 'HANDOVER', VERIFICATION: 'VERIFICATION_WEIGH', RETURN_TO_CUSTOMER: 'RELEASE_TO_CUSTOMER', PLEDGE_DELIVERY: 'HANDOVER',
-  PLEDGE_COLLECTION: 'HANDOVER', TAKEOVER_COLLECTION: 'COLLECTION',
+  PLEDGE_COLLECTION: 'HANDOVER', TAKEOVER_COLLECTION: 'COLLECTION', TAKEOVER_FUNDING_DELIVERY: 'RELEASE_TO_LENDER',
 };
 /** Purposes Stage 4 serves (the others wait for their stage's release gate). */
 export const STAGE4_PURPOSES = ['TRANSFER', 'VERIFICATION'] as const satisfies readonly HandoverPurpose[];
@@ -138,6 +146,7 @@ export const HANDOVER_LEGS: Record<HandoverPurpose, readonly HandoverLeg[]> = {
   PLEDGE_DELIVERY: [leg('STAFF', 'INSTITUTION')],
   PLEDGE_COLLECTION: [leg('INSTITUTION', 'STAFF')],
   TAKEOVER_COLLECTION: [leg('EXTERNAL_LENDER', 'STAFF')],
+  TAKEOVER_FUNDING_DELIVERY: [leg('STAFF', 'EXTERNAL_LENDER'), leg('LOCATION', 'EXTERNAL_LENDER')],
 };
 
 /** The leg for this purpose and these sides, or null when the move is not allowed. */
@@ -213,8 +222,9 @@ export function placeAfter(to: CustodyParty, toLocationKind: CustodyLocationKind
       return { location: 'CUSTOMER', locationId: null, holderStaffId: null };
     case 'INSTITUTION':
       return { location: 'INSTITUTION', locationId: null, holderStaffId: null };
-    default:
-      throw new RangeError('Gold is never handed to an external lender');
+    case 'EXTERNAL_LENDER':
+      // Stage 5: only a funded takeover's RELEASE_TO_LENDER (TAKEOVER_FUNDING_DELIVERY) ends here; the lot is RELEASED.
+      return { location: 'EXTERNAL_LENDER', locationId: null, holderStaffId: null };
   }
 }
 

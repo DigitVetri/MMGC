@@ -3,7 +3,7 @@
 // is resubmitted, the raise permission and the payout purpose). GOLD_LOAN keeps its exact 3a behaviour. The approval
 // screen's per-type summary is the web slot `approvals/summaries/<type>.tsx` (lending cannot be imported here).
 import {
-  REQUEST_TYPES, STAGE3B_REQUEST_DATA_SCHEMAS, goldLoanRequestDataSchema, type PayoutPurpose, type RequestType,
+  REQUEST_TYPES, STAGE3B_REQUEST_DATA_SCHEMAS, STAGE5_REQUEST_DATA_SCHEMAS, goldLoanRequestDataSchema, type PayoutPurpose, type RequestType,
 } from '@mmgc/domain';
 import { ValidationError, parseInput, type Permission } from '@mmgc/platform';
 import type { z } from 'zod';
@@ -35,7 +35,7 @@ export interface RequestTypeEntry {
   /** What the chain's payout steps pay (null: the chain has no payout). Used by preparePayout and the payout dispatcher. */
   payoutPurpose: PayoutPurpose | null;
   /** The track that owns the type's services (contract report §9). */
-  owner: '3a' | '3b-a' | '3b-b' | '3b-c' | '3b-d' | '3b-e';
+  owner: '3a' | '3b-a' | '3b-b' | '3b-c' | '3b-d' | '3b-e' | 's5-a' | 's5-b' | 's5-c' | 's5-d';
   /**
    * Who finishes the work once the chain is COMPLETED (review m3). PAYOUT: the payout check completes it
    * (completePayout). SERVICE: the type's own completing service (reversePayment, postPaymentInTx with the back-date,
@@ -143,6 +143,40 @@ export const REQUEST_TYPE_REGISTRY: Record<RequestType, RequestTypeEntry> = {
     appraisal: 'NONE', loan: 'REQUIRED', amount: 'NONE',
     assertDataMatches(data, cols) { sameLoan((data as { loanId: string }).loanId, cols); },
     returnedHref: requestHref, resubmit: 'GENERIC', payoutPurpose: null, owner: '3b-a', completion: { by: 'SERVICE', permission: 'openingCorrection.request' },
+  },
+  // Stage 5 (contracts): approval only — the chain has no payout steps; the request is COMPLETED when approved and the
+  // type's own service finishes the work (lender payouts per line, the exception's effect, the loss hand-off, the
+  // reversing correction). Amount limits are REQUIRED takeover settings (refused while unset). No policy approves them.
+  TAKEOVER: {
+    type: 'TAKEOVER', dataSchema: STAGE5_REQUEST_DATA_SCHEMAS.TAKEOVER, raisePermission: 'takeover.raise', appraisal: 'NONE', loan: 'NONE', amount: 'REQUIRED',
+    assertDataMatches(data, cols) { sameAmount(data as { amountPaise: string }, cols, 'amount to pay the lenders'); },
+    returnedHref: (id) => `/takeovers?request=${id}`, resubmit: 'OWN_SERVICE', payoutPurpose: null, owner: 's5-a',
+    completion: { by: 'SERVICE', permission: 'takeover.pay.prepare' },
+  },
+  TAKEOVER_FUNDING: {
+    type: 'TAKEOVER_FUNDING', dataSchema: STAGE5_REQUEST_DATA_SCHEMAS.TAKEOVER_FUNDING, raisePermission: 'takeover.raise', appraisal: 'NONE', loan: 'NONE',
+    amount: 'REQUIRED',
+    assertDataMatches(data, cols) { sameAmount(data as { amountPaise: string }, cols, 'amount to pay the lenders'); },
+    returnedHref: (id) => `/takeovers?request=${id}`, resubmit: 'OWN_SERVICE', payoutPurpose: null, owner: 's5-a',
+    completion: { by: 'SERVICE', permission: 'takeover.pay.prepare' },
+  },
+  TAKEOVER_EXCEPTION: {
+    type: 'TAKEOVER_EXCEPTION', dataSchema: STAGE5_REQUEST_DATA_SCHEMAS.TAKEOVER_EXCEPTION, raisePermission: 'takeover.convert', appraisal: 'NONE', loan: 'NONE',
+    amount: 'REQUIRED',
+    assertDataMatches(data, cols) { sameAmount(data as { amountPaise: string }, cols, 'difference'); },
+    returnedHref: requestHref, resubmit: 'GENERIC', payoutPurpose: null, owner: 's5-c', completion: { by: 'SERVICE', permission: 'takeover.convert' },
+  },
+  TAKEOVER_LOSS: {
+    type: 'TAKEOVER_LOSS', dataSchema: STAGE5_REQUEST_DATA_SCHEMAS.TAKEOVER_LOSS, raisePermission: 'takeover.loss.request', appraisal: 'NONE', loan: 'NONE',
+    amount: 'REQUIRED',
+    assertDataMatches(data, cols) { sameAmount(data as { amountPaise: string }, cols, 'loss amount'); },
+    returnedHref: requestHref, resubmit: 'GENERIC', payoutPurpose: null, owner: 's5-c', completion: { by: 'SERVICE', permission: 'takeover.loss.request' },
+  },
+  TAKEOVER_PAYMENT_CORRECTION: {
+    type: 'TAKEOVER_PAYMENT_CORRECTION', dataSchema: STAGE5_REQUEST_DATA_SCHEMAS.TAKEOVER_PAYMENT_CORRECTION, raisePermission: 'takeover.pay.prepare',
+    appraisal: 'NONE', loan: 'NONE', amount: 'REQUIRED',
+    assertDataMatches(data, cols) { sameAmount(data as { amountPaise: string }, cols, 'correction'); },
+    returnedHref: requestHref, resubmit: 'GENERIC', payoutPurpose: null, owner: 's5-b', completion: { by: 'SERVICE', permission: 'takeover.pay.prepare' },
   },
 };
 

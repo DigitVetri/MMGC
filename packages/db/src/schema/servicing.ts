@@ -4,7 +4,7 @@
 // Controller-owned: tracks never add migrations.
 import { sql } from 'drizzle-orm';
 import {
-  bigint, boolean, check, customType, date, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid,
+  bigint, boolean, check, customType, date, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid, type AnyPgColumn,
   foreignKey,
 } from 'drizzle-orm/pg-core';
 import {
@@ -19,6 +19,7 @@ import { branches, concerns, staff } from './org';
 import { payouts } from './payouts';
 import { requests } from './workflow';
 import { goldLotChanges } from './custody';
+import { takeovers } from './takeovers';
 
 export const paymentModeEnum = pgEnum('payment_mode', PAYMENT_MODES);
 export const creditEntrySourceEnum = pgEnum('credit_entry_source', CREDIT_ENTRY_SOURCES);
@@ -152,6 +153,8 @@ export const goldPurchases = pgTable(
     appraisalId: uuid('appraisal_id').references(() => appraisals.id),
     /** LOAN_LOT: the customer's open loan whose lot is bought (its outstanding is netted, the loan closed — reason PURCHASE). */
     sourceLoanId: uuid('source_loan_id').references(() => loans.id),
+    /** Stage 5 TAKEOVER_LOT: the takeover whose lot is bought (settlement = its receivable, + gap interest if sameOnSale). */
+    takeoverId: uuid('takeover_id').references((): AnyPgColumn => takeovers.id),
     /** LOAN_LOT: that loan's lot; FRESH_APPRAISAL: the stock lot made at completion. Owner STOCK, status FOR_SALE after completion. */
     lotId: uuid('lot_id').references(() => goldLots.id),
     rateDate: date('rate_date', { mode: 'string' }).notNull(),
@@ -186,8 +189,10 @@ export const goldPurchases = pgTable(
   },
   (t) => [
     check('gold_purchases_ref', sql`${t.ref} ~ '^PUR[0-9]{6,}$'`),
-    check('gold_purchases_source', sql`(${t.source} = 'FRESH_APPRAISAL') = (${t.appraisalId} IS NOT NULL)
-      AND (${t.source} = 'LOAN_LOT') = (${t.sourceLoanId} IS NOT NULL AND ${t.lotId} IS NOT NULL)`),
+    // Stage 5: TAKEOVER_LOT values the re-appraisal of the takeover's gold (appraisal) and buys the takeover's lot.
+    check('gold_purchases_source', sql`(${t.source}::text IN ('FRESH_APPRAISAL', 'TAKEOVER_LOT')) = (${t.appraisalId} IS NOT NULL)
+      AND (${t.source} = 'LOAN_LOT') = (${t.sourceLoanId} IS NOT NULL AND ${t.lotId} IS NOT NULL)
+      AND (${t.source}::text = 'TAKEOVER_LOT') = (${t.takeoverId} IS NOT NULL AND ${t.lotId} IS NOT NULL)`),
     check('gold_purchases_money', sql`${t.goldValuePaise} > 0 AND ${t.deductionsPaise} >= 0 AND ${t.loanSettlementPaise} >= 0
       AND ${t.netPayablePaise} >= 0 AND ${t.shortfallPaise} >= 0 AND (${t.netPayablePaise} = 0 OR ${t.shortfallPaise} = 0)`),
     check('gold_purchases_adds_up', sql`${t.goldValuePaise} - ${t.deductionsPaise} - ${t.loanSettlementPaise} = ${t.netPayablePaise} - ${t.shortfallPaise}`),

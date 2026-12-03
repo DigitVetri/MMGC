@@ -17,7 +17,8 @@ export const formatPurchaseRef = (n: number): string => {
 };
 
 /** Where the gold comes from. */
-export const PURCHASE_SOURCES = ['FRESH_APPRAISAL', 'LOAN_LOT'] as const;
+/** Stage 5 appends TAKEOVER_LOT: a takeover's lot sold to MMGC (settlement = the takeover receivable, + gap interest if sameOnSale). */
+export const PURCHASE_SOURCES = ['FRESH_APPRAISAL', 'LOAN_LOT', 'TAKEOVER_LOT'] as const;
 export type PurchaseSource = (typeof PURCHASE_SOURCES)[number];
 
 /**

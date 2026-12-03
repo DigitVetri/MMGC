@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { TakeoverRequestType } from './takeover';
 import { isIsoDate } from './dates';
 import { EMI_METHODS_3B } from './emi';
 import { OPENING_ANCHORS } from './interest';
@@ -240,7 +241,7 @@ export const STAGE3B_REQUEST_DATA_SCHEMAS = {
   CREDIT_REFUND: creditRefundRequestDataSchema,
   IMPORTED_SCHEME_ASSIGN: importedSchemeAssignRequestDataSchema,
   OPENING_CORRECTION: openingCorrectionRequestDataSchema,
-} as const satisfies Record<Exclude<RequestType, 'GOLD_LOAN'>, z.ZodType>;
+} as const satisfies Record<Exclude<RequestType, 'GOLD_LOAN' | TakeoverRequestType>, z.ZodType>;
 export type Stage3bRequestType = keyof typeof STAGE3B_REQUEST_DATA_SCHEMAS;
 
 // ---------------------------------------------------------------------------------------------------------------------

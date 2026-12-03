@@ -211,6 +211,20 @@
       "when": 1796243247950,
       "tag": "0029_stage3b_integration",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1796268293550,
+      "tag": "0030_stage5_takeovers",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1796268294572,
+      "tag": "0031_stage5_guards",
+      "breakpoints": true
     }
   ]
 }

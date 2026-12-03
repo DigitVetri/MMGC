@@ -15,6 +15,8 @@ export const ACCOUNT_KINDS = [
   'CASH', 'BANK', 'IPM', 'LOAN_PRINCIPAL', 'INTEREST_RECEIVABLE', 'INTEREST_INCOME', 'PENAL_INCOME', 'SUSPENSE', 'OTHER',
   'FEE_INCOME', 'CUSTOMER_PAYABLE', 'ROUNDING', 'GST_PAYABLE', 'STOCK_GOLD',
   'PENAL_RECEIVABLE', 'FEE_RECEIVABLE',
+  // Stage 5: money paid to other lenders for a customer, cleared by conversion or repayment (one per concern).
+  'TAKEOVER_RECEIVABLE',
 ] as const;
 export type AccountKind = (typeof ACCOUNT_KINDS)[number];
 
@@ -27,7 +29,7 @@ export const ACCOUNT_KIND_TYPES: Record<Exclude<AccountKind, 'OTHER'>, readonly 
   CASH: ['ASSET'], BANK: ['ASSET'], IPM: ['ASSET', 'LIABILITY'], LOAN_PRINCIPAL: ['ASSET'], INTEREST_RECEIVABLE: ['ASSET'],
   INTEREST_INCOME: ['INCOME'], PENAL_INCOME: ['INCOME'], SUSPENSE: ['ASSET', 'LIABILITY'],
   FEE_INCOME: ['INCOME'], CUSTOMER_PAYABLE: ['LIABILITY'], ROUNDING: ['INCOME', 'EXPENSE'], GST_PAYABLE: ['LIABILITY'], STOCK_GOLD: ['ASSET'],
-  PENAL_RECEIVABLE: ['ASSET'], FEE_RECEIVABLE: ['ASSET'],
+  PENAL_RECEIVABLE: ['ASSET'], FEE_RECEIVABLE: ['ASSET'], TAKEOVER_RECEIVABLE: ['ASSET'],
 };
 export const isAllowedAccountType = (kind: AccountKind, type: AccountType): boolean =>
   kind === 'OTHER' || ACCOUNT_KIND_TYPES[kind].includes(type);
@@ -45,6 +47,8 @@ export const LEDGER_TXN_KINDS = [
   'DISBURSAL', 'PAYMENT', 'REVERSAL', 'ADJUSTMENT', 'OPENING_BALANCE',
   'INTEREST_CHARGE', 'PENAL_CHARGE', 'WAIVER', 'TOPUP', 'PART_RELEASE', 'CLOSURE', 'RENEWAL', 'GOLD_PURCHASE',
   'REFUND', 'FEE_CHARGE',
+  // Stage 5: pay a lender (Dr TAKEOVER_RECEIVABLE), convert (Cr TAKEOVER_RECEIVABLE), funding repaid; TAKEOVER_LOSS reserved.
+  'TAKEOVER_PAYOUT', 'TAKEOVER_CONVERSION', 'TAKEOVER_FUNDING_REPAYMENT', 'TAKEOVER_LOSS',
 ] as const;
 
 /**
@@ -54,6 +58,7 @@ export const LEDGER_TXN_KINDS = [
  */
 export const LEDGER_TXN_KINDS_ONE_PER_SOURCE = [
   'PAYMENT', 'INTEREST_CHARGE', 'PENAL_CHARGE', 'TOPUP', 'PART_RELEASE', 'CLOSURE', 'RENEWAL', 'GOLD_PURCHASE', 'REFUND', 'FEE_CHARGE',
+  'TAKEOVER_PAYOUT', 'TAKEOVER_CONVERSION', 'TAKEOVER_FUNDING_REPAYMENT', 'TAKEOVER_LOSS',
 ] as const satisfies readonly LedgerTxnKind[];
 export type LedgerTxnKind = (typeof LEDGER_TXN_KINDS)[number];
 

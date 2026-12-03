@@ -9,6 +9,8 @@ import { z } from 'zod';
 export const TEMPLATE_KINDS = [
   'LOAN_AGREEMENT', 'APPRAISAL_SLIP', 'PAYOUT_RECEIPT',
   'PAYMENT_RECEIPT', 'CLOSURE_SLIP', 'TOPUP_ADDENDUM', 'PURCHASE_CONSENT', 'PURCHASE_SLIP', 'PART_RELEASE_SLIP', 'FORECLOSURE_QUOTE',
+  // Stage 5 (MD-approved wording, Tamil / English per customer; no FINAL template → the step waits).
+  'TAKEOVER_UNDERTAKING', 'LENDER_AUTHORITY_LETTER', 'TAKEOVER_ACK', 'FUNDED_TAKEOVER_AGREEMENT', 'NEW_LENDER_COMMITMENT',
 ] as const;
 export type TemplateKind = (typeof TEMPLATE_KINDS)[number];
 

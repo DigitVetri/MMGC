@@ -3,7 +3,7 @@ import type { Role } from '@mmgc/domain';
 import { hashPin } from '../auth/pin';
 import { encryptSecret } from '../crypto';
 import type { Actor } from '../permissions';
-import { STAGE3B_REQUIRED_SETTING_KEYS, parseSettingValue } from '../settings/registry';
+import { SETTINGS, STAGE3B_REQUIRED_SETTING_KEYS, STAGE5_REQUIRED_SETTING_KEYS, parseSettingValue } from '../settings/registry';
 
 export async function seedBranch(db: Db, code = 'HO') {
   const [created] = await db.insert(branches).values({ code, name: `${code} branch` }).onConflictDoNothing().returning();
@@ -96,4 +96,80 @@ export async function saveStage3bTestSettings(
     if (cur && JSON.stringify(cur.value) === JSON.stringify(value)) continue;
     await db.insert(settings).values({ key, version: (cur?.version ?? 0) + 1, value, createdBy: staffId });
   }
+}
+
+export type Stage5RequiredSettingKey = (typeof STAGE5_REQUIRED_SETTING_KEYS)[number];
+
+/**
+ * Stage 5: a TEST value for every required takeover setting (none is an MMGC rule — MMGC has not answered; spec §7).
+ * Tests and the E2E seed (seedStage5Settings) save them explicitly; a spec that changes one restores it.
+ */
+export const STAGE5_TEST_SETTINGS: Record<Stage5RequiredSettingKey, unknown> = {
+  'takeover.lenderTypes': { allowed: ['BANK', 'NBFC', 'PAWN_BROKER', 'PRIVATE_MONEYLENDER', 'OTHER'], privateMoneylenderNeedsMd: true },
+  'takeover.eligibility': { who: { kind: 'ANY_KYC_COMPLETE' }, overdueWithMmgc: 'MD_APPROVAL', loanInRelativeName: 'NOT_ALLOWED' },
+  'takeover.approvalLimits': {
+    takeover: { ohMaxPaise: '20000000', oneMdMaxPaise: '100000000' }, funded: { kind: 'SAME' }, paymentCorrection: { accountsHeadAndOhMaxPaise: '1000000' },
+  },
+  'takeover.moneyLimits': {
+    perCaseMin: { kind: 'NO_LIMIT' }, perCaseMax: { kind: 'MAX', paise: '500000000' }, perCustomerOpen: { kind: 'MAX', paise: '500000000' },
+    allOpen: { kind: 'NO_LIMIT' }, allFunded: { kind: 'NO_LIMIT' }, perNewLender: { kind: 'NO_LIMIT' }, reserveNeverUsedPaise: '0',
+  },
+  'takeover.branchCashAllowed': 'NOT_USED',
+  'takeover.loanTerms': { kind: 'NORMAL_SCHEMES' },
+  'takeover.estimate': { countPercentBps: 9500, stoneDeductionBps: 500, purityBasis: 'PURITY_916', minCoverBps: 10000 },
+  'takeover.shortfall': { gap: { kind: 'MD_EXCEPTION' }, extraCash: { kind: 'AFTER_REAPPRAISAL_ONLY' } },
+  'takeover.fee': { fee: { kind: 'NONE' }, gstBps: 1800, takenFrom: 'NEW_LOAN_PAYOUT', refundIfCancelledBeforePayment: { kind: 'FULL' } },
+  'takeover.gapDaysInterest': { rule: { kind: 'NONE' }, sameOnSale: false },
+  'takeover.lenderCharges': { bearer: 'CUSTOMER_ADDED', bufferPaise: '0' },
+  'takeover.overpayTolerance': { maxPaise: '100000', maxBps: 100, lenderRefund: 'REDUCES_CUSTOMER_AMOUNT' },
+  'takeover.paymentModes': { modes: ['BANK', 'UPI'], cashMaxPaise: null },
+  'takeover.collection': { collectorRoles: ['FIELD_RUNNER'], namedStaffIds: [], customerGoesAlong: 'WHEN_LENDER_REQUIRES' },
+  'takeover.transitSafety': { twoStaffAbovePaise: '100000000', runnerCashMaxPaise: '0' },
+  'takeover.collectionTolerance': { mg: 1000, bps: 200, portableScaleAtLender: true, ohMayAcceptUpToPaise: '500000' },
+  'takeover.escalation': { completeWithinHours: 48, ownerAfterHours: 4, departmentHeadAfterHours: 8, ohAfterHours: 24, mdsAfterHours: 48 },
+  'takeover.backOut': { interestBpsPerMonth: 200, charges: { kind: 'NONE' }, unpaid: { kind: 'COURT_ORDER_ONLY' }, lenderReturnsMoney: { kind: 'NOTHING' } },
+  'takeover.lossApproval': 'BOTH_MDS',
+  'takeover.aiReadReceipts': true,
+  'takeover.referralCommission': { partners: { kind: 'NONE' } },
+  'takeoverFunding.enabled': true,
+  'takeoverFunding.charge': { charge: { kind: 'PERCENT', bps: 100 }, gstBps: 1800 },
+  'takeoverFunding.chargePayer': { kind: 'CUSTOMER' },
+  'takeoverFunding.commitment': { required: { kind: 'ALWAYS' }, handOver: 'AFTER_PAYMENT_IN_BANK' },
+  'takeoverFunding.lateHandling': { afterDaysLate: 3, action: { kind: 'MD_DECIDES' }, excessRefundWithinDays: 7 },
+};
+
+/** Stage 5: TEST checklists for TAKEOVER / TAKEOVER_FUNDING (SL 5#6 — required; no entry → lender payout refused). */
+export const STAGE5_TEST_CHECKLISTS = [
+  { requestType: 'TAKEOVER', label: 'Takeover', items: [
+    { code: 'AADHAAR', label: 'Aadhaar', documentType: 'AADHAAR', required: true },
+    { code: 'LENDER_RECEIPT', label: 'Lender receipt photo', documentType: 'LENDER_RECEIPT', required: true },
+  ] },
+  { requestType: 'TAKEOVER_FUNDING', label: 'Takeover funding', items: [
+    { code: 'AADHAAR', label: 'Aadhaar', documentType: 'AADHAAR', required: true },
+    { code: 'NEW_LENDER_COMMITMENT', label: 'New lender commitment', documentType: 'NEW_LENDER_COMMITMENT', required: true },
+  ] },
+] as const;
+
+/**
+ * Saves every Stage 5 required setting (a new version only when the value differs) and adds the TEST takeover checklists
+ * to documents.checklists, as `staffId`. `overrides` replaces values; a `null` override skips that key.
+ */
+export async function saveStage5TestSettings(
+  db: Db, staffId: string, overrides: Partial<Record<Stage5RequiredSettingKey, unknown | null>> = {},
+): Promise<void> {
+  const save = async (key: Parameters<typeof parseSettingValue>[0], value: unknown) => {
+    parseSettingValue(key, value);
+    const [cur] = await db.select().from(settings).where(eq(settings.key, key)).orderBy(desc(settings.version)).limit(1);
+    if (cur && JSON.stringify(cur.value) === JSON.stringify(value)) return;
+    await db.insert(settings).values({ key, version: (cur?.version ?? 0) + 1, value, createdBy: staffId });
+  };
+  for (const key of STAGE5_REQUIRED_SETTING_KEYS) {
+    const value = key in overrides ? overrides[key] : STAGE5_TEST_SETTINGS[key];
+    if (value === null || value === undefined) continue;
+    await save(key, value);
+  }
+  const [cur] = await db.select().from(settings).where(eq(settings.key, 'documents.checklists')).orderBy(desc(settings.version)).limit(1);
+  const lists = ((cur?.value ?? SETTINGS['documents.checklists'].default) as { requestType: string }[])
+    .filter((c) => c.requestType !== 'TAKEOVER' && c.requestType !== 'TAKEOVER_FUNDING');
+  await save('documents.checklists', [...lists, ...STAGE5_TEST_CHECKLISTS]);
 }

@@ -5,8 +5,9 @@ import {
 } from '@mmgc/db';
 import { isUuid } from '@mmgc/domain';
 import {
-  REQUEST_STATUSES, REQUEST_TYPES, ROLES, positivePaiseString,
+  REQUEST_STATUSES, REQUEST_TYPES, ROLES, lossSecondMdAbovePaise, positivePaiseString,
   type ChainDefinition, type ChainStep, type CustomerEventKind, type RequestAction, type RequestStatus, type RequestType, type Role, type StepKind,
+  type StepLimitSetting,
 } from '@mmgc/domain';
 import {
   ALL_BRANCH_ROLES, ConflictError, ForbiddenError, NotFoundError, StaleEditError, TwoPersonViolation, ValidationError, assertCan,
@@ -143,6 +144,26 @@ async function lockRequest(tx: DbOrTx, id: string): Promise<RequestRow> {
 }
 
 /**
+ * Stage 5: the takeover chain limits (REQUIRED settings — SettingNotSetError with the setting's own message while unset;
+ * an unreadable value fails closed). Funded limits fall back to the takeover limits when takeover.approvalLimits.funded is
+ * SAME; takeover.lossApproval reads as an amount (lossSecondMdAbovePaise).
+ */
+async function takeoverStepLimit(tx: DbOrTx, key: StepLimitSetting): Promise<bigint> {
+  if (key === 'takeover.collectionTolerance.ohMayAcceptUpToPaise') return BigInt((await getRequiredSetting(tx, 'takeover.collectionTolerance')).ohMayAcceptUpToPaise);
+  if (key === 'takeover.lossApproval.secondMdAbovePaise') return lossSecondMdAbovePaise(await getRequiredSetting(tx, 'takeover.lossApproval'));
+  const l = await getRequiredSetting(tx, 'takeover.approvalLimits');
+  const funded = l.funded.kind === 'OWN' ? l.funded.limits : l.takeover;
+  switch (key) {
+    case 'takeover.approvalLimits.ohMaxPaise': return BigInt(l.takeover.ohMaxPaise);
+    case 'takeover.approvalLimits.oneMdMaxPaise': return BigInt(l.takeover.oneMdMaxPaise);
+    case 'takeover.approvalLimits.fundedOhMaxPaise': return BigInt(funded.ohMaxPaise);
+    case 'takeover.approvalLimits.fundedOneMdMaxPaise': return BigInt(funded.oneMdMaxPaise);
+    case 'takeover.approvalLimits.paymentCorrectionMaxPaise': return BigInt(l.paymentCorrection.accountsHeadAndOhMaxPaise);
+    default: throw new Error(`Unknown approval limit ${key}`);
+  }
+}
+
+/**
  * Limits for the conditions of the steps at or after `fromIndex` only — a limit that no step still ahead needs is not
  * read, so an unreadable approval.limits cannot block a payout already past the approvals.
  */
@@ -152,6 +173,7 @@ async function stepContext(tx: DbOrTx, chain: ChainDefinition, amountPaise: bigi
     // Money limits fail closed (D6): an unreadable stored value throws SettingUnreadableError; approval.limits is required
     // with no default (integration), so while no MD has set it SettingNotSetError refuses in plain words.
     if (key === 'approval.limits.ohMaxPaise') limits[key] = BigInt((await getRequiredSetting(tx, 'approval.limits')).ohMaxPaise);
+    else limits[key] = await takeoverStepLimit(tx, key);
   }
   return { amountPaise, limits };
 }

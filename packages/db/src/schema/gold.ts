@@ -100,6 +100,8 @@ export const goldLots = pgTable(
     check('gold_lots_frozen', sql`${t.frozen} = (${t.frozenReason} IS NOT NULL AND ${t.frozenAt} IS NOT NULL)`),
     check('gold_lots_frozen_reason', sql`${t.frozenReason} IS NULL OR length(trim(${t.frozenReason})) > 0`),
     check('gold_lots_loan_customer', sql`${t.ownerKind} <> 'LOAN' OR ${t.customerId} IS NOT NULL`),
+    // Stage 5: a takeover lot is the customer's gold (::text — TAKEOVER is added to the enum in the same migration).
+    check('gold_lots_takeover_customer', sql`${t.ownerKind}::text <> 'TAKEOVER' OR ${t.customerId} IS NOT NULL`),
     // Stage 4: a counter / locker is a row; a person on the move is the holder; IN_TRANSIT is never written (§9.3 —
     // "in transit" = location STAFF). Added in 0021 after the backfill (0020 cannot add them over 3a rows).
     check('gold_lots_location_row', sql`(${t.location} IN ('COUNTER', 'LOCKER')) = (${t.locationId} IS NOT NULL)`),
