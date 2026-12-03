@@ -11,14 +11,14 @@
  * scheme terms are DEMO VALUES for the presentation, not MMGC's rules (MMGC's MDs choose those).
  */
 import { execFileSync } from 'node:child_process';
-import { randomInt, randomUUID } from 'node:crypto';
+import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import sharp from 'sharp';
-import { branches, concerns, count, createDb, customers, desc, documentTemplateVersions, and, eq, requests, staff, staffRoles, takeovers, ledgerAccounts, takeoverLenderLoans, lenderPaymentAccounts, loans } from '@mmgc/db';
+import { branches, concerns, count, createDb, customers, desc, documents, documentTemplateVersions, and, eq, requests, staff, staffRoles, takeovers, ledgerAccounts, takeoverLenderLoans, lenderPaymentAccounts, loans } from '@mmgc/db';
 import { accountCode, addDays, todayIST, type Department, type Role } from '@mmgc/domain';
 import {
-  createBranch, createConcern, createStaff, encryptSecret, ensureBucket, filesBucket, hashPin, newTotpSecret, recordAudit, s3FromEnv,
+  createBranch, createConcern, createStaff, encryptSecret, ensureBucket, filesBucket, putObject, hashPin, newTotpSecret, recordAudit, s3FromEnv,
   newDeviceId, totpUri, updateSetting, getSetting, validateNewPin, type Actor,
 } from '@mmgc/platform';
 import { STAGE3B_TEST_SETTINGS, saveStage5TestSettings } from '@mmgc/platform/testing';
@@ -27,6 +27,7 @@ import {
   addLender, addLenderLoan, approveLender, confirmReceipt, recordEnquiry, recordLenderAccount, startTakeover, storeLenderAccountProof, storeReceipt,
   submitTakeover, verifyLenderAccount, decideTakeoverLines, prepareLenderPayout, uploadLenderPayoutProof, checkLenderPayout,
   recordLenderConfirmation, startCollection, storeCollectionPhoto, recordCollection, startReappraisal, convertToLoan, confirmConversion,
+  startFunding, recordCommitment, recordFundingRepayment, storeFundingProof,
 } from '@mmgc/takeovers';
 import { createLocation, receiveHandover, startHandover, uploadCustodyPhoto } from '@mmgc/custody';
 import {
@@ -737,7 +738,7 @@ async function seedTakeovers(who: Record<string, Person>) {
 
   // Two customers of the counter's branch with KYC marked verified directly (sample only: the demo has no UIDAI key, so the
   // Aadhaar QR cannot be verified here; in the real app KYC is verified through the Customer screens).
-  const branchCustomers = await db.select({ id: customers.id, name: customers.fullName }).from(customers).where(eq(customers.branchId, ops.branchId)).limit(4);
+  const branchCustomers = await db.select({ id: customers.id, name: customers.fullName }).from(customers).where(eq(customers.branchId, ops.branchId)).limit(5);
   for (const c of branchCustomers) await db.update(customers).set({ riskFlags: [] }).where(eq(customers.id, c.id));
   const [grc] = await db.select({ id: concerns.id }).from(concerns).where(eq(concerns.code, 'GRC'));
   const start = (customerId: string) => startTakeover(db, ops, { customerId, branchId: ops.branchId, concernId: grc!.id, expectedOutcome: 'LOAN', referralPartnerId: null, switchReasonCode: 'LOWER_INTEREST', switchReasonNote: null });
@@ -828,6 +829,30 @@ async function seedTakeovers(who: Record<string, Person>) {
   await checkLenderPayout(db, acc2, { payoutId: p4, version: 2 });
   await sendRunner(c4.takeoverId);
   step(`Takeover ${c4.ref}: lender paid and confirmed; D. Ganesh is sent to collect the gold (receipt 10.500 g)`);
+  // Stage 5 D: TKO000005 — paid, confirmed and collected by D. Ganesh; Sunrise Finance (a new lender) funds it: ₹48,000
+  // expected in 3 days, the commitment filed, ₹30,000 repaid so far. Try: V. Priya records the rest; then the gold's
+  // hand-over to Sunrise (D. Ganesh starts it; another person receives it on their phone) closes it.
+  const c5 = await start(branchCustomers[4]!.id);
+  await addLenderLoan(db, ops, { takeoverId: c5.takeoverId, lenderId: kaveri, lenderLoanNo: 'KGF/2026/0844', loanDate: '2026-10-20', rateBpsPerMonth: 185, grossMg: 12_000, netMg: 11_600, itemCount: 1, closingPaise: P(47_800), lenderChargesPaise: P(200), jewels: [] });
+  const [t5] = await db.select({ version: takeovers.version }).from(takeovers).where(eq(takeovers.id, c5.takeoverId));
+  await submitTakeover(db, ops, { takeoverId: c5.takeoverId, version: t5!.version });
+  const p5 = await approveAndPrepare(c5.takeoverId, 'SBIN526115555');
+  await checkLenderPayout(db, acc2, { payoutId: p5, version: 2 });
+  await sendRunner(c5.takeoverId);
+  const lot5 = randomUUID();
+  const { key: lot5Photo } = await storeCollectionPhoto(db, s3, runner, { takeoverId: c5.takeoverId, lotId: lot5, file: { bytes: await jewelPhoto('BANGLE', 'Collected lot') } });
+  await recordCollection(db, runner, { takeoverId: c5.takeoverId, lotId: lot5, weighedGrossMg: 12_010, photoKeys: [lot5Photo], weighedOutside: false, clientActionId: null, deviceRecordedAt: null });
+  const { lenderId: sunrise } = await addLender(db, ops, { kind: 'NBFC', name: 'Sunrise Finance (sample new lender)', branchName: 'Race Course', town: 'Coimbatore', contactPhone: null, isSource: false, isNewLender: true, usualReleaseHours: 4 });
+  await approveLender(db, oh, { lenderId: sunrise, version: 1 });
+  const { fundingId } = await startFunding(db, ops, { takeoverId: c5.takeoverId, newLenderId: sunrise, expectedPaise: P(48_000), expectedOn: addDays(todayIST(), 3) });
+  const commitKey = `vault/customers/${branchCustomers[4]!.id}/other/${randomUUID()}.png`;
+  const commitBytes = await receiptPicture('Sunrise Finance — commitment (sample)', 'SF/C/0091', '12.000', '48,000');
+  await putObject(s3, filesBucket(), commitKey, commitBytes, 'image/png');
+  const [commitDoc] = await db.insert(documents).values({ customerId: branchCustomers[4]!.id, type: 'OTHER', category: 'TAKEOVER', s3Key: commitKey, sha256: createHash('sha256').update(commitBytes).digest('hex'), mime: 'image/png', sizeBytes: commitBytes.byteLength, uploadedBy: ops.staffId }).returning({ id: documents.id });
+  await recordCommitment(db, ops, { fundingId, documentId: commitDoc!.id });
+  const { documentId: slip5 } = await storeFundingProof(db, s3, acc1, { fundingId, file: { bytes: await transferSlip('SUNR77120001', '30000', 'MMGC (from Sunrise Finance)') } });
+  await recordFundingRepayment(db, acc1, { fundingId, bankAccountId: mmgcBank!.id, amountPaise: P(30_000), mode: 'BANK', utr: 'SUNR77120001', proofDocumentId: slip5, businessDate: todayIST() });
+  step(`Takeover ${c5.ref}: collected; funded by Sunrise Finance (₹48,000 by ${addDays(todayIST(), 3)}), commitment filed, ₹30,000 repaid — the rest and the gold's hand-over are left to try`);
   await recordEnquiry(db, ops, { customerId: null, branchId: ops.branchId, lenderId: null, lenderName: 'Hill Town Finance (sample)', amountPaise: P(60_000), dropReasonCode: 'GOLD_VALUE_TOO_LOW', note: null });
 }
 
