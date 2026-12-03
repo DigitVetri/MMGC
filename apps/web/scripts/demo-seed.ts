@@ -35,7 +35,7 @@ import {
   attachPayoutProof,
   addJewel, addJewelPhoto, checkPayout, completeAppraisal, createScheme, decideGoldRate, generateLoanDocuments, preparePayout,
   assignImportedScheme, closeLoan, expectedSplitOf, proposeGoldRate, quoteClosing, quotePayment, quoteTopUp, requestAppraisal, requestTopUp, submitGoldLoanRequest,
-  takeAppraisal, takePayment, uploadPayoutProof,
+  takeAppraisal, takePayment, uploadPayoutProof, goldLoanDues, requestWaiver,
 } from '@mmgc/lending';
 import { decideStep } from '@mmgc/workflow';
 import { addTemplateVersion } from '@mmgc/pdf';
@@ -748,6 +748,32 @@ async function seedRisk(who: Record<string, Person>) {
     console.log(`Stage 6 reminders: ${rem.queued} queued, ${rem.templateMissing} held (no approved text), ${rem.callInstead} call instead, ${rem.unreadable} unreadable.`);
   } catch (e) {
     console.error('Stage 6 C/D samples skipped:', e instanceof Error ? e.message : e);
+  }
+  // F: waivers — stand-in limits (MMGC has not answered 6.192–6.196) and one waiver waiting for the OH.
+  try {
+    await updateSetting(db, md, 'waivers.limits', { items: ['INTEREST', 'PENAL'], maxShareOfDueBps: 5000, maxPerCustomerYearPaise: P(25_000) }, note);
+    await updateSetting(db, md, 'waivers.approvals', { ohMaxPaise: P(5_000) }, note);
+    const askers = Object.values(who).filter((p) => p.roles.includes('OPERATIONS') || p.roles.includes('COLLECTION'));
+    const gold = await db.select({ id: loans.id }).from(loans)
+      .where(and(ne(loans.status, 'CLOSED'), eq(loans.type, 'GOLD'))).limit(40);
+    let asked = false;
+    for (const g of gold) {
+      if (asked) break;
+      let interest = 0n;
+      try { interest = (await goldLoanDues(db, g.id, todayIST())).due.find((x) => x.bucket === 'INTEREST')?.paise ?? 0n; } catch { continue; }
+      if (interest < 400n) continue;
+      for (const counter of askers) {
+        const w = await requestWaiver(db, counter.actor, { loanId: g.id, interestPaise: (interest / 4n).toString(), penalPaise: '0',
+          reason: 'GOODWILL', note: 'Sample: long-standing customer' }).catch(() => null);
+        if (!w) continue;
+        step(`Waiver ${w.ref}: asked by ${counter.name}, waits for the OH (/approvals); stand-in waiver limits set in Settings`);
+        asked = true;
+        break;
+      }
+    }
+    if (!asked) step(`Waiver sample skipped: no gold loan with interest due that the counter or a collector may ask on (${gold.length} looked at)`);
+  } catch (e) {
+    step(`Waiver sample skipped: ${e instanceof Error ? e.message : String(e)}`);
   }
 }
 
