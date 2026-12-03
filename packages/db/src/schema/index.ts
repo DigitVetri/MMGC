@@ -18,3 +18,4 @@ export * from './generated-documents';
 export * from './custody';
 export * from './servicing';
 export * from './takeovers';
+export * from './risk';

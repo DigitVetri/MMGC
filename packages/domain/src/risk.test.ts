@@ -1,0 +1,61 @@
+import { describe, expect, it } from 'vitest';
+import { LTV_BAND_PRESETS, bandMove, customerLtv, ltvBandsSchemaV2, owedFor, riskBandOf, stressTest, topBandOf, valueForLtv } from './risk';
+
+const five = LTV_BAND_PRESETS.PO_FIVE;
+
+describe('risk bands (ltv.bands v2)', () => {
+  it('a limit belongs to the band above it; 4 limits → 5 bands', () => {
+    expect(riskBandOf(8999, five)).toBe(0);
+    expect(riskBandOf(9000, five)).toBe(1);
+    expect(riskBandOf(10_499, five)).toBe(2);
+    expect(riskBandOf(10_500, five)).toBe(3);
+    expect(riskBandOf(11_000, five)).toBe(4);
+    expect(riskBandOf(25_000, five)).toBe(4);
+    expect(topBandOf(five)).toBe(4);
+    expect(riskBandOf(9499, LTV_BAND_PRESETS.PDF_FOUR)).toBe(2);
+    expect(topBandOf(LTV_BAND_PRESETS.PDF_FOUR)).toBe(3);
+  });
+  it('3 or 4 ascending limits, one name per band', () => {
+    expect(ltvBandsSchemaV2.safeParse(five).success).toBe(true);
+    expect(ltvBandsSchemaV2.safeParse({ limitsBps: [9000, 10_000], labels: ['a', 'b', 'c'] }).success).toBe(false);
+    expect(ltvBandsSchemaV2.safeParse({ limitsBps: [9000, 9000, 9500], labels: ['a', 'b', 'c', 'd'] }).success).toBe(false);
+    expect(ltvBandsSchemaV2.safeParse({ limitsBps: [8500, 9000, 9500], labels: ['a', 'b', 'c'] }).success).toBe(false);
+  });
+});
+
+describe('owed and value for LTV (risk.ltvBasis)', () => {
+  const out = [{ bucket: 'PRINCIPAL' as const, paise: 10_000_000n }, { bucket: 'INTEREST' as const, paise: 150_000n }, { bucket: 'PENAL' as const, paise: 2_000n }, { bucket: 'FEES' as const, paise: 50_000n }];
+  it('sums the buckets the basis names', () => {
+    expect(owedFor(out, { owed: 'PRINCIPAL_ONLY' })).toBe(10_000_000n);
+    expect(owedFor(out, { owed: 'PRINCIPAL_INTEREST_PENAL' })).toBe(10_152_000n);
+    expect(owedFor(out, { owed: 'ALL_INCLUDING_CHARGES' })).toBe(10_202_000n);
+  });
+  it('the selling deduction comes off the value: ₹1,00,000 less 2 % = ₹98,000', () => {
+    expect(valueForLtv(10_000_000n, { sellingDeductionBps: 200 })).toBe(9_800_000n);
+    expect(valueForLtv(10_000_000n, { sellingDeductionBps: 0 })).toBe(10_000_000n);
+  });
+});
+
+describe('customer LTV and band moves', () => {
+  it('Σ owed ÷ Σ value over loans of known value: (80 000 + 30 000) / (1 00 000 + 50 000) = 7333 bps', () => {
+    expect(customerLtv([{ valuePaise: 10_000_000n, owedPaise: 8_000_000n }, { valuePaise: 5_000_000n, owedPaise: 3_000_000n }, { valuePaise: null, owedPaise: 9_999_999n }])).toBe(7333);
+    expect(customerLtv([{ valuePaise: null, owedPaise: 1n }])).toBeNull();
+  });
+  it('moves', () => {
+    expect(bandMove(1, 2)).toBe('UP');
+    expect(bandMove(2, 1)).toBe('DOWN');
+    expect(bandMove(1, 1)).toBe('SAME');
+    expect(bandMove(null, 0)).toBe('FIRST');
+    expect(bandMove(2, null)).toBe('NONE');
+  });
+});
+
+describe('gold-fall stress test', () => {
+  it('₹1,00,000 owed on ₹1,25,000 of gold: 8000 bps; 10 % fall → ₹1,12,500 → 8889 bps (Safe → still Safe); 30 % → 11 429 (Very critical)', () => {
+    const [r] = stressTest([{ loanId: 'a', valuePaise: 12_500_000n, owedPaise: 10_000_000n }], 1000, five);
+    expect(r).toEqual({ loanId: 'a', ltvBps: 8000, band: 0, stressedLtvBps: 8889, stressedBand: 0 });
+    expect(stressTest([{ loanId: 'a', valuePaise: 12_500_000n, owedPaise: 10_000_000n }], 3000, five)[0]).toMatchObject({ stressedLtvBps: 11_429, stressedBand: 4 });
+    expect(stressTest([{ loanId: 'a', valuePaise: 12_500_000n, owedPaise: 10_000_000n }], 1000, null)[0]).toMatchObject({ band: null, stressedBand: null });
+    expect(() => stressTest([], 0, five)).toThrow();
+  });
+});

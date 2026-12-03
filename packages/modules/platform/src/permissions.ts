@@ -109,6 +109,10 @@ export const PERMISSIONS = [
   'takeover.intelligence.view',
   'takeover.opening.record',
   'takeover.opening.confirm',
+  // Stage 6 · live gold value
+  'risk.view',
+  'risk.stressTest',
+  'risk.revalue',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -279,6 +283,10 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   'takeover.intelligence.view': ['MD', 'OH'],
   'takeover.opening.record': ['ACCOUNTS'],
   'takeover.opening.confirm': ['OH'],
+  // Stage 6 (spec §6): bands and revaluations; the gold-fall test (DV 6.026); revalue now after a weight correction.
+  'risk.view': ['MD', 'OH', 'COLLECTION', 'ACCOUNTS', 'COMPLIANCE'],
+  'risk.stressTest': ['MD', 'OH'],
+  'risk.revalue': ['MD', 'OH'],
 };
 
 export interface Actor {

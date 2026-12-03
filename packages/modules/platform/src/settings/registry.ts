@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { parseInput } from '../errors';
 import {
   BEST_FIT_RULES, CUSTOMER_LANGUAGES, DEPARTMENTS, DOCUMENT_TYPES, LOAN_TYPES, ROLES, auditSettingSchema, counterToLockerSettingSchema,
-  handoverAlertSettingSchema, insuranceCheckSettingSchema, ltvBandsSchema, openingLotsSettingSchema, positivePaiseString as positivePaise,
+  handoverAlertSettingSchema, insuranceCheckSettingSchema, ltvBandsSchemaV2, ltvBasisSchema, ltvScopeSchema, riskOperationsSchema, RISK_OPERATIONS_DV, openingLotsSettingSchema, positivePaiseString as positivePaise,
   runnerLocationSettingSchema, syncConflictSettingSchema, transitAlertSettingSchema, unfreezeSettingSchema, weightToleranceSettingSchema,
   backdateSettingSchema, dailyReportTimeSettingSchema, insuranceReminderDaysSettingSchema, interestRecognitionSettingSchema,
   purchaseDeductionAccountingSettingSchema, purchaseDeductionsSettingSchema, purchaseRateBasisSettingSchema, purchaseShortfallSettingSchema, renewalOfferDaysSettingSchema,
@@ -62,7 +62,18 @@ export const SETTINGS = {
     }),
     { name: 'MMGC', legalName: 'Max O Max Gold Consulting Pvt. Ltd.', address: 'Coimbatore, Tamil Nadu', phone: '', gstin: '' },
   ),
-  'ltv.bands': def(ltvBandsSchema, { safeBelowBps: 9000, watchBelowBps: 10000, highBelowBps: 12000 }),
+  /**
+   * Stage 6 (PO 1 Dec, PDF §9.1): the risk bands — 3 or 4 ascending LTV limits, each band named. REQUIRED: while unset, LTV
+   * is computed and shown, but no loan has a band, no band task is raised, and the "highest amount within the safe band"
+   * best-fit rule recommends nothing. The Stage 1 3-limit value is no longer read (it does not parse).
+   */
+  'ltv.bands': required(ltvBandsSchemaV2, 'The risk bands are not set. An MD must set them in Settings → LTV risk bands.'),
+  /** Stage 6: what "owed" means in LTV, and any cut from the gold's value for selling it (REQUIRED, settings-list 6#1). */
+  'risk.ltvBasis': required(ltvBasisSchema, 'What counts as owed in LTV is not set. An MD must set it in Settings → LTV risk bands.'),
+  /** Stage 6: per loan or per customer drives bands, tasks and margin calls (REQUIRED, S6-Q1 / S3-Q14). */
+  'risk.ltvScope': required(ltvScopeSchema, 'Whether bands apply per loan or per customer is not set. An MD must set it in Settings → LTV risk bands.'),
+  /** Stage 6: DigitalVetri defaults (DV 6.009, 6.011, 6.021) — "change in Settings". */
+  'risk.operations': def(riskOperationsSchema, RISK_OPERATIONS_DV),
   /**
    * The OH approves loan requests up to ohMaxPaise; above it the MD approves. Required, no default (Stage 3a
    * integration: the Stage 1 ₹2,00,000 was an assumed MMGC number) — raising a request is refused until an MD sets it.
@@ -403,6 +414,10 @@ export const STAGE5_REQUIRED_SETTING_KEYS = [
 export const STAGE5_DV_SETTING_KEYS = ['takeover.operations', 'takeover.lists', 'takeoverFunding.alerts'] as const satisfies readonly (keyof typeof SETTINGS)[];
 /** Stage 5: the checklist request types that must exist in documents.checklists before a lender payout (SL 5#6). */
 export const STAGE5_REQUIRED_CHECKLISTS = ['TAKEOVER', 'TAKEOVER_FUNDING'] as const;
+/** Stage 6: the collection and live-gold-value rules (each required, no default; spec §7). Grows with each Stage 6 part. */
+export const STAGE6_REQUIRED_SETTING_KEYS = ['ltv.bands', 'risk.ltvBasis', 'risk.ltvScope'] as const satisfies readonly (keyof typeof SETTINGS)[];
+/** Stage 6: DigitalVetri defaults (seeded through def — editable, move no money). */
+export const STAGE6_DV_SETTING_KEYS = ['risk.operations'] as const satisfies readonly (keyof typeof SETTINGS)[];
 /** Stage 3b: operational placeholders (defaults until MMGC sets them; listed in the contract report). */
 export const STAGE3B_PLACEHOLDER_SETTING_KEYS = [
   'servicing.renewalOfferDaysBeforeMaturity', 'servicing.topUpListMinPaise', 'vehicles.insuranceReminderDays', 'policies.dailyReportTime',

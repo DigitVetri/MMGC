@@ -390,13 +390,16 @@ describe('complete, reopen, cancel, free', () => {
     expect(d.eligibility!.bestFit).toEqual({ schemeId: lowest.schemeId, schemeVersion: lowest.schemeVersion, reason: { code: 'LOWEST_RATE', params: { rate: '2%', per: 'month' } } });
 
     await setSetting('appraisal.bestFitRule', 'HIGHEST_AMOUNT_WITHIN_SAFE_BAND');
+    d = await recomplete(); // ltv.bands unset (Stage 6: required): no safe band, no recommendation
+    expect(d.eligibility!.bestFit).toBeNull();
+    await setSetting('ltv.bands', { limitsBps: [9000, 10000, 12000], labels: ['Safe', 'Watch', 'High', 'Critical'] });
     d = await recomplete(); // LTV 69.06% < 90% safe band
     expect(d.eligibility!.bestFit).toMatchObject({ reason: { code: 'HIGHEST_AMOUNT_WITHIN_SAFE_BAND', params: { amount: '₹61,725', ltv: '69.06%' } } });
-    await setSetting('ltv.bands', { safeBelowBps: 6000, watchBelowBps: 10000, highBelowBps: 12000 });
+    await setSetting('ltv.bands', { limitsBps: [6000, 10000, 12000], labels: ['Safe', 'Watch', 'High', 'Critical'] });
     d = await recomplete(); // nothing stays below 60%: the rule is recorded, no scheme is recommended
     expect(d.eligibility!.bestFitRule).toBe('HIGHEST_AMOUNT_WITHIN_SAFE_BAND');
     expect(d.eligibility!.bestFit).toBeNull();
-    await setSetting('ltv.bands', { safeBelowBps: 9000, watchBelowBps: 10000, highBelowBps: 12000 });
+    await setSetting('ltv.bands', { limitsBps: [9000, 10000, 12000], labels: ['Safe', 'Watch', 'High', 'Critical'] });
   });
 
   it('frees a USED appraisal only while no request on it is in progress', async () => {

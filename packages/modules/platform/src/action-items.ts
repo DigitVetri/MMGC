@@ -167,6 +167,22 @@ export const ACTION_ITEM_KINDS = {
   /** B: DV 5.072 an approval lapsed with no lender paid; DV 5.100 the lawyer's letter is due. */
   'takeover.approvalLapsed': { manualDone: true },
   'takeover.lawyerLetter': { manualDone: true },
+  // ---- Stage 6 · live gold value (PDF §9.1; DV 6.009, 6.016–6.022)
+  /** A loan (or customer, per risk.ltvScope) moved into a higher band: the collection task. Closed by the revaluation that
+   *  moves it down, a logged action, or the loan closing — never by hand. */
+  'risk.bandTask': { manualDone: false },
+  /** DV 6.017: the collection department head's copy for the top two bands (a notice; the person closes it). */
+  'risk.bandTaskCopy': { manualDone: true },
+  /** PDF §9.1 / DV 6.020: a loan entered the top band — to the OH and the MDs (a notice). */
+  'risk.topBand': { manualDone: true },
+  /** A required risk setting (ltv.bands, risk.ltvBasis, risk.ltvScope) is not set: revaluation waits (MDs). */
+  'risk.settingsMissing': { manualDone: true },
+  /** DV 6.009: no gold rate approved by the set time — yesterday's rate stays (MDs). */
+  'risk.rateMissing': { manualDone: true },
+  /** DV 6.005: a live gold loan has no net weight — "value unknown", listed for correction (OH). */
+  'risk.valueUnknown': { manualDone: true },
+  /** DV 6.022: the morning list of band changes since yesterday (MDs and OH). */
+  'risk.bandChanges': { manualDone: true },
   /** C: a TAKEOVER_LOSS request waits for the MD(s). */
   'takeover.lossToDecide': { manualDone: false },
   /** C: an approved loss is handed to legal recovery (until Stage 6's openRecoveryCaseFromTakeover). */
@@ -321,4 +337,8 @@ export const STAGE5_ACTION_ITEM_KINDS = [
   'takeover.fundingHandOverReady',
   'takeover.openingToConfirm',
   'ledger.bankAccountUnavailable',
+] as const satisfies readonly ActionItemKind[];
+/** Stage 6 · live gold value. */
+export const STAGE6_ACTION_ITEM_KINDS = [
+  'risk.bandTask', 'risk.bandTaskCopy', 'risk.topBand', 'risk.settingsMissing', 'risk.rateMissing', 'risk.valueUnknown', 'risk.bandChanges',
 ] as const satisfies readonly ActionItemKind[];
