@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { STAGE6_ACTION_ITEM_KINDS } from '@mmgc/platform';
 import { messages, NAMESPACES } from './messages';
 
-const PARAMS = { loanNo: 'GRC 5970', band: 'Watch', ltv: '93.75', setting: 'risk.ltvBasis', since: '2026-12-02', count: 4, amount: '₹5,000', paid: '₹0', date: '2026-12-05', time: '18:00', note: 'UPI on the 1st', kind: 'BEFORE_DUE', language: 'ta' };
+const PARAMS = { loanNo: 'GRC 5970', band: 'Watch', ltv: '93.75', setting: 'risk.ltvBasis', since: '2026-12-02', count: 4, amount: '₹5,000', paid: '₹0', date: '2026-12-05', time: '18:00', note: 'UPI on the 1st', kind: 'BEFORE_DUE', language: 'ta', ref: 'MC000001', deadline: '10-12-2026', next: 'RECOVERY', names: 'marginCall.trigger' };
 
 describe('Stage 6 messages', () => {
   it('every risk kind has a message that uses its params', () => {

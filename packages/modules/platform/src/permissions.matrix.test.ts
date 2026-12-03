@@ -126,6 +126,10 @@ const EXPECTED: Record<Permission, readonly Role[]> = {
   'collection.targets': ['MD', 'OH'],
   'waivers.request': ['COLLECTION', 'OPERATIONS'],
   'waivers.report': ['MD', 'OH'],
+  'marginCall.view': ['MD', 'OH', 'COLLECTION'],
+  'marginCall.approve': ['MD', 'OH'],
+  'marginCall.extend': ['MD', 'OH'],
+  'marginCall.send': ['OH', 'COLLECTION'],
 };
 
 describe('permission matrix', () => {

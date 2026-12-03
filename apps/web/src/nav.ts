@@ -48,6 +48,7 @@ export const NAV: NavItem[] = [
   // Stage 6 · D: the reminders queue and the WhatsApp message templates (an MD approves).
   { href: '/collection/reminders', key: 'reminders', icon: 'inbox', section: 'work', permission: 'reminders.view' },
   { href: '/collection/reports', key: 'collectionReports', icon: 'chart', section: 'work', permission: 'collection.reports' },
+  { href: '/collection/margin-calls', key: 'marginCalls', icon: 'inbox', section: 'work', permission: 'marginCall.view' },
   { href: '/collection/waivers', key: 'waivers', icon: 'chart', section: 'work', permission: 'waivers.report' },
   { href: '/collection/templates', key: 'messageTemplates', icon: 'template', section: 'work', anyPermission: ['templates.edit', 'templates.approve'] },
   // Stage 5: "Takeovers" (plan §3.9), by permission.

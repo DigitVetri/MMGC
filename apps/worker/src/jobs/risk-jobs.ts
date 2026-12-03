@@ -2,7 +2,7 @@
 // 6.021, 6.022). Every body is idempotent: a revaluation row is written once per (loan, rate set, day, trigger).
 import type PgBoss from 'pg-boss';
 import type { Db } from '@mmgc/db';
-import { buildMorningListIfDue, buildRemindersIfDue, carryReminders, runPromisesWatch, runBandChangesDigest, runBandTaskRepeat, runNightlyRevaluationIfDue, runRateMissingCheck, runRevaluation } from '@mmgc/collection';
+import { buildMorningListIfDue, buildRemindersIfDue, carryReminders, runMarginCallWatch, runPromisesWatch, runBandChangesDigest, runBandTaskRepeat, runNightlyRevaluationIfDue, runRateMissingCheck, runRevaluation } from '@mmgc/collection';
 
 export interface RiskJob {
   name: string;
@@ -29,4 +29,6 @@ export const RISK_JOBS: readonly RiskJob[] = [
   // D: queue today's reminders after reminders.schedule.buildAt (one per customer per day); carry the unsent at 23:55.
   { name: 'reminders-build', cron: '*/15 * * * *', queue: { retryLimit: 1, retryDelay: 300, expireInSeconds: 1800 }, run: (db) => buildRemindersIfDue(db) },
   { name: 'reminders-carry', cron: '55 23 * * *', queue: { retryLimit: 2, retryDelay: 60, expireInSeconds: 600 }, run: (db) => carryReminders(db) },
+  // E1: margin calls — closed loans, the day-before reminder, a second notice or LAPSED past the deadline.
+  { name: 'margin-call-watch', cron: '7 * * * *', queue: { retryLimit: 1, retryDelay: 300, expireInSeconds: 1800 }, run: (db) => runMarginCallWatch(db) },
 ];

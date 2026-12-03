@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { COLLECTION_LIST_DV, LTV_BAND_PRESETS, bandMove, collectionListSchema, customerLtv, ltvBandsSchemaV2, owedFor, riskBandOf, promiseVerdict, ageLoan, ageingBucketOf, workingDayOnOrBefore, reminderKindsOn, REMINDERS_SCHEDULE_DV, unknownTemplateFields, renderTemplate, upiLink, collectionPromisesSchema, collectionOutcomesSchema, COLLECTION_PROMISES_DV, riskScores, stressTest, topBandOf, valueForLtv } from './risk';
+import { belowCure, cureLtvBps, extensionAllowed, marginCallRequirement, marginCallTriggered } from './margin-calls';
 import { waiverProblems, waiverRequestDataSchema } from './waivers';
 
 const five = LTV_BAND_PRESETS.PO_FIVE;
@@ -114,7 +115,7 @@ describe('reminders (DV 6.044–6.070)', () => {
   });
   it('templates: only allowed fields; render; UPI link', () => {
     expect(unknownTemplateFields('Hi {name}, {amount} due {dueDate}. Gold {weight}')).toEqual(['weight']);
-    expect(renderTemplate('வணக்கம் {name}, {amount}', { name: 'Selvi', amount: '₹6,750', loans: '', dueDate: '', breakup: '', upiLink: '', collector: '' })).toBe('வணக்கம் Selvi, ₹6,750');
+    expect(renderTemplate('வணக்கம் {name}, {amount}', { name: 'Selvi', amount: '₹6,750', loans: '', dueDate: '', breakup: '', upiLink: '', collector: '', grams: '' })).toBe('வணக்கம் Selvi, ₹6,750');
     expect(upiLink({ vpa: 'mmgc@sbi', payee: 'MMGC', amountPaise: 675_005n, note: 'GRC 5970', ref: 'R1' })).toBe('upi://pay?pa=mmgc%40sbi&pn=MMGC&am=6750.05&cu=INR&tn=GRC%205970&tr=R1');
   });
 });
@@ -141,5 +142,33 @@ describe('waiver checks (6.192–6.196)', () => {
     const d = { loanId: '00000000-0000-4000-8000-000000000001', interestPaise: '0', penalPaise: '100', reason: 'OTHER', note: null, dueInterestPaise: '0', duePenalPaise: '100' };
     expect(waiverRequestDataSchema.safeParse(d).success).toBe(false);
     expect(waiverRequestDataSchema.safeParse({ ...d, note: 'Bank strike' }).success).toBe(true);
+  });
+});
+
+describe('margin calls (6.131–6.145)', () => {
+  const bands = { limitsBps: [9000, 10_000, 10_500, 11_000] };
+  it('triggers by top band, top two bands or an LTV', () => {
+    expect(marginCallTriggered(11_000, { kind: 'TOP_BAND' }, bands)).toBe(true);
+    expect(marginCallTriggered(10_900, { kind: 'TOP_BAND' }, bands)).toBe(false);
+    expect(marginCallTriggered(10_500, { kind: 'TOP_TWO_BANDS' }, bands)).toBe(true);
+    expect(marginCallTriggered(9500, { kind: 'LTV_AT_LEAST', ltvBps: 9500 }, null)).toBe(true);
+    expect(marginCallTriggered(9500, { kind: 'TOP_BAND' }, null)).toBe(false);
+    expect(cureLtvBps({ kind: 'SAFE_BAND' }, bands)).toBe(9000);
+  });
+  it('the payment and the 916 grams that bring the loan below the cure level', () => {
+    // owed ₹1,10,000, value ₹1,00,000, cure 90 % → pay ₹20,000.01 (owed ₹89,999.99) or ₹22,222.23 of gold.
+    const r = marginCallRequirement({ owedPaise: 11_000_000n, valuePaise: 10_000_000n, cureBps: 9000, valuePerGram916Paise: 600_000n });
+    expect(r.paymentPaise).toBe(2_000_001n);
+    expect(belowCure(11_000_000n - r.paymentPaise, 10_000_000n, 9000)).toBe(true);
+    expect(belowCure(11_000_000n - r.paymentPaise + 1n, 10_000_000n, 9000)).toBe(false);
+    expect(belowCure(11_000_000n, 10_000_000n + r.goldValuePaise, 9000)).toBe(true);
+    expect(belowCure(11_000_000n, 10_000_000n + r.goldValuePaise - 1n, 9000)).toBe(false);
+    expect(r.goldMg).toBe(3_704n); // ₹22,222.23 ÷ ₹6,000/g = 3.7037 g → 3.704 g
+    expect(marginCallRequirement({ owedPaise: 100n, valuePaise: 10_000_000n, cureBps: 9000, valuePerGram916Paise: null })).toEqual({ paymentPaise: 0n, goldMg: null, goldValuePaise: 0n });
+  });
+  it('extensions stay within the most days', () => {
+    const terms = { deadlineDays: 7, extension: { by: 'OH' as const, maxDays: 5 }, onLapse: { kind: 'RECOVERY' as const } };
+    expect(extensionAllowed(terms, 3, 2)).toBe(true);
+    expect(extensionAllowed(terms, 3, 3)).toBe(false);
   });
 });

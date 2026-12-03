@@ -12,7 +12,7 @@
     "PROMISE_DAY": "Promise day",
     "BEFORE_DUE": "Due soon",
     "MATURITY": "Maturity",
-    "MARGIN_CALL": "Margin call"
+    "MARGIN_CALL": "Margin-call notice"
   },
   "status": {
     "QUEUED": "To send",

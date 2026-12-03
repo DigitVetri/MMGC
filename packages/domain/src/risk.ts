@@ -227,7 +227,8 @@ export function promiseVerdict(p: { amountPaise: bigint; dueAt: Date }, paidPais
 
 export const REMINDER_KINDS = ['OVERDUE', 'ON_DUE', 'PROMISE_DAY', 'BEFORE_DUE', 'MATURITY', 'MARGIN_CALL'] as const;
 export type ReminderKind = (typeof REMINDER_KINDS)[number];
-export const MESSAGE_TEMPLATE_KINDS = ['OVERDUE', 'ON_DUE', 'PROMISE_DAY', 'BEFORE_DUE', 'MATURITY'] as const;
+// E1: MARGIN_CALL — the notice wording is MMGC's (6.138, lawyer-approved): no DigitalVetri draft is seeded.
+export const MESSAGE_TEMPLATE_KINDS = ['OVERDUE', 'ON_DUE', 'PROMISE_DAY', 'BEFORE_DUE', 'MATURITY', 'MARGIN_CALL'] as const;
 export type MessageTemplateKind = (typeof MESSAGE_TEMPLATE_KINDS)[number];
 export const TEMPLATE_STATUSES = ['DRAFT', 'APPROVED', 'WITHDRAWN'] as const;
 export const REMINDER_STATUSES = ['QUEUED', 'SENT', 'SKIPPED', 'CARRIED'] as const;
@@ -237,7 +238,8 @@ export const STOP_REASONS = ['DECEASED', 'DISPUTE', 'COURT_CASE', 'RECOVERY', 'W
 export type StopReason = (typeof STOP_REASONS)[number];
 
 /** DV 6.070: the only fields a template may use (never gold weight or anything else). */
-export const TEMPLATE_FIELDS = ['name', 'loans', 'amount', 'dueDate', 'breakup', 'upiLink', 'collector'] as const;
+/** `grams` (E1): the grams of 916 gold that would meet a margin call (empty in reminders). */
+export const TEMPLATE_FIELDS = ['name', 'loans', 'amount', 'dueDate', 'breakup', 'upiLink', 'collector', 'grams'] as const;
 export type TemplateField = (typeof TEMPLATE_FIELDS)[number];
 
 /** The {fields} a template body uses that are not allowed (empty = fine). */
