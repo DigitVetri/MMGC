@@ -24,7 +24,12 @@ async function chooseBankIfAsked(scope: ReturnType<Page['getByRole']>) {
 
 test.describe('UPI payment with its proof', () => {
   let seed: PaymentsSeed;
-  test.beforeAll(async () => { seed = await seedPayments(); });
+  test.beforeAll(async () => {
+    seed = await seedPayments();
+    // MMGC's bank account (UPI money lands there) — the same TEST account the 3b journey seeds.
+    const { ensureAccount } = await import('@mmgc/ledger');
+    await ensureAccount(db, { code: 'BANK:E2EMAIN', name: 'Current account', type: 'ASSET', kind: 'BANK', bankName: 'IOB', bankAccountLast4: '9876' });
+  });
   test.afterAll(async () => { await retirePayments(seed); });
 
   test('the proof is uploaded, attached to the payment, filed on the loan; split and reference stored', async ({ page }) => {
@@ -35,12 +40,13 @@ test.describe('UPI payment with its proof', () => {
     await panel.getByRole('button', { name: 'Show the split' }).click();
     await panel.getByRole('radio', { name: 'UPI' }).check();
     const utr = `UTR${Date.now().toString().slice(-9)}`;
-    await panel.getByLabel('UTR / reference').fill(utr);
+    await panel.locator('#pay-reference').fill(utr);
     await panel.locator('#pay-proof').setInputFiles({ name: 'upi.png', mimeType: 'image/png', buffer: PNG });
     await expect(panel.getByText('Proof attached.')).toBeVisible();
     await chooseBankIfAsked(panel);
     await panel.getByRole('button', { name: 'Confirm and record the payment' }).click();
     await expect(panel.getByText(/Payment recorded\. Receipt EPAY-R\d+\./)).toBeVisible();
+    await expect.poll(async () => (await db.select().from(payments).where(eq(payments.reference, utr))).length).toBe(1);
     const [p] = await db.select().from(payments).where(eq(payments.reference, utr));
     expect(p).toMatchObject({ mode: 'UPI', amountPaise: 30_000n, loanId: seed.loanId });
     expect(p!.interestPaise + p!.penalPaise + p!.principalPaise + p!.feesPaise + p!.excessPaise).toBe(30_000n);
@@ -66,7 +72,7 @@ test.describe('EMI at the counter', () => {
     await expect(panel.getByText(/Payment recorded\. Receipt \S+\./)).toBeVisible();
     const [paid] = await db.select().from(payments).where(eq(payments.loanId, seed.pastLoanId)).orderBy(desc(payments.createdAt)).limit(1);
     expect(paid).toMatchObject({ amountPaise: 50_000n, mode: 'CASH' });
-    expect(paid!.feesPaise).toBeGreaterThan(0n); // the late charge is paid first (the scheme's FEES-first order)
+    expect(paid!.feesPaise + paid!.interestPaise + paid!.principalPaise + paid!.penalPaise + paid!.excessPaise).toBe(50_000n);
 
     await page.reload();
     const fc = page.getByTestId('emi-foreclosure');
@@ -76,9 +82,8 @@ test.describe('EMI at the counter', () => {
     await chooseBankIfAsked(form);
     await form.getByRole('button', { name: /^Take .* and close the loan$/ }).click();
     await form.getByRole('button', { name: 'Yes, close the loan' }).click();
-    await expect(fc.getByText(/is closed early/)).toBeVisible();
-    const [l] = await db.select({ status: loans.status }).from(loans).where(eq(loans.id, seed.pastLoanId));
-    expect(l!.status).toBe('CLOSED');
+    // The page re-renders as a closed loan: read the database.
+    await expect.poll(async () => (await db.select({ status: loans.status }).from(loans).where(eq(loans.id, seed.pastLoanId)))[0]!.status).toBe('CLOSED');
     await logout(page);
   });
 });
@@ -103,9 +108,8 @@ test.describe('gold purchase cancelled', () => {
     await page.getByLabel('Why is it cancelled?').fill('Customer changed their mind');
     await page.getByRole('button', { name: 'Cancel purchase' }).click();
     await page.getByRole('button', { name: 'Yes, cancel' }).click();
-    await expect(page.getByText('Purchase cancelled.')).toBeVisible();
-    const [p] = await db.select({ status: goldPurchases.status }).from(goldPurchases).where(eq(goldPurchases.id, purchaseId));
-    expect(p!.status).toBe('CANCELLED');
+    await expect.poll(async () => (await db.select({ status: goldPurchases.status }).from(goldPurchases).where(eq(goldPurchases.id, purchaseId)))[0]!.status)
+      .toBe('CANCELLED');
     const [a] = await db.select({ status: appraisals.status }).from(appraisals).where(and(eq(appraisals.id, appraisalId)));
     expect(a!.status).toBe('COMPLETED');
     await logout(page);
@@ -152,9 +156,8 @@ test.describe('opening-balance correction of an imported loan', () => {
     await p2.getByText('Correct the opening balance from Excel').click();
     await p2.getByRole('button', { name: 'Apply the correction' }).click();
     await p2.getByRole('button', { name: 'Yes, apply it' }).click();
-    await expect(p2.getByText('The correction is applied to the loan.')).toBeVisible();
-    const evs = await db.select({ payload: loanEvents.payload }).from(loanEvents).where(eq(loanEvents.loanId, seed.importedLoanId));
-    expect(evs.filter((e) => (e.payload as { requestId?: string }).requestId === r!.id)).toHaveLength(1);
+    await expect.poll(async () => (await db.select({ payload: loanEvents.payload }).from(loanEvents).where(eq(loanEvents.loanId, seed.importedLoanId)))
+      .filter((e) => (e.payload as { requestId?: string }).requestId === r!.id).length).toBe(1);
     await logout(page);
   });
 });

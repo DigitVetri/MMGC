@@ -95,12 +95,14 @@ test('final review P-I14/P-I3: a back-dated payment is asked for, approved by th
   await logout(page);
   await loginAs(page, E2E.operations);
   await page.goto(`/loans/${seed.loanId}`);
-  const approved = page.getByRole('listitem').filter({ hasText: 'Record this payment' });
+  // The row by its approved line (the button's own text changes when it is armed).
+  const approved = page.getByRole('listitem').filter({ hasText: /received on .* by Cash/ });
   await approved.getByRole('button', { name: 'Record this payment' }).click();
   await approved.getByRole('button', { name: 'Yes, record it' }).click();
-  await expect(approved.getByText(/Payment recorded\. Receipt EPAY-R\d+\./)).toBeVisible();
+  // The approved row disappears once it is recorded (the panel re-renders): read the database.
   const { db, pool } = createDb(E2E_DATABASE_URL, { max: 1 });
   try {
+    await expect.poll(async () => (await db.select().from(payments).where(eq(payments.backdateRequestId, first))).length).toBe(1);
     const [p] = await db.select().from(payments).where(eq(payments.backdateRequestId, first));
     expect(p).toMatchObject({ businessDate: yesterday, amountPaise: 50_000n, mode: 'CASH' });
   } finally {
@@ -114,7 +116,7 @@ test('final review P-I14/P-I3: a back-dated payment is asked for, approved by th
   await logout(page);
   await loginAs(page, E2E.operations);
   await page.goto(`/loans/${seed.loanId}`);
-  const item = page.getByRole('listitem').filter({ hasText: 'Record this payment' });
+  const item = page.getByRole('listitem').filter({ hasText: /received on .* by Cash/ });
   await item.getByText(/^Withdraw approval /).click();
   await item.getByLabel('Why the approval is withdrawn').fill('Customer paid it today instead');
   await item.getByRole('button', { name: 'Withdraw this approval' }).click();

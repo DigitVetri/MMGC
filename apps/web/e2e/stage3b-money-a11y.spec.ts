@@ -3,7 +3,8 @@
 // sideways scroll, the h1 present; light and dark.
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { eq, requests } from '@mmgc/db';
+import { randomUUID } from 'node:crypto';
+import { eq, loans, requests } from '@mmgc/db';
 import { E2E, type E2EUser } from './fixtures';
 import { loginAs } from './helpers';
 import { emiDb, seedEmi } from './emi-seed';
@@ -32,6 +33,18 @@ test.beforeAll(async () => {
   ids.partRelease = a.loanId;
   // A closed loan: the hand-back start form.
   const b = await seedServicingLoan(db);
+  {
+    // The seed writes the loan without its disbursal posting; closing checks the books, so post it (TEST data).
+    const { ensureBranchCashAccount, ensureLoanAccounts, post, postDisbursal } = await import('@mmgc/ledger');
+    const [l] = await db.select().from(loans).where(eq(loans.id, b.loanId));
+    const branchId = (ops as unknown as { branchId: string }).branchId;
+    const cash = await ensureBranchCashAccount(db, branchId);
+    await ensureLoanAccounts(db, { concernId: l!.concernId, concernCode: 'GRC', loanType: 'GOLD' });
+    await post(db, await actorOf(db, E2E.md1) as never, postDisbursal({
+      loanId: l!.id, subHead: l!.subHead, concernId: l!.concernId, concernCode: 'GRC', loanType: 'GOLD', branchId, businessDate: l!.loanDate!,
+      amountPaise: l!.principalPaise, sourceAccountCode: cash.code, payoutId: randomUUID(),
+    }));
+  }
   const q = await lending.quoteClosing(db, ops, { loanId: b.loanId });
   const { payoutSourceAccounts } = await import('@mmgc/ledger');
   const banks = (await payoutSourceAccounts(db, (ops as unknown as { branchId: string }).branchId)).filter((x) => x.kind === 'BANK');
@@ -61,6 +74,9 @@ async function check(page: Page) {
   expect(r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${v.id} ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`)).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
 }
+
+// Each test signs in as the person who uses the screen (the matrix projects start signed in as an MD otherwise).
+test.use({ storageState: { cookies: [], origins: [] } });
 
 for (const theme of ['light', 'dark'] as const) {
   test.describe(`3b money screens, ${theme}`, () => {

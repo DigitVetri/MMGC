@@ -64,7 +64,7 @@ describe('quoteTopUp', () => {
     await expect(requestTopUp(t.db, other, { loanId, amountPaise: '1000000', expectedNetPayoutPaise: '850000' })).rejects.toBeInstanceOf(NotFoundError);
     await expect(quoteTopUp(t.db, w.acc1.actor, { loanId })).rejects.toBeInstanceOf(ForbiddenError);
     await expect(requestTopUp(t.db, w.acc1.actor, { loanId, amountPaise: '1000000', expectedNetPayoutPaise: '850000' })).rejects.toBeInstanceOf(ForbiddenError);
-    expect(await t.db.select().from(requests).where(eq(requests.loanId, loanId))).toEqual([]);
+    expect(await t.db.select().from(requests).where(and(eq(requests.loanId, loanId), eq(requests.type, 'LOAN_TOPUP')))).toEqual([]);
     expect((await listTopUpEligible(t.db, other, {})).some((r) => r.loanId === loanId)).toBe(false);
   });
 });
