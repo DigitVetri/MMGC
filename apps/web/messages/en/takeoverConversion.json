@@ -79,6 +79,7 @@
   "req": {
     "COLLECTION_DIFFERENCE": "Weight difference worth {amount}",
     "SHORTFALL": "Shortfall of {amount}",
+    "OVERPAY": "Lender figure above approval by {amount}",
     "LOSS": "Loss of {amount}"
   },
   "reqStatus": {

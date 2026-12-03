@@ -9,7 +9,7 @@ import { can, getRequiredSetting, type Actor } from '@mmgc/platform';
 import { getTakeover, lineApprovedPaise, listLenderPayouts, liveVerifiedLenderAccounts, maskLenderAccount, moneyAtRiskOfTakeover } from '@mmgc/takeovers';
 import { Badge, Card, CardBody, CardHeader } from '@mmgc/ui';
 import { getDb } from '@/server/db';
-import { CancelPayout, CheckPayout, LenderConfirmed, PayoutProof, PreparePayout, TransferFailed } from '../_b/views';
+import { CancelPayout, CheckPayout, LenderConfirmed, OverpayApproval, PayoutProof, PreparePayout, TransferFailed } from '../_b/views';
 
 export async function PayoutsSection({ actor, takeoverId }: { actor: Actor; takeoverId: string }) {
   const db = getDb();
@@ -46,6 +46,7 @@ export async function PayoutsSection({ actor, takeoverId }: { actor: Actor; take
                 {l.lenderConfirmed && <Badge tone="ok">{t('confirmedBadge')}</Badge>}
               </h3>
               {mine.filter((p) => p.status === 'CANCELLED').map((p) => <p key={p.id} className="text-xs text-muted">{t('cancelledLine', { amount: formatINR(p.amountPaise), reason: p.cancelReason ?? '' })}</p>)}
+              {!l.payoutId && !prepared && can(actor, 'takeover.convert', { branchId: tk.branchId }) && <OverpayApproval takeoverId={tk.id} lenderLoanId={l.id} />}
               {!l.payoutId && !prepared && mayPrepare && (
                 <PreparePayout takeoverId={tk.id} lenderLoanId={l.id} amountRupees={rupees(lineApprovedPaise(l))} modes={modes}
                   bankSources={sources.filter((s) => s.kind === 'BANK').map((s) => ({ value: s.id, label: `${s.name}${s.last4 ? ` ···${s.last4}` : ''}` }))}

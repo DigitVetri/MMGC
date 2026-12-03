@@ -739,8 +739,10 @@ const reason = z.string().trim().min(3, 'Write a short reason (3 characters or m
 /** requests.data per Stage 5 type (strict; the request's amount_paise repeats amountPaise — registry). */
 export const takeoverRequestDataSchema = z.object({ takeoverId: z.uuid(), amountPaise: positivePaiseString }).strict();
 export const takeoverExceptionRequestDataSchema = z.object({
-  takeoverId: z.uuid(), kind: z.enum(['COLLECTION_DIFFERENCE', 'SHORTFALL']), amountPaise: positivePaiseString, reason,
-}).strict();
+  takeoverId: z.uuid(), kind: z.enum(['COLLECTION_DIFFERENCE', 'SHORTFALL', 'OVERPAY']), amountPaise: positivePaiseString, reason,
+  /** OVERPAY (SL 5#14): the lender loan whose closing figure on the day is above what Settings let Accounts pay, and that figure. */
+  lenderLoanId: z.uuid().optional(), dayFigurePaise: positivePaiseString.optional(),
+}).strict().refine((d) => (d.kind === 'OVERPAY') === (d.lenderLoanId !== undefined && d.dayFigurePaise !== undefined), { message: 'An overpay names its lender loan and the day\'s figure' });
 export const takeoverLossRequestDataSchema = z.object({
   takeoverId: z.uuid(), cause: z.enum(['FAKE_GOLD', 'AUCTIONED_BY_LENDER', 'CUSTOMER_ABSCONDED', 'OTHER']), amountPaise: positivePaiseString, reason,
 }).strict();

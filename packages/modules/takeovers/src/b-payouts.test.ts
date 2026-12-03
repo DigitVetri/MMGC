@@ -13,7 +13,9 @@ import { addLender, approveLender } from './lenders';
 import { recordLenderAccount, verifyLenderAccount } from './lender-accounts';
 import { addLenderLoan, getTakeover, startTakeover, submitTakeover } from './takeover';
 import { decideTakeoverLines, takeoverApprovalSummary } from './approval-summary';
-import { cancelLenderPayout, checkLenderPayout, prepareLenderPayout } from './lender-payouts';
+import { approvedOverpayPaise, cancelLenderPayout, checkLenderPayout, prepareLenderPayout } from './lender-payouts';
+import { requestOverpayApproval } from './shortfall';
+import { decideStep } from '@mmgc/workflow';
 import { setBankAccountUnavailable } from './bank-accounts';
 import { moneyAtRiskTile } from './money-at-risk';
 import { runMoneyAtRiskWatch } from './money-at-risk-watch';
@@ -68,6 +70,20 @@ describe('track B main path', () => {
     // Overpay above the tolerance (lower of ₹1,000 / 1 %) is refused.
     await expect(prepareLenderPayout(t.db, acc1.actor, { lenderLoanId: l1.lenderLoanId, mode: 'BANK', sourceAccountId: x.id, lenderAccountId, amountPaise: '5100501', reference: 'U0' }))
       .rejects.toBeInstanceOf(ValidationError);
+    // SL 5#14: the raiser asks for approval of the day's figure; once approved, Accounts may pay up to it (not above).
+    await expect(requestOverpayApproval(t.db, ops.actor, { lenderLoanId: l1.lenderLoanId, dayFigurePaise: '5060000', reason: 'Lender figure today' })).rejects.toThrow('within');
+    const ov = await requestOverpayApproval(t.db, ops.actor, { lenderLoanId: l1.lenderLoanId, dayFigurePaise: '5100501', reason: 'Lender figure today' });
+    await expect(requestOverpayApproval(t.db, ops.actor, { lenderLoanId: l1.lenderLoanId, dayFigurePaise: '5100501', reason: 'Again' })).rejects.toThrow('already waiting');
+    for (let n = 0; n < 3; n++) {
+      const [q] = await t.db.select().from(requests).where(eq(requests.id, ov.requestId));
+      if (q!.status !== 'PENDING') break;
+      const who = q!.currentStep === 'OH_APPROVAL' ? oh : md;
+      await decideStep(t.db, who.actor, { requestId: q!.id, expectedVersion: q!.version, decision: 'APPROVE', reason: null });
+    }
+    expect((await t.db.select().from(requests).where(eq(requests.id, ov.requestId)))[0]!.status).toBe('COMPLETED');
+    expect(await approvedOverpayPaise(t.db, l1.lenderLoanId)).toBe(5_100_501n);
+    await expect(prepareLenderPayout(t.db, acc1.actor, { lenderLoanId: l1.lenderLoanId, mode: 'BANK', sourceAccountId: x.id, lenderAccountId, amountPaise: '5100502', reference: 'U0' }))
+      .rejects.toThrow('more than approved');
     const first = await prep(x.id, 'UTR-X-1');
     await setBankAccountUnavailable(t.db, acc1.actor, { accountId: x.id, unavailable: true, reason: 'Frozen by the bank' });
     await expect(checkLenderPayout(t.db, acc2.actor, { payoutId: first.payoutId, version: 1 })).rejects.toBeInstanceOf(ValidationError);

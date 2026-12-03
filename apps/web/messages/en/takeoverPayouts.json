@@ -102,6 +102,14 @@
     "confirmed": "Lender's confirmation recorded.",
     "failed": "Transfer failure recorded; the OH was told.",
     "markedUnavailable": "Account marked unavailable.",
-    "markedAvailable": "Account available again."
+    "markedAvailable": "Account available again.",
+    "overpayRequested": "Sent for approval ({ref}). Once approved, Accounts may pay up to this figure."
+  },
+  "overpay": {
+    "open": "The lender's figure today is higher than approved",
+    "submit": "Ask for approval of this figure",
+    "figure": "The lender's figure today (₹)",
+    "figureHint": "Only needed when it is above what Settings let Accounts pay",
+    "reason": "Reason"
   }
 }

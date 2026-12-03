@@ -7,7 +7,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
   and, asc, eq, concerns, documents, ledgerAccounts, lenderPaymentAccounts, lenders, payouts, requests, takeoverLenderLoans, takeoverPayoutFailures, takeovers,
-  moneyAtRisk, type DbOrTx, type Tx,
+  moneyAtRisk, sql, type DbOrTx, type Tx,
 } from '@mmgc/db';
 import { accountCode, overpayAllowed, prepareLenderPayoutInputSchema, checkLenderPayoutInputSchema, cancelLenderPayoutInputSchema,
   recordLenderConfirmationInputSchema, recordTransferFailureInputSchema, takeoverSettingsSnapshotSchema, todayIST } from '@mmgc/domain';
@@ -43,6 +43,13 @@ async function assertBeforeCutoff(db: DbOrTx, now: Date) {
 }
 
 /** The approved amount of a line: the lender's closing figure plus its charges (the buffer only widens money at risk). */
+/** The day's figure approved for a lender loan by a completed OVERPAY exception (0 when none). */
+export async function approvedOverpayPaise(db: DbOrTx, lenderLoanId: string): Promise<bigint> {
+  const rows = await db.select({ data: requests.data, withdrawnAt: requests.withdrawnAt }).from(requests)
+    .where(and(eq(requests.type, 'TAKEOVER_EXCEPTION'), eq(requests.status, 'COMPLETED'), sql`${requests.data}->>'kind' = 'OVERPAY'`, sql`${requests.data}->>'lenderLoanId' = ${lenderLoanId}`));
+  return rows.filter((r) => !r.withdrawnAt).reduce((m, r) => { const v = BigInt((r.data as { dayFigurePaise: string }).dayFigurePaise); return v > m ? v : m; }, 0n);
+}
+
 export const lineApprovedPaise = (l: { closingPaise: bigint | null; lenderChargesPaise: bigint }) => (l.closingPaise ?? 0n) + l.lenderChargesPaise;
 
 async function loadLine(tx: DbOrTx, lenderLoanId: string, lock: boolean) {
@@ -84,8 +91,8 @@ export async function prepareLenderPayout(db: DbOrTx, actor: Actor, input: unkno
     const snapshot = takeoverSettingsSnapshotSchema.parse(t.settingsSnapshot);
     const approved = lineApprovedPaise(x);
     const over = overpayAllowed(approved, amountPaise, snapshot.overpayTolerance);
-    if (!over.allowed) {
-      const message = `The lender asks ₹${(Number(over.excessPaise) / 100).toLocaleString('en-IN')} more than approved — more than Settings allow (₹${(Number(over.allowancePaise) / 100).toLocaleString('en-IN')}). Send the takeover back for a new approval.`;
+    if (!over.allowed && amountPaise > (await approvedOverpayPaise(tx, x.id))) {
+      const message = `The lender asks ₹${(Number(over.excessPaise) / 100).toLocaleString('en-IN')} more than approved — more than Settings allow (₹${(Number(over.allowancePaise) / 100).toLocaleString('en-IN')}). The raiser asks for approval of the day's figure on the takeover page.`;
       throw new ValidationError(message, { amountPaise: message });
     }
 
