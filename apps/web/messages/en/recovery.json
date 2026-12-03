@@ -180,6 +180,15 @@
       "DELIVERED": "Handed to the buyer",
       "IN_STOCK": "In MMGC's stock"
     },
-    "connectedShort": "connected buyer"
+    "connectedShort": "connected buyer",
+    "delivery": {
+      "receiver": "Who records the buyer's receipt",
+      "receiverHint": "Another person, on their own phone: they weigh the gold, photograph the buyer's signed receipt with it, and record it.",
+      "choose": "Choose a person",
+      "start": "Hand the gold to the buyer",
+      "started": "The hand-over has started. The person you chose records the buyer's receipt.",
+      "pending": "Waiting for the buyer's receipt to be recorded:",
+      "frozen": "The weighing at the buyer did not match (hand-over {ref}). The gold is frozen until an MD decides."
+    }
   }
 }

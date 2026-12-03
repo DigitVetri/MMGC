@@ -26,7 +26,8 @@ export type GoldLotStatus = (typeof GOLD_LOT_STATUSES)[number];
 
 /** Where the lot is now. Stage 4 adds lockers/institutions as rows; location_ref names the one. */
 /** Stage 5 appends EXTERNAL_LENDER: a funded takeover's gold handed to the new lender (RELEASE_TO_LENDER, lot RELEASED). */
-export const GOLD_LOT_LOCATIONS = ['COUNTER', 'LOCKER', 'STAFF', 'INSTITUTION', 'CUSTOMER', 'EXTERNAL_LENDER'] as const;
+/** Stage 6 · E2 appends EXTERNAL_BUYER: recovered gold handed to its buyer (RELEASE_TO_BUYER, lot RELEASED). */
+export const GOLD_LOT_LOCATIONS = ['COUNTER', 'LOCKER', 'STAFF', 'INSTITUTION', 'CUSTOMER', 'EXTERNAL_LENDER', 'EXTERNAL_BUYER'] as const;
 export type GoldLotLocation = (typeof GOLD_LOT_LOCATIONS)[number];
 
 /** Gold lot numbers: LOT000001 (counter `gold.lot`). */

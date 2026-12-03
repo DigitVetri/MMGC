@@ -1022,20 +1022,26 @@ export function computeServicing(tl: AccrualTimeline, c: SchemeConfigV2, asOf: s
   // Final review m-G1: the fold is for rounding only — less than one rounding unit. More than that settled in one
   // bucket is an over-settlement (e.g. a payment slipped in before a later one): refused, never hidden in the other.
   const unit = c.roundingMode === 'PAISA' ? 1n : 100n;
+  // A re-priced history (a part month charged as a full month when settled, then priced by days once that month ends)
+  // can round the one total a unit lower than when it was settled. Settled − exactly charged below one unit is that
+  // rounding only: the bucket is folded / clamped to 0, never refused (the settled statement stands).
+  const overExact = subR(rat(interestPaid + penalPaid), exactTotal);
+  const roundingOnly = overExact.n < unit * overExact.d;
   const overSettled = () => new LoanEventError('More interest was settled on this loan than it was ever charged. Reverse the later payment first'
     + (tl.catchUps?.some((x) => x.deltaPaise < 0n) || tl.changes.some((x) => x.recordedOn !== undefined && x.deltaPaise < 0n)
       ? ' (an opening-balance correction down credits interest that was already paid: that excess is the customer’s, as credit or a refund).'
       : '.'));
   if (interestPaise < 0n) {
-    if (-interestPaise >= unit) throw overSettled();
+    if (-interestPaise >= unit && !roundingOnly) throw overSettled();
     penalPaise += interestPaise;
     interestPaise = 0n;
   }
   if (penalPaise < 0n) {
-    if (-penalPaise >= unit) throw overSettled();
+    if (-penalPaise >= unit && !roundingOnly) throw overSettled();
     interestPaise += penalPaise;
     penalPaise = 0n;
   }
+  if (interestPaise < 0n && roundingOnly) interestPaise = 0n;
   if (interestPaise < 0n) {
     throw new LoanEventError('More interest was settled on this loan than it was ever charged. Reverse the later payment first'
       + (tl.catchUps?.some((x) => x.deltaPaise < 0n) || tl.changes.some((x) => x.recordedOn !== undefined && x.deltaPaise < 0n)

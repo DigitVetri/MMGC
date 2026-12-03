@@ -19,7 +19,8 @@ export type CustodyLocationKind = (typeof CUSTODY_LOCATION_KINDS)[number];
  * person there); STAFF = a person carrying the gold (in transit); CUSTOMER (3b hand-back); INSTITUTION (Stage 7, reserved);
  * EXTERNAL_LENDER (Stage 5 takeover collection, reserved; never a "to" side).
  */
-export const CUSTODY_PARTY_KINDS = ['LOCATION', 'STAFF', 'CUSTOMER', 'INSTITUTION', 'EXTERNAL_LENDER'] as const;
+// Stage 6 · E2 appends EXTERNAL_BUYER (the buyer of recovered gold; only the to-side of RELEASE_TO_BUYER).
+export const CUSTODY_PARTY_KINDS = ['LOCATION', 'STAFF', 'CUSTOMER', 'INSTITUTION', 'EXTERNAL_LENDER', 'EXTERNAL_BUYER'] as const;
 export type CustodyPartyKind = (typeof CUSTODY_PARTY_KINDS)[number];
 
 /**
@@ -29,7 +30,8 @@ export type CustodyPartyKind = (typeof CUSTODY_PARTY_KINDS)[number];
  * the OH already holding it — no move); RELEASE_TO_CUSTOMER (3b); COLLECTION (Stage 5).
  */
 // Stage 5 appends RELEASE_TO_LENDER: a funded takeover's gold handed to the new lender (TAKEOVER_FUNDING_DELIVERY).
-export const CUSTODY_EVENT_KINDS = ['INTAKE', 'OPENING', 'HANDOVER', 'AUDIT_WEIGH', 'VERIFICATION_WEIGH', 'RELEASE_TO_CUSTOMER', 'COLLECTION', 'RELEASE_TO_LENDER'] as const;
+// Stage 6 · E2 appends RELEASE_TO_BUYER: recovered gold handed to its buyer (RECOVERY_SALE_DELIVERY; DV 4.158).
+export const CUSTODY_EVENT_KINDS = ['INTAKE', 'OPENING', 'HANDOVER', 'AUDIT_WEIGH', 'VERIFICATION_WEIGH', 'RELEASE_TO_CUSTOMER', 'COLLECTION', 'RELEASE_TO_LENDER', 'RELEASE_TO_BUYER'] as const;
 export type CustodyEventKind = (typeof CUSTODY_EVENT_KINDS)[number];
 /** The only kinds a lot's first event (seq 1) may have — "every gram traceable from the first gram". */
 export const FIRST_EVENT_KINDS = ['INTAKE', 'OPENING', 'COLLECTION'] as const satisfies readonly CustodyEventKind[];
@@ -43,6 +45,8 @@ export type CustodyWeightSource = (typeof CUSTODY_WEIGHT_SOURCES)[number];
 // Stage 5 appends TAKEOVER_FUNDING_DELIVERY (staff → the new lender, two staff on two phones; lot RELEASED).
 export const HANDOVER_PURPOSES = [
   'TRANSFER', 'VERIFICATION', 'RETURN_TO_CUSTOMER', 'PLEDGE_DELIVERY', 'PLEDGE_COLLECTION', 'TAKEOVER_COLLECTION', 'TAKEOVER_FUNDING_DELIVERY',
+  // Stage 6 · E2: recovered gold sold to an outside buyer (staff → the buyer; a second staff member receives on another phone).
+  'RECOVERY_SALE_DELIVERY',
 ] as const;
 export type HandoverPurpose = (typeof HANDOVER_PURPOSES)[number];
 
@@ -117,14 +121,14 @@ export const formatAuditRef = (n: number): string => formatRef('AUD', n);
 // ---------------------------------------------------------------- hand-over legs (purposes, stages, GPS)
 
 /** The stage that brings each purpose. Stage 4 builds TRANSFER and VERIFICATION; the rest are refused by the release gate. */
-export const PURPOSE_STAGE: Record<HandoverPurpose, '4' | '3b' | '5' | '7'> = {
+export const PURPOSE_STAGE: Record<HandoverPurpose, '4' | '3b' | '5' | '6' | '7'> = {
   TRANSFER: '4', VERIFICATION: '4', RETURN_TO_CUSTOMER: '3b', PLEDGE_DELIVERY: '7', PLEDGE_COLLECTION: '7', TAKEOVER_COLLECTION: '5',
-  TAKEOVER_FUNDING_DELIVERY: '5',
+  TAKEOVER_FUNDING_DELIVERY: '5', RECOVERY_SALE_DELIVERY: '6',
 };
 /** The custody event a received hand-over of each purpose writes. */
 export const PURPOSE_EVENT_KIND: Record<HandoverPurpose, CustodyEventKind> = {
   TRANSFER: 'HANDOVER', VERIFICATION: 'VERIFICATION_WEIGH', RETURN_TO_CUSTOMER: 'RELEASE_TO_CUSTOMER', PLEDGE_DELIVERY: 'HANDOVER',
-  PLEDGE_COLLECTION: 'HANDOVER', TAKEOVER_COLLECTION: 'COLLECTION', TAKEOVER_FUNDING_DELIVERY: 'RELEASE_TO_LENDER',
+  PLEDGE_COLLECTION: 'HANDOVER', TAKEOVER_COLLECTION: 'COLLECTION', TAKEOVER_FUNDING_DELIVERY: 'RELEASE_TO_LENDER', RECOVERY_SALE_DELIVERY: 'RELEASE_TO_BUYER',
 };
 /** Purposes Stage 4 serves (the others wait for their stage's release gate). */
 export const STAGE4_PURPOSES = ['TRANSFER', 'VERIFICATION'] as const satisfies readonly HandoverPurpose[];
@@ -149,6 +153,7 @@ export const HANDOVER_LEGS: Record<HandoverPurpose, readonly HandoverLeg[]> = {
   PLEDGE_COLLECTION: [leg('INSTITUTION', 'STAFF')],
   TAKEOVER_COLLECTION: [leg('EXTERNAL_LENDER', 'STAFF')],
   TAKEOVER_FUNDING_DELIVERY: [leg('STAFF', 'EXTERNAL_LENDER'), leg('LOCATION', 'EXTERNAL_LENDER')],
+  RECOVERY_SALE_DELIVERY: [leg('STAFF', 'EXTERNAL_BUYER'), leg('LOCATION', 'EXTERNAL_BUYER')],
 };
 
 /** The leg for this purpose and these sides, or null when the move is not allowed. */
@@ -227,6 +232,9 @@ export function placeAfter(to: CustodyParty, toLocationKind: CustodyLocationKind
     case 'EXTERNAL_LENDER':
       // Stage 5: only a funded takeover's RELEASE_TO_LENDER (TAKEOVER_FUNDING_DELIVERY) ends here; the lot is RELEASED.
       return { location: 'EXTERNAL_LENDER', locationId: null, holderStaffId: null };
+    case 'EXTERNAL_BUYER':
+      // Stage 6 · E2: only a recovery sale's RELEASE_TO_BUYER ends here; the lot is RELEASED.
+      return { location: 'EXTERNAL_BUYER', locationId: null, holderStaffId: null };
   }
 }
 
@@ -545,7 +553,8 @@ const offlineFields = {
 export const handoverToSchema = z
   .object({
     // Stage 5 D: EXTERNAL_LENDER = a funded takeover's gold to its new lender (TAKEOVER_FUNDING_DELIVERY; a second staff receives).
-    kind: z.enum(['LOCATION', 'STAFF', 'CUSTOMER', 'INSTITUTION', 'EXTERNAL_LENDER'], 'Choose where the gold goes'),
+    // Stage 6 · E2: EXTERNAL_BUYER = recovered gold to its buyer (RECOVERY_SALE_DELIVERY; a second staff receives).
+    kind: z.enum(['LOCATION', 'STAFF', 'CUSTOMER', 'INSTITUTION', 'EXTERNAL_LENDER', 'EXTERNAL_BUYER'], 'Choose where the gold goes'),
     locationId: z.uuid().nullable().default(null),
     staffId: z.uuid().nullable().default(null),
     role: z.enum(ROLES).nullable().default(null),

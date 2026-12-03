@@ -9,7 +9,7 @@ import { can } from '@mmgc/platform';
 import { Alert, Badge, PageHeader, buttonClass } from '@mmgc/ui';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
-import { ApproveSaleForm, RecoverySaleForm, RecoveryStepForm, RecoveryValuationForm } from '../forms';
+import { ApproveSaleForm, HandOverToBuyerForm, RecoverySaleForm, RecoveryStepForm, RecoveryValuationForm } from '../forms';
 
 export const dynamic = 'force-dynamic';
 
@@ -118,6 +118,11 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
             {d.sale.shortfallPaise > 0n && <><dt className="text-muted">{t('sale.shortfall')}</dt><dd className="tabular-nums">{formatINR(d.sale.shortfallPaise)}{d.afterSale ? ` — ${t(`sale.next.${d.afterSale.shortfall}`)}` : ''}</dd></>}
             <dt className="text-muted">{t('sale.gold')}</dt><dd>{t(`sale.status.${d.sale.status}`)}</dd>
           </dl>
+          {d.buyerHandover?.status === 'PENDING_RECEIPT' && (
+            <p className="text-sm">{t('sale.delivery.pending')} <Link className="underline" href={`/custody/handovers/${d.buyerHandover.id}`}>{d.buyerHandover.ref}</Link></p>
+          )}
+          {d.buyerHandover?.status === 'RECEIVED_FROZEN' && <Alert tone="warn">{t('sale.delivery.frozen', { ref: d.buyerHandover.ref })}</Alert>}
+          {d.canHandOver && <HandOverToBuyerForm caseId={d.id} saleId={d.sale.id} receivers={d.deliveryReceivers} />}
         </section>
       )}
 
