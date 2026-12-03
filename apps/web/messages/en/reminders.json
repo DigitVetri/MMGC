@@ -1,0 +1,117 @@
+{
+  "title": "Reminders",
+  "subtitle": "WhatsApp reminders to send on {date}. Carried from yesterday first.",
+  "links": {
+    "templates": "Message templates",
+    "holidays": "Holidays and stop list",
+    "queue": "Back to reminders"
+  },
+  "kind": {
+    "OVERDUE": "Overdue",
+    "ON_DUE": "Due today",
+    "PROMISE_DAY": "Promise day",
+    "BEFORE_DUE": "Due soon",
+    "MATURITY": "Maturity",
+    "MARGIN_CALL": "Margin call"
+  },
+  "status": {
+    "QUEUED": "To send",
+    "SENT": "Sent",
+    "SKIPPED": "Skipped",
+    "CARRIED": "Carried"
+  },
+  "queue": {
+    "empty": "No reminders here.",
+    "pool": "Pool (no collector)",
+    "carried": "From yesterday",
+    "callInstead": "Call instead (no WhatsApp)",
+    "tabs": "To send or done",
+    "todo": "To send ({count})",
+    "done": "Done ({count})",
+    "upiMissing": "MMGC's UPI id is not set in Settings, so reminders go without a payment link.",
+    "noPhone": "No main phone number on file.",
+    "send": "Send on WhatsApp",
+    "call": "Call",
+    "markSent": "I sent it",
+    "markCalled": "I called",
+    "skip": "Skip this reminder",
+    "skipReason": "Why skip?",
+    "skipSubmit": "Skip",
+    "skippedBecause": "Skipped: {reason}"
+  },
+  "done": {
+    "sent": "Marked as sent.",
+    "skipped": "Skipped.",
+    "draft": "Draft saved. An MD must approve it before it is used.",
+    "approved": "Approved. Reminders now use this text.",
+    "withdrawn": "Withdrawn.",
+    "holidayAdded": "Holiday added.",
+    "holidayRemoved": "Holiday removed.",
+    "stopAdded": "Added to the stop list.",
+    "stopLifted": "Stop lifted."
+  },
+  "templates": {
+    "title": "Message templates",
+    "subtitle": "Reminder texts in Tamil and English. A reminder is sent only from a text an MD approved. Shown with sample values.",
+    "lang": {
+      "ta": "Tamil",
+      "en": "English"
+    },
+    "live": "In use · version {version} · approved by {by}",
+    "noneLive": "No approved text — reminders of this kind are not sent in this language",
+    "draft": "Draft · version {version}",
+    "approve": "Approve",
+    "approveConfirm": "Yes, use this text",
+    "withdraw": "Withdraw",
+    "withdrawConfirm": "Yes, withdraw",
+    "edit": "Write a new version",
+    "newDraft": "New text",
+    "fields": "You can use: {fields}. Nothing else (never gold weight).",
+    "saveDraft": "Save as draft"
+  },
+  "holidays": {
+    "title": "Holidays and stop list",
+    "subtitle": "A reminder that falls on a holiday or a Sunday goes on the working day before.",
+    "listTitle": "Holidays",
+    "empty": "No holidays entered.",
+    "date": "Date",
+    "name": "Holiday",
+    "add": "Add holiday",
+    "remove": "Remove",
+    "removeConfirm": "Yes, remove"
+  },
+  "stops": {
+    "title": "Stop list",
+    "desc": "No reminders go to these customers. \"Opted out of WhatsApp\" means the collector calls instead.",
+    "empty": "Nobody on the stop list.",
+    "cid": "Customer CID",
+    "reason": "Reason",
+    "choose": "Choose…",
+    "note": "Note (optional)",
+    "add": "Add to stop list",
+    "lift": "Lift",
+    "liftConfirm": "Yes, lift",
+    "reasons": {
+      "DECEASED": "Deceased",
+      "DISPUTE": "Dispute under review",
+      "COURT_CASE": "Court case",
+      "RECOVERY": "In recovery",
+      "WHATSAPP_OPT_OUT": "Opted out of WhatsApp reminders"
+    }
+  },
+  "actionItems": {
+    "templateMissing": "No approved {kind} reminder text in {language} — reminders are held until an MD approves one",
+    "unsent": "{count, plural, one {# reminder} other {# reminders}} not sent on {date}"
+  },
+  "settings": {
+    "title": "Reminders",
+    "desc": "When WhatsApp reminders are queued.",
+    "fromProposal": "The before-due and on-due days are from the proposal; the rest are DigitalVetri suggestions.",
+    "beforeDueDays": "Days before the due date",
+    "onDue": "Also on the due date",
+    "overdueEveryDays": "Overdue: every (days)",
+    "overdueUntilDays": "Overdue: until (days overdue)",
+    "maturityDaysBefore": "Before maturity (days, comma-separated)",
+    "buildAt": "Queue ready by"
+  }
+}

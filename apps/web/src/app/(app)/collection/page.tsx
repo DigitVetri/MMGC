@@ -2,8 +2,9 @@
 // collection head choose a collector, the pool or everyone. Sorted by risk; yesterday's undone first.
 import Link from 'next/link';
 import { getTranslations } from 'next-intl/server';
-import { formatBps, formatINR } from '@mmgc/domain';
-import { collectionList, listCollectors, riskSettings } from '@mmgc/collection';
+import { addDays, formatBps, formatINR } from '@mmgc/domain';
+import { collectionList, listCollectors, outcomeChoices, riskSettings } from '@mmgc/collection';
+import { can, getSetting } from '@mmgc/platform';
 import { Alert, PageHeader, buttonClass } from '@mmgc/ui';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
@@ -23,6 +24,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ w
   const tab = sp.tab === 'DONE' ? 'DONE' : 'TODO';
   const [list, risk] = await Promise.all([collectionList(db, user.actor, { who, tab, carried: sp.carried === '1' || undefined }), riskSettings(db)]);
   const collectors = list.manager ? await listCollectors(db, user.actor) : [];
+  const log = can(user.actor, 'collection.log')
+    ? { outcomes: await outcomeChoices(db), today: list.date, maxDate: addDays(list.date, (await getSetting(db, 'collection.promises')).maxDaysAhead) }
+    : null;
   const href = (o: { who?: string; tab?: string }) => {
     const p = new URLSearchParams();
     const w = o.who ?? who;
@@ -54,11 +58,12 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ w
       </nav>
       <ListCards
         showCollector={list.manager}
+        log={log}
         bandLabels={risk.bands ? [...risk.bands.labels] : null}
         rows={list.rows.map((r) => ({
           id: r.id, customerId: r.customerId, customerName: r.customerName, customerCid: r.customerCid, mobile: r.mobile, collectorName: r.collectorName,
           overflow: r.overflow, loans: r.loans.map((l) => ({ id: l.id, subHead: l.subHead })), reason: r.reason, carried: r.carried,
-          due: formatINR(r.duePaise), daysOverdue: r.daysOverdue, ltv: r.ltvBps === null ? null : formatBps(r.ltvBps), band: r.band, rank: r.rank, done: r.done,
+          due: formatINR(r.duePaise), daysOverdue: r.daysOverdue, ltv: r.ltvBps === null ? null : formatBps(r.ltvBps), band: r.band, rank: r.rank, done: r.done, visitDue: r.visitDue,
         }))}
       />
     </div>

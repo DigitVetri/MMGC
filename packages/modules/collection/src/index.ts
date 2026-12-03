@@ -2,3 +2,6 @@
 export * from './revaluation';
 export * from './risk-views';
 export * from './lists';
+export * from './followups';
+export * from './reminders';
+export * from './reports';

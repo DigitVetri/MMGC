@@ -115,6 +115,15 @@ const EXPECTED: Record<Permission, readonly Role[]> = {
   'collection.view.own': ['COLLECTION'],
   'collection.view.all': ['MD', 'OH'],
   'collection.assign': ['OH'],
+  'collection.log': ['COLLECTION', 'OPERATIONS', 'OH'],
+  'reminders.view': ['MD', 'OH', 'COLLECTION'],
+  'reminders.send': ['COLLECTION'],
+  'reminders.stop': ['MD', 'OH'],
+  'templates.edit': ['MD', 'IT_ADMIN'],
+  'templates.approve': ['MD'],
+  'holidays.manage': ['MD'],
+  'collection.reports': ['MD', 'OH', 'COLLECTION'],
+  'collection.targets': ['MD', 'OH'],
 };
 
 describe('permission matrix', () => {

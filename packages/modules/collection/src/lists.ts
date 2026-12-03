@@ -8,7 +8,8 @@ import {
   and, asc, desc, eq, inArray, isNull, ne, sql, collectionAssignments, collectionListItems, collectionListRuns, customerPhones, customers, loans,
   riskBandTasks, staff, type DbOrTx, type Tx,
 } from '@mmgc/db';
-import { addDays, riskScores, todayIST, type ListReason } from '@mmgc/domain';
+import { UNREACHED_OUTCOMES, addDays, riskScores, todayIST, type ListReason } from '@mmgc/domain';
+import { listSignals } from './followups';
 import { collectionFacts } from '@mmgc/lending';
 import {
   ForbiddenError, ValidationError, assertCan, can, createActionItem, getSetting, parseInput, recordAudit, type Actor,
@@ -46,6 +47,11 @@ async function canManage(db: DbOrTx, actor: Actor, perm: 'collection.view.all' |
 /** The active staff who can hold a list (role COLLECTION). */
 export async function listCollectors(db: DbOrTx, actor: Actor): Promise<{ id: string; name: string; branchId: string | null }[]> {
   if (!(await canManage(db, actor, 'collection.view.all'))) throw new ForbiddenError('You cannot see the collectors.');
+  return allCollectors(db);
+}
+
+/** Internal (no permission check): the active staff with the COLLECTION role. */
+export async function allCollectors(db: DbOrTx): Promise<{ id: string; name: string; branchId: string | null }[]> {
   const rows = (await db.execute(sql`
     SELECT s.id, s.name, s.branch_id FROM staff s WHERE s.active AND EXISTS (SELECT 1 FROM staff_roles r WHERE r.staff_id = s.id AND r.role = 'COLLECTION') ORDER BY s.name`)).rows as { id: string; name: string; branch_id: string | null }[];
   return rows.map((r) => ({ id: r.id, name: r.name, branchId: r.branch_id }));
@@ -85,8 +91,11 @@ export async function assignCustomers(db: DbOrTx, actor: Actor, input: unknown):
 
 interface Candidate {
   customerId: string; branchId: string; loanIds: string[]; duePaise: bigint; daysOverdue: number; ltvBps: number | null; band: number | null;
-  reason: ListReason; carried: boolean;
+  reason: ListReason; carried: boolean; visitDue: boolean;
 }
+
+/** C: which reason names the row (the most pressing first). */
+const PRIORITY: Record<ListReason, number> = { BROKEN: 5, PROMISE: 4, CALL_BACK: 3, OVERDUE: 2, BAND: 1, DUE: 0 };
 
 /**
  * Worker (DV 6.092, by collection.list.readyBy): builds today's list once (collection_list_runs). Loans the engine cannot
@@ -103,11 +112,11 @@ export async function buildMorningList(db: DbOrTx, now = new Date()): Promise<{ 
     .from(loans).innerJoin(customers, eq(customers.id, loans.customerId)).where(ne(loans.status, 'CLOSED')).orderBy(asc(loans.id));
   const byCustomer = new Map<string, Candidate>();
   const add = (c: { customerId: string; branchId: string }, loanId: string, reason: ListReason, due: bigint, days: number) => {
-    const x = byCustomer.get(c.customerId) ?? { customerId: c.customerId, branchId: c.branchId, loanIds: [], duePaise: 0n, daysOverdue: 0, ltvBps: null, band: null, reason, carried: false };
+    const x = byCustomer.get(c.customerId) ?? { customerId: c.customerId, branchId: c.branchId, loanIds: [], duePaise: 0n, daysOverdue: 0, ltvBps: null, band: null, reason, carried: false, visitDue: false };
     if (!x.loanIds.includes(loanId)) x.loanIds.push(loanId);
     x.duePaise += due;
     x.daysOverdue = Math.max(x.daysOverdue, days);
-    if (reason === 'OVERDUE') x.reason = 'OVERDUE';
+    if (PRIORITY[reason] > PRIORITY[x.reason]) x.reason = reason;
     byCustomer.set(c.customerId, x);
   };
   for (const l of live) {
@@ -126,7 +135,38 @@ export async function buildMorningList(db: DbOrTx, now = new Date()): Promise<{ 
     .from(riskBandTasks).where(isNull(riskBandTasks.closedAt));
   for (const t of tasks) {
     const loanIds = t.loanId ? [t.loanId] : live.filter((l) => l.customerId === t.customerId && l.type === 'GOLD').map((l) => l.id);
-    for (const id of loanIds) add(t, id, byCustomer.get(t.customerId)?.reason === 'OVERDUE' ? 'OVERDUE' : 'BAND', 0n, 0);
+    for (const id of loanIds) add(t, id, 'BAND', 0n, 0);
+  }
+  // 2b. C: a promise due today, a broken promise not yet followed up, a call-back due (DV 6.064, 6.130, 6.101).
+  const pcfg = await getSetting(db, 'collection.promises');
+  const sig = await listSignals(db, today, pcfg.followUpHours, now);
+  const branchOf = new Map<string, string>();
+  const sigCustomers = [...new Set([...sig.promised.keys(), ...sig.broken.keys(), ...sig.callBack.keys()])];
+  if (sigCustomers.length > 0) {
+    for (const r of await db.select({ id: customers.id, b: customers.branchId }).from(customers).where(inArray(customers.id, sigCustomers))) branchOf.set(r.id, r.b);
+  }
+  const liveIds = new Set(live.map((l) => l.id));
+  for (const [map, reason] of [[sig.promised, 'PROMISE'], [sig.broken, 'BROKEN'], [sig.callBack, 'CALL_BACK']] as const) {
+    for (const [customerId, loanIds] of map) {
+      const open = loanIds.filter((id) => liveIds.has(id));
+      if (open.length === 0) continue;
+      for (const id of open) add({ customerId, branchId: branchOf.get(customerId)! }, id, reason, 0n, 0);
+    }
+  }
+  // 2c. C: an overdue-only customer reached within contactEveryDays, or whose payment Accounts are tracing (DV 6.103), waits.
+  for (const [customerId, c] of byCustomer) {
+    if (c.reason !== 'OVERDUE') continue;
+    const lc = sig.lastContact.get(customerId);
+    const reachedRecently = lc?.reachedAt && now.getTime() - lc.reachedAt.getTime() < cfg.contactEveryDays * 86_400_000;
+    if (sig.tracing.has(customerId) || reachedRecently) byCustomer.delete(customerId);
+  }
+  // 2d. DV 6.098: a home visit after N unanswered calls in a row, or after M days without reaching them.
+  for (const [customerId, c] of byCustomer) {
+    const lc = sig.lastContact.get(customerId);
+    const lastN = lc?.recentOutcomes.slice(0, cfg.visitAfterCalls) ?? [];
+    const unanswered = lastN.length >= cfg.visitAfterCalls && lastN.every((o) => UNREACHED_OUTCOMES.includes(o));
+    const longAgo = c.daysOverdue >= cfg.visitAfterDays && (!lc?.reachedAt || now.getTime() - lc.reachedAt.getTime() >= cfg.visitAfterDays * 86_400_000);
+    c.visitDue = unanswered || longAgo;
   }
   // 3. LTV and band from the latest revaluations (worst loan).
   const ids = [...byCustomer.keys()];
@@ -156,7 +196,8 @@ export async function buildMorningList(db: DbOrTx, now = new Date()): Promise<{ 
   const scores = riskScores(cands.map((c) => ({ key: c.customerId, amountPaise: c.duePaise, daysOverdue: c.daysOverdue, ltvBps: c.ltvBps })), cfg.weights);
   const collectors = await currentCollectors(db, ids);
   const active = new Set(((await db.execute(sql`SELECT s.id FROM staff s WHERE s.active AND EXISTS (SELECT 1 FROM staff_roles r WHERE r.staff_id = s.id AND r.role = 'COLLECTION')`)).rows as { id: string }[]).map((r) => r.id));
-  const order = (a: Candidate, b: Candidate) => Number(b.carried) - Number(a.carried) || scores.get(b.customerId)!.scoreBps - scores.get(a.customerId)!.scoreBps
+  const urgent = (c: Candidate) => (PRIORITY[c.reason] >= PRIORITY.CALL_BACK ? PRIORITY[c.reason] : 0);
+  const order = (a: Candidate, b: Candidate) => Number(b.carried) - Number(a.carried) || urgent(b) - urgent(a) || scores.get(b.customerId)!.scoreBps - scores.get(a.customerId)!.scoreBps
     || b.daysOverdue - a.daysOverdue || a.customerId.localeCompare(b.customerId);
   cands.sort(order);
   const perCollector = new Map<string | null, number>();
@@ -173,7 +214,7 @@ export async function buildMorningList(db: DbOrTx, now = new Date()): Promise<{ 
     rows.push({
       businessDate: today, customerId: c.customerId, collectorStaffId: listOf, overflowFromStaffId: overflow ? holder : null, branchId: c.branchId,
       loanIds: c.loanIds, reason: c.reason, carried: c.carried, duePaise: c.duePaise, daysOverdue: c.daysOverdue, ltvBps: c.ltvBps, band: c.band,
-      scoreBps: sc.scoreBps, scoreParts: sc, rank,
+      scoreBps: sc.scoreBps, scoreParts: sc, rank, visitDue: c.visitDue,
     });
   }
   await db.transaction(async (tx: Tx) => {
@@ -207,7 +248,7 @@ export interface ListItemRow {
   id: string; customerId: string; customerName: string; customerCid: string; mobile: string | null; branchId: string;
   collectorStaffId: string | null; collectorName: string | null; overflow: boolean;
   loans: { id: string; subHead: string; type: string }[]; reason: ListReason; carried: boolean;
-  duePaise: bigint; daysOverdue: number; ltvBps: number | null; band: number | null; scoreBps: number; rank: number; done: boolean;
+  duePaise: bigint; daysOverdue: number; ltvBps: number | null; band: number | null; scoreBps: number; rank: number; done: boolean; visitDue: boolean;
 }
 
 const listQuery = z.object({
@@ -257,7 +298,7 @@ export async function collectionList(db: DbOrTx, actor: Actor, input: unknown, n
       collectorStaffId: i.collectorStaffId, collectorName, overflow: i.overflowFromStaffId !== null,
       loans: i.loanIds.map((id) => loanOf.get(id)).filter((l): l is { id: string; subHead: string; type: typeof loans.$inferSelect.type } => Boolean(l)),
       reason: i.reason, carried: i.carried, duePaise: i.duePaise, daysOverdue: i.daysOverdue, ltvBps: i.ltvBps, band: i.band, scoreBps: i.scoreBps, rank: i.rank,
-      done: i.doneAt !== null,
+      done: i.doneAt !== null, visitDue: i.visitDue,
     })),
   };
 }
