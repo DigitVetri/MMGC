@@ -55,7 +55,10 @@ describe('closeLoan (counter action)', () => {
     expect(await loanStatus(t.db, l.loanId)).toBe('CLOSED');
     const evs = await t.db.select().from(loanEvents).where(eq(loanEvents.loanId, l.loanId));
     expect(evs.map((e) => e.kind)).toEqual(['DISBURSAL', 'PAYMENT', 'CLOSURE']);
-    expect(evs[2]!.payload).toEqual({ reason: 'CLOSURE', closingRules: 'APPLY' });
+    // I-6: the CLOSURE names exactly the payment that settled it.
+    expect(evs[2]!.payload).toEqual({
+      reason: 'CLOSURE', closingRules: 'APPLY', paymentIds: [(evs[1]!.payload as { paymentId: string }).paymentId], adjustmentEventIds: [],
+    });
     expect((evs[1]!.payload as { split: unknown }).split).toEqual({ interestPaise: '135000', penalPaise: '0', principalPaise: '9000000' });
     // The documents kept with the loan go back to the customer; the closure slip is queued; customer event; audit.
     const items = await t.db.select().from(customerChecklistItems).where(eq(customerChecklistItems.loanId, l.loanId));

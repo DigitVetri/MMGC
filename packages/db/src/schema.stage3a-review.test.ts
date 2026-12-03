@@ -360,7 +360,8 @@ describe('jewels: released once', () => {
     await t.db.update(appraisals).set({ status: 'USED' }).where(eq(appraisals.id, a.id));
     const l = await insertTestGoldLot(t.db, { lotNo: 'LOT700001', ownerKind: 'LOAN', customerId, branchId, referenceGrossMg: 5000, referenceNetMg: 5000 }, { holderStaffId: appraiser });
     await t.db.update(jewels).set({ goldLotId: l!.id }).where(eq(jewels.id, j!.id));
-    await expect(t.db.update(jewels).set({ releasedAt: new Date() }).where(eq(jewels.id, j!.id))).rejects.toSatisfy(isCheckViolation);
+    // m-C3: the release guard (BEFORE trigger) refuses a release without its request before the CHECK is reached.
+    await expect(t.db.update(jewels).set({ releasedAt: new Date() }).where(eq(jewels.id, j!.id))).rejects.toSatisfy(isRaisedException);
     await expect(t.db.update(jewels).set({ releasedAt: new Date(), releasedByRequestId: r.id, description: 'x' }).where(eq(jewels.id, j!.id)))
       .rejects.toSatisfy(isRaisedException);
     // Final review m-C3: the request alone is not enough — only its PART_RELEASE lot change in the same transaction

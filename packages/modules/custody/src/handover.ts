@@ -255,7 +255,8 @@ export async function receiveHandover(db: DbOrTx, actor: Actor, input: unknown):
     // what stays against the lot's reference (already the kept jewels' since the part release).
     const to: CustodyParty = partial
       ? (lot.location === 'STAFF' ? { kind: 'STAFF', locationId: null, staffId: lot.holderStaffId } : { kind: 'LOCATION', locationId: lot.locationId, staffId: lot.holderStaffId })
-      : { kind: h.toKind, locationId: h.toLocationId, staffId: actor.staffId };
+      // C-3: gold handed to the customer (or an institution) has no MMGC holder on its to-side (CHECK custody_events_to).
+      : { kind: h.toKind, locationId: h.toLocationId, staffId: h.toKind === 'LOCATION' || h.toKind === 'STAFF' ? actor.staffId : null };
     const mismatchNote = v.photoMismatch ? v.photoMismatchNote : null;
     const r = await recordCustodyEventInTx(tx, actor, {
       lotId: lot.id, kind: PURPOSE_EVENT_KIND[h.purpose] as 'HANDOVER' | 'VERIFICATION_WEIGH', from, to, weighedGrossMg: v.weighedGrossGrams,

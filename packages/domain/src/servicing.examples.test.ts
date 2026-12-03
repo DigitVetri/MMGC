@@ -702,7 +702,7 @@ describe('final review m-G3: a top-up split line (I-5) is priced as its own part
     b.disburse('2026-01-01', LAKH);
     b.pay('2026-01-11', { interest: 100_000n, penal: 0n, principal: 0n });
     const before = servicingDues(b.events, s, '2026-01-20');
-    b.topUp('2026-01-20', before.interestDuePaise + 5_000_000n, { interest: before.interestDuePaise, penal: 0n }, KEEP);
+    b.topUp('2026-01-20', 5_000_000n, { interest: before.interestDuePaise, penal: 0n }, KEEP); // the principal grows by ₹50,000
     const d = servicingDues(b.events, s, '2026-01-21');
     const split = d.accrual.breakdown.find((l) => l.formula.startsWith('On the ₹50,000 added on 20 Jan 2026'));
     expect(split?.amountPaise).toBe(58_065n);

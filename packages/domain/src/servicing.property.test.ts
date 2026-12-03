@@ -427,9 +427,11 @@ describe('servicing engine properties', () => {
       checkServicingInvariants(cu!.accrual);
       checkServicingInvariants(rd!.accrual);
       expect(cu!.principalPaise).toBe(rd!.principalPaise);
-      // Same exact interest in all, but for the credit of a correction down (rounded once to the paisa: ≤ ½ paisa).
+      // Same exact interest in all, but for the credit of a correction down — final review m-G2: priced from the one
+      // rounded total, so the exact figures differ by at most one paisa and the amounts owed are the same.
       const [n, dd] = minus(cu!.accrual.unroundedPaise, rd!.accrual.unroundedPaise);
-      expect((n < 0n ? -n : n) * 2n <= dd).toBe(true);
+      expect((n < 0n ? -n : n) <= dd).toBe(true);
+      expect(cu!.totalPaise).toBe(rd!.totalPaise);
       // The day before the correction, both are the loan without it.
       if (gap > 0) {
         const before = isoOf(d + gap - 1);
