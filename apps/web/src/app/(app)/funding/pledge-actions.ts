@@ -5,6 +5,7 @@ import { redirect } from 'next/navigation';
 import { getTranslations } from 'next-intl/server';
 import { parseRupees } from '@mmgc/domain';
 import {
+  readPledgeReceipt, type PledgeReceiptReader, type PledgeReceiptSuggestion,
   confirmPledgeInterestPayment, confirmPledgeRenewal, decideMarginCall, recordInstitutionNotice, recordPledgeInterestPayment, recordPledgeRenewal, resolvePledgeNotice,
   setPledgeDuePlan,
   applyPledgePartRelease, approvePledgeComplaintLetter, cancelPledgeChange, confirmPartReleasePayment, raisePledgeComplaint, recordPartReleasePayment,
@@ -13,7 +14,9 @@ import {
   acceptPledgeGap, applyPledgeApproval, applyPledgeRelease, cancelPledge, confirmPledgeMoney, confirmPledgeReceipt, confirmPledgeReleasePayment, proposePledge,
   recordPledgeReceipt, recordPledgeReleasePayment, requestPledgeRelease, startPledgeCollection, startPledgeDelivery,
 } from '@mmgc/funding';
+import { getAiProvider } from '@mmgc/ai';
 import { ValidationError } from '@mmgc/platform';
+import { getFilesS3 } from '@/server/documents';
 import type { ActionState } from '@/lib/action-state';
 import { gatedAction, str } from '@/server/action';
 
@@ -258,4 +261,12 @@ export async function sendPledgeComplaintAction(_p: ActionState, fd: FormData): 
 }
 export async function resolvePledgeComplaintAction(_p: ActionState, fd: FormData): Promise<ActionState> {
   return run(fd, 'pledges.notice.decide', 'pledge.complaintResolve', (u, db) => resolvePledgeComplaint(db, u.actor, { complaintId: str(fd, 'complaintId'), resolution: str(fd, 'resolution') }));
+}
+
+/** B2d: the AI reads the stored receipt photo (pledging.operations.aiReadReceipts); suggestions only — nothing is saved. */
+export async function readPledgeReceiptAction(pledgeId: string, fileKey: string): Promise<ActionState<PledgeReceiptSuggestion>> {
+  return gatedAction<PledgeReceiptSuggestion>({ permission: 'pledges.manage', idempotency: false }, async (u, db) => {
+    const data = await readPledgeReceipt(db, await getFilesS3(), u.actor, { pledgeId, fileKey }, getAiProvider(db) as unknown as PledgeReceiptReader | null);
+    return { data };
+  });
 }

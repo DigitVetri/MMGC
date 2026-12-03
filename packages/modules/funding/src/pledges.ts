@@ -1152,7 +1152,7 @@ export async function confirmPrincipalChangeInTx(
   return { transactionId: t.transactionId };
 }
 
-export { accrueOne as accruePledgeTo, bankAccountCode as pledgeBankAccount, event as pledgeEvent, item as pledgeItem, lockPledge };
+export { accrueOne as accruePledgeTo, interestPaidToPayable as pledgeInterestPaid, bankAccountCode as pledgeBankAccount, event as pledgeEvent, item as pledgeItem, lockPledge };
 
 // ------------------------------------------------------------------------------------------- notices and margin calls
 

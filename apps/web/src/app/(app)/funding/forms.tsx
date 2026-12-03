@@ -10,7 +10,7 @@ import { IDEMPOTENCY_FIELD, newIdempotencyKey } from '@/lib/idempotency';
 import {
   addInstitutionBranchAction, addIpmAccountAction, applyIpmChangeAction, createIpmMemberAction, cutIpmLimitsAction, decideRateCardAction,
   institutionDecisionAction, proposeInstitutionAction, proposeRateCardAction, raiseIpmChangeAction, retireIpmAccountAction, setIpmMemberFilesAction,
-  stopIpmMemberAction, verifyIpmAccountAction, verifyIpmKycAction,
+  stopIpmMemberAction, verifyIpmAccountAction, verifyIpmKycAction, answerIpmStatementAction, markIpmStatementSentAction,
 } from './actions';
 
 type Action = (p: ActionState, fd: FormData) => Promise<ActionState>;
@@ -39,7 +39,7 @@ const Reason = ({ id, label }: { id: string; label: string }) => (
 );
 
 /** Uploads one file of a member or a pledge; on success its key goes with the form as `name`. */
-export function UploadField({ owner, name, label, inputId }: { owner: { memberId: string } | { pledgeId: string; opening?: 'true' }; name: string; label: string; inputId: string }) {
+export function UploadField({ owner, name, label, inputId, onSaved }: { owner: { memberId: string } | { pledgeId: string; opening?: 'true' }; name: string; label: string; inputId: string; onSaved?: (key: string) => void }) {
   const t = useTranslations('funding.files');
   const [state, setState] = useState<{ kind: 'idle' | 'uploading' } | { kind: 'saved'; key: string } | { kind: 'error'; message: string }>({ kind: 'idle' });
   const onChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -54,6 +54,7 @@ export function UploadField({ owner, name, label, inputId }: { owner: { memberId
       const res = await fetch('pledgeId' in owner ? '/funding/files?for=pledge' : '/funding/files', { method: 'POST', body, credentials: 'same-origin' });
       const j = (await res.json().catch(() => null)) as { ok?: boolean; fileKey?: string; message?: string } | null;
       setState(res.ok && j?.ok && j.fileKey ? { kind: 'saved', key: j.fileKey } : { kind: 'error', message: j?.message ?? t('failed') });
+      if (res.ok && j?.ok && j.fileKey) onSaved?.(j.fileKey);
     } catch {
       setState({ kind: 'error', message: t('failed') });
     }
@@ -328,5 +329,32 @@ export function DecideRateCardForm({ institutionId, rateCardId }: { institutionI
         <Field label={t('rejectReason')} htmlFor={`rr-${rateCardId}`}><Input id={`rr-${rateCardId}`} name="reason" maxLength={1000} /></Field>
       </ActionForm>
     </div>
+  );
+}
+
+// ------------------------------------------------------------------- B2d member statements
+
+export function StatementSentForm({ memberId, statementId }: { memberId: string; statementId: string }) {
+  const t = useTranslations('funding.statement');
+  return <ActionForm action={markIpmStatementSentAction} hidden={{ memberId, statementId }} submit={t('markSent')} variant="secondary" />;
+}
+
+export function StatementAnswerForm({ memberId, statementId }: { memberId: string; statementId: string }) {
+  const t = useTranslations('funding.statement');
+  const [outcome, setOutcome] = useState<'CONFIRMED' | 'DISPUTED'>('CONFIRMED');
+  return (
+    <ActionForm action={answerIpmStatementAction} hidden={{ memberId, statementId, outcome }} submit={t(outcome === 'CONFIRMED' ? 'saveSigned' : 'saveDispute')} variant={outcome === 'CONFIRMED' ? 'primary' : 'danger'}>
+      <fieldset className="flex flex-wrap gap-4">
+        <legend className="sr-only">{t('answer')}</legend>
+        {(['CONFIRMED', 'DISPUTED'] as const).map((o) => (
+          <label key={o} className="flex min-h-11 items-center gap-2 text-sm">
+            <input type="radio" name={`answer-${statementId}`} value={o} checked={outcome === o} onChange={() => setOutcome(o)} className="size-5" /> {t(`outcome_${o}`)}
+          </label>
+        ))}
+      </fieldset>
+      {outcome === 'CONFIRMED'
+        ? <UploadField owner={{ memberId }} name="signedFileKey" label={t('signedCopy')} inputId={`st-file-${statementId}`} />
+        : <Field label={t('disputeNote')} htmlFor={`st-note-${statementId}`}><Textarea id={`st-note-${statementId}`} name="note" rows={2} minLength={3} maxLength={1000} required /></Field>}
+    </ActionForm>
   );
 }

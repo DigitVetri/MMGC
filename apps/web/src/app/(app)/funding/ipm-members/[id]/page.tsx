@@ -4,13 +4,14 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { getFormatter, getTranslations } from 'next-intl/server';
 import { formatINR } from '@mmgc/domain';
-import { getIpmMember, type IpmMemberDetail } from '@mmgc/funding';
+import { getIpmMember, listIpmStatements, type IpmMemberDetail } from '@mmgc/funding';
 import { NotFoundError, getSetting } from '@mmgc/platform';
 import { Badge, PageHeader } from '@mmgc/ui';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
 import {
-  AddAccountForm, ApplyChangeForm, CutLimitsForm, MemberFilesForm, RaiseChangeForm, RetireAccountForm, StopMemberForm, VerifyAccountForm, VerifyKycForm,
+  AddAccountForm, ApplyChangeForm, CutLimitsForm, MemberFilesForm, RaiseChangeForm, RetireAccountForm, StatementAnswerForm, StatementSentForm, StopMemberForm, VerifyAccountForm,
+  VerifyKycForm,
 } from '../../forms';
 
 export const dynamic = 'force-dynamic';
@@ -34,6 +35,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   const toApply = m.requests.find((r) => r.status === 'COMPLETED' && !r.applied && m.requests.indexOf(r) === 0);
   const open = m.requests.find((r) => r.status === 'PENDING' || r.status === 'RETURNED');
   const file = (q: string) => `/funding/files?member=${m.id}&${q}`;
+  const statements = await listIpmStatements(db, user.actor, m.id);
   return (
     <div className="mx-auto max-w-5xl space-y-4">
       <PageHeader title={`${m.ref} · ${m.fullName}`} subtitle={t('member.subtitle')} />
@@ -108,6 +110,28 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
           </ul>
         )}
         {m.can.manage && m.status !== 'STOPPED' && <details><summary className="cursor-pointer text-sm font-medium">{t('member.addAccountTitle')}</summary><div className="pt-3"><AddAccountForm memberId={m.id} holder={m.fullName} /></div></details>}
+      </section>
+
+      <section id="statements" className={card}>
+        <h2 className="text-base font-semibold">{t('statement.title')}</h2>
+        <p className="text-xs text-muted">{t('statement.hint')}</p>
+        {statements.length === 0 ? <p className="text-sm text-muted">{t('statement.none')}</p> : (
+          <ul className="space-y-3 text-sm">
+            {statements.map((st) => (
+              <li key={st.id} className="space-y-2 border-t border-line pt-2">
+                <p>
+                  <Link className={link} href={`/funding/ipm-members/${m.id}/statements/${st.id}`}>{t('statement.period', { from: st.periodFrom, to: st.periodTo })}</Link>
+                  {' · '}{t('statement.pledges', { n: st.lines.length })} · {formatINR(st.totalPaise)}{' '}
+                  <Badge tone={st.status === 'CONFIRMED' ? 'ok' : st.status === 'DISPUTED' ? 'danger' : 'warn'}>{t(`statement.status_${st.status}`)}</Badge>
+                </p>
+                {st.signedFileKey && <p><a className={link} href={file(`kind=statement&statement=${st.id}`)} target="_blank" rel="noreferrer">{t('statement.viewSigned')}</a></p>}
+                {st.note && <p className="text-muted">{st.note}</p>}
+                {st.status === 'TO_SEND' && m.can.manage && <StatementSentForm memberId={m.id} statementId={st.id} />}
+                {st.status === 'SENT' && m.can.manage && <StatementAnswerForm memberId={m.id} statementId={st.id} />}
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
 
       {m.can.stop && m.status !== 'STOPPED' && (

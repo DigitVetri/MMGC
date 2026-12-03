@@ -10,12 +10,17 @@ export const DOCUMENT_SCHEMAS = {
     label: 'gold loan receipt of another lender',
     fields: ['lenderName', 'lenderLoanNo', 'loanDate', 'grossWeightGrams', 'netWeightGrams', 'itemCount', 'loanAmountRupees', 'closingAmountRupees'],
   },
+  /** Stage 7: the receipt a bank / NBFC gives for gold MMGC pledges with it (DV 7.104 fields). */
+  PLEDGE_RECEIPT: {
+    label: 'gold loan receipt a bank or NBFC issued for pledged gold',
+    fields: ['institutionName', 'pledgeNo', 'receiptDate', 'dueDate', 'amountRupees', 'ratePercentPerYear', 'chargesRupees', 'grossWeightGrams', 'netWeightGrams', 'itemCount', 'valuationRupees', 'nameOnReceipt'],
+  },
 } as const satisfies Record<string, { label: string; fields: readonly string[] }>;
 export type DocumentSchemaName = keyof typeof DOCUMENT_SCHEMAS;
 export const DOCUMENT_SCHEMA_NAMES = Object.keys(DOCUMENT_SCHEMAS) as DocumentSchemaName[];
 
 /** Why the document is being read (shapes the instruction; never changes what is returned). */
-export type DocumentReadPurpose = 'REGISTRATION' | 'DOCUMENT_UPLOAD' | 'LENDER_RECEIPT';
+export type DocumentReadPurpose = 'REGISTRATION' | 'DOCUMENT_UPLOAD' | 'LENDER_RECEIPT' | 'PLEDGE_RECEIPT';
 
 export interface AiImage {
   mediaType: 'image/jpeg' | 'image/png' | 'image/webp' | 'application/pdf';

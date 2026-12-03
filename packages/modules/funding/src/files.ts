@@ -1,7 +1,7 @@
 // Stage 7 · A — an IPM member's files (KYC, signed agreement, bank-account proof): stored under ipm-members/<memberId>/
 // (type sniffed, photo metadata stripped), served only through the app to people with ipm.view in the member's branch.
 import { randomUUID } from 'node:crypto';
-import { and, eq, ipmMemberAccounts, ipmMembers, pledgeInterestPayments, pledgeNotices, pledgeOpenings, pledgeRenewals, pledges, type DbOrTx } from '@mmgc/db';
+import { and, eq, ipmMemberAccounts, ipmMemberStatements, ipmMembers, pledgeInterestPayments, pledgeNotices, pledgeOpenings, pledgeRenewals, pledges, type DbOrTx } from '@mmgc/db';
 import { stripPhotoMetadata } from '@mmgc/lending';
 import { NotFoundError, ValidationError, assertCan, can, filesBucket, putObject, sniffDocumentMime, type Actor } from '@mmgc/platform';
 import { z } from 'zod';
@@ -30,7 +30,8 @@ export async function storeIpmMemberFile(db: DbOrTx, s3: S3Client, actor: Actor,
   return { fileKey };
 }
 
-export type IpmFileRef = { memberId: string; kind: 'kyc'; n: number } | { memberId: string; kind: 'agreement' } | { memberId: string; kind: 'account'; accountId: string };
+export type IpmFileRef = { memberId: string; kind: 'kyc'; n: number } | { memberId: string; kind: 'agreement' } | { memberId: string; kind: 'account'; accountId: string }
+  | { memberId: string; kind: 'statement'; statementId: string };
 
 /** ipm.view — where one of a member's files is (NotFound outside the actor's branch scope). */
 export async function locateIpmMemberFile(db: DbOrTx, actor: Actor, ref: IpmFileRef): Promise<{ s3Key: string; mime: string; fileName: string }> {
@@ -41,7 +42,13 @@ export async function locateIpmMemberFile(db: DbOrTx, actor: Actor, ref: IpmFile
   let key: string | null = null;
   if (ref.kind === 'kyc') key = m.kycFileKeys[ref.n - 1] ?? null;
   else if (ref.kind === 'agreement') key = m.agreementFileKey;
-  else if (z.uuid().safeParse(ref.accountId).success) {
+  else if (ref.kind === 'statement') {
+    // B2d: the member's signed copy of a statement.
+    if (z.uuid().safeParse(ref.statementId).success) {
+      const [st] = await db.select({ key: ipmMemberStatements.signedFileKey, memberId: ipmMemberStatements.memberId }).from(ipmMemberStatements).where(eq(ipmMemberStatements.id, ref.statementId));
+      key = st?.memberId === m.id ? st.key : null;
+    }
+  } else if (z.uuid().safeParse(ref.accountId).success) {
     const [a] = await db.select({ key: ipmMemberAccounts.proofFileKey, memberId: ipmMemberAccounts.memberId }).from(ipmMemberAccounts).where(eq(ipmMemberAccounts.id, ref.accountId));
     key = a?.memberId === m.id ? a.key : null;
   }

@@ -5,6 +5,7 @@ import { redirect } from 'next/navigation';
 import { getTranslations } from 'next-intl/server';
 import { parseRupees } from '@mmgc/domain';
 import {
+  answerIpmStatement, markIpmStatementSent,
   addInstitutionBranch, addIpmMemberAccount, applyIpmMemberChange, approveInstitution, createIpmMember, cutIpmMemberLimits, decideRateCard,
   flagInstitution, proposeInstitution, proposeRateCard, raiseIpmMemberChange, restartInstitution, retireIpmMemberAccount, setIpmMemberFiles,
   stopInstitution, stopIpmMember, verifyIpmMemberAccount, verifyIpmMemberKyc,
@@ -194,5 +195,27 @@ export async function decideRateCardAction(_p: ActionState, fd: FormData): Promi
     await decideRateCard(db, u.actor, { rateCardId: str(fd, 'rateCardId'), decision, reason: opt(fd, 'reason') });
     revalidatePath(institutionPath(str(fd, 'institutionId')));
     return { message: (await getTranslations('funding.institution'))(decision === 'APPROVE' ? 'cardApproved' : 'cardRejected') };
+  });
+}
+
+// ------------------------------------------------------------------- B2d member statements (DV 7.037 / 7.039)
+
+export async function markIpmStatementSentAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: 'ipm.manage', idempotency: { form: fd, action: 'ipm.statementSent' } }, async (u, db) => {
+    await markIpmStatementSent(db, u.actor, { statementId: str(fd, 'statementId') });
+    revalidatePath(memberPath(str(fd, 'memberId')));
+    return { message: (await getTranslations('funding.statement'))('sentDone') };
+  });
+}
+
+export async function answerIpmStatementAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: 'ipm.manage', idempotency: { form: fd, action: 'ipm.statementAnswer' } }, async (u, db) => {
+    const statementId = str(fd, 'statementId');
+    const input = str(fd, 'outcome') === 'DISPUTED'
+      ? { statementId, outcome: 'DISPUTED' as const, note: str(fd, 'note') }
+      : { statementId, outcome: 'CONFIRMED' as const, signedFileKey: str(fd, 'signedFileKey'), note: opt(fd, 'note') ?? undefined };
+    await answerIpmStatement(db, u.actor, input);
+    revalidatePath(memberPath(str(fd, 'memberId')));
+    return { message: (await getTranslations('funding.statement'))('answered') };
   });
 }

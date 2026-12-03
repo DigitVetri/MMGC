@@ -3,6 +3,7 @@
 // the person who takes it; the services check every rule again.
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { getAiProvider } from '@mmgc/ai';
 import { getTranslations } from 'next-intl/server';
 import { formatINR } from '@mmgc/domain';
 import { getPledge, istToday } from '@mmgc/funding';
@@ -34,6 +35,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   const a = user.actor;
   const rule = ((await getSetting(db, 'custody.runnerLocation').catch(() => null)) as { whenUnavailable?: 'REFUSE' | 'ALLOW_WITH_REASON_AND_ALERT' } | null)?.whenUnavailable ?? null;
   const today = istToday();
+  const aiRead = (await getSetting(db, 'pledging.operations')).aiReadReceipts && getAiProvider(db) !== null;
   const name = (sid: string | null | undefined) => (sid ? d.people[sid] ?? '' : '');
   const staff = d.staff.map((s) => ({ id: s.id, label: s.name }));
   const accounts = d.bankAccounts.map((b) => ({ id: b.id, label: b.name }));
@@ -118,7 +120,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
           )}
           {d.needsMd && <Alert tone="warn">{t('pledge.needsMd')}</Alert>}
           {d.needsMd && can(a, 'pledges.gap.accept') && <AcceptGapForm pledgeId={p.id} />}
-          {p.status === 'DELIVERING' && !p.receiptConfirmedBy && can(a, 'pledges.manage') && <ReceiptForm pledgeId={p.id} memberName={d.member.name} />}
+          {p.status === 'DELIVERING' && !p.receiptConfirmedBy && can(a, 'pledges.manage') && <ReceiptForm pledgeId={p.id} memberName={d.member.name} ai={aiRead} />}
           {p.receiptRecordedBy && !p.receiptConfirmedBy && !d.needsMd && can(a, 'pledges.receipt.confirm') && <ConfirmReceiptForm pledgeId={p.id} />}
         </section>
       ) : null}

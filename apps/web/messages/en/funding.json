@@ -32,7 +32,10 @@
     "pledgeComplaint": "A jewel came back missing or damaged from pledge {ref} (lot {lotNo}): the lot is frozen",
     "pledgeComplaintLetter": "Approve the complaint letter for pledge {ref} (lot {lotNo})",
     "pledgeComplaintToSend": "Send the approved complaint letter for pledge {ref} to the institution",
-    "pledgeComplaintToResolve": "Record how the complaint on pledge {ref} ended"
+    "pledgeComplaintToResolve": "Record how the complaint on pledge {ref} ended",
+    "ipmStatementToSend": "Send IPM member {ref} the statement of pledges in their name (to {date})",
+    "ipmStatementToConfirm": "Get IPM member {ref}'s signed statement (to {date}) back",
+    "ipmStatementDisputed": "IPM member {ref} disputes the statement of pledges in their name (to {date})"
   },
   "files": {
     "failed": "The file could not be saved. Try again.",
@@ -110,7 +113,15 @@
     "ohDays": "Remind the OH (days before)",
     "mdDays": "Remind the MDs (days before)",
     "planDays": "The Banker marks renew / release (days before)",
-    "marginCallDays": "MMGC's deadline for a margin call (days; the institution's if sooner)"
+    "marginCallDays": "MMGC's deadline for a margin call (days; the institution's if sooner)",
+    "opsTitle": "Pledge statements and AI receipt read",
+    "memberStatement": "IPM member statement",
+    "memberStatement_MONTHLY": "Monthly",
+    "memberStatement_QUARTERLY": "Quarterly",
+    "memberStatement_OFF": "Not sent",
+    "aiReadReceipts": "AI reads pledge receipts",
+    "aiReadReceipts_true": "On (the Banker checks every figure)",
+    "aiReadReceipts_false": "Off (staff type every figure)"
   },
   "members": {
     "title": "IPM members",
@@ -598,7 +609,13 @@
     "complaintDo_approve": "Approve the letter",
     "complaintDo_send": "Letter sent",
     "complaintDo_resolve": "Record how it ended",
-    "sentOn": "Sent on"
+    "sentOn": "Sent on",
+    "aiRead": "Read the receipt with AI",
+    "aiReading": "Reading…",
+    "aiDone": "Filled from the receipt. Check every figure against the receipt before saving.",
+    "aiCheck": "AI not sure: check this",
+    "aiNotRead": "AI could not read this: type it",
+    "aiFailed": "The AI could not read this receipt. Type the figures."
   },
   "pledgeSummary": {
     "title": "Pledge",
@@ -674,5 +691,48 @@
     "rejectedBecause": "Rejected: {reason}",
     "openPledge": "Open pledge {ref}",
     "done": "Done."
+  },
+  "statement": {
+    "title": "Statements of pledges in this member's name",
+    "hint": "Each month the member gets the list of pledges in their name on WhatsApp and signs it (DigitalVetri default; MDs can change it in Settings). A dispute goes to the MDs.",
+    "none": "No statement yet.",
+    "period": "{from} to {to}",
+    "pledges": "{n, plural, one {# pledge} other {# pledges}}",
+    "status_TO_SEND": "to send",
+    "status_SENT": "sent — waiting for the signed copy",
+    "status_CONFIRMED": "signed by the member",
+    "status_DISPUTED": "disputed",
+    "viewSigned": "Signed copy",
+    "markSent": "Sent to the member",
+    "sentDone": "Marked as sent.",
+    "answer": "The member's answer",
+    "outcome_CONFIRMED": "Signed and returned",
+    "outcome_DISPUTED": "Disputes it",
+    "signedCopy": "Signed copy (photo or PDF)",
+    "disputeNote": "What the member disputes",
+    "saveSigned": "Save the signed copy",
+    "saveDispute": "Record the dispute (MDs told)",
+    "answered": "Saved.",
+    "printTitle": "Statement of pledges · {ref}",
+    "back": "Back to the member",
+    "sendWhatsApp": "Send on WhatsApp",
+    "printIntro": "Gold loans taken in the name of {name} ({ref}) for MMGC, as on {to} (period {from} to {to}):",
+    "colInstitution": "Institution",
+    "colNo": "Pledge no.",
+    "colDate": "Date",
+    "colAmount": "Amount",
+    "colDue": "Due date",
+    "colStatus": "Status",
+    "line_OPEN": "Running",
+    "line_RELEASED": "Released",
+    "total": "Total running",
+    "printConfirm": "I confirm that these pledges were taken in my name on behalf of MMGC, and that I hold no claim on the gold or the money.",
+    "memberSign": "Signature of {name}",
+    "signDate": "Date",
+    "waHello": "Dear {name},",
+    "waIntro": "Gold loans in your name for MMGC, as on {to}:",
+    "waDue": "due {date}",
+    "waTotal": "Total: {total}",
+    "waAsk": "Please check and sign the printed statement when we bring it. Tell us at once if anything is not right."
   }
 }
