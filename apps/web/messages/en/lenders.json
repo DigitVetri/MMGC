@@ -88,5 +88,7 @@
     "retire": "Retire",
     "retireConfirm": "Yes, retire it",
     "retireReason": "Reason"
-  }
+  },
+  "notFound": "This lender was not found.",
+  "backToList": "Back to lenders"
 }

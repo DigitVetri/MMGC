@@ -87,10 +87,13 @@ describe('track D funded takeover', () => {
 
   it('funding → two repayments → delivery on two phones → closed', async () => {
     const w = await collectedTakeover('FD-1');
+    // A charge (test settings: 1 % + 18 % GST = ₹505 + ₹90.90) is refused until its billing is built — never dropped silently.
+    await expect(startFunding(t.db, ops.actor, { takeoverId: w.takeoverId, newLenderId: w.newLenderId, expectedPaise: '5050000', expectedOn: addDays(todayIST(), 2) }))
+      .rejects.toThrow('funding charge is not built');
+    await updateSetting(t.db, md.actor, 'takeoverFunding.charge', { charge: { kind: 'NONE' }, gstBps: 0 }, 'test');
     const { fundingId } = await startFunding(t.db, ops.actor, { takeoverId: w.takeoverId, newLenderId: w.newLenderId, expectedPaise: '5050000', expectedOn: addDays(todayIST(), 2) });
-    // 1 % of 5 050 000 = 50 500; GST 18 % = 9 090; the customer pays both.
     const [f0] = await t.db.select().from(takeoverFundings).where(eq(takeoverFundings.id, fundingId));
-    expect(f0!.chargeSnapshot).toMatchObject({ chargePaise: '50500', gstPaise: '9090' });
+    expect(f0!.chargeSnapshot).toMatchObject({ chargePaise: '0', gstPaise: '0' });
     // Commitment required (ALWAYS) — the delivery is refused before it and before the repayment.
     await expect(handOverToNewLender(t.db, runner.actor, { fundingId, receiverStaffId: receiver.id, geo: { status: 'OK', lat: 11.66, lng: 78.15, accuracyM: 10 } })).rejects.toThrow();
     await recordCommitment(t.db, ops.actor, { fundingId, documentId: await proof(w.customerId) });

@@ -16,7 +16,8 @@ test('Operations starts a gold loan: customer by CID (never in the URL), complet
   await expect(page.getByRole('heading', { level: 1, name: 'What does the customer want?' })).toBeVisible();
   // Stage 3b: the nav also has "Top-up eligible" — the start screen's own entry.
   await expect(page.getByRole('link', { name: 'Top-up', exact: true })).toBeVisible();
-  await expect(page.getByText('Stage 5')).toBeVisible();
+  // Stage 5 is built: the takeover entry is a real link now (no "Stage 5" placeholder).
+  await expect(page.getByRole('link', { name: /Takeover from another lender/ })).toHaveAttribute('href', '/takeovers/new');
   await page.getByRole('link', { name: /Gold loan/ }).click();
   // Registering a new customer comes back to the journey (a same-site `next`, never personal data).
   await expect(page.getByRole('link', { name: 'Register a new customer' })).toHaveAttribute('href', '/customers/new?next=%2Floans%2Fnew%3Fservice%3Dgold');
