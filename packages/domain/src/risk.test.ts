@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { COLLECTION_LIST_DV, LTV_BAND_PRESETS, bandMove, collectionListSchema, customerLtv, ltvBandsSchemaV2, owedFor, riskBandOf, promiseVerdict, ageLoan, ageingBucketOf, workingDayOnOrBefore, reminderKindsOn, REMINDERS_SCHEDULE_DV, unknownTemplateFields, renderTemplate, upiLink, collectionPromisesSchema, collectionOutcomesSchema, COLLECTION_PROMISES_DV, riskScores, stressTest, topBandOf, valueForLtv } from './risk';
-import { nextStepOf, recoveryProcessSchema, reservePricePaise, valuersNeeded } from './recovery';
+import { applyProceeds, nextStepOf, recoveryProcessSchema, reservePricePaise, valuersNeeded } from './recovery';
 import { addDays } from './dates';
 import { belowCure, cureLtvBps, extensionAllowed, marginCallRequirement, marginCallTriggered } from './margin-calls';
 import { waiverProblems, waiverRequestDataSchema } from './waivers';
@@ -193,5 +193,16 @@ describe('recovery process (6.150–6.166)', () => {
     expect(nextStepOf(p, [{ doneOn: 'a' }, { doneOn: 'b' }, { doneOn: 'c' }], addDays)).toBeNull();
     expect(reservePricePaise([12_000_000n, 11_000_050n], 9000)).toBe(9_900_100n); // 90 % of ₹1,10,000.50 = ₹99,000.45 → ₹99,001
     expect(valuersNeeded({ valuers: 'BOTH', reservePriceBps: 9000 })).toEqual(['APPRAISER', 'INDEPENDENT']);
+  });
+});
+
+describe('recovery sale proceeds (6.181)', () => {
+  const owed = { interestPaise: 500n, penalPaise: 100n, principalPaise: 10_000n };
+  it('covering the dues: all settled, the rest is surplus', () => {
+    expect(applyProceeds(11_000n, owed, 'PRINCIPAL_INTEREST_PENAL')).toEqual({ split: owed, surplusPaise: 400n, shortfallPaise: 0n });
+  });
+  it('short: applied in the chosen order', () => {
+    expect(applyProceeds(550n, owed, 'PENAL_INTEREST_PRINCIPAL')).toEqual({ split: { penalPaise: 100n, interestPaise: 450n, principalPaise: 0n }, surplusPaise: 0n, shortfallPaise: 10_050n });
+    expect(applyProceeds(10_200n, owed, 'PRINCIPAL_INTEREST_PENAL')).toEqual({ split: { principalPaise: 10_000n, interestPaise: 200n, penalPaise: 0n }, surplusPaise: 0n, shortfallPaise: 400n });
   });
 });

@@ -128,7 +128,7 @@ describe('closing by hand (I5)', () => {
         // D: the end-of-day unsent notice.
         'reminders.unsent',
         // E1: the margin-call deadline-near and lapsed notices.
-        'collection.marginNear', 'collection.marginLapsed',
+        'collection.marginNear', 'collection.marginLapsed', 'collection.recoveryShortfall',
       ].sort());
     const mention = await createActionItem(t.db, { kind: 'customer360.mention', assigneeStaffId: ops.id, entityType: 'customer', entityId: null });
     expect(await completeActionItem(t.db, ops.actor, mention!.id)).toBe(true);

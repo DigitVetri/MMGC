@@ -1,10 +1,11 @@
 'use client';
 // Stage 6 · E2: open a recovery case; record a step; record a valuation.
+import { useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { Alert, Button, Field, Input, Select, Textarea } from '@mmgc/ui';
 import { useFormAction } from '@/components/use-form-action';
 import { IDLE, type ActionState } from '@/lib/action-state';
-import { approveRecoverySaleAction, openRecoveryCaseAction, recordRecoveryStepAction, recordRecoveryValuationAction } from './actions';
+import { approveRecoverySaleAction, openRecoveryCaseAction, recordRecoverySaleAction, recordRecoveryStepAction, recordRecoveryValuationAction } from './actions';
 
 function useForm(action: typeof openRecoveryCaseAction) {
   const f = useFormAction(action, IDLE as ActionState);
@@ -106,6 +107,54 @@ export function ApproveSaleForm({ caseId }: { caseId: string }) {
       <Field label={t('note')} htmlFor="ra-note"><Textarea id="ra-note" name="note" rows={2} maxLength={1000} /></Field>
       {f.banner}
       <Button type="submit" variant="danger" disabled={f.pending}>{t('approveSale')}</Button>
+    </form>
+  );
+}
+
+export function RecoverySaleForm({ caseId, methods, minBidders, connectedAllowed, accounts }: {
+  caseId: string; methods: string[]; minBidders: number; connectedAllowed: boolean; accounts: { id: string; name: string }[];
+}) {
+  const t = useTranslations('recovery.sale');
+  const f = useForm(recordRecoverySaleAction);
+  const [method, setMethod] = useState(methods.length === 1 ? methods[0]! : '');
+  if (f.state.status === 'ok') return <Alert tone="ok">{f.state.message}</Alert>;
+  const outside = method !== '' && method !== 'OWN_STOCK';
+  return (
+    <form method="post" onSubmit={f.onSubmit} className="space-y-3">
+      <input type="hidden" name="caseId" value={caseId} />
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label={t('method')} htmlFor="sl-method" error={f.err('method')}>
+          <Select id="sl-method" name="method" required value={method} onChange={(e) => setMethod(e.target.value)}>
+            <option value="" disabled>{t('choose')}</option>
+            {methods.map((m) => <option key={m} value={m}>{t(`methods.${m}`)}</option>)}
+          </Select>
+        </Field>
+        <Field label={t('price')} htmlFor="sl-price" error={f.err('price')}><Input id="sl-price" name="price" inputMode="decimal" required /></Field>
+        {outside && (
+          <>
+            <Field label={t('buyerName')} htmlFor="sl-buyer" error={f.err('buyerName')}><Input id="sl-buyer" name="buyerName" required minLength={3} maxLength={120} /></Field>
+            <Field label={t('buyerIdRef')} htmlFor="sl-buyer-id"><Input id="sl-buyer-id" name="buyerIdRef" maxLength={60} /></Field>
+            <Field label={t('buyerPhone')} htmlFor="sl-buyer-phone"><Input id="sl-buyer-phone" name="buyerPhone" inputMode="tel" maxLength={20} /></Field>
+            <Field label={t('bidders', { min: minBidders })} htmlFor="sl-bidders" error={f.err('bidders')}><Input id="sl-bidders" name="bidders" type="number" min={minBidders} max={500} required /></Field>
+            <Field label={t('account')} htmlFor="sl-account" error={f.err('proceedsAccountId')}>
+              <Select id="sl-account" name="proceedsAccountId" required defaultValue="">
+                <option value="" disabled>{t('choose')}</option>
+                {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+              </Select>
+            </Field>
+            <Field label={t('reference')} htmlFor="sl-ref"><Input id="sl-ref" name="reference" maxLength={120} /></Field>
+          </>
+        )}
+      </div>
+      {outside && (
+        <label className="flex min-h-11 items-center gap-2 text-sm">
+          <input type="checkbox" name="connectedBuyer" /> {connectedAllowed ? t('connected') : t('connectedNever')}
+        </label>
+      )}
+      <Field label={t('note')} htmlFor="sl-note"><Textarea id="sl-note" name="note" rows={2} maxLength={1000} /></Field>
+      <p className="text-xs text-muted">{t('warning')}</p>
+      {f.banner}
+      <Button type="submit" variant="danger" disabled={f.pending}>{t('submit')}</Button>
     </form>
   );
 }

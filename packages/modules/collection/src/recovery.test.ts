@@ -2,14 +2,14 @@
 // scope takes in the customer's other loans; steps in order, not too soon, notices with their delivery (the DB checks the
 // order and the days too); the valuation before its step; the sale waits for E2b; a redeemed loan closes its case.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { actionItems, eq, recoveryCases, sql } from '@mmgc/db';
+import { actionItems, customerCreditEntries, eq, goldLots, loans, recoveryCases, recoverySales, sql } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { addDays, todayIST } from '@mmgc/domain';
-import { bookedLoan, setupPaymentsWorld, type PaymentsWorld } from '@mmgc/lending/testing/payments-world';
+import { bookedLoan, engineVsLedger, setupPaymentsWorld, trialBalanceZero, type PaymentsWorld } from '@mmgc/lending/testing/payments-world';
 import { ConflictError, ForbiddenError, ValidationError, updateSetting } from '@mmgc/platform';
 import { makeStaff, type TestStaff } from '@mmgc/platform/testing';
 import {
-  approveRecoverySale, listRecoveryCases, liveRecoveryCaseOf, openRecoveryCase, recordRecoveryStep, recordRecoveryValuation, recoveryCaseDetail, runRecoveryWatch,
+  approveRecoverySale, listRecoveryCases, recordRecoverySale, liveRecoveryCaseOf, openRecoveryCase, recordRecoveryStep, recordRecoveryValuation, recoveryCaseDetail, runRecoveryWatch,
 } from './recovery';
 
 let t: TestDb;
@@ -32,7 +32,7 @@ afterAll(async () => { await t.drop(); });
 describe('recovery cases (PDF §10.1 step 8)', () => {
   it('refused until every recovery rule is set', async () => {
     await expect(openRecoveryCase(t.db, w.oh.actor, { loanId: a, reason: 'Unpaid a year' })).rejects.toThrow(/recovery\.process/);
-    await updateSetting(t.db, w.md.actor, 'recovery.process', { steps: [s('FIRST_NOTICE'), s('FINAL_NOTICE', 15), s('VALUATION'), s('MD_APPROVAL'), s('SALE', 7), s('CLOSE')] });
+    await updateSetting(t.db, w.md.actor, 'recovery.process', { steps: [s('FIRST_NOTICE'), s('FINAL_NOTICE', 15), s('VALUATION'), s('MD_APPROVAL'), s('SALE'), s('CLOSE')] });
     await updateSetting(t.db, w.md.actor, 'recovery.opening', { by: 'OH', scope: 'ALL_LOANS' });
     await updateSetting(t.db, w.md.actor, 'recovery.noticeDelivery', ['REGISTERED_POST_AD', 'WHATSAPP']);
     await updateSetting(t.db, w.md.actor, 'recovery.valuation', { valuers: 'BOTH', reservePriceBps: 9000 });
@@ -101,5 +101,66 @@ describe('recovery cases (PDF §10.1 step 8)', () => {
     await expect(t.db.execute(sql`UPDATE recovery_cases SET reason = 'x' WHERE id = ${cb!.id}`)).rejects.toMatchObject({ cause: { message: expect.stringMatching(/does not change/) } });
     const open = (await t.db.select().from(actionItems).where(eq(actionItems.kind, 'collection.recoveryStep'))).filter((i) => !i.doneAt && i.entityId === cb!.id);
     expect(open).toHaveLength(0);
+  });
+
+  it('the sale: refused outside the rules; at ₹2,00,000 it closes the loan, holds the surplus as credit, the gold leaves the loan', async () => {
+    const [c] = (await listRecoveryCases(t.db, w.md.actor, { live: true })).filter((x) => x.loanId === a);
+    const base = { caseId: c!.id, method: 'AUCTION', buyerName: 'R. Jewellers', connectedBuyer: false, bidders: 3, pricePaise: '20000000', proceedsAccountId: w.bankAccountId };
+    await expect(recordRecoverySale(t.db, w.oh.actor, base)).rejects.toThrow(/in Settings/);
+    await updateSetting(t.db, w.md.actor, 'recovery.saleRules', { methods: ['AUCTION', 'OWN_STOCK'], minBidders: 3, connectedBuyers: 'NEVER' });
+    await updateSetting(t.db, w.md.actor, 'recovery.proceedsOrder', 'PENAL_INTEREST_PRINCIPAL');
+    await updateSetting(t.db, w.md.actor, 'recovery.afterSale', { surplusRefundDays: 7, shortfall: 'MD_DECIDES' });
+    await expect(recordRecoverySale(t.db, w.oh.actor, { ...base, method: 'QUOTES' })).rejects.toThrow(/do not allow/);
+    await expect(recordRecoverySale(t.db, w.oh.actor, { ...base, bidders: 2 })).rejects.toThrow(/At least 3/);
+    await expect(recordRecoverySale(t.db, w.oh.actor, { ...base, connectedBuyer: true })).rejects.toThrow(/may not buy/);
+    await expect(recordRecoverySale(t.db, w.oh.actor, { ...base, pricePaise: '8549900' })).rejects.toThrow(/reserve price/);
+    const r = await recordRecoverySale(t.db, w.oh.actor, base);
+    expect(r.closed).toBe(true);
+    expect(r.shortfallPaise).toBe(0n);
+    expect(r.split.principalPaise).toBe(9_000_000n);
+    expect(r.split.principalPaise + r.split.interestPaise + r.split.penalPaise + r.surplusPaise).toBe(20_000_000n);
+    const [l] = await t.db.select().from(loans).where(eq(loans.id, a));
+    expect(l!.status).toBe('CLOSED');
+    const [credit] = await t.db.select().from(customerCreditEntries).where(eq(customerCreditEntries.sourceId, r.saleId));
+    expect(credit).toMatchObject({ source: 'RECOVERY_SURPLUS', deltaPaise: r.surplusPaise });
+    const [lot] = await t.db.select().from(goldLots).where(eq(goldLots.id, l!.goldLotId!));
+    expect(lot).toMatchObject({ ownerKind: 'STOCK', status: 'FOR_SALE' });
+    const [sale] = await t.db.select().from(recoverySales).where(eq(recoverySales.id, r.saleId));
+    expect(sale).toMatchObject({ status: 'AWAITING_DELIVERY', reservePaise: 8_550_000n, bidders: 3 });
+    expect(await trialBalanceZero(t.db)).toBe(true);
+    await expect(t.db.execute(sql`UPDATE recovery_sales SET price_paise = 1 WHERE id = ${r.saleId}`)).rejects.toMatchObject({ cause: { message: expect.stringMatching(/does not change/) } });
+    // The case waits for its last step; closing it marks it SOLD.
+    const d = await recoveryCaseDetail(t.db, w.oh.actor, c!.id);
+    expect(d!.next?.kind).toBe('CLOSE');
+    await recordRecoveryStep(t.db, w.oh.actor, { caseId: c!.id, kind: 'CLOSE', doneOn: day(0), note: 'Surplus held for the customer' });
+    expect((await t.db.select().from(recoveryCases).where(eq(recoveryCases.id, c!.id)))[0]!.status).toBe('SOLD');
+  });
+
+  it('a shortfall: the price applied penal → interest → principal, the loan stays open owing the rest; the MDs are told', async () => {
+    const { loanId: cLoan } = await bookedLoan(t.db, w, { daysAgo: 100 });
+    await updateSetting(t.db, w.md.actor, 'recovery.process', { steps: [s('FIRST_NOTICE'), s('VALUATION'), s('MD_APPROVAL'), s('SALE'), s('SURPLUS_OR_SHORTFALL'), s('CLOSE')] });
+    await updateSetting(t.db, w.md.actor, 'recovery.valuation', { valuers: 'APPRAISER', reservePriceBps: 9000 });
+    await updateSetting(t.db, w.md.actor, 'recovery.saleApproval', 'ONE_MD');
+    const { cases } = await openRecoveryCase(t.db, w.oh.actor, { loanId: cLoan, reason: 'Sample shortfall' });
+    const id = cases[0]!.id;
+    await recordRecoveryStep(t.db, w.oh.actor, { caseId: id, kind: 'FIRST_NOTICE', doneOn: day(0), delivery: 'WHATSAPP' });
+    await recordRecoveryValuation(t.db, w.oh.actor, { caseId: id, valuerKind: 'APPRAISER', valuerStaffId: appraiser.id, valuePaise: '5000000', valuedOn: day(0) });
+    await recordRecoveryStep(t.db, w.oh.actor, { caseId: id, kind: 'VALUATION', doneOn: day(0) });
+    await approveRecoverySale(t.db, w.md.actor, { caseId: id });
+    const r = await recordRecoverySale(t.db, w.oh.actor, { caseId: id, method: 'OWN_STOCK', buyerName: 'n/a', connectedBuyer: false, bidders: 1, pricePaise: '5000000' });
+    expect(r.closed).toBe(false);
+    expect(r.surplusPaise).toBe(0n);
+    expect(r.split.principalPaise).toBe(5_000_000n - r.split.interestPaise - r.split.penalPaise);
+    expect(r.shortfallPaise).toBeGreaterThan(4_000_000n);
+    const [l] = await t.db.select().from(loans).where(eq(loans.id, cLoan));
+    expect(l!.status).toBe('OPEN');
+    const [sale] = await t.db.select().from(recoverySales).where(eq(recoverySales.id, r.saleId));
+    expect(sale).toMatchObject({ status: 'IN_STOCK', buyerName: 'MMGC (own stock)' });
+    const short = (await t.db.select().from(actionItems).where(eq(actionItems.kind, 'collection.recoveryShortfall'))).filter((i) => i.entityId === id);
+    expect(short.map((i) => i.assigneeRole)).toEqual(['MD']);
+    expect(await trialBalanceZero(t.db)).toBe(true);
+    const ev = await engineVsLedger(t.db, cLoan);
+    expect(ev.engine.principalPaise).toBe(ev.ledger.principalPaise);
+    expect((await recoveryCaseDetail(t.db, w.oh.actor, id))!.next?.kind).toBe('SURPLUS_OR_SHORTFALL');
   });
 });

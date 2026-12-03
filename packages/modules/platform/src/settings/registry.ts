@@ -3,7 +3,7 @@ import { parseInput } from '../errors';
 import {
   BEST_FIT_RULES, CUSTOMER_LANGUAGES, DEPARTMENTS, DOCUMENT_TYPES, LOAN_TYPES, ROLES, auditSettingSchema, counterToLockerSettingSchema,
   handoverAlertSettingSchema, insuranceCheckSettingSchema, ltvBandsSchemaV2, ltvBasisSchema, ltvScopeSchema, riskOperationsSchema, RISK_OPERATIONS_DV, collectionListSchema, COLLECTION_LIST_DV, collectionOutcomesSchema, COLLECTION_OUTCOMES_DV, collectionPromisesSchema, COLLECTION_PROMISES_DV, remindersScheduleSchema, REMINDERS_SCHEDULE_DV, waiverLimitsSchema, waiverApprovalsSchema, waiverValiditySchema, WAIVER_VALIDITY_DV,
-  recoveryProcessSchema, recoveryOpeningSchema, recoverySaleApprovalSchema, recoveryNoticeDeliverySchema, recoveryValuationSchema,
+  recoveryProcessSchema, recoveryOpeningSchema, recoverySaleApprovalSchema, recoverySaleRulesSchema, recoveryProceedsOrderSchema, recoveryAfterSaleSchema, recoveryNoticeDeliverySchema, recoveryValuationSchema,
   marginCallTriggerSchema, marginCallCureSchema, marginCallTermsSchema, marginCallNoticeApprovalSchema, MARGIN_CALL_NOTICE_APPROVAL_DV, openingLotsSettingSchema, positivePaiseString as positivePaise,
   runnerLocationSettingSchema, syncConflictSettingSchema, transitAlertSettingSchema, unfreezeSettingSchema, weightToleranceSettingSchema,
   backdateSettingSchema, dailyReportTimeSettingSchema, insuranceReminderDaysSettingSchema, interestRecognitionSettingSchema,
@@ -97,6 +97,9 @@ export const SETTINGS = {
   'recovery.opening': required(recoveryOpeningSchema, 'An MD must set who opens a recovery case and which loans go in, in Settings.'),
   'recovery.noticeDelivery': required(recoveryNoticeDeliverySchema, 'An MD must set how recovery notices are delivered, in Settings.'),
   'recovery.valuation': required(recoveryValuationSchema, 'An MD must set who values the gold before a sale and the reserve price, in Settings.'),
+  'recovery.saleRules': required(recoverySaleRulesSchema, 'An MD must set how recovered gold may be sold (methods, bidders, connected buyers), in Settings.'),
+  'recovery.proceedsOrder': required(recoveryProceedsOrderSchema, 'An MD must set the order the sale money is applied in, in Settings.'),
+  'recovery.afterSale': required(recoveryAfterSaleSchema, 'An MD must set the days to refund a surplus and what follows a shortfall, in Settings.'),
   'recovery.saleApproval': required(recoverySaleApprovalSchema, 'An MD must set whether one MD or both MDs approve the sale of a customer\'s gold, in Settings.'),
   /**
    * The OH approves loan requests up to ohMaxPaise; above it the MD approves. Required, no default (Stage 3a
@@ -439,7 +442,7 @@ export const STAGE5_DV_SETTING_KEYS = ['takeover.operations', 'takeover.lists', 
 /** Stage 5: the checklist request types that must exist in documents.checklists before a lender payout (SL 5#6). */
 export const STAGE5_REQUIRED_CHECKLISTS = ['TAKEOVER', 'TAKEOVER_FUNDING'] as const;
 /** Stage 6: the collection and live-gold-value rules (each required, no default; spec §7). Grows with each Stage 6 part. */
-export const STAGE6_REQUIRED_SETTING_KEYS = ['ltv.bands', 'risk.ltvBasis', 'risk.ltvScope', 'waivers.limits', 'waivers.approvals', 'marginCall.trigger', 'marginCall.cure', 'marginCall.terms', 'recovery.process', 'recovery.opening', 'recovery.noticeDelivery', 'recovery.valuation', 'recovery.saleApproval'] as const satisfies readonly (keyof typeof SETTINGS)[];
+export const STAGE6_REQUIRED_SETTING_KEYS = ['ltv.bands', 'risk.ltvBasis', 'risk.ltvScope', 'waivers.limits', 'waivers.approvals', 'marginCall.trigger', 'marginCall.cure', 'marginCall.terms', 'recovery.process', 'recovery.opening', 'recovery.noticeDelivery', 'recovery.valuation', 'recovery.saleApproval', 'recovery.saleRules', 'recovery.proceedsOrder', 'recovery.afterSale'] as const satisfies readonly (keyof typeof SETTINGS)[];
 /** Stage 6: DigitalVetri defaults (seeded through def — editable, move no money). */
 export const STAGE6_DV_SETTING_KEYS = ['risk.operations', 'collection.list', 'collection.outcomes', 'collection.promises', 'reminders.schedule', 'waivers.validityDays', 'marginCall.noticeApproval'] as const satisfies readonly (keyof typeof SETTINGS)[];
 /** Stage 3b: operational placeholders (defaults until MMGC sets them; listed in the contract report). */

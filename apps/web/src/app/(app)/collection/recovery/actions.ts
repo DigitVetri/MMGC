@@ -3,7 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import { getTranslations } from 'next-intl/server';
 import { parseRupees } from '@mmgc/domain';
-import { approveRecoverySale, openRecoveryCase, recordRecoveryStep, recordRecoveryValuation } from '@mmgc/collection';
+import { approveRecoverySale, openRecoveryCase, recordRecoverySale, recordRecoveryStep, recordRecoveryValuation } from '@mmgc/collection';
 import { ValidationError } from '@mmgc/platform';
 import type { ActionState } from '@/lib/action-state';
 import { gatedAction, str } from '@/server/action';
@@ -52,5 +52,22 @@ export async function approveRecoverySaleAction(_p: ActionState, fd: FormData): 
     revalidatePath(`/collection/recovery/${caseId}`);
     const t = await getTranslations('recovery.detail');
     return { message: r.stepRecorded ? t('saleApproved') : t('saleApprovedWaiting', { left: r.needed - r.approvals }) };
+  });
+}
+
+export async function recordRecoverySaleAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: 'recovery.sell', idempotency: { form: fd, action: 'recovery.sell' } }, async (u, db) => {
+    const caseId = str(fd, 'caseId');
+    let pricePaise: string;
+    try { pricePaise = parseRupees(str(fd, 'price')).toString(); } catch { throw new ValidationError('Enter the price in rupees.', { price: 'Enter the price' }); }
+    const method = str(fd, 'method');
+    const r = await recordRecoverySale(db, u.actor, {
+      caseId, method, buyerName: method === 'OWN_STOCK' ? 'MMGC' : str(fd, 'buyerName'), buyerIdRef: opt(fd, 'buyerIdRef'), buyerPhone: opt(fd, 'buyerPhone'),
+      connectedBuyer: fd.get('connectedBuyer') === 'on', bidders: Number(str(fd, 'bidders') || '1'), pricePaise,
+      proceedsAccountId: method === 'OWN_STOCK' ? null : opt(fd, 'proceedsAccountId'), reference: opt(fd, 'reference'), note: opt(fd, 'note'),
+    });
+    revalidatePath(`/collection/recovery/${caseId}`);
+    const t = await getTranslations('recovery.sale');
+    return { message: r.closed ? t('recordedClosed') : t('recordedShortfall') };
   });
 }
