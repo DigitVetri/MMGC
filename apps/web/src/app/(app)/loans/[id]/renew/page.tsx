@@ -5,7 +5,8 @@ import Link from 'next/link';
 import { getTranslations } from 'next-intl/server';
 import { isUuid } from '@mmgc/domain';
 import { quoteRenewal, renewalAtCounter, servicingRequestForEdit, type RenewalAtCounter, type RenewalQuote } from '@mmgc/lending';
-import { DomainError } from '@mmgc/platform';
+import { customers, eq, loans } from '@mmgc/db';
+import { DomainError, can } from '@mmgc/platform';
 import { Alert, Money, PageHeader, buttonClass } from '@mmgc/ui';
 import { getDb } from '@/server/db';
 import { receivingBanks } from '@/server/receiving-banks';
@@ -38,6 +39,14 @@ export default async function Page({ params, searchParams }: { params: Params; s
     try { returned = await servicingRequestForEdit(db, user.actor, sp.request, 'LOAN_RENEWAL'); } catch (e) { if (!(e instanceof DomainError)) throw e; }
   }
   const resubmit = returned && returned.loanId === id && returned.status === 'RETURNED' && returned.mine ? { requestId: returned.id, version: returned.version } : null;
+  // H (3b integration): the counter action refreshes this page; once the old loan is renewed the quote refuses, so the
+  // confirmation and the link to the new loan are shown here instead (only for a loan the person may see).
+  let renewedTo: { id: string; subHead: string } | null = null;
+  if (problem && isUuid(id)) {
+    const [n] = await db.select({ id: loans.id, subHead: loans.subHead, branchId: customers.branchId }).from(loans)
+      .innerJoin(customers, eq(customers.id, loans.customerId)).where(eq(loans.renewedFromLoanId, id));
+    if (n && can(user.actor, 'renewal.request', { branchId: n.branchId })) renewedTo = { id: n.id, subHead: n.subHead };
+  }
   const back = <Link href={`/loans/${id}`} className={buttonClass('secondary')}>{t('backToLoan')}</Link>;
   const subHead = counter?.subHead ?? null;
   return (
@@ -48,7 +57,13 @@ export default async function Page({ params, searchParams }: { params: Params; s
           {resubmit ? t('form.returned', { ref: returned.ref }) : returned.status !== 'RETURNED' ? t('form.notReturned', { ref: returned.ref }) : t('form.notYours', { ref: returned.ref })}
         </Alert>
       )}
-      {problem && <Alert tone="danger"><strong>{t('cannotQuote')}.</strong> {problem}</Alert>}
+      {renewedTo && (
+        <div className="space-y-3" role="status">
+          <Alert tone="ok">{t('counter.done', { subHead: renewedTo.subHead })}</Alert>
+          <Link href={`/loans/${renewedTo.id}`} className={buttonClass()}>{t('counter.openNew')}</Link>
+        </div>
+      )}
+      {problem && !renewedTo && <Alert tone="danger"><strong>{t('cannotQuote')}.</strong> {problem}</Alert>}
       {counter && <Counter counter={counter} banks={await receivingBanks(db, user.actor.branchId ?? '')} />}
       {quote && <Quote quote={quote} loanId={id} resubmit={resubmit} />}
     </div>

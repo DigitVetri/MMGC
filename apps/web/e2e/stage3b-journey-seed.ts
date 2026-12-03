@@ -33,6 +33,8 @@ export async function seedJourneyLoan(db: Db): Promise<JourneyLoan> {
   // UPI / bank payments need MMGC's bank account in the ledger (the same one the payout specs use: one account, so the
   // counter forms need no account choice).
   await ensureAccount(db, { code: 'BANK:E2EMAIN', name: 'Current account', type: 'ASSET', kind: 'BANK', bankName: 'IOB', bankAccountLast4: '9876' });
+  // A second MMGC account, so the counter forms always ask which account the money came into (as with several accounts).
+  await ensureAccount(db, { code: 'BANK:E2E3BSECOND', name: 'Second current account', type: 'ASSET', kind: 'BANK', bankName: 'SBI', bankAccountLast4: '1122' });
   await ensureLoanAccounts(db, { concernId: l!.concernId, concernCode: 'GRC', loanType: 'GOLD' });
   await post(db, null, postDisbursal({
     loanId: s.loanId, subHead: s.subHead, concernId: l!.concernId, concernCode: 'GRC', loanType: 'GOLD', branchId: l!.branchId,

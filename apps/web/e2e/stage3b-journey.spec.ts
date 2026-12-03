@@ -39,7 +39,8 @@ test('1. close to the day: settlement payment (UPI) → CLOSED → receipt and s
   await chooseBank(page);
   await page.getByRole('button', { name: 'Take ₹91,350.00 and close' }).click();
   await page.getByRole('button', { name: 'Yes, close the loan' }).click();
-  await expect(page.getByText(`Loan ${s.subHead} is closed.`)).toBeVisible();
+  // The form's confirmation, or — once the action refreshes the page — the page's own (with the hand-back link).
+  await expect(page.getByText(`Loan ${s.subHead} is closed.`).first()).toBeVisible();
 
   const [l] = await db.select({ status: loans.status }).from(loans).where(eq(loans.id, s.loanId));
   expect(l!.status).toBe('CLOSED');
@@ -88,7 +89,7 @@ test('2. part release: OH approves → payment at the counter with new photos �
   await chooseBank(page);
   await page.getByRole('button', { name: 'Take ₹50,450.00 and release' }).click();
   await page.getByRole('button', { name: 'Yes, release them' }).click();
-  await expect(page.getByText('The jewels are released from the loan.')).toBeVisible();
+  await expect(page.getByText('The jewels are released from the loan.').first()).toBeVisible();
 
   const [chain] = await db.select({ releasedAt: jewels.releasedAt }).from(jewels).where(eq(jewels.id, s.chainId));
   expect(chain!.releasedAt).not.toBeNull();
@@ -130,7 +131,7 @@ test('3. renewal: OH approves → the interest is paid first → old loan CLOSED
   await chooseBank(counter);
   await counter.getByRole('button', { name: 'Take the payment and renew' }).click();
   await page.getByRole('button', { name: 'Yes, renew now' }).click();
-  await expect(page.getByText(/Renewed: the new loan is \S+/)).toBeVisible();
+  await expect(page.getByText(/Renewed: the new loan is \S+/).first()).toBeVisible();
 
   const [old] = await db.select({ status: loans.status }).from(loans).where(eq(loans.id, s.loanId));
   expect(old!.status).toBe('CLOSED');
