@@ -33,7 +33,7 @@ const notInArrayTakeover = (statuses: TakeoverStatus[]) => not(inArray(takeovers
 
 const rupees = (p: bigint) => `₹${(Number(p) / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 
-async function nextTakeoverRef(db: DbOrTx): Promise<string> {
+export async function nextTakeoverRef(db: DbOrTx): Promise<string> {
   const [r] = await db.update(counters).set({ nextValue: sql`${counters.nextValue} + 1` }).where(eq(counters.name, TAKEOVER_REF_COUNTER))
     .returning({ issued: sql<number>`${counters.nextValue} - 1` });
   if (!r) throw new Error('The takeover number counter is missing');
