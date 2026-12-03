@@ -187,7 +187,7 @@ describe('I-14: the old loan’s books at a renewal', () => {
     SELECT coalesce(sum(CASE WHEN e.side = 'DR' THEN e.amount_paise ELSE -e.amount_paise END), 0)::text AS n
       FROM ledger_entries e JOIN ledger_accounts a ON a.id = e.account_id WHERE e.loan_id = ${loanId} AND a.kind = 'INTEREST_RECEIVABLE'`)).rows[0]!.n);
 
-  it('a principal left on the old loan's books after the principal moved refuses the renewal (nothing carried, nothing closed)', async () => {
+  it('a principal left on the old loan’s books after the principal moved refuses the renewal (nothing carried, nothing closed)', async () => {
     const a = await approvedRenewal();
     await seedResidue(a.loanId, a.subHead);
     await expect(complete(a)).rejects.toBeInstanceOf(ConflictError);

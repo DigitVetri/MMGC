@@ -13,6 +13,9 @@ const {
   expectedSplitOf, forecloseEmiLoan, loanDues, quoteForeclosure, quotePayment, runEmiOverdue, takePayment, emiOverdueItemKey,
 } = await import('./index');
 const { recogniseInterestInTx, servicingLoan } = await import('./servicing-state');
+const { deriveLoanBalances } = await import('@mmgc/customers');
+const { addDays } = await import('@mmgc/domain');
+const { getLoanPage } = await import('./loans');
 const { completeAdjustment, requestAdjustment, CREDIT_MESSAGES } = await import('./credit');
 const { decideStep } = await import('@mmgc/workflow');
 const { requests } = await import('@mmgc/db');
@@ -149,5 +152,26 @@ describe('I-11: the customer’s credit used on an EMI loan (approved adjustment
     const [ev] = await t.db.select({ payload: loanEvents.payload }).from(loanEvents).where(and(eq(loanEvents.loanId, loanId), eq(loanEvents.kind, 'ADJUSTMENT_IN')));
     expect(ev!.payload).toMatchObject({ reason: 'CUSTOMER_CREDIT', feesPaise: '50000' });
     await assertBalanced();
+  });
+});
+
+describe('I-2 / I-9: an EMI loan’s figures on the customer screens; nothing after its closure', () => {
+  it('readable (kind EMI) with the counter’s figures; the loan page shows them; after foreclosure nothing is due later on', async () => {
+    const { loanId } = await bookEmiLoanDaysAgo(t.db, w, { config: testEmiConfig({ lateCharge: { kind: 'FIXED_PER_INSTALMENT', paise: '50000', graceDays: 0 } }), daysAgo: 40 });
+    const b = (await deriveLoanBalances(t.db, [loanId])).get(loanId)!;
+    const d = await loanDues(t.db, loanId, todayIST());
+    expect(b.unreadable).toBe(false);
+    expect(b.result.kind).toBe('EMI');
+    expect(b.balance.totalPaise).toBe(d.totalOutstandingPaise);
+    expect(b.balance.penalPaise).toBe(50_000n); // the late charge, shown with the interest due
+    const page = await getLoanPage(t.db, w.ops.actor, loanId);
+    expect(page.emiBalance).toMatchObject({ dueNowPaise: d.totalDuePaise, totalPaise: d.totalOutstandingPaise, chargesPaise: 50_000n });
+    const q = await quoteForeclosure(t.db, w.ops.actor, { loanId });
+    await forecloseEmiLoan(t.db, w.ops.actor, { loanId, expectedTotalPaise: q.totalPaise.toString(), mode: 'BANK', reference: 'UTR50000012', proofDocumentId: null });
+    // Months later: no EMI falls due, no late charge, nothing owed (I-9).
+    const later = await loanDues(t.db, loanId, addDays(todayIST(), 95));
+    expect([later.totalDuePaise, later.totalOutstandingPaise]).toEqual([0n, 0n]);
+    const after = (await deriveLoanBalances(t.db, [loanId], addDays(todayIST(), 95))).get(loanId)!;
+    expect([after.unreadable, after.balance.totalPaise]).toEqual([false, 0n]);
   });
 });
