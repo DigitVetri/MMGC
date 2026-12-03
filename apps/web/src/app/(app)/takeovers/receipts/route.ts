@@ -11,7 +11,7 @@ import { NextResponse } from 'next/server';
 import { getTranslations } from 'next-intl/server';
 import { getAiProvider } from '@mmgc/ai';
 import { DomainError, ValidationError, errorSummary, idempotencyPayloadHash, withIdempotency } from '@mmgc/platform';
-import { RECEIPT_MAX_BYTES, storeLenderAccountProof, storeReceipt, uploadLenderPayoutProof, type ReceiptReader } from '@mmgc/takeovers';
+import { RECEIPT_MAX_BYTES, recordCollection, storeCollectionPhoto, storeLenderAccountProof, storeReceipt, uploadLenderPayoutProof, type ReceiptReader } from '@mmgc/takeovers';
 import { attachPayoutProof } from '@mmgc/lending';
 import { IDEMPOTENCY_FIELD } from '@/lib/idempotency';
 import { getDb } from '@/server/db';
@@ -29,7 +29,8 @@ export async function POST(req: Request) {
   const purpose = new URL(req.url).searchParams.get('purpose');
   const proof = purpose === 'proof';
   const payoutProof = purpose === 'payoutProof';
-  const auth = await authenticateRoute(proof ? 'lenderAccounts.record' : payoutProof ? 'takeover.pay.prepare' : 'takeover.raise');
+  const collection = purpose === 'collection';
+  const auth = await authenticateRoute(proof ? 'lenderAccounts.record' : payoutProof ? 'takeover.pay.prepare' : collection ? 'takeover.collect' : 'takeover.raise');
   if (!auth.ok) return fail(auth.status, auth.message);
   const { actor } = auth.user;
   const contentType = req.headers.get('content-type');
@@ -54,6 +55,22 @@ export async function POST(req: Request) {
     const payloadHash = idempotencyPayloadHash(
       [...fd.entries()].map(([name, v]) => [name, typeof v === 'string' ? v : `file:${v.name}:${v.size}:${v.type}`] as const),
     );
+    if (collection) {
+      // Stage 5 C: the runner's collection at the lender — the lot photo stored under the new lot's id, then COLLECTION.
+      const takeoverId = String(fd.get('takeoverId') ?? '');
+      const lotId = String(fd.get('lotId') ?? '');
+      const grams = String(fd.get('weightGrams') ?? '').trim();
+      if (!/^\d+(\.\d{1,3})?$/.test(grams)) throw new ValidationError('Enter the weight in grams, like 20.350.');
+      const [whole, frac = ''] = grams.split('.');
+      const weighedGrossMg = Number(whole) * 1000 + Number(frac.padEnd(3, '0'));
+      const lat = Number(fd.get('lat')); const lng = Number(fd.get('lng'));
+      const geo = fd.get('lat') ? { status: 'OK' as const, lat, lng, accuracyM: Number(fd.get('accuracyM')) || null } : { status: 'UNAVAILABLE' as const, reason: null };
+      const r = await withIdempotency(db, actor, key, 'takeovers.collection', async (tx) => {
+        const { key: photoKey } = await storeCollectionPhoto(tx, s3, actor, { takeoverId, lotId, file: { bytes } });
+        return recordCollection(tx, actor, { takeoverId, lotId, weighedGrossMg, photoKeys: [photoKey], weighedOutside: fd.get('weighedOutside') === 'true', clientActionId: null, deviceRecordedAt: null, geo });
+      }, { payloadHash });
+      return NextResponse.json({ ok: true, frozen: r.frozen });
+    }
     if (payoutProof) {
       // Stage 5 B: the preparer's transfer slip of a lender payout — stored, then attached to the prepared payout (one key).
       const payoutId = String(fd.get('payoutId') ?? '');

@@ -1,11 +1,16 @@
-// Stage 5 contracts → owner: track C. Track C's answer to the custody release gate for TAKEOVER_COLLECTION (dispatched by release-gate.ts).
-// Bodies are the track's; the signatures are the contract (s5-contracts-report.md appendix). Mutations validate `input`
-// with parseInput and the domain schemas; I6 (gatedAction) at the web layer; audit row last.
-import type { Tx } from '@mmgc/db';
-import { notImplemented5 } from '@mmgc/domain';
+// Stage 5 · C — the custody release gate for TAKEOVER_COLLECTION (dispatched by release-gate.ts): the lot's customer's
+// open takeover is PAID, every approved lender loan paid and its lender's confirmation recorded (DV 5.084).
+import { and, eq, goldLots, inArray, takeoverLenderLoans, takeovers, type Tx } from '@mmgc/db';
 import type { ReleaseAuthorisation } from '@mmgc/custody';
 
-/** the takeover owning the lot is PAID (every approved line paid; lender confirmations per takeover.operations). */
-export async function collectionReleaseAuthorisation(_tx: Tx, _input: { lotId: string }): Promise<ReleaseAuthorisation | null> {
-  return notImplemented5('c', 'collectionReleaseAuthorisation');
+export async function collectionReleaseAuthorisation(tx: Tx, input: { lotId: string }): Promise<ReleaseAuthorisation | null> {
+  const [lot] = await tx.select({ customerId: goldLots.customerId, ownerKind: goldLots.ownerKind }).from(goldLots).where(eq(goldLots.id, input.lotId));
+  if (!lot?.customerId || lot.ownerKind !== 'TAKEOVER') return null;
+  const [t] = await tx.select({ id: takeovers.id, status: takeovers.status, requestId: takeovers.requestId }).from(takeovers)
+    .where(and(eq(takeovers.customerId, lot.customerId), inArray(takeovers.status, ['PAID', 'PAYING', 'APPROVED'])));
+  if (!t || t.status !== 'PAID') return null;
+  const lines = await tx.select().from(takeoverLenderLoans).where(eq(takeoverLenderLoans.takeoverId, t.id));
+  const approved = lines.filter((l) => l.approved);
+  if (approved.length === 0 || approved.some((l) => l.paidPaise === null || l.lenderConfirmedAt === null)) return null;
+  return { requestId: t.requestId, jewelIds: null };
 }

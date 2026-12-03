@@ -1,10 +1,63 @@
 {
-  "title": "Collection and conversion",
+  "title": "Collecting the gold and converting it",
   "settings": {
     "title": "Collection and conversion",
     "desc": "Collection, transit safety, weight tolerance, shortfall, fee, gap days, lender charges, back-out, loss approval."
   },
   "fieldCard": {
     "title": "Collect from lender"
+  },
+  "waitRunner": "Waiting for Operations or the OH to send a runner.",
+  "runnerSent": "{name} has been sent to collect the gold.",
+  "lot": "Gold lot {lotNo} · lender receipt {gross}",
+  "openLot": "Open the lot",
+  "frozenBadge": "Frozen",
+  "frozenHelp": "The collected weight differs from the lender receipt beyond the tolerance. The lot is frozen: the OH checks it and an MD clears it (Custody → the lot).",
+  "reappraisalOpen": "The re-appraisal is under way.",
+  "openAppraisal": "Open the appraisal",
+  "upTo": "up to {amount}",
+  "pending": "A loan of {amount} has been prepared and waits for Accounts to confirm it.",
+  "otherConfirms": "Another person (Accounts) confirms it.",
+  "converted": "Converted to loan",
+  "send": {
+    "submit": "Send the runner",
+    "runner": "Runner",
+    "second": "Second person",
+    "secondHint": "Needed above the transit-safety amount (Settings).",
+    "choose": "Choose…",
+    "none": "No one"
+  },
+  "collect": {
+    "title": "Collect the gold",
+    "weight": "Weight on the scale (g)",
+    "weightHint": "The whole lot, gross, in grams (e.g. 20.350).",
+    "photo": "Photo of the whole lot",
+    "photoHint": "One clear photo of all the jewels.",
+    "outside": "Weighed outside the lender's office",
+    "submit": "Record the collection",
+    "failed": "The collection could not be saved. Try again.",
+    "saved": "Collection recorded. Bring the gold to the branch.",
+    "frozen": "The weight differs from the lender receipt beyond the tolerance: the lot is frozen and the OH is told. Bring the gold to the branch."
+  },
+  "reappraise": {
+    "submit": "Start the re-appraisal",
+    "appraiser": "Appraiser",
+    "choose": "Choose…"
+  },
+  "convert": {
+    "submit": "Prepare the loan",
+    "scheme": "Scheme",
+    "schemeHint": "The loan amount is what MMGC paid the lenders.",
+    "choose": "Choose…"
+  },
+  "confirm": {
+    "submit": "Confirm and book the loan",
+    "yes": "Yes, book it"
+  },
+  "done": {
+    "runnerSent": "Runner sent; it is on their My actions.",
+    "reappraisalStarted": "Re-appraisal started; it is on the appraiser's My actions.",
+    "prepared": "Loan prepared. Accounts confirm it.",
+    "confirmed": "Loan booked; the money at risk is closed."
   }
 }

@@ -39,12 +39,14 @@ export const PAYOUT_STATUSES = ['PREPARED', 'PAID', 'CANCELLED'] as const;
 export type PayoutStatus = (typeof PAYOUT_STATUSES)[number];
 
 /** loan_events.payload for DISBURSAL (written by bookGoldLoan). Principal is the event's principal_paise. */
-export const disbursalPayloadSchema = z
-  .object({
+export const disbursalPayloadSchema = z.union([
+  z.object({
     requestId: z.uuid(),
     payoutId: z.uuid(),
     mode: z.enum(PAYOUT_MODES),
     ledgerTransactionId: z.uuid(),
-  })
-  .strict();
+  }).strict(),
+  /** Stage 5 C: a loan booked from a takeover (no payout of its own: the lender payouts already paid the money). */
+  z.object({ takeoverId: z.uuid(), appraisalId: z.uuid(), ledgerTransactionId: z.uuid() }).strict(),
+]);
 export type DisbursalPayload = z.infer<typeof disbursalPayloadSchema>;
