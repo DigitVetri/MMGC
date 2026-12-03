@@ -38,6 +38,10 @@ import {
   takeAppraisal, takePayment, uploadPayoutProof, goldLoanDues, requestWaiver,
 } from '@mmgc/lending';
 import { decideStep } from '@mmgc/workflow';
+import {
+  addInstitutionBranch, addIpmMemberAccount, applyIpmMemberChange, approveInstitution, createIpmMember, decideRateCard, flagInstitution, proposeInstitution,
+  proposeRateCard, raiseIpmMemberChange, setIpmMemberFiles, storeIpmMemberFile, verifyIpmMemberAccount, verifyIpmMemberKyc,
+} from '@mmgc/funding';
 import { addTemplateVersion } from '@mmgc/pdf';
 import QRCode from 'qrcode';
 import { addBankAccount, post, postPendingOpeningBalances } from '@mmgc/ledger';
@@ -961,6 +965,67 @@ async function seedTakeovers(who: Record<string, Person>) {
   await recordEnquiry(db, ops, { customerId: null, branchId: ops.branchId, lenderId: null, lenderName: 'Hill Town Finance (sample)', amountPaise: P(60_000), dropReasonCode: 'GOLD_VALUE_TOO_LOW', note: null });
 }
 
+// ---------------------------------------------------------------- Stage 7 · A
+
+/** A plain card picture standing in for a KYC file or a passbook page (made-up). */
+async function samplePaper(title: string, line: string): Promise<Uint8Array> {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="900" height="560"><rect width="900" height="560" fill="#f7f3e8"/>
+    <text x="40" y="90" font-size="40" font-family="sans-serif" fill="#1f2a44">${title}</text>
+    <text x="40" y="170" font-size="28" font-family="sans-serif" fill="#444">${line}</text>
+    <text x="40" y="500" font-size="22" font-family="sans-serif" fill="#a33">SAMPLE — demo data, not a real document</text></svg>`;
+  return new Uint8Array(await sharp(Buffer.from(svg)).jpeg().toBuffer());
+}
+
+/**
+ * Stage 7 · A: pledging is regulated (PDF §17) and MMGC's advisor has not answered (S7-Q1), so the demo sets stand-in
+ * values, marked as such. One institution approved with an approved rate card, one waiting for the MD; one IPM member
+ * active (KYC checked, ADD approved by the OH, account verified), one waiting for Compliance.
+ */
+async function seedFunding(who: Record<string, Person>) {
+  const md = who.s1!.actor; const oh = who.s2!.actor; const acc = who.s5!.actor; const compliance = who.s8!.actor; const banker = who.s11!.actor;
+  const note = 'Demo: stand-in value for the presentation — not an MMGC decision';
+  try {
+    await updateSetting(db, md, 'pledging.enabled', { enabled: true, allowedInstitutionTypes: ['BANK', 'NBFC'], advisorNote: 'DEMO STAND-IN — MMGC\'s advisor has not answered yet (S7-Q1)' }, note);
+    await updateSetting(db, md, 'ipm.approvals', { ohMaxPaise: P(10_00_000), oneMdMaxPaise: P(50_00_000), cutLimit: 'IMMEDIATE_BY_OH_OR_MD' }, note);
+    const bank = await proposeInstitution(db, banker, { type: 'BANK', name: 'Sample Co-operative Bank (demo)', registrationNo: 'DEMO-0001' });
+    await approveInstitution(db, md, { institutionId: bank.institutionId });
+    await flagInstitution(db, md, { institutionId: bank.institutionId, flag: 'PREFERRED', reason: 'Demo: lowest rate in town' });
+    const ib = await addInstitutionBranch(db, banker, { institutionId: bank.institutionId, name: 'RS Puram', town: 'Coimbatore', contactName: 'Branch manager (demo)', contactPhone: '9000000001', mmgcBranchId: banker.branchId });
+    const card = await proposeRateCard(db, banker, {
+      branchId: ib.branchId, effectiveFrom: todayIST(), note: 'Demo rate card',
+      terms: {
+        valuation: { method: 'PER_GRAM_BY_PURITY', perGramPaise: { '916': P(5_200), '750': P(4_200) } },
+        minPerPledgePaise: P(10_000), maxPerPledgePaise: P(5_00_000), perPersonCapPaise: P(20_00_000), tenuresDays: [90, 180, 365],
+        interest: { method: 'SIMPLE_DAILY_365', rateBpsPerYear: 900, minimumDays: 7 }, penalRateBpsPerYear: 200, otherChargesPaise: P(500),
+        partRelease: true, earlyReleaseChargeBps: 0, latestPledgeTime: '15:30', latestReleaseTime: '15:00', refusedJewels: ['Stone-studded jewels'],
+        marginRule: { maxLoanToValueBps: 7500, topUpDays: 7, ifNotMet: 'AUCTION_NOTICE', note: null },
+      },
+    });
+    await decideRateCard(db, md, { rateCardId: card.rateCardId, decision: 'APPROVE' });
+    await proposeInstitution(db, banker, { type: 'NBFC', name: 'Sample Gold Finance Ltd (demo)', registrationNo: 'DEMO-N-0002' });
+    step('Funding: Sample Co-operative Bank approved (preferred) with an approved rate card; Sample Gold Finance waits for the MD (/funding/institutions); stand-in pledging settings');
+
+    const s3 = s3FromEnv();
+    const file = async (memberId: string, title: string) => (await storeIpmMemberFile(db, s3, banker, { memberId, file: { bytes: await samplePaper(title, 'IPM member (demo)') } })).fileKey;
+    const a = await createIpmMember(db, banker, { fullName: 'M. Anitha (demo)', phone: '9000000011', branchId: banker.branchId, standInName: 'M. Kumar (demo)', standInPhone: '9000000012' });
+    await setIpmMemberFiles(db, banker, { memberId: a.memberId, kycFileKeys: [await file(a.memberId, 'PAN card'), await file(a.memberId, 'Aadhaar card')], agreementFileKey: await file(a.memberId, 'IPM agreement (signed)') });
+    await verifyIpmMemberKyc(db, compliance, { memberId: a.memberId });
+    const req = await raiseIpmMemberChange(db, banker, {
+      memberId: a.memberId, limits: { outstandingCapPaise: P(8_00_000), perInstitutionCapPaise: P(4_00_000) },
+      fee: { type: 'MONTHLY_FIXED', amountPaise: P(2_000), tds: null }, reason: 'Demo: new member for RS Puram pledges',
+    });
+    await decideStep(db, oh, { requestId: req.requestId, expectedVersion: await versionOf(req.requestId), decision: 'APPROVE' });
+    await applyIpmMemberChange(db, banker, { requestId: req.requestId });
+    const accnt = await addIpmMemberAccount(db, banker, { memberId: a.memberId, holderName: 'M. Anitha', accountNumber: '900000001234', ifsc: 'SBIN0000001', bankName: 'State Bank of India', proofFileKey: await file(a.memberId, 'Passbook page') });
+    await verifyIpmMemberAccount(db, acc, { accountId: accnt.accountId });
+    const b = await createIpmMember(db, banker, { fullName: 'P. Ravi (demo)', phone: '9000000021', branchId: banker.branchId });
+    await setIpmMemberFiles(db, banker, { memberId: b.memberId, kycFileKeys: [await file(b.memberId, 'PAN card')], agreementFileKey: await file(b.memberId, 'IPM agreement (signed)') });
+    step(`Funding: IPM member ${a.ref} active (₹8 lakh, approved by the OH; account verified); ${b.ref} waits for Compliance to check the KYC (/funding/ipm-members)`);
+  } catch (e) {
+    step(`Funding sample skipped: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
 // ---------------------------------------------------------------- run
 
 try {
@@ -978,6 +1043,7 @@ try {
   await seedServicing(people, schemeIds);
   await seedTakeovers(people);
   await seedRisk(people);
+  await seedFunding(people);
 
   const order = ['s1', 's2', 's3', 's4', 's15', 's5', 's6', 's8', 's13', 's9'];
   const lines: string[] = [];
