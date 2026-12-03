@@ -131,6 +131,8 @@ describe('closing by hand (I5)', () => {
         'collection.marginNear', 'collection.marginLapsed', 'collection.recoveryShortfall',
         // Stage 7 · B: the institution's weight differs from ours — the OH checks and closes it.
         'funding.pledgeWeightDifference',
+        // Stage 7 · B2: an institution's notice — the MDs read it and close it.
+        'funding.pledgeNotice',
       ].sort());
     const mention = await createActionItem(t.db, { kind: 'customer360.mention', assigneeStaffId: ops.id, entityType: 'customer', entityId: null });
     expect(await completeActionItem(t.db, ops.actor, mention!.id)).toBe(true);

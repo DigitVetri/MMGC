@@ -13,6 +13,7 @@ import { requireUser } from '@/server/session';
 import {
   AcceptGapForm, ApplyApprovalForm, ApplyReleaseForm, CancelPledgeForm, ConfirmReceiptForm, ConfirmReleasePaymentForm, HandoverForm, MoneyInForm, ReceiptForm,
   ReleasePaymentForm, RequestReleaseForm,
+  ConfirmInterestForm, ConfirmRenewalForm, DecideMarginCallForm, DuePlanForm, InterestPaymentForm, NoticeForm, RenewalForm, ResolveNoticeForm,
 } from '../../pledge-forms';
 
 export const dynamic = 'force-dynamic';
@@ -32,7 +33,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   const a = user.actor;
   const rule = ((await getSetting(db, 'custody.runnerLocation').catch(() => null)) as { whenUnavailable?: 'REFUSE' | 'ALLOW_WITH_REASON_AND_ALERT' } | null)?.whenUnavailable ?? null;
   const today = istToday();
-  const name = (sid: string | null) => (sid ? d.people[sid] ?? '' : '');
+  const name = (sid: string | null | undefined) => (sid ? d.people[sid] ?? '' : '');
   const staff = d.staff.map((s) => ({ id: s.id, label: s.name }));
   const accounts = d.bankAccounts.map((b) => ({ id: b.id, label: b.name }));
   const toDeliver = d.lots.filter((l) => l.open && !l.deliveredAt && !l.pendingHandover).map((l) => ({ id: l.lotId, label: l.lotNo }));
@@ -129,6 +130,70 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
             <div><dt className="text-muted">{t('pledge.accrued')}</dt><dd className="tabular-nums">{formatINR(d.accruedPaise)}</dd></div>
             {d.owedTodayPaise !== null && <div><dt className="text-muted">{t('pledge.owedToday')}</dt><dd className="tabular-nums">{formatINR(d.owedTodayPaise)}</dd></div>}
           </dl>
+        </section>
+      )}
+
+      {p.status === 'ACTIVE' && p.dueDate && (
+        <section className={card}>
+          <h2 className="text-base font-semibold">{t('pledge.dueTitle')}</h2>
+          <p className="text-sm">{t('pledge.dueLine', { due: p.dueDate })}{d.workingDueDate && d.workingDueDate !== p.dueDate ? ` · ${t('pledge.workingDue', { date: d.workingDueDate })}` : ''}</p>
+          <p className="text-sm">{t('pledge.plan')}: {p.duePlan ? t(`pledge.plan_${p.duePlan}`) : t('pledge.planNone')}{p.duePlanBy ? ` · ${t('pledge.planBy', { name: name(p.duePlanBy) })}` : ''}</p>
+          {can(a, 'pledges.manage') && <DuePlanForm pledgeId={p.id} current={p.duePlan} />}
+          {d.renewals.map((r) => (
+            <p key={r.id} className="text-sm text-muted">
+              {t('pledge.renewalLine', { from: r.oldDueDate, to: r.newDueDate, by: name(r.recordedBy) })}
+              {r.confirmedBy ? ` · ${t('pledge.confirmedBy', { name: name(r.confirmedBy) })}` : ` · ${t('pledge.renewalWaiting')}`}
+              {' · '}<a className={link} href={`/funding/files?pledge=${p.id}&kind=renewal&item=${r.id}`} target="_blank" rel="noreferrer">{t('pledge.viewRenewal')}</a>
+            </p>
+          ))}
+          {d.renewals.some((r) => !r.confirmedBy) ? (can(a, 'pledges.receipt.confirm') && <ConfirmRenewalForm pledgeId={p.id} />)
+            : can(a, 'pledges.manage') && (
+              <div className="space-y-2 border-t border-line pt-3">
+                <h3 className="text-sm font-semibold">{t('pledge.renewTitle')}</h3>
+                <RenewalForm pledgeId={p.id} minDate={p.dueDate} />
+              </div>
+            )}
+        </section>
+      )}
+
+      {p.moneyInDate && (d.interestPayments.length > 0 || ((p.status === 'ACTIVE' || p.status === 'RELEASING') && !p.releasePaidBy)) && (
+        <section className={card}>
+          <h2 className="text-base font-semibold">{t('pledge.interestPaidTitle')}</h2>
+          <p className="text-sm">{t('pledge.interestPaidTotal', { amount: formatINR(d.interestPaidPaise) })}</p>
+          {d.interestPayments.map((x) => (
+            <p key={x.id} className="text-sm text-muted">
+              {t('pledge.interestLine', { date: x.paidOn, amount: formatINR(x.amountPaise), ref: x.paymentRef, by: name(x.recordedBy) })}
+              {x.confirmedBy ? ` · ${t('pledge.confirmedBy', { name: name(x.confirmedBy) })}` : ` · ${t('pledge.waitingConfirm')}`}
+              {' · '}<a className={link} href={`/funding/files?pledge=${p.id}&kind=interest&item=${x.id}`} target="_blank" rel="noreferrer">{t('pledge.viewSlip2')}</a>
+            </p>
+          ))}
+          {d.interestPayments.some((x) => !x.confirmedBy) ? (can(a, 'pledges.money') && <ConfirmInterestForm pledgeId={p.id} />)
+            : (p.status === 'ACTIVE' || p.status === 'RELEASING') && !p.releasePaidBy && can(a, 'pledges.money') && <InterestPaymentForm pledgeId={p.id} accounts={accounts} today={today} />}
+        </section>
+      )}
+
+      {(d.notices.length > 0 || ['DELIVERING', 'ACTIVE', 'RELEASING'].includes(p.status)) && (
+        <section className={card}>
+          <h2 className="text-base font-semibold">{t('pledge.noticesTitle')}</h2>
+          {d.notices.map((n) => {
+            const opts = ((n.options ?? []) as { option: string; costPaise: string; note: string | null }[]);
+            return (
+              <div key={n.id} className="space-y-1 rounded-lg border border-line p-3 text-sm">
+                <p><Badge tone={n.status === 'RESOLVED' ? 'neutral' : 'warn'}>{t(`pledge.status_${n.status}`)}</Badge>{' '}
+                  {t('pledge.noticeLine', { kind: t(`pledge.kind_${n.kind}`), date: n.receivedOn, summary: n.summary })}</p>
+                {n.deadline && <p className="text-muted">{t('pledge.deadlineLine', { date: n.deadline, amount: formatINR(n.shortfallPaise ?? 0n) })}</p>}
+                {opts.length > 0 && <ul className="list-inside list-disc text-muted">{opts.map((o) => <li key={o.option}>{t(`pledge.option_${o.option}`)} · {formatINR(BigInt(o.costPaise))}{o.note ? ` · ${o.note}` : ''}</li>)}</ul>}
+                {n.chosenOption && <p>{t('pledge.chosen', { option: t(`pledge.option_${n.chosenOption}`), by: name(n.chosenBy), reason: n.choiceReason ?? '' })}</p>}
+                {n.resolvedBy && <p className="text-muted">{t('pledge.resolvedLine', { by: name(n.resolvedBy), text: n.resolution ?? '' })}</p>}
+                <p><a className={link} href={`/funding/files?pledge=${p.id}&kind=notice&item=${n.id}`} target="_blank" rel="noreferrer">{t('pledge.viewNotice')}</a></p>
+                {n.kind === 'MARGIN_CALL' && n.status === 'OPEN' && can(a, 'pledges.notice.decide') && (
+                  <DecideMarginCallForm pledgeId={p.id} noticeId={n.id} options={opts.map((o) => ({ id: o.option, label: `${t(`pledge.option_${o.option}`)} · ${formatINR(BigInt(o.costPaise))}` }))} />
+                )}
+                {n.status !== 'RESOLVED' && (n.kind === 'NOTICE' || n.status === 'DECIDED') && can(a, 'pledges.manage') && <ResolveNoticeForm pledgeId={p.id} noticeId={n.id} />}
+              </div>
+            );
+          })}
+          {['DELIVERING', 'ACTIVE', 'RELEASING'].includes(p.status) && can(a, 'pledges.manage') && <NoticeForm pledgeId={p.id} today={today} />}
         </section>
       )}
 

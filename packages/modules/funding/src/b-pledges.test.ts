@@ -4,9 +4,9 @@
 // paid by two people, the gold collected back (status restored); the books balanced throughout; the DB guards behind each.
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { actionItems, eq, goldLots, ledgerAccounts, ledgerEntries, pledgeEvents, pledgeLots, pledges, requests, sql } from '@mmgc/db';
+import { actionItems, eq, goldLots, ledgerAccounts, ledgerEntries, pledgeEvents, pledgeInterestPayments, pledgeLots, pledgeNotices, pledges, requests, sql } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
-import { addDays, custodyPhotoS3Key, todayIST, type RateCardTerms } from '@mmgc/domain';
+import { PLEDGING_REMINDERS_DEFAULT, addDays, custodyPhotoS3Key, pledgeWorkingDueDate, todayIST, type RateCardTerms } from '@mmgc/domain';
 import { custodyConsistencyViolations, receiveHandover, startHandover } from '@mmgc/custody';
 import { bookedLoan, setupPaymentsWorld, trialBalanceZero, type PaymentsWorld } from '@mmgc/lending/testing/payments-world';
 import { ForbiddenError, newDeviceId, updateSetting, type Actor } from '@mmgc/platform';
@@ -14,7 +14,8 @@ import { makeStaff, type TestStaff } from '@mmgc/platform/testing';
 import { decideStep, getRequest } from '@mmgc/workflow';
 import {
   acceptPledgeGap, addInstitutionBranch, addIpmMemberAccount, applyIpmMemberChange, applyPledgeApproval, applyPledgeRelease, approveInstitution, cancelPledge,
-  confirmPledgeMoney, confirmPledgeReceipt, confirmPledgeReleasePayment, createIpmMember, decideRateCard, getPledge, listPledges, pledgeFormOptions, proposeInstitution,
+  confirmPledgeInterestPayment, confirmPledgeMoney, confirmPledgeReceipt, confirmPledgeReleasePayment, confirmPledgeRenewal, createIpmMember, decideMarginCall,
+  recordInstitutionNotice, recordPledgeInterestPayment, recordPledgeRenewal, resolvePledgeNotice, runPledgeDueWatch, setPledgeDuePlan, decideRateCard, getPledge, listPledges, pledgeFormOptions, proposeInstitution,
   proposePledge, proposeRateCard, raiseIpmMemberChange, recordPledgeReceipt, recordPledgeReleasePayment, releaseForClosing, requestPledgeRelease, runPledgeAccrual,
   setIpmMemberFiles, startPledgeCollection, startPledgeDelivery, verifyIpmMemberAccount, verifyIpmMemberKyc,
 } from './index';
@@ -164,7 +165,7 @@ describe('delivery, receipt and money (spec §2.3)', () => {
     await expect(confirmPledgeReceipt(t.db, banker.actor, { pledgeId })).rejects.toBeInstanceOf(ForbiddenError);
     await expect(t.db.execute(sql`UPDATE pledges SET receipt_confirmed_by = receipt_recorded_by WHERE id = ${pledgeId}`)).rejects.toThrow();
     await confirmPledgeReceipt(t.db, w.acc1.actor, { pledgeId });
-    await expect(t.db.execute(sql`UPDATE pledges SET due_date = due_date + 1 WHERE id = ${pledgeId}`)).rejects.toMatchObject(dbError(/confirmed receipt never changes/));
+    await expect(t.db.execute(sql`UPDATE pledges SET due_date = due_date + 1 WHERE id = ${pledgeId}`)).rejects.toMatchObject(dbError(/confirmed renewal/));
   });
 
   it('the money in waits for the CA\'s accounting choice; then Dr bank (net) + charges, Cr the pledge loan; ACTIVE; books balance', async () => {
@@ -202,6 +203,73 @@ describe('interest and release (spec §2.4, §2.5)', () => {
     expect((await t.db.select().from(pledges).where(eq(pledges.id, pledgeId)))[0]!.status).toBe('ACTIVE');
   });
 
+  // ------------------------------------------------------------------------------------------------ Stage 7 · B2
+  it('B2 due watch: reminders Banker / OH / MDs before the working due date, the plan, MDs while overdue (fixed now)', async () => {
+    const [p] = await t.db.select().from(pledges).where(eq(pledges.id, pledgeId));
+    const due = p!.dueDate!;
+    const working = pledgeWorkingDueDate(due, new Set());
+    const at = (d: string) => new Date(`${d}T06:00:00Z`);
+    expect(await runPledgeDueWatch(t.db, at(addDays(working, -20)))).toMatchObject({ reminders: 0, overdue: 0 });
+    expect((await runPledgeDueWatch(t.db, at(addDays(working, -10)))).reminders).toBe(1);
+    expect((await runPledgeDueWatch(t.db, at(addDays(working, -2)))).reminders).toBe(2);
+    expect((await runPledgeDueWatch(t.db, at(addDays(working, -2)))).reminders).toBe(0);
+    expect((await openItems('funding.pledgeDueSoon')).map((i) => i.assigneeRole).sort()).toEqual(['BANKER', 'MD', 'OH']);
+    expect(await openItems('funding.pledgeDuePlanNeeded')).toHaveLength(1);
+    await expect(setPledgeDuePlan(t.db, w.md.actor, { pledgeId, plan: 'RENEW' })).rejects.toBeInstanceOf(ForbiddenError);
+    await setPledgeDuePlan(t.db, banker.actor, { pledgeId, plan: 'RENEW', note: 'Customer still paying' });
+    expect(await openItems('funding.pledgeDuePlanNeeded')).toHaveLength(0);
+    expect((await runPledgeDueWatch(t.db, at(addDays(due, 1)))).overdue).toBe(1);
+    expect(PLEDGING_REMINDERS_DEFAULT).toEqual({ bankerDays: 15, ohDays: 7, mdDays: 3, planDays: 15, marginCallDays: 3 });
+  });
+
+  it('B2 interest paid while running: two people; clears what is owed (no double accrual); the books balance', async () => {
+    const pay = { pledgeId, paidOn: today, amountPaise: '50000', fromAccountId: w.bankAccountId, paymentRef: 'UTR-INT-1', slipFileKey: pledgeKey(pledgeId) };
+    await expect(recordPledgeInterestPayment(t.db, w.acc1.actor, { ...pay, slipFileKey: pledgeKey(randomUUID()) })).rejects.toThrow(/slip/);
+    await recordPledgeInterestPayment(t.db, w.acc1.actor, pay);
+    await expect(recordPledgeInterestPayment(t.db, w.acc1.actor, pay)).rejects.toThrow(/already waiting/);
+    await expect(confirmPledgeInterestPayment(t.db, w.acc1.actor, { pledgeId })).rejects.toThrow(/same/);
+    await confirmPledgeInterestPayment(t.db, w.acc2.actor, { pledgeId });
+    const [row] = await t.db.select().from(pledgeInterestPayments).where(eq(pledgeInterestPayments.pledgeId, pledgeId));
+    expect(row).toMatchObject({ toPayablePaise: 50_000n, extraPaise: 0n });
+    await expect(t.db.execute(sql`UPDATE pledge_interest_payments SET amount_paise = 1 WHERE id = ${row!.id}`)).rejects.toMatchObject(dbError(/only confirmed, once/));
+    expect((await getPledge(t.db, banker.actor, pledgeId))!.owedTodayPaise).toBe(110_959n - 50_000n);
+    expect((await runPledgeAccrual(t.db, today)).postedPaise).toBe(0n);
+    expect(await trialBalanceZero(t.db)).toBe(true);
+  });
+
+  it('B2 renewal: same pledge, new due date only once Accounts confirms (DB too); the due items close', async () => {
+    const [p] = await t.db.select().from(pledges).where(eq(pledges.id, pledgeId));
+    const renewal = { pledgeId, newDueDate: addDays(p!.dueDate!, 90), newInstitutionPledgeNo: 'CB/GL/0457-R1', receiptFileKey: pledgeKey(pledgeId) };
+    await expect(recordPledgeRenewal(t.db, banker.actor, { ...renewal, newDueDate: p!.dueDate! })).rejects.toThrow(/after the current/);
+    await expect(t.db.execute(sql`UPDATE pledges SET due_date = due_date + 90 WHERE id = ${pledgeId}`)).rejects.toMatchObject(dbError(/confirmed renewal/));
+    await recordPledgeRenewal(t.db, banker.actor, renewal);
+    await expect(confirmPledgeRenewal(t.db, banker.actor, { pledgeId })).rejects.toBeInstanceOf(ForbiddenError);
+    expect(await confirmPledgeRenewal(t.db, w.acc1.actor, { pledgeId })).toEqual({ dueDate: renewal.newDueDate });
+    const [after] = await t.db.select().from(pledges).where(eq(pledges.id, pledgeId));
+    expect(after).toMatchObject({ dueDate: renewal.newDueDate, institutionPledgeNo: 'CB/GL/0457-R1', duePlan: null, status: 'ACTIVE' });
+    expect([...(await openItems('funding.pledgeDueSoon')), ...(await openItems('funding.pledgeOverdue'))]).toHaveLength(0);
+  });
+
+  it('B2 notices: a notice alerts the MDs; a margin call has a deadline (3 days or sooner), an MD chooses, the Banker closes it', async () => {
+    const photo = pledgeKey(pledgeId);
+    await recordInstitutionNotice(t.db, banker.actor, { kind: 'NOTICE', pledgeId, receivedOn: today, photoFileKey: photo, summary: 'Auction notice for overdue interest' });
+    expect((await openItems('funding.pledgeNotice'))[0]).toMatchObject({ assigneeRole: 'MD' });
+    const mc = await recordInstitutionNotice(t.db, banker.actor, {
+      kind: 'MARGIN_CALL', pledgeId, receivedOn: today, photoFileKey: photo, summary: 'Gold price fell; top up', institutionDeadline: addDays(today, 7), shortfallPaise: '2000000',
+      options: [{ option: 'PART_REPAY', costPaise: '2000000', note: null }, { option: 'ADD_GOLD', costPaise: '0', note: 'Own stock lot' }],
+    });
+    expect(mc.deadline).toBe(addDays(today, 3));
+    await expect(resolvePledgeNotice(t.db, banker.actor, { noticeId: mc.noticeId, resolution: 'Paid' })).rejects.toThrow(/MD chooses/);
+    await expect(decideMarginCall(t.db, banker.actor, { noticeId: mc.noticeId, option: 'PART_REPAY', reason: 'Cheapest' })).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(decideMarginCall(t.db, w.md.actor, { noticeId: mc.noticeId, option: 'RELEASE', reason: 'x y z' })).rejects.toThrow(/listed/);
+    await decideMarginCall(t.db, w.md.actor, { noticeId: mc.noticeId, option: 'PART_REPAY', reason: 'Cheapest today' });
+    expect(await openItems('funding.pledgeMarginCallToResolve')).toHaveLength(1);
+    await resolvePledgeNotice(t.db, banker.actor, { noticeId: mc.noticeId, resolution: 'Repaid ₹20,000 to the bank' });
+    const rows = await t.db.select().from(pledgeNotices).where(eq(pledgeNotices.pledgeId, pledgeId));
+    expect(rows.map((n) => [n.kind, n.status]).sort()).toEqual([['MARGIN_CALL', 'RESOLVED'], ['NOTICE', 'OPEN']]);
+    await expect(t.db.execute(sql`UPDATE pledge_notices SET summary = 'x' WHERE id = ${mc.noticeId}`)).rejects.toMatchObject(dbError(/never changes/));
+  });
+
   it('release: approved, paid by one person and confirmed by another (loan and interest payable cleared), gold back, RELEASED', async () => {
     const r = await requestPledgeRelease(t.db, banker.actor, { pledgeId, reason: 'Customer closing' });
     await expect(requestPledgeRelease(t.db, banker.actor, { pledgeId, reason: 'Again' })).rejects.toThrow(/already raised/);
@@ -233,6 +301,9 @@ describe('interest and release (spec §2.4, §2.5)', () => {
     expect(owed.rows).toEqual([{ code: 'PLEDGE_INTEREST_PAYABLE:IPL-0001', b: '0' }, { code: 'PLEDGE_LOAN:IPL-0001', b: '0' }]);
     expect(await trialBalanceZero(t.db)).toBe(true);
     expect((await listPledges(t.db, w.md.actor)).map((x) => [x.ref, x.status])).toEqual([['IPL-0001', 'RELEASED']]);
+    // B2: the gold is still with its carrier the next day → the OH is told, once per lot.
+    expect((await runPledgeDueWatch(t.db, new Date(Date.now() + 86_400_000))).notBack).toBe(2);
+    expect((await runPledgeDueWatch(t.db, new Date(Date.now() + 86_400_000))).notBack).toBe(0);
     void ledgerAccounts; void ledgerEntries;
   });
 });

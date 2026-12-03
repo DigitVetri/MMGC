@@ -157,6 +157,7 @@ export const PERMISSIONS = [
   'pledges.receipt.confirm',
   'pledges.money',
   'pledges.gap.accept',
+  'pledges.notice.decide',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -365,6 +366,7 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   'pledges.receipt.confirm': ['ACCOUNTS'],
   'pledges.money': ['ACCOUNTS', 'MD'],
   'pledges.gap.accept': ['MD'],
+  'pledges.notice.decide': ['MD'],
   'ipm.manage': ['BANKER'],
   'ipm.stop': ['MD', 'OH'],
   'ipm.kyc.verify': ['COMPLIANCE'],

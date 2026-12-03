@@ -8,19 +8,20 @@
 // arrival PLEDGE_RETURN puts the lot back to its status before) → RELEASED when every lot is back.
 import { randomUUID } from 'node:crypto';
 import {
-  and, asc, counters, customers, desc, documents, eq, goldLotChanges, goldLots, inArray, institutionBranches, institutions, ipmMemberAccounts, ipmMembers,
-  isNull, ledgerAccounts, loans, pledgeEvents, pledgeLots, pledges, requests, sql, staff, custodyHandovers, type DbOrTx, type Tx,
+  actionItems, and, asc, counters, customers, desc, documents, eq, goldLotChanges, goldLots, gte, holidays, inArray, institutionBranches, institutions, ipmMemberAccounts,
+  ipmMembers, isNotNull, isNull, ledgerAccounts, loans, lte, pledgeEvents, pledgeInterestPayments, pledgeLots, pledgeNotices, pledgeRenewals, pledges, requests, sql, staff,
+  custodyHandovers, type DbOrTx, type Tx,
 } from '@mmgc/db';
 import {
-  PLEDGE_APPROVAL_LAPSE_DAYS, geoSchema, pledgeAmountGap, pledgeInterestOwed, pledgeRateOf, pledgeRefOf,
-  type PledgeInterestMethod, type PledgeStatus, type RateCardTerms,
+  MARGIN_CALL_OPTIONS, PLEDGE_APPROVAL_LAPSE_DAYS, PLEDGE_DUE_PLANS, addDays, geoSchema, marginCallDeadline, pledgeAmountGap, pledgeDueStage, pledgeInterestOwed,
+  pledgeRateOf, pledgeRefOf, pledgeWorkingDueDate, type PledgeInterestMethod, type PledgeStatus, type RateCardTerms,
 } from '@mmgc/domain';
 import { registerPledgeCustodyRecorder, registerReleaseGate, startHandover, weighingTolerance, type ReleaseAuthorisation } from '@mmgc/custody';
 import { ensureAccount, post } from '@mmgc/ledger';
 import { loanDues, registerPledgedLotClosingHook } from '@mmgc/lending';
 import {
   ConflictError, NotFoundError, SettingNotSetError, ValidationError, assertCan, assertDifferentPeople, can, completeActionItemsByDedupeKey, createActionItem,
-  getRequiredSetting, parseInput, recordAudit, type Actor,
+  getRequiredSetting, getSetting, parseInput, recordAudit, type Actor,
 } from '@mmgc/platform';
 import { closeToCompleteItem, raiseRequest } from '@mmgc/workflow';
 import { z } from 'zod';
@@ -652,7 +653,8 @@ export async function confirmPledgeReleasePayment(db: DbOrTx, actor: Actor, inpu
     if (p.status !== 'RELEASING' || !p.releasePaidBy || p.releaseConfirmedBy) throw new ConflictError('This release payment is not waiting to be confirmed.');
     assertDifferentPeople(p.releasePaidBy, actor.staffId, 'record and confirm the same release payment');
     await accrueOne(tx, p, p.releasePaidOn!);
-    const accrued = await accruedSoFar(tx, p.id);
+    // B2: interest already paid while the pledge ran cleared part of what was owed; only the rest is payable now.
+    const accrued = (await accruedSoFar(tx, p.id)) - (await interestPaidToPayable(tx, p.id));
     const paidInterest = p.releaseInterestPaise!;
     const [bank] = await tx.select({ code: ledgerAccounts.code }).from(ledgerAccounts).where(eq(ledgerAccounts.id, p.releaseFromAccountId!));
     const entries: { accountCode: string; side: 'DR' | 'CR'; amountPaise: bigint }[] = [{ accountCode: `PLEDGE_LOAN:${p.ref}`, side: 'DR', amountPaise: p.receivedPaise! }];
@@ -667,6 +669,7 @@ export async function confirmPledgeReleasePayment(db: DbOrTx, actor: Actor, inpu
     await tx.update(pledges).set({ releaseConfirmedBy: actor.staffId, releaseConfirmedAt: new Date(), releaseTransactionId: t.transactionId, version: sql`${pledges.version} + 1` }).where(eq(pledges.id, p.id));
     await event(tx, actor, p.id, 'RELEASE_CONFIRMED', p.releasePaidOn!, { amountPaise: p.receivedPaise! + paidInterest });
     await completeActionItemsByDedupeKey(tx, `funding.pledgeReleasePaymentToConfirm:${p.id}`, actor.staffId);
+    await closePledgeItems(tx, p.id, DUE_ITEM_KINDS, actor.staffId);
     await createActionItem(tx, item(p, 'funding.pledgeGoldToCollect', 'BANKER'));
     await recordAudit(tx, { actorStaffId: actor.staffId, action: 'pledge.release_confirmed', entityType: 'pledge', entityId: p.id, after: { transactionId: t.transactionId, accruedPaise: String(accrued), paidInterestPaise: String(paidInterest) }, ip: actor.ip });
     return { pledgeId: p.id, transactionId: t.transactionId };
@@ -761,6 +764,12 @@ export interface PledgeDetail {
   people: Record<string, string>;
   bankAccounts: { id: string; name: string }[];
   staff: { id: string; name: string }[];
+  /** B2: renewals, interest paid while running, the institution's notices and margin calls; the working due date. */
+  renewals: (typeof pledgeRenewals.$inferSelect)[];
+  interestPayments: (typeof pledgeInterestPayments.$inferSelect)[];
+  notices: (typeof pledgeNotices.$inferSelect)[];
+  interestPaidPaise: bigint;
+  workingDueDate: string | null;
 }
 
 /** pledges.view — one pledge with its lots (and where each is), history, requests and what is owed today. */
@@ -787,7 +796,15 @@ export async function getPledge(db: DbOrTx, actor: Actor, pledgeId: string): Pro
     ? await db.select({ lotId: custodyHandovers.lotId, ref: custodyHandovers.ref, purpose: custodyHandovers.purpose }).from(custodyHandovers)
       .where(and(inArray(custodyHandovers.lotId, lots.map((l) => l.pl.lotId)), eq(custodyHandovers.status, 'PENDING_RECEIPT')))
     : [];
-  const ids = [p.proposedBy, p.receiptRecordedBy, p.receiptConfirmedBy, p.moneyInBy, p.releasePaidBy, p.releaseConfirmedBy, p.gapAcceptedBy, p.cancelledBy].filter((x): x is string => !!x);
+  const [renewals, interestPayments, notices] = await Promise.all([
+    db.select().from(pledgeRenewals).where(eq(pledgeRenewals.pledgeId, p.id)).orderBy(asc(pledgeRenewals.recordedAt)),
+    db.select().from(pledgeInterestPayments).where(eq(pledgeInterestPayments.pledgeId, p.id)).orderBy(asc(pledgeInterestPayments.recordedAt)),
+    db.select().from(pledgeNotices).where(eq(pledgeNotices.pledgeId, p.id)).orderBy(desc(pledgeNotices.recordedAt)),
+  ]);
+  const interestPaid = interestPayments.filter((x) => x.confirmedBy).reduce((sum, x) => sum + x.amountPaise, 0n);
+  const ids = [p.proposedBy, p.receiptRecordedBy, p.receiptConfirmedBy, p.moneyInBy, p.releasePaidBy, p.releaseConfirmedBy, p.gapAcceptedBy, p.cancelledBy, p.duePlanBy,
+    ...renewals.flatMap((x) => [x.recordedBy, x.confirmedBy]), ...interestPayments.flatMap((x) => [x.recordedBy, x.confirmedBy]),
+    ...notices.flatMap((x) => [x.recordedBy, x.chosenBy, x.resolvedBy])].filter((x): x is string => !!x);
   const names = Object.fromEntries(people.filter((s) => ids.includes(s.id)).map((s) => [s.id, s.name]));
   const accrued = evs.filter((e) => e.e.kind === 'INTEREST_ACCRUED').reduce((s, e) => s + (e.e.amountPaise ?? 0n), 0n);
   const live = p.moneyInDate && !p.releaseTransactionId;
@@ -804,7 +821,9 @@ export async function getPledge(db: DbOrTx, actor: Actor, pledgeId: string): Pro
     request: reqs.find((r) => r.id === p.requestId) ?? null,
     releaseRequest: reqs.find((r) => r.id === p.releaseRequestId) ?? null,
     accruedPaise: accrued,
-    owedTodayPaise: live ? pledgeInterestOwed(termsOf(p), istToday()) : null,
+    owedTodayPaise: live ? maxBig(pledgeInterestOwed(termsOf(p), istToday()) - interestPaid, 0n) : null,
+    renewals, interestPayments, notices, interestPaidPaise: interestPaid,
+    workingDueDate: p.dueDate ? pledgeWorkingDueDate(p.dueDate, await holidaySet(db, p.dueDate)) : null,
     lapsed: lapsed(p),
     needsMd: needsGapAcceptance(p) && !p.gapAcceptedBy,
     people: names,
@@ -858,3 +877,305 @@ export async function pledgeFormOptions(db: DbOrTx, actor: Actor): Promise<Pledg
 registerReleaseGate(pledgeReleaseGate);
 registerPledgeCustodyRecorder(recordPledgeCustody);
 registerPledgedLotClosingHook(releaseForClosing);
+
+// ================================================================================================================ B2
+// Stage 7 · B2: the due-date plan and watch (DV 7.125–7.131), interest paid while a pledge runs, renewals (DV 7.128),
+// the institution's notices and margin calls (DV 7.132–7.135), lapsed approvals (DV 7.096), gold not back in time.
+
+const maxBig = (a: bigint, b: bigint) => (a > b ? a : b);
+const DUE_ITEM_KINDS = ['funding.pledgeDueSoon', 'funding.pledgeDuePlanNeeded', 'funding.pledgeOverdue'] as const;
+
+/** Closes this pledge's open items of these kinds (their condition cleared). */
+async function closePledgeItems(tx: DbOrTx, pledgeId: string, kinds: readonly string[], doneBy: string | null): Promise<void> {
+  await tx.update(actionItems).set({ doneAt: sql`now()`, doneBy })
+    .where(and(eq(actionItems.entityType, 'pledge'), eq(actionItems.entityId, pledgeId), inArray(actionItems.kind, [...kinds] as never), isNull(actionItems.doneAt)));
+}
+
+/** Sundays and holidays (the Stage 6 calendar) in the month before a date — enough to find the working day before. */
+async function holidaySet(db: DbOrTx, to: string): Promise<Set<string>> {
+  const rows = await db.select({ d: holidays.date }).from(holidays).where(and(gte(holidays.date, addDays(to, -31)), lte(holidays.date, to)));
+  return new Set(rows.map((r) => r.d));
+}
+
+/** Interest paid while the pledge ran that cleared what was owed (confirmed payments). */
+async function interestPaidToPayable(tx: DbOrTx, pledgeId: string): Promise<bigint> {
+  const [r] = await tx.select({ s: sql<string>`coalesce(sum(${pledgeInterestPayments.toPayablePaise}), 0)` }).from(pledgeInterestPayments)
+    .where(and(eq(pledgeInterestPayments.pledgeId, pledgeId), isNotNull(pledgeInterestPayments.confirmedBy)));
+  return BigInt(r!.s);
+}
+
+const pledgeFileOf = (pledgeId: string, key: string, field: string, what: string) => {
+  const m = PLEDGE_FILE_KEY.exec(key);
+  if (!m || m[1] !== pledgeId) throw new ValidationError(`Upload the ${what} again.`, { [field]: `Upload the ${what}` });
+  return key;
+};
+
+// ------------------------------------------------------------------------------------------------------------ due plan
+
+/** pledges.manage — DV 7.127: the Banker marks what happens at the due date (renew or release). */
+export async function setPledgeDuePlan(db: DbOrTx, actor: Actor, input: unknown): Promise<{ pledgeId: string }> {
+  assertCan(actor, 'pledges.manage');
+  const inp = parseInput(z.object({ pledgeId: uuid, plan: z.enum(PLEDGE_DUE_PLANS, 'Choose renew or release'), note: z.string().trim().max(500).nullable().default(null) }).strict(), input);
+  return db.transaction(async (tx) => {
+    const p = await lockPledge(tx, actor, inp.pledgeId, 'pledges.manage');
+    if (p.status !== 'ACTIVE') throw new ConflictError('Only an active pledge has a due-date plan.');
+    await tx.update(pledges).set({ duePlan: inp.plan, duePlanBy: actor.staffId, duePlanAt: new Date(), version: p.version + 1 }).where(eq(pledges.id, p.id));
+    await event(tx, actor, p.id, 'DUE_PLAN', istToday(), { note: inp.note ? `${inp.plan}: ${inp.note}` : inp.plan });
+    await closePledgeItems(tx, p.id, ['funding.pledgeDuePlanNeeded'], actor.staffId);
+    await recordAudit(tx, { actorStaffId: actor.staffId, action: 'pledge.due_plan', entityType: 'pledge', entityId: p.id, after: { plan: inp.plan }, ip: actor.ip });
+    return { pledgeId: p.id };
+  });
+}
+
+// ------------------------------------------------------------------------------------------------------- interest paid
+
+const interestPaymentSchema = z.object({
+  pledgeId: uuid, paidOn: isoDate, amountPaise: positivePaise, fromAccountId: uuid, paymentRef: z.string().trim().min(3, 'The bank reference').max(60), slipFileKey: z.string(),
+}).strict();
+
+/** pledges.money — interest paid to the institution while the pledge runs (bank reference and slip); a second person confirms. */
+export async function recordPledgeInterestPayment(db: DbOrTx, actor: Actor, input: unknown): Promise<{ paymentId: string }> {
+  assertCan(actor, 'pledges.money');
+  const inp = parseInput(interestPaymentSchema, input);
+  if (inp.paidOn > istToday()) throw new ValidationError('Not a future date.', { paidOn: 'Not in the future' });
+  return db.transaction(async (tx) => {
+    const p = await lockPledge(tx, actor, inp.pledgeId, 'pledges.money');
+    if (!(p.status === 'ACTIVE' || (p.status === 'RELEASING' && !p.releasePaidBy)) || !p.moneyInDate) throw new ConflictError('Interest is paid on a running pledge.');
+    if (inp.paidOn < p.moneyInDate) throw new ValidationError('Not before the money came in.', { paidOn: 'On or after the money-in date' });
+    await bankAccountCode(tx, inp.fromAccountId);
+    const [open] = await tx.select({ id: pledgeInterestPayments.id }).from(pledgeInterestPayments).where(and(eq(pledgeInterestPayments.pledgeId, p.id), isNull(pledgeInterestPayments.confirmedBy)));
+    if (open) throw new ConflictError('An interest payment on this pledge is already waiting to be confirmed.');
+    const [row] = await tx.insert(pledgeInterestPayments).values({
+      pledgeId: p.id, paidOn: inp.paidOn, amountPaise: BigInt(inp.amountPaise), fromAccountId: inp.fromAccountId, paymentRef: inp.paymentRef,
+      slipFileKey: pledgeFileOf(p.id, inp.slipFileKey, 'slipFileKey', 'payment slip'), recordedBy: actor.staffId,
+    }).returning({ id: pledgeInterestPayments.id });
+    await createActionItem(tx, item(p, 'funding.pledgeInterestToConfirm', 'ACCOUNTS'));
+    await recordAudit(tx, { actorStaffId: actor.staffId, action: 'pledge.interest_paid', entityType: 'pledge', entityId: p.id, after: { paymentId: row!.id, amountPaise: inp.amountPaise, paidOn: inp.paidOn }, ip: actor.ip });
+    return { paymentId: row!.id };
+  });
+}
+
+/**
+ * pledges.money — another person confirms the interest payment from the bank statement. Interest is accrued to the day
+ * paid first; the payment clears what is owed (Dr interest payable) and any more the institution charged is a pledge
+ * charge (Dr PLEDGE_CHARGES); Cr the bank. Ledger PLEDGE_INTEREST_PAYMENT, one per payment.
+ */
+export async function confirmPledgeInterestPayment(db: DbOrTx, actor: Actor, input: unknown): Promise<{ transactionId: string }> {
+  assertCan(actor, 'pledges.money');
+  const inp = parseInput(z.object({ pledgeId: uuid }).strict(), input);
+  return db.transaction(async (tx) => {
+    const p = await lockPledge(tx, actor, inp.pledgeId, 'pledges.money');
+    const [pay] = await tx.select().from(pledgeInterestPayments).where(and(eq(pledgeInterestPayments.pledgeId, p.id), isNull(pledgeInterestPayments.confirmedBy))).for('update');
+    if (!pay) throw new ConflictError('No interest payment on this pledge is waiting to be confirmed.');
+    assertDifferentPeople(pay.recordedBy, actor.staffId, 'record and confirm the same interest payment');
+    await accrueOne(tx, p, pay.paidOn);
+    const outstanding = maxBig((await accruedSoFar(tx, p.id)) - (await interestPaidToPayable(tx, p.id)), 0n);
+    const toPayable = pay.amountPaise < outstanding ? pay.amountPaise : outstanding;
+    const extra = pay.amountPaise - toPayable;
+    const [bank] = await tx.select({ code: ledgerAccounts.code }).from(ledgerAccounts).where(eq(ledgerAccounts.id, pay.fromAccountId));
+    const entries: { accountCode: string; side: 'DR' | 'CR'; amountPaise: bigint }[] = [];
+    if (toPayable > 0n) entries.push({ accountCode: `PLEDGE_INTEREST_PAYABLE:${p.ref}`, side: 'DR', amountPaise: toPayable });
+    if (extra > 0n) {
+      await ensureAccount(tx, { code: 'PLEDGE_CHARGES', name: 'Pledge charges deducted by institutions', type: 'EXPENSE', kind: 'OTHER' });
+      entries.push({ accountCode: 'PLEDGE_CHARGES', side: 'DR', amountPaise: extra });
+    }
+    entries.push({ accountCode: bank!.code, side: 'CR', amountPaise: pay.amountPaise });
+    const t = await post(tx, actor, {
+      kind: 'PLEDGE_INTEREST_PAYMENT', businessDate: pay.paidOn, branchId: p.branchId, source: { type: 'pledge_interest_payment', id: pay.id },
+      narration: `Interest paid on pledge ${p.ref} (${pay.paymentRef})`, entries,
+    });
+    await tx.update(pledgeInterestPayments).set({ confirmedBy: actor.staffId, confirmedAt: new Date(), toPayablePaise: toPayable, extraPaise: extra, transactionId: t.transactionId })
+      .where(eq(pledgeInterestPayments.id, pay.id));
+    await event(tx, actor, p.id, 'INTEREST_PAID', pay.paidOn, { amountPaise: pay.amountPaise, note: pay.paymentRef });
+    await completeActionItemsByDedupeKey(tx, `funding.pledgeInterestToConfirm:${p.id}`, actor.staffId);
+    await recordAudit(tx, { actorStaffId: actor.staffId, action: 'pledge.interest_confirmed', entityType: 'pledge', entityId: p.id, after: { paymentId: pay.id, transactionId: t.transactionId, toPayablePaise: String(toPayable), extraPaise: String(extra) }, ip: actor.ip });
+    return { transactionId: t.transactionId };
+  });
+}
+
+// ------------------------------------------------------------------------------------------------------------ renewal
+
+const renewalSchema = z.object({
+  pledgeId: uuid, newDueDate: isoDate, newInstitutionPledgeNo: z.string().trim().max(60).nullable().default(null), receiptFileKey: z.string(),
+  note: z.string().trim().max(500).nullable().default(null),
+}).strict();
+
+/**
+ * pledges.manage — DV 7.128: a renewal keeps the same pledge with a new due date (and the institution's new number, if it
+ * gave one), with the renewal receipt; Accounts confirms it. A changed amount (DV 7.130) needs the full pledge approval —
+ * release and propose again until that flow is built.
+ */
+export async function recordPledgeRenewal(db: DbOrTx, actor: Actor, input: unknown): Promise<{ renewalId: string }> {
+  assertCan(actor, 'pledges.manage');
+  const inp = parseInput(renewalSchema, input);
+  return db.transaction(async (tx) => {
+    const p = await lockPledge(tx, actor, inp.pledgeId, 'pledges.manage');
+    if (p.status !== 'ACTIVE' || !p.dueDate) throw new ConflictError('Only an active pledge is renewed.');
+    if (inp.newDueDate <= p.dueDate) throw new ValidationError('The new due date must be after the current one.', { newDueDate: `After ${p.dueDate}` });
+    const [open] = await tx.select({ id: pledgeRenewals.id }).from(pledgeRenewals).where(and(eq(pledgeRenewals.pledgeId, p.id), isNull(pledgeRenewals.confirmedBy)));
+    if (open) throw new ConflictError('A renewal of this pledge is already waiting to be confirmed.');
+    const [row] = await tx.insert(pledgeRenewals).values({
+      pledgeId: p.id, oldDueDate: p.dueDate, newDueDate: inp.newDueDate, oldInstitutionPledgeNo: p.institutionPledgeNo, newInstitutionPledgeNo: inp.newInstitutionPledgeNo,
+      receiptFileKey: pledgeFileOf(p.id, inp.receiptFileKey, 'receiptFileKey', 'renewal receipt'), note: inp.note, recordedBy: actor.staffId,
+    }).returning({ id: pledgeRenewals.id });
+    await createActionItem(tx, item(p, 'funding.pledgeRenewalToConfirm', 'ACCOUNTS', { date: inp.newDueDate }));
+    await recordAudit(tx, { actorStaffId: actor.staffId, action: 'pledge.renewal_recorded', entityType: 'pledge', entityId: p.id, after: { renewalId: row!.id, newDueDate: inp.newDueDate }, ip: actor.ip });
+    return { renewalId: row!.id };
+  });
+}
+
+/** pledges.receipt.confirm — Accounts (≠ the Banker) checks the renewal receipt; the pledge's due date moves (DB-checked). */
+export async function confirmPledgeRenewal(db: DbOrTx, actor: Actor, input: unknown): Promise<{ dueDate: string }> {
+  assertCan(actor, 'pledges.receipt.confirm');
+  const inp = parseInput(z.object({ pledgeId: uuid }).strict(), input);
+  return db.transaction(async (tx) => {
+    const p = await lockPledge(tx, actor, inp.pledgeId, 'pledges.receipt.confirm');
+    const [r] = await tx.select().from(pledgeRenewals).where(and(eq(pledgeRenewals.pledgeId, p.id), isNull(pledgeRenewals.confirmedBy))).for('update');
+    if (!r || p.status !== 'ACTIVE' || p.dueDate !== r.oldDueDate) throw new ConflictError('No renewal of this pledge is waiting to be confirmed.');
+    assertDifferentPeople(r.recordedBy, actor.staffId, 'record and confirm the same renewal');
+    await tx.update(pledgeRenewals).set({ confirmedBy: actor.staffId, confirmedAt: sql`now()` }).where(eq(pledgeRenewals.id, r.id));
+    await tx.update(pledges).set({
+      dueDate: r.newDueDate, institutionPledgeNo: r.newInstitutionPledgeNo ?? p.institutionPledgeNo, duePlan: null, duePlanBy: null, duePlanAt: null, version: p.version + 1,
+    }).where(eq(pledges.id, p.id));
+    await event(tx, actor, p.id, 'RENEWED', istToday(), { note: `${r.oldDueDate} → ${r.newDueDate}` });
+    await completeActionItemsByDedupeKey(tx, `funding.pledgeRenewalToConfirm:${p.id}`, actor.staffId);
+    await closePledgeItems(tx, p.id, DUE_ITEM_KINDS, actor.staffId);
+    await recordAudit(tx, { actorStaffId: actor.staffId, action: 'pledge.renewed', entityType: 'pledge', entityId: p.id, before: { dueDate: r.oldDueDate }, after: { dueDate: r.newDueDate }, ip: actor.ip });
+    return { dueDate: r.newDueDate };
+  });
+}
+
+// ------------------------------------------------------------------------------------------- notices and margin calls
+
+const noticeSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('NOTICE'), pledgeId: uuid, receivedOn: isoDate, photoFileKey: z.string(), summary: z.string().trim().min(3, 'Say what the notice says').max(1000) }).strict(),
+  z.object({
+    kind: z.literal('MARGIN_CALL'), pledgeId: uuid, receivedOn: isoDate, photoFileKey: z.string(), summary: z.string().trim().min(3, 'Say what the institution asks').max(1000),
+    institutionDeadline: isoDate.nullable().default(null), shortfallPaise: positivePaise,
+    options: z.array(z.object({ option: z.enum(MARGIN_CALL_OPTIONS), costPaise: paise, note: z.string().trim().max(300).nullable().default(null) }).strict())
+      .min(1, 'List at least one way to meet it, with its cost').max(4),
+  }).strict(),
+]);
+
+/**
+ * pledges.manage — DV 7.132: the member forwards the institution's notice (auction / demand) as a photo the same day; the
+ * Banker records it and the MDs are told. DV 7.134 / 7.135: a margin call carries the shortfall, the ways to meet it
+ * with their costs, and MMGC's deadline (pledging.reminders.marginCallDays, or the institution's if sooner).
+ */
+export async function recordInstitutionNotice(db: DbOrTx, actor: Actor, input: unknown): Promise<{ noticeId: string; deadline: string | null }> {
+  assertCan(actor, 'pledges.manage');
+  const inp = parseInput(noticeSchema, input);
+  if (inp.receivedOn > istToday()) throw new ValidationError('Not a future date.', { receivedOn: 'Not in the future' });
+  const reminders = await getSetting(db, 'pledging.reminders');
+  return db.transaction(async (tx) => {
+    const p = await lockPledge(tx, actor, inp.pledgeId, 'pledges.manage');
+    if (!(['DELIVERING', 'ACTIVE', 'RELEASING'] as PledgeStatus[]).includes(p.status)) throw new ConflictError('This pledge\'s gold is not with the institution.');
+    const margin = inp.kind === 'MARGIN_CALL' ? inp : null;
+    if (margin && new Set(margin.options.map((o) => o.option)).size !== margin.options.length) throw new ValidationError('List each way only once.');
+    const deadline = margin ? marginCallDeadline(inp.receivedOn, margin.institutionDeadline, reminders) : null;
+    const [row] = await tx.insert(pledgeNotices).values({
+      pledgeId: p.id, kind: inp.kind, receivedOn: inp.receivedOn, photoFileKey: pledgeFileOf(p.id, inp.photoFileKey, 'photoFileKey', 'notice photo'), summary: inp.summary,
+      institutionDeadline: margin?.institutionDeadline ?? null, deadline, shortfallPaise: margin ? BigInt(margin.shortfallPaise) : null,
+      options: margin ? margin.options : null, recordedBy: actor.staffId,
+    }).returning({ id: pledgeNotices.id });
+    await event(tx, actor, p.id, inp.kind, inp.receivedOn, { amountPaise: margin ? BigInt(margin.shortfallPaise) : undefined, note: inp.summary });
+    const kind = margin ? 'funding.pledgeMarginCallToDecide' : 'funding.pledgeNotice';
+    await createActionItem(tx, { ...item(p, kind, 'MD', deadline ? { date: deadline } : {}), dedupeKey: `${kind}:${row!.id}` });
+    await recordAudit(tx, { actorStaffId: actor.staffId, action: margin ? 'pledge.margin_call' : 'pledge.notice', entityType: 'pledge', entityId: p.id, after: { noticeId: row!.id, receivedOn: inp.receivedOn, deadline }, ip: actor.ip });
+    return { noticeId: row!.id, deadline };
+  });
+}
+
+async function lockNotice(tx: DbOrTx, actor: Actor, noticeId: string, permission: Parameters<typeof can>[1]) {
+  if (!uuid.safeParse(noticeId).success) throw new NotFoundError('This notice was not found.');
+  const [n] = await tx.select().from(pledgeNotices).where(eq(pledgeNotices.id, noticeId)).for('update');
+  if (!n) throw new NotFoundError('This notice was not found.');
+  const p = await lockPledge(tx, actor, n.pledgeId, permission);
+  return { n, p };
+}
+
+/** pledges.notice.decide — DV 7.134: an MD chooses how to meet the margin call, from the options with their costs. */
+export async function decideMarginCall(db: DbOrTx, actor: Actor, input: unknown): Promise<void> {
+  assertCan(actor, 'pledges.notice.decide');
+  const inp = parseInput(z.object({ noticeId: uuid, option: z.enum(MARGIN_CALL_OPTIONS, 'Choose one of the ways'), reason: z.string().trim().min(3, 'Say why').max(500) }).strict(), input);
+  await db.transaction(async (tx) => {
+    const { n, p } = await lockNotice(tx, actor, inp.noticeId, 'pledges.notice.decide');
+    if (n.kind !== 'MARGIN_CALL' || n.status !== 'OPEN') throw new ConflictError('This margin call is not waiting for a decision.');
+    if (!((n.options ?? []) as { option: string }[]).some((o) => o.option === inp.option)) throw new ValidationError('Choose one of the ways listed.', { option: 'Choose a listed way' });
+    await tx.update(pledgeNotices).set({ status: 'DECIDED', chosenOption: inp.option, chosenBy: actor.staffId, chosenAt: new Date(), choiceReason: inp.reason }).where(eq(pledgeNotices.id, n.id));
+    await completeActionItemsByDedupeKey(tx, `funding.pledgeMarginCallToDecide:${n.id}`, actor.staffId);
+    await createActionItem(tx, { ...item(p, 'funding.pledgeMarginCallToResolve', 'BANKER', { date: n.deadline }), dedupeKey: `funding.pledgeMarginCallToResolve:${n.id}` });
+    await recordAudit(tx, { actorStaffId: actor.staffId, action: 'pledge.margin_call_decided', entityType: 'pledge', entityId: p.id, after: { noticeId: n.id, option: inp.option }, ip: actor.ip });
+  });
+}
+
+/** pledges.manage — the Banker closes a notice (or a decided margin call) with what was done. */
+export async function resolvePledgeNotice(db: DbOrTx, actor: Actor, input: unknown): Promise<void> {
+  assertCan(actor, 'pledges.manage');
+  const inp = parseInput(z.object({ noticeId: uuid, resolution: z.string().trim().min(3, 'Say what was done').max(1000) }).strict(), input);
+  await db.transaction(async (tx) => {
+    const { n, p } = await lockNotice(tx, actor, inp.noticeId, 'pledges.manage');
+    if (n.status === 'RESOLVED') throw new ConflictError('This notice is already closed.');
+    if (n.kind === 'MARGIN_CALL' && n.status !== 'DECIDED') throw new ConflictError('An MD chooses how to meet the margin call first.');
+    await tx.update(pledgeNotices).set({ status: 'RESOLVED', resolvedBy: actor.staffId, resolvedAt: new Date(), resolution: inp.resolution }).where(eq(pledgeNotices.id, n.id));
+    await completeActionItemsByDedupeKey(tx, `funding.pledgeMarginCallToResolve:${n.id}`, actor.staffId);
+    await recordAudit(tx, { actorStaffId: actor.staffId, action: 'pledge.notice_resolved', entityType: 'pledge', entityId: p.id, after: { noticeId: n.id }, ip: actor.ip });
+  });
+}
+
+// ------------------------------------------------------------------------------------------------------------- the watch
+
+/**
+ * Worker (hourly): DV 7.125 reminders before the working due date (Banker / OH / MDs; Sundays and holidays move it to the
+ * working day before — DV 7.126), the Banker's plan (DV 7.127), MDs alerted while overdue (DV 7.131); approvals that lapsed
+ * undelivered (DV 7.096) to the Banker; gold collected back but not in the locker by pledging.carriers.backInLockerBy to
+ * the OH. Items close when their condition clears. Idempotent (dedupe keys).
+ */
+export async function runPledgeDueWatch(db: DbOrTx, now: Date = new Date()): Promise<{ reminders: number; overdue: number; lapsed: number; notBack: number }> {
+  const today = istToday(now);
+  const r = await getSetting(db, 'pledging.reminders');
+  const out = { reminders: 0, overdue: 0, lapsed: 0, notBack: 0 };
+  // Conditions cleared: due items of pledges no longer ACTIVE, lapsed items of pledges no longer APPROVED.
+  await db.execute(sql`UPDATE action_items a SET done_at = now() FROM pledges p
+    WHERE a.entity_type = 'pledge' AND a.entity_id = p.id::text AND a.done_at IS NULL
+      AND ((a.kind IN ('funding.pledgeDueSoon', 'funding.pledgeDuePlanNeeded', 'funding.pledgeOverdue') AND p.status <> 'ACTIVE')
+        OR (a.kind = 'funding.pledgeLapsed' AND p.status <> 'APPROVED'))`);
+  const active = await db.select().from(pledges).where(and(eq(pledges.status, 'ACTIVE'), isNotNull(pledges.dueDate)));
+  const hol = await holidaySet(db, addDays(today, Math.max(r.bankerDays, r.planDays) + 1));
+  for (const p of active) {
+    const working = pledgeWorkingDueDate(p.dueDate!, hol);
+    const stage = pledgeDueStage(working, today, r);
+    const daysLeft = Math.round((Date.parse(`${working}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000);
+    if (stage === 'OVERDUE') {
+      if (await createActionItem(db, { ...item(p, 'funding.pledgeOverdue', 'MD', { date: working }), dedupeKey: `funding.pledgeOverdue:${p.id}:${p.dueDate}` })) out.overdue++;
+      continue;
+    }
+    const levels = stage === null ? [] : stage === 'BANKER' ? ['BANKER'] as const : stage === 'OH' ? ['BANKER', 'OH'] as const : ['BANKER', 'OH', 'MD'] as const;
+    for (const role of levels) {
+      if (await createActionItem(db, { ...item(p, 'funding.pledgeDueSoon', role, { date: working }), dedupeKey: `funding.pledgeDueSoon:${p.id}:${role}:${p.dueDate}` })) out.reminders++;
+    }
+    if (daysLeft <= r.planDays && !p.duePlan) {
+      await createActionItem(db, { ...item(p, 'funding.pledgeDuePlanNeeded', 'BANKER', { date: working }), dedupeKey: `funding.pledgeDuePlanNeeded:${p.id}:${p.dueDate}` });
+    }
+  }
+  for (const p of await db.select().from(pledges).where(eq(pledges.status, 'APPROVED'))) {
+    if (lapsed(p, now) && await createActionItem(db, item(p, 'funding.pledgeLapsed', 'BANKER'))) out.lapsed++;
+  }
+  // Gold back from an institution (PLEDGE_RETURN) still with its carrier after the set time (the day it came back) or a later day.
+  const carriers = await getRequiredSetting(db, 'pledging.carriers').catch((e) => { if (e instanceof SettingNotSetError) return null; throw e; });
+  if (carriers) {
+    const nowTime = new Date(now.getTime() + 330 * 60_000).toISOString().slice(11, 16);
+    const back = await db.select({ pl: pledgeLots, p: pledges, location: goldLots.location, lotNo: goldLots.lotNo }).from(pledgeLots)
+      .innerJoin(pledges, eq(pledges.id, pledgeLots.pledgeId)).innerJoin(goldLots, eq(goldLots.id, pledgeLots.lotId))
+      .where(and(isNotNull(pledgeLots.returnedAt), gte(pledgeLots.returnedAt, new Date(now.getTime() - 7 * 86_400_000))));
+    for (const b of back) {
+      const key = `funding.pledgeGoldNotBack:${b.pl.lotId}:${b.pl.returnHandoverId}`;
+      if (b.location !== 'STAFF') { await completeActionItemsByDedupeKey(db, key); continue; }
+      const day = istToday(b.pl.returnedAt!);
+      if (day < today || nowTime >= carriers.backInLockerBy) {
+        if (await createActionItem(db, { ...item(b.p, 'funding.pledgeGoldNotBack', 'OH', { lotNo: b.lotNo, time: carriers.backInLockerBy }), dedupeKey: key })) out.notBack++;
+      }
+    }
+  }
+  return out;
+}

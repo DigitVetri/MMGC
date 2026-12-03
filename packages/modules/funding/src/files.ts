@@ -1,7 +1,7 @@
 // Stage 7 · A — an IPM member's files (KYC, signed agreement, bank-account proof): stored under ipm-members/<memberId>/
 // (type sniffed, photo metadata stripped), served only through the app to people with ipm.view in the member's branch.
 import { randomUUID } from 'node:crypto';
-import { eq, ipmMemberAccounts, ipmMembers, pledges, type DbOrTx } from '@mmgc/db';
+import { and, eq, ipmMemberAccounts, ipmMembers, pledgeInterestPayments, pledgeNotices, pledgeRenewals, pledges, type DbOrTx } from '@mmgc/db';
 import { stripPhotoMetadata } from '@mmgc/lending';
 import { NotFoundError, ValidationError, assertCan, can, filesBucket, putObject, sniffDocumentMime, type Actor } from '@mmgc/platform';
 import { z } from 'zod';
@@ -68,13 +68,24 @@ export async function storePledgeFile(db: DbOrTx, s3: S3Client, actor: Actor, in
   return { fileKey };
 }
 
-/** pledges.view — where a pledge's receipt or release slip is (NotFound outside the actor's branch scope). */
-export async function locatePledgeFile(db: DbOrTx, actor: Actor, ref: { pledgeId: string; kind: 'receipt' | 'slip' }): Promise<{ s3Key: string; mime: string; fileName: string }> {
+/**
+ * pledges.view — where a pledge's receipt or release slip is, or (B2, with `itemId`) a renewal receipt, an interest
+ * payment slip or an institution's notice of this pledge (NotFound outside the actor's branch scope).
+ */
+export async function locatePledgeFile(db: DbOrTx, actor: Actor, ref: { pledgeId: string; kind: 'receipt' | 'slip' | 'renewal' | 'interest' | 'notice'; itemId?: string }): Promise<{ s3Key: string; mime: string; fileName: string }> {
   assertCan(actor, 'pledges.view');
   if (!z.uuid().safeParse(ref.pledgeId).success) throw new NotFoundError('This file was not found.');
   const [p] = await db.select().from(pledges).where(eq(pledges.id, ref.pledgeId));
   if (!p || !can(actor, 'pledges.view', { branchId: p.branchId })) throw new NotFoundError('This file was not found.');
-  const key = ref.kind === 'receipt' ? p.receiptFileKey : p.releaseSlipFileKey;
+  const itemOf = async (): Promise<string | null> => {
+    if (!z.uuid().safeParse(ref.itemId).success) return null;
+    const id = ref.itemId!;
+    const row = ref.kind === 'renewal' ? (await db.select({ k: pledgeRenewals.receiptFileKey }).from(pledgeRenewals).where(and(eq(pledgeRenewals.id, id), eq(pledgeRenewals.pledgeId, p.id))))[0]
+      : ref.kind === 'interest' ? (await db.select({ k: pledgeInterestPayments.slipFileKey }).from(pledgeInterestPayments).where(and(eq(pledgeInterestPayments.id, id), eq(pledgeInterestPayments.pledgeId, p.id))))[0]
+      : (await db.select({ k: pledgeNotices.photoFileKey }).from(pledgeNotices).where(and(eq(pledgeNotices.id, id), eq(pledgeNotices.pledgeId, p.id))))[0];
+    return row?.k ?? null;
+  };
+  const key = ref.kind === 'receipt' ? p.receiptFileKey : ref.kind === 'slip' ? p.releaseSlipFileKey : await itemOf();
   if (!key || !PLEDGE_FILE_KEY.test(key)) throw new NotFoundError('This file was not found.');
   const ext = key.slice(key.lastIndexOf('.') + 1);
   return { s3Key: key, mime: MIME[ext] ?? 'application/octet-stream', fileName: `${p.ref}-${ref.kind}.${ext}` };
