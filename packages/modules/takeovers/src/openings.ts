@@ -1,27 +1,134 @@
-// Stage 5 contracts → owner: track E. Takeovers running at go-live (S5-Q4): Accounts record, the OH confirms (two people); confirm creates the takeover, its lines and money at risk from the real paid date.
-// Bodies are the track's; the signatures are the contract (s5-contracts-report.md appendix). Mutations validate `input`
-// with parseInput and the domain schemas; I6 (gatedAction) at the web layer; audit row last.
-import type { DbOrTx } from '@mmgc/db';
-import { notImplemented5 } from '@mmgc/domain';
-import type { Actor } from '@mmgc/platform';
+// Stage 5 · E — takeovers running at go-live (S5-Q4): Accounts record one (customer, lender lines paid, the payment date,
+// where the gold is); an OH — not the recorder — confirms it. Confirming creates the takeover in its real state (PAID, lines
+// approved and paid), opens money at risk from the real payment date and posts the opening receivable once
+// (Dr takeover receivable / Cr opening equity — to be agreed with the CA with the Stage 8 opening balances).
+// Gold already WITH_MMGC is not built yet (it needs Stage 4's opening-lot registration): such a record is refused at confirm.
+import {
+  concerns, customers, eq, lenders, staff, takeoverLenderLoans, takeoverOpenings, takeovers, type DbOrTx,
+} from '@mmgc/db';
+import { accountCode, confirmOpeningTakeoverInputSchema, recordOpeningTakeoverInputSchema } from '@mmgc/domain';
+import { ensureAccount, ensureTakeoverReceivableAccount, post } from '@mmgc/ledger';
+import {
+  ConflictError, NotFoundError, ValidationError, assertCan, can, completeActionItemsByDedupeKey, createActionItem, parseInput, recordAudit, type Actor,
+} from '@mmgc/platform';
+import { z } from 'zod';
+import { openMoneyAtRiskInTx } from './money-at-risk';
+import { buildSettingsSnapshot } from './settings';
+import { nextTakeoverRef } from './takeover';
 import type { OpeningRow } from './types';
 
+type Line = { lenderId: string; lenderLoanNo: string; paidPaise: string; grossMg: number | null };
+
 /** takeover.opening.record. */
-export async function recordOpeningTakeover(_db: DbOrTx, _actor: Actor, _input: unknown): Promise<{ openingId: string }> {
-  return notImplemented5('e', 'recordOpeningTakeover');
+export async function recordOpeningTakeover(db: DbOrTx, actor: Actor, input: unknown): Promise<{ openingId: string }> {
+  const i = parseInput(recordOpeningTakeoverInputSchema, input);
+  assertCan(actor, 'takeover.opening.record', { branchId: i.branchId });
+  return db.transaction(async (tx) => {
+    const [c] = await tx.select({ id: customers.id }).from(customers).where(eq(customers.id, i.customerId));
+    if (!c) throw new NotFoundError('This customer was not found.');
+    const [k] = await tx.select({ active: concerns.active }).from(concerns).where(eq(concerns.id, i.concernId));
+    if (!k?.active) throw new ValidationError('Choose a concern in use.', { concernId: 'Choose another' });
+    if (i.paidOn > new Date().toISOString().slice(0, 10)) throw new ValidationError('The payment date cannot be in the future.', { paidOn: 'Today or earlier' });
+    for (const l of i.lines) {
+      const [x] = await tx.select({ status: lenders.status }).from(lenders).where(eq(lenders.id, l.lenderId));
+      if (!x || x.status !== 'ACTIVE') throw new ValidationError('Every lender must be a checked lender.', { lines: 'Choose checked lenders' });
+    }
+    const total = i.lines.reduce((s, l) => s + BigInt(l.paidPaise), 0n);
+    let row;
+    try {
+      [row] = await tx.insert(takeoverOpenings).values({
+        customerId: i.customerId, branchId: i.branchId, concernId: i.concernId, paidOn: i.paidOn, goldPlace: i.goldPlace, lines: i.lines, totalPaidPaise: total,
+        recordedBy: actor.staffId,
+      }).returning({ id: takeoverOpenings.id });
+    } catch (e) {
+      if (String((e as { cause?: { code?: string } }).cause?.code) === '23505') throw new ConflictError('This customer already has an opening takeover waiting for the OH.');
+      throw e;
+    }
+    await createActionItem(tx, {
+      kind: 'takeover.openingToConfirm', assigneeRole: 'OH', branchId: i.branchId, entityType: 'takeover_opening', entityId: row!.id, href: '/takeovers/opening',
+      params: { amount: total.toString() }, dedupeKey: `takeover.openingToConfirm:${row!.id}`,
+    });
+    await recordAudit(tx, { actorStaffId: actor.staffId, action: 'takeover.opening_recorded', entityType: 'takeover_opening', entityId: row!.id, after: { ...i, totalPaidPaise: total }, ip: actor.ip });
+    return { openingId: row!.id };
+  });
+}
+
+async function lockOpening(tx: DbOrTx, actor: Actor, openingId: string, version: number) {
+  const [o] = await tx.select().from(takeoverOpenings).where(eq(takeoverOpenings.id, openingId)).for('update');
+  if (!o || !can(actor, 'takeover.opening.confirm', { branchId: o.branchId })) throw new NotFoundError('This opening takeover was not found.');
+  if (o.status !== 'PENDING_CONFIRMATION') throw new ConflictError('This opening takeover was already decided.');
+  if (o.version !== version) throw new ConflictError('Someone changed this record. Reload and try again.');
+  if (o.recordedBy === actor.staffId) throw new ValidationError('Another person confirms what you recorded.');
+  return o;
 }
 
 /** takeover.opening.confirm. */
-export async function confirmOpeningTakeover(_db: DbOrTx, _actor: Actor, _input: unknown): Promise<{ takeoverId: string; moneyAtRiskId: string }> {
-  return notImplemented5('e', 'confirmOpeningTakeover');
+export async function confirmOpeningTakeover(db: DbOrTx, actor: Actor, input: unknown): Promise<{ takeoverId: string; moneyAtRiskId: string }> {
+  const i = parseInput(confirmOpeningTakeoverInputSchema, input);
+  assertCan(actor, 'takeover.opening.confirm');
+  return db.transaction(async (tx) => {
+    const o = await lockOpening(tx, actor, i.openingId, i.version);
+    if (o.goldPlace === 'WITH_MMGC') throw new ValidationError('A takeover whose gold is already with MMGC is not built yet (its gold must first be registered as an opening lot). Reject it and keep it on paper for now.');
+    const ref = await nextTakeoverRef(tx);
+    const [t] = await tx.insert(takeovers).values({
+      ref, customerId: o.customerId, branchId: o.branchId, concernId: o.concernId, raisedBy: o.recordedBy, expectedOutcome: 'LOAN', status: 'PAID', isOpening: true,
+      settingsSnapshot: await buildSettingsSnapshot(tx, { funded: false }), submittedAt: new Date(),
+      referralPartnerId: null, switchReasonCode: null, switchReasonNote: null,
+    }).returning({ id: takeovers.id });
+    await tx.update(takeoverOpenings).set({ status: 'CONFIRMED', confirmedBy: actor.staffId, confirmedAt: new Date(), takeoverId: t!.id, version: o.version + 1 })
+      .where(eq(takeoverOpenings.id, o.id));
+    const lines = o.lines as Line[];
+    const paidAt = new Date(`${o.paidOn}T12:00:00+05:30`);
+    let lineNo = 0;
+    for (const l of lines) {
+      lineNo += 1;
+      await tx.insert(takeoverLenderLoans).values({
+        takeoverId: t!.id, lineNo, lenderId: l.lenderId, lenderLoanNo: l.lenderLoanNo, loanDate: null, rateBpsPerMonth: null, grossMg: l.grossMg, netMg: null, itemCount: null,
+        closingPaise: BigInt(l.paidPaise), lenderChargesPaise: 0n, approved: true, decidedAt: paidAt, paidPaise: BigInt(l.paidPaise), paidAt,
+      });
+    }
+    const m = await openMoneyAtRiskInTx(tx, actor, { takeoverId: t!.id, payoutId: null, amountPaise: o.totalPaidPaise, openedAt: paidAt, kind: 'TAKEOVER' });
+    const [k] = await tx.select({ code: concerns.code }).from(concerns).where(eq(concerns.id, o.concernId));
+    await ensureTakeoverReceivableAccount(tx, { concernId: o.concernId, concernCode: k!.code });
+    await ensureAccount(tx, { code: accountCode.openingEquity(k!.code), name: `Opening balances (${k!.code})`, type: 'EQUITY', kind: 'OTHER' });
+    await post(tx, actor, {
+      kind: 'OPENING_BALANCE', businessDate: o.paidOn, narration: `Takeover ${ref} running at go-live: paid to the lenders before go-live`,
+      branchId: o.branchId, concernId: o.concernId, takeoverId: t!.id, source: { type: 'takeover_opening', id: o.id },
+      entries: [
+        { accountCode: accountCode.takeoverReceivable(k!.code), side: 'DR', amountPaise: o.totalPaidPaise, loanId: null, memo: null },
+        { accountCode: accountCode.openingEquity(k!.code), side: 'CR', amountPaise: o.totalPaidPaise, loanId: null, memo: null },
+      ],
+    });
+    await completeActionItemsByDedupeKey(tx, `takeover.openingToConfirm:${o.id}`, actor.staffId);
+    await recordAudit(tx, { actorStaffId: actor.staffId, action: 'takeover.opening_confirmed', entityType: 'takeover', entityId: t!.id, after: { ref, openingId: o.id, moneyAtRiskId: m.moneyAtRiskId, totalPaidPaise: o.totalPaidPaise }, ip: actor.ip });
+    return { takeoverId: t!.id, moneyAtRiskId: m.moneyAtRiskId };
+  });
 }
 
 /** takeover.opening.confirm. */
-export async function rejectOpeningTakeover(_db: DbOrTx, _actor: Actor, _input: unknown): Promise<{ openingId: string }> {
-  return notImplemented5('e', 'rejectOpeningTakeover');
+export async function rejectOpeningTakeover(db: DbOrTx, actor: Actor, input: unknown): Promise<{ openingId: string }> {
+  const i = parseInput(confirmOpeningTakeoverInputSchema.extend({ reason: z.string().trim().min(3, 'Say why (at least 3 characters)').max(500) }), input);
+  assertCan(actor, 'takeover.opening.confirm');
+  return db.transaction(async (tx) => {
+    const o = await lockOpening(tx, actor, i.openingId, i.version);
+    await tx.update(takeoverOpenings).set({ status: 'REJECTED', confirmedBy: actor.staffId, confirmedAt: new Date(), rejectReason: i.reason, version: o.version + 1 }).where(eq(takeoverOpenings.id, o.id));
+    await completeActionItemsByDedupeKey(tx, `takeover.openingToConfirm:${o.id}`, actor.staffId);
+    await recordAudit(tx, { actorStaffId: actor.staffId, action: 'takeover.opening_rejected', entityType: 'takeover_opening', entityId: o.id, reason: i.reason, ip: actor.ip });
+    return { openingId: o.id };
+  });
 }
 
-/** takeover.opening.record / confirm. */
-export async function listOpeningTakeovers(_db: DbOrTx, _actor: Actor): Promise<OpeningRow[]> {
-  return notImplemented5('e', 'listOpeningTakeovers');
+/** takeover.opening.record / confirm — waiting ones first. */
+export async function listOpeningTakeovers(db: DbOrTx, actor: Actor): Promise<OpeningRow[]> {
+  if (!can(actor, 'takeover.opening.record') && !can(actor, 'takeover.opening.confirm')) assertCan(actor, 'takeover.opening.confirm');
+  const rows = await db.select({ o: takeoverOpenings, name: customers.fullName, by: staff.name }).from(takeoverOpenings)
+    .innerJoin(customers, eq(customers.id, takeoverOpenings.customerId)).innerJoin(staff, eq(staff.id, takeoverOpenings.recordedBy))
+    .orderBy(takeoverOpenings.createdAt).limit(500);
+  return rows
+    .filter((r) => can(actor, 'takeover.opening.record', { branchId: r.o.branchId }) || can(actor, 'takeover.opening.confirm', { branchId: r.o.branchId }))
+    .sort((a, b) => Number(b.o.status === 'PENDING_CONFIRMATION') - Number(a.o.status === 'PENDING_CONFIRMATION'))
+    .map((r) => ({
+      id: r.o.id, customerId: r.o.customerId, customerName: r.name, paidOn: r.o.paidOn, totalPaidPaise: r.o.totalPaidPaise, status: r.o.status, recordedBy: r.by,
+      recordedById: r.o.recordedBy, version: r.o.version, goldPlace: r.o.goldPlace, takeoverId: r.o.takeoverId, lineCount: (r.o.lines as Line[]).length,
+    }));
 }

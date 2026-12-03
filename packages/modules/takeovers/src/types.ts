@@ -76,4 +76,5 @@ export interface IntelligenceReport {
 }
 export interface OpeningRow {
   id: string; customerId: string; customerName: string; paidOn: string; totalPaidPaise: bigint; status: TakeoverOpeningStatus; recordedBy: string;
+  recordedById: string; version: number; goldPlace: 'AT_LENDER' | 'WITH_MMGC'; takeoverId: string | null; lineCount: number;
 }
