@@ -5,7 +5,7 @@
 // OH approves → the counter step shows the approved figures. Completing a renewal at the counter (payment, old loan
 // closed, new loan) is covered by renewal.test.ts. Scheme figures and settings are TEST values, not MMGC's rules.
 import { expect, test } from '@playwright/test';
-import { and, desc, documentJobs, eq, loanEvents, payouts, requests } from '@mmgc/db';
+import { and, desc, documentJobs, eq, loanEvents, loans, payouts, requests } from '@mmgc/db';
 import { E2E } from './fixtures';
 import { loginAs, logout } from './helpers';
 import { openRequestPanel } from './stage3a-journey-flow';
@@ -104,6 +104,16 @@ test('renewal: renewals due → scheme choice → approval summary → the appro
   const counter = page.getByTestId('renewal-counter');
   await expect(counter.getByRole('heading', { name: `Renewal ${req!.ref} is approved` })).toBeVisible();
   await expect(counter.getByText('Nothing to pay: the renewal can be done now.')).toBeVisible();
-  await expect(counter.getByRole('button', { name: 'Renew now' })).toBeVisible();
+  // Final review P-I14: carried out at the counter — old loan CLOSED, the new loan OPEN on the same gold, linked.
+  // re-check after M1/M2 merge: money fixers change the renewal completion (I-14, I-15, I-18, m-B3).
+  await counter.getByRole('button', { name: 'Renew now' }).click();
+  await counter.getByRole('button', { name: 'Yes, renew now' }).click();
+  await expect(page.getByText(/Renewed: the new loan is \S+/)).toBeVisible();
+  const [old] = await db.select({ status: loans.status }).from(loans).where(eq(loans.id, seed.renewLoanId));
+  expect(old!.status).toBe('CLOSED');
+  const [fresh] = await db.select().from(loans).where(eq(loans.renewedFromLoanId, seed.renewLoanId));
+  expect(fresh).toMatchObject({ status: 'OPEN', goldLotId: expect.any(String) });
+  const kinds = (await db.select({ kind: loanEvents.kind }).from(loanEvents).where(eq(loanEvents.loanId, seed.renewLoanId))).map((e) => e.kind);
+  expect(kinds).toContain('RENEWAL');
   await logout(page);
 });
