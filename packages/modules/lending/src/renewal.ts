@@ -9,12 +9,12 @@ import {
   schemeVersions, schemes, sql, type DbOrTx, type Tx,
 } from '@mmgc/db';
 import {
-  PAYMENT_MODES, SchemeConfigError, addDays, assertBookableSchemeConfig, eligibilityForSchemes, eventColumnsFor, formatINR,
-  isBookableSchemeConfig, paiseString, parseStoredSchemeConfig, renewalPayloadSchema, renewalRequestDataSchema, renewalRequirement, servicingDues,
+  PAYMENT_MODES, SchemeConfigError, accountCode, addDays, assertBookableSchemeConfig, eligibilityForSchemes, eventColumnsFor, formatINR,
+  isBookableSchemeConfig, paiseString, parseStoredSchemeConfig, renewalPayloadSchema, schemeConfigForAccrual, renewalRequestDataSchema, renewalRequirement, servicingDues,
   todayIST, valueGold, type ClosingRulesChoice, type GoldValuation, type JewelMeasure, type RenewalDayInterest, type RenewalRefusal,
   type RenewalRequestData, type SchemeCandidate,
 } from '@mmgc/domain';
-import { ensureServicingAccounts, post, postRenewal } from '@mmgc/ledger';
+import { ensureAccount, ensureServicingAccounts, post, postClosure, postRenewal } from '@mmgc/ledger';
 import { NO_FINAL_AGREEMENT_MESSAGE, agreementForBooking } from '@mmgc/pdf';
 import {
   ConflictError, NotFoundError, SETTINGS, StaleEditError, ValidationError, assertCan, branchScope, can, completeActionItemsByDedupeKey,
@@ -27,8 +27,10 @@ import { raiseTopUpOffers } from './topup';
 import { nextLoanSubHead } from './loan-series';
 import { postPaymentInTx } from './payments';
 import {
-  engineOptions, fromEngine, loadServicedLoan, loanGold, openGoldLoansWithLot, pinnedScheme, requireLatestRates, type ServicedLoan,
+  assertLendable, engineOptions, fromEngine, loadServicedLoan, loanGold, openGoldLoansWithLot, pinnedScheme, requireLatestRates, type ServicedLoan,
 } from './topup-renewal-shared';
+import { assertNoTopUpPayoutInFlight } from './servicing-state';
+import { loanSubledger } from './servicing-loan';
 import type { CompletedRenewal, RenewalDueRow, RenewalQuote } from './types-3b';
 
 const uuid = (what: string) => z.uuid(`Choose ${what}`);
@@ -118,6 +120,7 @@ type InternalQuote = RenewalQuote & { lotId: string; goldRateIds: string[] };
 
 async function computeRenewal(db: DbOrTx, loan: ServicedLoan, asOf: string): Promise<InternalQuote> {
   if (loan.status !== 'OPEN') throw new ValidationError('Only an open loan can be renewed.');
+  await assertLendable(db, loan); // M2 I-15 concern still lends; M2 C-8 an imported loan's opening balance is posted
   pinnedScheme(loan);
   const gold = await loanGold(db, loan);
   const rates = await requireLatestRates(db, gold.jewels.map((j) => j.purityPpt), asOf);
@@ -162,8 +165,9 @@ async function dueRows(db: DbOrTx, branchId: string | null, today: string): Prom
       maturity = d.detail.maturity;
       outstanding = d.totalPaise;
     } catch (e) {
-      if (e instanceof ValidationError) continue; // unreadable figures are never listed as ₹0
-      throw e;
+      // Unreadable figures are never listed as ₹0; m-B4: one loan never fails the list or the job (name only logged).
+      if (!(e instanceof ValidationError)) console.error('[renewals-due] loan skipped', { name: e instanceof Error ? e.name : typeof e });
+      continue;
     }
     if (maturity > until) continue;
     out.push({ loanId: loan.id, subHead: loan.subHead, customerCid: loan.customerCid, customerName: loan.customerName, maturityDate: maturity, outstandingPaise: outstanding, branchId: loan.branchId });
@@ -253,6 +257,7 @@ export const renewalDueKey = (loanId: string) => `renewal.due:${loanId}`;
  * approved principal. The payment grows by the day (interest), so it is shown and confirmed at the counter.
  */
 async function approvedFigures(db: DbOrTx, loan: ServicedLoan, d: RenewalRequestData, today: string) {
+  await assertLendable(db, loan); // M2 I-15 / C-8, re-checked at the counter
   const gold = await loanGold(db, loan);
   const rates = await requireLatestRates(db, gold.jewels.map((j) => j.purityPpt), today);
   const valuation = valueGold(gold.jewels, rates.rates);
@@ -350,7 +355,13 @@ export async function completeRenewal(db: DbOrTx, actor: Actor, input: unknown):
     const d = parsed.data;
     const loan = await loadServicedLoan(tx as Tx, actor, 'renewal.request', d.loanId, { lock: true });
     if (loan.status === 'CLOSED') throw new ConflictError('This loan has already been renewed or closed.');
+    // m-B3: only the latest approved renewal of the loan is carried out (the one the counter shows).
+    const [latest] = await tx.select({ id: requests.id }).from(requests)
+      .where(and(eq(requests.loanId, loan.id), eq(requests.type, 'LOAN_RENEWAL'), eq(requests.status, 'COMPLETED')))
+      .orderBy(sql`${requests.updatedAt} desc`).limit(1);
+    if (latest && latest.id !== r.id) throw new ConflictError('A newer renewal of this loan was approved. Carry out that one (it is shown on the renewal page).');
     if (loan.goldLotId !== d.lotId) throw new ValidationError(`This loan’s gold lot changed since the renewal was approved. ${RAISE_AGAIN}`);
+    await assertNoTopUpPayoutInFlight(tx, loan.id); // M2 C-7
     const today = todayIST();
 
     // 1. Today's figures under what was approved.
@@ -408,6 +419,8 @@ export async function completeRenewal(db: DbOrTx, actor: Actor, input: unknown):
     await tx.insert(loanGoldRates).values(valuation.byPurity.map((p) => ({ loanId: newLoanId, purity: p.purityPpt, goldRateId: p.goldRateId })));
     const inPayload = renewalPayloadSchema.parse({
       direction: 'IN', requestId: r.id, otherLoanId: loan.id, principalPaise: carried.toString(), renewalDayInterest: d.renewalDayInterest,
+      // M2 I-18: the OLD loan's scheme decides whether it charged the renewal day (the new scheme may count days otherwise).
+      oldLoanChargedRenewalDay: schemeConfigForAccrual(pinnedScheme(loan).stored).dayCount === 'BOTH_DAYS_CHARGED',
     });
     const inCols = eventColumnsFor('RENEWAL', inPayload);
     const [inEv] = await tx.insert(loanEvents).values({
@@ -424,6 +437,11 @@ export async function completeRenewal(db: DbOrTx, actor: Actor, input: unknown):
       businessDate: today, newLoanId, newSubHead: subHead, renewalInEventId: inEv!.id, principalPaise: carried,
     }));
     ledgerTransactionIds.push(posted.transactionId);
+    // M2 I-14: the old loan's books must be clear once its principal has moved (as a closure requires): principal and
+    // penal receivable 0; a rounding difference on the interest receivable within the MD's closing.roundingTolerancePaise
+    // is cleared to ROUNDING (the closure's posting), anything more refuses the renewal for Accounts.
+    const rounding = await clearOldLoanBooks(tx as Tx, actor, loan, closed.closureEventId, r.branchId, today);
+    if (rounding) ledgerTransactionIds.push(rounding);
 
     // 5. Record, documents, items, audit (last).
     await tx.insert(customerEvents).values({
@@ -444,6 +462,23 @@ export async function completeRenewal(db: DbOrTx, actor: Actor, input: unknown):
     });
     return { oldLoanId: loan.id, newLoanId, newSubHead: subHead, ledgerTransactionIds };
   });
+}
+
+/** M2 I-14: after the RENEWAL posting, the old loan's subledger is zero (rounding within tolerance cleared), else refused. */
+async function clearOldLoanBooks(tx: Tx, actor: Actor, loan: ServicedLoan, closureEventId: string, branchId: string, today: string): Promise<string | null> {
+  const sub = await loanSubledger(tx, { id: loan.id, concernCode: loan.concernCode, type: 'GOLD' });
+  const books = `The books of loan ${loan.subHead} do not match its figures after the renewal (left: principal ${formatINR(sub.principalPaise)}, interest ${formatINR(sub.interestReceivablePaise)}, penal ${formatINR(sub.penalReceivablePaise)}). Ask Accounts to check before renewing.`;
+  if (sub.principalPaise !== 0n || sub.penalReceivablePaise !== 0n) throw new ConflictError(books);
+  if (sub.interestReceivablePaise === 0n) return null;
+  const tolerance = BigInt(await getRequiredSetting(tx, 'closing.roundingTolerancePaise'));
+  if (sub.interestReceivablePaise > tolerance || sub.interestReceivablePaise < -tolerance) throw new ConflictError(books);
+  const roundingCode = accountCode.rounding(loan.concernCode);
+  await ensureAccount(tx, { code: roundingCode, name: `${loan.concernCode} — rounding`, type: 'EXPENSE', kind: 'ROUNDING', concernId: loan.concernId });
+  const draft = postClosure({
+    loanId: loan.id, subHead: loan.subHead, concernId: loan.concernId, concernCode: loan.concernCode, loanType: 'GOLD', branchId, businessDate: today,
+    closureEventId, roundingPaise: sub.interestReceivablePaise, roundingAccountCode: roundingCode,
+  });
+  return draft ? (await post(tx, actor, draft)).transactionId : null;
 }
 
 /**

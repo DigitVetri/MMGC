@@ -14,8 +14,8 @@ import {
   inArray, isNull, ledgerAccounts, loanEvents, loans, lte, max, ne, payouts, requests, schemeVersions, schemes, vehicles, type DbOrTx, type Tx,
 } from '@mmgc/db';
 import {
-  CHECKLIST_STATUSES, EMI_CONFIG_NEEDED_MESSAGE, EmiRuleRequiredError, EmiScheduleError, SchemeConfigError, buildEmiSchedule, disbursalPayloadSchema,
-  emiDues, emiLoanRequestDataSchema, emiPaymentPayloadSchema, feeChargePayloadSchema, foreclosureQuote, formatINR, isIsoDate, parseStoredLoanSchemeConfig,
+  CHECKLIST_STATUSES, EMI_CONFIG_NEEDED_MESSAGE, LATE_CHARGE_PERCENT_NOT_YET_MESSAGE, emiLateChargeUsable, EmiRuleRequiredError, EmiScheduleError, SchemeConfigError, buildEmiSchedule, disbursalPayloadSchema,
+  emiDues, emiDuesDate, emiLoanDuesOf, emiLoanInputs, emiLoanRequestDataSchema, feeChargePayloadSchema, foreclosureQuote, formatINR, isIsoDate, parseStoredLoanSchemeConfig,
   positivePaiseString, todayIST, type DocumentType, type EmiDues, type EmiFeeChargeLike, type EmiForeclosureQuote, type EmiInstalment, type EmiLoanRequestData,
   type EmiPaymentLike, type EmiSchedule, type EmiSchemeConfig, type LoanType,
 } from '@mmgc/domain';
@@ -86,6 +86,8 @@ export async function emiSchemeVersion(
     throw e;
   }
   if (parsed.kind !== 'EMI') throw new ValidationError(EMI_CONFIG_NEEDED_MESSAGE, { schemeId: EMI_CONFIG_NEEDED_MESSAGE });
+  // M2 I-12: a version saved with a percentage late charge takes no new loans (its late customers could not pay).
+  if (!emiLateChargeUsable(parsed.config)) throw new ValidationError(LATE_CHARGE_PERCENT_NOT_YET_MESSAGE, { schemeId: LATE_CHARGE_PERCENT_NOT_YET_MESSAGE });
   const [{ latest } = { latest: version }] = await db.select({ latest: max(schemeVersions.version) }).from(schemeVersions).where(eq(schemeVersions.schemeId, schemeId))
     .then((r) => r.map((x) => ({ latest: x.latest ?? version })));
   return { config: parsed.config, concernId: sv.concernId, name: sv.name, code: sv.code, active: sv.active, latest };
@@ -365,6 +367,8 @@ export interface EmiLoanState {
   schedule: EmiInstalment[];
   payments: EmiPaymentLike[];
   fees: EmiFeeChargeLike[];
+  /** M2 I-9: the CLOSURE date (null while open) — nothing falls due on a closed loan after it. */
+  closedOn: string | null;
 }
 
 /** Loads an EMI loan's schedule (latest version) and its live PAYMENT / FEE_CHARGE events. Not scope-checked: callers are. */
@@ -382,45 +386,26 @@ export async function loadEmiLoan(db: DbOrTx, loanId: string, opts: { upToSeq?: 
   if (parsed.kind !== 'EMI') throw new ValidationError(EMI_CONFIG_NEEDED_MESSAGE);
   const [ver] = await db.select({ version: emiSchedules.version }).from(emiSchedules).where(eq(emiSchedules.loanId, loanId)).orderBy(desc(emiSchedules.version)).limit(1);
   if (!ver) throw new ValidationError('This loan has no EMI schedule.');
-  const [rows, events] = await Promise.all([
-    db.select().from(emiInstalments).where(and(eq(emiInstalments.loanId, loanId), eq(emiInstalments.scheduleVersion, ver.version))).orderBy(asc(emiInstalments.no)),
-    db.select({ id: loanEvents.id, kind: loanEvents.kind, eventDate: loanEvents.eventDate, payload: loanEvents.payload }).from(loanEvents)
-      .where(and(
-        eq(loanEvents.loanId, loanId), inArray(loanEvents.kind, ['PAYMENT', 'FEE_CHARGE', 'REVERSAL']),
-        opts.upToSeq === undefined ? undefined : lte(loanEvents.seq, opts.upToSeq), // H: the loan as of one event (a receipt's "balance after")
-      )).orderBy(asc(loanEvents.seq)),
-  ]);
-  // Opening / closing balances are not stored; the domain schedule carries them (rebuilt from the instalments).
-  let open = rows.reduce((t, r) => t + r.principalPaise, 0n);
-  const schedule: EmiInstalment[] = rows.map((r) => {
-    const row = { no: r.no, dueDate: r.dueDate, openingPaise: open, interestPaise: r.interestPaise, principalPaise: r.principalPaise, emiPaise: r.emiPaise, closingPaise: open - r.principalPaise };
-    open -= r.principalPaise;
-    return row;
-  });
-  const reversed = new Set(events.filter((e) => e.kind === 'REVERSAL').map((e) => (e.payload as { reversesEventId?: string }).reversesEventId));
-  const payments: EmiPaymentLike[] = [];
-  const fees: EmiFeeChargeLike[] = [];
-  for (const e of events) {
-    if (reversed.has(e.id)) continue;
-    if (e.kind === 'PAYMENT') {
-      const pl = emiPaymentPayloadSchema.parse(e.payload);
-      payments.push({ date: e.eventDate, feesPaise: BigInt(pl.split.feesPaise), interestPaise: BigInt(pl.split.interestPaise), principalPaise: BigInt(pl.split.principalPaise) });
-    } else if (e.kind === 'FEE_CHARGE') {
-      const pl = feeChargePayloadSchema.parse(e.payload);
-      fees.push({ date: e.eventDate, feeKind: pl.feeKind, amountPaise: BigInt(pl.amountPaise) });
-    }
-  }
+  // One query at a time (a transaction is one connection: m-A4).
+  const rows = await db.select().from(emiInstalments).where(and(eq(emiInstalments.loanId, loanId), eq(emiInstalments.scheduleVersion, ver.version))).orderBy(asc(emiInstalments.no));
+  const events = await db.select({ id: loanEvents.id, kind: loanEvents.kind, eventDate: loanEvents.eventDate, payload: loanEvents.payload }).from(loanEvents)
+    .where(and(
+      eq(loanEvents.loanId, loanId), inArray(loanEvents.kind, ['PAYMENT', 'ADJUSTMENT_IN', 'FEE_CHARGE', 'REVERSAL', 'CLOSURE']),
+      opts.upToSeq === undefined ? undefined : lte(loanEvents.seq, opts.upToSeq), // H: the loan as of one event (a receipt's "balance after")
+    )).orderBy(asc(loanEvents.seq));
+  // One derivation with @mmgc/customers' balances (M2 I-2): the domain rebuilds the schedule and the live payments / charges.
+  const { schedule, payments, fees, closedOn } = emiLoanInputs(rows, events);
   return {
     loanId: l.id, subHead: l.subHead, loanType: l.type, status: l.status, customerId: l.customerId, branchId: l.branchId, concernId: l.concernId,
     loanDate: l.loanDate, principalPaise: l.principalPaise, schemeId: l.schemeId, schemeVersion: l.schemeVersion, config: parsed.config,
-    scheduleVersion: ver.version, schedule, payments, fees,
+    scheduleVersion: ver.version, schedule, payments, fees, closedOn,
   };
 }
 
 /** The loan's EMI dues as of `asOf` (EmiRuleRequiredError → a plain refusal). */
 export function duesOf(s: EmiLoanState, asOf: string): EmiDues {
   try {
-    return emiDues(s.schedule, s.payments, s.fees, asOf, s.config);
+    return emiLoanDuesOf(s, s.config, asOf); // M2 I-9: never after the loan's closure
   } catch (e) {
     return plainRuleRefusal(e);
   }
@@ -482,9 +467,9 @@ export async function emiSchedule(db: DbOrTx, actor: Actor, loanId: string): Pro
   const [l] = await db.select({ type: loans.type }).from(loans).where(eq(loans.id, loanId));
   if (!l || l.type === 'GOLD') return null;
   const s = await scopedEmiLoan(db, actor, loanId);
-  const paidNos = paidInstalmentNos(s, todayIST());
+  const paidNos = paidInstalmentNos(s, emiDuesDate(s.closedOn, todayIST()));
   return {
-    loanId, scheduleVersion: s.scheduleVersion, method: s.config.method,
+    loanId, scheduleVersion: s.scheduleVersion, method: s.config.method, closedOn: s.closedOn,
     instalments: s.schedule.map((i) => ({ no: i.no, dueDate: i.dueDate, principalPaise: i.principalPaise, interestPaise: i.interestPaise, emiPaise: i.emiPaise, paid: paidNos.has(i.no) })),
   };
 }
@@ -529,6 +514,11 @@ export async function quoteForeclosure(db: DbOrTx, actor: Actor, input: unknown)
 /** Which instalments are overdue does not depend on the late-charge rule (so a rule still TBC never hides an overdue EMI). */
 const withoutLateCharge = (s: EmiLoanState): EmiSchemeConfig => ({ ...s.config, lateCharge: { kind: 'NONE' } });
 
+/** m-E6: a loan the overdue list / job cannot read is skipped and logged (the error's name only — no personal data). */
+function skippedLoan(where: string, e: unknown): void {
+  console.error(`[${where}] loan skipped`, { name: e instanceof Error ? e.name : typeof e });
+}
+
 async function openEmiLoanIds(db: DbOrTx, scope: string | null): Promise<string[]> {
   const rows = await db.selectDistinct({ id: loans.id }).from(loans)
     .innerJoin(emiSchedules, eq(emiSchedules.loanId, loans.id))
@@ -541,8 +531,15 @@ async function openEmiLoanIds(db: DbOrTx, scope: string | null): Promise<string[
 async function overdueRows(db: DbOrTx, scope: string | null, asOf: string): Promise<(EmiOverdueRow & { overdue: EmiDues['overdue']; branchId: string })[]> {
   const out: (EmiOverdueRow & { overdue: EmiDues['overdue']; branchId: string })[] = [];
   for (const id of await openEmiLoanIds(db, scope)) {
-    const s = await loadEmiLoan(db, id);
-    const d = emiDues(s.schedule, s.payments, s.fees, asOf, withoutLateCharge(s));
+    let s: EmiLoanState;
+    let d: EmiDues;
+    try {
+      s = await loadEmiLoan(db, id);
+      d = emiDues(s.schedule, s.payments, s.fees, asOf, withoutLateCharge(s));
+    } catch (e) {
+      skippedLoan('emi-overdue list', e); // m-E6: one unreadable loan never fails the list
+      continue;
+    }
     const late = d.overdue.filter((o) => o.daysPastDue > 0);
     if (late.length === 0) continue;
     const [c] = await db.select({ cid: customers.cid, name: customers.fullName }).from(customers).where(eq(customers.id, s.customerId));
@@ -573,8 +570,15 @@ export async function runEmiOverdue(db: DbOrTx, now: Date = new Date()): Promise
   const asOf = todayIST(now);
   let raised = 0;
   for (const id of await openEmiLoanIds(db, null)) {
-    const s = await loadEmiLoan(db, id);
-    const d = emiDues(s.schedule, s.payments, s.fees, asOf, withoutLateCharge(s));
+    let s: EmiLoanState;
+    let d: EmiDues;
+    try {
+      s = await loadEmiLoan(db, id);
+      d = emiDues(s.schedule, s.payments, s.fees, asOf, withoutLateCharge(s));
+    } catch (e) {
+      skippedLoan('emi-overdue job', e); // m-E6: one unreadable loan never fails the job
+      continue;
+    }
     const late = new Map(d.overdue.filter((o) => o.daysPastDue > 0).map((o) => [o.no, o]));
     for (const r of s.schedule) {
       if (r.dueDate >= asOf) break;
@@ -656,8 +660,35 @@ export async function forecloseEmiLoan(db: DbOrTx, actor: Actor, input: unknown)
     const closed = await closeLoanInTx(tx, actor, {
       loanId: s.loanId, asOf, reason: 'CLOSURE', closingRules: 'APPLY', adjustmentEventIds: [], paymentIds: [payment.paymentId], requestId: null,
     });
+    await completeOverdueItems(tx, actor, s);
     return { payment, closureEventId: closed.closureEventId, feeChargeEventId };
   });
+}
+
+/** M2 I-10: a closed EMI loan's overdue items are done (the overdue job skips closed loans; the kind is not manual). */
+async function completeOverdueItems(tx: DbOrTx, actor: Actor, s: Pick<EmiLoanState, 'loanId' | 'schedule'>): Promise<void> {
+  for (const r of s.schedule) await completeActionItemsByDedupeKey(tx, emiOverdueItemKey(s.loanId, r.no), actor.staffId);
+}
+
+/**
+ * M2 C-5: called by A's postPaymentInTx after an ordinary (not settlement) payment of an EMI loan, in its transaction:
+ * once every instalment has fallen due (no next EMI) and nothing is owed (principal, interest, charges), the loan is
+ * closed here (C's closeLoanInTx, CLOSURE, as of the payment's date) — paying the scheduled last EMI is not a
+ * foreclosure, so no foreclosure charge. Returns the CLOSURE event id, or null when the loan stays open.
+ */
+export async function closeEmiLoanIfRepaid(
+  tx: Tx, actor: Actor, loanId: string, settledBy: { paymentIds?: string[]; adjustmentEventIds?: string[] }, businessDate: string,
+): Promise<string | null> {
+  const s = await loadEmiLoan(tx, loanId);
+  if (s.status !== 'OPEN') return null;
+  const d = duesOf(s, businessDate);
+  if (d.next !== null || d.principalOutstandingPaise !== 0n || d.totalDuePaise !== 0n) return null;
+  const closed = await closeLoanInTx(tx, actor, {
+    loanId, asOf: businessDate, reason: 'CLOSURE', closingRules: 'APPLY', adjustmentEventIds: settledBy.adjustmentEventIds ?? [],
+    paymentIds: settledBy.paymentIds ?? [], requestId: null,
+  });
+  await completeOverdueItems(tx, actor, s);
+  return closed.closureEventId;
 }
 
 // ---------------------------------------------------------------- foreclosure quote PDF (document_jobs outbox)
@@ -699,13 +730,21 @@ export async function requestForeclosureQuotePdf(db: DbOrTx, actor: Actor, input
  */
 export async function foreclosureQuoteDocumentData(db: DbOrTx, job: { sourceType: string; sourceId: string; loanId: string | null; createdAt: Date }) {
   if (job.sourceType !== FORECLOSURE_QUOTE_SOURCE || !job.loanId) throw new ValidationError('This is not a foreclosure quote job.');
-  const s = await loadEmiLoan(db, job.loanId);
+  // m-E1: the quote as it was when it was asked for — the loan's events up to the job (a payment or the closure after it
+  // never changes the printed figures), and refused when those figures are not the ones the job was written for.
+  const [upTo] = await db.select({ seq: max(loanEvents.seq) }).from(loanEvents)
+    .where(and(eq(loanEvents.loanId, job.loanId), lte(loanEvents.createdAt, job.createdAt)));
+  const s = await loadEmiLoan(db, job.loanId, { upToSeq: upTo?.seq ?? 0 });
+  if (s.closedOn !== null) throw new ValidationError('This loan was already closed when the quote was asked for.');
   const asOf = todayIST(job.createdAt);
   let q: EmiForeclosureQuote;
   try {
     q = foreclosureQuote(s.schedule, s.payments, s.fees, asOf, s.config);
   } catch (e) {
     return plainRuleRefusal(e);
+  }
+  if (foreclosureQuoteSourceId(job.loanId, asOf, q.totalPaise) !== job.sourceId) {
+    throw new ValidationError('The foreclosure quote no longer matches the figures it was asked for. Ask for a new quote.');
   }
   const [c] = await db.select({ name: customers.fullName, cid: customers.cid, branchName: branches.name }).from(customers)
     .innerJoin(branches, eq(branches.id, customers.branchId)).where(eq(customers.id, s.customerId));

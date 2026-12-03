@@ -19,6 +19,9 @@ describe('renderTopUpAddendum', () => {
     const v = topUpAddendumValues(data, opts);
     expect(v.topUpAmount).toBe('₹20,000.00');
     expect(v.interestDeducted).toBe('₹8,100.00');
+    // M2 m-B5: penal and the net paid have their own placeholders (interestDeducted is the interest alone).
+    expect(topUpAddendumValues({ ...data, penalDeductedPaise: 50_000n, netPayoutPaise: 1_140_000n }, opts))
+      .toMatchObject({ interestDeducted: '₹8,100.00', penalDeducted: '₹500.00', netPayout: '₹11,400.00' });
     expect(v.principalAfter).toBe('₹2,90,000.00');
     const t = await pdfText(await renderTopUpAddendum(data, template(BODY), opts));
     expect(t.flat).toContain('Loan SAMPLE-0001 of Sample Customer is topped up by ₹20,000.00');

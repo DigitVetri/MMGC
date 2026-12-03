@@ -198,3 +198,30 @@ BEGIN
   END IF;
 END
 $$;
+--> statement-breakpoint
+-- final fixes M2
+-- (m-E3) A FEE_CHARGE is a bounce or foreclosure charge of more than zero: late charges are derived from the schedule and
+--        never stored (the EMI dues would count a stored one twice and refuse every read), and a charge of 0 or less is
+--        never recorded.
+CREATE FUNCTION loan_events_fee_charge_guard() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+DECLARE
+  amount numeric;
+BEGIN
+  IF NEW.kind::text <> 'FEE_CHARGE' THEN
+    RETURN NEW;
+  END IF;
+  IF NEW.payload->>'feeKind' IS DISTINCT FROM 'BOUNCE' AND NEW.payload->>'feeKind' IS DISTINCT FROM 'FORECLOSURE' THEN
+    RAISE EXCEPTION 'loan_events: a recorded charge is a bounce or foreclosure charge (late charges are worked out, never recorded)' USING ERRCODE = 'P0001';
+  END IF;
+  IF COALESCE(NEW.payload->>'amountPaise', '') !~ '^[0-9]{1,19}$' THEN
+    RAISE EXCEPTION 'loan_events: a charge records its amount in paise' USING ERRCODE = 'P0001';
+  END IF;
+  amount := (NEW.payload->>'amountPaise')::numeric;
+  IF amount <= 0 THEN
+    RAISE EXCEPTION 'loan_events: a charge is more than zero' USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NEW;
+END
+$$;
+--> statement-breakpoint
+CREATE TRIGGER loan_events_fee_charge_guard BEFORE INSERT ON loan_events FOR EACH ROW EXECUTE FUNCTION loan_events_fee_charge_guard();

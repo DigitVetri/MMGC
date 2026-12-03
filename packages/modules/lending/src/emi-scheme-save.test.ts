@@ -1,11 +1,12 @@
 // Track E: the scheme service saves a non-gold scheme only with its EMI settings (every EMI rule chosen; REDUCING only,
 // 1.8) and reads them back; a non-gold version saved before EMI settings reads as "EMI settings needed".
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { TEST_EMI_SCHEME_CONFIG, createTestDb, type TestDb } from '@mmgc/db/testing';
+import { TEST_EMI_SCHEME_CONFIG, createTestDb, insertTestEmiScheme, type TestDb } from '@mmgc/db/testing';
+import { LATE_CHARGE_PERCENT_NOT_YET_MESSAGE } from '@mmgc/domain';
 import { schemeVersions, schemes } from '@mmgc/db';
 import { ValidationError } from '@mmgc/platform';
 import { makeStaff, seedConcern } from '@mmgc/platform/testing';
-import { addSchemeVersion, createScheme, getScheme, listSchemes } from './index';
+import { addSchemeVersion, createScheme, emiSchemeVersion, getScheme, listSchemes } from './index';
 
 let t: TestDb;
 let md: Awaited<ReturnType<typeof makeStaff>>;
@@ -34,6 +35,15 @@ describe('EMI schemes', () => {
     await expect(createScheme(t.db, md.actor, { code: 'car-z', name: 'Car', concernId, loanType: 'CAR', config: { ...TEST_EMI_SCHEME_CONFIG, method: 'FLAT' } }))
       .rejects.toBeInstanceOf(ValidationError);
     await expect(createScheme(t.db, md.actor, { code: 'gold-e', name: 'Gold', concernId, loanType: 'GOLD', config: TEST_EMI_SCHEME_CONFIG })).rejects.toBeInstanceOf(ValidationError);
+  });
+
+  it('M2 I-12: a percentage late charge is refused at save (its part-month rule is not given), with the message on the field', async () => {
+    const percent = { ...TEST_EMI_SCHEME_CONFIG, lateCharge: { kind: 'PERCENT_PER_MONTH_ON_OVERDUE', bps: 200, graceDays: 3 } };
+    await expect(createScheme(t.db, md.actor, { code: 'car-pct', name: 'Car', concernId, loanType: 'CAR', config: percent }))
+      .rejects.toMatchObject({ fieldErrors: { lateCharge: LATE_CHARGE_PERCENT_NOT_YET_MESSAGE } });
+    // A version stored with it before this fix takes no new loans (submit / payout / booking refuse it in plain words).
+    const s = await insertTestEmiScheme(t.db, concernId, 'CAR', percent);
+    await expect(emiSchemeVersion(t.db, s.schemeId, 1, 'CAR')).rejects.toThrow(LATE_CHARGE_PERCENT_NOT_YET_MESSAGE);
   });
 
   it('a non-gold version saved before EMI settings reads as needing them', async () => {

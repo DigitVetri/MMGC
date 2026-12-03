@@ -20,6 +20,8 @@ import { accountCode } from '@mmgc/domain';
 import { cancelOpenRequestsOfLoan } from '@mmgc/workflow';
 import { loanDues } from './dues-provider';
 import { postPaymentInTx } from './payments';
+import { assertNoTopUpPayoutInFlight } from './servicing-state';
+import { closeTopUpOffers } from './topup-renewal-shared';
 import {
   customerCreditPaise, loadServicingLoan, loanSubledger, scopedServicingLoan, servicingOptionsOf, servicingScheme, shownDate, withEngine,
   type ServicingLoan,
@@ -208,6 +210,7 @@ export async function closeLoanInTx(tx: Tx, actor: Actor, input: CloseLoanInput)
   const v = parsed.data;
   const loan = await loadServicingLoan(tx, v.loanId, { lock: true });
   if (loan.status === 'CLOSED') throw new ConflictError(`Loan ${loan.subHead} is already closed.`);
+  await assertNoTopUpPayoutInFlight(tx, loan.id); // M2 C-7
   if (loan.status !== 'OPEN') throw new ValidationError(`Loan ${loan.subHead} is under review and cannot be closed yet.`);
   if (v.asOf > todayIST()) throw new ValidationError('A loan cannot be closed on a future date.');
   const last = loan.events.at(-1);
@@ -251,6 +254,7 @@ export async function closeLoanInTx(tx: Tx, actor: Actor, input: CloseLoanInput)
   await cancelOpenRequestsOfLoan(tx, actor, {
     loanId: loan.id, types: ['LOAN_PART_RELEASE', 'LOAN_TOPUP'], reason: `Loan ${loan.subHead} was closed.`, exceptRequestId: v.requestId,
   });
+  await closeTopUpOffers(tx, loan.id, actor.staffId); // M2 m-B1: a closed loan is offered no top-up
 
   let ledgerTransactionId: string | null = null;
   if (roundingPaise !== 0n) {

@@ -23,6 +23,7 @@ import {
 import { raiseRequest, resubmitRequest } from '@mmgc/workflow';
 import { raisePledgeReleaseNeeded } from './closing';
 import { postPaymentInTx } from './payments';
+import { assertNoTopUpPayoutInFlight } from './servicing-state';
 import { checkPhotoSize, stripPhotoMetadata } from './photo-image';
 import {
   latestApprovedRates, loadServicingLoan, scopedServicingLoan, servicingOptionsOf, servicingScheme, shownDate, withEngine, type ServicingLoan,
@@ -321,6 +322,7 @@ export async function completePartRelease(db: DbOrTx, actor: Actor, input: unkno
     const d = partReleaseRequestDataSchema.parse(r.data);
     if (r.loanId !== d.loanId) throw new ValidationError('This request does not match its loan.');
     const loan = await loadServicingLoan(tx, d.loanId, { lock: true });
+    await assertNoTopUpPayoutInFlight(tx, loan.id); // M2 C-7
     if (loan.events.some((e) => e.kind === 'PART_RELEASE' && (e.payload as { requestId?: string }).requestId === r.id)) {
       throw new ConflictError(`Part release ${r.ref} is already done.`);
     }

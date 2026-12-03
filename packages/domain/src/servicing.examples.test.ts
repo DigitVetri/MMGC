@@ -458,6 +458,21 @@ describe('renewal (MMGC 1.5: unpaid interest paid first, never capitalised; 1.6 
       renewed.renewal('2026-01-31', 'IN', LAKH, rule);
       expect(servicingDues(renewed.events, S(), '2026-02-10').interestDuePaise).toBe(100_000n);
     }
+    // M2 I-18: the renewal day is charged on the OLD loan per the OLD scheme (recorded in the IN event), whatever the new
+    // scheme's day count. Old "loan day charged, as-of not" (31 Jan not charged on it) + new "both days charged" under
+    // OLD_LOAN_ONLY: the new loan charges 31 Jan → 10 Feb = 11 days = ₹1,100 (31 Jan charged exactly once, here).
+    const mixedA = new Book();
+    mixedA.renewal('2026-01-31', 'IN', LAKH, 'OLD_LOAN_ONLY', false);
+    expect(servicingDues(mixedA.events, s, '2026-02-10').interestDuePaise).toBe(110_000n);
+    // Old "both days charged" (31 Jan charged on it) + new "loan day charged, as-of not" under OLD_LOAN_ONLY: the new loan
+    // starts 1 Feb → 9 days to 10 Feb (as-of day not charged) = ₹900 — 31 Jan is not charged twice.
+    const mixedB = new Book();
+    mixedB.renewal('2026-01-31', 'IN', LAKH, 'OLD_LOAN_ONLY', true);
+    expect(servicingDues(mixedB.events, S(), '2026-02-10').interestDuePaise).toBe(90_000n);
+    // BOTH_LOANS: the new loan charges 31 Jan whatever the old loan did.
+    const both = new Book();
+    both.renewal('2026-01-31', 'IN', LAKH, 'BOTH_LOANS', true);
+    expect(servicingDues(both.events, S(), '2026-02-10').interestDuePaise).toBe(100_000n);
     // The choice is required on a renewed loan (IN) and absent on the old loan's OUT.
     const bad = new Book();
     bad.raw('RENEWAL', '2026-01-31', { direction: 'IN', requestId: uid(71), otherLoanId: uid(72), principalPaise: String(LAKH), renewalDayInterest: null },

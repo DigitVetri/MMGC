@@ -47,6 +47,8 @@ export const TEMPLATE_PLACEHOLDERS_3B = {
   ],
   TOPUP_ADDENDUM: [
     ...COMPANY, 'customerName', 'customerCid', 'loanNo', 'topUpDate', 'topUpAmount', 'topUpAmountInWords', 'interestDeducted',
+    // M2 m-B5: interest and penal taken from the top-up each have their own placeholder; the net paid has its own.
+    'penalDeducted', 'netPayout', 'netPayoutInWords',
     'principalBefore', 'principalAfter', 'goldRateDate', 'eligibleAmount', 'schemeTerms',
   ],
   PURCHASE_CONSENT: [

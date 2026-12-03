@@ -31,7 +31,8 @@
       "PAID": "Paid",
       "OVERDUE": "Overdue",
       "DUE": "Due today",
-      "UPCOMING": "Not due yet"
+      "UPCOMING": "Not due yet",
+      "CLOSED": "Closed early"
     }
   },
   "settings": {
@@ -201,7 +202,7 @@
       "lateAmount": "",
       "lateRate": "",
       "lateGraceDays": "Days after the due date before the charge applies.",
-      "bounceCharge": "For an automatic bank debit that fails (only customers who chose automatic debit). Cheques are not accepted.",
+      "bounceCharge": "For an automatic bank debit that fails (only customers who chose automatic debit). Cheques are not accepted. Automatic debit comes later (Stage 11): until then this charge is never applied.",
       "bounceAmount": "",
       "foreclosureAfter": "0 means any time.",
       "foreclosureCharge": "",
@@ -310,7 +311,7 @@
         },
         "PERCENT_PER_MONTH_ON_OVERDUE": {
           "label": "A percentage a month of the overdue EMI",
-          "help": "How part of a month is counted is still to be confirmed by MMGC: until then a late loan under this scheme cannot show its late charge."
+          "help": "Not yet usable: how part of a month is counted is still to be confirmed by MMGC, so a scheme with this late charge cannot be saved."
         }
       },
       "bounceCharge": {

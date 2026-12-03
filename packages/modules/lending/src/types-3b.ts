@@ -84,6 +84,11 @@ export interface PostedPayment {
   refundRequestId: string | null;
   /** The receipt's outbox row (document_jobs). */
   documentJobId: string;
+  /**
+   * M2 C-5: an EMI payment that leaves nothing owed once every instalment has fallen due closes the loan in the same
+   * transaction — the CLOSURE event's id (null / absent otherwise).
+   */
+  closureEventId?: string | null;
 }
 
 export interface CustomerCreditBalance {
@@ -322,6 +327,8 @@ export interface EmiScheduleView {
   scheduleVersion: number;
   method: (typeof EMI_METHODS_3B)[number];
   instalments: { no: number; dueDate: string; principalPaise: bigint; interestPaise: bigint; emiPaise: bigint; paid: boolean }[];
+  /** M2 I-9: the closure date of a closed loan (null while open): an instalment not paid by then was closed early. */
+  closedOn?: string | null;
 }
 
 export interface EmiOverdueRow {

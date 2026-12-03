@@ -4,7 +4,7 @@ import {
   and, concerns, desc, eq, isUniqueViolation, schemeVersions, schemes, staff, type DbOrTx,
 } from '@mmgc/db';
 import {
-  LOAN_TYPES, SchemeConfigError, emiSchemeConfigSchema, isEmiConfigShape, parseStoredLoanSchemeConfig, parseStoredSchemeConfig, schemeConfigV2For,
+  LATE_CHARGE_PERCENT_NOT_YET_MESSAGE, LOAN_TYPES, SchemeConfigError, emiLateChargeUsable, emiSchemeConfigSchema, isEmiConfigShape, parseStoredLoanSchemeConfig, parseStoredSchemeConfig, schemeConfigV2For,
   type EmiSchemeConfig, type LoanType, type SchemeConfigV2, type StoredSchemeConfig,
 } from '@mmgc/domain';
 import {
@@ -67,7 +67,10 @@ const baseSchema = z.object({
 async function validateConfig(db: DbOrTx, loanType: LoanType, config: unknown): Promise<SchemeConfigV2 | EmiSchemeConfig> {
   if (loanType !== 'GOLD') {
     if (!isEmiConfigShape(config)) throw new ValidationError('Save this scheme with its EMI settings (every EMI rule chosen).');
-    return parseInput(emiSchemeConfigSchema, config);
+    const emi = parseInput(emiSchemeConfigSchema, config);
+    // M2 I-12: refused at save until the part-month rule exists (never a scheme whose late customers cannot pay).
+    if (!emiLateChargeUsable(emi)) throw new ValidationError(LATE_CHARGE_PERCENT_NOT_YET_MESSAGE, { lateCharge: LATE_CHARGE_PERCENT_NOT_YET_MESSAGE });
+    return emi;
   }
   const parsed = parseInput(schemeConfigV2For(loanType), config);
   const purities = new Set((await getSetting(db, 'gold.purities')).map((p) => String(p.ppt)));

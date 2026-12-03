@@ -11,7 +11,7 @@ import {
   type TopUpAddendumData,
 } from '@mmgc/pdf';
 import { NotFoundError, ValidationError, getSetting } from '@mmgc/platform';
-import { fromEngine } from './topup-renewal-shared';
+import { anchorOf, fromEngine } from './topup-renewal-shared';
 
 /** A document_jobs row as B's generators read it. */
 export interface DocumentJobSource {
@@ -47,14 +47,21 @@ export async function topUpAddendumDocument(db: DbOrTx, job: DocumentJobSource):
   if (!template) throw new ValidationError(NO_FINAL_TOPUP_ADDENDUM_MESSAGE);
   // The principal just before the top-up, from the engine (events before it, on its date).
   const earlier = await db.select().from(loanEvents).where(eq(loanEvents.loanId, ev.loanId)).orderBy(asc(loanEvents.seq));
-  const before = fromEngine(() => servicingDues(earlier.filter((e) => e.seq < ev.seq), ctx.stored, ev.eventDate)).principalPaise;
+  // M2 I-13: an imported loan's figures start from its opening balance (the engine needs its opening anchor).
+  const opening = ctx.loan.source === 'IMPORT' ? anchorOf(ctx.loan.openingAnchor, ctx.loan.loanDate) : null;
+  const anchor = opening ? { openingAnchor: opening } : {};
+  const before = fromEngine(() => servicingDues(earlier.filter((e) => e.seq < ev.seq), ctx.stored, ev.eventDate, anchor)).principalPaise;
   const amount = BigInt(p.amountPaise);
+  // m-B2: the rate date the top-up was checked at (its payload's rates), not the approval day's.
+  const [rate] = p.goldRateIds.length
+    ? await db.select({ rateDate: goldRates.rateDate }).from(goldRates).where(eq(goldRates.id, p.goldRateIds[0]!))
+    : [];
   const data: TopUpAddendumData = {
     kind: 'TOPUP_ADDENDUM', source: { type: 'loan_event', id: ev.id }, branchName: ctx.branchName,
     customer: { name: ctx.customer.fullName, cid: ctx.customer.cid },
     loan: { subHead: ctx.loan.subHead, schemeName: ctx.schemeName, terms: ctx.terms, loanDate: ctx.loan.loanDate! },
     topUpDate: ev.eventDate, topUpPaise: amount, interestDeductedPaise: BigInt(p.settled.interestPaise), penalDeductedPaise: BigInt(p.settled.penalPaise),
-    netPayoutPaise: BigInt(p.netPayoutPaise), principalBeforePaise: before, principalAfterPaise: before + amount, goldRateDate: d.data.rateDate,
+    netPayoutPaise: BigInt(p.netPayoutPaise), principalBeforePaise: before, principalAfterPaise: before + amount, goldRateDate: rate?.rateDate ?? d.data.rateDate,
     eligiblePaise: BigInt(d.data.eligibleTotalPaise), rules: p.rules,
   };
   const language = ctx.customer.preferredLanguage as CustomerLanguage;
