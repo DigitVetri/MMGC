@@ -15,7 +15,7 @@ test.afterAll(async () => { await pool.end(); });
 
 /** Chooses MMGC's receiving bank account when the form asks (it asks only when there is more than one). */
 async function chooseBankIfAsked(scope: ReturnType<Page['getByRole']>) {
-  const bank = scope.getByLabel(/MMGC.s bank account/);
+  const bank = scope.getByLabel(/bank account the money came into/);
   if (await bank.count()) {
     const value = await bank.locator('option').nth(1).getAttribute('value');
     await bank.selectOption(value!);
