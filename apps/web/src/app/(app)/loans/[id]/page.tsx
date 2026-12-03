@@ -8,6 +8,7 @@ import { NotFoundError, can } from '@mmgc/platform';
 import { Alert, PageHeader, buttonClass } from '@mmgc/ui';
 import { getDb } from '@/server/db';
 import { CustodySection } from './custody-section';
+import { RecoverySection } from './recovery-section';
 import { RiskSection } from './risk-section';
 import { EmiScheduleSection } from './emi-schedule';
 import { PaymentPanel } from './payment-panel';
@@ -59,6 +60,7 @@ export default async function LoanPage({ params }: { params: Promise<{ id: strin
       <VehicleSection actor={user.actor} page={page} />
       {/* Stage 6 slot (track A): live gold value. */}
       <RiskSection actor={user.actor} loanId={page.loan.id} />
+      <RecoverySection actor={user.actor} page={page} />
       <ImportedSheetSection page={page} />
       <GoldLot page={page} />
       {/* Stage 4 slot (track A). */}

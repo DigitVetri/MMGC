@@ -3,6 +3,7 @@ import { parseInput } from '../errors';
 import {
   BEST_FIT_RULES, CUSTOMER_LANGUAGES, DEPARTMENTS, DOCUMENT_TYPES, LOAN_TYPES, ROLES, auditSettingSchema, counterToLockerSettingSchema,
   handoverAlertSettingSchema, insuranceCheckSettingSchema, ltvBandsSchemaV2, ltvBasisSchema, ltvScopeSchema, riskOperationsSchema, RISK_OPERATIONS_DV, collectionListSchema, COLLECTION_LIST_DV, collectionOutcomesSchema, COLLECTION_OUTCOMES_DV, collectionPromisesSchema, COLLECTION_PROMISES_DV, remindersScheduleSchema, REMINDERS_SCHEDULE_DV, waiverLimitsSchema, waiverApprovalsSchema, waiverValiditySchema, WAIVER_VALIDITY_DV,
+  recoveryProcessSchema, recoveryOpeningSchema, recoveryNoticeDeliverySchema, recoveryValuationSchema,
   marginCallTriggerSchema, marginCallCureSchema, marginCallTermsSchema, marginCallNoticeApprovalSchema, MARGIN_CALL_NOTICE_APPROVAL_DV, openingLotsSettingSchema, positivePaiseString as positivePaise,
   runnerLocationSettingSchema, syncConflictSettingSchema, transitAlertSettingSchema, unfreezeSettingSchema, weightToleranceSettingSchema,
   backdateSettingSchema, dailyReportTimeSettingSchema, insuranceReminderDaysSettingSchema, interestRecognitionSettingSchema,
@@ -91,6 +92,11 @@ export const SETTINGS = {
   'marginCall.cure': required(marginCallCureSchema, 'An MD must set the level a margin call must bring the loan back to, in Settings.'),
   'marginCall.terms': required(marginCallTermsSchema, 'An MD must set the margin-call days, extensions and what follows a missed deadline, in Settings.'),
   'marginCall.noticeApproval': def(marginCallNoticeApprovalSchema, MARGIN_CALL_NOTICE_APPROVAL_DV),
+  // Stage 6 · E2: recovery — every rule is MMGC's legal adviser's (6.150–6.166): no default; no case opens until all are set.
+  'recovery.process': required(recoveryProcessSchema, 'An MD must set the recovery steps and the days between them (from your legal adviser), in Settings.'),
+  'recovery.opening': required(recoveryOpeningSchema, 'An MD must set who opens a recovery case and which loans go in, in Settings.'),
+  'recovery.noticeDelivery': required(recoveryNoticeDeliverySchema, 'An MD must set how recovery notices are delivered, in Settings.'),
+  'recovery.valuation': required(recoveryValuationSchema, 'An MD must set who values the gold before a sale and the reserve price, in Settings.'),
   /**
    * The OH approves loan requests up to ohMaxPaise; above it the MD approves. Required, no default (Stage 3a
    * integration: the Stage 1 ₹2,00,000 was an assumed MMGC number) — raising a request is refused until an MD sets it.
@@ -432,7 +438,7 @@ export const STAGE5_DV_SETTING_KEYS = ['takeover.operations', 'takeover.lists', 
 /** Stage 5: the checklist request types that must exist in documents.checklists before a lender payout (SL 5#6). */
 export const STAGE5_REQUIRED_CHECKLISTS = ['TAKEOVER', 'TAKEOVER_FUNDING'] as const;
 /** Stage 6: the collection and live-gold-value rules (each required, no default; spec §7). Grows with each Stage 6 part. */
-export const STAGE6_REQUIRED_SETTING_KEYS = ['ltv.bands', 'risk.ltvBasis', 'risk.ltvScope', 'waivers.limits', 'waivers.approvals', 'marginCall.trigger', 'marginCall.cure', 'marginCall.terms'] as const satisfies readonly (keyof typeof SETTINGS)[];
+export const STAGE6_REQUIRED_SETTING_KEYS = ['ltv.bands', 'risk.ltvBasis', 'risk.ltvScope', 'waivers.limits', 'waivers.approvals', 'marginCall.trigger', 'marginCall.cure', 'marginCall.terms', 'recovery.process', 'recovery.opening', 'recovery.noticeDelivery', 'recovery.valuation'] as const satisfies readonly (keyof typeof SETTINGS)[];
 /** Stage 6: DigitalVetri defaults (seeded through def — editable, move no money). */
 export const STAGE6_DV_SETTING_KEYS = ['risk.operations', 'collection.list', 'collection.outcomes', 'collection.promises', 'reminders.schedule', 'waivers.validityDays', 'marginCall.noticeApproval'] as const satisfies readonly (keyof typeof SETTINGS)[];
 /** Stage 3b: operational placeholders (defaults until MMGC sets them; listed in the contract report). */

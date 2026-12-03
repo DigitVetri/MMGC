@@ -62,5 +62,6 @@
   "messageTemplates": "Message templates",
   "collectionReports": "Collection reports",
   "waivers": "Waivers",
-  "marginCalls": "Margin calls"
+  "marginCalls": "Margin calls",
+  "recovery": "Recovery"
 }

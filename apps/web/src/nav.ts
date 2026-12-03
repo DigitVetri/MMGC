@@ -49,6 +49,7 @@ export const NAV: NavItem[] = [
   { href: '/collection/reminders', key: 'reminders', icon: 'inbox', section: 'work', permission: 'reminders.view' },
   { href: '/collection/reports', key: 'collectionReports', icon: 'chart', section: 'work', permission: 'collection.reports' },
   { href: '/collection/margin-calls', key: 'marginCalls', icon: 'inbox', section: 'work', permission: 'marginCall.view' },
+  { href: '/collection/recovery', key: 'recovery', icon: 'inbox', section: 'work', permission: 'recovery.view' },
   { href: '/collection/waivers', key: 'waivers', icon: 'chart', section: 'work', permission: 'waivers.report' },
   { href: '/collection/templates', key: 'messageTemplates', icon: 'template', section: 'work', anyPermission: ['templates.edit', 'templates.approve'] },
   // Stage 5: "Takeovers" (plan §3.9), by permission.

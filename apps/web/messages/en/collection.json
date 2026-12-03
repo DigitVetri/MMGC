@@ -59,7 +59,8 @@
     "marginSend": "Send margin-call notice {ref} on {loanNo} ({amount}) on WhatsApp",
     "marginNear": "Margin call {ref} on {loanNo}: the deadline is {deadline}",
     "marginLapsed": "Margin call {ref} on {loanNo} missed its deadline ({deadline}) — next step: {next, select, RECOVERY {move to recovery} MD_DECIDES {an MD decides} other {decide}}",
-    "marginSettings": "No margin calls are raised: an MD must set {names} in Settings"
+    "marginSettings": "No margin calls are raised: an MD must set {names} in Settings",
+    "recoveryStep": "Recovery {ref} ({loanNo}): next step {step, select, FIRST_NOTICE {first notice} SECOND_NOTICE {second notice} FINAL_NOTICE {final (sale) notice} NEWSPAPER_NOTICE {newspaper notice} VALUATION {valuation} FINAL_CALL {final call or visit} other {the next step}} — from {date}"
   },
   "settings": {
     "title": "Collection list",

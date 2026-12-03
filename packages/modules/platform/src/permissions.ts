@@ -137,6 +137,10 @@ export const PERMISSIONS = [
   'marginCall.approve',
   'marginCall.extend',
   'marginCall.send',
+  // Stage 6 · E2: recovery cases — see, open (recovery.opening decides OH or MD), record steps and valuations.
+  'recovery.view',
+  'recovery.open',
+  'recovery.manage',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -331,6 +335,9 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   'marginCall.approve': ['MD', 'OH'],
   'marginCall.extend': ['MD', 'OH'],
   'marginCall.send': ['OH', 'COLLECTION'],
+  'recovery.view': ['MD', 'OH', 'COLLECTION'],
+  'recovery.open': ['MD', 'OH'],
+  'recovery.manage': ['MD', 'OH'],
 };
 
 export interface Actor {
