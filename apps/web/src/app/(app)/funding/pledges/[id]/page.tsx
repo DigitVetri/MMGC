@@ -13,6 +13,7 @@ import { requireUser } from '@/server/session';
 import {
   AcceptGapForm, ApplyApprovalForm, ApplyReleaseForm, CancelPledgeForm, ConfirmReceiptForm, ConfirmReleasePaymentForm, HandoverForm, MoneyInForm, ReceiptForm,
   ReleasePaymentForm, RequestReleaseForm,
+  AmountChangeForm, CancelChangeForm, ChangeStepForm, ComplaintForm, ComplaintStepForm, PartPaymentForm, PartReleaseForm,
   ConfirmInterestForm, ConfirmRenewalForm, DecideMarginCallForm, DuePlanForm, InterestPaymentForm, NoticeForm, RenewalForm, ResolveNoticeForm,
 } from '../../pledge-forms';
 
@@ -42,6 +43,13 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   const mayCancel = (can(a, 'pledges.manage') || can(a, 'ipm.stop')) && ['DRAFT', 'APPROVED', 'DELIVERING'].includes(p.status) && !d.lots.some((l) => l.deliveredAt)
     && !(p.status === 'DRAFT' && (d.request?.status === 'PENDING' || d.request?.status === 'RETURNED'));
   const owedRupees = d.owedTodayPaise === null ? '0.00' : rupees(d.owedTodayPaise);
+  const openChange = d.changes.find((c) => !c.confirmedAt && !c.cancelledAt) ?? null;
+  const approvedAmountChanges = d.changes.filter((c) => c.kind === 'AMOUNT_CHANGE' && !c.confirmedAt && !c.cancelledAt && c.request?.status === 'COMPLETED')
+    .map((c) => ({ id: c.id, label: t('pledge.changeOption', { amount: formatINR(c.newPrincipalPaise) }) }));
+  const openRenewal = d.renewals.find((r) => !r.confirmedBy) ?? null;
+  const lotNo = (id: string) => d.lots.find((l) => l.lotId === id)?.lotNo ?? '';
+  const atInstitution = d.lots.filter((l) => l.open && l.deliveredAt && !l.freed).map((l) => ({ id: l.lotId, label: `${l.lotNo} · ${l.customerName ?? t('pledge.ownStock')}` }));
+  const cameBack = d.lots.filter((l) => l.returnedAt).map((l) => ({ id: l.lotId, label: l.lotNo }));
   return (
     <div className="mx-auto max-w-5xl space-y-4">
       <PageHeader title={p.ref} subtitle={t('pledge.subtitle', { member: `${d.member.name} (${d.member.ref})`, institution: `${d.institution.name} · ${d.institution.branchName}` })} />
@@ -146,13 +154,66 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
               {' · '}<a className={link} href={`/funding/files?pledge=${p.id}&kind=renewal&item=${r.id}`} target="_blank" rel="noreferrer">{t('pledge.viewRenewal')}</a>
             </p>
           ))}
-          {d.renewals.some((r) => !r.confirmedBy) ? (can(a, 'pledges.receipt.confirm') && <ConfirmRenewalForm pledgeId={p.id} />)
+          {openRenewal ? (can(a, 'pledges.receipt.confirm') && <ConfirmRenewalForm pledgeId={p.id} money={openRenewal.changeId ? { accounts, today } : undefined} />)
             : can(a, 'pledges.manage') && (
               <div className="space-y-2 border-t border-line pt-3">
                 <h3 className="text-sm font-semibold">{t('pledge.renewTitle')}</h3>
-                <RenewalForm pledgeId={p.id} minDate={p.dueDate} />
+                <RenewalForm pledgeId={p.id} minDate={p.dueDate} changes={approvedAmountChanges} />
               </div>
             )}
+        </section>
+      )}
+
+      {p.status === 'ACTIVE' && (
+        <section className={card}>
+          <h2 className="text-base font-semibold">{t('pledge.changesTitle')}</h2>
+          {d.principalPaise !== null && <p className="text-sm">{t('pledge.borrowedNow', { amount: formatINR(d.principalPaise) })}</p>}
+          {d.changes.map((c) => (
+            <div key={c.id} className="space-y-1 border-t border-line pt-2 text-sm">
+              <p>
+                {t(`pledge.change_${c.kind}`, { from: formatINR(c.oldPrincipalPaise), to: formatINR(c.newPrincipalPaise), lots: c.lotIds.map(lotNo).join(', ') })}
+                {' · '}{c.confirmedAt ? t('pledge.changeDone', { date: c.effectiveDate ?? '' }) : c.cancelledAt ? t('pledge.changeCancelled') : c.request ? t('pledge.changeRequest', { ref: c.request.ref, status: c.request.status }) : ''}
+              </p>
+              <p className="text-muted">{c.reason}</p>
+              {!c.confirmedAt && !c.cancelledAt && c.kind === 'PART_RELEASE' && c.request?.status === 'COMPLETED' && !c.paidBy && (
+                <>
+                  {can(a, 'pledges.manage') && <ChangeStepForm pledgeId={p.id} changeId={c.id} step="apply" />}
+                  {can(a, 'pledges.money') && <PartPaymentForm pledgeId={p.id} changeId={c.id} accounts={accounts} today={today} />}
+                </>
+              )}
+              {!c.confirmedAt && !c.cancelledAt && c.paidBy && (
+                <p className="text-muted">{t('pledge.partPaidLine', { date: c.effectiveDate ?? '', ref: c.paymentRef ?? '', name: name(c.paidBy) })}</p>
+              )}
+              {!c.confirmedAt && !c.cancelledAt && c.paidBy && can(a, 'pledges.money') && c.paidBy !== a.staffId && <ChangeStepForm pledgeId={p.id} changeId={c.id} step="confirm" />}
+              {!c.confirmedAt && !c.cancelledAt && !c.paidBy && c.request?.status !== 'PENDING' && can(a, 'pledges.manage') && <CancelChangeForm pledgeId={p.id} changeId={c.id} />}
+            </div>
+          ))}
+          {!openChange && !d.releaseRequest && can(a, 'pledges.manage') && (
+            <div className="grid gap-4 border-t border-line pt-3 lg:grid-cols-2">
+              <div className="space-y-2"><h3 className="text-sm font-semibold">{t('pledge.amountChangeTitle')}</h3><p className="text-xs text-muted">{t('pledge.amountChangeHint')}</p><AmountChangeForm pledgeId={p.id} /></div>
+              {atInstitution.length > 1 && <div className="space-y-2"><h3 className="text-sm font-semibold">{t('pledge.partReleaseTitle')}</h3><p className="text-xs text-muted">{t('pledge.partReleaseHint')}</p><PartReleaseForm pledgeId={p.id} lots={atInstitution} /></div>}
+            </div>
+          )}
+        </section>
+      )}
+
+      {(cameBack.length > 0 || d.complaints.length > 0) && (
+        <section className={card}>
+          <h2 className="text-base font-semibold">{t('pledge.complaintsTitle')}</h2>
+          {d.complaints.map((c) => (
+            <div key={c.id} className="space-y-1 border-t border-line pt-2 text-sm">
+              <p><strong>{lotNo(c.lotId)}</strong> · {t(`pledge.complaint_${c.kind}`)} · {t(`pledge.complaintStatus_${c.status}`)}</p>
+              <p>{c.description}</p>
+              <details><summary className="cursor-pointer text-accent">{t('pledge.complaintLetter')}</summary><p className="whitespace-pre-wrap text-muted">{c.letterText}</p></details>
+              {c.resolution && <p className="text-muted">{t('pledge.resolvedLine', { text: c.resolution, name: name(c.resolvedBy) })}</p>}
+              {c.status === 'LETTER_TO_APPROVE' && can(a, 'pledges.notice.decide') && c.raisedBy !== a.staffId && <ComplaintStepForm pledgeId={p.id} complaintId={c.id} step="approve" today={today} />}
+              {c.status === 'LETTER_APPROVED' && can(a, 'pledges.manage') && <ComplaintStepForm pledgeId={p.id} complaintId={c.id} step="send" today={today} />}
+              {c.status === 'SENT' && can(a, 'pledges.notice.decide') && <ComplaintStepForm pledgeId={p.id} complaintId={c.id} step="resolve" today={today} />}
+            </div>
+          ))}
+          {cameBack.length > 0 && can(a, 'pledges.manage') && (
+            <div className="space-y-2 border-t border-line pt-3"><p className="text-xs text-muted">{t('pledge.complaintHint')}</p><ComplaintForm pledgeId={p.id} lots={cameBack} /></div>
+          )}
         </section>
       )}
 

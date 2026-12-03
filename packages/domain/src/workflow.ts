@@ -21,6 +21,8 @@ export const REQUEST_TYPES = [
   'IPM_MEMBER_CHANGE',
   // Stage 7 · B: a pledge (about the pledge) and its release.
   'PLEDGE', 'PLEDGE_RELEASE',
+  // Stage 7 · B2c: the amount changed at a renewal; some customers' gold released from a pledge.
+  'PLEDGE_AMOUNT_CHANGE', 'PLEDGE_PART_RELEASE',
 ] as const;
 export type RequestType = (typeof REQUEST_TYPES)[number];
 export const REQUEST_TYPE_PATTERN = /^[A-Z][A-Z0-9_]{1,39}$/;

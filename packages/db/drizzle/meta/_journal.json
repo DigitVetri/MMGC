@@ -351,6 +351,13 @@
       "when": 1796319667476,
       "tag": "0049_stage7_pledge_openings",
       "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1796320787535,
+      "tag": "0050_stage7_pledge_changes",
+      "breakpoints": true
     }
   ]
 }

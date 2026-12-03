@@ -7,6 +7,8 @@ import { parseRupees } from '@mmgc/domain';
 import {
   confirmPledgeInterestPayment, confirmPledgeRenewal, decideMarginCall, recordInstitutionNotice, recordPledgeInterestPayment, recordPledgeRenewal, resolvePledgeNotice,
   setPledgeDuePlan,
+  applyPledgePartRelease, approvePledgeComplaintLetter, cancelPledgeChange, confirmPartReleasePayment, raisePledgeComplaint, recordPartReleasePayment,
+  requestPledgeAmountChange, requestPledgePartRelease, resolvePledgeComplaint, sendPledgeComplaint,
   confirmPledgeOpening, registerPledgeOpening, rejectPledgeOpening, signOffPledgeOpening, signPledgeOpeningDifferences,
   acceptPledgeGap, applyPledgeApproval, applyPledgeRelease, cancelPledge, confirmPledgeMoney, confirmPledgeReceipt, confirmPledgeReleasePayment, proposePledge,
   recordPledgeReceipt, recordPledgeReleasePayment, requestPledgeRelease, startPledgeCollection, startPledgeDelivery,
@@ -132,10 +134,13 @@ export async function setPledgeDuePlanAction(_p: ActionState, fd: FormData): Pro
 export async function recordPledgeRenewalAction(_p: ActionState, fd: FormData): Promise<ActionState> {
   return run(fd, 'pledges.manage', 'pledge.renewal', (u, db, pledgeId) => recordPledgeRenewal(db, u.actor, {
     pledgeId, newDueDate: str(fd, 'newDueDate'), newInstitutionPledgeNo: opt(fd, 'newPledgeNo'), receiptFileKey: str(fd, 'receiptFileKey'), note: opt(fd, 'note'),
+    changeId: opt(fd, 'changeId'),
   }));
 }
 export async function confirmPledgeRenewalAction(_p: ActionState, fd: FormData): Promise<ActionState> {
-  return run(fd, 'pledges.receipt.confirm', 'pledge.confirmRenewal', (u, db, pledgeId) => confirmPledgeRenewal(db, u.actor, { pledgeId }));
+  return run(fd, 'pledges.receipt.confirm', 'pledge.confirmRenewal', (u, db, pledgeId) => confirmPledgeRenewal(db, u.actor, {
+    pledgeId, moneyDate: opt(fd, 'moneyDate'), accountId: opt(fd, 'accountId'), paymentRef: opt(fd, 'paymentRef'),
+  }));
 }
 export async function recordPledgeInterestAction(_p: ActionState, fd: FormData): Promise<ActionState> {
   return run(fd, 'pledges.money', 'pledge.interest', (u, db, pledgeId) => recordPledgeInterestPayment(db, u.actor, {
@@ -214,4 +219,43 @@ export async function rejectPledgeOpeningAction(_p: ActionState, fd: FormData): 
     await rejectPledgeOpening(db, u.actor, { ...openingIn(fd), reason: str(fd, 'reason') });
     return openingDone();
   });
+}
+
+// ------------------------------------------------------------------- B2c amount changes, part releases, complaints
+
+export async function requestPledgeAmountChangeAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return run(fd, 'pledges.manage', 'pledge.amountChange', (u, db, pledgeId) => requestPledgeAmountChange(db, u.actor, { pledgeId, newPrincipalPaise: money(fd, 'newAmount'), reason: str(fd, 'reason') }));
+}
+export async function requestPledgePartReleaseAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return run(fd, 'pledges.manage', 'pledge.partRelease', (u, db, pledgeId) => requestPledgePartRelease(db, u.actor, {
+    pledgeId, lotIds: fd.getAll('lotId').map(String).filter(Boolean), repayPaise: money(fd, 'repay'), reason: str(fd, 'reason'),
+  }));
+}
+export async function cancelPledgeChangeAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return run(fd, 'pledges.manage', 'pledge.cancelChange', (u, db) => cancelPledgeChange(db, u.actor, { changeId: str(fd, 'changeId'), reason: str(fd, 'reason') }));
+}
+export async function applyPledgePartReleaseAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return run(fd, 'pledges.manage', 'pledge.applyPartRelease', (u, db) => applyPledgePartRelease(db, u.actor, { changeId: str(fd, 'changeId') }));
+}
+export async function recordPartReleasePaymentAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return run(fd, 'pledges.money', 'pledge.partReleasePay', (u, db) => recordPartReleasePayment(db, u.actor, {
+    changeId: str(fd, 'changeId'), paidOn: str(fd, 'paidOn'), accountId: str(fd, 'accountId'), paymentRef: str(fd, 'paymentRef'), slipFileKey: str(fd, 'slipFileKey'),
+  }));
+}
+export async function confirmPartReleasePaymentAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return run(fd, 'pledges.money', 'pledge.partReleaseConfirm', (u, db) => confirmPartReleasePayment(db, u.actor, { changeId: str(fd, 'changeId') }));
+}
+export async function raisePledgeComplaintAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return run(fd, 'pledges.manage', 'pledge.complaint', (u, db, pledgeId) => raisePledgeComplaint(db, u.actor, {
+    pledgeId, lotId: str(fd, 'lotId'), kind: str(fd, 'kind'), description: str(fd, 'description'), photoFileKey: opt(fd, 'photoFileKey'), letterText: str(fd, 'letterText'),
+  }));
+}
+export async function approvePledgeComplaintLetterAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return run(fd, 'pledges.notice.decide', 'pledge.complaintLetter', (u, db) => approvePledgeComplaintLetter(db, u.actor, { complaintId: str(fd, 'complaintId') }));
+}
+export async function sendPledgeComplaintAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return run(fd, 'pledges.manage', 'pledge.complaintSent', (u, db) => sendPledgeComplaint(db, u.actor, { complaintId: str(fd, 'complaintId'), sentOn: str(fd, 'sentOn') }));
+}
+export async function resolvePledgeComplaintAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return run(fd, 'pledges.notice.decide', 'pledge.complaintResolve', (u, db) => resolvePledgeComplaint(db, u.actor, { complaintId: str(fd, 'complaintId'), resolution: str(fd, 'resolution') }));
 }

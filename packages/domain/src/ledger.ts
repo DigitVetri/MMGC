@@ -57,7 +57,7 @@ export const LEDGER_TXN_KINDS = [
   // Stage 6 · E2: the gold sold in recovery — proceeds in, the loan's buckets out, any surplus to the customer payable.
   'RECOVERY_SALE',
   // Stage 7 · B: pledge money in, the daily interest owed, the release paid.
-  'PLEDGE_RECEIPT', 'PLEDGE_INTEREST', 'PLEDGE_RELEASE', 'PLEDGE_INTEREST_PAYMENT',
+  'PLEDGE_RECEIPT', 'PLEDGE_INTEREST', 'PLEDGE_RELEASE', 'PLEDGE_INTEREST_PAYMENT', 'PLEDGE_PRINCIPAL_CHANGE',
 ] as const;
 
 /**
@@ -73,7 +73,7 @@ export const LEDGER_TXN_KINDS_ONE_PER_SOURCE = [
   // Stage 6 · E2: a recovery sale posts once (source = its recovery_sales row).
   'RECOVERY_SALE',
   // Stage 7 · B: once per pledge (receipt, release) and per accrual event.
-  'PLEDGE_RECEIPT', 'PLEDGE_INTEREST', 'PLEDGE_RELEASE', 'PLEDGE_INTEREST_PAYMENT',
+  'PLEDGE_RECEIPT', 'PLEDGE_INTEREST', 'PLEDGE_RELEASE', 'PLEDGE_INTEREST_PAYMENT', 'PLEDGE_PRINCIPAL_CHANGE',
 ] as const satisfies readonly LedgerTxnKind[];
 export type LedgerTxnKind = (typeof LEDGER_TXN_KINDS)[number];
 

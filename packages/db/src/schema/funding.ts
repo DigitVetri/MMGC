@@ -4,7 +4,7 @@ import { sql } from 'drizzle-orm';
 import { bigint, boolean, check, date, index, integer, jsonb, pgEnum, pgTable, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import {
   INSTITUTION_FLAGS, INSTITUTION_STATUSES, INSTITUTION_TYPES, IPM_MEMBER_STATUSES, MARGIN_CALL_OPTIONS, PLEDGE_DUE_PLANS, PLEDGE_EVENT_KINDS, PLEDGE_INTEREST_METHODS,
-  PLEDGE_NOTICE_KINDS, PLEDGE_NOTICE_STATUSES, PLEDGE_OPENING_STATUSES, PLEDGE_RATE_SOURCES, PLEDGE_STATUSES,
+  PLEDGE_CHANGE_KINDS, PLEDGE_COMPLAINT_KINDS, PLEDGE_COMPLAINT_STATUSES, PLEDGE_NOTICE_KINDS, PLEDGE_NOTICE_STATUSES, PLEDGE_OPENING_STATUSES, PLEDGE_RATE_SOURCES, PLEDGE_STATUSES,
 } from '@mmgc/domain';
 import { customers } from './customers';
 import { custodyHandovers } from './custody';
@@ -27,6 +27,9 @@ export const pledgeNoticeKindEnum = pgEnum('pledge_notice_kind', PLEDGE_NOTICE_K
 export const pledgeNoticeStatusEnum = pgEnum('pledge_notice_status', PLEDGE_NOTICE_STATUSES);
 export const marginCallOptionEnum = pgEnum('margin_call_option', MARGIN_CALL_OPTIONS);
 export const pledgeOpeningStatusEnum = pgEnum('pledge_opening_status', PLEDGE_OPENING_STATUSES);
+export const pledgeChangeKindEnum = pgEnum('pledge_change_kind', PLEDGE_CHANGE_KINDS);
+export const pledgeComplaintKindEnum = pgEnum('pledge_complaint_kind', PLEDGE_COMPLAINT_KINDS);
+export const pledgeComplaintStatusEnum = pgEnum('pledge_complaint_status', PLEDGE_COMPLAINT_STATUSES);
 
 const ts = (name: string) => timestamp(name, { withTimezone: true, mode: 'date' });
 const paise = (name: string) => bigint(name, { mode: 'bigint' });
@@ -343,6 +346,8 @@ export const pledgeLots = pgTable(
     returnedAt: ts('returned_at'),
     /** Stage 7 · B2b: already at the institution at go-live (delivered with no hand-over). */
     opening: boolean('opening').notNull().default(false),
+    /** Stage 7 · B2c: set when a confirmed part release frees this lot (it may then be collected while the pledge runs on). */
+    releaseChangeId: uuid('release_change_id'),
   },
   (t) => [
     unique('pledge_lots_once').on(t.pledgeId, t.lotId),
@@ -393,6 +398,8 @@ export const pledgeRenewals = pgTable(
     newInstitutionPledgeNo: text('new_institution_pledge_no'),
     receiptFileKey: text('receipt_file_key').notNull(),
     note: text('note'),
+    /** Stage 7 · B2c: the approved amount change this renewal carries (DV 7.130); null = same amount. */
+    changeId: uuid('change_id'),
     recordedBy: uuid('recorded_by').notNull().references(() => staff.id),
     recordedAt: ts('recorded_at').notNull().defaultNow(),
     confirmedBy: uuid('confirmed_by').references(() => staff.id),
@@ -535,5 +542,90 @@ export const pledgeOpenings = pgTable(
       AND (${t.status} = 'SIGNED_OFF') = (${t.signedOffBy} IS NOT NULL)
       AND (${t.status} <> 'SIGNED_OFF' OR length(trim(coalesce(${t.differences}, ''))) = 0 OR ${t.differencesSignedBy} IS NOT NULL)
       AND (${t.status} = 'REJECTED') = (${t.rejectedBy} IS NOT NULL)`),
+  ],
+);
+
+// ------------------------------------------------------------- Stage 7 · B2c — principal changes, complaints (0050)
+
+/**
+ * A change to what is borrowed on an ACTIVE pledge (DV 7.130, 7.153), approved by its request (PLEDGE_AMOUNT_CHANGE /
+ * PLEDGE_PART_RELEASE) before the money moves. AMOUNT_CHANGE is confirmed with the renewal that carries it; PART_RELEASE
+ * is paid by one Accounts person and confirmed by another. Confirmation posts PLEDGE_PRINCIPAL_CHANGE and records the
+ * interest owed to the effective day (carried forward; interest then runs on the new amount from that day).
+ */
+export const pledgeChanges = pgTable(
+  'pledge_changes',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    pledgeId: uuid('pledge_id').notNull().references(() => pledges.id),
+    kind: pledgeChangeKindEnum('kind').notNull(),
+    oldPrincipalPaise: paise('old_principal_paise').notNull(),
+    newPrincipalPaise: paise('new_principal_paise').notNull(),
+    lotIds: uuid('lot_ids').array().notNull().default(sql`'{}'::uuid[]`),
+    reason: text('reason').notNull(),
+    requestId: uuid('request_id').notNull().references(() => requests.id),
+    raisedBy: uuid('raised_by').notNull().references(() => staff.id),
+    raisedAt: ts('raised_at').notNull().defaultNow(),
+    effectiveDate: date('effective_date', { mode: 'string' }),
+    accountId: uuid('account_id').references(() => ledgerAccounts.id),
+    paymentRef: text('payment_ref'),
+    slipFileKey: text('slip_file_key'),
+    paidBy: uuid('paid_by').references(() => staff.id),
+    confirmedBy: uuid('confirmed_by').references(() => staff.id),
+    confirmedAt: ts('confirmed_at'),
+    carriedInterestPaise: paise('carried_interest_paise'),
+    transactionId: uuid('transaction_id').references(() => ledgerTransactions.id),
+    cancelledBy: uuid('cancelled_by').references(() => staff.id),
+    cancelledAt: ts('cancelled_at'),
+  },
+  (t) => [
+    index('pledge_changes_pledge_idx').on(t.pledgeId),
+    uniqueIndex('pledge_changes_one_open').on(t.pledgeId).where(sql`${t.confirmedAt} IS NULL AND ${t.cancelledAt} IS NULL`),
+    check('pledge_changes_amounts', sql`${t.oldPrincipalPaise} > 0 AND ${t.newPrincipalPaise} > 0 AND ${t.newPrincipalPaise} <> ${t.oldPrincipalPaise}
+      AND (${t.kind} <> 'PART_RELEASE' OR (${t.newPrincipalPaise} < ${t.oldPrincipalPaise} AND cardinality(${t.lotIds}) >= 1))
+      AND (${t.kind} <> 'AMOUNT_CHANGE' OR cardinality(${t.lotIds}) = 0)`),
+    check('pledge_changes_reason', sql`length(trim(${t.reason})) >= 3`),
+    check('pledge_changes_confirmed', sql`(${t.confirmedAt} IS NULL) = (${t.confirmedBy} IS NULL) AND (${t.confirmedAt} IS NULL) = (${t.transactionId} IS NULL)
+      AND (${t.confirmedAt} IS NULL) = (${t.carriedInterestPaise} IS NULL) AND (${t.confirmedAt} IS NULL OR (${t.effectiveDate} IS NOT NULL AND ${t.accountId} IS NOT NULL))
+      AND NOT (${t.confirmedAt} IS NOT NULL AND ${t.cancelledAt} IS NOT NULL) AND (${t.cancelledAt} IS NULL) = (${t.cancelledBy} IS NULL)`),
+    check('pledge_changes_part_paid', sql`${t.kind} <> 'PART_RELEASE' OR ((${t.paidBy} IS NULL) = (${t.paymentRef} IS NULL) AND (${t.paidBy} IS NULL) = (${t.slipFileKey} IS NULL)
+      AND (${t.paidBy} IS NULL OR ${t.effectiveDate} IS NOT NULL) AND (${t.confirmedBy} IS NULL OR (${t.paidBy} IS NOT NULL AND ${t.confirmedBy} <> ${t.paidBy})))`),
+  ],
+);
+
+/**
+ * DV 7.145: a jewel missing or damaged when gold came back from an institution. The lot is frozen (the customer's closing
+ * waits); the OH and MDs are told; the Banker writes the complaint letter the same day, an MD approves it (no Legal role
+ * in MMGC-360 — the MD stands in), the Banker records it sent, an MD records how it was resolved.
+ */
+export const pledgeComplaints = pgTable(
+  'pledge_complaints',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    pledgeId: uuid('pledge_id').notNull().references(() => pledges.id),
+    lotId: uuid('lot_id').notNull().references(() => goldLots.id),
+    kind: pledgeComplaintKindEnum('kind').notNull(),
+    status: pledgeComplaintStatusEnum('status').notNull().default('LETTER_TO_APPROVE'),
+    description: text('description').notNull(),
+    photoFileKey: text('photo_file_key'),
+    letterText: text('letter_text').notNull(),
+    freezeId: uuid('freeze_id'),
+    raisedBy: uuid('raised_by').notNull().references(() => staff.id),
+    raisedAt: ts('raised_at').notNull().defaultNow(),
+    letterApprovedBy: uuid('letter_approved_by').references(() => staff.id),
+    letterApprovedAt: ts('letter_approved_at'),
+    sentBy: uuid('sent_by').references(() => staff.id),
+    sentOn: date('sent_on', { mode: 'string' }),
+    resolvedBy: uuid('resolved_by').references(() => staff.id),
+    resolvedAt: ts('resolved_at'),
+    resolution: text('resolution'),
+  },
+  (t) => [
+    index('pledge_complaints_pledge_idx').on(t.pledgeId),
+    check('pledge_complaints_text', sql`length(trim(${t.description})) >= 3 AND length(trim(${t.letterText})) >= 10`),
+    check('pledge_complaints_flow', sql`(${t.status} = 'LETTER_TO_APPROVE') = (${t.letterApprovedBy} IS NULL)
+      AND (${t.letterApprovedBy} IS NULL OR ${t.letterApprovedBy} <> ${t.raisedBy})
+      AND (${t.status} IN ('SENT', 'RESOLVED')) = (${t.sentBy} IS NOT NULL AND ${t.sentOn} IS NOT NULL)
+      AND (${t.status} = 'RESOLVED') = (${t.resolvedBy} IS NOT NULL AND length(trim(coalesce(${t.resolution}, ''))) >= 3)`),
   ],
 );
