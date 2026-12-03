@@ -104,6 +104,16 @@ export class EmiRuleRequiredError extends Error {
 
 export const LATE_CHARGE_PERCENT_RULE_MESSAGE =
   'This scheme’s late charge is a percentage per month, but how a part month is counted is a rule MMGC still has to confirm. Until then this loan’s late charge cannot be worked out. Ask an MD.';
+/**
+ * M2 I-12: a percentage late charge cannot be worked out until MMGC gives the part-month rule, so a scheme version is
+ * refused at save and a version saved with it takes no new loans (a late customer could otherwise not pay at all).
+ */
+export const LATE_CHARGE_PERCENT_NOT_YET_MESSAGE =
+  'A late charge as a percentage per month cannot be used yet: how a part month is counted is a rule MMGC still has to confirm. Choose no late charge or a fixed amount per late EMI.';
+
+/** M2 I-12: whether new loans may be booked under this EMI config (a percentage late charge may not, until its rule exists). */
+export const emiLateChargeUsable = (c: Pick<EmiSchemeConfig, 'lateCharge'>): boolean => c.lateCharge.kind !== 'PERCENT_PER_MONTH_ON_OVERDUE';
+
 export const FORECLOSURE_DAYS_RULE_MESSAGE =
   'This scheme charges interest up to the foreclosure date, but how interest for part of an EMI month is counted is a rule MMGC still has to confirm. A foreclosure quote can be given on an EMI date until then. Ask an MD.';
 

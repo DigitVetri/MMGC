@@ -86,6 +86,8 @@ export async function emiSchemeVersion(
     throw e;
   }
   if (parsed.kind !== 'EMI') throw new ValidationError(EMI_CONFIG_NEEDED_MESSAGE, { schemeId: EMI_CONFIG_NEEDED_MESSAGE });
+  // M2 I-12: a version saved with a percentage late charge takes no new loans (its late customers could not pay).
+  if (!emiLateChargeUsable(parsed.config)) throw new ValidationError(LATE_CHARGE_PERCENT_NOT_YET_MESSAGE, { schemeId: LATE_CHARGE_PERCENT_NOT_YET_MESSAGE });
   const [{ latest } = { latest: version }] = await db.select({ latest: max(schemeVersions.version) }).from(schemeVersions).where(eq(schemeVersions.schemeId, schemeId))
     .then((r) => r.map((x) => ({ latest: x.latest ?? version })));
   return { config: parsed.config, concernId: sv.concernId, name: sv.name, code: sv.code, active: sv.active, latest };
