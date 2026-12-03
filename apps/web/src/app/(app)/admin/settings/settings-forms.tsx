@@ -1014,3 +1014,282 @@ export function OptimiserRulesForm({ value, meta }: { value: { bufferBps: number
     </Shell>
   );
 }
+
+// ---------------------------------------------------------------- Stage 7 · D: investors (every MMGC choice unset until an MD saves it)
+
+/** A radio group whose options read `investors.settings.<name>_<option>`; nothing is pre-selected while the setting is unset. */
+function IvRadios({ name, options, value, label }: { name: string; options: readonly string[]; value: string | undefined; label: string }) {
+  const t = useTranslations('investors.settings');
+  return (
+    <fieldset className="space-y-1">
+      <legend className="text-sm font-medium">{label}</legend>
+      {options.map((o) => (
+        <label key={o} className="flex min-h-11 items-center gap-2 text-sm">
+          <input type="radio" name={name} value={o} required defaultChecked={value === o} /> {t(`${name}_${o}`)}
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+function IvChecks({ name, options, value, label }: { name: string; options: readonly string[]; value: readonly string[] | undefined; label: string }) {
+  const t = useTranslations('investors.settings');
+  return (
+    <fieldset className="space-y-1">
+      <legend className="text-sm font-medium">{label}</legend>
+      {options.map((o) => <label key={o} className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" name={name} value={o} defaultChecked={value?.includes(o)} /> {t(`${name}_${o}`)}</label>)}
+    </fieldset>
+  );
+}
+const ivPct = (fd: FormData, k: string) => (s(fd, k).trim() === '' ? null : parsePercentToBps(s(fd, k)));
+const ivPctReq = (fd: FormData, k: string) => parsePercentToBps(s(fd, k));
+const ivMoney = (fd: FormData, k: string) => (s(fd, k).trim() === '' ? null : paise(fd, k));
+const ivPctText = (b: number | null | undefined) => (b === null || b === undefined ? '' : formatBps(b));
+const ivRupees = (p: string | null | undefined) => (p ? rupees(p) : '');
+const ivNotSet = (v: unknown, t: (k: string) => string) => (v === null ? <p className="text-xs text-muted">{t('notSet')}</p> : null);
+
+export function InvestorsEligibilityForm({ value, meta }: { value: { relations: string[]; forms: string[] } | null; meta: SettingMeta }) {
+  const t = useTranslations('investors.settings');
+  const build = (fd: FormData) => ({ relations: fd.getAll('relation').map(String), forms: fd.getAll('form').map(String) });
+  return (
+    <Shell settingKey="investors.eligibility" meta={meta} build={build}>
+      <h3 className="text-sm font-semibold">{t('eligibility')}</h3>{ivNotSet(value, t)}
+      <p className="text-xs text-muted">{t('eligibilityHint')}</p>
+      <IvChecks name="relation" options={['MD_PARTNER_DIRECTOR', 'RELATIVE', 'MEMBER_SHAREHOLDER', 'OTHER_PERSON']} value={value?.relations} label={t('relations')} />
+      <IvChecks name="form" options={['INDIVIDUAL', 'HUF', 'FIRM', 'COMPANY', 'TRUST', 'NON_RESIDENT']} value={value?.forms} label={t('forms')} />
+    </Shell>
+  );
+}
+
+type IvTerms = { method: string; leapYear366: boolean; interestFrom: string; frequencies: string[]; compounding: string; payoutDay: string; fixedDay: number | null; firstPeriod: string; lastPeriod: string; rounding: string; tenureMonths: number[]; minAmountPaise: string; maxAmountPaise: string | null; lockInMonths: number };
+export function InvestmentTermsForm({ value, meta }: { value: IvTerms | null; meta: SettingMeta }) {
+  const t = useTranslations('investors.settings');
+  const build = (fd: FormData) => ({
+    method: s(fd, 'method'), leapYear366: s(fd, 'leap') === 'true', interestFrom: s(fd, 'interestFrom'), frequencies: fd.getAll('frequency').map(String), compounding: s(fd, 'compounding'),
+    payoutDay: s(fd, 'payoutDay'), fixedDay: s(fd, 'fixedDay').trim() === '' ? null : Number(s(fd, 'fixedDay')), firstPeriod: s(fd, 'firstPeriod'), lastPeriod: s(fd, 'lastPeriod'),
+    rounding: s(fd, 'rounding'), tenureMonths: s(fd, 'tenures').split(/[,\s]+/).filter(Boolean).map(Number), minAmountPaise: paise(fd, 'min'), maxAmountPaise: ivMoney(fd, 'max'),
+    lockInMonths: Number(s(fd, 'lockIn') || '0'),
+  });
+  return (
+    <Shell settingKey="investments.terms" meta={meta} build={build}>
+      <h3 className="text-sm font-semibold">{t('terms')}</h3>{ivNotSet(value, t)}
+      <div className="grid gap-4 sm:grid-cols-2">
+        <IvRadios name="method" options={['MONTHLY_FLAT', 'DAILY_365']} value={value?.method} label={t('methodLabel')} />
+        <IvRadios name="leap" options={['true', 'false']} value={value === null ? undefined : String(value.leapYear366)} label={t('leapLabel')} />
+        <IvRadios name="interestFrom" options={['MONEY_DAY', 'NEXT_DAY', 'RECEIPT_DATE']} value={value?.interestFrom} label={t('interestFromLabel')} />
+        <IvChecks name="frequency" options={['MONTHLY', 'QUARTERLY', 'HALF_YEARLY', 'YEARLY', 'AT_MATURITY']} value={value?.frequencies} label={t('frequenciesLabel')} />
+        <IvRadios name="compounding" options={['NONE', 'MONTHLY', 'QUARTERLY', 'YEARLY']} value={value?.compounding} label={t('compoundingLabel')} />
+        <IvRadios name="payoutDay" options={['OWN_DATE', 'FIXED']} value={value?.payoutDay} label={t('payoutDayLabel')} />
+        <IvRadios name="firstPeriod" options={['PRO_RATA', 'FROM_NEXT_PERIOD']} value={value?.firstPeriod} label={t('firstPeriodLabel')} />
+        <IvRadios name="lastPeriod" options={['PRO_RATA', 'COMPLETED_ONLY']} value={value?.lastPeriod} label={t('lastPeriodLabel')} />
+        <IvRadios name="rounding" options={['NEAREST_RUPEE', 'DOWN_RUPEE', 'PAISA']} value={value?.rounding} label={t('roundingLabel')} />
+      </div>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Field label={t('fixedDay')} htmlFor="it-fd" hint={t('fixedDayHint')}><Input id="it-fd" name="fixedDay" type="number" min={1} max={28} defaultValue={value?.fixedDay ?? ''} /></Field>
+        <Field label={t('tenures')} htmlFor="it-ten" hint={t('tenuresHint')}><Input id="it-ten" name="tenures" required defaultValue={value?.tenureMonths.join(', ') ?? ''} /></Field>
+        <Field label={t('lockIn')} htmlFor="it-li"><Input id="it-li" name="lockIn" type="number" min={0} max={240} required defaultValue={value?.lockInMonths ?? ''} /></Field>
+        <Field label={t('minAmount')} htmlFor="it-min"><Input id="it-min" name="min" inputMode="decimal" required defaultValue={ivRupees(value?.minAmountPaise)} /></Field>
+        <Field label={t('maxAmount')} htmlFor="it-max" hint={t('optional')}><Input id="it-max" name="max" inputMode="decimal" defaultValue={ivRupees(value?.maxAmountPaise)} /></Field>
+      </div>
+    </Shell>
+  );
+}
+
+export function InvestmentRatesForm({ value, meta }: { value: { mode: string; card: { minAmountPaise: string; minMonths: number; rateBpsPerYear: number }[]; seniorExtraBps: number | null } | null; meta: SettingMeta }) {
+  const t = useTranslations('investors.settings');
+  const build = (fd: FormData) => ({
+    mode: s(fd, 'rateMode'), seniorExtraBps: ivPct(fd, 'senior'),
+    card: s(fd, 'card').split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
+      const [amt, months, rate] = l.split(',').map((x) => x.trim());
+      return { minAmountPaise: parseRupees(amt ?? '').toString(), minMonths: Number(months), rateBpsPerYear: parsePercentToBps(rate ?? '') };
+    }),
+  });
+  return (
+    <Shell settingKey="investments.rates" meta={meta} build={build}>
+      <h3 className="text-sm font-semibold">{t('rates')}</h3>{ivNotSet(value, t)}
+      <IvRadios name="rateMode" options={['NEGOTIATED', 'CARD', 'CARD_DEFAULT']} value={value?.mode} label={t('rateModeLabel')} />
+      <Field label={t('card')} htmlFor="ir-card" hint={t('cardHint')}><Textarea id="ir-card" name="card" rows={4} defaultValue={value?.card.map((r) => `${rupees(r.minAmountPaise)}, ${r.minMonths}, ${formatBps(r.rateBpsPerYear)}`).join('\n') ?? ''} /></Field>
+      <Field label={t('senior')} htmlFor="ir-sen" hint={t('optional')}><Input id="ir-sen" name="senior" inputMode="decimal" defaultValue={ivPctText(value?.seniorExtraBps)} /></Field>
+    </Shell>
+  );
+}
+
+export function InvestmentApprovalForm({ value, meta }: { value: { mdApproval: string; abovePaise: string | null } | null; meta: SettingMeta }) {
+  const t = useTranslations('investors.settings');
+  return (
+    <Shell settingKey="investments.approvalLimits" meta={meta} build={(fd) => ({ mdApproval: s(fd, 'mdApproval'), abovePaise: ivMoney(fd, 'above') })}>
+      <h3 className="text-sm font-semibold">{t('approval')}</h3>{ivNotSet(value, t)}
+      <IvRadios name="mdApproval" options={['NO', 'ABOVE', 'ALWAYS']} value={value?.mdApproval} label={t('mdApprovalLabel')} />
+      <Field label={t('above')} htmlFor="ia-above"><Input id="ia-above" name="above" inputMode="decimal" defaultValue={ivRupees(value?.abovePaise)} /></Field>
+    </Shell>
+  );
+}
+
+export function InvestmentPayoutApprovalForm({ value, meta }: { value: { mode: string; abovePaise: string | null } | null; meta: SettingMeta }) {
+  const t = useTranslations('investors.settings');
+  return (
+    <Shell settingKey="investments.payoutApproval" meta={meta} build={(fd) => ({ mode: s(fd, 'payoutApproval'), abovePaise: ivMoney(fd, 'pabove') })}>
+      <h3 className="text-sm font-semibold">{t('payoutApproval')}</h3>{ivNotSet(value, t)}
+      <IvRadios name="payoutApproval" options={['ACCOUNTS', 'MD_ABOVE', 'MD_RUN']} value={value?.mode} label={t('payoutApprovalLabel')} />
+      <Field label={t('above')} htmlFor="ipa-above"><Input id="ipa-above" name="pabove" inputMode="decimal" defaultValue={ivRupees(value?.abovePaise)} /></Field>
+    </Shell>
+  );
+}
+
+export function FundingCashForm({ value, meta }: { value: { investorMoneyIn: string; investorPayouts: string } | null; meta: SettingMeta }) {
+  const t = useTranslations('investors.settings');
+  return (
+    <Shell settingKey="funding.cashAllowed" meta={meta} build={(fd) => ({ investorMoneyIn: s(fd, 'cashIn'), investorPayouts: s(fd, 'cashOut') })}>
+      <h3 className="text-sm font-semibold">{t('cash')}</h3>{ivNotSet(value, t)}
+      <IvRadios name="cashIn" options={['BANK_ONLY', 'CASH_BELOW_LIMIT']} value={value?.investorMoneyIn} label={t('cashInLabel')} />
+      <IvRadios name="cashOut" options={['BANK_ONLY', 'CASH_BELOW_LIMIT']} value={value?.investorPayouts} label={t('cashOutLabel')} />
+    </Shell>
+  );
+}
+
+export function InvestmentSignerForm({ value, meta }: { value: { signer: string; authorisedName: string | null } | null; meta: SettingMeta }) {
+  const t = useTranslations('investors.settings');
+  return (
+    <Shell settingKey="investments.signer" meta={meta} build={(fd) => ({ signer: s(fd, 'signer'), authorisedName: s(fd, 'signerName').trim() || null })}>
+      <h3 className="text-sm font-semibold">{t('signer')}</h3>{ivNotSet(value, t)}
+      <IvRadios name="signer" options={['ANY_MD', 'BOTH_MDS', 'AUTHORISED']} value={value?.signer} label={t('signerLabel')} />
+      <Field label={t('signerName')} htmlFor="is-name"><Input id="is-name" name="signerName" maxLength={120} defaultValue={value?.authorisedName ?? ''} /></Field>
+    </Shell>
+  );
+}
+
+type IvWithdrawal = { early: string; reducedRateBps: number | null; chargeBps: number | null; noticeDays: number; part: { minPaise: string; mustStayPaise: string } | null; approval: string; bothAbovePaise: string | null };
+export function InvestmentWithdrawalForm({ value, meta }: { value: IvWithdrawal | null; meta: SettingMeta }) {
+  const t = useTranslations('investors.settings');
+  const build = (fd: FormData) => ({
+    early: s(fd, 'early'), reducedRateBps: ivPct(fd, 'reduced'), chargeBps: ivPct(fd, 'charge'), noticeDays: Number(s(fd, 'notice') || '0'),
+    part: s(fd, 'part') === 'true' ? { minPaise: paise(fd, 'partMin'), mustStayPaise: paise(fd, 'partStay') } : null,
+    approval: s(fd, 'wApproval'), bothAbovePaise: ivMoney(fd, 'bothAbove'),
+  });
+  return (
+    <Shell settingKey="investments.withdrawal" meta={meta} build={build}>
+      <h3 className="text-sm font-semibold">{t('withdrawal')}</h3>{ivNotSet(value, t)}
+      <div className="grid gap-4 sm:grid-cols-2">
+        <IvRadios name="early" options={['NOT_ALLOWED', 'REDUCED_RATE', 'CHARGE']} value={value?.early} label={t('earlyLabel')} />
+        <IvRadios name="part" options={['true', 'false']} value={value === null ? undefined : String(value.part !== null)} label={t('partLabel')} />
+        <IvRadios name="wApproval" options={['ONE_MD', 'BOTH_ABOVE']} value={value?.approval} label={t('wApprovalLabel')} />
+      </div>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Field label={t('reduced')} htmlFor="iw-r"><Input id="iw-r" name="reduced" inputMode="decimal" defaultValue={ivPctText(value?.reducedRateBps)} /></Field>
+        <Field label={t('charge')} htmlFor="iw-c"><Input id="iw-c" name="charge" inputMode="decimal" defaultValue={ivPctText(value?.chargeBps)} /></Field>
+        <Field label={t('notice')} htmlFor="iw-n"><Input id="iw-n" name="notice" type="number" min={0} max={365} required defaultValue={value?.noticeDays ?? ''} /></Field>
+        <Field label={t('partMin')} htmlFor="iw-pm"><Input id="iw-pm" name="partMin" inputMode="decimal" defaultValue={ivRupees(value?.part?.minPaise)} /></Field>
+        <Field label={t('partStay')} htmlFor="iw-ps"><Input id="iw-ps" name="partStay" inputMode="decimal" defaultValue={value?.part ? rupees(value.part.mustStayPaise) : ''} /></Field>
+        <Field label={t('bothAbove')} htmlFor="iw-ba"><Input id="iw-ba" name="bothAbove" inputMode="decimal" defaultValue={ivRupees(value?.bothAbovePaise)} /></Field>
+      </div>
+    </Shell>
+  );
+}
+
+export function InvestmentMaturityForm({ value, meta }: { value: { noInstruction: string; afterMaturity: string; afterMaturityRateBps: number | null; frequencyChange: boolean } | null; meta: SettingMeta }) {
+  const t = useTranslations('investors.settings');
+  const build = (fd: FormData) => ({ noInstruction: s(fd, 'noInstruction'), afterMaturity: s(fd, 'afterMaturity'), afterMaturityRateBps: ivPct(fd, 'afterRate'), frequencyChange: s(fd, 'freqChange') === 'true' });
+  return (
+    <Shell settingKey="investments.maturity" meta={meta} build={build}>
+      <h3 className="text-sm font-semibold">{t('maturity')}</h3>{ivNotSet(value, t)}
+      <div className="grid gap-4 sm:grid-cols-3">
+        <IvRadios name="noInstruction" options={['REPAY', 'RENEW', 'HOLD']} value={value?.noInstruction} label={t('noInstructionLabel')} />
+        <IvRadios name="afterMaturity" options={['STOPS', 'SAME_RATE', 'OTHER_RATE']} value={value?.afterMaturity} label={t('afterMaturityLabel')} />
+        <IvRadios name="freqChange" options={['true', 'false']} value={value === null ? undefined : String(value.frequencyChange)} label={t('freqChangeLabel')} />
+      </div>
+      <Field label={t('afterRate')} htmlFor="im-ar"><Input id="im-ar" name="afterRate" inputMode="decimal" defaultValue={ivPctText(value?.afterMaturityRateBps)} /></Field>
+    </Shell>
+  );
+}
+
+export function InvestmentOnDeathForm({ value, meta }: { value: { interest: string; documents: string } | null; meta: SettingMeta }) {
+  const t = useTranslations('investors.settings');
+  return (
+    <Shell settingKey="investments.onDeath" meta={meta} build={(fd) => ({ interest: s(fd, 'deathInterest'), documents: s(fd, 'deathDocs') })}>
+      <h3 className="text-sm font-semibold">{t('onDeath')}</h3>{ivNotSet(value, t)}
+      <IvRadios name="deathInterest" options={['RUNS_UNTIL_SETTLED', 'STOPS_ON_DEATH']} value={value?.interest} label={t('deathInterestLabel')} />
+      <Field label={t('deathDocs')} htmlFor="id-docs"><Textarea id="id-docs" name="deathDocs" rows={2} required maxLength={500} defaultValue={value?.documents ?? ''} /></Field>
+    </Shell>
+  );
+}
+
+export function OpeningInterestFromForm({ value, meta }: { value: string | null; meta: SettingMeta }) {
+  const t = useTranslations('investors.settings');
+  return (
+    <Shell settingKey="investments.openingInterestFrom" meta={meta} build={(fd) => s(fd, 'openingFrom')}>
+      <h3 className="text-sm font-semibold">{t('openingFrom')}</h3>{ivNotSet(value, t)}
+      <IvRadios name="openingFrom" options={['PAID_UP_TO', 'START_DATE']} value={value ?? undefined} label={t('openingFromLabel')} />
+    </Shell>
+  );
+}
+
+export function LoanAgainstForm({ value, meta }: { value: { allowed: boolean; maxBps: number | null } | null; meta: SettingMeta }) {
+  const t = useTranslations('investors.settings');
+  return (
+    <Shell settingKey="investments.loanAgainst" meta={meta} build={(fd) => ({ allowed: s(fd, 'loanAgainst') === 'true', maxBps: ivPct(fd, 'loanMax') })}>
+      <h3 className="text-sm font-semibold">{t('loanAgainst')}</h3>{ivNotSet(value, t)}
+      <IvRadios name="loanAgainst" options={['false', 'true']} value={value === null ? undefined : String(value.allowed)} label={t('loanAgainstLabel')} />
+      <Field label={t('loanMax')} htmlFor="il-max"><Input id="il-max" name="loanMax" inputMode="decimal" defaultValue={ivPctText(value?.maxBps)} /></Field>
+    </Shell>
+  );
+}
+
+type IvTds = { mode: string; section: string; rateBps: number; formRates: Partial<Record<string, number>>; thresholdPaise: string; seniorThresholdPaise: string | null; countPer: string; onCrossing: string; noPan: string; noPanRateBps: number | null; inoperativePan: string; form15WarnAbovePaise: string | null; rounding: string };
+const IV_FORMS = ['INDIVIDUAL', 'HUF', 'FIRM', 'COMPANY', 'TRUST', 'NON_RESIDENT'] as const;
+export function TdsInvestorForm({ value, meta }: { value: IvTds | null; meta: SettingMeta }) {
+  const t = useTranslations('investors.settings');
+  const build = (fd: FormData) => ({
+    mode: s(fd, 'tdsMode'), section: s(fd, 'section').trim(), rateBps: ivPctReq(fd, 'tdsRate'),
+    formRates: Object.fromEntries(IV_FORMS.flatMap((f) => (s(fd, `fr_${f}`).trim() === '' ? [] : [[f, parsePercentToBps(s(fd, `fr_${f}`))]]))),
+    thresholdPaise: paise(fd, 'threshold'), seniorThresholdPaise: ivMoney(fd, 'seniorThreshold'), countPer: s(fd, 'countPer'), onCrossing: s(fd, 'onCrossing'),
+    noPan: s(fd, 'noPan'), noPanRateBps: ivPct(fd, 'noPanRate'), inoperativePan: s(fd, 'inoperativePan'), form15WarnAbovePaise: ivMoney(fd, 'form15Warn'), rounding: s(fd, 'tdsRounding'),
+  });
+  return (
+    <Shell settingKey="tds.investor" meta={meta} build={build}>
+      <h3 className="text-sm font-semibold">{t('tds')}</h3>{ivNotSet(value, t)}
+      <p className="text-xs text-muted">{t('tdsHint')}</p>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <IvRadios name="tdsMode" options={['PER_INVESTOR', 'FIXED', 'PER_FORM']} value={value?.mode} label={t('tdsModeLabel')} />
+        <IvRadios name="countPer" options={['INVESTOR', 'INVESTMENT']} value={value?.countPer} label={t('countPerLabel')} />
+        <IvRadios name="onCrossing" options={['WHOLE_YEAR', 'FROM_CROSSING']} value={value?.onCrossing} label={t('onCrossingLabel')} />
+        <IvRadios name="noPan" options={['BLOCK', 'HIGHER_RATE']} value={value?.noPan} label={t('noPanLabel')} />
+        <IvRadios name="inoperativePan" options={['AS_NO_PAN', 'HOLD']} value={value?.inoperativePan} label={t('inoperativePanLabel')} />
+        <IvRadios name="tdsRounding" options={['NEAREST_RUPEE', 'PAISA']} value={value?.rounding} label={t('tdsRoundingLabel')} />
+      </div>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Field label={t('section')} htmlFor="tx-sec"><Input id="tx-sec" name="section" required maxLength={20} defaultValue={value?.section ?? ''} /></Field>
+        <Field label={t('tdsRate')} htmlFor="tx-rate"><Input id="tx-rate" name="tdsRate" inputMode="decimal" required defaultValue={ivPctText(value?.rateBps)} /></Field>
+        <Field label={t('noPanRate')} htmlFor="tx-np"><Input id="tx-np" name="noPanRate" inputMode="decimal" defaultValue={ivPctText(value?.noPanRateBps)} /></Field>
+        <Field label={t('threshold')} htmlFor="tx-th"><Input id="tx-th" name="threshold" inputMode="decimal" required defaultValue={value ? rupees(value.thresholdPaise) : ''} /></Field>
+        <Field label={t('seniorThreshold')} htmlFor="tx-sth" hint={t('optional')}><Input id="tx-sth" name="seniorThreshold" inputMode="decimal" defaultValue={ivRupees(value?.seniorThresholdPaise)} /></Field>
+        <Field label={t('form15Warn')} htmlFor="tx-15" hint={t('optional')}><Input id="tx-15" name="form15Warn" inputMode="decimal" defaultValue={ivRupees(value?.form15WarnAbovePaise)} /></Field>
+      </div>
+      <fieldset className="grid gap-4 sm:grid-cols-3">
+        <legend className="text-sm font-medium">{t('formRates')}</legend>
+        {IV_FORMS.map((f) => <Field key={f} label={t(`form_${f}`)} htmlFor={`tx-f-${f}`}><Input id={`tx-f-${f}`} name={`fr_${f}`} inputMode="decimal" defaultValue={ivPctText(value?.formRates[f])} /></Field>)}
+      </fieldset>
+    </Shell>
+  );
+}
+
+export function InvestmentNoticesForm({ value, meta }: { value: { holiday: string; maturityFlagDays: number[]; askInvestorDays: number; statement: string; email: boolean; yearlySummary: boolean }; meta: SettingMeta }) {
+  const t = useTranslations('investors.settings');
+  const build = (fd: FormData) => ({
+    holiday: s(fd, 'holiday'), maturityFlagDays: s(fd, 'flags').split(/[,\s]+/).filter(Boolean).map(Number), askInvestorDays: Number(s(fd, 'ask')),
+    statement: s(fd, 'statement'), email: s(fd, 'email') === 'true', yearlySummary: s(fd, 'yearly') === 'true',
+  });
+  return (
+    <Shell settingKey="investments.notices" meta={meta} build={build}>
+      <h3 className="text-sm font-semibold">{t('notices')}</h3>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <IvRadios name="holiday" options={['PREVIOUS', 'NEXT']} value={value.holiday} label={t('holidayLabel')} />
+        <IvRadios name="statement" options={['QUARTERLY', 'MONTHLY', 'ON_REQUEST']} value={value.statement} label={t('statementLabel')} />
+        <IvRadios name="email" options={['true', 'false']} value={String(value.email)} label={t('emailLabel')} />
+        <IvRadios name="yearly" options={['true', 'false']} value={String(value.yearlySummary)} label={t('yearlyLabel')} />
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label={t('flags')} htmlFor="in-fl" hint={t('flagsHint')}><Input id="in-fl" name="flags" required defaultValue={value.maturityFlagDays.join(', ')} /></Field>
+        <Field label={t('ask')} htmlFor="in-ask"><Input id="in-ask" name="ask" type="number" min={1} max={365} required defaultValue={value.askInvestorDays} /></Field>
+      </div>
+    </Shell>
+  );
+}

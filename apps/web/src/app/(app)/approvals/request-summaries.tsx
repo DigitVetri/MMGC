@@ -9,6 +9,7 @@ import { getDb } from '@/server/db';
 import { EmiLoanSummary } from './summaries/emi-loan-summary';
 import { IpmChangeSummary } from './summaries/ipm-change-summary';
 import { PledgeSummary } from './summaries/pledge-summary';
+import { InvestmentSummary } from './summaries/investment-summary';
 import { PartReleaseSummary } from './summaries/part-release-summary';
 import { PaymentRequestSummary } from './summaries/payments-summary';
 import { PolicyEvidenceSummary } from './summaries/policy-evidence';
@@ -43,6 +44,7 @@ export async function RequestTypeSummary({ requestId, type, data, appraisalId, a
       case 'WAIVER': return <WaiverSummary data={data} />;
       case 'IPM_MEMBER_CHANGE': return <IpmChangeSummary data={data} />;
       case 'PLEDGE': case 'PLEDGE_RELEASE': case 'PLEDGE_AMOUNT_CHANGE': case 'PLEDGE_PART_RELEASE': return <PledgeSummary type={type} data={data} />;
+      case 'INVESTMENT_IN': return <InvestmentSummary data={data} />;
       default: return null;
     }
   })();

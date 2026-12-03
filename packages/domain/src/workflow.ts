@@ -23,6 +23,8 @@ export const REQUEST_TYPES = [
   'PLEDGE', 'PLEDGE_RELEASE',
   // Stage 7 · B2c: the amount changed at a renewal; some customers' gold released from a pledge.
   'PLEDGE_AMOUNT_CHANGE', 'PLEDGE_PART_RELEASE',
+  // Stage 7 · D: accepting an investment when an MD must approve it (about the investor; completion SERVICE).
+  'INVESTMENT_IN',
 ] as const;
 export type RequestType = (typeof REQUEST_TYPES)[number];
 export const REQUEST_TYPE_PATTERN = /^[A-Z][A-Z0-9_]{1,39}$/;

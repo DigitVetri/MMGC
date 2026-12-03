@@ -113,7 +113,7 @@ describe('auto-approval policies', () => {
 describe('requests (3b)', () => {
   it('a data schema and a placeholder chain for every 3b request type; payouts are the last two steps', () => {
     // Stage 5's types have their own schemas and chains (STAGE5_REQUEST_DATA_SCHEMAS / DEFAULT_STAGE5_CHAINS).
-    const types = REQUEST_TYPES.filter((t) => t !== 'GOLD_LOAN' && t !== 'WAIVER' && t !== 'IPM_MEMBER_CHANGE' && !t.startsWith('PLEDGE') && !t.startsWith('TAKEOVER'));
+    const types = REQUEST_TYPES.filter((t) => t !== 'GOLD_LOAN' && t !== 'WAIVER' && t !== 'IPM_MEMBER_CHANGE' && t !== 'INVESTMENT_IN' && !t.startsWith('PLEDGE') && !t.startsWith('TAKEOVER'));
     expect(Object.keys(STAGE3B_REQUEST_DATA_SCHEMAS).sort()).toEqual([...types].sort());
     expect(Object.keys(DEFAULT_STAGE3B_CHAINS).sort()).toEqual([...types].sort());
     const withPayout = Object.entries(DEFAULT_STAGE3B_CHAINS).filter(([, c]) => c.steps.some((s) => s.kind.startsWith('PAYOUT'))).map(([t]) => t).sort();
@@ -169,7 +169,7 @@ describe('requests (3b)', () => {
 describe('ledger, purchase and vehicles', () => {
   it('penal and fee receivables are ASSET kinds with loan-dimension codes; REFUND and FEE_CHARGE posting kinds are appended', () => {
     // Stage 5 appended TAKEOVER_RECEIVABLE after them; Stage 7 · B its three pledge kinds.
-    expect(ACCOUNT_KINDS.slice(-7, -5)).toEqual(['PENAL_RECEIVABLE', 'FEE_RECEIVABLE']);
+    expect(ACCOUNT_KINDS.slice(-9, -7)).toEqual(['PENAL_RECEIVABLE', 'FEE_RECEIVABLE']);
     expect(ACCOUNT_KIND_TYPES.PENAL_RECEIVABLE).toEqual(['ASSET']);
     expect(accountCode.penalReceivable('GRC', 'GOLD')).toBe('PENAL_RECEIVABLE:GRC:GOLD');
     expect(accountCode.feeReceivable('GRC', 'BIKE')).toBe('FEE_RECEIVABLE:GRC:BIKE');

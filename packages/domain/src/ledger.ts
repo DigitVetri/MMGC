@@ -21,6 +21,8 @@ export const ACCOUNT_KINDS = [
   'INTEREST_WAIVED',
   // Stage 7 · B: money borrowed on a pledge (per pledge), the interest owed on it, and its cost.
   'PLEDGE_LOAN', 'INTEREST_PAYABLE', 'INTEREST_EXPENSE',
+  // Stage 7 · D: an investor's money held (per investment), and TDS deducted and owed to the government.
+  'INVESTOR_DEPOSIT', 'TDS_PAYABLE',
 ] as const;
 export type AccountKind = (typeof ACCOUNT_KINDS)[number];
 
@@ -35,6 +37,7 @@ export const ACCOUNT_KIND_TYPES: Record<Exclude<AccountKind, 'OTHER'>, readonly 
   FEE_INCOME: ['INCOME'], CUSTOMER_PAYABLE: ['LIABILITY'], ROUNDING: ['INCOME', 'EXPENSE'], GST_PAYABLE: ['LIABILITY'], STOCK_GOLD: ['ASSET'],
   PENAL_RECEIVABLE: ['ASSET'], FEE_RECEIVABLE: ['ASSET'], TAKEOVER_RECEIVABLE: ['ASSET'], INTEREST_WAIVED: ['INCOME'],
   PLEDGE_LOAN: ['LIABILITY'], INTEREST_PAYABLE: ['LIABILITY'], INTEREST_EXPENSE: ['EXPENSE'],
+  INVESTOR_DEPOSIT: ['LIABILITY'], TDS_PAYABLE: ['LIABILITY'],
 };
 export const isAllowedAccountType = (kind: AccountKind, type: AccountType): boolean =>
   kind === 'OTHER' || ACCOUNT_KIND_TYPES[kind].includes(type);
@@ -58,6 +61,8 @@ export const LEDGER_TXN_KINDS = [
   'RECOVERY_SALE',
   // Stage 7 · B: pledge money in, the daily interest owed, the release paid.
   'PLEDGE_RECEIPT', 'PLEDGE_INTEREST', 'PLEDGE_RELEASE', 'PLEDGE_INTEREST_PAYMENT', 'PLEDGE_PRINCIPAL_CHANGE',
+  // Stage 7 · D: investor money in, cancelled from the start, interest due (per schedule line), paid out, principal repaid.
+  'INVESTMENT_RECEIPT', 'INVESTMENT_CANCEL', 'INVESTOR_INTEREST', 'INVESTOR_PAYOUT', 'INVESTMENT_REPAYMENT',
 ] as const;
 
 /**
@@ -74,6 +79,8 @@ export const LEDGER_TXN_KINDS_ONE_PER_SOURCE = [
   'RECOVERY_SALE',
   // Stage 7 · B: once per pledge (receipt, release) and per accrual event.
   'PLEDGE_RECEIPT', 'PLEDGE_INTEREST', 'PLEDGE_RELEASE', 'PLEDGE_INTEREST_PAYMENT', 'PLEDGE_PRINCIPAL_CHANGE',
+  // Stage 7 · D: once per investment (receipt, cancel) and per schedule line (interest, payout, repayment).
+  'INVESTMENT_RECEIPT', 'INVESTMENT_CANCEL', 'INVESTOR_INTEREST', 'INVESTOR_PAYOUT', 'INVESTMENT_REPAYMENT',
 ] as const satisfies readonly LedgerTxnKind[];
 export type LedgerTxnKind = (typeof LEDGER_TXN_KINDS)[number];
 
