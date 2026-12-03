@@ -40,6 +40,7 @@
     "CUSTOMER": "Customer",
     "INSTITUTION": "Institution",
     "EXTERNAL_LENDER": "Other lender",
+    "EXTERNAL_BUYER": "Buyer (recovery sale)",
     "RELEASED": "Released",
     "withPerson": "With {name}",
     "atPlace": "{place}",
@@ -76,7 +77,8 @@
     "PLEDGE_DELIVERY": "Pledge delivery",
     "PLEDGE_COLLECTION": "Pledge collection",
     "TAKEOVER_COLLECTION": "Takeover collection",
-    "TAKEOVER_FUNDING_DELIVERY": "Delivery to the new lender"
+    "TAKEOVER_FUNDING_DELIVERY": "Delivery to the new lender",
+    "RECOVERY_SALE_DELIVERY": "Delivery to the buyer (recovery sale)"
   },
   "cause": {
     "WEIGHT_MISMATCH": "Weight did not match",
@@ -94,7 +96,8 @@
     "VERIFICATION_WEIGH": "Weighed for verification",
     "RELEASE_TO_CUSTOMER": "Returned to the customer",
     "COLLECTION": "Collected",
-    "RELEASE_TO_LENDER": "Handed to the new lender"
+    "RELEASE_TO_LENDER": "Handed to the new lender",
+    "RELEASE_TO_BUYER": "Handed to the buyer"
   },
   "change": {
     "REFERENCE_CORRECTION": "Reference weight corrected",

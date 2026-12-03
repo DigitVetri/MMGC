@@ -105,7 +105,9 @@ export const custodyHandovers = pgTable(
     check('custody_handovers_from', sql`${t.fromKind} IN ('LOCATION', 'STAFF') AND (${t.fromKind} = 'LOCATION') = (${t.fromLocationId} IS NOT NULL)`),
     // Stage 5: only a funded takeover's delivery goes to the new lender (EXTERNAL_LENDER); a collection from a lender is
     // the lot's first event, never a hand-over (the lender is not staff).
+    // Stage 6 · E2: likewise only a recovery sale's delivery goes to its buyer (EXTERNAL_BUYER).
     check('custody_handovers_external', sql`(${t.toKind}::text = 'EXTERNAL_LENDER') = (${t.purpose}::text = 'TAKEOVER_FUNDING_DELIVERY')
+      AND (${t.toKind}::text = 'EXTERNAL_BUYER') = (${t.purpose}::text = 'RECOVERY_SALE_DELIVERY')
       AND ${t.purpose}::text <> 'TAKEOVER_COLLECTION'`),
     check('custody_handovers_to', sql`(${t.toKind} = 'LOCATION') = (${t.toLocationId} IS NOT NULL)
       AND (${t.toKind} <> 'STAFF' OR ${t.toStaffId} IS NOT NULL) AND (${t.toStaffId} IS NOT NULL OR ${t.toRole} IS NOT NULL)`),
@@ -192,12 +194,13 @@ export const custodyEvents = pgTable(
     // RELEASE_TO_LENDER (a funded takeover's delivery hand-over) only.
     check('custody_events_external', sql`(${t.fromKind}::text = 'EXTERNAL_LENDER') = (${t.kind}::text = 'COLLECTION')
       AND (${t.toKind}::text = 'EXTERNAL_LENDER') = (${t.kind}::text = 'RELEASE_TO_LENDER')
+      AND (${t.toKind}::text = 'EXTERNAL_BUYER') = (${t.kind}::text = 'RELEASE_TO_BUYER') AND ${t.fromKind}::text <> 'EXTERNAL_BUYER'
       AND (${t.kind}::text <> 'COLLECTION' OR (${t.handoverId} IS NULL AND ${t.toKind}::text = 'STAFF'))`),
     check('custody_events_to', sql`(${t.toKind} = 'LOCATION') = (${t.toLocationId} IS NOT NULL)
       AND (${t.toKind} <> 'STAFF' OR ${t.toStaffId} IS NOT NULL) AND (${t.toKind} IN ('LOCATION', 'STAFF') OR ${t.toStaffId} IS NULL)`),
     check('custody_events_two_people', sql`${t.handoverId} IS NULL OR ${t.fromStaffId} IS DISTINCT FROM ${t.toStaffId}`),
-    check('custody_events_links', sql`(${t.kind}::text NOT IN ('HANDOVER', 'RELEASE_TO_CUSTOMER', 'RELEASE_TO_LENDER') OR ${t.handoverId} IS NOT NULL)
-      AND (${t.handoverId} IS NULL OR ${t.kind}::text IN ('HANDOVER', 'VERIFICATION_WEIGH', 'RELEASE_TO_CUSTOMER', 'COLLECTION', 'RELEASE_TO_LENDER'))
+    check('custody_events_links', sql`(${t.kind}::text NOT IN ('HANDOVER', 'RELEASE_TO_CUSTOMER', 'RELEASE_TO_LENDER', 'RELEASE_TO_BUYER') OR ${t.handoverId} IS NOT NULL)
+      AND (${t.handoverId} IS NULL OR ${t.kind}::text IN ('HANDOVER', 'VERIFICATION_WEIGH', 'RELEASE_TO_CUSTOMER', 'COLLECTION', 'RELEASE_TO_LENDER', 'RELEASE_TO_BUYER'))
       AND ((${t.kind} = 'AUDIT_WEIGH') = (${t.auditItemId} IS NOT NULL))`),
     // No move: an audit re-weigh, and a verification re-weigh by the OH already holding the lot (no hand-over).
     check('custody_events_no_move', sql`NOT (${t.kind} = 'AUDIT_WEIGH' OR (${t.kind} = 'VERIFICATION_WEIGH' AND ${t.handoverId} IS NULL))

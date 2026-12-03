@@ -64,7 +64,7 @@ export interface CustodyEventDraft {
    * runner — no hand-over), compared at `toleranceOverrideMg`; RELEASE_TO_LENDER = the receipt of a
    * TAKEOVER_FUNDING_DELIVERY hand-over (to EXTERNAL_LENDER; the lot is RELEASED when the weighing matches).
    */
-  kind: Extract<CustodyEventKind, 'HANDOVER' | 'AUDIT_WEIGH' | 'VERIFICATION_WEIGH' | 'RELEASE_TO_CUSTOMER' | 'COLLECTION' | 'RELEASE_TO_LENDER'>;
+  kind: Extract<CustodyEventKind, 'HANDOVER' | 'AUDIT_WEIGH' | 'VERIFICATION_WEIGH' | 'RELEASE_TO_CUSTOMER' | 'COLLECTION' | 'RELEASE_TO_LENDER' | 'RELEASE_TO_BUYER'>;
   from: CustodyParty;
   to: CustodyParty;
   /** The scale's gross reading (whole mg). */

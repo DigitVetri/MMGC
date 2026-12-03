@@ -6,7 +6,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
-  and, asc, counters, customerEvents, customers, desc, eq, goldLotChanges, goldLots, inArray, ledgerAccounts, loans, marginCalls, recoverySales, recoveryCases, recoverySaleApprovals, recoverySteps, recoveryValuations, sql, staff, staffRoles,
+  and, asc, counters, custodyHandovers, customerEvents, customers, desc, eq, goldLotChanges, goldLots, inArray, ledgerAccounts, loans, marginCalls, recoverySales, recoveryCases, recoverySaleApprovals, recoverySteps, recoveryValuations, sql, staff, staffRoles,
   type DbOrTx,
 } from '@mmgc/db';
 import {
@@ -423,6 +423,12 @@ export async function recoveryCaseDetail(db: DbOrTx, actor: Actor, id: string) {
     .where(and(inArray(ledgerAccounts.kind, ['BANK', 'CASH']), eq(ledgerAccounts.active, true))).orderBy(asc(ledgerAccounts.name)) : [];
   const appraisers = next?.kind === 'VALUATION' ? await db.select({ id: staff.id, name: staff.name }).from(staff).innerJoin(staffRoles, eq(staffRoles.staffId, staff.id))
     .where(and(eq(staffRoles.role, 'APPRAISER'), eq(staff.active, true))).orderBy(asc(staff.name)) : [];
+  // DV 4.158: the outside buyer's gold leaves by a custody hand-over (the holder starts it; another person receives it).
+  const [handover] = sale ? await db.select({ id: custodyHandovers.id, ref: custodyHandovers.ref, status: custodyHandovers.status }).from(custodyHandovers)
+    .where(and(eq(custodyHandovers.lotId, sale.lotId), eq(custodyHandovers.purpose, 'RECOVERY_SALE_DELIVERY'))).orderBy(desc(custodyHandovers.startedAt)).limit(1) : [];
+  const waiting = sale?.status === 'AWAITING_DELIVERY' && handover?.status !== 'PENDING_RECEIPT';
+  const deliveryReceivers = waiting ? (await db.selectDistinct({ id: staff.id, name: staff.name }).from(staff).innerJoin(staffRoles, eq(staffRoles.staffId, staff.id))
+    .where(and(eq(staff.active, true), inArray(staffRoles.role, ['OH', 'OPERATIONS', 'LOCKER'])))).filter((x) => x.id !== actor.staffId).sort((x, y) => x.name.localeCompare(y.name)) : [];
   return {
     ...row.c, loanNo: row.loanNo, customerName: row.customerName, customerCid: row.customerCid, openedByName: row.openedByName,
     process: snap.process, valuationRule: snap.valuation as RecoveryValuation, delivery: snap.delivery as NoticeDeliveryMode[],
@@ -431,6 +437,7 @@ export async function recoveryCaseDetail(db: DbOrTx, actor: Actor, id: string) {
     laterStep: next ? (RECOVERY_LATER_STEPS as readonly string[]).includes(next.kind) : false,
     saleApprovals, saleApprovalsNeeded: saleRule === null ? null : saleApprovalsNeeded(saleRule),
     sale: sale ?? null, saleRules, afterSale, proceedsAccounts,
+    buyerHandover: handover ?? null, deliveryReceivers, canHandOver: waiting && can(actor, 'custody.handover.give', { branchId: row.c.branchId }),
   };
 }
 

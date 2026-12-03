@@ -4,13 +4,15 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { actionItems, customerCreditEntries, eq, goldLots, loans, recoveryCases, recoverySales, sql } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
-import { addDays, todayIST } from '@mmgc/domain';
+import { addDays, custodyPhotoS3Key, todayIST } from '@mmgc/domain';
+import { custodyConsistencyViolations, receiveHandover } from '@mmgc/custody';
 import { bookedLoan, engineVsLedger, setupPaymentsWorld, trialBalanceZero, type PaymentsWorld } from '@mmgc/lending/testing/payments-world';
-import { ConflictError, ForbiddenError, ValidationError, updateSetting } from '@mmgc/platform';
+import { ConflictError, ForbiddenError, ValidationError, newDeviceId, updateSetting } from '@mmgc/platform';
 import { makeStaff, type TestStaff } from '@mmgc/platform/testing';
 import {
   approveRecoverySale, listRecoveryCases, recordRecoverySale, liveRecoveryCaseOf, openRecoveryCase, recordRecoveryStep, recordRecoveryValuation, recoveryCaseDetail, runRecoveryWatch,
 } from './recovery';
+import { handOverToBuyer } from './recovery-delivery';
 
 let t: TestDb;
 let w: PaymentsWorld;
@@ -129,6 +131,22 @@ describe('recovery cases (PDF §10.1 step 8)', () => {
     expect(sale).toMatchObject({ status: 'AWAITING_DELIVERY', reservePaise: 8_550_000n, bidders: 3 });
     expect(await trialBalanceZero(t.db)).toBe(true);
     await expect(t.db.execute(sql`UPDATE recovery_sales SET price_paise = 1 WHERE id = ${r.saleId}`)).rejects.toMatchObject({ cause: { message: expect.stringMatching(/does not change/) } });
+    // DV 4.158: the gold goes to the buyer by a custody hand-over — the holder starts it, another person on another phone
+    // weighs, photographs the buyer's signed receipt with the gold and records it; the lot is RELEASED, the sale DELIVERED.
+    const holder = { ...w.ops.actor, roles: [...w.ops.actor.roles, 'APPRAISER' as const], deviceId: newDeviceId() };
+    const receiver = { ...w.oh.actor, deviceId: newDeviceId() };
+    const geo = { status: 'OK' as const, lat: 11.66, lng: 78.15, accuracyM: 10 };
+    await expect(t.db.execute(sql`INSERT INTO custody_events (lot_id, seq, kind) SELECT id, last_event_seq + 1, 'RELEASE_TO_BUYER' FROM gold_lots WHERE id = ${lot!.id}`)).rejects.toThrow();
+    const { handoverId } = await handOverToBuyer(t.db, holder, { saleId: r.saleId, receiverStaffId: w.oh.id, geo });
+    await expect(handOverToBuyer(t.db, holder, { saleId: r.saleId, receiverStaffId: w.oh.id, geo })).rejects.toThrow();
+    const got = await receiveHandover(t.db, receiver, {
+      handoverId, weighedGrossGrams: (lot!.referenceGrossMg / 1000).toFixed(3), photoKeys: [custodyPhotoS3Key(lot!.id, handoverId, crypto.randomUUID(), 'image/jpeg')], geo,
+    });
+    expect(got.status).toBe('RECEIVED');
+    expect((await t.db.select().from(goldLots).where(eq(goldLots.id, lot!.id)))[0]).toMatchObject({ status: 'RELEASED', location: 'EXTERNAL_BUYER' });
+    expect((await t.db.select().from(recoverySales).where(eq(recoverySales.id, r.saleId)))[0]!.status).toBe('DELIVERED');
+    expect(await custodyConsistencyViolations(t.db)).toEqual([]);
+    await expect(handOverToBuyer(t.db, holder, { saleId: r.saleId, receiverStaffId: w.oh.id, geo })).rejects.toThrow(/not waiting/);
     // The case waits for its last step; closing it marks it SOLD.
     const d = await recoveryCaseDetail(t.db, w.oh.actor, c!.id);
     expect(d!.next?.kind).toBe('CLOSE');

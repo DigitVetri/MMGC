@@ -3,7 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import { getTranslations } from 'next-intl/server';
 import { parseRupees } from '@mmgc/domain';
-import { approveRecoverySale, openRecoveryCase, recordRecoverySale, recordRecoveryStep, recordRecoveryValuation } from '@mmgc/collection';
+import { approveRecoverySale, handOverToBuyer, openRecoveryCase, recordRecoverySale, recordRecoveryStep, recordRecoveryValuation } from '@mmgc/collection';
 import { ValidationError } from '@mmgc/platform';
 import type { ActionState } from '@/lib/action-state';
 import { gatedAction, str } from '@/server/action';
@@ -69,5 +69,14 @@ export async function recordRecoverySaleAction(_p: ActionState, fd: FormData): P
     revalidatePath(`/collection/recovery/${caseId}`);
     const t = await getTranslations('recovery.sale');
     return { message: r.closed ? t('recordedClosed') : t('recordedShortfall') };
+  });
+}
+
+export async function handOverToBuyerAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: 'custody.handover.give', idempotency: { form: fd, action: 'recovery.handOverToBuyer' } }, async (u, db) => {
+    const caseId = str(fd, 'caseId');
+    await handOverToBuyer(db, u.actor, { saleId: str(fd, 'saleId'), receiverStaffId: str(fd, 'receiverStaffId') });
+    revalidatePath(`/collection/recovery/${caseId}`);
+    return { message: (await getTranslations('recovery.sale.delivery'))('started') };
   });
 }
