@@ -167,16 +167,20 @@ export interface RequestListQuery extends PageQuery<RequestSortId> {
   waitingOnMe?: boolean;
 }
 
-/** What a 3b auto-approval policy decides. 3a: evaluatePolicies always returns null. */
-export interface PolicyDecision {
-  approve: true;
-  policyCode: string;
-  policyVersion: number;
-  /** The data the policy relied on (kept on the approvals row). */
-  evidence: Record<string, unknown>;
-}
+/**
+ * What a 3b auto-approval policy decides about one CHECK / APPROVE step (plan §2 "Policy hook change"; spec §2.8):
+ * - APPROVE: the step is approved by the policy (approvals row with decided_by NULL + policy code / version / evidence,
+ *   history POLICY_APPROVED);
+ * - ROUTE_TO_ROLE: an APPROVE step assigned to the MD goes to the OH instead (REPEAT_CUSTOMER_GOLD_LOAN — "OH only,
+ *   skipping the MD step"); a person still decides it (requests.policy_route, history POLICY_ROUTED with the evidence).
+ * Applied only to CHECK / APPROVE steps (never PAYOUT_*); ROUTE only to an APPROVE step whose role is MD, and the step
+ * a route sent to the OH is never approved by a policy. null = people decide, as in 3a.
+ */
+export type PolicyDecision =
+  | { action: 'APPROVE'; policyCode: string; policyVersion: number; evidence: Record<string, unknown> }
+  | { action: 'ROUTE_TO_ROLE'; role: 'OH'; policyCode: string; policyVersion: number; evidence: Record<string, unknown> };
 
-/** What evaluatePolicies sees. */
+/** What evaluatePolicies sees (the request in its new state, the step about to be assigned). */
 export interface PolicyRequestView {
   id: string;
   type: string;
@@ -184,7 +188,22 @@ export interface PolicyRequestView {
   branchId: string;
   amountPaise: bigint | null;
   stepCode: string;
+  stepKind: 'CHECK' | 'APPROVE';
+  /** The role the chain assigns the step to. */
+  stepRole: Role;
+  round: number;
+  loanId: string | null;
+  appraisalId: string | null;
   data: unknown;
+}
+
+/** requests.policy_route: a policy sent this round's APPROVE step to another role (the OH); that role decides it. */
+export interface PolicyRoute {
+  round: number;
+  stepCode: string;
+  role: 'OH';
+  policyCode: string;
+  policyVersion: number;
 }
 
 export interface EscalationResult {

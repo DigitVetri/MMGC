@@ -172,7 +172,7 @@ async function loadLoan(db: DbOrTx, actor: Actor, loanId: string, opts: { tolera
 async function loanEventsOf(db: DbOrTx, loanId: string) {
   return db
     .select({
-      seq: loanEvents.seq, kind: loanEvents.kind, eventDate: loanEvents.eventDate, principalPaise: loanEvents.principalPaise,
+      id: loanEvents.id, seq: loanEvents.seq, kind: loanEvents.kind, eventDate: loanEvents.eventDate, principalPaise: loanEvents.principalPaise,
       interestPaise: loanEvents.interestPaise, payload: loanEvents.payload, createdAt: loanEvents.createdAt, createdByName: staff.name,
     })
     .from(loanEvents)
@@ -258,6 +258,11 @@ export interface LoanPageData {
   schemeAssumed: SchemeConfigV2Field[];
   /** Imported loans: the opening balance from the sheet (as of the import), when it can be read. */
   importedBalance: { principalPaise: bigint; interestPaise: bigint; totalPaise: bigint; asOf: string | null } | null;
+  /**
+   * M2 I-2: an EMI loan's figures as of today (its schedule and payments — the same derivation as the counter): principal
+   * still to repay, interest and charges due, what is due now and the total owed. Null for a gold loan.
+   */
+  emiBalance: { principalPaise: bigint; interestPaise: bigint; chargesPaise: bigint; dueNowPaise: bigint; totalPaise: bigint; asOf: string } | null;
   roiBpsPerMonth: number | null;
   events: LoanEventRow[];
   jewels: LoanJewelRow[];
@@ -338,6 +343,13 @@ export async function getLoanPage(db: DbOrTx, actor: Actor, loanId: string, asOf
     importedBalance = { principalPaise: r.balance.principalPaise, interestPaise: r.balance.interestPaise, totalPaise: r.balance.totalPaise, asOf: r.balance.asOf };
   }
 
+  const emiBalance: LoanPageData['emiBalance'] = r.kind === 'EMI'
+    ? {
+      principalPaise: r.dues.principalOutstandingPaise, interestPaise: r.dues.interestDuePaise, chargesPaise: r.dues.feesPaise,
+      dueNowPaise: r.dues.totalDuePaise, totalPaise: r.balance.totalPaise, asOf: r.dues.asOf,
+    }
+    : null;
+
   return {
     loan: { ...loaded.detail, balance: accrual ? toBalance(accrual) : null },
     branchName: loaded.branchName,
@@ -346,8 +358,9 @@ export async function getLoanPage(db: DbOrTx, actor: Actor, loanId: string, asOf
     accrualRef,
     schemeAssumed: loaded.stored?.assumed ?? [],
     importedBalance,
+    emiBalance,
     roiBpsPerMonth: loaded.roiBpsPerMonth,
-    events: events.map(({ payload: _p, ...e }) => e),
+    events: events.map(({ payload: _p, id: _id, ...e }) => e),
     jewels: jewelRows.map(({ photoKeys, ...j }) => ({ ...j, photoCount: photoKeys.length })),
     lotReferencePhotoCount: lot?.keys.length ?? 0,
     generated,

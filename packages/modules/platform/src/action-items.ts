@@ -35,7 +35,8 @@ export interface ActionItemRow {
   manualDone: boolean;
 }
 
-const KIND_RE = /^[a-z0-9]+\.[A-Za-z0-9_.]+$/;
+/** The kind pattern (the DB check action_items_kind repeats it). */
+export const ACTION_ITEM_KIND_PATTERN = /^[a-z0-9]+\.[A-Za-z0-9_.]+$/;
 
 /**
  * Every My-actions item kind, and whether a person may close it by hand (I5). Reminders a person can act on and then
@@ -70,6 +71,8 @@ export const ACTION_ITEM_KINDS = {
   'workflow.escalated': { manualDone: false },
   'workflow.escalationBlocked': { manualDone: false },
   'workflow.returned': { manualDone: false },
+  // Final review P-I2: an approved request a service must still carry out (closed by that service or a withdrawal).
+  'workflow.toComplete': { manualDone: false },
   // Closed when the MD approves or rejects the reversal.
   'ledger.reversalRequested': { manualDone: false },
   // D-7: a booked loan's documents failed repeatedly; closes when they are generated (worker or "Generate documents again").
@@ -102,6 +105,30 @@ export const ACTION_ITEM_KINDS = {
   'insurance.expiring': { manualDone: false },
   'insurance.noPolicy': { manualDone: false },
   'insurance.checkBlocked': { manualDone: false },
+  // Stage 3b (plan §2 "Action-item kinds", adapted to Stage 4: the hand-back uses custody.handoverPending, and vehicle
+  // insurance expiry uses Stage 2's documents.expiry). Messages: <namespace>.actionItems.<key> (contract-owned blocks).
+  /** A: an approved back-dated payment is ready to post (closes when posted or the request closes). */
+  'payments.backdateApproved': { manualDone: false },
+  /** A: a customer holds credit (answer 1.2 CREDIT); a reminder to use it by an adjustment or refund it. */
+  'payments.creditHeld': { manualDone: true },
+  /** C: the lot is pledged out (Stage 7) — the Banker must bring it back before the release (closes on return). */
+  'closing.pledgeReleaseNeeded': { manualDone: false },
+  /** B: a loan is due for renewal (closes when renewed or closed). */
+  'renewal.due': { manualDone: false },
+  /** B: a customer can top up (opt-in offers only). */
+  'renewal.topUpOffer': { manualDone: true },
+  /** D: a consent photo waits for a second person to confirm it. */
+  'purchase.consentToConfirm': { manualDone: false },
+  /** E: an EMI instalment is overdue (closes when paid). */
+  'emi.overdue': { manualDone: false },
+  /** F: the daily auto-approval report (to the OH and every MD). */
+  'policies.dailyReport': { manualDone: true },
+  /** H (product owner 3 Dec): one MD assigned an imported loan's scheme; every MD is told (a note, closed by hand). */
+  'payments.importedSchemeAssigned': { manualDone: true },
+  /** H (product owner 3 Dec): one MD set a gold rate alone (live at once); every MD is told (a note, closed by hand). */
+  'settings.goldRateSet': { manualDone: true },
+  /** A 3b document (receipt, slip, addendum, consent form, foreclosure quote) failed repeatedly; closes when generated. */
+  'documents.generationFailed': { manualDone: false },
 } as const satisfies Record<string, { manualDone: boolean }>;
 export type ActionItemKind = keyof typeof ACTION_ITEM_KINDS;
 
@@ -111,7 +138,7 @@ export const isManuallyCompletable = (kind: string): boolean => isRegisteredKind
 
 /** Raises a My-actions item. Returns null when an open item with the same dedupeKey already exists. */
 export async function createActionItem(db: DbOrTx, input: ActionItemInput): Promise<{ id: string } | null> {
-  if (!KIND_RE.test(input.kind)) throw new Error(`Bad action item kind: ${input.kind}`);
+  if (!ACTION_ITEM_KIND_PATTERN.test(input.kind)) throw new Error(`Bad action item kind: ${input.kind}`);
   if (!isRegisteredKind(input.kind)) throw new Error(`Action item kind ${input.kind} is not registered in ACTION_ITEM_KINDS`);
   if (!input.assigneeStaffId && !input.assigneeRole) throw new Error('An action item needs a person or a role');
   const [row] = await db
@@ -207,3 +234,9 @@ export async function completeActionItemsByDedupeKey(db: DbOrTx, dedupeKey: stri
 
 /** Stage 4: every custody / insurance My-actions kind (registered above; messages in custody.json / insurance.json). */
 export const STAGE4_ACTION_ITEM_KINDS = (Object.keys(ACTION_ITEM_KINDS) as ActionItemKind[]).filter((k) => k.startsWith('custody.') || k.startsWith('insurance.'));
+
+/** Stage 3b: every servicing / purchase / EMI / policy My-actions kind (registered above). */
+export const STAGE3B_ACTION_ITEM_KINDS = [
+  'payments.backdateApproved', 'payments.creditHeld', 'closing.pledgeReleaseNeeded', 'renewal.due', 'renewal.topUpOffer', 'purchase.consentToConfirm',
+  'emi.overdue', 'policies.dailyReport', 'documents.generationFailed', 'payments.importedSchemeAssigned',
+] as const satisfies readonly ActionItemKind[];

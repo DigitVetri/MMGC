@@ -1,12 +1,12 @@
 // Owner: 3a track C (Workflow engine). Replace the bodies, keep the signatures.
 import {
-  actionItems, alias, and, appraisals, approvals, asc, count, customerEvents, customers, desc, eq, inArray, isNull, isUniqueViolation, ne,
+  actionItems, alias, and, appraisals, approvals, asc, count, customerEvents, customers, desc, eq, inArray, isNull, isUniqueViolation, loans, ne,
   or, payouts, requestHistory, requests, sql, staff, staffRoles, type DbOrTx, type Tx,
 } from '@mmgc/db';
 import { isUuid } from '@mmgc/domain';
 import {
-  REQUEST_STATUSES, REQUEST_TYPES, ROLES, goldLoanRequestDataSchema, positivePaiseString,
-  type ChainDefinition, type ChainStep, type CustomerEventKind, type RequestAction, type RequestStatus, type Role, type StepKind,
+  REQUEST_STATUSES, REQUEST_TYPES, ROLES, positivePaiseString,
+  type ChainDefinition, type ChainStep, type CustomerEventKind, type RequestAction, type RequestStatus, type RequestType, type Role, type StepKind,
 } from '@mmgc/domain';
 import {
   ALL_BRANCH_ROLES, ConflictError, ForbiddenError, NotFoundError, StaleEditError, TwoPersonViolation, ValidationError, assertCan,
@@ -14,11 +14,14 @@ import {
 } from '@mmgc/platform';
 import { z } from 'zod';
 import { getChain } from './chains';
-import { chainLimitSettings, nextApplicableStep, slaDueAt, stepApplies, stepLabel, stepParams, stepPendingKey, type StepContext } from './engine';
+import {
+  chainLimitSettings, decidingPermission, nextApplicableStep, slaDueAt, stepApplies, stepLabel, stepParams, stepPendingKey, type StepContext,
+} from './engine';
 import { evaluatePolicies } from './policies';
 import { appraiserOfRecord, roundDeciders, stepAudience, twoPersonConflict } from './two-person';
 import { nextRequestRef } from './ref';
-import type { Page, PlannedStep, RequestDetail, RequestListQuery, RequestSortId, RequestSummary, StepTransition } from './types';
+import { REQUEST_TYPE_REGISTRY, assertRequestShape, completeHrefFor, parseRequestData, requestTypeEntry, returnedHrefFor } from './request-types';
+import type { Page, PlannedStep, PolicyRoute, RequestDetail, RequestListQuery, RequestSortId, RequestSummary, StepTransition } from './types';
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Input schemas (services accept `unknown`; the shapes are RaiseRequestInput … CancelInput in ./types).
@@ -83,19 +86,19 @@ const reassignSchema = z
 
 const cancelSchema = z.object({ requestId: uuid, expectedVersion: version, reason: reasonText }).strict();
 
-/** Per-type validation of requests.data. 3b adds its servicing types here. */
-function parseRequestData(type: string, data: unknown): unknown {
-  if (type === 'GOLD_LOAN') return parseInput(goldLoanRequestDataSchema, data);
-  throw new ValidationError('This type of request is not supported yet.');
-}
+/**
+ * Per-type rules come from the request-type registry (request-types.ts, Stage 3b contracts): requests.data validation,
+ * the appraisal / loan / amount rules and the data ↔ columns match, the raise permission, where a returned request is
+ * picked up. GOLD_LOAN keeps its 3a behaviour.
+ */
+/** The raise permission of a request type (GOLD_LOAN's when the type is unknown: the schema then refuses it). */
+const raisePermissionOf = (type: unknown) =>
+  (REQUEST_TYPES as readonly unknown[]).includes(type) ? REQUEST_TYPE_REGISTRY[type as RequestType].raisePermission : 'requests.raise';
 
-/** GOLD_LOAN: the data must describe the same appraisal and amount the request carries. */
-function assertDataMatches(type: string, data: unknown, amountPaise: string | null, appraisalId: string | null): void {
-  if (type !== 'GOLD_LOAN') return;
-  const d = data as z.infer<typeof goldLoanRequestDataSchema>;
-  if (d.amountPaise !== amountPaise) throw new ValidationError('The loan amount does not match the request.', { amountPaise: 'The loan amount does not match the request' });
-  if (d.appraisalId !== appraisalId) throw new ValidationError('The appraisal does not match the request.', { appraisalId: 'The appraisal does not match the request' });
-}
+/** The open-request uniqueness a raise or resubmit ran into, in plain words. */
+const OPEN_REQUEST_MESSAGE = (type: string) => (requestTypeEntry(type).appraisal === 'REQUIRED'
+  ? 'This appraisal already has an open request.'
+  : 'This loan or payment already has an open request of this kind. Finish or close it first.');
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Shared engine pieces.
@@ -160,12 +163,14 @@ const stepAt = (chain: ChainDefinition, code: string | null): { step: ChainStep;
 };
 
 /** The request's state columns for "waiting at `step`" or "finished". */
-type StateUpdate = Pick<RequestRow, 'status' | 'currentStep' | 'assigneeRole' | 'assigneeStaffId' | 'stepStartedAt' | 'slaDueAt' | 'escalationLevel' | 'escalatedAt' | 'closedAt'>;
+type StateUpdate = Pick<RequestRow, 'status' | 'currentStep' | 'assigneeRole' | 'assigneeStaffId' | 'stepStartedAt' | 'slaDueAt' | 'escalationLevel' | 'escalatedAt' | 'closedAt' | 'policyRoute'>;
 
 const finished = (status: 'COMPLETED' | 'REJECTED' | 'CANCELLED' | 'RETURNED', now: Date): StateUpdate => ({
   status, currentStep: null, assigneeRole: null, assigneeStaffId: null, stepStartedAt: null, slaDueAt: null, escalationLevel: 0,
-  escalatedAt: null, closedAt: status === 'RETURNED' ? null : now,
+  escalatedAt: null, closedAt: status === 'RETURNED' ? null : now, policyRoute: null,
 });
+
+
 
 /**
  * Moves a request to the first step at or after `fromIndex` whose condition holds: skipped steps write STEP_SKIPPED,
@@ -188,11 +193,14 @@ async function moveFrom(
       return finished('COMPLETED', now);
     }
     const step = next.step;
+    let assigneeRole: Role = step.assigneeRole;
+    let policyRoute: PolicyRoute | null = null;
     if (step.kind === 'CHECK' || step.kind === 'APPROVE') {
       const decision = await evaluatePolicies(tx, {
-        id: r.id, type: r.type, customerId: r.customerId, branchId: r.branchId, amountPaise: ctx.amountPaise, stepCode: step.code, data: r.data,
+        id: r.id, type: r.type, customerId: r.customerId, branchId: r.branchId, amountPaise: ctx.amountPaise, stepCode: step.code, stepKind: step.kind,
+        stepRole: step.assigneeRole, round, loanId: r.loanId, appraisalId: r.appraisalId, data: r.data,
       });
-      if (decision) {
+      if (decision?.action === 'APPROVE') {
         await tx.insert(approvals).values({
           requestId: r.id, round, stepCode: step.code, stepKind: step.kind, decision: 'APPROVED', decidedBy: null, raiserStaffId: r.raisedBy,
           policyCode: decision.policyCode, policyVersion: decision.policyVersion, evidence: toAuditJson(decision.evidence) as Record<string, unknown>,
@@ -202,11 +210,20 @@ async function moveFrom(
         prev = step.code;
         continue;
       }
+      // Stage 3b: a route applies only to an MD approval step; the routed step is decided by a person of that role.
+      if (decision?.action === 'ROUTE_TO_ROLE' && step.kind === 'APPROVE' && step.assigneeRole === 'MD') {
+        assigneeRole = decision.role;
+        policyRoute = { round, stepCode: step.code, role: decision.role, policyCode: decision.policyCode, policyVersion: decision.policyVersion };
+        history.add({
+          action: 'POLICY_ROUTED', actorStaffId: null, round, fromStep: step.code, toStep: step.code, fromStatus: 'PENDING', toStatus: 'PENDING',
+          details: { policyCode: decision.policyCode, policyVersion: decision.policyVersion, toRole: decision.role, evidence: decision.evidence },
+        });
+      }
     }
     const hours = (await getSetting(tx, 'sla.hours'))[step.slaKey];
     return {
-      status: 'PENDING', currentStep: step.code, assigneeRole: step.assigneeRole, assigneeStaffId: null, stepStartedAt: now,
-      slaDueAt: slaDueAt(now, hours), escalationLevel: 0, escalatedAt: null, closedAt: null,
+      status: 'PENDING', currentStep: step.code, assigneeRole, assigneeStaffId: null, stepStartedAt: now,
+      slaDueAt: slaDueAt(now, hours), escalationLevel: 0, escalatedAt: null, closedAt: null, policyRoute,
     };
   }
 }
@@ -238,7 +255,7 @@ async function customerName(tx: DbOrTx, customerId: string): Promise<string> {
 
 export const requestHref = (requestId: string) => `/approvals?open=${requestId}`;
 /** Where the raiser picks a RETURNED request up again (contract: the gold-loan journey resumes by request id). */
-const returnedHref = (r: RequestRow) => (r.type === 'GOLD_LOAN' ? `/loans/new?request=${r.id}` : requestHref(r.id));
+const returnedHref = (r: RequestRow) => returnedHrefFor(r.type, r.id);
 
 /**
  * The My-actions items for the step the request now waits at (`r` already in its new state). A step given to a person
@@ -291,13 +308,69 @@ async function writeState(tx: DbOrTx, r: RequestRow, set: Partial<RequestRow>, b
     .where(and(eq(requests.id, r.id), eq(requests.version, r.version)))
     .returning();
   if (!u) throw new StaleEditError();
+  if (u.status === 'COMPLETED' && r.status !== 'COMPLETED') await raiseToCompleteItem(tx, u);
   return u;
+}
+
+/** Final review P-I2: the My-actions key of "an approved request is waiting to be carried out". */
+export const toCompleteItemKey = (requestId: string) => `workflow.toComplete:${requestId}`;
+
+/**
+ * Final review P-I2: a request whose chain is COMPLETED but whose work a service still has to do (completion SERVICE:
+ * reversal, credit adjustment, part release, renewal, opening correction, imported scheme) tells its raiser, with a link
+ * to the screen that does it. One per request; closed by the completing service (closeToCompleteItem) or a withdrawal.
+ * The back-dated payment has its own item (payments.backdateApproved).
+ */
+async function raiseToCompleteItem(tx: DbOrTx, u: RequestRow): Promise<void> {
+  const entry = requestTypeEntry(u.type);
+  if (entry.completion.by !== 'SERVICE' || u.type === 'PAYMENT_BACKDATE') return;
+  await createActionItem(tx, {
+    kind: 'workflow.toComplete', assigneeStaffId: u.raisedBy, branchId: u.branchId, entityType: 'request', entityId: u.id,
+    href: completeHrefFor(u.type, { id: u.id, loanId: u.loanId, data: u.data }),
+    params: { ref: u.ref, type: u.type, customer: await customerName(tx, u.customerId) }, dedupeKey: toCompleteItemKey(u.id),
+  });
+}
+
+/** P-I2: the completing service (or a withdrawal) closes the request's "carry it out" item. */
+export async function closeToCompleteItem(tx: DbOrTx, requestId: string, doneBy: string | null): Promise<void> {
+  await completeActionItemsByDedupeKey(tx, toCompleteItemKey(requestId), doneBy);
+}
+
+/** P-I3: the words every completing service uses for a withdrawn approval. */
+export const WITHDRAWN_APPROVAL_MESSAGE = 'This approval was withdrawn. Raise a new request if it is still needed.';
+
+/**
+ * Final review P-I3: marks an approved (COMPLETED) request withdrawn — its work was never carried out and no longer can be
+ * (or is no longer wanted). The caller (lending's withdrawApprovedRequest) has locked the request, checked who may do it
+ * and that nothing was carried out. The status stays COMPLETED (a closed request is never reopened, DB); withdrawn_* set
+ * once (DB), history CANCELLED with details.withdrawnAfterApproval, its open items closed, customer event, audit.
+ */
+export async function markApprovalWithdrawn(tx: Tx, actor: Actor, requestId: string, reason: string): Promise<{ ref: string }> {
+  const r = await lockRequest(tx, requestId);
+  if (r.status !== 'COMPLETED') throw new ConflictError('Only an approved request can be withdrawn.');
+  if (r.withdrawnAt) throw new ConflictError('This approval was already withdrawn.');
+  const text = parseInput(z.object({ reason: reasonText }).strict(), { reason }).reason;
+  const u = await writeState(tx, r, { withdrawnAt: new Date(), withdrawnBy: actor.staffId, withdrawnReason: text });
+  const history = new History();
+  history.add({
+    action: 'CANCELLED', actorStaffId: actor.staffId, round: r.round, fromStep: null, toStep: null, fromStatus: 'COMPLETED', toStatus: 'COMPLETED',
+    reason: text, details: { withdrawnAfterApproval: true },
+  });
+  await history.write(tx, r.id);
+  await closeToCompleteItem(tx, r.id, actor.staffId);
+  await completeActionItemsByDedupeKey(tx, `payments.backdateApproved:${r.id}`, actor.staffId);
+  await customerEvent(tx, u, 'REQUEST_DECIDED', actor.staffId, { decision: 'WITHDRAW', status: 'COMPLETED' });
+  await recordAudit(tx, {
+    actorStaffId: actor.staffId, action: 'request.approval_withdrawn', entityType: 'request', entityId: r.id,
+    before: { status: r.status, withdrawn: false }, after: { status: u.status, withdrawn: true }, reason: text, ip: actor.ip,
+  });
+  return { ref: r.ref };
 }
 
 const transition = (u: RequestRow): StepTransition => ({ requestId: u.id, status: u.status, currentStep: u.currentStep, round: u.round, version: u.version });
 
 async function assertMayDecide(tx: DbOrTx, actor: Actor, r: RequestRow, step: ChainStep): Promise<void> {
-  assertCan(actor, step.permission, { branchId: r.branchId });
+  assertCan(actor, decidingPermission(r, step), { branchId: r.branchId });
   if (r.assigneeStaffId && r.assigneeStaffId !== actor.staffId) {
     throw new ForbiddenError('This step was given to another person. Ask an OH to reassign it if needed.');
   }
@@ -318,16 +391,17 @@ async function assertMayDecide(tx: DbOrTx, actor: Actor, r: RequestRow, step: Ch
  * customer event REQUEST_RAISED, audit 'request.raised'. Ref from nextRequestRef. May run inside a caller's transaction.
  */
 export async function raiseRequest(db: DbOrTx, actor: Actor, input: unknown): Promise<{ requestId: string; ref: string } & StepTransition> {
-  assertCan(actor, 'requests.raise');
+  // The type's raise permission (registry): requests.raise for GOLD_LOAN, the 3b permission for each 3b type.
+  const raisePermission = raisePermissionOf((input as { type?: unknown } | null)?.type);
+  assertCan(actor, raisePermission);
   const inp = parseInput(raiseSchema, input);
   const data = parseRequestData(inp.type, inp.data);
   const appraisalId = inp.appraisalId ?? null;
-  assertDataMatches(inp.type, data, inp.amountPaise, appraisalId);
-  if (inp.type === 'GOLD_LOAN' && !appraisalId) throw new ValidationError('A gold loan request needs its appraisal.');
+  assertRequestShape(inp.type, data, { amountPaise: inp.amountPaise, appraisalId, loanId: inp.loanId ?? null });
   try {
     return await db.transaction(async (tx) => {
       const [c] = await tx.select({ id: customers.id, branchId: customers.branchId }).from(customers).where(eq(customers.id, inp.customerId));
-      if (!c || !can(actor, 'requests.raise', { branchId: c.branchId })) throw new NotFoundError('This customer was not found.');
+      if (!c || !can(actor, raisePermission, { branchId: c.branchId })) throw new NotFoundError('This customer was not found.');
       const chainRow = await getChain(tx, inp.type);
       const chain = chainRow.definition;
       const amount = inp.amountPaise === null ? null : BigInt(inp.amountPaise);
@@ -362,7 +436,7 @@ export async function raiseRequest(db: DbOrTx, actor: Actor, input: unknown): Pr
       return { ...transition(u), ref };
     });
   } catch (e) {
-    if (isUniqueViolation(e)) throw new ConflictError('This appraisal already has an open request.');
+    if (isUniqueViolation(e)) throw new ConflictError(OPEN_REQUEST_MESSAGE(inp.type));
     throw e;
   }
 }
@@ -420,6 +494,15 @@ export async function decideStep(db: DbOrTx, actor: Actor, input: unknown): Prom
     if (inp.decision === 'APPROVE') {
       const ctx = await recheckedContext(tx, r, chain, step, index);
       u = await approveAndMove(tx, actor, r, chain, step, index, now, ctx, reason);
+      // H (track A's For H): an approved back-dated payment waits at the counter — its raiser is told to post it (the
+      // item closes when the payment is posted).
+      if (u.status === 'COMPLETED' && r.type === 'PAYMENT_BACKDATE' && r.loanId) {
+        const [l] = await tx.select({ subHead: loans.subHead }).from(loans).where(eq(loans.id, r.loanId));
+        await createActionItem(tx, {
+          kind: 'payments.backdateApproved', assigneeStaffId: r.raisedBy, branchId: r.branchId, entityType: 'request', entityId: r.id,
+          href: `/loans/${r.loanId}`, params: { ref: r.ref, subHead: l?.subHead ?? '' }, dedupeKey: `payments.backdateApproved:${r.id}`,
+        });
+      }
     } else {
       const decision = inp.decision === 'RETURN' ? 'RETURNED' : 'REJECTED';
       await tx.insert(approvals).values({ requestId: r.id, round: r.round, stepCode: step.code, stepKind: step.kind, decision, decidedBy: actor.staffId, raiserStaffId: r.raisedBy, reason });
@@ -501,7 +584,7 @@ export async function payoutStepEligibility(
   if (!step || step.kind !== kind) {
     return { allowed: false, reason: kind === 'PAYOUT_PREPARE' ? 'This request is not waiting for its payout to be prepared.' : 'This request is not waiting for its payout to be checked.' };
   }
-  if (!can(actor, step.permission, { branchId: r.branchId })) return { allowed: false, reason: new ForbiddenError().message };
+  if (!can(actor, decidingPermission(r, step), { branchId: r.branchId })) return { allowed: false, reason: new ForbiddenError().message };
   if (r.assigneeStaffId && r.assigneeStaffId !== actor.staffId) return { allowed: false, reason: 'This step was given to another person. Ask an OH to reassign it if needed.' };
   const why = await twoPersonConflict(db, r, step, actor.staffId);
   return why ? { allowed: false, reason: new TwoPersonViolation(why).message } : { allowed: true };
@@ -520,15 +603,14 @@ export async function resubmitRequest(db: DbOrTx, actor: Actor, input: unknown):
     return await db.transaction(async (tx) => {
       const r = await lockRequest(tx, inp.requestId);
       if (!can(actor, 'requests.view', { branchId: r.branchId })) throw new NotFoundError('This request was not found.');
-      assertCan(actor, 'requests.raise', { branchId: r.branchId });
+      assertCan(actor, raisePermissionOf(r.type), { branchId: r.branchId });
       if (r.raisedBy !== actor.staffId) throw new ForbiddenError('Only the person who raised this request can resubmit it.');
       if (r.version !== inp.expectedVersion) throw new StaleEditError();
       if (r.status !== 'RETURNED') throw new ConflictError('Only a request that was sent back can be resubmitted.');
       const appraisalId = inp.appraisalId === undefined ? r.appraisalId : inp.appraisalId;
       const amountText = inp.amountPaise === undefined ? (r.amountPaise === null ? null : r.amountPaise.toString()) : inp.amountPaise;
       const data = inp.data === undefined ? r.data : parseRequestData(r.type, inp.data);
-      assertDataMatches(r.type, data, amountText, appraisalId);
-      if (r.type === 'GOLD_LOAN' && !appraisalId) throw new ValidationError('A gold loan request needs its appraisal.');
+      assertRequestShape(r.type, data, { amountPaise: amountText, appraisalId, loanId: r.loanId });
       if (appraisalId !== r.appraisalId) await switchAppraisal(tx, actor, r, appraisalId, inp.appraisalVersion);
       else if (appraisalId) await reuseAppraisal(tx, actor, r, appraisalId);
       const chain = (await getChain(tx, r.type, r.chainVersion)).definition;
@@ -630,13 +712,13 @@ export async function reassignRequest(db: DbOrTx, actor: Actor, input: unknown):
       const [p] = await tx.select({ id: staff.id, name: staff.name, branchId: staff.branchId, active: staff.active }).from(staff).where(eq(staff.id, inp.toStaffId));
       if (!p || !p.active) throw new ValidationError('Choose an active staff member.', { toStaffId: 'Choose an active staff member' });
       const roles = (await tx.select({ role: staffRoles.role }).from(staffRoles).where(eq(staffRoles.staffId, p.id))).map((x) => x.role);
-      if (!can({ staffId: p.id, roles, branchId: p.branchId, ip: null }, step.permission, { branchId: r.branchId })) {
+      if (!can({ staffId: p.id, roles, branchId: p.branchId, ip: null }, decidingPermission(r, step), { branchId: r.branchId })) {
         throw new ValidationError(`${p.name} cannot do this step. Choose someone who may.`, { toStaffId: 'This person cannot do this step' });
       }
       const why = await twoPersonConflict(tx, r, step, p.id);
       if (why) throw new TwoPersonViolation(why);
       toName = p.name;
-    } else if (!rolesWith(step.permission).includes(inp.toRole!)) {
+    } else if (!rolesWith(decidingPermission(r, step)).includes(inp.toRole!)) {
       throw new ValidationError('That role cannot do this step.', { toRole: 'That role cannot do this step' });
     }
     const assigneeStaffId = inp.toStaffId ?? null;
@@ -680,7 +762,7 @@ export async function cancelRequest(db: DbOrTx, actor: Actor, input: unknown): P
   return db.transaction(async (tx) => {
     const r = await lockRequest(tx, inp.requestId);
     if (!can(actor, 'requests.view', { branchId: r.branchId })) throw new NotFoundError('This request was not found.');
-    assertCan(actor, 'requests.raise', { branchId: r.branchId });
+    assertCan(actor, raisePermissionOf(r.type), { branchId: r.branchId });
     if (r.raisedBy !== actor.staffId) throw new ForbiddenError('Only the person who raised this request can cancel it.');
     if (r.version !== inp.expectedVersion) throw new StaleEditError();
     if (r.status !== 'PENDING' && r.status !== 'RETURNED') throw new ConflictError('This request is already closed.');
@@ -746,6 +828,44 @@ export async function closeRequest(db: DbOrTx, actor: Actor, input: unknown): Pr
     });
     return transition(u);
   });
+}
+
+/**
+ * Final review m-C4 (lending's closeLoanInTx calls it, in its transaction): when a loan closes, its open (PENDING /
+ * RETURNED) requests of `types` can no longer be carried out — they are cancelled by the system with `reason` (history
+ * CANCELLED with details.closedWithLoan, open items closed, customer event, audit). A request whose payout is prepared
+ * or paid refuses the closing instead (finish or cancel the payout first). Returns the refs cancelled.
+ */
+export async function cancelOpenRequestsOfLoan(
+  tx: DbOrTx, actor: Actor, input: { loanId: string; types: readonly RequestType[]; reason: string; exceptRequestId?: string | null },
+): Promise<string[]> {
+  const open = await tx.select({ id: requests.id }).from(requests)
+    .where(and(eq(requests.loanId, input.loanId), inArray(requests.type, [...input.types]), inArray(requests.status, ['PENDING', 'RETURNED'])))
+    .orderBy(requests.id);
+  const refs: string[] = [];
+  for (const { id } of open) {
+    if (id === input.exceptRequestId) continue;
+    const r = await lockRequest(tx, id);
+    if (r.status !== 'PENDING' && r.status !== 'RETURNED') continue;
+    const live = await tx.select({ id: payouts.id }).from(payouts).where(and(eq(payouts.requestId, r.id), inArray(payouts.status, ['PREPARED', 'PAID']))).limit(1);
+    if (live.length) throw new ConflictError(`Request ${r.ref} of this loan has a payout in progress. Finish or cancel it first, then close the loan.`);
+    const u = await writeState(tx, r, finished('CANCELLED', new Date()));
+    const history = new History();
+    history.add({
+      action: 'CANCELLED', actorStaffId: actor.staffId, round: r.round, fromStep: r.currentStep, toStep: null, fromStatus: r.status, toStatus: 'CANCELLED',
+      reason: input.reason, details: { closedWithLoan: true },
+    });
+    await history.write(tx, r.id);
+    await closeItems(tx, `workflow.step:${r.id}`, actor.staffId);
+    await closeItems(tx, `workflow.returned:${r.id}`, actor.staffId);
+    await customerEvent(tx, u, 'REQUEST_DECIDED', actor.staffId, { decision: 'CLOSE', status: 'CANCELLED', step: r.currentStep });
+    await recordAudit(tx, {
+      actorStaffId: actor.staffId, action: 'request.cancelled_with_loan', entityType: 'request', entityId: r.id,
+      before: { status: r.status, step: r.currentStep }, after: { status: 'CANCELLED' }, reason: input.reason, ip: actor.ip,
+    });
+    refs.push(r.ref);
+  }
+  return refs;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -883,11 +1003,11 @@ export async function getRequest(db: DbOrTx, actor: Actor, requestId: string): P
   if (row.status === 'PENDING') {
     const { step } = stepAt(chain, row.currentStep);
     decide = (step.kind === 'CHECK' || step.kind === 'APPROVE')
-      && can(actor, step.permission, { branchId: row.branchId })
+      && can(actor, decidingPermission(r, step), { branchId: row.branchId })
       && (!row.assigneeStaffId || row.assigneeStaffId === actor.staffId)
       && (await twoPersonConflict(db, r, step, actor.staffId)) === null;
   }
-  const isRaiser = row.raisedBy === actor.staffId && can(actor, 'requests.raise', { branchId: row.branchId });
+  const isRaiser = row.raisedBy === actor.staffId && can(actor, raisePermissionOf(row.type), { branchId: row.branchId });
   const approvedThisRound = approvalRows.some((a) => a.round === row.round && a.decision === 'APPROVED');
   return {
     ...toSummary(row as SummaryRow),

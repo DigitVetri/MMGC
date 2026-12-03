@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
 import { DEFAULT_GOLD_LOAN_CHAIN_VERSION } from '@mmgc/domain';
-import { TEST_SCHEME_CONFIG_V2, createTestDb, insertTestScheme, type TestDb } from './testing';
+import { TEST_SCHEME_CONFIG_V2, createTestDb, forceTestLoanColumns, insertTestScheme, type TestDb } from './testing';
 import {
   appraisals, branches, concerns, customers, documents, importBatches, kycSecrets, ledgerAccounts, ledgerEntries, ledgerTransactions, loanDocumentJobs, loanEvents,
   loans, payouts, requests, staff,
@@ -69,9 +69,10 @@ describe('loans.opening_anchor (track A: the MDâ€™s anchor for an imported loanâ
   it('is null until assigned, and only AS_OF_DATE or ORIGINAL_LOAN_DATE', async () => {
     const [l] = await importedLoan('GRC I1');
     expect(l!.openingAnchor).toBeNull();
-    await t.db.update(loans).set({ openingAnchor: 'AS_OF_DATE' }).where(eq(loans.id, l!.id));
-    await t.db.update(loans).set({ openingAnchor: 'ORIGINAL_LOAN_DATE' }).where(eq(loans.id, l!.id));
-    await expect(t.db.execute(sql`UPDATE loans SET opening_anchor = 'TODAY' WHERE id = ${l!.id}`)).rejects.toSatisfy(isCheckViolation);
+    // Stage 3b review I2: assigned only with the scheme, by its approved IMPORTED_SCHEME_ASSIGN request (0026 guard).
+    await expect(t.db.update(loans).set({ openingAnchor: 'AS_OF_DATE' }).where(eq(loans.id, l!.id))).rejects.toSatisfy(isRaisedException);
+    await forceTestLoanColumns(t.db, l!.id, { openingAnchor: 'ORIGINAL_LOAN_DATE' });
+    await expect(forceTestLoanColumns(t.db, l!.id, { openingAnchor: 'TODAY' as never })).rejects.toSatisfy(isCheckViolation);
   });
   it('belongs to imported loans only (a native loan accrues from its disbursal)', async () => {
     await expect(nativeLoan('GRC N1', { openingAnchor: 'AS_OF_DATE' })).rejects.toSatisfy(isCheckViolation);

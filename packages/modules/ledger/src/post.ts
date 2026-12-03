@@ -6,7 +6,8 @@ import {
   ledgerEntries, ledgerTransactions, loanEvents, loans, lte, or, sql, staff, isUniqueViolation, type DbOrTx,
 } from '@mmgc/db';
 import {
-  ACCOUNT_CODE_PATTERN, LEDGER_TXN_KINDS, LoanEventError, accountCode, formatINR, isAllowedAccountType, isBalanced, isIsoDate, openingBalanceOf, todayIST,
+  ACCOUNT_CODE_PATTERN, LEDGER_TXN_KINDS, LoanEventError, accountCode, formatINR, isAllowedAccountType, isBalanced, isIsoDate, isServicingPosting, openingBalanceOf,
+  todayIST,
   type AccountKind, type AccountType, type LedgerSide, type LedgerTxnKind, type LedgerTransactionDraft, type LoanType,
 } from '@mmgc/domain';
 import {
@@ -490,6 +491,11 @@ export async function requestReversal(db: DbOrTx, actor: Actor, input: unknown):
     if (t.sourceType === 'payout') {
       throw new ValidationError('A loan payout cannot be reversed here: the loan would stay booked. Ask an MD to correct the loan.');
     }
+    // Stage 3b (review I7): reversing a payment, interest recognition, closure, purchase … here would break "ledger
+    // interest = engine interest" (3a M-7) — those are reversed through the servicing reversal, which re-derives the loan.
+    if (isServicingPosting(t.kind, t.sourceType)) {
+      throw new ValidationError('This posting belongs to a loan servicing event. Ask for a servicing reversal (for a payment: request a payment reversal) instead.');
+    }
     const [done] = await tx.select({ id: ledgerTransactions.id }).from(ledgerTransactions).where(eq(ledgerTransactions.reversesId, t.id));
     if (done) throw new ConflictError(`Posting ${t.txnNo} has already been reversed.`);
     const item = await createActionItem(tx, {
@@ -573,6 +579,43 @@ export async function ensureLoanAccounts(
     code: accountCode.interestReceivable(c.concernCode, c.loanType), name: `${c.concernCode} ${type} loans — interest receivable`,
     type: 'ASSET', kind: 'INTEREST_RECEIVABLE', concernId: c.concernId, loanType: c.loanType,
   });
+}
+
+/**
+ * Stage 3b: the servicing accounts of a concern and loan type (get-or-create; called by the 3b postings before they
+ * post): interest income, penal receivable + penal income (penal is a receivable, not interest — plan §2), and for EMI
+ * loans fee receivable + fee income (late / bounce / foreclosure charges).
+ */
+export async function ensureServicingAccounts(
+  db: DbOrTx,
+  c: { concernId: string; concernCode: string; loanType: LoanType },
+): Promise<void> {
+  const type = c.loanType.toLowerCase();
+  const dims = { concernId: c.concernId, loanType: c.loanType };
+  await ensureLoanAccounts(db, c);
+  await ensureAccount(db, { code: accountCode.interestIncome(c.concernCode, c.loanType), name: `${c.concernCode} ${type} loans — interest income`, type: 'INCOME', kind: 'INTEREST_INCOME', ...dims });
+  await ensureAccount(db, { code: accountCode.penalReceivable(c.concernCode, c.loanType), name: `${c.concernCode} ${type} loans — penal receivable`, type: 'ASSET', kind: 'PENAL_RECEIVABLE', ...dims });
+  await ensureAccount(db, { code: accountCode.penalIncome(c.concernCode, c.loanType), name: `${c.concernCode} ${type} loans — penal income`, type: 'INCOME', kind: 'PENAL_INCOME', ...dims });
+  if (c.loanType !== 'GOLD') {
+    await ensureAccount(db, { code: accountCode.feeReceivable(c.concernCode, c.loanType), name: `${c.concernCode} ${type} loans — fees receivable`, type: 'ASSET', kind: 'FEE_RECEIVABLE', ...dims });
+    await ensureAccount(db, { code: accountCode.feeIncome(c.concernCode, c.loanType), name: `${c.concernCode} ${type} loans — fee income`, type: 'INCOME', kind: 'FEE_INCOME', ...dims });
+  }
+}
+
+/** Stage 3b: money owed back to customers of a concern (customer credit, A). */
+export async function ensureCustomerPayableAccount(db: DbOrTx, c: { concernId: string; concernCode: string }): Promise<{ id: string; code: string }> {
+  const code = accountCode.customerPayable(c.concernCode);
+  const { id } = await ensureAccount(db, { code, name: `${c.concernCode} — customer credit payable`, type: 'LIABILITY', kind: 'CUSTOMER_PAYABLE', concernId: c.concernId });
+  return { id, code };
+}
+
+/** Stage 3b: MMGC's own gold at a branch (purchases, D). */
+export async function ensureStockGoldAccount(db: DbOrTx, branchId: string): Promise<{ id: string; code: string }> {
+  const [b] = await db.select({ code: branches.code, name: branches.name }).from(branches).where(eq(branches.id, branchId));
+  if (!b) throw new NotFoundError('This branch was not found.');
+  const code = accountCode.stockGold(b.code);
+  const { id } = await ensureAccount(db, { code, name: `Gold stock — ${b.name}`, type: 'ASSET', kind: 'STOCK_GOLD', branchId });
+  return { id, code };
 }
 
 const bankAccountSchema = z.object({

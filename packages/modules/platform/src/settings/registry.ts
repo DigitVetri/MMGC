@@ -4,6 +4,9 @@ import {
   BEST_FIT_RULES, CUSTOMER_LANGUAGES, DEPARTMENTS, DOCUMENT_TYPES, LOAN_TYPES, ROLES, auditSettingSchema, counterToLockerSettingSchema,
   handoverAlertSettingSchema, insuranceCheckSettingSchema, ltvBandsSchema, openingLotsSettingSchema, positivePaiseString as positivePaise,
   runnerLocationSettingSchema, syncConflictSettingSchema, transitAlertSettingSchema, unfreezeSettingSchema, weightToleranceSettingSchema,
+  backdateSettingSchema, dailyReportTimeSettingSchema, insuranceReminderDaysSettingSchema, interestRecognitionSettingSchema,
+  purchaseDeductionAccountingSettingSchema, purchaseDeductionsSettingSchema, purchaseRateBasisSettingSchema, purchaseShortfallSettingSchema, renewalOfferDaysSettingSchema,
+  renewalOldLoanClosingRulesSettingSchema, renewalSchemeSettingSchema, renewalDayInterestSettingSchema, openingCorrectionSettingSchema, closingRoundingToleranceSettingSchema, topUpListMinSettingSchema, topUpRulesSchema, upiVpaSettingSchema,
 } from '@mmgc/domain';
 
 export const TEMPLATE_PLACEHOLDERS = ['name', 'staff', 'company', 'type', 'loan', 'due', 'months'] as const;
@@ -261,6 +264,44 @@ export const SETTINGS = {
   'custody.syncConflict': required(syncConflictSettingSchema, 'An MD must choose whether a sync conflict freezes the lot, in Settings. Until then it does.'),
   /** Q13: how held gold is valued against the cover, the expiry warning, an optional early warning. Unset: SETTING_NOT_SET + MD item. */
   'insurance.check': required(insuranceCheckSettingSchema, 'An MD must set how the insurance check values the gold, in Settings.'),
+  // ---- Stage 3b (servicing, purchase, EMI, policies), plan §2 "Settings" + the question-sheet answers of 1 Dec 2026 (the
+  // product owner's provisional answers, waiting for MMGC). Every money rule still TBC is required with NO default. Rules
+  // answered provisionally are built in, not settings (servicing-settings.ts lists them: 1.2 overpayment — the customer
+  // chooses each time; 1.3 / 1.4 top-up and part release; 1.5 / 1.6 renewal).
+  /** A-4 (TBC): how many days back a payment may be dated, with the OH's approval. */
+  'payments.backdate': required(backdateSettingSchema, 'An MD must set how many days back a payment may be dated, in Settings.'),
+  /** A-10 (TBC): MMGC's UPI id for the receipt QR. Unset: the QR is left off with a note (payments still work). */
+  'payments.upiVpa': required(upiVpaSettingSchema, 'An MD must enter MMGC\'s UPI id in Settings to print the UPI QR on receipts.'),
+  /** B-2 (TBC): a top-up keeps or restarts the tenure; minimum days on the top-up amount (copied into each TOP_UP event). */
+  'servicing.topUp': required(topUpRulesSchema, 'An MD must set the top-up tenure and minimum-days rules in Settings.'),
+  /** B-6 (TBC): which schemes a renewal may use. */
+  'servicing.renewal.scheme': required(renewalSchemeSettingSchema, 'An MD must choose which schemes a renewal may use, in Settings.'),
+  /** TBC: whether the old loan settles under the closing rules (minimum days, closing-only part months) on a renewal. */
+  'servicing.renewal.oldLoanClosingRules': required(renewalOldLoanClosingRulesSettingSchema, 'An MD must choose whether the closing rules apply to the old loan on a renewal, in Settings.'),
+  /** Money review M-3 (2 Dec, TBC): the renewal day is charged on the old loan only, or on both loans (copied into RENEWAL IN). */
+  'servicing.renewal.renewalDayInterest': required(renewalDayInterestSettingSchema, 'An MD must choose whether the renewal day is charged on the old loan only or on both loans, in Settings.'),
+  /** Money review I-3 (2 Dec, TBC): when interest on a corrected opening balance falls due (copied into every OPENING_CORRECTION adjustment). */
+  'servicing.openingCorrection': required(openingCorrectionSettingSchema, 'An MD must choose how interest on a corrected opening balance is charged, in Settings.'),
+  /** H (C's ₹1 rule made a setting): the rounding difference a closing may clear to the rounding account (paise; 0 = none). */
+  'closing.roundingTolerancePaise': required(closingRoundingToleranceSettingSchema, 'An MD must set how much rounding difference a loan closing may clear to the rounding account (₹0 = none), in Settings.'),
+  /** D-2 / answer 1.7: the four deduction types are fixed; every amount is TBC (required, each % or fixed). */
+  'purchase.deductions': required(purchaseDeductionsSettingSchema, 'An MD must set each gold-purchase deduction (a percentage or a fixed amount) in Settings.'),
+  /** D-4 (TBC): the loan owed is more than the gold's net value. */
+  'purchase.shortfall': required(purchaseShortfallSettingSchema, 'An MD must choose what happens when a loan is more than the gold is worth, in Settings.'),
+  /** D-6 (TBC, CA): deductions as a lower purchase price or as fee income. */
+  'purchase.deductionAccounting': required(purchaseDeductionAccountingSettingSchema, 'An MD must choose how purchase deductions are booked, in Settings (ask the CA).'),
+  /** D-5 (open; controller 2 Dec): the purchase rate — the loans' approved gold rate or a separate buying rate (refused until it exists). */
+  'purchase.rateBasis': required(purchaseRateBasisSettingSchema, 'An MD must choose the rate gold is bought at, in Settings.'),
+  /** A-11 (TBC, CA): interest income on settlement only, or also at each month end. */
+  'ledger.interestRecognition': required(interestRecognitionSettingSchema, 'An MD must choose when interest income is recorded, in Settings (ask the CA).'),
+  /** Operational placeholder (not money) until MMGC sets it: list loans in "renewals due" this many days before maturity. */
+  'servicing.renewalOfferDaysBeforeMaturity': def(renewalOfferDaysSettingSchema, 7),
+  /** Operational placeholder (not money): the "top-up eligible" list hides amounts below ₹1,000. */
+  'servicing.topUpListMinPaise': def(topUpListMinSettingSchema, '100000'),
+  /** Operational placeholder (not money): the vehicle insurance expiry reminder, days before (through Stage 2 document expiry). */
+  'vehicles.insuranceReminderDays': def(insuranceReminderDaysSettingSchema, 30),
+  /** Operational placeholder (not money; F-4 open): the daily auto-approval report time, IST. */
+  'policies.dailyReportTime': def(dailyReportTimeSettingSchema, '08:00'),
 } as const;
 
 /** sla.hours fields the settings screen no longer shows (still in the schema so saved values read). */
@@ -269,6 +310,16 @@ export const HIDDEN_SLA_FIELDS = ['goldInTransit'] as const;
 export const CUSTODY_SETTING_KEYS = [
   'custody.weightToleranceMg', 'custody.handoverAlert', 'custody.counterToLocker', 'custody.unfreeze', 'custody.audit', 'custody.openingLots',
   'custody.transitAlert', 'custody.runnerLocation', 'custody.syncConflict', 'insurance.check',
+] as const satisfies readonly (keyof typeof SETTINGS)[];
+
+/** Stage 3b: the money rules (each required, no default). */
+export const STAGE3B_REQUIRED_SETTING_KEYS = [
+  'payments.backdate', 'payments.upiVpa', 'servicing.topUp', 'servicing.renewal.scheme', 'servicing.renewal.oldLoanClosingRules',
+  'servicing.renewal.renewalDayInterest', 'servicing.openingCorrection', 'closing.roundingTolerancePaise', 'purchase.deductions', 'purchase.shortfall', 'purchase.deductionAccounting', 'purchase.rateBasis', 'ledger.interestRecognition',
+] as const satisfies readonly (keyof typeof SETTINGS)[];
+/** Stage 3b: operational placeholders (defaults until MMGC sets them; listed in the contract report). */
+export const STAGE3B_PLACEHOLDER_SETTING_KEYS = [
+  'servicing.renewalOfferDaysBeforeMaturity', 'servicing.topUpListMinPaise', 'vehicles.insuranceReminderDays', 'policies.dailyReportTime',
 ] as const satisfies readonly (keyof typeof SETTINGS)[];
 
 export type SettingKey = keyof typeof SETTINGS;

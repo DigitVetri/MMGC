@@ -1,0 +1,123 @@
+{
+  "title": "Renew a loan",
+  "subtitle": "A new loan on the same gold, re-valued at today’s rate.",
+  "dueTitle": "Renewals due",
+  "dueSubtitle": "Loans at or near maturity.",
+  "actionItems": {
+    "due": "Loan {subHead} reaches maturity on {date}. Offer a renewal or close it.",
+    "topUpOffer": "{customer} can top up loan {subHead} by up to {amount}."
+  },
+  "loanTitle": "Renew loan {subHead}",
+  "loanSubtitle": "{customer} · a new loan number on the same gold (provisional rule 1.6)",
+  "startText": "A renewal starts from the loan. Open a loan from the renewals due list, or find it in Loans.",
+  "openDue": "Renewals due list",
+  "openLoans": "Loans",
+  "backToLoan": "Back to the loan",
+  "cannotQuote": "This loan cannot be renewed now",
+  "rateDate": "Gold rate of {date}",
+  "explain": "How these figures are worked out",
+  "notSetTitle": "Settings needed",
+  "schemes": {
+    "legend": "Scheme of the new loan",
+    "none": "No scheme can be offered until the settings above are set.",
+    "eligible": "Eligible on this gold",
+    "interest": "Interest to pay first",
+    "penal": "Penal to pay first",
+    "principal": "Principal to repay",
+    "payment": "Payment before the renewal",
+    "carried": "New loan’s principal",
+    "ltv": "Loan to value",
+    "refused": "Not possible: {reasons}"
+  },
+  "reasons": {
+    "LOAN_CLOSED": "this loan is closed",
+    "NEW_SCHEME_NOT_ELIGIBLE": "the gold does not qualify under this scheme today",
+    "NOTHING_TO_CARRY": "the scheme allows nothing on this gold",
+    "SCHEME_INACTIVE": "the scheme is switched off",
+    "NOT_BOOKABLE": "an MD must finish this scheme’s rules",
+    "WRONG_LOAN_TYPE": "not a gold scheme",
+    "NO_RATE_FOR_PURITY": "the scheme has no amount for this purity",
+    "BELOW_MIN_AMOUNT": "below the scheme’s minimum",
+    "ABOVE_MAX_AMOUNT": "above the scheme’s maximum",
+    "LTV_EXCEEDED": "above the scheme’s LTV limit",
+    "other": "this scheme cannot be used for this gold"
+  },
+  "form": {
+    "reason": "Why this scheme (optional)",
+    "send": "Send for approval",
+    "sending": "Sending…",
+    "resend": "Send again",
+    "chooseScheme": "Choose a scheme for the new loan",
+    "sent": "Renewal {ref} sent for approval.",
+    "resent": "Renewal {ref} sent again for approval.",
+    "returned": "This renewal request ({ref}) was sent back. Choose again and send it.",
+    "notYours": "This request ({ref}) was raised by someone else; only they can send it again.",
+    "notReturned": "This request ({ref}) is not waiting to be sent again."
+  },
+  "counter": {
+    "title": "Renewal {ref} is approved",
+    "text": "Take the payment, then the old loan closes and the new loan opens on the same gold — in one step.",
+    "scheme": "New loan’s scheme",
+    "carried": "New loan’s principal",
+    "interest": "Interest",
+    "penal": "Penal",
+    "principal": "Principal above the new eligibility",
+    "payment": "To pay now",
+    "nothing": "Nothing to pay: the renewal can be done now.",
+    "mode": "How the customer pays",
+    "modes": {
+      "CASH": "Cash",
+      "UPI": "UPI",
+      "BANK": "Bank transfer"
+    },
+    "reference": "UTR / reference",
+    "referenceHint": "Needed for UPI and bank payments.",
+    "complete": "Take the payment and renew",
+    "completeConfirm": "Yes, renew now",
+    "completeNothing": "Renew now",
+    "cancel": "Cancel",
+    "done": "Renewed: the new loan is {subHead}.",
+    "openNew": "Open the new loan",
+    "cannot": "This approved renewal cannot be done today"
+  },
+  "list": {
+    "caption": "Loans at or near maturity, earliest first",
+    "empty": "No loan is due for renewal.",
+    "loan": "Loan",
+    "customer": "Customer",
+    "maturity": "Matures on",
+    "outstanding": "Outstanding today",
+    "panelText": "Matures on {date}. Outstanding today: {amount}.",
+    "renew": "Renew this loan",
+    "openLoan": "Open the loan"
+  },
+  "summary": {
+    "title": "Renewal",
+    "unreadable": "This renewal request’s details could not be read.",
+    "loan": "Loan renewed",
+    "newScheme": "New loan’s scheme",
+    "reason": "Why this scheme",
+    "rate": "Gold rate of",
+    "gold": "Gold (net)",
+    "value": "Gold value at that rate",
+    "eligible": "Eligible under the new scheme",
+    "interest": "Interest paid first",
+    "penal": "Penal paid first",
+    "principal": "Principal repaid",
+    "payment": "Payment before the renewal",
+    "carried": "New loan’s principal",
+    "ltvAfter": "Loan to value",
+    "closing": "Old loan’s interest",
+    "renewalDay": "Renewal day’s interest",
+    "closingValues": {
+      "APPLY": "Under the closing rules",
+      "NOT_APPLY": "Without the closing rules"
+    },
+    "dayValues": {
+      "OLD_LOAN_ONLY": "Old loan only",
+      "BOTH_LOANS": "Both loans"
+    },
+    "noValue": "Not shown (rate not found)"
+  },
+  "loanNotFound": "This loan was not found."
+}

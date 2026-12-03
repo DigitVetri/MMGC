@@ -23,3 +23,17 @@ export * from './ledger';
 export * from './payout';
 export * from './templates';
 export * from './custody';
+// Stage 3b contracts (part 1). The servicing engine (part 2) adds its own exports.
+export * from './stage3b-stub';
+export * from './servicing-events';
+export * from './servicing';
+export * from './servicing-settings';
+export * from './servicing-payloads';
+export * from './emi';
+export * from './emi-config';
+export * from './emi-dues';
+export * from './emi-loan-figures';
+export * from './policies';
+export * from './purchase';
+export * from './vehicles';
+export * from './stage3b-requests';

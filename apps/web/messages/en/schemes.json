@@ -77,7 +77,8 @@
     "dayCount": "Which days are charged",
     "partMonthCharge": "How the part month is charged",
     "partMonthAppliesOn": "When a part month counts as full",
-    "firstStubCycle": "The first part month (loans not dated the 1st)"
+    "firstStubCycle": "The first part month (loans not dated the 1st)",
+    "partMonthAfterByDays": "After some days of the month were already charged by day"
   },
   "hints": {
     "minimumDays": "If a loan is closed sooner, interest is charged for this many days. 0 = none.",
@@ -85,7 +86,8 @@
     "penalRate": "Same period as the interest rate. 0 = no penal.",
     "partMonthDays": "1 = any part of a month counts as the full month.",
     "monthCounting": "Needed because this scheme counts whole months (for interest, part months, a tenure in months or dues on the loan day).",
-    "amountLimit": "Leave blank for no limit."
+    "amountLimit": "Leave blank for no limit.",
+    "partMonthAfterByDays": "When a payment earlier in the month charged some days by day and the month later counts as one full month (at any payment, or at closing). Not yet confirmed by MMGC — choose on purpose."
   },
   "options": {
     "interestBasis": {
@@ -283,6 +285,16 @@
         "label": "Is added to the next month",
         "help": "A loan from 20 Jan owes 20 Jan – 28 Feb on 28 Feb."
       }
+    },
+    "partMonthAfterByDays": {
+      "MONTH_COSTS_ONE_MONTH": {
+        "label": "The month still costs exactly one month",
+        "help": "The rest of the month costs one month less what was already charged (₹1,00,000 at 3%: ₹1,000 charged for 10 days, then ₹2,000 more — ₹3,000 in all)."
+      },
+      "DAYS_KEPT_PLUS_MONTHLY_SHARE": {
+        "label": "Days already charged, plus the rest at the monthly rate by day",
+        "help": "The days already charged keep their charge; each remaining day costs the monthly rate ÷ that month's days (₹1,000 + 21/31 × ₹3,000 = ₹3,032.26 in a 31-day month)."
+      }
     }
   },
   "buckets": {
@@ -320,10 +332,17 @@
     "dayCount": "Choose which days are charged.",
     "partMonthCharge": "Choose how the part month is charged.",
     "partMonthAppliesOn": "Choose when a part month counts as full.",
-    "firstStubCycle": "Choose how the first part month falls due."
+    "firstStubCycle": "Choose how the first part month falls due.",
+    "partMonthAfterByDays": "Choose how the rest of a part month is charged after some of its days were charged by day."
   },
   "perDayRupeeWarning": "Rounding each day to a rupee distorts small loans: at 3% a month a ₹400 loan costs ₹0.40 a day, which becomes ₹1 a day rounded up (2.5 times as much) or ₹0 to the nearest rupee. Choose it only if it is MMGC's rule.",
   "unreadableBadge": "Settings unreadable",
   "unreadableTitle": "This scheme's saved settings could not be read",
-  "unreadableBody": "{error} Choose every rule below and save a new version."
+  "unreadableBody": "{error} Choose every rule below and save a new version.",
+  "mmgcStandard": {
+    "hint": "The provisional standard choices (set on 1 Dec 2026, waiting for MMGC's confirmation): penal from the end of the grace days, calendar months from the loan date, interest due on the loan day each month, rounding once on the total with an exact half to even, and payments to interest, then penal, then principal. The rate and the other numbers stay yours to enter.",
+    "button": "Use the provisional standard"
+  },
+  "missingTitle": "A rule is missing: choose it",
+  "missingBody": "This scheme version was saved before this rule existed. Loans already under it keep their figures until they need it; no new loan can use the version until you choose the rule below and save a new version:"
 }

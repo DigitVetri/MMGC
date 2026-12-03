@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { TEST_SCHEME_CONFIG_V2 } from '@mmgc/db/testing';
 import {
   ALLOCATION_BUCKETS, ANNUAL_TO_DAILY, DAY_COUNT_RULES, FIRST_STUB_CYCLES, MONTH_COUNTING_RULES, MONTHLY_TO_DAILY, PART_MONTH_APPLIES_ON,
-  PART_MONTH_CHARGES, PENAL_BASES, PENAL_FROM, PENAL_START_RULES, ROUNDING_MODES, ROUNDING_SCOPES, ROUNDING_TIE_BREAKS, schemeConfigV2Schema,
+  PART_MONTH_AFTER_BY_DAYS_RULES, PART_MONTH_CHARGES, PENAL_BASES, PENAL_FROM, PENAL_START_RULES, ROUNDING_MODES, ROUNDING_SCOPES, ROUNDING_TIE_BREAKS, schemeConfigV2Schema,
   type SchemeConfigV2, tenureEndDate as domainTenureEndDate,
 } from '@mmgc/domain';
 import { SCHEME_RULE_WORDING, interestRateText, schemeTermsLines, tenureEndDate, tenureText, type WordedSchemeRule } from './terms';
@@ -53,7 +53,12 @@ describe('scheme terms in plain words', () => {
     for (const f of FIRST_STUB_CYCLES) add(v({ interestDueCycle: { kind: 'CALENDAR_MONTH_END' }, firstStubCycle: f }));
     for (const d of DAY_COUNT_RULES) add(v({ dayCount: d }));
     for (const on of PART_MONTH_APPLIES_ON) {
-      for (const ch of PART_MONTH_CHARGES) add(v({ partMonthAsFull: { thresholdDays: 10 }, partMonthAppliesOn: on, partMonthCharge: ch }));
+      for (const ch of PART_MONTH_CHARGES) {
+        const base = { partMonthAsFull: { thresholdDays: 10 }, partMonthAppliesOn: on, partMonthCharge: ch };
+        if (ch === 'ONE_MONTH_AT_MONTHLY_RATE') {
+          for (const r of [...PART_MONTH_AFTER_BY_DAYS_RULES, null]) add(v({ ...base, partMonthAfterByDays: r }));
+        } else add(v(base));
+      }
       add(v({ monthlyToDaily: 'CALENDAR_MONTH_THEN_DAILY', partMonthAsFull: { thresholdDays: 10 }, partMonthAppliesOn: on, partMonthCharge: null }));
     }
     for (const b of PENAL_BASES) for (const s of PENAL_START_RULES) for (const f of PENAL_FROM) add(v({ penalBasis: b, penalStart: s, penalFrom: f }));
@@ -130,7 +135,11 @@ describe('no scheme rule can be left out of the agreement', () => {
     penalFrom: [{}, { penalFrom: 'DUE_DATE' }],
     partMonthAsFull: [{}, PART_MONTH],
     partMonthCharge: [PART_MONTH, { ...PART_MONTH, partMonthCharge: 'EXTEND_TO_MONTH_END_DAYS' }],
-    partMonthAppliesOn: [PART_MONTH, { ...PART_MONTH, partMonthAppliesOn: 'ANY_SETTLEMENT' }],
+    partMonthAppliesOn: [PART_MONTH, { ...PART_MONTH, partMonthAppliesOn: 'ANY_SETTLEMENT', partMonthAfterByDays: 'MONTH_COSTS_ONE_MONTH' }],
+    partMonthAfterByDays: [
+      { ...PART_MONTH, partMonthAppliesOn: 'ANY_SETTLEMENT', partMonthAfterByDays: 'MONTH_COSTS_ONE_MONTH' },
+      { ...PART_MONTH, partMonthAppliesOn: 'ANY_SETTLEMENT', partMonthAfterByDays: 'DAYS_KEPT_PLUS_MONTHLY_SHARE' },
+    ],
     dayCount: [{}, { dayCount: 'BOTH_DAYS_CHARGED' }],
     firstStubCycle: [MONTH_END, { ...MONTH_END, firstStubCycle: 'FOLD_INTO_NEXT' }],
     monthCounting: [{}, { monthCounting: 'BLOCKS_OF_30_DAYS', interestDueCycle: { kind: 'DAYS', days: 30 } }],
@@ -171,9 +180,16 @@ describe('part months and due dates stay true under every combination', () => {
     const pm = (patch: Partial<SchemeConfigV2>) =>
       schemeTermsLines(v({ partMonthAsFull: { thresholdDays: 10 }, ...patch })).find((l) => l.startsWith('Part months'))!;
     expect(pm({ partMonthAppliesOn: 'CLOSING_ONLY', partMonthCharge: 'ONE_MONTH_AT_MONTHLY_RATE' })).toBe(
-      'Part months: only when the loan is closed, a part month of 10 days or more is charged as a full month — exactly one month at the monthly rate. At other times, and when shorter, a part month is charged only for its days.');
+      'Part months: only when the loan is closed, a part month of 10 days or more is charged as a full month — exactly one month at the monthly rate. At other times, and when shorter, a part month is charged only for its days. If an earlier payment already charged some days of that month by the day, how the rest of that month is charged is not set in this scheme yet.');
     expect(pm({ partMonthAppliesOn: 'ANY_SETTLEMENT', partMonthCharge: 'EXTEND_TO_MONTH_END_DAYS' })).toBe(
       'Part months: at any payment, closing or statement, a part month of 10 days or more is charged as a full month — the days to the end of that month are charged at the daily rate. A shorter part month is charged only for its days.');
+    expect(pm({ partMonthAppliesOn: 'ANY_SETTLEMENT', partMonthCharge: 'ONE_MONTH_AT_MONTHLY_RATE', partMonthAfterByDays: 'MONTH_COSTS_ONE_MONTH' })).toBe(
+      'Part months: at any payment, closing or statement, a part month of 10 days or more is charged as a full month — exactly one month at the monthly rate. A shorter part month is charged only for its days. If an earlier payment already charged some days of that month by the day, the month still costs exactly one month in all: the rest of it costs one month less what was already charged (never less than nothing).');
+    // Review C1: only at closing needs the rule too (the payments before the closing charge by the day).
+    expect(pm({ partMonthAppliesOn: 'CLOSING_ONLY', partMonthCharge: 'ONE_MONTH_AT_MONTHLY_RATE', partMonthAfterByDays: 'DAYS_KEPT_PLUS_MONTHLY_SHARE' })).toBe(
+      'Part months: only when the loan is closed, a part month of 10 days or more is charged as a full month — exactly one month at the monthly rate. At other times, and when shorter, a part month is charged only for its days. If an earlier payment already charged some days of that month by the day, those days keep that charge and each remaining day of the month costs the monthly rate divided by the number of days in that month.');
+    // Review I1: a loan booked under a version saved before the rule existed still gets its documents; they say it is not set.
+    expect(pm({ partMonthAppliesOn: 'ANY_SETTLEMENT', partMonthCharge: 'ONE_MONTH_AT_MONTHLY_RATE' })).toMatch(/how the rest of that month is charged is not set in this scheme yet\.$/);
     expect(pm({ monthlyToDaily: 'CALENDAR_MONTH_THEN_DAILY', partMonthAppliesOn: 'ANY_SETTLEMENT', partMonthCharge: null })).toBe(
       'Part months: at any payment, closing or statement, a part month of 10 days or more is charged as a full month at the monthly rate. A shorter part month is charged only for its days.');
   });

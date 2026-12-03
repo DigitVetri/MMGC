@@ -14,11 +14,13 @@
     "@mmgc/domain": "workspace:*",
     "@mmgc/platform": "workspace:*",
     "pdfkit": "0.20.2",
+    "qrcode": "^1.5.4",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@expo-google-fonts/noto-sans-tamil": "0.4.3",
     "@types/pdfkit": "0.17.7",
+    "@types/qrcode": "^1.5.6",
     "fast-check": "4.10.2",
     "pg": "^8.23.1",
     "unpdf": "1.9.1"

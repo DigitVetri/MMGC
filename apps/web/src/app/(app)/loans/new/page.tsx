@@ -20,7 +20,7 @@ export default async function NewLoanPage({ searchParams }: { searchParams: SP }
   else if (sp.appraisal !== undefined) body = id(sp.appraisal) ? <ChoiceView user={user} appraisalId={sp.appraisal!} /> : <NotFoundView what="appraisal" />;
   else if (sp.customer !== undefined) body = id(sp.customer) ? <AppraisalView user={user} customerId={sp.customer!} /> : <NotFoundView what="customer" />;
   else if (sp.service === 'gold') body = <CustomerView />;
-  else body = <ServicePicker />;
+  else body = <ServicePicker actor={user.actor} />;
 
   const title = sp.request !== undefined ? t('status.title') : sp.service || sp.customer || sp.appraisal ? t('journeyTitle') : t('newTitle');
   return (

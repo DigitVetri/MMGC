@@ -5,7 +5,9 @@ export type IconName =
   | 'contact' | 'complaint' | 'handshake' | 'upload'
   | 'loan' | 'approval' | 'wallet' | 'ledger' | 'workflow' | 'template' | 'gem'
   // Stage 4
-  | 'vault' | 'package' | 'chart' | 'audit' | 'lock' | 'shield' | 'truck' | 'mapPin' | 'archive';
+  | 'vault' | 'package' | 'chart' | 'audit' | 'lock' | 'shield' | 'truck' | 'mapPin' | 'archive'
+  // Stage 3b
+  | 'receipt' | 'cart' | 'trendUp' | 'calendar' | 'alarm' | 'bot' | 'fileCheck';
 
 export interface NavItem {
   href: string;
@@ -30,6 +32,12 @@ export const NAV: NavItem[] = [
   { href: '/approvals', key: 'approvals', icon: 'approval', section: 'work', permission: 'requests.view' },
   { href: '/accounts/payouts', key: 'payouts', icon: 'wallet', section: 'work', permission: 'payout.check' },
   { href: '/complaints', key: 'complaints', icon: 'complaint', section: 'work', permission: 'complaints.manage' },
+  // Stage 3b (servicing, purchase, EMI loans, policies; plan §2 "Web").
+  { href: '/payments', key: 'payments', icon: 'receipt', section: 'work', permission: 'payments.post' },
+  { href: '/loans/top-up-eligible', key: 'topUpEligible', icon: 'trendUp', section: 'work', permission: 'topup.request' },
+  { href: '/loans/renewals-due', key: 'renewalsDue', icon: 'calendar', section: 'work', permission: 'renewal.request' },
+  { href: '/loans/emi-overdue', key: 'emiOverdue', icon: 'alarm', section: 'work', permission: 'loans.view' },
+  { href: '/purchases', key: 'purchases', icon: 'cart', section: 'work', permission: 'purchase.request' },
   // Stage 4: "Gold & custody" (plan §3.9). The runner's phone-first home is /field (FIELD_RUNNER lands there).
   { href: '/field', key: 'field', icon: 'mapPin', section: 'custody', permission: 'custody.view', roles: ['FIELD_RUNNER'] },
   { href: '/custody', key: 'custody', icon: 'vault', section: 'custody', permission: 'custody.view' },
@@ -41,6 +49,10 @@ export const NAV: NavItem[] = [
   { href: '/custody/locations', key: 'custodyLocations', icon: 'lock', section: 'custody', permission: 'custody.locations.manage' },
   { href: '/custody/insurance', key: 'insurance', icon: 'shield', section: 'custody', permission: 'insurance.view' },
   { href: '/admin/gold-rates', key: 'goldRates', icon: 'coins', section: 'manage', permission: 'goldRate.propose' },
+  { href: '/stock', key: 'stock', icon: 'package', section: 'manage', permission: 'stock.view' },
+  { href: '/policies/report', key: 'policiesReport', icon: 'fileCheck', section: 'manage', permission: 'policies.report.view' },
+  { href: '/admin/policies', key: 'policies', icon: 'bot', section: 'manage', permission: 'policies.manage' },
+  { href: '/admin/imported-loans', key: 'importedLoans', icon: 'archive', section: 'manage', permission: 'importedLoans.assignScheme' },
   { href: '/referrals', key: 'referrals', icon: 'handshake', section: 'manage', permission: 'referrals.manage' },
   { href: '/accounts/ledger', key: 'ledger', icon: 'ledger', section: 'manage', permission: 'ledger.view' },
   { href: '/admin/staff', key: 'staff', icon: 'users', section: 'manage', permission: 'admin.staff.manage' },

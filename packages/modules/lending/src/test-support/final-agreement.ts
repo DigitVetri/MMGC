@@ -4,7 +4,7 @@ import { and, desc, documentTemplateVersions, eq, type DbOrTx } from '@mmgc/db';
 import { addTemplateVersion } from '@mmgc/pdf';
 import type { Actor } from '@mmgc/platform';
 
-export const FINAL_AGREEMENT_BODY = '## Gold loan agreement\n\nLoan {{loanNo}} for {{customerName}}.\n\n{{schemeTerms}}\n\n{{jewelTable}}';
+export const FINAL_AGREEMENT_BODY = '## Gold loan agreement\n\nLoan {{loanNo}} for {{customerName}}, amount {{principal}}.\n\n{{schemeTerms}}\n\n{{jewelTable}}';
 
 /** Appends a FINAL English LOAN_AGREEMENT version (as an MD); returns its id. */
 export async function publishFinalAgreementForTests(db: DbOrTx, md: Actor, language: 'en' | 'ta' = 'en'): Promise<string> {

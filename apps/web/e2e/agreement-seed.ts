@@ -2,7 +2,7 @@
 // one exists, as an MD would publish it (English). Test wording, not MMGC's legal text.
 import { and, desc, documentTemplateVersions, eq, type Db } from '@mmgc/db';
 
-const BODY = '## Gold loan agreement (E2E test wording)\n\nLoan {{loanNo}} for {{customerName}}.\n\n{{schemeTerms}}\n\n{{jewelTable}}';
+const BODY = '## Gold loan agreement (E2E test wording)\n\nLoan {{loanNo}} for {{customerName}}, amount {{principal}}.\n\n{{schemeTerms}}\n\n{{jewelTable}}';
 
 /** Publishes a FINAL English agreement unless one exists (two specs at once: the version key decides, then re-check). */
 export async function ensureFinalAgreement(db: Db, mdId: string): Promise<void> {

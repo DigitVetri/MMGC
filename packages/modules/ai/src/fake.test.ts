@@ -31,3 +31,13 @@ describe('FakeAiProvider', () => {
     await expect(new FakeAiProvider({ fail: true }).explainIssues({ groups: [] })).rejects.toThrow(/AI/);
   });
 });
+
+describe('suggestScheme (fake; Stage 3b imported loans)', () => {
+  it('suggests the one scheme at the Excel monthly rate, else none', async () => {
+    const { FakeAiProvider: F } = await import('./fake');
+    const f = new F();
+    const schemes = [{ code: 'A', name: 'A', monthlyRateBps: 200 }, { code: 'B', name: 'B', monthlyRateBps: 300 }];
+    expect((await f.suggestScheme({ sheetRateBpsPerMonth: 300, principalPaise: '100', schemes })).schemeCode).toBe('B');
+    expect((await f.suggestScheme({ sheetRateBpsPerMonth: 250, principalPaise: '100', schemes })).schemeCode).toBeNull();
+  });
+});

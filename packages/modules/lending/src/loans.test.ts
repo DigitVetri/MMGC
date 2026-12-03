@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { TEST_SCHEME_CONFIG_V2, createTestDb, insertTestGoldLot, insertTestScheme, type TestDb } from '@mmgc/db/testing';
+import { TEST_SCHEME_CONFIG_V2, createTestDb, forceTestLoanColumns, insertTestGoldLot, insertTestScheme, type TestDb } from '@mmgc/db/testing';
 import {
   auditLog, documentTemplateVersions, documents, eq, generatedDocuments, loans, staff, type Db,
 } from '@mmgc/db';
@@ -183,8 +183,9 @@ describe('getLoanPage', () => {
     const scheme = await insertTestScheme(db, grc.id, v1);
     const c = await seedCustomer(db, (await seedBranch(db, 'HO')).id, 'Old Scheme Customer');
     const { loanId } = await seedImportedLoan(db, { customerId: c.id, concernId: grc.id, staffId: md.id, subHead: 'GRC 1000' });
-    // An MD assigned the (old) scheme to the imported loan.
-    await db.update(loans).set(scheme).where(eq(loans.id, loanId));
+    // An (old) scheme on an imported loan — a row the 0026 guard now refuses (v2 only, with its anchor, by request); the
+    // page must still read it safely.
+    await forceTestLoanColumns(db, loanId, scheme);
     const p = await getLoanPage(db, md.actor, loanId);
     // I3: an imported loan keeps its sheet figures while its assigned scheme is not bookable.
     expect(p).toMatchObject({ accrual: null, accrualProblem: 'NOT_BOOKABLE', importedBalance: { totalPaise: 5_120_000n }, loan: { balance: null, scheme: { version: 1 } } });
@@ -198,12 +199,13 @@ describe('imported loans and unreadable schemes', () => {
     const scheme = await insertTestScheme(db, grc.id);
     const c = await seedCustomer(db, (await seedBranch(db, 'HO')).id, 'Anchor Customer');
     const { loanId } = await seedImportedLoan(db, { customerId: c.id, concernId: grc.id, staffId: md.id, subHead: 'GRC 1100' });
-    await db.update(loans).set(scheme).where(eq(loans.id, loanId));
+    // A scheme without its anchor (a row the 0026 guard refuses; the assign screen sets both) has no balance.
+    await forceTestLoanColumns(db, loanId, scheme);
     expect((await getLoanDetail(db, md.actor, loanId)).balance).toBeNull();
     const p = await getLoanPage(db, md.actor, loanId);
     expect(p).toMatchObject({ accrual: null, accrualProblem: 'IMPORT_ANCHOR', importedBalance: { totalPaise: 5_120_000n } });
     // Once the MD chooses the anchor (0018 loans.opening_anchor), interest after the import is worked out.
-    await db.update(loans).set({ openingAnchor: 'AS_OF_DATE' }).where(eq(loans.id, loanId));
+    await forceTestLoanColumns(db, loanId, { openingAnchor: 'AS_OF_DATE' });
     const after = await getLoanPage(db, md.actor, loanId, '2026-11-30');
     expect(after).toMatchObject({ accrualProblem: null, importedBalance: null, accrual: { asOf: '2026-11-30' } });
     expect(after.accrual!.totalPaise).toBeGreaterThan(5_120_000n);
@@ -214,7 +216,7 @@ describe('imported loans and unreadable schemes', () => {
     const scheme = await insertTestScheme(db, grc.id, { schemaVersion: 7 });
     const c = await seedCustomer(db, (await seedBranch(db, 'HO')).id, 'Broken Scheme Customer');
     const { loanId } = await seedImportedLoan(db, { customerId: c.id, concernId: grc.id, staffId: md.id, subHead: 'GRC 1200' });
-    await db.update(loans).set(scheme).where(eq(loans.id, loanId));
+    await forceTestLoanColumns(db, loanId, scheme);
     expect(await getLoanPage(db, md.actor, loanId)).toMatchObject({ accrual: null, accrualProblem: 'NOT_BOOKABLE', loan: { scheme: null } });
   });
 });
@@ -256,7 +258,9 @@ describe('getLoanFile (photos)', () => {
     await insertTestGoldLot(db, {
       lotNo: 'LOT777001', ownerKind: 'LOAN', customerId: c.id, branchId: ho.id, referenceGrossMg: 1_000, referenceNetMg: 900,
       referencePhotoKeys: ['vault/gold-lots/b/reference/1.jpg'],
-    }, { holderStaffId: md.id, alsoInTx: (tx, lot) => tx.update(loans).set({ ...broken, goldLotId: lot.id }).where(eq(loans.id, loanId)) });
+    }, { holderStaffId: md.id, alsoInTx: (tx, lot) => tx.update(loans).set({ goldLotId: lot.id }).where(eq(loans.id, loanId)) });
+    // An unreadable scheme on an imported loan: a row the 0026 guard now refuses; the photos must still be served.
+    await forceTestLoanColumns(db, loanId, broken);
     await expect(getLoanDetail(db, md.actor, loanId)).rejects.toThrow();
     expect(await getLoanFile(db, ops.actor, loanId, { kind: 'lotPhoto', index: 1 })).toEqual({
       s3Key: 'vault/gold-lots/b/reference/1.jpg', mime: 'image/jpeg', fileName: 'GRC_1300-LOT777001-1.jpg',

@@ -2,15 +2,14 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
-  alias, and, approvalChainVersions, asc, customers, desc, documents, eq, inArray, isNull, isUniqueViolation, jewels, kycSecrets,
+  alias, and, approvalChainVersions, asc, customers, desc, documents, eq, inArray, isNull, isUniqueViolation, kycSecrets,
   ledgerAccounts, ne, payouts, requestHistory, requests, sql, staff, max, violatedConstraint, type DbOrTx, type Tx,
 } from '@mmgc/db';
 import {
-  PAYOUT_MODES, PAYOUT_PURPOSES, chainDefinitionSchema, maskUpiId, formatINR, goldLoanRequestDataSchema, todayIST,
-  type ChainStep, type PayoutMode,
+  PAYOUT_MODES, PAYOUT_PURPOSES, REQUEST_TYPES, chainDefinitionSchema, maskUpiId, formatINR, todayIST,
+  type ChainStep, type PayoutMode, type PayoutPurpose,
 } from '@mmgc/domain';
 import { ensureBranchCashAccount, payoutSourceAccounts } from '@mmgc/ledger';
-import { NO_FINAL_AGREEMENT_MESSAGE, agreementForBooking } from '@mmgc/pdf';
 import {
   ConflictError, ForbiddenError, NotFoundError, StaleEditError, ValidationError, assertCan, assertDifferentPeople, branchScope, can,
   completeActionItemsByDedupeKey, createActionItem, deleteObjects, filesBucket, getObjectBytes, getSetting, getSettingStrict, parseInput, putObject, recordAudit,
@@ -18,10 +17,25 @@ import {
 } from '@mmgc/platform';
 // Minor 1: the one byte sniffer (platform), shared with customer documents and jewel photos.
 import { sniffDocumentMime as sniffProofMime } from '@mmgc/platform';
-import { completePayoutStep } from '@mmgc/workflow';
-import { bookGoldLoan } from './booking';
+import { REQUEST_TYPE_REGISTRY, completePayoutStep, requestTypeEntry } from '@mmgc/workflow';
+import { completePayout, payoutAmountPreview, payoutTermsFor, type PayoutAmountPreview } from './payout-completion';
 import { checkPhotoSize, stripPhotoMetadata } from './photo-image';
-import type { BookedLoan, FundingCheck, PayoutRow } from './types-3a';
+import type { FundingCheck, PayoutRow } from './types-3a';
+import type { PayoutCompletion } from './types-3b';
+
+/** Stage 3b: the request types whose chains pay out (registry payoutPurpose). */
+const PAYOUT_REQUEST_TYPES = REQUEST_TYPES.filter((t) => REQUEST_TYPE_REGISTRY[t].payoutPurpose !== null);
+
+/**
+ * The payout purpose the prepare form sends for a request (registry payoutPurpose by its type: GOLD_LOAN / EMI_LOAN →
+ * LOAN_DISBURSAL, LOAN_TOPUP → TOPUP, GOLD_PURCHASE → GOLD_PURCHASE, CREDIT_REFUND → REFUND); null when the request is
+ * not found or its type pays nothing out (preparePayout then refuses with its own message).
+ */
+export async function payoutPurposeOfRequest(db: DbOrTx, requestId: string): Promise<PayoutPurpose | null> {
+  if (!z.uuid().safeParse(requestId).success) return null;
+  const [r] = await db.select({ type: requests.type }).from(requests).where(eq(requests.id, requestId));
+  return r ? requestTypeEntry(r.type).payoutPurpose : null;
+}
 
 type S3 = Parameters<typeof putObject>[0];
 
@@ -173,31 +187,28 @@ async function assertBeneficiaryBank(db: DbOrTx, secretId: string, customerId: s
 }
 
 /**
- * payout.prepare (Accounts): PreparePayoutInput for a request waiting on its PAYOUT_PREPARE step. Amount = the
- * request amount; purpose LOAN_DISBURSAL + beneficiary CUSTOMER for GOLD_LOAN; cash block (assertCashAllowed);
+ * payout.prepare (Accounts): PreparePayoutInput for a request waiting on its PAYOUT_PREPARE step. Amount, loan and concern
+ * from payoutTermsFor (Stage 3b dispatcher: GOLD_LOAN = the request amount, its 3a checks; 3b types ask their track);
+ * purpose = the request type's (registry), beneficiary CUSTOMER; cash block (assertCashAllowed);
  * funding check hook; inserts payouts (PREPARED) and completes the step (completePayoutStep — which writes its
  * approvals row) in one transaction; audit 'payout.prepared'.
  */
 export async function preparePayout(db: DbOrTx, actor: Actor, input: unknown, funding: FundingCheck = noFundingCheck): Promise<{ payoutId: string }> {
   assertCan(actor, 'payout.prepare');
   const v = parseInput(prepareSchema, input);
-  if (v.purpose !== 'LOAN_DISBURSAL') throw new ValidationError('Only gold-loan disbursals are paid out here for now.', { purpose: 'Choose loan disbursal' });
   return db.transaction(async (tx) => {
     const r = await lockRequest(tx, v.requestId);
     if (!r) throw new NotFoundError('This request was not found.');
     assertCan(actor, 'payout.prepare', { branchId: r.branchId });
-    if (r.type !== 'GOLD_LOAN') throw new ValidationError('Only gold-loan requests are paid out here for now.');
+    const purpose = requestTypeEntry(r.type).payoutPurpose;
+    if (!purpose) throw new ValidationError('This request has no payout.');
+    if (v.purpose !== purpose) throw new ValidationError('This payout’s purpose does not match its request.', { purpose: 'Choose the request’s purpose' });
     if (r.version !== v.expectedVersion) throw new StaleEditError();
     const step = await currentChainStep(tx, r);
     if (r.status !== 'PENDING' || step?.kind !== 'PAYOUT_PREPARE') throw new ConflictError('This request is not waiting for a payout to be prepared.');
     assertDifferentPeople(r.raisedBy, actor.staffId, 'raise a request and prepare its payout');
-    // Re-check N-3 (decision Q4): no money leaves for a loan that could not be booked — booking needs a FINAL agreement
-    // (customer's language, else English), so the payout is refused already here, with booking's message.
-    const [cust] = await tx.select({ language: customers.preferredLanguage }).from(customers).where(eq(customers.id, r.customerId));
-    if (!(await agreementForBooking(tx, cust?.language ?? 'en'))) throw new ValidationError(NO_FINAL_AGREEMENT_MESSAGE);
-    const data = goldLoanRequestDataSchema.safeParse(r.data);
-    if (!data.success || r.amountPaise == null) throw new ValidationError('This request’s details could not be read.');
-    const amountPaise = r.amountPaise;
+    const terms = await payoutTermsFor(tx, actor, r);
+    const amountPaise = terms.amountPaise;
 
     const [acc] = await tx.select().from(ledgerAccounts).where(eq(ledgerAccounts.id, v.sourceAccountId));
     const sourceOk = acc?.active && (v.mode === 'CASH' ? acc.kind === 'CASH' && acc.branchId === r.branchId : acc.kind === 'BANK');
@@ -215,15 +226,17 @@ export async function preparePayout(db: DbOrTx, actor: Actor, input: unknown, fu
     }
     if (v.mode !== 'CASH' && v.reference) await assertReferenceUnused(tx, v.reference);
     await assertCashAllowed(tx, amountPaise, v.mode);
-    const f = await funding({ branchId: r.branchId, concernId: data.data.concernId, amountPaise, mode: v.mode });
-    if (!f.ok) throw new ValidationError(f.message);
+    if (terms.concernId) {
+      const f = await funding({ branchId: r.branchId, concernId: terms.concernId, amountPaise, mode: v.mode });
+      if (!f.ok) throw new ValidationError(f.message);
+    }
 
     let payoutId: string;
     try {
       const [p] = await tx
         .insert(payouts)
         .values({
-          requestId: r.id, purpose: 'LOAN_DISBURSAL', beneficiaryType: 'CUSTOMER', customerId: r.customerId, branchId: r.branchId, amountPaise,
+          requestId: r.id, purpose, beneficiaryType: 'CUSTOMER', customerId: r.customerId, branchId: r.branchId, amountPaise, loanId: terms.loanId,
           mode: v.mode, reference: v.reference, proofDocumentId: v.proofDocumentId, sourceAccountId: acc!.id,
           beneficiaryKycSecretId: v.beneficiaryKycSecretId, beneficiaryUpiSecretId: v.beneficiaryUpiSecretId, preparedBy: actor.staffId,
         })
@@ -270,12 +283,13 @@ const checkSchema = z.object({
 /**
  * payout.check + loans.book: a different person than the preparer (service + DB CHECK + approvals differentFrom).
  * One transaction: assertCashAllowed again (the limit may have changed since prepare; the DB trigger re-checks at PAID
- * too) → payout checked → bookGoldLoan → payout PAID with loan + ledger transaction (BANK / UPI need the proof
+ * too) → payout checked → completePayout (Stage 3b dispatcher: GOLD_LOAN → bookGoldLoan; 3b purposes → their track)
+ * → payout PAID with loan + ledger transaction (BANK / UPI need the proof
  * document — DB CHECK payouts_proof) → completePayoutStep(PAYOUT_CHECK) → audit. Database work only (I6): the booking
  * writes the loan's documents outbox row (loan_document_jobs); the PDFs are generated after the commit (the action's
  * after-commit run, else the worker's loan-documents job — D-7).
  */
-export async function checkPayout(db: DbOrTx, actor: Actor, input: unknown): Promise<BookedLoan> {
+export async function checkPayout(db: DbOrTx, actor: Actor, input: unknown): Promise<PayoutCompletion> {
   assertCan(actor, 'payout.check');
   assertCan(actor, 'loans.book');
   const v = parseInput(checkSchema, input);
@@ -312,29 +326,26 @@ export async function checkPayout(db: DbOrTx, actor: Actor, input: unknown): Pro
     }
     await assertCashAllowed(tx, p.amountPaise, p.mode);
 
-    // Whole-lot reference photos: those taken at the counter for this payout (D-4, optional), else the jewels' appraisal
-    // photos (Stage 4 adds hand-over photos of the lot).
+    // D-4 counter photos of the whole lot (optional, GOLD_LOAN): only this payout's keys.
     const counter = v.referencePhotoKeys ?? [];
     if (counter.some((k) => !isPayoutLotPhotoKey(p.id, k))) {
       throw new ValidationError('Those lot photos do not belong to this payout. Take them again.', { referencePhotoKeys: 'Take the lot photos again' });
     }
-    const photos = counter.length
-      ? counter
-      : r.appraisalId
-        ? (await tx.select({ keys: jewels.photoKeys }).from(jewels).where(eq(jewels.appraisalId, r.appraisalId)).orderBy(asc(jewels.lineNo))).flatMap((j) => j.keys)
-        : [];
-    const booked = await bookGoldLoan(tx, actor, { requestId: r.id, payoutId: p.id, businessDate: todayIST(), referencePhotoKeys: photos });
+    const done = await completePayout(tx, actor, { payout: p, request: r, businessDate: todayIST(), referencePhotoKeys: counter });
     await tx
       .update(payouts)
-      .set({ status: 'PAID', checkedBy: actor.staffId, checkedAt: new Date(), loanId: booked.loanId, ledgerTransactionId: booked.ledgerTransactionId, version: p.version + 1 })
+      .set({ status: 'PAID', checkedBy: actor.staffId, checkedAt: new Date(), loanId: done.loanId ?? p.loanId, ledgerTransactionId: done.ledgerTransactionId, version: p.version + 1 })
       .where(and(eq(payouts.id, p.id), eq(payouts.version, p.version)));
     await completePayoutStep(tx, actor, { requestId: r.id, expectedVersion: r.version, kind: 'PAYOUT_CHECK' });
     await recordAudit(tx, {
       actorStaffId: actor.staffId, action: 'payout.checked', entityType: 'payout', entityId: p.id,
-      after: { requestId: r.id, ref: r.ref, amountPaise: p.amountPaise, mode: p.mode, loanId: booked.loanId, subHead: booked.subHead, ledgerTransactionId: booked.ledgerTransactionId },
+      after: {
+        requestId: r.id, ref: r.ref, amountPaise: p.amountPaise, mode: p.mode, completed: done.kind, loanId: done.loanId,
+        subHead: 'subHead' in done ? done.subHead : null, ledgerTransactionId: done.ledgerTransactionId,
+      },
       ip: actor.ip,
     });
-    return booked;
+    return done;
   });
   return booked;
 }
@@ -486,7 +497,7 @@ export async function uploadPayoutProof(
   if (!r) throw new NotFoundError('This request was not found.');
   assertCan(actor, 'payout.prepare', { branchId: r.branchId });
   const step = await currentChainStep(db, r);
-  if (r.type !== 'GOLD_LOAN' || r.status !== 'PENDING' || (step?.kind !== 'PAYOUT_PREPARE' && step?.kind !== 'PAYOUT_CHECK')) {
+  if (!(PAYOUT_REQUEST_TYPES as readonly string[]).includes(r.type) || r.status !== 'PENDING' || (step?.kind !== 'PAYOUT_PREPARE' && step?.kind !== 'PAYOUT_CHECK')) {
     throw new ConflictError('This request is not waiting for a payout.');
   }
   if (step?.kind === 'PAYOUT_CHECK') {
@@ -641,9 +652,17 @@ export interface PayoutPrepareRow {
   upiIds: { id: string; masked: string }[];
   /** Accounts the money may come from (branch cash; MMGC's bank accounts). */
   sourceAccounts: { id: string; code: string; name: string; kind: string; bankName: string | null; last4: string | null }[];
+  /**
+   * M2 C-6: what is taken off the request's amount before it is paid out — a top-up nets the interest and penal due
+   * (MMGC 1.3), an EMI loan the broken-period interest the scheme deducts — so `amountPaise` is the payout itself (what
+   * preparePayout records); null when nothing is taken off.
+   */
+  deduction: { grossPaise: bigint; interestPaise: bigint; penalPaise: bigint } | null;
+  /** Why the payout amount cannot be worked out today (preparing it is refused with the same words); null when it can. */
+  amountProblem: string | null;
 }
 
-/** payout.prepare or payout.check: GOLD_LOAN requests waiting at a PAYOUT_PREPARE step (oldest first). */
+/** payout.prepare or payout.check: requests (of every type that pays out) waiting at a PAYOUT_PREPARE step (oldest first). */
 export async function listPayoutsToPrepare(db: DbOrTx, actor: Actor): Promise<PayoutPrepareRow[]> {
   if (!can(actor, 'payout.prepare') && !can(actor, 'payout.check')) throw new ForbiddenError();
   const scope = payoutScope(actor);
@@ -653,12 +672,12 @@ export async function listPayoutsToPrepare(db: DbOrTx, actor: Actor): Promise<Pa
       requestId: requests.id, ref: requests.ref, version: requests.version, type: requests.type, chainVersion: requests.chainVersion,
       currentStep: requests.currentStep, customerId: requests.customerId, customerCid: customers.cid, customerName: customers.fullName,
       branchId: requests.branchId, amountPaise: requests.amountPaise, raisedBy: requests.raisedBy, raisedByName: raiser.name,
-      stepStartedAt: requests.stepStartedAt, slaDueAt: requests.slaDueAt,
+      stepStartedAt: requests.stepStartedAt, slaDueAt: requests.slaDueAt, data: requests.data,
     })
     .from(requests)
     .innerJoin(customers, eq(customers.id, requests.customerId))
     .innerJoin(raiser, eq(raiser.id, requests.raisedBy))
-    .where(and(eq(requests.status, 'PENDING'), eq(requests.type, 'GOLD_LOAN'), scope === null ? undefined : eq(requests.branchId, scope)))
+    .where(and(eq(requests.status, 'PENDING'), inArray(requests.type, [...PAYOUT_REQUEST_TYPES]), scope === null ? undefined : eq(requests.branchId, scope)))
     .orderBy(asc(requests.stepStartedAt))
     .limit(500);
   // One chain definition per (type, version), however many requests are waiting.
@@ -681,9 +700,11 @@ export async function listPayoutsToPrepare(db: DbOrTx, actor: Actor): Promise<Pa
     ));
   const sources = new Map<string, PayoutPrepareRow['sourceAccounts']>();
   for (const b of new Set(waiting.map((w) => w.branchId))) sources.set(b, await payoutSourceAccounts(db, b));
+  const amounts = new Map<string, PayoutAmountPreview>();
+  for (const w of waiting) amounts.set(w.requestId, await payoutAmountPreview(db, w));
   return waiting.map((w) => ({
     requestId: w.requestId, ref: w.ref, version: w.version, customerId: w.customerId, customerCid: w.customerCid, customerName: w.customerName,
-    branchId: w.branchId, amountPaise: w.amountPaise ?? 0n, raisedBy: w.raisedBy, raisedByName: w.raisedByName, stepStartedAt: w.stepStartedAt,
+    branchId: w.branchId, ...amounts.get(w.requestId)!, raisedBy: w.raisedBy, raisedByName: w.raisedByName, stepStartedAt: w.stepStartedAt,
     slaDueAt: w.slaDueAt,
     bankAccounts: secrets.filter((s) => s.customerId === w.customerId && s.kind === 'BANK_ACCOUNT')
       .map((s) => ({ id: s.id, bankName: s.bankName, last4: s.last4, ifsc: s.ifsc })),

@@ -98,7 +98,8 @@ describe('loans and loan_events', () => {
       .rejects.toSatisfy(isCheckViolation);
     await expect(t.db.update(loanEvents).set({ interestPaise: 0n }).where(eq(loanEvents.id, e!.id))).rejects.toSatisfy(isRaisedException);
     await expect(t.db.delete(loanEvents).where(eq(loanEvents.id, e!.id))).rejects.toSatisfy(isRaisedException);
-    await expect(t.db.execute(sql`TRUNCATE loan_events`)).rejects.toSatisfy(isRaisedException);
+    // CASCADE: Stage 3b's payments reference loan_events (without it Postgres refuses the FK before the trigger runs).
+    await expect(t.db.execute(sql`TRUNCATE loan_events CASCADE`)).rejects.toSatisfy(isRaisedException);
   });
 });
 

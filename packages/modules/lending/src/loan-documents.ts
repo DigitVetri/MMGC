@@ -5,7 +5,7 @@ import {
   requests, schemeVersions, schemes, sql, staff, type Db, type DbOrTx,
 } from '@mmgc/db';
 import {
-  appraisalEligibilitySchema, assertBookableSchemeConfig, isUuid, parseStoredSchemeConfig, type CustomerLanguage, type TemplateKind,
+  appraisalEligibilitySchema, isUuid, schemeConfigForAccrual, parseStoredSchemeConfig, type CustomerLanguage, type TemplateKind,
 } from '@mmgc/domain';
 import {
   NONE, NO_FINAL_AGREEMENT_MESSAGE, agreementForBooking, interestRateText, loadBranding, putGeneratedPdf, recordGeneratedPdf, renderAgreement, renderAppraisalSlip, renderDataSha256,
@@ -88,7 +88,9 @@ async function gather(db: DbOrTx, loanId: string) {
     .innerJoin(schemes, eq(schemes.id, schemeVersions.schemeId))
     .where(and(eq(schemeVersions.schemeId, loan.schemeId), eq(schemeVersions.version, loan.schemeVersion)));
   if (!sv) throw new ValidationError('This loan’s scheme version was not found.');
-  const terms = assertBookableSchemeConfig(parseStoredSchemeConfig(sv.config));
+  // A BOOKED loan's documents: chargeable is enough (2 Dec review I1). A rule added after the loan was booked (I-2
+  // partMonthAfterByDays) must not stop its agreement, slip or receipt; the terms say that rule is not set yet.
+  const terms = schemeConfigForAccrual(parseStoredSchemeConfig(sv.config));
   const language = customer.preferredLanguage as CustomerLanguage;
   // The loan pins the agreement version it was booked with; an older booking without one uses agreementForBooking
   // (recorded on generated_documents.template_version_id either way).

@@ -76,6 +76,22 @@ export interface ExplainIssuesResult {
   summaries: IssueSummary[];
 }
 
+/**
+ * Stage 3b (product owner 2 Dec; controller 3 Dec): which scheme fits an imported loan. No personal data — the Excel
+ * monthly rate, the principal and the company's ready schemes only. A suggestion: never applied, never pre-selected.
+ */
+export interface SuggestSchemeInput {
+  sheetRateBpsPerMonth: number | null;
+  principalPaise: string;
+  schemes: { code: string; name: string; monthlyRateBps: number | null }[];
+}
+export interface SuggestSchemeResult {
+  /** One of the offered codes, or null when none fits. */
+  schemeCode: string | null;
+  reason: string;
+  confidence: number;
+}
+
 /** Who/what the call is for; stored in ai_calls (never the payload). */
 export interface AiCallContext {
   actorStaffId?: string | null;
@@ -88,4 +104,5 @@ export interface AiProvider {
   extractDocument(input: ExtractDocumentInput, ctx?: AiCallContext): Promise<ExtractDocumentResult>;
   suggestColumnMapping(input: SuggestColumnMappingInput, ctx?: AiCallContext): Promise<SuggestColumnMappingResult>;
   explainIssues(input: ExplainIssuesInput, ctx?: AiCallContext): Promise<ExplainIssuesResult>;
+  suggestScheme(input: SuggestSchemeInput, ctx?: AiCallContext): Promise<SuggestSchemeResult>;
 }

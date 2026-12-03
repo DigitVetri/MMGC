@@ -65,6 +65,26 @@ const EXPECTED: Record<Permission, readonly Role[]> = {
   'insurance.manage': ['MD'],
   'insurance.view': ['MD', 'OH', 'ACCOUNTS'],
   'goldPosition.view': ['MD', 'OH', 'ACCOUNTS', 'BANKER', 'COMPLIANCE'],
+  // Stage 3b (plan §2 "Permissions"; spec §2.9). Stage 4 replaced the plan's goldHandback.witness with custody.handover.receive.
+  'payments.post': ['OPERATIONS', 'OH', 'ACCOUNTS'],
+  'payments.reverse.request': ['ACCOUNTS', 'OH'],
+  'payments.backdate.request': ['OPERATIONS', 'OH', 'ACCOUNTS'],
+  'adjustment.request': ['OPERATIONS', 'OH', 'ACCOUNTS'],
+  'credit.refund.request': ['ACCOUNTS', 'OH'],
+  'topup.request': ['OPERATIONS', 'OH'],
+  'partRelease.request': ['OPERATIONS', 'OH'],
+  'closing.request': ['OPERATIONS', 'OH'],
+  'renewal.request': ['OPERATIONS', 'OH'],
+  'purchase.request': ['OPERATIONS', 'OH'],
+  'purchase.approve': ['MD'],
+  'stock.view': ['MD', 'OH', 'ACCOUNTS'],
+  'emiLoan.request': ['OPERATIONS', 'OH'],
+  'vehicle.manage': ['OPERATIONS', 'OH'],
+  'policies.manage': ['MD'],
+  'policies.pause': ['MD'],
+  'policies.report.view': ['MD', 'OH'],
+  'importedLoans.assignScheme': ['MD'],
+  'openingCorrection.request': ['ACCOUNTS', 'MD'],
 };
 
 describe('permission matrix', () => {
@@ -87,6 +107,13 @@ describe('permission matrix', () => {
   });
   it('Stage 4 did not change who needs 2-step sign-in (Q17 is open)', () => {
     expect([...MFA_REQUIRED_ROLES].sort()).toEqual(['ACCOUNTS', 'APPRAISER', 'COMPLIANCE', 'HR_ADMIN', 'IT_ADMIN', 'MD', 'OH']);
+  });
+  it('Stage 3b safeguards: policies and imported-loan schemes are MD-only; a payment reversal is never approved by a role that requests it', () => {
+    for (const p of ['policies.manage', 'policies.pause', 'importedLoans.assignScheme', 'purchase.approve'] as const) expect(EXPECTED[p]).toEqual(['MD']);
+    // PAYMENT_REVERSAL's seeded chain is an MD step: no role that requests a reversal holds requests.approve.md.
+    expect(EXPECTED['payments.reverse.request'].filter((r) => EXPECTED['requests.approve.md'].includes(r))).toEqual([]);
+    // Every 3b request is raised by a person (no system role), and only staff-facing roles take payments.
+    expect(EXPECTED['payments.post']).not.toContain('MD');
   });
   for (const p of PERMISSIONS) {
     for (const r of ROLES) {

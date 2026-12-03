@@ -5,9 +5,9 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import {
-  ALLOCATION_BUCKETS, ANNUAL_TO_DAILY, DAY_COUNT_RULES, EMI_METHODS, FIRST_STUB_CYCLES, INTEREST_BASES, PART_MONTH_APPLIES_ON, PART_MONTH_CHARGES, INTEREST_DUE_CYCLE_KINDS, LOAN_TYPES, MONTHLY_TO_DAILY, MONTH_COUNTING_RULES,
-  PENAL_BASES, PENAL_FROM, PENAL_START_RULES, ROUNDING_MODES, ROUNDING_SCOPES, ROUNDING_TIE_BREAKS, TENURE_UNITS,
-  type LoanType, type SchemeConfigV2Field, type StoredSchemeConfig,
+  ALLOCATION_BUCKETS, ANNUAL_TO_DAILY, DAY_COUNT_RULES, EMI_METHODS, FIRST_STUB_CYCLES, INTEREST_BASES, PART_MONTH_AFTER_BY_DAYS_RULES, PART_MONTH_APPLIES_ON, PART_MONTH_CHARGES, INTEREST_DUE_CYCLE_KINDS, LOAN_TYPES, MONTHLY_TO_DAILY, MONTH_COUNTING_RULES,
+  PENAL_BASES, PENAL_FROM, PENAL_START_RULES, ROUNDING_MODES, ROUNDING_SCOPES, ROUNDING_TIE_BREAKS, TENURE_UNITS, missingSchemeRules,
+  type EmiSchemeConfig, type LoanType, type SchemeConfigV2Field, type StoredSchemeConfig,
 } from '@mmgc/domain';
 import { Alert, Field, Input, Select } from '@mmgc/ui';
 import { SubmitButton } from '@/components/submit-button';
@@ -16,8 +16,10 @@ import { IDLE, type ActionState } from '@/lib/action-state';
 import { ConfirmButton } from '@/components/confirm-button';
 import { addSchemeVersionAction, createSchemeAction, setSchemeActiveAction } from './actions';
 import { ChoiceGroup } from './choice-group';
-import { EMPTY_STATE, buildConfig, editorFieldOf, stateFromStored, visibleFields, type EditorErrors, type EditorState } from './scheme-editor-model';
+import { EMPTY_STATE, buildConfig, editorFieldOf, stateFromStored, visibleFields, withMmgcStandard, type EditorErrors, type EditorState } from './scheme-editor-model';
 import { SchemePreview } from './scheme-preview';
+import { EMPTY_EMI_STATE, buildEmiConfig, emiEditorFieldOf, emiStateFromConfig, type EmiEditorState } from './emi-scheme-model';
+import { EmiSchemeSection } from './emi-scheme-section';
 
 export interface SchemeFormProps {
   mode: 'create' | 'version';
@@ -34,9 +36,12 @@ export interface SchemeFormProps {
   today: string;
   /** Changes when a new version is saved so the fields re-initialise, while the "Saved." message stays. */
   formKey?: string | number;
+  /** Stage 3b (track E): a non-gold scheme's latest EMI settings; `emiNeeded` = saved before EMI settings existed. */
+  emi?: EmiSchemeConfig | null;
+  emiNeeded?: boolean;
 }
 
-export function SchemeForm({ mode, schemeId, nextVersion, loanType: fixedType, config, configError, concerns, purities, today, formKey }: SchemeFormProps) {
+export function SchemeForm({ mode, schemeId, nextVersion, loanType: fixedType, config, configError, concerns, purities, today, formKey, emi, emiNeeded }: SchemeFormProps) {
   const t = useTranslations('schemes');
   const tl = useTranslations('loanTypes');
   const router = useRouter();
@@ -46,13 +51,19 @@ export function SchemeForm({ mode, schemeId, nextVersion, loanType: fixedType, c
   const gold = loanType === 'GOLD';
   const vis = visibleFields(st);
   const built = useMemo(() => buildConfig(st, loanType, purities), [st, loanType, purities]);
+  // Non-gold schemes (track E): the EMI section's own state and config (every EMI rule chosen; nothing preselected).
+  const [emiSt, setEmiSt] = useState<EmiEditorState>(() => (emi ? emiStateFromConfig(emi) : EMPTY_EMI_STATE));
+  const setEmi = <K extends keyof EmiEditorState>(k: K, v: EmiEditorState[K]) => setEmiSt((s) => ({ ...s, [k]: v }));
+  const builtEmi = useMemo(() => buildEmiConfig(emiSt), [emiSt]);
+  const te = useTranslations('emi.scheme');
 
   // Problems found in the browser, shown after the first save attempt; keyed by editor field.
   const [localErrors, setLocalErrors] = useState<EditorErrors | null>(null);
   const prepare = (fd: FormData) => {
-    setLocalErrors(built.errors);
-    if (!built.config) throw new Error(t('fixFields'));
-    fd.set('config', JSON.stringify(built.config));
+    setLocalErrors(gold ? built.errors : builtEmi.errors);
+    const cfg = gold ? built.config : builtEmi.config;
+    if (!cfg) throw new Error(t('fixFields'));
+    fd.set('config', JSON.stringify(cfg));
     fd.set('loanType', loanType);
     if (schemeId) fd.set('schemeId', schemeId);
     // The version this editor shows; the server refuses the save if someone else added one meanwhile.
@@ -67,20 +78,21 @@ export function SchemeForm({ mode, schemeId, nextVersion, loanType: fixedType, c
   }, [created, router]);
 
   // Live re-check once the user has tried to save, so fixed fields clear as they go.
-  const shownLocal = localErrors ? built.errors : null;
+  const shownLocal = localErrors ? (gold ? built.errors : builtEmi.errors) : null;
   const fe: Record<string, string> = {};
   if (clientError && shownLocal) {
-    for (const [k, e] of Object.entries(shownLocal)) fe[k] = 'code' in e ? t(`required.${e.code}`) : e.message;
+    for (const [k, e] of Object.entries(shownLocal)) fe[k] = 'code' in e ? (gold ? t(`required.${e.code}`) : te(`errors.${e.code}`, 'params' in e ? (e.params as Record<string, number> | undefined) : undefined)) : e.message;
   } else if (state.status === 'error' && state.fieldErrors) {
-    for (const [k, m] of Object.entries(state.fieldErrors)) fe[editorFieldOf(k)] ??= m;
+    for (const [k, m] of Object.entries(state.fieldErrors)) fe[gold ? editorFieldOf(k) : emiEditorFieldOf(k)] ??= m;
   }
   const shown = new Set([
     'interestBasis', 'rate', 'dayCount', 'monthlyToDaily', 'annualToDaily', 'partMonth', 'partMonthDays', 'partMonthAppliesOn', 'partMonthCharge',
+    'partMonthAfterByDays',
     'monthCounting', 'minimumDays', 'graceDays', 'penalRate', 'penalBasis', 'penalStart', 'penalFrom', 'dueKind', 'dueDays', 'firstStubCycle',
     'roundingMode', 'roundingTieBreak', 'roundingApplies',
     'allocation', 'tenureUnit', 'tenureCount', 'minAmount', 'maxAmount',
     ...(mode === 'create' ? ['code', 'name', 'concernId'] : []),
-    ...(gold ? ['maxLtv', 'loanPerGramPaise', ...purities.map((p) => `loanPerGramPaise.${p.ppt}`)] : ['emiMethod']),
+    ...(gold ? ['maxLtv', 'loanPerGramPaise', ...purities.map((p) => `loanPerGramPaise.${p.ppt}`)] : Object.keys(EMPTY_EMI_STATE)),
   ]);
   const extra = Object.entries(fe).filter(([k]) => !shown.has(k)).map(([, m]) => m);
   const alertText = [clientError ?? (state.status === 'error' ? state.message : ''), ...extra]
@@ -101,7 +113,9 @@ export function SchemeForm({ mode, schemeId, nextVersion, loanType: fixedType, c
       <Input id={`sc-${k}`} inputMode={numeric ? 'numeric' : 'decimal'} value={st[k]} onChange={(e) => set(k, e.target.value)} />
     </Field>
   );
-  const assumed = config?.assumed ?? [];
+  const assumed = gold ? config?.assumed ?? [] : [];
+  // Rules added after this version was saved (money review, 2 Dec; required, no default): not bookable until chosen.
+  const missing = gold && config && assumed.length === 0 ? missingSchemeRules(config.config) : [];
   const section = 'space-y-4 border-t border-line pt-4';
 
   return (
@@ -121,6 +135,21 @@ export function SchemeForm({ mode, schemeId, nextVersion, loanType: fixedType, c
           </ul>
         </Alert>
       )}
+      {missing.length > 0 && (
+        <Alert tone="warn">
+          <p className="font-medium">{t('missingTitle')}</p>
+          <p className="mt-1">{t('missingBody')}</p>
+          <ul className="mt-1 list-disc pl-5">
+            {missing.map((f: SchemeConfigV2Field) => <li key={f}>{t(`fields.${f}`)}</li>)}
+          </ul>
+        </Alert>
+      )}
+      {!gold && emiNeeded && (
+        <Alert tone="warn">
+          <p className="font-medium">{te('neededTitle')}</p>
+          <p className="mt-1">{te('neededBody')}</p>
+        </Alert>
+      )}
       {mode === 'create' && (
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label={t('code')} htmlFor="sc-code" error={fe.code}><Input id="sc-code" name="code" required /></Field>
@@ -136,6 +165,17 @@ export function SchemeForm({ mode, schemeId, nextVersion, loanType: fixedType, c
         </div>
       )}
 
+      {gold && (
+        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-line bg-sunken p-3">
+          <p className="flex-1 text-sm text-muted">{t('mmgcStandard.hint')}</p>
+          <button type="button" className="min-h-11 rounded-lg border border-line bg-surface px-3 text-sm font-medium hover:bg-navy-soft focus-visible:outline-2 focus-visible:outline-accent"
+            onClick={() => setSt((s) => withMmgcStandard(s))}>
+            {t('mmgcStandard.button')}
+          </button>
+        </div>
+      )}
+      {!gold && <EmiSchemeSection state={emiSt} set={setEmi} errors={fe} today={today} />}
+      {gold && (<>
       <div className={section}>
         <h4 className="text-sm font-semibold">{t('rulesInterest')}</h4>
         {choice('interestBasis', 'interestBasis', INTEREST_BASES, t('fields.interestBasis'))}
@@ -147,6 +187,8 @@ export function SchemeForm({ mode, schemeId, nextVersion, loanType: fixedType, c
         {vis.partMonthDays && text('partMonthDays', t('fields.partMonthDays'), t('hints.partMonthDays'), true)}
         {vis.partMonthAppliesOn && choice('partMonthAppliesOn', 'partMonthAppliesOn', PART_MONTH_APPLIES_ON, t('fields.partMonthAppliesOn'))}
         {vis.partMonthCharge && choice('partMonthCharge', 'partMonthCharge', PART_MONTH_CHARGES, t('fields.partMonthCharge'))}
+        {vis.partMonthAfterByDays && choice('partMonthAfterByDays', 'partMonthAfterByDays', PART_MONTH_AFTER_BY_DAYS_RULES,
+          t('fields.partMonthAfterByDays'), t('hints.partMonthAfterByDays'))}
         {text('minimumDays', t('fields.minimumDays'), t('hints.minimumDays'), true)}
       </div>
 
@@ -226,6 +268,7 @@ export function SchemeForm({ mode, schemeId, nextVersion, loanType: fixedType, c
       </div>
 
       <SchemePreview config={built.config} today={today} />
+      </>)}
 
       {alertText && <Alert tone="danger">{alertText}</Alert>}
       {state.status === 'ok' && state.message && <Alert tone="ok">{state.message}</Alert>}

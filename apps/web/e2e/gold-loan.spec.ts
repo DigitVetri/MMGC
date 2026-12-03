@@ -14,7 +14,8 @@ test('Operations starts a gold loan: customer by CID (never in the URL), complet
   await loginAs(page, E2E.operations);
   await page.goto('/loans/new');
   await expect(page.getByRole('heading', { level: 1, name: 'What does the customer want?' })).toBeVisible();
-  await expect(page.getByText('Top-up')).toBeVisible();
+  // Stage 3b: the nav also has "Top-up eligible" — the start screen's own entry.
+  await expect(page.getByRole('link', { name: 'Top-up', exact: true })).toBeVisible();
   await expect(page.getByText('Stage 5')).toBeVisible();
   await page.getByRole('link', { name: /Gold loan/ }).click();
   // Registering a new customer comes back to the journey (a same-site `next`, never personal data).

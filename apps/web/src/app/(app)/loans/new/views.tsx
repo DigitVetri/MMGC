@@ -7,7 +7,7 @@ import {
   findJourneyCustomer, flaggedLoanCheck, getJourneyAppraisal, goldLoanChecklist, journeyDocumentsOnFile, journeyRateCheck, journeySchemeTerms, listJourneyAppraisals,
   type JourneyAppraisal, type JourneyAppraisalRow,
 } from '@mmgc/lending';
-import { NotFoundError, can } from '@mmgc/platform';
+import { NotFoundError, can, type Actor, type Permission } from '@mmgc/platform';
 import { Alert, Badge, Card, CardBody, CardHeader, buttonClass, cn, type BadgeTone } from '@mmgc/ui';
 import { getRequest, type RequestDetail } from '@mmgc/workflow';
 import { goldLoanAppraisalHref, goldLoanRequestHref, goldLoanResubmitOnHref, loanHref, newLoanHref, registerCustomerForLoanHref } from '@/lib/loan-links';
@@ -20,19 +20,23 @@ import { JourneyStepper } from './journey-stepper';
 
 // ---------- "What does the customer want?" ----------
 
-const LATER: { key: string; icon: LucideIcon; stage: '3b' | '5' }[] = [
-  { key: 'interestPayment', icon: Wallet, stage: '3b' },
-  { key: 'topUp', icon: Banknote, stage: '3b' },
-  { key: 'partRelease', icon: Unlock, stage: '3b' },
-  { key: 'closure', icon: Scale, stage: '3b' },
-  { key: 'renewal', icon: RefreshCw, stage: '3b' },
-  { key: 'goldPurchase', icon: ShoppingBag, stage: '3b' },
-  { key: 'vehicleLoan', icon: Bike, stage: '3b' },
+/** Stage 3b services (contracts: links to each track's screen, placeholders until the track lands). */
+const NOW: { key: string; icon: LucideIcon; href: string; permission: Permission }[] = [
+  { key: 'interestPayment', icon: Wallet, href: '/payments', permission: 'payments.post' },
+  { key: 'topUp', icon: Banknote, href: '/loans/top-up', permission: 'topup.request' },
+  { key: 'partRelease', icon: Unlock, href: '/loans/part-release', permission: 'partRelease.request' },
+  { key: 'closure', icon: Scale, href: '/loans/close', permission: 'closing.request' },
+  { key: 'renewal', icon: RefreshCw, href: '/loans/renewals-due', permission: 'renewal.request' },
+  { key: 'goldPurchase', icon: ShoppingBag, href: '/purchases/new', permission: 'purchase.request' },
+  { key: 'vehicleLoan', icon: Bike, href: '/loans/new/emi', permission: 'emiLoan.request' },
+];
+const LATER: { key: string; icon: LucideIcon; stage: '5' }[] = [
   { key: 'takeover', icon: ArrowLeftRight, stage: '5' },
 ];
 
-export async function ServicePicker() {
+export async function ServicePicker({ actor }: { actor: Actor }) {
   const t = await getTranslations('goldLoan');
+  const now = NOW.filter((s) => can(actor, s.permission));
   return (
     <div className="space-y-4">
       <Link
@@ -45,6 +49,21 @@ export async function ServicePicker() {
           <span className="block text-sm text-muted">{t('services.goldLoanBody')}</span>
         </span>
       </Link>
+      {now.length > 0 && (
+        <section aria-labelledby="now-services">
+          <h2 id="now-services" className="mb-2 text-sm font-medium text-muted">{t('services.nowTitle')}</h2>
+          <ul className="grid gap-2 sm:grid-cols-2">
+            {now.map(({ key, icon: Icon, href }) => (
+              <li key={key}>
+                <Link href={href} className="flex min-h-14 items-center gap-3 rounded-lg border border-line bg-surface px-3 py-2 hover:bg-navy-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+                  <Icon className="size-5 shrink-0 text-navy" aria-hidden />
+                  <span className="flex-1 text-sm text-ink">{t(`services.${key}`)}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <section aria-labelledby="later-services">
         <h2 id="later-services" className="mb-2 text-sm font-medium text-muted">{t('services.laterTitle')}</h2>
         <ul className="grid gap-2 sm:grid-cols-2">

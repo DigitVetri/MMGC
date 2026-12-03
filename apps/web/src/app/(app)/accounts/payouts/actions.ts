@@ -4,7 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { getTranslations } from 'next-intl/server';
 import {
-  BRANCH_CASH, attachPayoutProof, cancelPayout, checkPayout, ensurePayoutCashAccount, generateLoanDocuments, preparePayout,
+  BRANCH_CASH, attachPayoutProof, cancelPayout, checkPayout, ensurePayoutCashAccount, generateLoanDocuments, payoutPurposeOfRequest, preparePayout,
 } from '@mmgc/lending';
 import type { ActionState } from '@/lib/action-state';
 import { gatedAction, str, strs } from '@/server/action';
@@ -17,10 +17,12 @@ export async function preparePayoutAction(_p: ActionState, fd: FormData): Promis
     // The branch's cash account is created here, when the first cash payout is prepared (never on a page load).
     let sourceAccountId = str(fd, mode === 'CASH' ? 'sourceCash' : 'sourceBank');
     if (mode === 'CASH' && sourceAccountId === BRANCH_CASH) sourceAccountId = (await ensurePayoutCashAccount(db, u.actor, str(fd, 'requestId'))).id;
+    // The purpose is the request type's (registry): LOAN_DISBURSAL, TOPUP, GOLD_PURCHASE or REFUND (Stage 3b).
+    const purpose = await payoutPurposeOfRequest(db, str(fd, 'requestId'));
     await preparePayout(db, u.actor, {
       requestId: str(fd, 'requestId'),
       expectedVersion: str(fd, 'expectedVersion'),
-      purpose: 'LOAN_DISBURSAL',
+      purpose: purpose ?? 'LOAN_DISBURSAL',
       mode,
       sourceAccountId,
       reference: str(fd, 'reference') || null,
@@ -38,9 +40,18 @@ export async function preparePayoutAction(_p: ActionState, fd: FormData): Promis
 export async function checkPayoutAction(_p: ActionState, fd: FormData): Promise<ActionState> {
   return gatedAction({ permission: 'payout.check', idempotency: { form: fd, action: 'payout.check' } }, async (u, db, ctx) => {
     const lotPhotos = strs(fd, 'referencePhotoKeys');
-    const booked = await checkPayout(db, u.actor, {
+    const done = await checkPayout(db, u.actor, {
       payoutId: str(fd, 'payoutId'), expectedVersion: str(fd, 'expectedVersion'), ...(lotPhotos.length ? { referencePhotoKeys: lotPhotos } : {}),
     });
+    // Stage 3b: a payout completes per its purpose (dispatcher); this screen's after-commit PDFs and message are the
+    // gold loan's — the 3b kinds go to their own outbox (document_jobs) and the plain "paid" message.
+    if (done.kind !== 'GOLD_LOAN_BOOKED') {
+      revalidatePath(PATH);
+      revalidatePath('/');
+      revalidatePath('/accounts/ledger');
+      redirect(`${PATH}?paid=1`);
+    }
+    const booked = done;
     // D-7 / E: the PDFs right after the commit, so the checker sees them at once. Optional here: the booking wrote the
     // loan's outbox row, and the worker's loan-documents job generates (and retries) whatever this run does not.
     ctx.afterCommit({ name: 'loan.documents', run: async (pool) => { await generateLoanDocuments(pool, u.actor, booked.loanId); } });

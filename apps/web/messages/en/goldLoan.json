@@ -2,7 +2,7 @@
   "title": "Loans",
   "subtitle": "Find a loan, or start a new one.",
   "newTitle": "What does the customer want?",
-  "newSubtitle": "Choose the service. Gold loans can be started now; the others come in later stages.",
+  "newSubtitle": "Choose the service.",
   "journeyTitle": "New gold loan",
   "detailTitle": "Loan",
   "actionItems": {},
@@ -37,7 +37,8 @@
     "renewal": "Renewal",
     "goldPurchase": "Gold purchase",
     "vehicleLoan": "Bike, car or personal loan",
-    "takeover": "Takeover from another lender"
+    "takeover": "Takeover from another lender",
+    "nowTitle": "Other services"
   },
   "notFound": {
     "request": "This request was not found, or it is not in your branch.",
@@ -297,7 +298,10 @@
       "INTEREST": "Interest",
       "PENAL": "Penal interest",
       "MINIMUM_DAYS": "Minimum days",
-      "ROUNDING": "Rounding (included in interest)"
+      "ROUNDING": "Rounding (included in interest)",
+      "PAYMENT": "Paid",
+      "ADJUSTMENT": "Adjustment (customer credit or a correction)",
+      "TOP_UP_DEDUCTION": "Taken from the top-up"
     },
     "linePeriod": "{from} to {to} ({days, plural, one {# day} other {# days}})",
     "lineBase": "on {base}",
@@ -356,6 +360,13 @@
         "followByAsWritten": "Follow by (as written)",
         "supportAsWritten": "Support by (as written)"
       }
+    },
+    "emi": {
+      "principal": "Principal still to repay",
+      "interest": "Interest due",
+      "charges": "Charges due (late, bounce)",
+      "dueNow": "Due now",
+      "total": "Total owed (all principal, with interest and charges due)"
     }
   },
   "rules": {
@@ -418,7 +429,9 @@
     "CLOSING_ONLY": "only when the loan is closed",
     "ANY_SETTLEMENT": "on every statement and payment",
     "OWN_CYCLE": "the first part month falls due at its own month end",
-    "FOLD_INTO_NEXT": "the first part month is added to the next month"
+    "FOLD_INTO_NEXT": "the first part month is added to the next month",
+    "MONTH_COSTS_ONE_MONTH": "after days charged by day, the month still costs one month",
+    "DAYS_KEPT_PLUS_MONTHLY_SHARE": "after days charged by day, the rest at the monthly rate by day"
   },
   "lotStatus": {
     "UNDER_LOAN": "Under loan",
@@ -452,7 +465,9 @@
     "WAIVER": "Waiver",
     "ADJUSTMENT_IN": "Adjustment (added)",
     "ADJUSTMENT_OUT": "Adjustment (taken off)",
-    "CLOSURE": "Closed"
+    "CLOSURE": "Closed",
+    "REVERSAL": "Reversal",
+    "FEE_CHARGE": "Charge"
   },
   "documentTypes": {
     "LOAN_AGREEMENT": "Loan agreement",
@@ -467,7 +482,16 @@
     "VOTER_ID": "Voter ID",
     "DRIVING_LICENCE": "Driving licence",
     "PASSPORT": "Passport",
-    "OTHER": "Other document"
+    "OTHER": "Other document",
+    "PAYMENT_RECEIPT": "Payment receipt",
+    "CLOSURE_SLIP": "Closure slip",
+    "TOPUP_ADDENDUM": "Top-up addendum",
+    "PART_RELEASE_SLIP": "Part-release slip",
+    "PURCHASE_CONSENT": "Purchase consent form",
+    "PURCHASE_SLIP": "Purchase slip",
+    "FORECLOSURE_QUOTE": "Foreclosure quote",
+    "VEHICLE_RC": "Vehicle RC",
+    "VEHICLE_INSURANCE": "Vehicle insurance"
   },
   "resubmitOn": {
     "title": "Which appraisal",

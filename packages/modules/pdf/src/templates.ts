@@ -4,13 +4,18 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { and, asc, desc, documentTemplateVersions, eq, isUniqueViolation, staff, type DbOrTx } from '@mmgc/db';
 import {
-  TEMPLATE_KINDS, TEMPLATE_LANGUAGES, TEMPLATE_PLACEHOLDERS_3A, isUuid, templateBodySchema, templatePlaceholders,
+  ALL_TEMPLATE_PLACEHOLDERS, REQUIRED_AGREEMENT_PLACEHOLDERS, REQUIRED_TEMPLATE_PLACEHOLDERS_3B, TEMPLATE_KINDS, TEMPLATE_LANGUAGES,
+  TEMPLATE_PLACEHOLDERS_3A, TEMPLATE_PLACEHOLDERS_3B, isUuid, missingAgreementPlaceholders, templateBodySchema, templatePlaceholders,
   type CustomerLanguage, type TemplateKind,
 } from '@mmgc/domain';
 import { ConflictError, StaleEditError, ValidationError, assertCan, getSetting, parseInput, recordAudit, type Actor } from '@mmgc/platform';
 import { mmgcLogoPng } from './layout';
 import { renderAgreement } from './render';
 import { sampleAgreementData } from './sample';
+import { previewClosureSlip } from './render-closing';
+import { previewPurchaseConsent } from './render-purchase';
+import { previewPaymentReceipt } from './render-receipt';
+import { previewTopUpAddendum } from './render-topup';
 import type { Branding, TemplateVersionRow } from './types';
 
 const columns = {
@@ -40,8 +45,28 @@ export async function currentTemplate(db: DbOrTx, kind: TemplateKind, language: 
   return null;
 }
 
-/** Decision Q4 (30 Nov 2026): no loan is booked with a draft agreement. */
-export const NO_FINAL_AGREEMENT_MESSAGE = 'The MD must publish a final loan agreement first.';
+/**
+ * The MD's latest FINAL version of `kind` in the customer's language, else the latest FINAL in English; null when there is
+ * none. Final review P-I6: a newer DRAFT never hides a FINAL (currentTemplate returns the highest version, drafts
+ * included), and a Tamil draft never hides the English FINAL. Render with the row's own `language`.
+ */
+export async function latestFinalTemplate(db: DbOrTx, kind: TemplateKind, language: CustomerLanguage): Promise<TemplateVersionRow | null> {
+  for (const lang of language === 'en' ? (['en'] as const) : ([language, 'en'] as const)) {
+    const [row] = await selectRows(db)
+      .where(and(eq(documentTemplateVersions.kind, kind), eq(documentTemplateVersions.language, lang), eq(documentTemplateVersions.isDraft, false)))
+      .orderBy(desc(documentTemplateVersions.version))
+      .limit(1);
+    if (row) return row;
+  }
+  return null;
+}
+
+/**
+ * Decision Q4 (30 Nov 2026): no loan is booked with a draft agreement. Decision 6.2 (provisional answers, 1 Dec 2026): nor with
+ * one that lacks the customer name, loan number, amount and jewel list (and the scheme terms).
+ */
+export const NO_FINAL_AGREEMENT_MESSAGE =
+  'The MD must publish a final loan agreement first, with the customer name, loan number, amount, jewel list and scheme terms.';
 
 /**
  * The agreement version a NEW loan pins (booking, and the fallback for an older loan without a pinned version) —
@@ -49,6 +74,8 @@ export const NO_FINAL_AGREEMENT_MESSAGE = 'The MD must publish a final loan agre
  *   1. the latest FINAL version in the customer's language;
  *   2. else the latest FINAL version in English;
  *   3. else null: booking is refused (NO_FINAL_AGREEMENT_MESSAGE). Drafts are for Preview only.
+ * Decision 6.2: when the latest FINAL version (in that order) lacks a required placeholder (a version published before
+ * the rule), the answer is null too — the MD must publish a complete one; an older version is never used instead.
  */
 export async function agreementForBooking(db: DbOrTx, language: CustomerLanguage): Promise<TemplateVersionRow | null> {
   for (const lang of language === 'en' ? (['en'] as const) : ([language, 'en'] as const)) {
@@ -56,7 +83,7 @@ export async function agreementForBooking(db: DbOrTx, language: CustomerLanguage
       .where(and(eq(documentTemplateVersions.kind, 'LOAN_AGREEMENT'), eq(documentTemplateVersions.language, lang), eq(documentTemplateVersions.isDraft, false)))
       .orderBy(desc(documentTemplateVersions.version))
       .limit(1);
-    if (row) return row;
+    if (row) return missingAgreementPlaceholders(row.body).length === 0 ? row : null;
   }
   return null;
 }
@@ -76,17 +103,30 @@ export async function listTemplateVersions(db: DbOrTx, actor: Actor, kind: Templ
     .orderBy(asc(documentTemplateVersions.language), desc(documentTemplateVersions.version));
 }
 
-/** Kinds whose wording an MD edits. The appraisal slip and payout receipt have a fixed layout (renderAppraisalSlip/Receipt). */
-export const EDITABLE_TEMPLATE_KINDS = ['LOAN_AGREEMENT'] as const satisfies readonly TemplateKind[];
+/**
+ * Kinds whose wording an MD edits. The appraisal slip, payout receipt, part-release slip and foreclosure quote have a
+ * fixed layout. Stage 3b's MD-worded kinds (receipt, closure slip, top-up addendum, purchase consent form, purchase
+ * slip) preview through their track's renderer (render-*.ts).
+ */
+export const EDITABLE_TEMPLATE_KINDS = [
+  'LOAN_AGREEMENT', 'PAYMENT_RECEIPT', 'CLOSURE_SLIP', 'TOPUP_ADDENDUM', 'PURCHASE_CONSENT', 'PURCHASE_SLIP',
+] as const satisfies readonly TemplateKind[];
+type EditableKind = (typeof EDITABLE_TEMPLATE_KINDS)[number];
 
 /** Placeholders each editable kind may use (the agreement is rendered from the loan, so payout details are not available). */
-export const TEMPLATE_PLACEHOLDERS_BY_KIND: Record<(typeof EDITABLE_TEMPLATE_KINDS)[number], readonly string[]> = {
+export const TEMPLATE_PLACEHOLDERS_BY_KIND: Record<EditableKind, readonly string[]> = {
   LOAN_AGREEMENT: TEMPLATE_PLACEHOLDERS_3A.filter((p) => p !== 'payoutMode' && p !== 'payoutReference'),
+  ...TEMPLATE_PLACEHOLDERS_3B,
 };
 
-/** Placeholders a kind must contain: the agreement states every scheme rule the loan is charged by. */
-export const REQUIRED_PLACEHOLDERS: Record<(typeof EDITABLE_TEMPLATE_KINDS)[number], readonly string[]> = {
-  LOAN_AGREEMENT: ['schemeTerms'],
+/**
+ * Placeholders a kind must contain: the agreement states every scheme rule the loan is charged by and (decision 6.2)
+ * the customer name, loan number, amount and jewel list; the purchase consent form shows the jewels, weight, rate,
+ * deductions and net (spec §1 decision).
+ */
+export const REQUIRED_PLACEHOLDERS: Record<EditableKind, readonly string[]> = {
+  LOAN_AGREEMENT: REQUIRED_AGREEMENT_PLACEHOLDERS,
+  ...REQUIRED_TEMPLATE_PLACEHOLDERS_3B,
 };
 
 const isEditable = (k: TemplateKind): k is (typeof EDITABLE_TEMPLATE_KINDS)[number] => (EDITABLE_TEMPLATE_KINDS as readonly string[]).includes(k);
@@ -96,16 +136,21 @@ export function validateTemplateBody(kind: TemplateKind, body: string): string {
   const bad = (message: string): never => {
     throw new ValidationError(message, { body: message });
   };
-  if (!isEditable(kind)) bad('The appraisal slip and payout receipt have a fixed layout. Only the loan agreement wording can be changed.');
-  const allowed = TEMPLATE_PLACEHOLDERS_BY_KIND[kind as (typeof EDITABLE_TEMPLATE_KINDS)[number]];
-  const unknown = templatePlaceholders(body).filter((p) => !(TEMPLATE_PLACEHOLDERS_3A as readonly string[]).includes(p));
+  if (!isEditable(kind)) bad('This document has a fixed layout. Its wording cannot be changed.');
+  const allowed = TEMPLATE_PLACEHOLDERS_BY_KIND[kind as EditableKind];
+  const unknown = templatePlaceholders(body).filter((p) => !ALL_TEMPLATE_PLACEHOLDERS.includes(p));
   if (unknown.length) bad(`Unknown placeholder ${unknown.map((p) => `{{${p}}}`).join(', ')}. Use only the listed placeholders.`);
+  const what = kind === 'LOAN_AGREEMENT' ? 'the loan agreement' : 'this document';
   const notHere = templatePlaceholders(body).filter((p) => !allowed.includes(p));
-  if (notHere.length) bad(`${notHere.map((p) => `{{${p}}}`).join(', ')} cannot be used in the loan agreement. Use only the listed placeholders.`);
+  if (notHere.length) bad(`${notHere.map((p) => `{{${p}}}`).join(', ')} cannot be used in ${what}. Use only the listed placeholders.`);
   const parsed = templateBodySchema.safeParse(body);
   if (!parsed.success) bad(parsed.error.issues[0]?.message ?? 'Please check the template.');
-  const missing = REQUIRED_PLACEHOLDERS[kind as (typeof EDITABLE_TEMPLATE_KINDS)[number]].filter((p) => !templatePlaceholders(body).includes(p));
-  if (missing.length) bad(`The agreement must include ${missing.map((p) => `{{${p}}}`).join(', ')}, so it states every interest rule the loan is charged by.`);
+  const missing = REQUIRED_PLACEHOLDERS[kind as EditableKind].filter((p) => !templatePlaceholders(body).includes(p));
+  if (missing.length) {
+    bad(kind === 'LOAN_AGREEMENT'
+      ? `The agreement must include ${missing.map((p) => `{{${p}}}`).join(', ')}: the customer name, loan number, amount, jewel list and every interest rule the loan is charged by.`
+      : `${what[0]!.toUpperCase()}${what.slice(1)} must include ${missing.map((p) => `{{${p}}}`).join(', ')}.`);
+  }
   return parsed.data!;
 }
 
@@ -182,5 +227,12 @@ export async function previewTemplate(db: DbOrTx, actor: Actor, input: unknown):
     id: '00000000-0000-0000-0000-000000000000', kind: i.kind, language: i.language, version: 0, body, isDraft: true, note: null,
     createdByName: null, createdAt: new Date(0),
   };
-  return renderAgreement(sampleAgreementData(), template, { language: i.language, draft: true, branding: await loadBranding(db) });
+  const opts = { language: i.language, draft: true, branding: await loadBranding(db) };
+  switch (i.kind) {
+    case 'PAYMENT_RECEIPT': return previewPaymentReceipt(template, opts);
+    case 'CLOSURE_SLIP': return previewClosureSlip(template, opts);
+    case 'TOPUP_ADDENDUM': return previewTopUpAddendum(template, opts);
+    case 'PURCHASE_CONSENT': case 'PURCHASE_SLIP': return previewPurchaseConsent(template, opts);
+    default: return renderAgreement(sampleAgreementData(), template, opts);
+  }
 }

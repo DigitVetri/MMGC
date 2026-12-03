@@ -65,6 +65,26 @@ export const PERMISSIONS = [
   'insurance.manage',
   'insurance.view',
   'goldPosition.view',
+  // Stage 3b (plan §2 "Permissions"; spec §2.9).
+  'payments.post',
+  'payments.reverse.request',
+  'payments.backdate.request',
+  'adjustment.request',
+  'credit.refund.request',
+  'topup.request',
+  'partRelease.request',
+  'closing.request',
+  'renewal.request',
+  'purchase.request',
+  'purchase.approve',
+  'stock.view',
+  'emiLoan.request',
+  'vehicle.manage',
+  'policies.manage',
+  'policies.pause',
+  'policies.report.view',
+  'importedLoans.assignScheme',
+  'openingCorrection.request',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -168,6 +188,46 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   'insurance.manage': ['MD'],
   'insurance.view': ['MD', 'OH', 'ACCOUNTS'],
   'goldPosition.view': ['MD', 'OH', 'ACCOUNTS', 'BANKER', 'COMPLIANCE'],
+  // ---- Stage 3b (plan §2; role lists are the plan's proposals, controller-confirmed with the contract). Approval steps of
+  // the 3b chains use the 3a step permissions (requests.check / approve.oh / approve.md / payout.*). ----
+  /** Take a counter payment on any loan (cash / UPI with UTR / bank with reference). */
+  'payments.post': ['OPERATIONS', 'OH', 'ACCOUNTS'],
+  /** Ask for a payment to be reversed (PAYMENT_REVERSAL; an MD approves — never one's own). */
+  'payments.reverse.request': ['ACCOUNTS', 'OH'],
+  /** Ask to date a payment before today (PAYMENT_BACKDATE; the OH approves). */
+  'payments.backdate.request': ['OPERATIONS', 'OH', 'ACCOUNTS'],
+  /** Ask to apply a customer's credit to a loan (CREDIT_ADJUSTMENT). */
+  'adjustment.request': ['OPERATIONS', 'OH', 'ACCOUNTS'],
+  /** Ask to refund a customer's credit (CREDIT_REFUND → two-person payout). */
+  'credit.refund.request': ['ACCOUNTS', 'OH'],
+  'topup.request': ['OPERATIONS', 'OH'],
+  'partRelease.request': ['OPERATIONS', 'OH'],
+  /** Close a loan at the counter (no chain — open question C-1). */
+  'closing.request': ['OPERATIONS', 'OH'],
+  'renewal.request': ['OPERATIONS', 'OH'],
+  /** Start a gold purchase, upload / confirm the consent (two different people) and submit it. */
+  'purchase.request': ['OPERATIONS', 'OH'],
+  /** Spec §2.9: the MDs approve purchases (the seeded chain's MD step requires requests.approve.md; D-3 open). */
+  'purchase.approve': ['MD'],
+  /** The stock list (gold bought, for sale). */
+  'stock.view': ['MD', 'OH', 'ACCOUNTS'],
+  /** Raise a non-gold EMI loan (unsecured / bike / car). */
+  'emiLoan.request': ['OPERATIONS', 'OH'],
+  /** Record and change a vehicle (status changes are audited). */
+  'vehicle.manage': ['OPERATIONS', 'OH'],
+  /** Create or change an auto-approval policy (new version, reason, audited). */
+  'policies.manage': ['MD'],
+  /** Pause a policy at once (any MD). */
+  'policies.pause': ['MD'],
+  /** The daily auto-approval report. */
+  'policies.report.view': ['MD', 'OH'],
+  /** Assign a scheme to an imported loan (3a money M-1; one MD assigns it and it applies at once — PO 3 Dec). */
+  'importedLoans.assignScheme': ['MD'],
+  /**
+   * Ask to correct an imported loan's opening balance (OPENING_CORRECTION; an MD other than the raiser approves). Product
+   * owner 2 Dec 2026, placeholder until MMGC answers (client sheet Stage 3 Q46).
+   */
+  'openingCorrection.request': ['ACCOUNTS', 'MD'],
 };
 
 export interface Actor {

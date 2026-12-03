@@ -5,7 +5,7 @@ import {
   actionItems, and, appraisals, isNull, loanDocumentJobs, sql, concerns, customers, documentTemplateVersions, documents, eq, generatedDocuments, jewels, ledgerAccounts, ledgerEntries, ledgerTransactions, loans,
   payouts, requests,
 } from '@mmgc/db';
-import { createTestDb, insertTestGoldLot, insertTestScheme, type TestDb } from '@mmgc/db/testing';
+import { TEST_SCHEME_CONFIG_V2, createTestDb, insertTestGoldLot, insertTestScheme, type TestDb } from '@mmgc/db/testing';
 import { DEFAULT_GOLD_LOAN_CHAIN_VERSION } from '@mmgc/domain';
 import { currentTemplate } from '@mmgc/pdf';
 import { ALL_BRANCH_ROLES, ForbiddenError, ValidationError, filesBucket, rolesWith, getObjectBytes, putObject, s3FromEnv, ensureBucket } from '@mmgc/platform';
@@ -70,9 +70,15 @@ interface BookedLoanOptions {
   /** Per jewel line: 'missing' = a photo key with no stored object; 'corrupt' = stored bytes that are not an image. */
   photo?: Partial<Record<1 | 2, 'missing' | 'corrupt'>>;
   agreementTemplateId?: string;
+  /**
+   * Books under this scheme version with the loan guards off for that one insert — a loan booked before a rule was added
+   * to its version (2 Dec review I1), which the DB now refuses to book.
+   */
+  bookedBeforeRule?: { schemeId: string; schemeVersion: number };
 }
 async function bookedLoan(opts: BookedLoanOptions = {}) {
   const n = ++seq;
+  const sch = opts.bookedBeforeRule ?? scheme;
   const [a] = await t.db.insert(appraisals).values({ customerId, branchId, appraiserStaffId: appraiser.id }).returning();
   const s3 = s3FromEnv();
   await ensureBucket(s3, filesBucket());
@@ -94,7 +100,7 @@ async function bookedLoan(opts: BookedLoanOptions = {}) {
   }
   const eligibility = opts.eligibility !== undefined ? opts.eligibility : {
     schemes: [{
-      schemeId: scheme.schemeId, schemeVersion: scheme.schemeVersion, code: 'T', name: 'Test scheme', eligible: true, reasons: [],
+      schemeId: sch.schemeId, schemeVersion: sch.schemeVersion, code: 'T', name: 'Test scheme', eligible: true, reasons: [],
       eligiblePaise: '27200000', ltvBps: 6944, maxLtvBps: 7500, rateBps: 300, interestBasis: 'MONTHLY_RATE',
     }],
     bestFitRule: null, bestFit: null,
@@ -111,10 +117,12 @@ async function bookedLoan(opts: BookedLoanOptions = {}) {
   }, {
     holderStaffId: acc2.id,
     alsoInTx: async (tx, l) => {
+      if (opts.bookedBeforeRule) await tx.execute(sql`SET LOCAL session_replication_role = replica`);
       [loan] = await tx.insert(loans).values({
-        customerId, concernId, type: 'GOLD', subHead: `GRC GL/${String(n).padStart(4, '0')}`, principalPaise: 1_500_000n, source: 'NATIVE', ...scheme,
+        customerId, concernId, type: 'GOLD', subHead: `GRC GL/${String(n).padStart(4, '0')}`, principalPaise: 1_500_000n, source: 'NATIVE', ...sch,
         loanDate: '2026-11-28', appraisalId: a!.id, goldLotId: l.id, agreementTemplateId: opts.agreementTemplateId ?? agreementV2, createdBy: acc2.id,
       }).returning();
+      if (opts.bookedBeforeRule) await tx.execute(sql`SET LOCAL session_replication_role = origin`);
     },
   });
   if (opts.paid !== false) {
@@ -203,6 +211,18 @@ describe('generateLoanDocuments', () => {
     expect(receiptText).not.toContain(b.payoutId!);
     const [rLink] = await t.db.select().from(generatedDocuments).where(eq(generatedDocuments.documentId, r.receiptDocumentId));
     expect(rLink).toMatchObject({ kind: 'PAYOUT_RECEIPT', payoutId: b.payoutId });
+  });
+
+  it('2 Dec review I1: a loan booked under a version that predates the I-2 rule still gets its documents; the agreement says the rule is not set', async () => {
+    const before2Dec = await insertTestScheme(t.db, concernId, {
+      ...TEST_SCHEME_CONFIG_V2, partMonthAsFull: { thresholdDays: 15 }, partMonthAppliesOn: 'CLOSING_ONLY', partMonthCharge: 'ONE_MONTH_AT_MONTHLY_RATE',
+      partMonthAfterByDays: null,
+    });
+    const b = await bookedLoan({ bookedBeforeRule: before2Dec });
+    const r = await generateLoanDocuments(t.db, acc2.actor, b.loanId);
+    const text = await pdfText((await fileOf(r.agreementDocumentId)).bytes);
+    expect(text).toContain('only when the loan is closed');
+    expect(text).toContain('is not set in this scheme yet');
   });
 
   it('renders and stores every PDF before its first audit row (the audit-chain lock is free during storage writes)', async () => {

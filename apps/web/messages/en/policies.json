@@ -1,0 +1,190 @@
+{
+  "title": "Auto-approval policies",
+  "subtitle": "Rules that approve routine requests on their own. MMGC starts with none; any MD can pause one at once.",
+  "reportTitle": "Auto-approval report",
+  "reportSubtitle": "Requests approved or routed by a policy, day by day.",
+  "settings": {
+    "title": "Auto-approval report",
+    "desc": "When the daily report is sent to the OH and every MD.",
+    "time": "Send the report at (India time)",
+    "placeholder": "08:00 is a placeholder until MMGC chooses the time.",
+    "reason": "Why change it",
+    "link": "Open the auto-approval policies"
+  },
+  "actionItems": {
+    "dailyReport": "Auto-approval report for {date}: {count, plural, =0 {no requests} one {# request} other {# requests}} approved or routed by a policy."
+  },
+  "safeguards": "Only an MD can create or change a policy; every change is kept as a new version with who, when and why. Any MD can pause any policy at once. A policy never moves gold, and money is always released by Accounts with a second person checking.",
+  "none": "There are no auto-approval policies yet, so people approve every request. Add one below when the MDs are ready.",
+  "types": {
+    "TOP_UP": "Top-up",
+    "RENEWAL": "Renewal",
+    "REPEAT_CUSTOMER_GOLD_LOAN": "Repeat customer’s gold loan",
+    "INTEREST_UPI_POSTING": "Interest paid by UPI"
+  },
+  "typeHelp": {
+    "TOP_UP": "Approves a top-up when every condition is met. Accounts still prepare the payout and a second person checks it.",
+    "RENEWAL": "Approves a renewal on the same gold when every condition is met.",
+    "REPEAT_CUSTOMER_GOLD_LOAN": "Sends the MD’s approval step to the OH, who still decides. It never approves a loan by itself.",
+    "INTEREST_UPI_POSTING": "Needs the payment gateway (Stage 11). It cannot be set up yet."
+  },
+  "status": {
+    "ACTIVE": "Active",
+    "PAUSED": "Paused"
+  },
+  "summary": {
+    "TOP_UP": "KYC verified · no overdue interest in the last {months, plural, one {# month} other {# months}} · loan-to-value after the top-up below {ltv} · amount below {amount}",
+    "RENEWAL": "Same gold · clean repayment over the last {months, plural, one {# month} other {# months}} · loan-to-value below {ltv}",
+    "REPEAT_CUSTOMER_GOLD_LOAN": "At least {loans, plural, one {# earlier loan} other {# earlier loans}} closed · amount below {amount} · loan-to-value below {ltv}",
+    "INTEREST_UPI_POSTING": "Waits for the payment gateway (Stage 11)"
+  },
+  "list": {
+    "title": "Policies",
+    "caption": "Auto-approval policies and their current version",
+    "code": "Policy",
+    "type": "Kind",
+    "conditions": "Approves when",
+    "status": "Status",
+    "version": "Version",
+    "changed": "Last change",
+    "versionLabel": "Version {version}",
+    "changedBy": "{name}, {date}"
+  },
+  "versions": {
+    "title": "Versions of {code}",
+    "row": "Version {version} · {status} · {name}, {date}",
+    "reason": "Why: {reason}"
+  },
+  "editor": {
+    "newTitle": "New policy",
+    "editTitle": "Change {code}",
+    "newDesc": "Every number is set by the MDs; nothing is filled in for you. A new policy is active as soon as it is saved.",
+    "editDesc": "Saving makes a new version. The old version is kept. A paused policy stays paused until an MD resumes it.",
+    "type": "Kind of policy",
+    "typeUnavailable": "{type} (needs the payment gateway, Stage 11)",
+    "code": "Policy code",
+    "codeHint": "Capital letters, digits and _ , e.g. SMALL_TOPUP. It cannot be changed later.",
+    "kyc": "The customer’s KYC must be verified (always part of this policy).",
+    "sameGold": "The renewal must be on the same gold (always part of this policy).",
+    "noOverdueMonths": "No overdue interest in the last … months",
+    "cleanHistoryMonths": "Clean repayment over the last … months",
+    "monthsHint": "Whole months, 1 to 120. A loan younger than this is not counted as clean.",
+    "ltvPercent": "Loan-to-value below … %",
+    "ltvAfterPercent": "Loan-to-value after the top-up below … %",
+    "ltvHint": "An explicit percentage, e.g. 70.",
+    "amountRupees": "Amount below ₹",
+    "amountHint": "In rupees, e.g. 50000.",
+    "minClosedLoans": "At least … earlier loans closed",
+    "minClosedLoansHint": "Counted across every MMGC company.",
+    "reason": "Why this policy (or this change)",
+    "save": "Save the policy",
+    "saveConfirm": "Yes, save it",
+    "saveChange": "Save as a new version",
+    "saveChangeConfirm": "Yes, save the new version",
+    "created": "Saved. {code} is active from now (version {version}).",
+    "saved": "Saved as version {version}.",
+    "cancel": "Cancel",
+    "required": "Enter a value",
+    "wholeNumber": "Use a whole number",
+    "percent": "Enter a percentage like 70 or 62.5",
+    "rupees": "Enter rupees like 50000 or 49,999.50",
+    "fixFields": "Please correct the highlighted fields."
+  },
+  "preview": {
+    "button": "Show what this would have done in the last 30 days",
+    "title": "The last 30 days with these numbers",
+    "summary": "{from} to {to}: {matched} of {considered, plural, one {# request} other {# requests}} would have matched ({amount}).",
+    "summaryRoute": "{from} to {to}: {matched} of {considered, plural, one {# request} other {# requests}} would have gone to the OH instead of the MD (when the MD step applies).",
+    "truncated": "Only the newest {max} requests were read.",
+    "none": "No requests of this kind were raised in the last 30 days.",
+    "note": "Read-only: nothing is approved. KYC and closed loans are read as they are today; each loan’s repayment as on the day the request was raised.",
+    "caption": "Requests of the last 30 days checked against these numbers",
+    "ref": "Request",
+    "raised": "Raised",
+    "amount": "Amount",
+    "result": "Result",
+    "matched": "Would match",
+    "notMatched": "Would go to people",
+    "unreadable": "Could not be read",
+    "failed": "Not met: {conditions}"
+  },
+  "pause": {
+    "button": "Pause",
+    "confirm": "Yes, pause {code} now",
+    "reason": "Why pause it",
+    "done": "Paused. From now on people approve these requests.",
+    "resume": "Resume",
+    "resumeConfirm": "Yes, resume {code}",
+    "resumeReason": "Why resume it",
+    "resumed": "Resumed as version {version}.",
+    "edit": "Change",
+    "history": "Versions"
+  },
+  "checks": {
+    "KYC_VERIFIED": "KYC verified",
+    "LOAN_HISTORY_READABLE": "The loan’s dues can be worked out",
+    "HISTORY_COVERS_WINDOW": "The loan’s history covers the whole period",
+    "NO_OVERDUE_MONTHS": "No overdue interest",
+    "CLEAN_HISTORY_MONTHS": "Clean repayment",
+    "LTV_BELOW_BPS": "Loan-to-value",
+    "AMOUNT_BELOW_PAISE": "Amount",
+    "MIN_CLOSED_LOANS": "Earlier loans closed",
+    "SAME_GOLD": "Same gold",
+    "PAYMENT_GATEWAY": "Confirmed by the payment gateway"
+  },
+  "needs": {
+    "yes": "Yes",
+    "below": "Below {value}",
+    "atLeast": "At least {value}",
+    "historyFrom": "From {date} or earlier",
+    "historyMonths": "{months, plural, one {# month} other {# months}} of history",
+    "noneIn": "None in {months, plural, one {# month} other {# months}}"
+  },
+  "seen": {
+    "yes": "Yes",
+    "no": "No",
+    "unknown": "Not known",
+    "overdue": "{count, plural, =0 {None} one {# time} other {# times}}",
+    "since": "From {date}"
+  },
+  "unreadable": {
+    "NO_LOAN": "No — the loan was not found",
+    "NO_SCHEME": "No — the loan has no scheme yet",
+    "SCHEME_RULE_MISSING": "No — the loan’s scheme is missing a rule MMGC still has to confirm",
+    "UNREADABLE": "No — the loan’s entries could not be read"
+  },
+  "evidence": {
+    "approved": "Approved by policy {code} v{version}",
+    "routed": "Sent to the OH by policy {code} v{version}",
+    "step": "{step} · {date}",
+    "caption": "What the policy checked",
+    "condition": "Condition",
+    "needed": "Needed",
+    "seen": "Seen",
+    "met": "Met",
+    "metYes": "Met",
+    "metNo": "Not met",
+    "unavailable": "The details of this decision are not in a readable form."
+  },
+  "report": {
+    "date": "Day",
+    "show": "Show",
+    "summary": "{date}: {count, plural, =0 {no requests} one {# request} other {# requests}} approved or routed by a policy ({amount}).",
+    "none": "No request was approved or routed by a policy on this day.",
+    "caption": "Requests approved or routed by a policy",
+    "ref": "Request",
+    "customer": "Customer",
+    "kind": "Kind",
+    "amount": "Amount",
+    "policy": "Policy",
+    "what": "What it did",
+    "approved": "Approved {step}",
+    "routed": "Sent {step} to the OH",
+    "evidence": "Evidence",
+    "openEvidence": "Show what {ref} was checked against",
+    "open": "Open the request",
+    "perPolicy": "By policy",
+    "perPolicyRow": "{code} v{version}: {count, plural, one {# request} other {# requests}}, {amount}",
+    "badDate": "Choose a day."
+  }
+}

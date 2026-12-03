@@ -4,8 +4,9 @@
   "backToCustomer": "Back to customer",
   "actionItems": {
     "mismatch": "Name or date of birth differs across the documents of {cid} ({count, plural, one {# difference} other {# differences}}). Please check them.",
-    "expiry": "The {type, select, AADHAAR {Aadhaar} PAN {PAN card} PASSBOOK {bank passbook} CHEQUE {cancelled cheque} PHOTO {photo} VOTER_ID {voter ID} DRIVING_LICENCE {driving licence} PASSPORT {passport} other {document}} of {cid} expires on {expiryDate}. Ask the customer for a new copy.",
-    "rejected": "Compliance rejected the {type, select, AADHAAR {Aadhaar} PAN {PAN card} PASSBOOK {bank passbook} CHEQUE {cancelled cheque} PHOTO {photo} VOTER_ID {voter ID} DRIVING_LICENCE {driving licence} PASSPORT {passport} other {document}} of {cid}. Collect a new copy and upload it."
+    "expiry": "The {type, select, AADHAAR {Aadhaar} PAN {PAN card} PASSBOOK {bank passbook} CHEQUE {cancelled cheque} PHOTO {photo} VOTER_ID {voter ID} DRIVING_LICENCE {driving licence} PASSPORT {passport} VEHICLE_INSURANCE {vehicle insurance} VEHICLE_RC {vehicle RC} other {document}} of {cid} expires on {expiryDate}. Ask the customer for a new copy.",
+    "rejected": "Compliance rejected the {type, select, AADHAAR {Aadhaar} PAN {PAN card} PASSBOOK {bank passbook} CHEQUE {cancelled cheque} PHOTO {photo} VOTER_ID {voter ID} DRIVING_LICENCE {driving licence} PASSPORT {passport} other {document}} of {cid}. Collect a new copy and upload it.",
+    "generationFailed": "The {kind, select, PAYMENT_RECEIPT {receipt} CLOSURE_SLIP {closure slip} TOPUP_ADDENDUM {top-up addendum} PART_RELEASE_SLIP {part-release slip} PURCHASE_CONSENT {purchase consent form} PURCHASE_SLIP {purchase slip} FORECLOSURE_QUOTE {foreclosure quote} other {document}} for {ref} could not be made after several tries. Open it and try again."
   },
   "types": {
     "AADHAAR": "Aadhaar",
@@ -20,7 +21,16 @@
     "LOAN_AGREEMENT": "Loan agreement",
     "APPRAISAL_SLIP": "Appraisal slip",
     "PAYOUT_RECEIPT": "Payout receipt",
-    "PAYMENT_PROOF": "Payment proof"
+    "PAYMENT_PROOF": "Payment proof",
+    "PAYMENT_RECEIPT": "Payment receipt",
+    "CLOSURE_SLIP": "Closure slip",
+    "TOPUP_ADDENDUM": "Top-up addendum",
+    "PART_RELEASE_SLIP": "Part-release slip",
+    "PURCHASE_CONSENT": "Purchase consent form",
+    "PURCHASE_SLIP": "Purchase slip",
+    "FORECLOSURE_QUOTE": "Foreclosure quote",
+    "VEHICLE_RC": "Vehicle RC",
+    "VEHICLE_INSURANCE": "Vehicle insurance"
   },
   "categories": {
     "IDENTITY": "Identity",
@@ -30,7 +40,8 @@
     "GOLD": "Gold",
     "TAKEOVER": "Takeover",
     "PLEDGE": "Pledge",
-    "PAYMENT": "Payment"
+    "PAYMENT": "Payment",
+    "VEHICLE": "Vehicle"
   },
   "status": {
     "PENDING": "Not verified yet",

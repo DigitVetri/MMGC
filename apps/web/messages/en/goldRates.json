@@ -1,6 +1,6 @@
 {
   "title": "Gold rate",
-  "subtitle": "One person proposes the daily rate; a different MD approves it. Every rate is kept.",
+  "subtitle": "An MD sets the daily rate alone and it applies at once; a rate proposed by anyone else waits for an MD. Every rate is kept.",
   "today": "Current approved rates",
   "propose": "Propose a rate",
   "rateDate": "Rate date",
@@ -8,7 +8,7 @@
   "rate": "Rate per gram (₹)",
   "note": "Note",
   "submit": "Propose rate",
-  "proposed": "Proposed. A different MD must approve it.",
+  "proposed": "Proposed. An MD must approve it.",
   "change": "Change from current rate: {pct}",
   "bigChange": "This is a big change. Please check the figure before an MD approves it.",
   "bigChangeApprover": "This is a big change. Check the figure carefully before you approve it.",
@@ -26,9 +26,10 @@
   "REJECTED": "Rejected",
   "proposedBy": "Proposed by",
   "decidedBy": "Decided by",
-  "yourProposal": "Your proposal — another MD must approve",
+  "yourProposal": "Your proposal — an MD must approve it",
   "notSet": "Not set",
   "effectiveFrom": "from {date}",
   "status": "Status",
-  "noHistory": "No rates in the last 30 days."
+  "noHistory": "No rates in the last 30 days.",
+  "set": "Set. The rate applies at once; every MD is told."
 }

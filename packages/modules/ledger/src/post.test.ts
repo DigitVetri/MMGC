@@ -237,7 +237,7 @@ describe('reversal requests (two people)', () => {
     const detail = await getTransaction(t.db, acc.actor, r.reversal!.transactionId);
     expect(detail).toMatchObject({ kind: 'REVERSAL', reason: 'Entered on the wrong day', businessDate: '2026-11-30', postedBy: md.id });
     expect((await listReversalRequests(t.db, md.actor)).find((x) => x.transactionId === orig.transactionId)).toBeUndefined();
-    const audits = await t.db.select().from(auditLog).where(eq(auditLog.entityId, orig.transactionId));
+    const audits = await t.db.select().from(auditLog).where(eq(auditLog.entityId, orig.transactionId)).orderBy(auditLog.seq);
     expect(audits.map((a) => a.action)).toEqual(['ledger.reversal_requested', 'ledger.reversed']);
   });
   it('an MD can reject; the request closes and nothing is posted', async () => {
@@ -253,6 +253,15 @@ describe('reversal requests (two people)', () => {
     const payoutPosting = await post(t.db, acc.actor, draft({ kind: 'DISBURSAL', source: { type: 'payout', id: 'p1' } }));
     await expect(requestReversal(t.db, acc.actor, { transactionId: payoutPosting.transactionId, reason: 'Undo the loan' })).rejects.toThrow(/loan/);
     await expect(requestReversal(t.db, ops.actor, { transactionId: payoutPosting.transactionId, reason: 'x y z' })).rejects.toBeInstanceOf(ForbiddenError);
+  });
+  it('3b (review I7): a servicing posting is never reversed from the ledger screen — only through its servicing reversal', async () => {
+    for (const [kind, type] of [['PAYMENT', 'payment'], ['INTEREST_CHARGE', 'payment'], ['CLOSURE', 'loan_event'], ['GOLD_PURCHASE', 'gold_purchase'], ['ADJUSTMENT', 'request']] as const) {
+      const p = await post(t.db, acc.actor, draft({ kind, source: { type, id: crypto.randomUUID() } }));
+      await expect(requestReversal(t.db, acc.actor, { transactionId: p.transactionId, reason: 'Undo it' }), kind).rejects.toThrow(/servicing reversal/);
+    }
+    // A plain adjustment (no servicing source) can still be asked for.
+    const plain = await post(t.db, acc.actor, draft());
+    await requestReversal(t.db, acc.actor, { transactionId: plain.transactionId, reason: 'Entered twice' });
   });
   it('D-2: only Accounts ask (ledger.reverse.request); only an MD decides (ledger.reverse.approve) — never their own request', async () => {
     const orig = await post(t.db, acc.actor, draft());

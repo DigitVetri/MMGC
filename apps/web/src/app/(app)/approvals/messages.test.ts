@@ -15,4 +15,15 @@ describe('workflow action item messages', () => {
     expect(t('stepOverdue', { ref: 'REQ000003', step: 'BRANCH_REVIEW', stepName: 'Branch review', customer: 'Kumar' }))
       .toBe('REQ000003: Branch review for Kumar is past its deadline');
   });
+  it('final review P-M20: MD_CONFIRM (the IMPORTED_SCHEME_ASSIGN step) has its own label', () => {
+    expect(t('stepPending', { ref: 'REQ000004', step: 'MD_CONFIRM', stepName: 'Md confirm', customer: 'Kumar' }))
+      .toBe('REQ000004: MD confirmation for Kumar is waiting for you');
+    const steps = createTranslator({ locale: 'en', messages, namespace: 'workflow.steps' });
+    expect(steps('MD_CONFIRM')).toBe('MD confirmation');
+  });
+  it('final review P-I2: the "carry it out" item names the request type', () => {
+    expect(t('toComplete', { ref: 'REQ000005', type: 'LOAN_PART_RELEASE', customer: 'Kumar' }))
+      .toBe('REQ000005: Kumar’s part release is approved. Carry it out now, or withdraw the approval if it can no longer be done');
+    expect(t('toComplete', { ref: 'REQ000006', type: 'SOMETHING', customer: 'Ravi' })).toContain('Ravi’s request is approved');
+  });
 });

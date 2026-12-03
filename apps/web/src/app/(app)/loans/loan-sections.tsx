@@ -78,6 +78,18 @@ export async function AmountDue({ page }: { page: LoanPageData }) {
             ]} />
             <p className="text-xs text-muted">{t('loan.asOf', { date: accrual.asOf })}</p>
           </>
+        ) : page.emiBalance ? (
+          <>
+            {/* M2 I-2: an EMI loan's figures from its schedule (the EMI section below explains them). */}
+            <Dl rows={[
+              [t('loan.emi.principal'), <Money key="p" paise={page.emiBalance.principalPaise} />],
+              [t('loan.emi.interest'), <Money key="i" paise={page.emiBalance.interestPaise} />],
+              [t('loan.emi.charges'), <Money key="c" paise={page.emiBalance.chargesPaise} />],
+              [t('loan.emi.dueNow'), <Money key="d" paise={page.emiBalance.dueNowPaise} className="font-semibold" />],
+              [t('loan.emi.total'), <Money key="t" paise={page.emiBalance.totalPaise} className="text-lg font-semibold" />],
+            ]} />
+            <p className="text-xs text-muted">{t('loan.asOf', { date: page.emiBalance.asOf })}</p>
+          </>
         ) : page.accrualProblem && !page.importedBalance ? (
           <Alert tone="warn">{t(`loan.problems.${page.accrualProblem}`, { ref: page.accrualRef ?? '' })}</Alert>
         ) : page.importedBalance ? (

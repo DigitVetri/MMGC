@@ -2,7 +2,7 @@
 // per day per coverage (append-only), MD items deduped per coverage and closed when the condition clears; the unset
 // setting is recorded, never guessed; boundaries held = cover → OK, cover + 1 paisa → alert; expiry window; no rate.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { actionItems, and, custodyHandovers, eq, insuranceChecks, isNull, loanEvents } from '@mmgc/db';
+import { actionItems, and, custodyHandovers, eq, insuranceChecks, isNull, loanEvents, settings } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { ForbiddenError } from '@mmgc/platform';
 import { approveRate, bookLot, moveTo, saveSetting, setupDWorld, type BookedLot, type DWorld } from './test-support/d-world';
@@ -214,9 +214,10 @@ describe('checkTransitCover (after a runner pickup; alert only)', () => {
   it('a failure inside never undoes the pickup: the caller’s transaction commits and the MDs are told', async () => {
     await t.db.transaction(async (tx) => {
       await checkTransitCover(tx, { handoverId: 'not-a-uuid' });
-      await tx.insert(loanEvents).values({ loanId: C.loanId!, seq: 2, kind: 'PAYMENT', eventDate: '2026-12-12', principalPaise: 0n, interestPaise: 0n, payload: {} });
+      // The caller's own write (H, 3b integration: a neutral row — 3b's loan-event guards refuse a PAYMENT without its payload).
+      await tx.insert(settings).values({ key: 'test.pickupCallerWrite', version: 1, value: 'kept' });
     });
-    expect((await t.db.select().from(loanEvents).where(and(eq(loanEvents.loanId, C.loanId!), eq(loanEvents.seq, 2))))).toHaveLength(1);
+    expect(await t.db.select().from(settings).where(eq(settings.key, 'test.pickupCallerWrite'))).toHaveLength(1);
     expect(await open('insurance.checkBlocked:PICKUP')).toHaveLength(1);
   });
 });

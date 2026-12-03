@@ -1,8 +1,10 @@
 // I3 (Stage 2 final review, wired at the Stage 3a integration): the ONE derivation of a loan's balance. The customers
 // list, the Customer 360, the loans export, the loan page and the opening-balance posting all read it.
+import type { EmiDues } from './emi-dues';
 import { accrue, type Accrual, type OpeningAnchorKind } from './interest';
 import { LoanEventError, openingBalancePayloadSchema, type LoanBalance, type LoanEventLike, type LoanSource } from './loan-balance';
-import { SchemeConfigError, isBookableSchemeConfig, type StoredSchemeConfig } from './scheme-v2';
+import { SchemeConfigError, isChargeableSchemeConfig, type StoredSchemeConfig } from './scheme-v2';
+import type { PartMonthAfterByDaysRule } from './servicing-events';
 
 export interface LoanBalanceInput {
   source: LoanSource;
@@ -15,6 +17,8 @@ export interface LoanBalanceInput {
   /** The pinned version's stored config could not be read at all. */
   schemeUnreadable?: boolean;
   events: readonly LoanEventLike[];
+  /** Money review I-2: the scheme field wins; see AccrueOptions.partMonthAfterByDays (services never pass it). No default. */
+  partMonthAfterByDays?: PartMonthAfterByDaysRule;
 }
 
 /** Why an imported loan shows its sheet balance (as of the import) instead of an accrued one. */
@@ -29,6 +33,8 @@ export type LoanBalanceResult =
   | { kind: 'IMPORTED'; balance: LoanBalance; pending: ImportedPending }
   /** No events at all (e.g. a closed loan imported without figures): zero. */
   | { kind: 'NONE'; balance: LoanBalance }
+  /** M2 I-2: an EMI (non-gold) loan — its schedule and payments (emiLoanBalance), never the gold engine. */
+  | { kind: 'EMI'; balance: LoanBalance; dues: EmiDues }
   /** Cannot be worked out: shown flagged, never as ₹0 in a total. `error` is for the caller's log (name only). */
   | { kind: 'UNREADABLE'; problem: LoanBalanceProblem; error?: unknown };
 
@@ -62,7 +68,7 @@ function accrued(input: LoanBalanceInput, scheme: StoredSchemeConfig, asOf: stri
     const openingAnchor = input.source !== 'IMPORT' || input.openingAnchor === null ? undefined
       : input.openingAnchor === 'AS_OF_DATE' ? { kind: 'AS_OF_DATE' as const }
         : { kind: 'ORIGINAL_LOAN_DATE' as const, loanDate: input.loanDate ?? '' };
-    const accrual = accrue(input.events, scheme, asOf, openingAnchor ? { openingAnchor } : undefined);
+    const accrual = accrue(input.events, scheme, asOf, { ...(openingAnchor ? { openingAnchor } : {}), partMonthAfterByDays: input.partMonthAfterByDays });
     return { kind: 'ACCRUED', balance: fromAccrual(accrual), accrual };
   } catch (e) {
     if (e instanceof SchemeConfigError) return { kind: 'UNREADABLE', problem: 'NOT_BOOKABLE' };
@@ -74,20 +80,29 @@ function accrued(input: LoanBalanceInput, scheme: StoredSchemeConfig, asOf: stri
 /**
  * A loan's balance as of `asOf`. Native loans: accrue() with the pinned scheme (a missing or non-bookable scheme is
  * UNREADABLE NOT_BOOKABLE). Imported loans: the sheet's balance at its as-of date until a bookable scheme AND the
- * MD's opening anchor are set, then accrue() from the as-of date with that anchor. Never throws for a loan's data.
+ * MD's opening anchor are set, then accrue() (interest from the day after the as-of date, MMGC 5.1) with that anchor;
+ * an imported loan with servicing events but no scheme / anchor is UNREADABLE EVENTS (3b services it only after the
+ * scheme is assigned). Servicing events (3b) flow through accrue(), so every screen shows the same figures (3a I3).
+ * Never throws for a loan's data.
  */
 export function loanBalance(input: LoanBalanceInput, asOf: string): LoanBalanceResult {
   if (input.events.length === 0) return { kind: 'NONE', balance: { ...ZERO } };
   if (input.source === 'IMPORT') {
+    const first = [...input.events].sort((x, y) => x.seq - y.seq)[0]!;
     let sheet: LoanBalance;
     try {
-      sheet = openingBalanceOf(input.events);
+      sheet = openingBalanceOf([first]);
     } catch (e) {
       if (e instanceof LoanEventError) return { kind: 'UNREADABLE', problem: 'EVENTS' };
       throw e;
     }
+    // Chargeable, not bookable: a rule added after the version was assigned (I-2, 2 Dec) stops new assignments, not the
+    // loans already under it — the engine refuses exactly those that need the missing rule (EngineRuleRequiredError).
+    const ready = input.scheme !== null && isChargeableSchemeConfig(input.scheme) && input.openingAnchor !== null;
+    // Servicing events (3b) on an imported loan need its scheme and anchor: the sheet alone cannot show them.
+    if (!ready && input.events.length > 1) return { kind: 'UNREADABLE', problem: 'EVENTS' };
     if (!input.scheme && !input.schemeUnreadable) return { kind: 'IMPORTED', balance: sheet, pending: 'SCHEME_NOT_ASSIGNED' };
-    if (!input.scheme || !isBookableSchemeConfig(input.scheme)) return { kind: 'IMPORTED', balance: sheet, pending: 'NOT_BOOKABLE' };
+    if (!input.scheme || !isChargeableSchemeConfig(input.scheme)) return { kind: 'IMPORTED', balance: sheet, pending: 'NOT_BOOKABLE' };
     if (input.openingAnchor === null) return { kind: 'IMPORTED', balance: sheet, pending: 'IMPORT_ANCHOR' };
     return accrued(input, input.scheme, asOf);
   }

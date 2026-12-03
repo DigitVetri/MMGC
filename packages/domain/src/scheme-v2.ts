@@ -91,6 +91,35 @@ export const PART_MONTH_APPLIES_ON = ['CLOSING_ONLY', 'ANY_SETTLEMENT'] as const
 export type PartMonthAppliesOn = (typeof PART_MONTH_APPLIES_ON)[number];
 
 /**
+ * TBC with MMGC (money review I-2). A part month counted as ONE month at the monthly rate (partMonthCharge
+ * ONE_MONTH_AT_MONTHLY_RATE — on any settlement, or only at closing) in which an earlier settlement already charged some
+ * days by days (it fell before the threshold, or — under CLOSING_ONLY — every payment before the closing charges by
+ * days). Scheme field `partMonthAfterByDays` (2 Dec: required whenever partMonthCharge is ONE_MONTH_AT_MONTHLY_RATE,
+ * whatever partMonthAppliesOn says; no default — a version saved before it existed is not bookable until an MD saves it
+ * again). The engine reads it from the scheme; a loan that hits the case without it is refused (EngineRuleRequiredError).
+ * - MONTH_COSTS_ONE_MONTH: the month costs exactly one month at the monthly rate. Its remaining days share one month less
+ *   what was already charged by days (never below zero). Example: ₹1,00,000 at 3%, ₹1,000 charged by days for 10 days,
+ *   then the month counts as full: the rest costs ₹3,000 − ₹1,000 = ₹2,000.
+ * - DAYS_KEPT_PLUS_MONTHLY_SHARE (as built on 1 Dec): the days already charged keep their by-days price; each remaining
+ *   day costs the monthly rate ÷ the month's days (₹1,000 + 21/31 × ₹3,000 = ₹3,032.26 in a 31-day month; ₹2,928.57 in
+ *   a 28-day one — paying early moves the price either way).
+ */
+export const PART_MONTH_AFTER_BY_DAYS_RULES = ['MONTH_COSTS_ONE_MONTH', 'DAYS_KEPT_PLUS_MONTHLY_SHARE'] as const;
+export type PartMonthAfterByDaysRule = (typeof PART_MONTH_AFTER_BY_DAYS_RULES)[number];
+const PART_MONTH_AFTER_BY_DAYS_MESSAGE = 'Choose how the rest of a part month is charged after some of its days were charged by days';
+
+/**
+ * Whether a scheme needs `partMonthAfterByDays` (I-2): a part month counted as ONE month at the monthly rate, on any
+ * settlement or only at closing. The engine records days charged by days for every such scheme (interest-engine.ts,
+ * "ONE_MONTH_AT_MONTHLY_RATE … prices a part month differently once it counts as full"): under CLOSING_ONLY each payment
+ * before the closing charges its part month by days, and the closing then counts that month as one month. (2 Dec review
+ * C1: the first cut asked for it only on ANY_SETTLEMENT, so a CLOSING_ONLY loan paid mid-month could never be closed.)
+ */
+export function needsPartMonthAfterByDays(c: Pick<z.output<typeof baseV2>, 'partMonthAsFull' | 'partMonthCharge'>): boolean {
+  return c.partMonthAsFull !== null && c.partMonthCharge === 'ONE_MONTH_AT_MONTHLY_RATE';
+}
+
+/**
  * Dues at each calendar month end, for a loan not dated the 1st (required for CALENDAR_MONTH_END, no default): OWN_CYCLE =
  * the first part month falls due at its own month end (20 Jan loan: 12 days due 31 Jan); FOLD_INTO_NEXT = the first part
  * month is added to the next month (20 Jan loan: 20 Jan – 28 Feb due 28 Feb).
@@ -149,6 +178,12 @@ const baseV2 = z
     partMonthCharge: z.enum(PART_MONTH_CHARGES, 'Choose how a part month counted as full is charged').nullable().default(null),
     /** Required when partMonthAsFull is on; null otherwise. */
     partMonthAppliesOn: z.enum(PART_MONTH_APPLIES_ON, 'Choose when a part month counts as full').nullable().default(null),
+    /**
+     * Money review I-2 (TBC with MMGC; 2 Dec): required, no default, when needsPartMonthAfterByDays(config) — enforced when
+     * an MD saves (schemeConfigV2For); a stored version without it reads but is not bookable (missingSchemeRules). null
+     * otherwise.
+     */
+    partMonthAfterByDays: z.enum(PART_MONTH_AFTER_BY_DAYS_RULES, PART_MONTH_AFTER_BY_DAYS_MESSAGE).nullable().default(null),
     /** Required exactly when monthCountingApplies(config); null otherwise. */
     monthCounting: z.enum(MONTH_COUNTING_RULES, 'Choose what one month of a loan is').nullable(),
     interestDueCycle: interestDueCycleSchema,
@@ -216,6 +251,11 @@ function v2Rules(c: z.output<typeof baseV2>, ctx: z.RefinementCtx): void {
     if (c.partMonthAppliesOn !== null) issue('partMonthAppliesOn', 'Part months are not counted as full, so leave this empty');
     if (c.partMonthCharge !== null) issue('partMonthCharge', 'Part months are not counted as full, so leave this empty');
   }
+  // I-2: required only where it applies — that check is at save time (schemeConfigV2For), so versions saved before
+  // 2 Dec still read; here only "leave it empty" where it never applies.
+  if (!needsPartMonthAfterByDays(c) && c.partMonthAfterByDays !== null) {
+    issue('partMonthAfterByDays', 'This scheme does not charge a part month as exactly one month at the monthly rate, so leave this empty');
+  }
   if (c.interestDueCycle.kind === 'CALENDAR_MONTH_END') {
     if (c.firstStubCycle === null) issue('firstStubCycle', 'Choose how the first part month falls due');
   } else if (c.firstStubCycle !== null) {
@@ -247,6 +287,7 @@ export type SchemeConfigV2Input = z.input<typeof schemeConfigV2Schema>;
 /** v2 plus the rules that depend on the loan type (same as v1's schemeConfigFor). */
 export function schemeConfigV2For(loanType: LoanType) {
   return schemeConfigV2Schema.superRefine((c, ctx) => {
+    for (const field of missingSchemeRules(c)) ctx.addIssue({ code: 'custom', path: [field], message: PART_MONTH_AFTER_BY_DAYS_MESSAGE });
     if (loanType === 'GOLD') {
       if (Object.keys(c.loanPerGramPaise).length === 0) {
         ctx.addIssue({ code: 'custom', path: ['loanPerGramPaise'], message: 'Add a loan amount per gram for at least one purity' });
@@ -322,6 +363,8 @@ export function upgradeSchemeConfigV1(v1: SchemeConfig): UpgradedSchemeConfig {
     partMonthAsFull: partMonth ? { thresholdDays: 1 } : null,
     partMonthCharge: partMonth && monthlyToDaily !== 'CALENDAR_MONTH_THEN_DAILY' ? 'EXTEND_TO_MONTH_END_DAYS' : null,
     partMonthAppliesOn: partMonth ? 'ANY_SETTLEMENT' : null,
+    // v1 never charged a part month as ONE month at the monthly rate, so I-2 never applies to an upgraded row.
+    partMonthAfterByDays: null,
     monthCounting: thirtyDay ? 'BLOCKS_OF_30_DAYS' : 'CALENDAR_FROM_LOAN_DATE',
     interestDueCycle: thirtyDay ? { kind: 'DAYS', days: 30 } : { kind: 'MONTHLY_ON_LOAN_DAY' },
     firstStubCycle: null,
@@ -393,22 +436,52 @@ function readEarlyV2(raw: Record<string, unknown>): StoredSchemeConfig | null {
   return r.success ? { config: r.data, upgradedFrom: null, assumed } : null;
 }
 
-/** A loan may be booked under this version only when no v2 rule had to be assumed during the upgrade. */
-export const isBookableSchemeConfig = (s: Pick<StoredSchemeConfig, 'assumed'>): boolean => s.assumed.length === 0;
+/**
+ * Rules this version must hold and does not (money review, 2 Dec: rules added after it was saved, required with no
+ * default where they apply): today only `partMonthAfterByDays` (I-2). Nothing is filled in for them — the version reads,
+ * loans under it keep their figures until they need the rule (the engine then refuses: EngineRuleRequiredError), and no
+ * new loan is booked or imported loan assigned under it until an MD saves the scheme again.
+ */
+export function missingSchemeRules(c: SchemeConfigV2): SchemeConfigV2Field[] {
+  return needsPartMonthAfterByDays(c) && c.partMonthAfterByDays === null ? ['partMonthAfterByDays'] : [];
+}
 
-/** A scheme version whose rules were partly assumed (v1 upgraded on read and not yet re-saved by an MD). */
+/**
+ * A loan may be booked (or an imported loan assigned) under this version only when no v2 rule had to be assumed during
+ * the upgrade and no required rule is missing.
+ */
+export const isBookableSchemeConfig = (s: Pick<StoredSchemeConfig, 'assumed' | 'config'>): boolean =>
+  s.assumed.length === 0 && missingSchemeRules(s.config).length === 0;
+
+/** A scheme version whose rules were partly assumed (v1 upgraded on read and not yet re-saved by an MD) or are missing. */
 export class SchemeNotBookableError extends SchemeConfigError {
-  constructor(public readonly assumed: readonly SchemeConfigV2Field[]) {
-    super('This scheme version was set up before the full interest rules existed. Ask an MD to open the scheme and save it again before loans use it.');
+  constructor(public readonly assumed: readonly SchemeConfigV2Field[], public readonly missing: readonly SchemeConfigV2Field[] = []) {
+    super(assumed.length > 0
+      ? 'This scheme version was set up before the full interest rules existed. Ask an MD to open the scheme and save it again before loans use it.'
+      : 'This scheme version is missing a rule MMGC still has to confirm (how the rest of a part month is charged after some of its days were charged by days). Ask an MD to open the scheme, choose it and save it again before new loans use it.');
     this.name = 'SchemeNotBookableError';
   }
 }
 
 /**
- * The config of a bookable version, or SchemeNotBookableError. Everything that charges money under a scheme version
- * (accrue, the assign-scheme screen, booking) goes through this — never a raw `config` of an upgraded v1 row.
+ * The config of a bookable version, or SchemeNotBookableError. Booking, the loan agreement and the imported-scheme
+ * assignment go through this — never a raw `config` of an upgraded v1 row.
  */
 export function assertBookableSchemeConfig(s: Pick<StoredSchemeConfig, 'assumed' | 'config'>): SchemeConfigV2 {
-  if (!isBookableSchemeConfig(s)) throw new SchemeNotBookableError(s.assumed);
+  const missing = missingSchemeRules(s.config);
+  if (s.assumed.length > 0 || missing.length > 0) throw new SchemeNotBookableError(s.assumed, missing);
   return s.config;
 }
+
+/**
+ * The config the engine charges an existing loan under: refused (SchemeNotBookableError) when a rule had to be assumed
+ * (3a). A rule missing since 2 Dec (missingSchemeRules) does not stop a loan that never needs it: the engine refuses
+ * exactly the loans that do (EngineRuleRequiredError), instead of every loan under the version.
+ */
+export function schemeConfigForAccrual(s: Pick<StoredSchemeConfig, 'assumed' | 'config'>): SchemeConfigV2 {
+  if (!isChargeableSchemeConfig(s)) throw new SchemeNotBookableError(s.assumed);
+  return s.config;
+}
+
+/** Whether loans already under this version can be charged (schemeConfigForAccrual would not refuse it). */
+export const isChargeableSchemeConfig = (s: Pick<StoredSchemeConfig, 'assumed'>): boolean => s.assumed.length === 0;

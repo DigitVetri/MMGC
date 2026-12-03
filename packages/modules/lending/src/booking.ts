@@ -4,7 +4,7 @@ import {
   goldLots, goldRates, jewels, ledgerAccounts, loanDocumentJobs, loanEvents, loanGoldRates, loans, payouts, requests, schemeVersions, schemes, type Tx,
 } from '@mmgc/db';
 import {
-  addDays, assertBookableSchemeConfig, disbursalPayloadSchema, goldLoanRequestDataSchema, isIsoDate, parseStoredSchemeConfig, SchemeConfigError,
+  addDays, assertBookableSchemeConfig, disbursalPayloadSchema, goldLoanRequestDataSchema, isIsoDate, parseStoredSchemeConfig, SchemeConfigError, SchemeNotBookableError,
 } from '@mmgc/domain';
 import { ensureCounterLocation, recordIntakeInTx } from '@mmgc/custody/kernel';
 import { NO_FINAL_AGREEMENT_MESSAGE, agreementForBooking } from '@mmgc/pdf';
@@ -41,6 +41,10 @@ const CANNOT_BOOK_WAY_OUT =
  * The caller (checkPayout) has locked the payout and request and checked the two-person rules; this checks the
  * booking's own preconditions again (payout PREPARED for this request, request at its PAYOUT_CHECK step, amounts equal).
  */
+
+/** AM-15 (H): the payout check of a gold loan whose approved scheme version lacks a rule added on 2 Dec. */
+export const SCHEME_RULE_MISSING_AT_PAYOUT =
+  'This scheme version is missing a rule MMGC still has to confirm; an MD must choose it and save the scheme again, then the request is raised again under the new version.';
 export async function bookGoldLoan(tx: Tx, actor: Actor, input: BookGoldLoanInput): Promise<BookedLoan> {
   if (!isIsoDate(input.businessDate)) throw new ValidationError('Booking needs a business date (YYYY-MM-DD).');
   const [r] = await tx.select().from(requests).where(eq(requests.id, input.requestId)).for('update');
@@ -108,6 +112,8 @@ export async function bookGoldLoan(tx: Tx, actor: Actor, input: BookGoldLoanInpu
   try {
     config = assertBookableSchemeConfig(parseStoredSchemeConfig(sv.config));
   } catch (e) {
+    // AM-15 (H): a request approved before 2 Dec under a version now lacking a required rule — a plain counter message.
+    if (e instanceof SchemeNotBookableError && e.missing.length > 0) throw new ValidationError(SCHEME_RULE_MISSING_AT_PAYOUT);
     if (e instanceof SchemeConfigError) throw new ValidationError(e.message);
     throw e;
   }

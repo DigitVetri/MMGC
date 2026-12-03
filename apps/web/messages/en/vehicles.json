@@ -1,0 +1,49 @@
+{
+  "section": {
+    "title": "Vehicle",
+    "imported": "This loan was imported from the sheet; its vehicle is shown in the sheet values.",
+    "none": "No vehicle is recorded for this loan.",
+    "hypothecation": "Hypothecation on the RC",
+    "noted": "Noted",
+    "notNoted": "Not yet noted",
+    "insurance": "Insurance valid till",
+    "noInsurance": "No insurance document",
+    "location": "Kept at",
+    "hypothecationHint": "When the RC shows the hypothecation, tick it in Edit details."
+  },
+  "statuses": {
+    "WITH_CUSTOMER": "With the customer",
+    "REPOSSESSED": "Repossessed",
+    "PARKED": "Parked with us"
+  },
+  "form": {
+    "legend": "Vehicle",
+    "regNo": "Registration number",
+    "regNoHint": "Like TN 38 AB 1234",
+    "make": "Make",
+    "model": "Model",
+    "year": "Year made",
+    "chassisNo": "Chassis number",
+    "engineNo": "Engine number",
+    "location": "Where it is kept (optional)",
+    "insuranceDoc": "Insurance document",
+    "insuranceDocHint": "Its expiry date is the vehicle's insurance date; a reminder goes out before it.",
+    "noInsuranceDocs": "No insurance document is uploaded for this customer yet.",
+    "noInsurance": "No insurance yet",
+    "insuranceUntil": "Valid till {date}",
+    "insuranceNoDate": "No expiry date (upload it again with the date)",
+    "hypothecationNoted": "The RC notes the hypothecation to us"
+  },
+  "status": {
+    "title": "Where is the vehicle?",
+    "status": "Status",
+    "location": "Where it is kept",
+    "locationHint": "Needed when it is not with the customer.",
+    "note": "Why it changes",
+    "save": "Save the status"
+  },
+  "edit": {
+    "title": "Edit details",
+    "save": "Save details"
+  }
+}

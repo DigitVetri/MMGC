@@ -8,10 +8,13 @@ export type AccountType = (typeof ACCOUNT_TYPES)[number];
  * What the account is for (posting rules find accounts by kind + dimensions, through accountCode).
  * FEE_INCOME: processing / other fees · CUSTOMER_PAYABLE: money owed back to a customer (excess paid, auction surplus) ·
  * ROUNDING: rounding differences · GST_PAYABLE: GST collected · STOCK_GOLD: MMGC's own gold (purchases, auctions).
+ * Stage 3b: PENAL_RECEIVABLE (penal charged and not yet paid) and FEE_RECEIVABLE (EMI late / bounce / foreclosure
+ * charges not yet paid) — receivables, kept apart from interest receivable.
  */
 export const ACCOUNT_KINDS = [
   'CASH', 'BANK', 'IPM', 'LOAN_PRINCIPAL', 'INTEREST_RECEIVABLE', 'INTEREST_INCOME', 'PENAL_INCOME', 'SUSPENSE', 'OTHER',
   'FEE_INCOME', 'CUSTOMER_PAYABLE', 'ROUNDING', 'GST_PAYABLE', 'STOCK_GOLD',
+  'PENAL_RECEIVABLE', 'FEE_RECEIVABLE',
 ] as const;
 export type AccountKind = (typeof ACCOUNT_KINDS)[number];
 
@@ -24,6 +27,7 @@ export const ACCOUNT_KIND_TYPES: Record<Exclude<AccountKind, 'OTHER'>, readonly 
   CASH: ['ASSET'], BANK: ['ASSET'], IPM: ['ASSET', 'LIABILITY'], LOAN_PRINCIPAL: ['ASSET'], INTEREST_RECEIVABLE: ['ASSET'],
   INTEREST_INCOME: ['INCOME'], PENAL_INCOME: ['INCOME'], SUSPENSE: ['ASSET', 'LIABILITY'],
   FEE_INCOME: ['INCOME'], CUSTOMER_PAYABLE: ['LIABILITY'], ROUNDING: ['INCOME', 'EXPENSE'], GST_PAYABLE: ['LIABILITY'], STOCK_GOLD: ['ASSET'],
+  PENAL_RECEIVABLE: ['ASSET'], FEE_RECEIVABLE: ['ASSET'],
 };
 export const isAllowedAccountType = (kind: AccountKind, type: AccountType): boolean =>
   kind === 'OTHER' || ACCOUNT_KIND_TYPES[kind].includes(type);
@@ -34,12 +38,50 @@ export type LedgerSide = (typeof LEDGER_SIDES)[number];
 /**
  * ledger_transactions.kind. REVERSAL must reference the transaction it reverses. OPENING_BALANCE = an imported loan's
  * opening principal / interest receivable against opening equity (postOpeningBalance). 3b/5/7 post the servicing kinds.
+ * Stage 3b appends REFUND (customer credit paid back by a payout) and FEE_CHARGE (an EMI late / bounce / foreclosure
+ * charge raised as a receivable).
  */
 export const LEDGER_TXN_KINDS = [
   'DISBURSAL', 'PAYMENT', 'REVERSAL', 'ADJUSTMENT', 'OPENING_BALANCE',
   'INTEREST_CHARGE', 'PENAL_CHARGE', 'WAIVER', 'TOPUP', 'PART_RELEASE', 'CLOSURE', 'RENEWAL', 'GOLD_PURCHASE',
+  'REFUND', 'FEE_CHARGE',
 ] as const;
+
+/**
+ * Stage 3b: the posting kinds that carry one business reference each (source type + id) — DB partial UNIQUE
+ * ledger_transactions_one_posting_per_source (a replayed or raced posting of the same payment / top-up / purchase …
+ * fails instead of posting twice). INTEREST_CHARGE / PENAL_CHARGE are keyed by the event that recognised them.
+ */
+export const LEDGER_TXN_KINDS_ONE_PER_SOURCE = [
+  'PAYMENT', 'INTEREST_CHARGE', 'PENAL_CHARGE', 'TOPUP', 'PART_RELEASE', 'CLOSURE', 'RENEWAL', 'GOLD_PURCHASE', 'REFUND', 'FEE_CHARGE',
+] as const satisfies readonly LedgerTxnKind[];
 export type LedgerTxnKind = (typeof LEDGER_TXN_KINDS)[number];
+
+/**
+ * Stage 3b: the source types of servicing postings (ledger_transactions.source_type). Every 3b posting rule names one:
+ * payment (payment and its interest recognition), loan_event (closure, part release, fee charge), request (credit
+ * adjustment), gold_purchase, credit_entry, interest_month_end (see interestMonthEndSource), payout (top-up, refund —
+ * already refused as a payout).
+ */
+export const SERVICING_SOURCE_TYPES = ['payment', 'loan_event', 'request', 'gold_purchase', 'credit_entry', 'interest_month_end'] as const;
+
+/**
+ * A servicing posting is reversed only through its servicing reversal (re-derives the loan), never from the ledger
+ * screen (review I7): every one-per-source servicing kind, and an ADJUSTMENT with a servicing source.
+ */
+export function isServicingPosting(kind: string, sourceType: string | null): boolean {
+  if ((LEDGER_TXN_KINDS_ONE_PER_SOURCE as readonly string[]).includes(kind)) return true;
+  return kind === 'ADJUSTMENT' && sourceType !== null && (SERVICING_SOURCE_TYPES as readonly string[]).includes(sourceType);
+}
+
+/**
+ * The month-end interest recognition's business reference (review m12), so the posting fits the one-posting-per-source
+ * index: source { type: 'interest_month_end', id: '<loanId>:<YYYY-MM>' } — one per loan and month.
+ */
+export const interestMonthEndSource = (loanId: string, month: string): { type: 'interest_month_end'; id: string } => {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new RangeError('Month like 2026-12');
+  return { type: 'interest_month_end', id: `${loanId}:${month}` };
+};
 
 /**
  * Account codes (ledger_accounts.code, unique). Codes are built from stable business codes so posting rules are
@@ -59,6 +101,10 @@ export const accountCode = {
   rounding: (concernCode: string) => `ROUNDING:${concernCode}`,
   gstPayable: (concernCode: string) => `GST_PAYABLE:${concernCode}`,
   stockGold: (branchCode: string) => `STOCK_GOLD:${branchCode}`,
+  /** Stage 3b: penal charged and not yet paid (kind PENAL_RECEIVABLE, ASSET). */
+  penalReceivable: (concernCode: string, loanType: LoanType) => `PENAL_RECEIVABLE:${concernCode}:${loanType}`,
+  /** Stage 3b: EMI late / bounce / foreclosure charges not yet paid (kind FEE_RECEIVABLE, ASSET). */
+  feeReceivable: (concernCode: string, loanType: LoanType) => `FEE_RECEIVABLE:${concernCode}:${loanType}`,
   /** Opening equity (kind OTHER, type EQUITY): the other side of imported loans' opening balances. */
   openingEquity: (concernCode: string) => `OPENING_EQUITY:${concernCode}`,
 } as const;

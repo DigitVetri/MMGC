@@ -74,6 +74,11 @@ export const requests = pgTable(
     appraisalId: uuid('appraisal_id').references(() => appraisals.id),
     /** The loan booked by (GOLD_LOAN) or acted on by (3b servicing) this request. */
     loanId: uuid('loan_id').references(() => loans.id),
+    /**
+     * Stage 3b: { round, stepCode, role, policyCode, policyVersion } when a policy routed this round's MD approval step to
+     * the OH (workflow PolicyRoute); the OH then decides that step with requests.approve.oh. Null otherwise.
+     */
+    policyRoute: jsonb('policy_route'),
     raisedBy: uuid('raised_by').notNull().references(() => staff.id),
     raisedAt: ts('raised_at').notNull().defaultNow(),
     /** When the current step started (assignment); SLA and staff-time measurements start here. Set while PENDING. */
@@ -83,6 +88,14 @@ export const requests = pgTable(
     escalationLevel: integer('escalation_level').notNull().default(0),
     escalatedAt: ts('escalated_at'),
     closedAt: ts('closed_at'),
+    /**
+     * Final review P-I3: an approved (COMPLETED) request whose work was not carried out, withdrawn by the raiser or a
+     * holder of its completion permission (reason required, audited). The status stays COMPLETED (a closed request is
+     * never reopened); the completing services refuse a withdrawn request. Set once.
+     */
+    withdrawnAt: ts('withdrawn_at'),
+    withdrawnBy: uuid('withdrawn_by').references(() => staff.id),
+    withdrawnReason: text('withdrawn_reason'),
     version: integer('version').notNull().default(1),
     createdAt: ts('created_at').notNull().defaultNow(),
     updatedAt: ts('updated_at').notNull().defaultNow().$onUpdate(() => new Date()),
@@ -97,8 +110,23 @@ export const requests = pgTable(
     check('requests_closed', sql`(${t.status} IN ('COMPLETED', 'REJECTED', 'CANCELLED')) = (${t.closedAt} IS NOT NULL)`),
     check('requests_amount', sql`${t.amountPaise} IS NULL OR ${t.amountPaise} > 0`),
     check('requests_escalation', sql`${t.escalationLevel} BETWEEN 0 AND 3`),
+    check('requests_withdrawn', sql`(${t.withdrawnAt} IS NULL AND ${t.withdrawnBy} IS NULL AND ${t.withdrawnReason} IS NULL) OR (${t.status} = 'COMPLETED' AND ${t.withdrawnAt} IS NOT NULL AND ${t.withdrawnBy} IS NOT NULL AND length(trim(coalesce(${t.withdrawnReason}, ''))) > 0)`),
     // One open request per appraisal (no double-raise).
     uniqueIndex('requests_one_open_per_appraisal').on(t.appraisalId).where(sql`${t.appraisalId} IS NOT NULL AND ${t.status} IN ('PENDING', 'RETURNED')`),
+    // Stage 3b: one open gold servicing request per loan (SERVICING_REQUEST_TYPES), one open scheme assignment per
+    // imported loan, one open reversal per payment.
+    uniqueIndex('requests_one_open_servicing_per_loan').on(t.loanId)
+      .where(sql`${t.loanId} IS NOT NULL AND ${t.status} IN ('PENDING', 'RETURNED') AND ${t.type} IN ('LOAN_TOPUP', 'LOAN_PART_RELEASE', 'LOAN_RENEWAL', 'GOLD_PURCHASE')`),
+    uniqueIndex('requests_one_open_scheme_assign_per_loan').on(t.loanId)
+      .where(sql`${t.loanId} IS NOT NULL AND ${t.status} IN ('PENDING', 'RETURNED') AND ${t.type} = 'IMPORTED_SCHEME_ASSIGN'`),
+    uniqueIndex('requests_one_open_reversal_per_payment').on(sql`(${t.data}->>'paymentId')`)
+      .where(sql`${t.status} IN ('PENDING', 'RETURNED') AND ${t.type} = 'PAYMENT_REVERSAL'`),
+    index('requests_loan_idx').on(t.loanId),
+    // A 3b request that acts on a loan names it, and its data names the same loan; money requests carry their amount.
+    check('requests_3b_loan', sql`${t.type} NOT IN ('LOAN_TOPUP', 'LOAN_PART_RELEASE', 'LOAN_RENEWAL', 'PAYMENT_REVERSAL', 'PAYMENT_BACKDATE', 'IMPORTED_SCHEME_ASSIGN')
+      OR (${t.loanId} IS NOT NULL AND ${t.data}->>'loanId' = ${t.loanId}::text)`),
+    check('requests_3b_amount', sql`${t.type} NOT IN ('LOAN_TOPUP', 'LOAN_RENEWAL', 'EMI_LOAN', 'PAYMENT_BACKDATE', 'CREDIT_ADJUSTMENT', 'CREDIT_REFUND', 'GOLD_PURCHASE')
+      OR ${t.amountPaise} IS NOT NULL`),
     index('requests_role_pending_idx').on(t.assigneeRole, t.branchId).where(sql`${t.status} = 'PENDING'`),
     index('requests_staff_pending_idx').on(t.assigneeStaffId).where(sql`${t.status} = 'PENDING'`),
     index('requests_sla_idx').on(t.slaDueAt).where(sql`${t.status} = 'PENDING'`),
@@ -167,6 +195,8 @@ export const approvals = pgTable(
       OR ${t.decidedBy} <> ${t.appraiserStaffId}`),
     check('approvals_person_or_policy', sql`(${t.decidedBy} IS NULL) = (${t.policyVersion} IS NOT NULL)`),
     check('approvals_policy', sql`${t.policyVersion} IS NULL OR (${t.decision} = 'APPROVED' AND ${t.policyCode} IS NOT NULL AND ${t.evidence} IS NOT NULL)`),
+    // Stage 3b (review I3): a policy decides only CHECK / APPROVE steps — never a payout step (a person always does).
+    check('approvals_policy_step', sql`${t.decidedBy} IS NOT NULL OR ${t.stepKind} IN ('CHECK', 'APPROVE')`),
     check('approvals_reason', sql`${t.decision} = 'APPROVED' OR length(trim(coalesce(${t.reason}, ''))) > 0`),
     index('approvals_decider_idx').on(t.decidedBy),
   ],

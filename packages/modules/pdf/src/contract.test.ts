@@ -19,7 +19,7 @@ describe('pdf contract', () => {
   it('track E renderers return PDF bytes', async () => {
     const { sampleAgreementData, sampleReceiptData, sampleSlipData } = await import('./sample');
     const pdf = (b: Uint8Array) => Buffer.from(b.slice(0, 5)).toString('latin1');
-    const body = '## Agreement\n\n{{customerName}} {{loanNo}}\n\n{{schemeTerms}}';
+    const body = '## Agreement\n\n{{customerName}} {{loanNo}} {{principal}}\n\n{{schemeTerms}}\n\n{{jewelTable}}';
     const template = { id: 'x', kind: 'LOAN_AGREEMENT', language: 'en', version: 1, body, isDraft: true, note: null, createdByName: null, createdAt: new Date(0) } as const;
     expect(pdf(await renderAgreement(sampleAgreementData(), template, opts))).toBe('%PDF-');
     expect(pdf(await renderAppraisalSlip(sampleSlipData(), opts))).toBe('%PDF-');

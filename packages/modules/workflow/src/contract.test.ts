@@ -13,6 +13,9 @@ describe('workflow contract', () => {
     expect(await nextRequestRef(t.db)).toBe('REQ000002');
   });
   it('the 3a policy hook never auto-approves', async () => {
-    expect(await evaluatePolicies(t.db, { id: 'x', type: 'GOLD_LOAN', customerId: 'c', branchId: 'b', amountPaise: 1n, stepCode: 'OH_APPROVAL', data: {} })).toBeNull();
+    expect(await evaluatePolicies(t.db, {
+      id: 'x', type: 'GOLD_LOAN', customerId: 'c', branchId: 'b', amountPaise: 1n, stepCode: 'OH_APPROVAL', stepKind: 'APPROVE', stepRole: 'OH', round: 1,
+      loanId: null, appraisalId: null, data: {},
+    })).toBeNull();
   });
 });

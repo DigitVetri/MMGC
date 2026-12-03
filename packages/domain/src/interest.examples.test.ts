@@ -323,22 +323,36 @@ describe('where rounding applies', () => {
   });
 });
 
-describe('imported loans (OPENING_BALANCE) accrue from the as-of date; months and dues count from the chosen anchor', () => {
+describe('imported loans (OPENING_BALANCE) accrue from the day after the as-of date (MMGC 5.1: the sheet’s pending interest includes the import day); months and dues count from the chosen anchor', () => {
   const ASOF = { openingAnchor: { kind: 'AS_OF_DATE' as const } };
   const opening: LoanEventLike = {
     seq: 1, kind: 'OPENING_BALANCE', eventDate: '2026-11-01', principalPaise: 28_100_000n, interestPaise: 5_901_000n,
     payload: { monthsDue: 7, lastPaidDate: '2026-04-01', lastPaidPaise: '843000' },
   };
-  it('pending ₹59,010 + 30 days on ₹2,81,000 at 3% ÷ 30 (₹8,430) = ₹67,440', () => {
+  it('pending ₹59,010 (up to and including 1 Nov) + 29 days from 2 Nov on ₹2,81,000 at 3% ÷ 30 (₹8,149) = ₹67,159', () => {
+    // 2,81,00,000 × 3% = 8,43,000 a month; × 29/30 = 8,14,900. 59,01,000 + 8,14,900 = 67,15,900.
     const a = accrue([opening], stored(cfg({ minimumDays: 15 })), '2026-12-01', ASOF);
     checkInvariants(a);
     expect(a.principalPaise).toBe(28_100_000n);
-    expect(a.interestPaise).toBe(6_744_000n);
+    expect(a.interestPaise).toBe(6_715_900n);
+    expect(a.breakdown[1]!.from).toBe('2026-11-02');
     expect(a.breakdown[0]!.formula).toBe('Interest pending when the loan was imported (as of 1 Nov 2026) = ₹59,010');
   });
-  it('anchored at the as-of date the minimum-days floor is not applied (the real start is unknown): 5 days = ₹1,405', () => {
+  it('anchored at the as-of date the minimum-days floor is not applied (the real start is unknown): 2 Nov → 6 Nov = 4 days = ₹1,124', () => {
+    // 8,43,000 × 4/30 = 1,12,400.
     const a = accrue([opening], stored(cfg({ minimumDays: 15 })), '2026-11-06', { closing: true, ...ASOF });
-    expect(a.interestPaise).toBe(5_901_000n + 140_500n);
+    expect(a.interestPaise).toBe(5_901_000n + 112_400n);
+  });
+  it('as of the import date itself: exactly the sheet (no day charged twice), under either day count', () => {
+    for (const dayCount of ['LOAN_DAY_CHARGED_ASOF_NOT', 'BOTH_DAYS_CHARGED'] as const) {
+      const a = accrue([opening], stored(cfg({ dayCount })), '2026-11-01', ASOF);
+      checkInvariants(a);
+      expect([a.principalPaise, a.interestPaise, a.penalPaise]).toEqual([28_100_000n, 5_901_000n, 0n]);
+    }
+    // The next day: both days charged charges 2 Nov (1 day, ₹281); the as-of day not charged charges nothing yet.
+    expect(accrue([opening], stored(cfg({ dayCount: 'BOTH_DAYS_CHARGED' })), '2026-11-02', ASOF).interestPaise).toBe(5_901_000n + 28_100n);
+    expect(accrue([opening], stored(cfg()), '2026-11-02', ASOF).interestPaise).toBe(5_901_000n);
+    expect(() => accrue([opening], stored(cfg()), '2026-10-31', ASOF)).toThrow(/before the loan started \(2026-11-01\)/);
   });
   it('the anchor is required for an imported loan, and the original date cannot be after the opening balance', () => {
     expect(() => accrue([opening], stored(cfg()), '2026-12-01')).toThrow(/import date or from the original loan date/);
@@ -346,33 +360,33 @@ describe('imported loans (OPENING_BALANCE) accrue from the as-of date; months an
   });
   it('ORIGINAL_LOAN_DATE (15 Oct): dues on the 15th, so 15 Nov falls due inside the period and draws penal; AS_OF_DATE: due 1 Dec, none', () => {
     // Due each month on the loan day, 0 grace, penal 2% a month on overdue interest from the due date.
-    // 1 Nov → 15 Nov = 14 days on ₹2,81,000 at 3% ÷ 30 = 3,93,400; 15 Nov → 20 Nov = 5 days = 1,40,500.
-    // Penal on 3,93,400 due 15 Nov for 5 days: × 2% × 5/30 = 1,311.33 → 1,311.
+    // 2 Nov → 15 Nov = 13 days on ₹2,81,000 at 3% ÷ 30 = 8,43,000 × 13/30 = 3,65,300; 15 Nov → 20 Nov = 5 days = 1,40,500.
+    // Penal on 3,65,300 due 15 Nov for 5 days: × 2% × 5/30 = 1,217.67 → 1,218.
     const c = cfg({ interestDueCycle: { kind: 'MONTHLY_ON_LOAN_DAY' }, monthCounting: 'CALENDAR_FROM_LOAN_DATE', penalRateBps: 200,
       penalBasis: 'OVERDUE_INTEREST', penalStart: 'AFTER_INTEREST_DUE', penalFrom: 'DUE_DATE' });
     const orig = accrue([opening], stored(c), '2026-11-20', { openingAnchor: { kind: 'ORIGINAL_LOAN_DATE', loanDate: '2026-10-15' } });
     checkInvariants(orig);
     expect(orig.breakdown.filter((l) => l.kind === 'INTEREST').map((l) => [l.from, l.to, l.amountPaise])).toEqual([
-      ['2026-11-01', '2026-11-01', 5_901_000n], ['2026-11-01', '2026-11-15', 393_400n], ['2026-11-15', '2026-11-20', 140_500n],
+      ['2026-11-01', '2026-11-01', 5_901_000n], ['2026-11-02', '2026-11-15', 365_300n], ['2026-11-15', '2026-11-20', 140_500n],
     ]);
-    expect(orig.penalPaise).toBe(1_311n);
+    expect(orig.penalPaise).toBe(1_218n);
     const asOf = accrue([opening], stored(c), '2026-11-20', ASOF);
     expect(asOf.interestPaise).toBe(orig.interestPaise);
     expect(asOf.penalPaise).toBe(0n);
   });
   it('ORIGINAL_LOAN_DATE: minimum days count from the original date (25 Oct + 15 = 9 Nov): closed 5 Nov → 4 more days (₹400)', () => {
-    // ₹1,00,000 opening principal, no pending interest. Charged 1 Nov → 5 Nov = 4 days (₹400); to 9 Nov = 8 days (₹800).
+    // ₹1,00,000 opening principal, no pending interest. Charged 2 Nov → 5 Nov = 3 days (₹300); to 9 Nov = 7 days (₹700).
     const ob = { ...opening, principalPaise: LAKH, interestPaise: 0n };
     const a = accrue([ob], stored(cfg({ minimumDays: 15 })), '2026-11-05', { closing: true, openingAnchor: { kind: 'ORIGINAL_LOAN_DATE', loanDate: '2026-10-25' } });
     expect(kinds(a, 'MINIMUM_DAYS').map((l) => [l.from, l.to, l.amountPaise])).toEqual([['2026-11-05', '2026-11-09', 40_000n]]);
-    expect(a.interestPaise).toBe(80_000n);
+    expect(a.interestPaise).toBe(70_000n);
   });
 });
 
 describe('imported loan anchored at its original loan date: the loan month that straddles the import date (review I-4)', () => {
   // ₹1,00,000 imported as of 25 Mar 2026; original loan date 10 Jan 2026, so loan months start 10 Jan, 10 Feb, 10 Mar, 10 Apr.
-  // The sheet's pending interest (₹1,500 here) covers the loan up to 25 Mar. The loan month 10 Mar → 10 Apr is 31 days;
-  // the engine charges its days from 25 Mar: 16 days.
+  // The sheet's pending interest (₹1,500 here) covers the loan up to and including 25 Mar (MMGC 5.1). The loan month
+  // 10 Mar → 10 Apr is 31 days; the engine charges its days from 26 Mar: 15 days.
   const ORIG = { openingAnchor: { kind: 'ORIGINAL_LOAN_DATE' as const, loanDate: '2026-01-10' } };
   const ob = (date: string, interestPaise: bigint): LoanEventLike => ({
     seq: 1, kind: 'OPENING_BALANCE', eventDate: date, principalPaise: LAKH, interestPaise, payload: { monthsDue: null, lastPaidDate: null, lastPaidPaise: null },
@@ -382,44 +396,44 @@ describe('imported loan anchored at its original loan date: the loan month that 
   const oneMonth = (over: Partial<SchemeConfigV2Input> = {}) =>
     cfg({ ...extend(1), partMonthCharge: 'ONE_MONTH_AT_MONTHLY_RATE', monthCounting: 'CALENDAR_FROM_LOAN_DATE', ...over });
 
-  it('ONE_MONTH_AT_MONTHLY_RATE, as of 5 Apr: the 16 days after the import cost 16/31 of ₹3,000 = 48,00,000 ÷ 31 = 1,54,838.71 → ₹1,548.39 (not a whole ₹3,000)', () => {
-    // 1,00,00,000 × 3% × 16/31 = 48,00,000 ÷ 31 = 1,54,838.709… paise → to the paisa (half up) 1,54,839.
+  it('ONE_MONTH_AT_MONTHLY_RATE, as of 5 Apr: the 15 days after the import cost 15/31 of ₹3,000 = 45,00,000 ÷ 31 = 1,45,161.29 → ₹1,451.61 (not a whole ₹3,000)', () => {
+    // 1,00,00,000 × 3% × 15/31 = 45,00,000 ÷ 31 = 1,45,161.290… paise → to the paisa (half up) 1,45,161.
     const a = accrue([imported], stored(oneMonth()), '2026-04-05', ORIG);
     checkInvariants(a);
-    expect(charged(a)).toEqual([['2026-03-25', '2026-04-10', 16, 0, 154_839n]]);
-    expect(a.interestPaise).toBe(150_000n + 154_839n);
+    expect(charged(a)).toEqual([['2026-03-26', '2026-04-10', 15, 0, 145_161n]]);
+    expect(a.interestPaise).toBe(150_000n + 145_161n);
     expect(a.breakdown[1]!.formula).toBe(
-      '₹1,00,000 × 3% a month × 16/31 (16 of the 31 days of the month from 10 Mar 2026) = ₹1,548.39 (exact ₹1,548.3870…, rounded to the nearest paisa, an exact half up)'
-      + ' — part month: 26 days of the month from 10 Mar 2026 (at least 1 day) count as one month at the monthly rate, charged here from 25 Mar 2026 (the import date)',
+      '₹1,00,000 × 3% a month × 15/31 (15 of the 31 days of the month from 10 Mar 2026) = ₹1,451.61 (exact ₹1,451.6129…, rounded to the nearest paisa, an exact half up)'
+      + ' — part month: 26 days of the month from 10 Mar 2026 (at least 1 day) count as one month at the monthly rate, charged here from 26 Mar 2026 (the day after the import)',
     );
     // A closure on the same day (ANY_SETTLEMENT, no minimum days) charges the same.
-    expect(accrue([imported], stored(oneMonth()), '2026-04-05', { ...ORIG, closing: true }).interestPaise).toBe(150_000n + 154_839n);
+    expect(accrue([imported], stored(oneMonth()), '2026-04-05', { ...ORIG, closing: true }).interestPaise).toBe(150_000n + 145_161n);
   });
 
-  it('the other part-month options are unchanged: EXTEND_TO_MONTH_END_DAYS 16 ÷ 30 = ₹1,600; CALENDAR_MONTH_THEN_DAILY 16/31 = ₹1,548.39', () => {
+  it('the other part-month options are unchanged: EXTEND_TO_MONTH_END_DAYS 15 ÷ 30 = ₹1,500; CALENDAR_MONTH_THEN_DAILY 15/31 = ₹1,451.61', () => {
     const ext = accrue([imported], stored(cfg({ ...extend(1), monthCounting: 'CALENDAR_FROM_LOAN_DATE' })), '2026-04-05', ORIG);
-    expect(charged(ext)).toEqual([['2026-03-25', '2026-04-10', 16, 0, 160_000n]]);
+    expect(charged(ext)).toEqual([['2026-03-26', '2026-04-10', 15, 0, 150_000n]]);
     const cal = cfg({ monthlyToDaily: 'CALENDAR_MONTH_THEN_DAILY', partMonthAsFull: { thresholdDays: 1 }, partMonthAppliesOn: 'ANY_SETTLEMENT', monthCounting: 'CALENDAR_FROM_LOAN_DATE' });
-    expect(charged(accrue([imported], stored(cal), '2026-04-05', ORIG))).toEqual([['2026-03-25', '2026-04-10', 16, 0, 154_839n]]);
+    expect(charged(accrue([imported], stored(cal), '2026-04-05', ORIG))).toEqual([['2026-03-26', '2026-04-10', 15, 0, 145_161n]]);
   });
 
-  it('a later loan month is still one whole month: as of 15 Apr, 25 Mar → 10 Apr is 16/31 of a month (by days ÷ 30: ₹1,600) and 10 Apr → 10 May one month (₹3,000)', () => {
+  it('a later loan month is still one whole month: as of 15 Apr, 26 Mar → 10 Apr by days ÷ 30 (15 days: ₹1,500) and 10 Apr → 10 May one month (₹3,000)', () => {
     // The straddled month is finished, so it is charged by days (÷ 30); only the unfinished month counts as one month.
     const a = accrue([imported], stored(oneMonth()), '2026-04-15', ORIG);
-    expect(charged(a)).toEqual([['2026-03-25', '2026-04-10', 16, 0, 160_000n], ['2026-04-10', '2026-05-10', 30, 1, 300_000n]]);
+    expect(charged(a)).toEqual([['2026-03-26', '2026-04-10', 15, 0, 150_000n], ['2026-04-10', '2026-05-10', 30, 1, 300_000n]]);
   });
 
-  it('closing with minimum days: the hypothetical month that straddles the import costs its share too (25 Feb → 25 Mar is 28 days; 26 after the import)', () => {
+  it('closing with minimum days: the hypothetical month that straddles the import costs its share too (25 Feb → 25 Mar is 28 days; 25 after the import day)', () => {
     // Original loan date 25 Jan 2026, imported 27 Feb (no pending interest), minimum 45 days (to 11 Mar), part month as
-    // full from 10 days. Closed 3 Mar: 4 days ÷ 30 = 40,000 (6 days into the month from 25 Feb: under 10, no part month).
-    // Had it run to 11 Mar (14 days into the month, at least 10) the month to 25 Mar counts as one month; its 26 days
-    // after the import cost 26/28 × 3,00,000 = 2,78,571.43 → 2,78,571. Top-up 2,78,571 − 40,000 = 2,38,571.
+    // full from 10 days. Closed 3 Mar: 28 Feb → 3 Mar = 3 days ÷ 30 = 30,000 (6 days into the month from 25 Feb: under
+    // 10, no part month). Had it run to 11 Mar (14 days into the month, at least 10) the month to 25 Mar counts as one
+    // month; its 25 days from 28 Feb cost 25/28 × 3,00,000 = 2,67,857.14 → 2,67,857. Top-up 2,67,857 − 30,000 = 2,37,857.
     const c = oneMonth({ partMonthAsFull: { thresholdDays: 10 }, minimumDays: 45 });
     const a = accrue([ob('2026-02-27', 0n)], stored(c), '2026-03-03', { closing: true, openingAnchor: { kind: 'ORIGINAL_LOAN_DATE', loanDate: '2026-01-25' } });
     checkInvariants(a);
-    expect(charged(a)).toEqual([['2026-02-27', '2026-03-03', 4, 0, 40_000n]]);
-    expect(kinds(a, 'MINIMUM_DAYS').map((l) => [l.from, l.to, l.amountPaise])).toEqual([['2026-03-03', '2026-03-25', 238_571n]]);
-    expect(a.interestPaise).toBe(278_571n);
+    expect(charged(a)).toEqual([['2026-02-28', '2026-03-03', 3, 0, 30_000n]]);
+    expect(kinds(a, 'MINIMUM_DAYS').map((l) => [l.from, l.to, l.amountPaise])).toEqual([['2026-03-03', '2026-03-25', 237_857n]]);
+    expect(a.interestPaise).toBe(267_857n);
   });
 });
 
@@ -451,7 +465,7 @@ describe('events and versions accrue refuses', () => {
   it('two starts, 3b servicing events, a date before the loan, a non-date', () => {
     const s = stored(cfg());
     expect(() => accrue([disbursal('2026-01-01', LAKH), { ...disbursal('2026-01-02', LAKH), seq: 2 }], s, '2026-02-01')).toThrow(LoanEventError);
-    expect(() => accrue([disbursal('2026-01-01', LAKH), { ...disbursal('2026-01-02', 1n), seq: 2, kind: 'PAYMENT' }], s, '2026-02-01')).toThrow(/not supported yet/);
+    expect(() => accrue([disbursal('2026-01-01', LAKH), { ...disbursal('2026-01-02', 1n), seq: 2, kind: 'PAYMENT' }], s, '2026-02-01')).toThrow(/payment details could not be read/);
     expect(() => accrue([disbursal('2026-01-10', LAKH)], s, '2026-01-09')).toThrow(LoanEventError);
     expect(() => accrue([disbursal('2026-01-10', LAKH)], s, '10/01/2026')).toThrow(RangeError);
     expect(() => accrue([disbursal('2026-01-10', 0n)], s, '2026-02-01')).toThrow(LoanEventError);

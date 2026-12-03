@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-  SchemeConfigError, SchemeNotBookableError, assertBookableSchemeConfig, monthCountingApplies, parseStoredSchemeConfig, schemeConfigV2For,
-  schemeConfigV2Schema, upgradeSchemeConfigV1, type SchemeConfigV2,
+  SchemeConfigError, SchemeNotBookableError, assertBookableSchemeConfig, isBookableSchemeConfig, missingSchemeRules, monthCountingApplies,
+  needsPartMonthAfterByDays, parseStoredSchemeConfig, schemeConfigForAccrual, schemeConfigV2For, schemeConfigV2Schema, upgradeSchemeConfigV1,
+  type SchemeConfigV2,
 } from './scheme-v2';
 import type { SchemeConfig } from './scheme';
 
@@ -22,6 +23,7 @@ const monthly = (over: Partial<SchemeConfigV2> = {}): SchemeConfigV2 => ({
   partMonthAsFull: null,
   partMonthCharge: null,
   partMonthAppliesOn: null,
+  partMonthAfterByDays: null,
   monthCounting: 'CALENDAR_FROM_LOAN_DATE',
   interestDueCycle: { kind: 'MONTHLY_ON_LOAN_DAY' },
   firstStubCycle: null,
@@ -104,8 +106,11 @@ describe('scheme config v2', () => {
     expect(issues(monthly({ ...pm, partMonthAppliesOn: 'CLOSING_ONLY' }))).toEqual(['partMonthCharge']);
     for (const charge of ['ONE_MONTH_AT_MONTHLY_RATE', 'EXTEND_TO_MONTH_END_DAYS'] as const) {
       for (const on of ['CLOSING_ONLY', 'ANY_SETTLEMENT'] as const) {
-        expect(issues(monthly({ ...pm, partMonthCharge: charge, partMonthAppliesOn: on }))).toEqual([]);
-        expect(issues(monthly({ ...pm, partMonthCharge: charge, partMonthAppliesOn: on, monthlyToDaily: 'ANNUAL_365' }))).toEqual([]);
+        // I-2 (2 Dec; review C1): one month at the monthly rate — on any settlement or only at closing — also needs
+        // partMonthAfterByDays (tested below).
+        const after = charge === 'ONE_MONTH_AT_MONTHLY_RATE' ? { partMonthAfterByDays: 'MONTH_COSTS_ONE_MONTH' as const } : {};
+        expect(issues(monthly({ ...pm, partMonthCharge: charge, partMonthAppliesOn: on, ...after }))).toEqual([]);
+        expect(issues(monthly({ ...pm, partMonthCharge: charge, partMonthAppliesOn: on, monthlyToDaily: 'ANNUAL_365', ...after }))).toEqual([]);
       }
     }
     // Calendar months: a whole month already costs the monthly rate, so there is nothing to choose.
@@ -311,5 +316,50 @@ describe('parseStoredSchemeConfig', () => {
     expect(() => parseStoredSchemeConfig({ schemaVersion: 3 })).toThrow(SchemeConfigError);
     expect(() => parseStoredSchemeConfig({ interestMethod: 'MONTHLY' })).toThrow(SchemeConfigError);
     expect(() => parseStoredSchemeConfig(null)).toThrow(SchemeConfigError);
+  });
+});
+
+describe('money review I-2 (2 Dec): partMonthAfterByDays — required where it applies, no default', () => {
+  // A part month counted as ONE month at the monthly rate on every settlement: the only case where an earlier settlement
+  // can have charged some of its days by day (TBC with MMGC: MONTH_COSTS_ONE_MONTH | DAYS_KEPT_PLUS_MONTHLY_SHARE).
+  const ONE_MONTH = { partMonthAsFull: { thresholdDays: 15 }, partMonthAppliesOn: 'ANY_SETTLEMENT', partMonthCharge: 'ONE_MONTH_AT_MONTHLY_RATE' } as const;
+
+  it('applies to every ONE_MONTH_AT_MONTHLY_RATE scheme, on any settlement or only at closing (review C1)', () => {
+    expect(needsPartMonthAfterByDays(monthly(ONE_MONTH))).toBe(true);
+    expect(needsPartMonthAfterByDays(monthly({ ...ONE_MONTH, partMonthAppliesOn: 'CLOSING_ONLY' }))).toBe(true);
+    expect(issues(monthly({ ...ONE_MONTH, partMonthAppliesOn: 'CLOSING_ONLY' }))).toEqual(['partMonthAfterByDays']);
+    expect(issues(monthly({ ...ONE_MONTH, partMonthAppliesOn: 'CLOSING_ONLY', partMonthAfterByDays: 'DAYS_KEPT_PLUS_MONTHLY_SHARE' }))).toEqual([]);
+    expect(needsPartMonthAfterByDays(monthly({ ...ONE_MONTH, partMonthCharge: 'EXTEND_TO_MONTH_END_DAYS' }))).toBe(false);
+    expect(needsPartMonthAfterByDays(monthly())).toBe(false);
+  });
+  it('an MD saving such a scheme must choose it; elsewhere it must stay empty', () => {
+    expect(issues(monthly(ONE_MONTH))).toEqual(['partMonthAfterByDays']);
+    expect(issues(monthly({ ...ONE_MONTH, partMonthAfterByDays: 'MONTH_COSTS_ONE_MONTH' }))).toEqual([]);
+    expect(issues(monthly({ ...ONE_MONTH, partMonthAfterByDays: 'DAYS_KEPT_PLUS_MONTHLY_SHARE' }))).toEqual([]);
+    expect(issues(monthly({ partMonthAfterByDays: 'MONTH_COSTS_ONE_MONTH' }))).toEqual(['partMonthAfterByDays']);
+    expect(issues({ ...monthly(ONE_MONTH), partMonthAfterByDays: 'HALF_A_MONTH' })).toEqual(['partMonthAfterByDays']);
+  });
+  it('a version saved before the field existed still reads, but is not bookable; existing loans are charged until they need it', () => {
+    const { partMonthAfterByDays: _gone, ...before } = monthly(ONE_MONTH);
+    const r = parseStoredSchemeConfig(before);
+    expect(r).toMatchObject({ upgradedFrom: null, assumed: [] });
+    expect(r.config.partMonthAfterByDays).toBeNull();
+    expect(missingSchemeRules(r.config)).toEqual(['partMonthAfterByDays']);
+    expect(isBookableSchemeConfig(r)).toBe(false);
+    const err = (() => { try { assertBookableSchemeConfig(r); } catch (e) { return e; } return null; })();
+    expect(err).toBeInstanceOf(SchemeNotBookableError);
+    expect(err).toMatchObject({ assumed: [], missing: ['partMonthAfterByDays'] });
+    expect((err as Error).message).toMatch(/missing a rule MMGC still has to confirm/);
+    // The engine still reads it (a loan that never hits the case needs nothing; one that does is refused by the engine).
+    expect(schemeConfigForAccrual(r)).toBe(r.config);
+    // An upgraded v1 (assumed rules) stays refused for charging too, as in 3a.
+    expect(() => schemeConfigForAccrual(parseStoredSchemeConfig(v1()))).toThrow(SchemeNotBookableError);
+    // Saved with the rule: bookable.
+    expect(isBookableSchemeConfig(parseStoredSchemeConfig(monthly({ ...ONE_MONTH, partMonthAfterByDays: 'MONTH_COSTS_ONE_MONTH' })))).toBe(true);
+  });
+  it('a v1 upgrade never needs it (v1 never charged a part month as one month at the monthly rate)', () => {
+    const r = parseStoredSchemeConfig(v1({ monthCounting: 'CALENDAR', partMonth: 'ROUND_UP' }));
+    expect(r.config.partMonthAfterByDays).toBeNull();
+    expect(missingSchemeRules(r.config)).toEqual([]);
   });
 });

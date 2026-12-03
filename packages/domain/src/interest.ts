@@ -1,9 +1,10 @@
-// Owner: 3a track A (Interest engine). Pure, property-tested; replace the body, keep the signature.
+// Owner: 3a track A (Interest engine); extended by the 3b engine (servicing events). Pure, property-tested.
 import { isIsoDate } from './dates';
-import { computeAccrual, type AccrualTimeline } from './interest-engine';
 export { tenureEndDate } from './interest-math';
-import { LoanEventError, openingBalancePayloadSchema, type LoanEventLike } from './loan-balance';
-import { assertBookableSchemeConfig, type AnnualToDaily, type InterestBasis, type MonthlyToDaily, type StoredSchemeConfig } from './scheme-v2';
+import type { LoanEventLike } from './loan-balance';
+import type { PartMonthAfterByDaysRule } from './servicing-events';
+import { schemeConfigForAccrual, type AnnualToDaily, type InterestBasis, type MonthlyToDaily, type StoredSchemeConfig } from './scheme-v2';
+import { servicingComputation } from './servicing-timeline';
 
 export { allocatePayment, type AllocationDues, type PaymentAllocation } from './interest-allocation';
 
@@ -13,7 +14,15 @@ export { allocatePayment, type AllocationDues, type PaymentAllocation } from './
  * lines always add up to the total; it is the only kind whose amount may be negative.
  */
 export const ACCRUAL_LINE_KINDS = ['INTEREST', 'PENAL', 'MINIMUM_DAYS', 'ROUNDING'] as const;
-export type AccrualLineKind = (typeof ACCRUAL_LINE_KINDS)[number];
+/**
+ * 3b lines (amount < 0 = settled; ADJUSTMENT may be > 0 = interest added by a correction): PAYMENT = a counter payment's
+ * interest + penal; ADJUSTMENT = a credit applied / a correction; TOP_UP_DEDUCTION = interest and penal taken from a
+ * top-up (MMGC 1.3). Kept apart from ACCRUAL_LINE_KINDS until the web adds their `interest.kinds.*` messages (the
+ * messages test iterates ACCRUAL_LINE_KINDS); ALL_ACCRUAL_LINE_KINDS lists both.
+ */
+export const SERVICING_LINE_KINDS = ['PAYMENT', 'ADJUSTMENT', 'TOP_UP_DEDUCTION'] as const;
+export const ALL_ACCRUAL_LINE_KINDS = [...ACCRUAL_LINE_KINDS, ...SERVICING_LINE_KINDS] as const;
+export type AccrualLineKind = (typeof ALL_ACCRUAL_LINE_KINDS)[number];
 
 /** One period of the breakdown ("explain every number"). Dates are YYYY-MM-DD; `to` is exclusive. */
 export interface AccrualLine {
@@ -57,9 +66,10 @@ export interface Accrual {
    */
   roundingAdjustmentPaise: bigint;
   /**
-   * principal + interest + penal, exactly. Invariant (property-tested by A):
+   * principal + interest + penal, exactly. Invariant (property-tested):
    * Σ breakdown.amountPaise = interestPaise + penalPaise = totalPaise − principalPaise (the ROUNDING line is in the sum
-   * and in interestPaise; on a tiny loan rounded below its interest, the rest comes off penalPaise).
+   * and in interestPaise; on a tiny loan rounded below its interest, the rest comes off penalPaise; 3b settlement lines
+   * are negative, so the sum is what is still due).
    */
   totalPaise: bigint;
   breakdown: AccrualLine[];
@@ -69,7 +79,8 @@ export interface Accrual {
  * Where an imported (OPENING_BALANCE) loan counts its loan months, due dates and tenure from — chosen with the scheme
  * assigned to it (no default): AS_OF_DATE = the import's as-of date (the minimum-days floor is then not applied, as the
  * real start is unknown); ORIGINAL_LOAN_DATE = loans.loan_date (when the import captured it; minimum days count from it).
- * Interest always accrues from the as-of date; earlier interest is the imported pending interest.
+ * Interest accrues from the day after the as-of date: the imported pending interest includes the as-of day (MMGC 5.1,
+ * 1 Dec 2026; before that the engine started on the as-of date).
  */
 export const OPENING_ANCHORS = ['AS_OF_DATE', 'ORIGINAL_LOAN_DATE'] as const;
 export type OpeningAnchorKind = (typeof OPENING_ANCHORS)[number];
@@ -80,75 +91,102 @@ export interface AccrueOptions {
   closing?: boolean;
   /** Required for an imported (OPENING_BALANCE) loan, from its scheme assignment; ignored for native loans. */
   openingAnchor?: OpeningAnchor;
+  /**
+   * Money review I-2 (TBC with MMGC): how a part month counted as one month at the monthly rate is priced after an
+   * earlier settlement charged some of its days by days. Since 2 Dec the scheme field `partMonthAfterByDays` holds it and
+   * wins; this option only stands in for a version saved before the field existed (engine tests) — services never pass
+   * it. No default: when a loan needs it and neither gives it, the engine throws EngineRuleRequiredError.
+   */
+  partMonthAfterByDays?: PartMonthAfterByDaysRule;
 }
 
 /**
- * Interest, penal and principal of a loan as of `asOf`, from its events and the pinned scheme version (spec §2.5).
- * Simple interest on outstanding principal; daily accrual per the chosen conversion; months per monthCounting; minimum
- * days on closure; grace before penal, penal from penalFrom, per basis; rounding per roundingMode + roundingTieBreak at
- * the roundingApplies granularity; days per dayCount; part months per partMonthAsFull / partMonthCharge /
- * partMonthAppliesOn; dues per interestDueCycle / firstStubCycle. OPENING_BALANCE loans accrue from the as-of date, with
- * months / dues / tenure counted per opts.openingAnchor (required for them).
+ * Interest, penal and principal of a loan as of `asOf`, from its events and the pinned scheme version (spec §2.5), less
+ * what servicing events settled (3b). Simple interest on outstanding principal; daily accrual per the chosen conversion;
+ * months per monthCounting; minimum days on closure; grace before penal, penal from penalFrom, per basis; rounding per
+ * roundingMode + roundingTieBreak at the roundingApplies granularity; days per dayCount; part months per
+ * partMonthAsFull / partMonthCharge / partMonthAppliesOn; dues per interestDueCycle / firstStubCycle.
+ * OPENING_BALANCE loans: their pending interest includes the import day, so interest starts the next day (MMGC 5.1);
+ * months / dues / tenure count per opts.openingAnchor (required for them).
+ * Servicing (3b): PAYMENT / ADJUSTMENT_IN settle per their recorded split (interest dues oldest first); TOP_UP adds
+ * principal from its date after settling the dues taken from it; ADJUSTMENT_OUT adds principal / interest; RENEWAL OUT
+ * carries the principal out, RENEWAL IN starts a renewed loan; CLOSURE ends accrual (closing rules per its payload);
+ * REVERSAL leaves the reversed event out entirely (re-derived, never patched); PART_RELEASE moves no money.
  * Takes the parsed StoredSchemeConfig (parseStoredSchemeConfig) and refuses a non-bookable version first
- * (SchemeNotBookableError — an upgraded v1 version whose rules were assumed). Throws LoanEventError for events it cannot
- * apply (e.g. 3b kinds before 3b).
+ * (SchemeNotBookableError). Throws LoanEventError for events it cannot apply (FEE_CHARGE on a gold loan, a bad payload,
+ * an event after the closure, more settled than owed …).
  */
 export function accrue(events: readonly LoanEventLike[], scheme: StoredSchemeConfig, asOf: string, opts?: AccrueOptions): Accrual {
-  const config = assertBookableSchemeConfig(scheme);
+  const config = schemeConfigForAccrual(scheme);
   if (!isIsoDate(asOf)) throw new RangeError(`Not a date: ${asOf}`);
-  const timeline = timelineFromEvents(events, opts?.openingAnchor);
-  if (!timeline) {
+  const r = servicingComputation(events, config, asOf, opts);
+  if (!r) {
     return {
       asOf, principalPaise: 0n, interestPaise: 0n, penalPaise: 0n, unroundedPaise: '0', roundingAdjustmentPaise: 0n, totalPaise: 0n,
       breakdown: [],
     };
   }
-  return computeAccrual(timeline, config, asOf, opts?.closing ?? false);
+  return r.accrual;
 }
 
+// ---------- servicing detail (3b) ----------
+
+/** OPENING_INTEREST: an imported loan's pending interest · ADDED_INTEREST: added by a correction · INTEREST: one due cycle · MINIMUM_DAYS: the closing floor. */
+export const DUE_ITEM_KINDS = ['OPENING_INTEREST', 'ADDED_INTEREST', 'INTEREST', 'MINIMUM_DAYS'] as const;
+export type DueItemKind = (typeof DUE_ITEM_KINDS)[number];
+/** OVERDUE = an interest cycle still unpaid after its grace days. */
+export const DUE_ITEM_STATUSES = ['PAID', 'NOT_YET_DUE', 'DUE', 'OVERDUE'] as const;
+export type DueItemStatus = (typeof DUE_ITEM_STATUSES)[number];
+
 /**
- * The principal timeline of a loan's events. 3a knows how a loan starts: a DISBURSAL (native) or an OPENING_BALANCE
- * (imported; accrues from its as-of date, its pending interest carried as already charged). Servicing events (3b)
- * add principal changes here (TOP_UP +, principal repaid −) — until then they are refused.
+ * One interest due, settled oldest first. A schedule view: under PER_STATEMENT the amounts are the exact interest
+ * rounded cumulatively, so they need not add up to the statement's interest (which also carries the rounding of penal).
  */
-function timelineFromEvents(events: readonly LoanEventLike[], anchor: OpeningAnchor | undefined): AccrualTimeline | null {
-  let timeline: AccrualTimeline | null = null;
-  for (const e of [...events].sort((x, y) => x.seq - y.seq)) {
-    if (!isIsoDate(e.eventDate)) throw new LoanEventError('A loan event has no valid date.');
-    switch (e.kind) {
-      case 'DISBURSAL': {
-        if (timeline) throw new LoanEventError('A loan starts with one disbursal or one opening balance, not both or two.');
-        if (e.principalPaise <= 0n) throw new LoanEventError('A disbursal must pay out more than zero.');
-        if (e.interestPaise !== 0n) throw new LoanEventError('A disbursal cannot carry interest.');
-        timeline = {
-          start: e.eventDate, anchor: e.eventDate, openingInterestPaise: 0n, minimumDaysFrom: e.eventDate,
-          changes: [{ date: e.eventDate, deltaPaise: e.principalPaise }],
-        };
-        break;
-      }
-      case 'OPENING_BALANCE': {
-        if (timeline) throw new LoanEventError('A loan starts with one disbursal or one opening balance, not both or two.');
-        if (e.principalPaise < 0n || e.interestPaise < 0n) throw new LoanEventError('An opening balance cannot be negative.');
-        if (!openingBalancePayloadSchema.safeParse(e.payload).success) throw new LoanEventError('The opening balance details could not be read.');
-        if (!anchor) {
-          throw new LoanEventError('Choose whether this imported loan counts its months and due dates from the import date or from the original loan date.');
-        }
-        let from = e.eventDate;
-        if (anchor.kind === 'ORIGINAL_LOAN_DATE') {
-          if (!isIsoDate(anchor.loanDate)) throw new LoanEventError('This imported loan has no original loan date; count from the import date instead.');
-          if (anchor.loanDate > e.eventDate) throw new LoanEventError('The original loan date cannot be after the opening balance date.');
-          from = anchor.loanDate;
-        }
-        timeline = {
-          start: e.eventDate, anchor: from, openingInterestPaise: e.interestPaise,
-          minimumDaysFrom: anchor.kind === 'ORIGINAL_LOAN_DATE' ? from : null,
-          changes: e.principalPaise > 0n ? [{ date: e.eventDate, deltaPaise: e.principalPaise }] : [],
-        };
-        break;
-      }
-      default:
-        throw new LoanEventError(`Loan event ${e.kind} is not supported yet (Stage 3b).`);
-    }
-  }
-  return timeline;
+export interface DueItem {
+  kind: DueItemKind;
+  /** The period charged [from, to). */
+  from: string;
+  to: string;
+  /** null: the open cycle, due beyond the horizon. */
+  dueDate: string | null;
+  amountPaise: bigint;
+  paidPaise: bigint;
+  unpaidPaise: bigint;
+  status: DueItemStatus;
+  /** The date of the settlement that completed it. */
+  paidOn: string | null;
+}
+
+/** A time an interest due (or the loan at its tenure end) stayed unpaid after its grace days. */
+export interface OverdueEpisode {
+  kind: 'INTEREST' | 'MATURITY';
+  dueDate: string;
+  /** The first day it counted as overdue (the day after the grace days). */
+  overdueFrom: string;
+  /** The date it was settled (paid; for MATURITY: repaid in full, or the tenure restarted by a top-up); null while unpaid. */
+  settledOn: string | null;
+}
+
+export interface ServicingDetail {
+  /** The first day the loan exists: the disbursal / renewal date, or an imported loan's import date. */
+  openedOn: string;
+  /** The date the figures are worked out at: the as-of date, or the closure date when the loan closed on or before it. */
+  computedAt: string;
+  closedOn: string | null;
+  /** Closing rules applied (a closing quote, or a closure that follows them). */
+  closing: boolean;
+  interestChargedPaise: bigint;
+  penalChargedPaise: bigint;
+  interestPaidPaise: bigint;
+  penalPaidPaise: bigint;
+  principalRepaidPaise: bigint;
+  items: DueItem[];
+  overdue: OverdueEpisode[];
+  /** The tenure end now in effect (a top-up may restart it). */
+  maturity: string;
+}
+
+export interface ServicingComputation {
+  accrual: Accrual;
+  detail: ServicingDetail;
 }

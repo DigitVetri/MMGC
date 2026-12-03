@@ -6,7 +6,7 @@ import { GetObjectCommand } from '@aws-sdk/client-s3';
 import { AiError, DOCUMENT_SCHEMAS, type AiProvider, type DocumentSchemaName, type ExtractedField } from '@mmgc/ai';
 import {
   actionItems, alias, and, asc, auditLog, count, customers, desc, documents, eq, gt, gte, inArray, isNull, isUniqueViolation, kycSecrets, loans, lte,
-  isNotNull, not, sql, staff,
+  isNotNull, ne, not, or, sql, staff,
   type DbOrTx,
 } from '@mmgc/db';
 import {
@@ -667,7 +667,7 @@ export async function listDocumentMismatches(db: DbOrTx, actor: Actor, customerI
 const ddmmyyyy = (ymd: string) => `${ymd.slice(8, 10)}-${ymd.slice(5, 7)}-${ymd.slice(0, 4)}`;
 
 /**
- * Worker: current documents expiring within 30 days (or already expired) -> 'documents.expiry' items, one open item per
+ * Worker: current documents expiring within 30 days (a vehicle's insurance: vehicles.insuranceReminderDays) (or already expired) -> 'documents.expiry' items, one open item per
  * document (dedupe key; the item + the first expiry_alerted_at in one transaction per document). I5: the item closes
  * when a new version replaces the document; one closed without that (by hand) is raised again on the next run while the
  * document is still current. Also brings every customer's DOCUMENT_EXPIRED risk flag in line. Returns how many items
@@ -675,6 +675,9 @@ const ddmmyyyy = (ymd: string) => `${ymd.slice(8, 10)}-${ymd.slice(5, 7)}-${ymd.
  */
 export async function raiseDocumentExpiryAlerts(db: DbOrTx, today: string): Promise<number> {
   if (!isIsoDate(today)) throw new RangeError(`Not a date: ${today}`);
+  // Final review P-I9: a vehicle's insurance is reminded `vehicles.insuranceReminderDays` ahead (the MD's setting);
+  // every other document 30 days ahead.
+  const insuranceDays = await getSetting(db, 'vehicles.insuranceReminderDays');
   const due = await db
     .select({
       id: documents.id, type: documents.type, expiryDate: documents.expiryDate, uploadedBy: documents.uploadedBy,
@@ -684,7 +687,10 @@ export async function raiseDocumentExpiryAlerts(db: DbOrTx, today: string): Prom
     .innerJoin(customers, eq(customers.id, documents.customerId))
     .where(and(
       isNotNull(documents.expiryDate), isNull(documents.supersededAt),
-      lte(documents.expiryDate, addDays(today, 30)),
+      or(
+        and(eq(documents.type, 'VEHICLE_INSURANCE'), lte(documents.expiryDate, addDays(today, insuranceDays))),
+        and(ne(documents.type, 'VEHICLE_INSURANCE'), lte(documents.expiryDate, addDays(today, 30))),
+      ),
       // Not while an alert for it is still open (the dedupe key would refuse a second one anyway).
       sql`NOT EXISTS (SELECT 1 FROM ${actionItems} WHERE ${actionItems.dedupeKey} = 'documents.expiry:' || ${documents.id}::text AND ${actionItems.doneAt} IS NULL)`,
     ));

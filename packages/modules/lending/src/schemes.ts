@@ -4,7 +4,8 @@ import {
   and, concerns, desc, eq, isUniqueViolation, schemeVersions, schemes, staff, type DbOrTx,
 } from '@mmgc/db';
 import {
-  LOAN_TYPES, SchemeConfigError, parseStoredSchemeConfig, schemeConfigV2For, type LoanType, type SchemeConfigV2, type StoredSchemeConfig,
+  LATE_CHARGE_PERCENT_NOT_YET_MESSAGE, LOAN_TYPES, SchemeConfigError, emiLateChargeUsable, emiSchemeConfigSchema, isEmiConfigShape, parseStoredLoanSchemeConfig, parseStoredSchemeConfig, schemeConfigV2For,
+  type EmiSchemeConfig, type LoanType, type SchemeConfigV2, type StoredSchemeConfig,
 } from '@mmgc/domain';
 import {
   ConflictError, NotFoundError, StaleEditError, ValidationError, assertCan, getSetting, parseInput, recordAudit, type Actor,
@@ -26,14 +27,28 @@ export interface SchemeSummary {
    */
   config: StoredSchemeConfig | null;
   configError: string | null;
+  /**
+   * Stage 3b (track E): a non-gold scheme's EMI settings (schemaVersion 3, kind EMI), parsed on read; null for gold, and
+   * for a non-gold version saved before EMI settings existed (then `emiNeeded`: not bookable until an MD saves them).
+   */
+  emi: EmiSchemeConfig | null;
+  emiNeeded: boolean;
 }
 
+type ReadConfig = { config: StoredSchemeConfig | null; configError: string | null; emi: EmiSchemeConfig | null; emiNeeded: boolean };
+
 /** Parse on read, per row: an unreadable version is reported, never fails the whole list. */
-function readConfig(raw: unknown): { config: StoredSchemeConfig | null; configError: string | null } {
+function readConfig(raw: unknown, loanType: LoanType): ReadConfig {
   try {
-    return { config: parseStoredSchemeConfig(raw), configError: null };
+    if (loanType !== 'GOLD') {
+      const r = parseStoredLoanSchemeConfig(raw, loanType);
+      if (r.kind === 'EMI') return { config: null, configError: null, emi: r.config, emiNeeded: false };
+      // Saved before EMI settings (v1 / v2 with only an EMI method): read as before, not bookable (EMI_CONFIG_NEEDED_MESSAGE).
+      return { config: raw === undefined ? null : parseStoredSchemeConfig(raw), configError: null, emi: null, emiNeeded: true };
+    }
+    return { config: parseStoredSchemeConfig(raw), configError: null, emi: null, emiNeeded: false };
   } catch (e) {
-    if (e instanceof SchemeConfigError) return { config: null, configError: e.message };
+    if (e instanceof SchemeConfigError) return { config: null, configError: e.message, emi: null, emiNeeded: loanType !== 'GOLD' };
     throw e;
   }
 }
@@ -45,8 +60,18 @@ const baseSchema = z.object({
   loanType: z.enum(LOAN_TYPES, 'Pick a loan type'),
 });
 
-/** Every money-changing rule must be chosen (scheme config v2, no defaults); purities must be in Settings. */
-async function validateConfig(db: DbOrTx, loanType: LoanType, config: unknown): Promise<SchemeConfigV2> {
+/**
+ * Every money-changing rule must be chosen (no defaults). Gold: scheme config v2, purities in Settings. Unsecured / bike /
+ * car (Stage 3b, track E): the EMI settings (emiSchemeConfigSchema — schemaVersion 3, kind EMI; REDUCING only, 1.8).
+ */
+async function validateConfig(db: DbOrTx, loanType: LoanType, config: unknown): Promise<SchemeConfigV2 | EmiSchemeConfig> {
+  if (loanType !== 'GOLD') {
+    if (!isEmiConfigShape(config)) throw new ValidationError('Save this scheme with its EMI settings (every EMI rule chosen).');
+    const emi = parseInput(emiSchemeConfigSchema, config);
+    // M2 I-12: refused at save until the part-month rule exists (never a scheme whose late customers cannot pay).
+    if (!emiLateChargeUsable(emi)) throw new ValidationError(LATE_CHARGE_PERCENT_NOT_YET_MESSAGE, { lateCharge: LATE_CHARGE_PERCENT_NOT_YET_MESSAGE });
+    return emi;
+  }
   const parsed = parseInput(schemeConfigV2For(loanType), config);
   const purities = new Set((await getSetting(db, 'gold.purities')).map((p) => String(p.ppt)));
   const unknown = Object.keys(parsed.loanPerGramPaise).filter((k) => !purities.has(k));
@@ -73,7 +98,7 @@ export async function listSchemes(db: DbOrTx): Promise<SchemeSummary[]> {
     const v = byId.get(s.id);
     return {
       id: s.id, code: s.code, name: s.name, concernId: s.concernId, concernCode, loanType: s.loanType,
-      active: s.active, version: v?.version ?? 0, ...readConfig(v?.config),
+      active: s.active, version: v?.version ?? 0, ...readConfig(v?.config, s.loanType),
     };
   });
 }
@@ -87,7 +112,7 @@ export async function getScheme(db: DbOrTx, id: string) {
     .leftJoin(staff, eq(staff.id, schemeVersions.createdBy))
     .where(eq(schemeVersions.schemeId, id))
     .orderBy(desc(schemeVersions.version));
-  return { ...summary, versions: versions.map((v) => ({ ...v, ...readConfig(v.config) })) };
+  return { ...summary, versions: versions.map((v) => ({ ...v, ...readConfig(v.config, summary.loanType) })) };
 }
 
 /**

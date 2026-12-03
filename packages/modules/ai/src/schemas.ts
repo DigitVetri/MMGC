@@ -103,3 +103,16 @@ export function normaliseMappings(
     return { header, field: ok ? m.field : null, confidence: ok ? m.confidence : 0, reason: m.reason };
   });
 }
+
+/** Stage 3b: the scheme suggestion for an imported loan (code or null, a reason, 0–1 confidence). */
+export const suggestSchemeResultSchema = z.object({
+  schemeCode: z.string().nullable(),
+  reason: z.string().max(500),
+  confidence: z.number().min(0).max(1),
+});
+export const SUGGEST_SCHEME_JSON_SCHEMA: Record<string, unknown> = {
+  type: 'object',
+  properties: { schemeCode: { type: ['string', 'null'] }, reason: { type: 'string' }, confidence: { type: 'number' } },
+  required: ['schemeCode', 'reason', 'confidence'],
+  additionalProperties: false,
+};

@@ -1,0 +1,66 @@
+{
+  "title": "Imported loans",
+  "subtitle": "Every loan from MMGC’s Excel files waits here for its scheme. An MD assigns it and it applies at once; every MD is told. Until then nothing can be done on the loan.",
+  "assignScheme": "Assign scheme",
+  "createScheme": "Create a scheme",
+  "blockedNote": "Choose each loan’s scheme and where its interest counts months from. Nothing is pre-chosen: the suggestion is only a hint.",
+  "emptyTitle": "No imported loan is waiting for a scheme",
+  "emptyBody": "Loans imported from Excel appear here until their scheme is assigned.",
+  "status": {
+    "PENDING": "Waiting for a second MD",
+    "RETURNED": "Returned for changes",
+    "COMPLETED": "Confirmed: apply it"
+  },
+  "excelAsOf": "Excel as-of date",
+  "principal": "Principal (Excel)",
+  "interest": "Interest pending (Excel)",
+  "excelRate": "Rate in the Excel file",
+  "perMonth": "{rate} a month",
+  "suggestion": "Suggestion (check it before you choose): {why}",
+  "apply": "Apply the scheme to the loan",
+  "applyConfirm": "Yes, apply it",
+  "applied": "The scheme is applied. The loan can now be serviced.",
+  "confirmedLine": "Request {ref} is confirmed by a second MD.",
+  "waitingLine": "Request {ref} is waiting for a second MD to confirm.",
+  "noScheme": "No ready scheme of this loan’s company exists yet.",
+  "notReady": "Not ready (needs a new version): {list}",
+  "upgradeScheme": "Open {code} to finish it",
+  "scheme": "Scheme",
+  "schemeHint": "A gold scheme of this loan’s company, its latest version.",
+  "chooseScheme": "Choose the scheme",
+  "anchorLegend": "Interest after the import counts its months from",
+  "anchors": {
+    "AS_OF_DATE": "The Excel file’s as-of date",
+    "ORIGINAL_LOAN_DATE": "The loan’s original date ({date})"
+  },
+  "reason": "Why this scheme",
+  "assignSubmit": "Assign the scheme",
+  "raised": "Request {ref} sent. Another MD confirms it.",
+  "correction": {
+    "title": "Correct the opening balance from Excel",
+    "desc": "If the Excel figures were wrong, ask for a correction. An MD (not the person who asked) approves it; then apply it here. The interest on the corrected balance follows the MD’s setting.",
+    "directionLegend": "What was wrong",
+    "direction": {
+      "UP": "The opening balance was too low: increase it",
+      "DOWN": "The opening balance was too high: reduce it"
+    },
+    "principal": "Principal difference (₹)",
+    "interest": "Pending interest difference (₹)",
+    "amountHint": "Leave empty when there is no difference.",
+    "reason": "What was wrong, and where the right figure comes from",
+    "submit": "Ask for approval",
+    "raised": "Correction request {ref} sent for approval.",
+    "line": "{ref}: {direction}.",
+    "status": {
+      "PENDING": "Waiting for approval",
+      "RETURNED": "Returned for changes",
+      "COMPLETED": "Approved: apply it"
+    },
+    "apply": "Apply the correction",
+    "applyConfirm": "Yes, apply it",
+    "applied": "The correction is applied to the loan."
+  },
+  "returnedLine": "Request {ref} was sent back. Change it and send it again, or cancel it, from the request.",
+  "openRequest": "Open the request",
+  "assigned": "The scheme is assigned and applies at once. Every MD is told."
+}

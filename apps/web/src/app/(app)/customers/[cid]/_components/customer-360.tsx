@@ -1,6 +1,7 @@
 // Owner: T4. Customer 360 content: header strip + tabs. Used by the full page (/customers/[cid]) and, through
 // T2's side panel over the customers list, as the panel body (mode="panel").
 import 'server-only';
+import { CustomerCreditSlot } from './customer-credit-slot';
 import { randomBytes } from 'node:crypto';
 import Link from 'next/link';
 import { getFormatter, getTranslations } from 'next-intl/server';
@@ -10,6 +11,7 @@ import {
   type Customer360Header,
 } from '@mmgc/customers';
 import { addDays, todayIST } from '@mmgc/domain';
+import { listRequests } from '@mmgc/workflow';
 import { listCustomerDocuments, missingRegistrationDocuments, openAadhaarQrReviews } from '@mmgc/kyc';
 import { NotFoundError, can, type Actor } from '@mmgc/platform';
 import { Alert, Badge, Card, EmptyState, Money, PageHeader, buttonClass, cn } from '@mmgc/ui';
@@ -31,7 +33,6 @@ import { ClearImportedUnchecked, CloseAadhaarQrReview, VerifyAadhaarQr } from '.
 
 export const CUSTOMER_360_TABS = ['overview', 'loans', 'documents', 'notes', 'timeline', 'requests', 'gold', 'money'] as const;
 export type Customer360Tab = (typeof CUSTOMER_360_TABS)[number];
-const LATER_STAGE: Partial<Record<Customer360Tab, number>> = { requests: 3, gold: 3, money: 3 };
 
 export interface Customer360Props {
   /** uuid or CID. */
@@ -118,8 +119,15 @@ export async function Customer360({ idOrCid, tab: rawTab, before: rawBefore, mod
         )}
         {tab === 'notes' && <NotesTab h={h} user={user} level={level} />}
         {tab === 'timeline' && <TimelineTab h={h} actor={user.actor} before={rawBefore} href={href} />}
-        {LATER_STAGE[tab] !== undefined && (
-          <Card><EmptyState title={t('later.title', { stage: LATER_STAGE[tab]! })} body={t(`later.${tab as 'requests' | 'gold' | 'money'}`)} /></Card>
+        {/* Stage 3b slot (A): the customer's credit per concern. */}
+        {tab === 'money' && <CustomerCreditSlot customerId={h.id} actor={user.actor} />}
+        {/* Final review P-M23: the requests are listed here; each loan's gold (lot, weights, photos) is on its loan page. */}
+        {tab === 'requests' && <RequestsTab h={h} actor={user.actor} level={level} />}
+        {tab === 'gold' && (
+          <Card>
+            <EmptyState title={t('goldTab.title')} body={t('goldTab.body')} />
+            <div className="px-4 pb-4"><Link href={href({ tab: 'loans' })} className={buttonClass('secondary')}>{t('goldTab.openLoans')}</Link></div>
+          </Card>
         )}
       </section>
     </div>
@@ -310,6 +318,38 @@ async function OverviewTab({ h, user, level }: { h: Customer360Header; user: Cur
         </section>
       )}
     </div>
+  );
+}
+
+/** Final review P-M23: the customer's requests (newest first), each opening on the Approvals screen. */
+async function RequestsTab({ h, actor, level }: { h: Customer360Header; actor: Actor; level: 2 | 3 }) {
+  const t = await getTranslations('customer360');
+  const tw = await getTranslations('workflow');
+  const format = await getFormatter();
+  if (!can(actor, 'requests.view', { branchId: h.branchId })) return <Alert tone="info">{t('requestsTab.empty')}</Alert>;
+  const page = await listRequests(getDb(), actor, { customerId: h.id, pageSize: 50, sort: { id: 'raisedAt', desc: true } });
+  const H = level === 2 ? 'h3' : 'h4';
+  if (page.rows.length === 0) return <Card><EmptyState title={t('requestsTab.title')} body={t('requestsTab.empty')} /></Card>;
+  return (
+    <section className="space-y-3">
+      <H className="font-serif text-lg text-ink">{t('requestsTab.title')}</H>
+      {page.total > page.rows.length && <Alert tone="info">{t('requestsTab.more', { count: page.rows.length, total: page.total })}</Alert>}
+      <ul className="divide-y divide-line rounded-xl border border-line bg-surface">
+        {page.rows.map((r) => (
+          <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 p-3 text-sm">
+            <span className="flex flex-wrap items-center gap-2">
+              <Link href={`/approvals?open=${r.id}`} className="inline-flex min-h-11 items-center font-medium tabular-nums text-accent underline underline-offset-2">{r.ref}</Link>
+              <span>{tw.has(`requestTypes.${r.type}`) ? tw(`requestTypes.${r.type}` as 'requestTypes.GOLD_LOAN') : r.type}</span>
+              <Badge tone={r.status === 'COMPLETED' ? 'ok' : r.status === 'PENDING' || r.status === 'RETURNED' ? 'warn' : 'neutral'}>{tw(`status.${r.status}`)}</Badge>
+            </span>
+            <span className="tabular-nums text-muted">
+              {r.amountPaise !== null && <><Money paise={r.amountPaise} />{' · '}</>}
+              {format.dateTime(r.raisedAt, { dateStyle: 'medium', timeZone: 'Asia/Kolkata' })}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

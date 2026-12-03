@@ -22,6 +22,7 @@ export function schemeRuleRows(c: SchemeConfigV2, t: GoldLoanT): [string, string
         t('rules.partMonthOn', { days: c.partMonthAsFull.thresholdDays }),
         c.partMonthCharge ? v(c.partMonthCharge) : null,
         c.partMonthAppliesOn ? v(c.partMonthAppliesOn) : null,
+        c.partMonthAfterByDays ? v(c.partMonthAfterByDays) : null,
       ])
       : t('rules.off')],
     [t('rules.minimumDays'), t('rules.days', { days: c.minimumDays })],

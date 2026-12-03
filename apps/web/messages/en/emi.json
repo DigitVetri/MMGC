@@ -1,0 +1,380 @@
+{
+  "title": "Bike, car or personal loan",
+  "subtitle": "Loans repaid by monthly instalments (EMI).",
+  "overdueTitle": "EMI overdue",
+  "overdueSubtitle": "EMI loans with an instalment not paid on time.",
+  "loanTypeNames": {
+    "UNSECURED": "Unsecured loan",
+    "BIKE": "Bike loan",
+    "CAR": "Car loan"
+  },
+  "repayment": {
+    "title": "How the customer pays the EMIs",
+    "counter": "At the branch counter by cash, UPI or bank transfer, on or before each due date.",
+    "autoDebitLabel": "Automatic bank debit (optional):",
+    "autoDebit": "each EMI can be taken from the customer's bank account on its due date. Offer it to the customer and tell them it is their choice; if they want it, Accounts sets it up with their bank.",
+    "noCheques": "Cheques and post-dated cheques are not accepted."
+  },
+  "schedule": {
+    "title": "EMI schedule",
+    "version": "Schedule version {version}",
+    "none": "This loan has no EMI schedule.",
+    "caption": "EMI instalments: due date, EMI, interest, principal and whether it is paid",
+    "no": "No.",
+    "dueDate": "Due on",
+    "emi": "EMI",
+    "interest": "Interest",
+    "principal": "Principal",
+    "status": "Status",
+    "cardTitle": "EMI {no} · {date}",
+    "statuses": {
+      "PAID": "Paid",
+      "OVERDUE": "Overdue",
+      "DUE": "Due today",
+      "UPCOMING": "Not due yet",
+      "CLOSED": "Closed early"
+    }
+  },
+  "settings": {
+    "title": "EMI loans",
+    "desc": "Reminders for vehicle insurance.",
+    "reminderDays": "Insurance reminder (days before expiry)",
+    "reminderDaysHint": "Staff are reminded this many days before a vehicle’s insurance runs out (1 to 120). Until saved, 30 days is used."
+  },
+  "actionItems": {
+    "overdue": "EMI {no} of loan {subHead} ({amount}) was due on {date} and is not paid."
+  },
+  "buckets": {
+    "FEES": "Charges",
+    "INTEREST": "Interest",
+    "PRINCIPAL": "Principal"
+  },
+  "dues": {
+    "dueNow": "Due now",
+    "overdue": "{count, plural, one {# EMI is} other {# EMIs are}} past the due date.",
+    "explain": "How this is worked out"
+  },
+  "foreclosure": {
+    "title": "Close the loan early — quote for {date}",
+    "total": "To close today",
+    "principal": "Principal",
+    "interest": "Interest",
+    "fees": "Charges owed",
+    "charge": "Foreclosure charge",
+    "explain": "How the quote is worked out",
+    "validToday": "Valid today only: the amount changes tomorrow and with every payment.",
+    "print": "Print the quote",
+    "printQueued": "The quote is being prepared. It appears with the loan's documents in a minute.",
+    "payTitle": "Take the payment and close the loan",
+    "mode": "How the customer pays",
+    "modes": {
+      "CASH": "Cash",
+      "UPI": "UPI",
+      "BANK": "Bank transfer"
+    },
+    "reference": "UTR / bank reference",
+    "referenceHint": "Needed for UPI and bank transfers. Never a phone number or UPI ID.",
+    "submit": "Take {amount} and close the loan",
+    "confirm": "Yes, close the loan",
+    "cancel": "Not now",
+    "done": "Loan {subHead} is closed early. The receipt and the closure slip are being prepared."
+  },
+  "book": {
+    "previewFailed": "The schedule cannot be shown for this amount and tenure. Check them.",
+    "back": "Back to services",
+    "returned": "This request was sent back. Cancel it on the Approvals screen, then raise a new one here with the changes.",
+    "customerStep": "Find the customer",
+    "cid": "Customer ID (CID)",
+    "cidHint": "For example CID0187",
+    "find": "Find customer",
+    "formTitle": "Loan details",
+    "schemesNotReady": "These schemes need their EMI rules before they can lend: {codes}. Ask an MD to open each scheme and save its EMI rules.",
+    "submitted": "Request {ref} sent for approval.",
+    "chooseType": "Choose the kind of loan.",
+    "chooseScheme": "Choose a scheme.",
+    "enterAmount": "Enter the loan amount in rupees.",
+    "enterTenure": "Enter the tenure in whole months.",
+    "openRequest": "Open the request",
+    "another": "Another loan for this customer",
+    "loanType": "What does the customer want?",
+    "noSchemes": "There is no active scheme with EMI rules for this kind of loan. Ask an MD to set one up in Schemes.",
+    "scheme": "Scheme",
+    "choose": "Choose…",
+    "amount": "Loan amount (₹)",
+    "amountHint": "This scheme lends from {min} to {max}.",
+    "tenure": "Tenure (months)",
+    "tenureHint": "From {min} to {max} months.",
+    "previewTitle": "The EMI this gives",
+    "previewEmpty": "Choose a scheme and enter the amount and tenure to see the EMI.",
+    "previewSummary": "EMI {emi} a month, the first on {first}. Total interest {interest}. The customer receives {payout}.",
+    "previewNote": "Worked out as if paid out today. The schedule is fixed on the day the payout is checked.",
+    "vehicleDocsHint": "Upload the RC and the insurance (with its expiry date) on the customer's page first; then choose the insurance here.",
+    "customerDocs": "Open the customer's documents",
+    "required": "needed",
+    "onFile": "on file",
+    "notMarked": "Not marked",
+    "withUs": "With us",
+    "withCustomer": "With the customer",
+    "submit": "Send for approval"
+  },
+  "overdue": {
+    "loan": "Loan",
+    "customer": "Customer",
+    "oldest": "Oldest unpaid EMI",
+    "count": "EMIs overdue",
+    "amount": "Overdue amount",
+    "caption": "EMI loans with an overdue instalment, oldest first",
+    "empty": "No EMI is overdue.",
+    "panelText": "{count, plural, one {# EMI is} other {# EMIs are}} unpaid; the oldest was due on {date}. Late charges are on the loan page.",
+    "openLoan": "Open the loan"
+  },
+  "summary": {
+    "title": "EMI loan",
+    "unreadable": "This request's details could not be read.",
+    "emi": "{emi} a month, first on {first}; total interest {interest}; pays out {payout} (if paid out today)",
+    "schemeVersion": "Scheme version {version}",
+    "loanType": "Kind of loan",
+    "scheme": "Scheme",
+    "amount": "Amount",
+    "tenure": "Tenure",
+    "months": "{n, plural, one {# month} other {# months}}",
+    "method": "EMI method",
+    "reducing": "Reducing balance",
+    "emiLabel": "EMI",
+    "vehicle": "Vehicle",
+    "insuredTill": "insured till {date}",
+    "checklist": "Documents",
+    "checklistCount": "{withUs} of {total} with us"
+  },
+  "scheme": {
+    "intro": "EMI loans (personal, bike, car) are repaid by equal monthly instalments. Choose every rule below; nothing is filled in for you.",
+    "methodNote": "The EMI is worked out on the reducing balance: each month's interest is on what is still owed.",
+    "groups": {
+      "rate": "Rate, tenure and amounts",
+      "dates": "When EMIs fall due",
+      "rounding": "Rounding",
+      "charges": "Late and bounce charges",
+      "foreclosure": "Closing early (foreclosure)"
+    },
+    "fields": {
+      "rate": "Interest rate (%)",
+      "rateBasis": "The rate is",
+      "tenureMin": "Shortest tenure (months)",
+      "tenureMax": "Longest tenure (months)",
+      "minAmount": "Smallest loan (₹)",
+      "maxAmount": "Largest loan (₹)",
+      "emiDay": "EMI day",
+      "emiDayOfMonth": "Day of the month",
+      "firstEmi": "First EMI",
+      "firstEmiDays": "At least this many days after the loan",
+      "brokenPeriod": "Interest before the first EMI month",
+      "brokenPeriodDailyRate": "Interest per day for those days",
+      "roundingMode": "Round amounts to",
+      "roundingTieBreak": "An exact half",
+      "residualOn": "The rounding difference goes on",
+      "lateCharge": "Late charge",
+      "lateAmount": "Late charge per late EMI (₹)",
+      "lateRate": "Late charge (% a month of the overdue EMI)",
+      "lateGraceDays": "Grace days",
+      "bounceCharge": "Bounce charge",
+      "bounceAmount": "Bounce charge (₹)",
+      "foreclosureAfter": "Allowed after this many EMIs are paid",
+      "foreclosureCharge": "Foreclosure charge",
+      "foreclosureRate": "Foreclosure charge (% of the principal still to repay)",
+      "foreclosureAmount": "Foreclosure charge (₹)",
+      "foreclosureInterest": "Interest charged when closing early",
+      "allocation": "How a payment is split"
+    },
+    "hints": {
+      "rate": "For example 18 or 1.5.",
+      "rateBasis": "",
+      "tenureMin": "",
+      "tenureMax": "",
+      "minAmount": "Leave empty for no smallest amount.",
+      "maxAmount": "Leave empty for no largest amount (the approval chain still applies).",
+      "emiDay": "",
+      "emiDayOfMonth": "1 to 28, so every month has it.",
+      "firstEmi": "",
+      "firstEmiDays": "With a fixed EMI day, at least 31 days.",
+      "brokenPeriod": "The days from the loan date to the start of the first full EMI month.",
+      "brokenPeriodDailyRate": "",
+      "roundingMode": "",
+      "roundingTieBreak": "",
+      "residualOn": "Rounding leaves a few paise over; one instalment takes them.",
+      "lateCharge": "",
+      "lateAmount": "",
+      "lateRate": "",
+      "lateGraceDays": "Days after the due date before the charge applies.",
+      "bounceCharge": "For an automatic bank debit that fails (only customers who chose automatic debit). Cheques are not accepted. Automatic debit comes later (Stage 11): until then this charge is never applied.",
+      "bounceAmount": "",
+      "foreclosureAfter": "0 means any time.",
+      "foreclosureCharge": "",
+      "foreclosureRate": "",
+      "foreclosureAmount": "",
+      "foreclosureInterest": "",
+      "allocation": "A counter payment pays these in this order (the oldest EMI first within each)."
+    },
+    "options": {
+      "rateBasis": {
+        "REDUCING_PER_ANNUM": {
+          "label": "Per year",
+          "help": "18% per year is 1.5% a month on the balance."
+        },
+        "REDUCING_PER_MONTH": {
+          "label": "Per month",
+          "help": "The rate is charged each month on the balance."
+        }
+      },
+      "emiDay": {
+        "SAME_DAY_AS_DISBURSAL": {
+          "label": "The loan's day each month",
+          "help": "A loan of 15 Jan pays on the 15th; in a shorter month, its last day."
+        },
+        "FIXED_DAY_OF_MONTH": {
+          "label": "A fixed day of the month",
+          "help": "Every EMI falls on the same day, for example the 5th."
+        }
+      },
+      "firstEmi": {
+        "ONE_MONTH_AFTER": {
+          "label": "One month after the loan",
+          "help": "No days before the first EMI month."
+        },
+        "NEXT_EMI_DAY_AFTER_MIN_GAP": {
+          "label": "The first EMI day at least some days after the loan",
+          "help": "Say how many days at least."
+        }
+      },
+      "brokenPeriod": {
+        "NONE": {
+          "label": "Not charged",
+          "help": "The days before the first EMI month are free."
+        },
+        "ADD_TO_FIRST_EMI": {
+          "label": "Added to the first EMI",
+          "help": "The first EMI is larger by that interest."
+        },
+        "DEDUCT_FROM_DISBURSAL": {
+          "label": "Taken from the payout",
+          "help": "The customer receives the loan less that interest."
+        }
+      },
+      "brokenPeriodDailyRate": {
+        "ANNUAL_DIV_365": {
+          "label": "Yearly rate ÷ 365",
+          "help": "A day costs one 365th of the yearly rate."
+        },
+        "MONTHLY_DIV_30": {
+          "label": "Monthly rate ÷ 30",
+          "help": "A day costs one 30th of the monthly rate."
+        }
+      },
+      "roundingMode": {
+        "PAISA": {
+          "label": "The nearest paisa",
+          "help": "₹8,884.88"
+        },
+        "RUPEE": {
+          "label": "The nearest rupee",
+          "help": "₹8,885"
+        },
+        "RUPEE_UP": {
+          "label": "Always up to the rupee",
+          "help": "₹8,884.01 becomes ₹8,885"
+        }
+      },
+      "roundingTieBreak": {
+        "HALF_UP": {
+          "label": "Goes up",
+          "help": "50 paise rounds up."
+        },
+        "HALF_EVEN": {
+          "label": "Goes to the even number",
+          "help": "Halves alternate up and down."
+        }
+      },
+      "residualOn": {
+        "LAST_INSTALMENT": {
+          "label": "The last EMI",
+          "help": "Every EMI is the same except the last."
+        },
+        "FIRST_INSTALMENT": {
+          "label": "The first EMI",
+          "help": "Every EMI is the same except the first."
+        }
+      },
+      "lateCharge": {
+        "NONE": {
+          "label": "No late charge",
+          "help": "Nothing extra for paying late."
+        },
+        "FIXED_PER_INSTALMENT": {
+          "label": "A fixed amount per late EMI",
+          "help": "Charged once for each EMI not paid by the end of its grace days."
+        },
+        "PERCENT_PER_MONTH_ON_OVERDUE": {
+          "label": "A percentage a month of the overdue EMI",
+          "help": "Not yet usable: how part of a month is counted is still to be confirmed by MMGC, so a scheme with this late charge cannot be saved."
+        }
+      },
+      "bounceCharge": {
+        "NONE": {
+          "label": "No bounce charge",
+          "help": "Nothing extra when an automatic bank debit fails."
+        },
+        "FIXED": {
+          "label": "A fixed amount",
+          "help": "Charged when an automatic bank debit fails."
+        }
+      },
+      "foreclosureCharge": {
+        "NONE": {
+          "label": "No charge",
+          "help": "Closing early costs nothing extra."
+        },
+        "PERCENT_OF_OUTSTANDING": {
+          "label": "A percentage of what is still owed",
+          "help": "Of the principal still to repay."
+        },
+        "FIXED": {
+          "label": "A fixed amount",
+          "help": "The same amount whenever the loan is closed early."
+        }
+      },
+      "foreclosureInterest": {
+        "TO_FORECLOSURE_DATE": {
+          "label": "Up to the day it is closed",
+          "help": "How part of an EMI month is counted is still to be confirmed by MMGC: until then a quote can be given on an EMI date only."
+        },
+        "TO_NEXT_EMI_DATE": {
+          "label": "Up to the next EMI date",
+          "help": "The next EMI's interest is charged in full."
+        }
+      }
+    },
+    "allocationPosition": "Paid {n, selectordinal, one {#st} two {#nd} few {#rd} other {#th}}",
+    "choose": "Choose…",
+    "buckets": {
+      "FEES": "Charges",
+      "INTEREST": "Interest",
+      "PRINCIPAL": "Principal"
+    },
+    "preview": {
+      "title": "Sample schedule",
+      "incomplete": "Choose every rule to see a sample schedule.",
+      "summary": "A loan of {amount} for {months} months paid out today: EMI {emi}, total interest {interest}.",
+      "sampleNote": "A sample only, to check the rules — not a real loan.",
+      "failed": "A sample schedule cannot be made from these rules. Check each rule."
+    },
+    "errors": {
+      "choose": "Choose one",
+      "enter": "Enter a number",
+      "positive": "Must be more than zero",
+      "allocation": "Choose all three, in order",
+      "allocationOnce": "Use charges, interest and principal once each",
+      "range": "Enter a whole number from {min} to {max}"
+    },
+    "neededTitle": "Set the EMI rules before lending",
+    "neededBody": "This scheme was saved before EMI rules existed, so no loan can be booked under it. Choose every EMI rule below and save a new version."
+  }
+}

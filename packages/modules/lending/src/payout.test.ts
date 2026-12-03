@@ -5,7 +5,7 @@ import {
   ledgerTransactions, loanDocumentJobs, loanEvents, loanGoldRates, loans, payouts, requestHistory, requests, schemeVersions, settings, sql, goldRates,
   isCheckViolation, isRaisedException,
 } from '@mmgc/db';
-import { createTestDb, type TestDb } from '@mmgc/db/testing';
+import { TEST_SCHEME_CONFIG_V2_MMGC, createTestDb, insertTestScheme, type TestDb } from '@mmgc/db/testing';
 import { addDays, todayIST } from '@mmgc/domain';
 import {
   ConflictError, ForbiddenError, NotFoundError, SettingNotSetError, SettingUnreadableError, StaleEditError, TwoPersonViolation, ValidationError, updateSetting,
@@ -18,6 +18,8 @@ import {
   discardUncommittedProof, preparePayout, uploadPayoutLotPhoto, uploadPayoutProof,
 } from './index';
 import { BOOK_DATE, RATE_DATE, goldLoanAtPayout, setupPayoutWorld, type PayoutWorld } from './test-support/payout-world';
+import { bookedGoldLoan } from './payout-completion';
+import { SCHEME_RULE_MISSING_AT_PAYOUT } from './booking';
 
 // Track C's real completePayoutStep (integration: the contract-time shim is gone). `control.failCheck` makes the
 // PAYOUT_CHECK step fail, to prove the whole booking rolls back.
@@ -167,7 +169,7 @@ describe('checkPayout = booking (one transaction)', () => {
   it('a different person checks: the loan is booked, pinned, posted and the request completes', async () => {
     const p = await prepared();
     await expect(checkPayout(t.db, w.acc1.actor, { payoutId: p.payoutId, expectedVersion: p.payout.version })).rejects.toBeInstanceOf(TwoPersonViolation);
-    const booked = await checkPayout(t.db, w.acc2.actor, { payoutId: p.payoutId, expectedVersion: p.payout.version });
+    const booked = bookedGoldLoan(await checkPayout(t.db, w.acc2.actor, { payoutId: p.payoutId, expectedVersion: p.payout.version }));
     expect(booked.subHead).toMatch(/^GRC\d{4}$/);
     expect(booked.lotNo).toMatch(/^LOT\d{6}$/);
 
@@ -222,7 +224,7 @@ describe('checkPayout = booking (one transaction)', () => {
   });
   it('Stage 4: booking records the lot\'s INTAKE at the branch COUNTER, held by the appraiser of record (Q6), and raises custody.toLocker — before its audit row', async () => {
     const p = await prepared();
-    const booked = await checkPayout(t.db, { ...w.acc2.actor, deviceId: 'device-cccccccccccccccc' }, { payoutId: p.payoutId, expectedVersion: p.payout.version });
+    const booked = bookedGoldLoan(await checkPayout(t.db, { ...w.acc2.actor, deviceId: 'device-cccccccccccccccc' }, { payoutId: p.payoutId, expectedVersion: p.payout.version }));
     const [a] = await t.db.select({ appraiser: appraisals.appraiserStaffId }).from(appraisals).where(eq(appraisals.id, p.appraisalId));
     const [lot] = await t.db.select().from(goldLots).where(eq(goldLots.id, booked.goldLotId));
     const [counter] = await t.db.select().from(custodyLocations).where(and(eq(custodyLocations.branchId, lot!.branchId), eq(custodyLocations.kind, 'COUNTER')));
@@ -251,12 +253,12 @@ describe('checkPayout = booking (one transaction)', () => {
     expect(second).toEqual(first);
     expect(await t.db.select().from(loans).where(eq(loans.appraisalId, p.appraisalId))).toHaveLength(1);
     expect(await t.db.select().from(ledgerTransactions).where(and(eq(ledgerTransactions.kind, 'DISBURSAL'), eq(ledgerTransactions.sourceId, p.payoutId)))).toHaveLength(1);
-    expect(await t.db.select().from(loanDocumentJobs).where(eq(loanDocumentJobs.loanId, first.loanId))).toHaveLength(1);
+    expect(await t.db.select().from(loanDocumentJobs).where(eq(loanDocumentJobs.loanId, bookedGoldLoan(first).loanId))).toHaveLength(1);
   });
   it('OH may check (payout.check + loans.book); Operations and the raiser may not', async () => {
     const p = await prepared();
     await expect(checkPayout(t.db, w.ops.actor, { payoutId: p.payoutId, expectedVersion: p.payout.version })).rejects.toBeInstanceOf(ForbiddenError);
-    const booked = await checkPayout(t.db, w.oh.actor, { payoutId: p.payoutId, expectedVersion: p.payout.version });
+    const booked = bookedGoldLoan(await checkPayout(t.db, w.oh.actor, { payoutId: p.payoutId, expectedVersion: p.payout.version }));
     expect((await payoutOf(p.requestId)).checkedBy).toBe(w.oh.id);
     expect(booked.loanId).toBeTruthy();
     const raiserOh = await makeStaff(t.db, { roles: ['OH'] });
@@ -289,7 +291,7 @@ describe('checkPayout = booking (one transaction)', () => {
     await expect(attachPayoutProof(t.db, w.acc1.actor, { payoutId: p.id, expectedVersion: p.version, proofDocumentId: othersProof })).rejects.toBeInstanceOf(ValidationError);
     await attachPayoutProof(t.db, w.acc1.actor, { payoutId: p.id, expectedVersion: p.version, proofDocumentId: await proofDoc(r.requestId) });
     p = await payoutOf(r.requestId);
-    const booked = await checkPayout(t.db, w.acc2.actor, { payoutId: p.id, expectedVersion: p.version });
+    const booked = bookedGoldLoan(await checkPayout(t.db, w.acc2.actor, { payoutId: p.id, expectedVersion: p.version }));
     const [txn] = await t.db.select({ code: ledgerAccounts.code }).from(ledgerEntries)
       .innerJoin(ledgerAccounts, eq(ledgerAccounts.id, ledgerEntries.accountId))
       .where(and(eq(ledgerEntries.transactionId, booked.ledgerTransactionId), eq(ledgerEntries.side, 'CR')));
@@ -344,7 +346,7 @@ describe('checkPayout = booking (one transaction)', () => {
     expect(await tableCounts()).toEqual(before);
   });
   it('security I-1: booking pins the latest FINAL agreement (customer’s language, else English), never a newer DRAFT', async () => {
-    const body = '## Agreement\n\nLoan {{loanNo}} for {{customerName}}.\n\n{{schemeTerms}}';
+    const body = '## Agreement\n\nLoan {{loanNo}} for {{customerName}}, amount {{principal}}.\n\n{{schemeTerms}}\n\n{{jewelTable}}';
     const latest = async (language: 'en' | 'ta') => (await currentTemplate(t.db, 'LOAN_AGREEMENT', language))?.language === language
       ? (await currentTemplate(t.db, 'LOAN_AGREEMENT', language))!.version : 0;
     const final = await addTemplateVersion(t.db, w.md.actor, { kind: 'LOAN_AGREEMENT', language: 'en', body, isDraft: false, expectedVersion: await latest('en') });
@@ -353,7 +355,7 @@ describe('checkPayout = booking (one transaction)', () => {
     for (const lang of ['en', 'ta'] as const) {
       await t.db.update(customers).set({ preferredLanguage: lang }).where(eq(customers.id, w.customerId));
       const p = await prepared();
-      const booked = await checkPayout(t.db, w.acc2.actor, { payoutId: p.payoutId, expectedVersion: p.payout.version });
+      const booked = bookedGoldLoan(await checkPayout(t.db, w.acc2.actor, { payoutId: p.payoutId, expectedVersion: p.payout.version }));
       const [loan] = await t.db.select({ tpl: loans.agreementTemplateId }).from(loans).where(eq(loans.id, booked.loanId));
       expect(loan!.tpl).toBe(final.id);
     }
@@ -370,12 +372,12 @@ describe('checkPayout = booking (one transaction)', () => {
       await own.db.execute(sql`ALTER TABLE document_template_versions DISABLE TRIGGER USER`);
       await own.db.execute(sql`DELETE FROM document_template_versions WHERE is_draft = false AND id NOT IN (SELECT agreement_template_id FROM loans WHERE agreement_template_id IS NOT NULL)`);
       await own.db.execute(sql`ALTER TABLE document_template_versions ENABLE TRIGGER USER`);
-      await expect(checkPayout(own.db, w2.acc2.actor, { payoutId, expectedVersion: p.version })).rejects.toThrow('The MD must publish a final loan agreement first.');
+      await expect(checkPayout(own.db, w2.acc2.actor, { payoutId, expectedVersion: p.version })).rejects.toThrow('The MD must publish a final loan agreement first, with the customer name, loan number, amount, jewel list and scheme terms.');
       expect(await own.db.select().from(loans)).toEqual([]);
       // Re-check N-3: and no payout is prepared meanwhile (no money leaves for a loan that cannot be booked).
       const r2 = await goldLoanAtPayout(own.db, w2);
       await expect(preparePayout(own.db, w2.acc1.actor, { ...cash(r2.requestId, r2.version), sourceAccountId: w2.cashAccountId }))
-        .rejects.toThrow('The MD must publish a final loan agreement first.');
+        .rejects.toThrow('The MD must publish a final loan agreement first, with the customer name, loan number, amount, jewel list and scheme terms.');
       expect(await own.db.select().from(payouts).where(eq(payouts.requestId, r2.requestId))).toEqual([]);
     } finally {
       await own.drop();
@@ -531,6 +533,17 @@ describe('bookGoldLoan refusals (inside the check)', () => {
     const p = await payoutOf(r.requestId);
     await expect(checkPayout(t.db, w.acc2.actor, { payoutId: p.id, expectedVersion: p.version })).rejects.toBeInstanceOf(ValidationError);
   });
+  it('AM-15 (H): a request approved under a version now missing the I-2 rule is refused at the check with the plain counter message', async () => {
+    const r = await goldLoanAtPayout(t.db, w);
+    const missing = await insertTestScheme(t.db, w.concernId, {
+      ...TEST_SCHEME_CONFIG_V2_MMGC, partMonthAsFull: { thresholdDays: 1 }, partMonthCharge: 'ONE_MONTH_AT_MONTHLY_RATE', partMonthAppliesOn: 'ANY_SETTLEMENT', partMonthAfterByDays: null,
+    });
+    const req = await requestOf(r.requestId);
+    await t.db.update(requests).set({ data: { ...(req.data as object), schemeId: missing.schemeId, schemeVersion: missing.schemeVersion } }).where(eq(requests.id, r.requestId));
+    await preparePayout(t.db, w.acc1.actor, cash(r.requestId, r.version));
+    const p = await payoutOf(r.requestId);
+    await expect(checkPayout(t.db, w.acc2.actor, { payoutId: p.id, expectedVersion: p.version })).rejects.toThrow(SCHEME_RULE_MISSING_AT_PAYOUT);
+  });
   it('a sub-head already used by an imported loan is skipped', async () => {
     const [series] = await t.db.select().from(settings).where(eq(settings.key, 'loan.series')).orderBy(desc(settings.version));
     expect(series).toBeTruthy();
@@ -540,7 +553,7 @@ describe('bookGoldLoan refusals (inside the check)', () => {
       VALUES ('a.xlsx', ${'b'.repeat(64)}, 'imports/a', 'x', 1, ${w.md.id}) RETURNING id`).then((x) => x.rows);
     await t.db.insert(loans).values({ customerId: w.customerId, concernId: w.concernId, type: 'GOLD', subHead: taken, principalPaise: 1n, source: 'IMPORT', importBatchId: batch!.id });
     const p = await prepared();
-    const booked = await checkPayout(t.db, w.acc2.actor, { payoutId: p.payoutId, expectedVersion: p.payout.version });
+    const booked = bookedGoldLoan(await checkPayout(t.db, w.acc2.actor, { payoutId: p.payoutId, expectedVersion: p.payout.version }));
     expect(booked.subHead).toBe(`GRC${String(next + 1).padStart(4, '0')}`);
   });
 });
@@ -569,7 +582,7 @@ describe('cancelPayout', () => {
     expect(again).toMatchObject({ id: payoutId, status: 'PREPARED', requestRound: 2 });
     // Whoever approved in the earlier round still may not check the payout (separation of duties across the new round).
     await expect(checkPayout(t.db, w.oh.actor, { payoutId, expectedVersion: again.version })).rejects.toBeInstanceOf(TwoPersonViolation);
-    const booked = await checkPayout(t.db, w.acc2.actor, { payoutId, expectedVersion: again.version });
+    const booked = bookedGoldLoan(await checkPayout(t.db, w.acc2.actor, { payoutId, expectedVersion: again.version }));
     expect(booked.loanId).toBeTruthy();
     const aps = await t.db.select().from(approvals).where(eq(approvals.requestId, p.requestId)).orderBy(approvals.decidedAt);
     expect(aps.map((a) => [a.round, a.stepCode])).toEqual([[1, 'PAYOUT_PREPARE'], [1, 'OH_APPROVAL'], [2, 'PAYOUT_PREPARE'], [2, 'PAYOUT_CHECK']]);
@@ -672,7 +685,7 @@ describe('queues and proof files', () => {
       await expect(checkPayout(t.db, w.acc2.actor, { payoutId: p.payoutId, expectedVersion: p.payout.version, referencePhotoKeys: [bad] }))
         .rejects.toBeInstanceOf(ValidationError);
     }
-    const booked = await checkPayout(t.db, w.acc2.actor, { payoutId: p.payoutId, expectedVersion: p.payout.version, referencePhotoKeys: [key] });
+    const booked = bookedGoldLoan(await checkPayout(t.db, w.acc2.actor, { payoutId: p.payoutId, expectedVersion: p.payout.version, referencePhotoKeys: [key] }));
     const [lot] = await t.db.select().from(goldLots).where(eq(goldLots.id, booked.goldLotId));
     expect(lot!.referencePhotoKeys).toEqual([key]);
   });

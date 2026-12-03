@@ -2,7 +2,7 @@
 import { and, appraisals, approvals, eq, inArray, staff, staffRoles, type DbOrTx, requests } from '@mmgc/db';
 import { APPRAISER_OF_RECORD, RAISER, type ChainStep, type StepDecision, type StepKind } from '@mmgc/domain';
 import { ALL_BRANCH_ROLES, can } from '@mmgc/platform';
-import { stepLabel } from './engine';
+import { decidingPermission, stepLabel } from './engine';
 
 type RequestRow = typeof requests.$inferSelect;
 
@@ -80,7 +80,7 @@ export async function stepAudience(tx: DbOrTx, r: RequestRow, step: ChainStep, r
   const out: string[] = [];
   for (const h of inScope) {
     const roles = roleRows.filter((x) => x.staffId === h.id).map((x) => x.role);
-    if (!can({ staffId: h.id, roles, branchId: h.branchId, ip: null }, step.permission, { branchId: r.branchId })) continue;
+    if (!can({ staffId: h.id, roles, branchId: h.branchId, ip: null }, decidingPermission(r, step), { branchId: r.branchId })) continue;
     if (await twoPersonConflict(tx, r, step, h.id)) continue;
     out.push(h.id);
   }

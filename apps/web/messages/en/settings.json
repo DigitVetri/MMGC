@@ -138,5 +138,24 @@
     "desc": "Gold custody rules. Each must be set by an MD; until then the feature that needs it waits (the weight tolerance counts as 0 mg, so any difference freezes).",
     "set": "Set",
     "notSet": "Not set"
+  },
+  "servicing": {
+    "title": "Servicing, purchase and EMI loans",
+    "desc": "Stage 3b rules. Each money rule must be set by an MD; until then the feature that needs it refuses with a plain message."
+  },
+  "provisional": {
+    "title": "Provisional servicing rules",
+    "desc": "These rules were set provisionally and are waiting for MMGC's confirmation. They are built into the app, so they cannot be changed here; if MMGC decides differently, the app will be changed.",
+    "on": "Set provisionally on {date} — waiting for MMGC's confirmation.",
+    "rules": {
+      "overpayment": "Money paid above what is owed: the customer chooses, every time, to keep it as credit (used later through an approved adjustment) or to have it refunded (a two-person payout).",
+      "interestClearing": "Interest does not have to be paid first: a top-up pays out after taking the interest and penal due from it. At a part release, the payment goes to interest, then penal, then principal.",
+      "partRelease": "Part release: the customer pays enough that the loan left stays within what the jewels kept can carry under the loan's scheme, at today's approved gold rate.",
+      "renewalInterest": "Renewal: unpaid interest and penal are paid before the renewal. They are never added to the new loan.",
+      "renewalNumbering": "Renewal: the new loan gets a new loan number, linked to the old loan."
+    }
+  },
+  "actionItems": {
+    "goldRateSet": "An MD set the {purity} gold rate for {date} at {rate}. It applies at once."
   }
 }
