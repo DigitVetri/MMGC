@@ -1,6 +1,7 @@
 // Stage 5 · C — what the takeover page needs for collection → re-appraisal → conversion (one read).
-import { actionItems, and, appraisals, eq, goldLots, inArray, isNull, loans, schemes, staff, staffRoles, takeoverConversions, takeovers, type DbOrTx } from '@mmgc/db';
+import { actionItems, and, appraisals, eq, goldLots, inArray, isNull, loans, moneyAtRisk, requests, schemes, sql, staff, staffRoles, takeoverConversions, takeovers, type DbOrTx } from '@mmgc/db';
 import { NotFoundError, assertCan, type Actor } from '@mmgc/platform';
+import { backOutDue } from './back-out';
 
 export interface CollectionState {
   status: string; branchId: string;
@@ -10,6 +11,9 @@ export interface CollectionState {
   pendingConversion: { id: string; preparedBy: string; amount: string } | null;
   loan: { id: string; subHead: string } | null;
   runners: { id: string; name: string }[];
+  backOut: { totalPaise: bigint; paidPaise: bigint; interestPaise: bigint; chargesPaise: bigint; days: number } | null;
+  moneyAtRiskOpen: boolean;
+  requests: { id: string; ref: string; type: string; kind: string | null; status: string; amountPaise: bigint; applied: boolean }[];
   appraisers: { id: string; name: string }[];
 }
 
@@ -35,6 +39,9 @@ export async function collectionState(db: DbOrTx, actor: Actor, takeoverId: stri
   const [done] = await db.select({ id: loans.id, subHead: loans.subHead }).from(takeoverConversions).innerJoin(loans, eq(loans.id, takeoverConversions.loanId))
     .where(eq(takeoverConversions.takeoverId, t.id));
   const ownSchemes = new Set((await db.select({ id: schemes.id }).from(schemes).where(eq(schemes.concernId, t.concernId))).map((x) => x.id));
+  const reqRows = await db.select({ id: requests.id, ref: requests.ref, type: requests.type, status: requests.status, amount: requests.amountPaise, data: requests.data, withdrawnAt: requests.withdrawnAt })
+    .from(requests).where(and(inArray(requests.type, ['TAKEOVER_EXCEPTION', 'TAKEOVER_LOSS']), sql`${requests.data}->>'takeoverId' = ${t.id}`));
+  const [mr] = await db.select({ status: moneyAtRisk.status }).from(moneyAtRisk).where(eq(moneyAtRisk.takeoverId, t.id));
   const p = conv?.params as { preparedBy?: string; amount?: string } | undefined;
   return {
     status: t.status, branchId: t.branchId,
@@ -43,6 +50,13 @@ export async function collectionState(db: DbOrTx, actor: Actor, takeoverId: stri
     reappraisal: a ? { id: a.id, status: a.status, jewelIds: jewelRows.map((j) => j.id), schemes: elig.filter((x) => ownSchemes.has(x.schemeId)).map((s) => ({ ...s, eligiblePaise: BigInt(s.eligiblePaise) })) } : null,
     pendingConversion: conv && p?.preparedBy ? { id: conv.id, preparedBy: p.preparedBy, amount: p.amount ?? '' } : null,
     loan: done ?? null,
+    backOut: t.status === 'BACKED_OUT' ? await backOutDue(db, t.id) : null,
+    moneyAtRiskOpen: mr?.status === 'OPEN',
+    requests: reqRows.filter((r) => !r.withdrawnAt).map((r) => {
+      const kind = (r.data as { kind?: string }).kind ?? null;
+      const applied = r.type === 'TAKEOVER_LOSS' ? mr?.status === 'IN_RECOVERY' : kind === 'COLLECTION_DIFFERENCE' ? t.collectionDifferenceRequestId === r.id : true;
+      return { id: r.id, ref: r.ref, type: r.type, kind, status: r.status, amountPaise: r.amount ?? 0n, applied };
+    }),
     runners: t.status === 'PAID' && !due ? await staffWithRoles(db, ['FIELD_RUNNER']) : [],
     appraisers: t.status === 'COLLECTED' && !a ? await staffWithRoles(db, ['APPRAISER']) : [],
   };

@@ -8,11 +8,11 @@ import { can, type Actor } from '@mmgc/platform';
 import { collectionState } from '@mmgc/takeovers';
 import { Alert, Badge, Card, CardBody, CardHeader } from '@mmgc/ui';
 import { getDb } from '@/server/db';
-import { CollectForm, ConfirmConversion, ConvertToLoan, SendRunner, StartReappraisal } from '../_c/views';
+import { AcceptDifference, ApplyApproval, AskShortfall, BackOut, CollectForm, ConfirmConversion, ConvertToLoan, RecordLoss, SendRunner, StartReappraisal } from '../_c/views';
 
 export async function CollectionConversion({ actor, takeoverId }: { actor: Actor; takeoverId: string }) {
   const s = await collectionState(getDb(), actor, takeoverId);
-  if (!['PAID', 'COLLECTED', 'REAPPRAISED', 'CONVERTING', 'CLOSED'].includes(s.status)) return null;
+  if (!['PAYING', 'PAID', 'COLLECTED', 'REAPPRAISED', 'CONVERTING', 'BACKED_OUT', 'IN_RECOVERY', 'CLOSED'].includes(s.status)) return null;
   const t = await getTranslations('takeoverConversion');
   const mayConvert = can(actor, 'takeover.convert', { branchId: s.branchId });
   const opts = (r: { id: string; name: string }[]) => r.map((x) => ({ value: x.id, label: x.name }));
@@ -49,6 +49,34 @@ export async function CollectionConversion({ actor, takeoverId }: { actor: Actor
           </div>
         )}
         {s.loan && <p className="text-sm">{t('converted')} <Link className="font-mono underline" href={`/loans/${s.loan.id}`}>{s.loan.subHead}</Link></p>}
+        {s.lot?.frozen && mayConvert && !s.requests.some((r) => r.kind === 'COLLECTION_DIFFERENCE' && r.status !== 'REJECTED') && <AcceptDifference takeoverId={takeoverId} />}
+        {s.reappraisal?.status === 'COMPLETED' && !s.loan && mayConvert && !s.requests.some((r) => r.kind === 'SHORTFALL' && r.status === 'PENDING') && (
+          <details className="text-sm"><summary className="min-h-11 cursor-pointer py-2">{t('shortfall.open')}</summary><AskShortfall takeoverId={takeoverId} /></details>
+        )}
+        {s.requests.length > 0 && (
+          <ul className="space-y-2 text-sm">
+            {s.requests.map((r) => (
+              <li key={r.id} className="flex flex-wrap items-center gap-2">
+                <Link className="font-mono underline" href={`/approvals?request=${r.id}`}>{r.ref}</Link>
+                <span>{t(`req.${r.type === 'TAKEOVER_LOSS' ? 'LOSS' : r.kind ?? 'SHORTFALL'}`, { amount: formatINR(r.amountPaise) })}</span>
+                <Badge tone={r.status === 'COMPLETED' ? 'ok' : r.status === 'PENDING' ? 'warn' : 'danger'}>{t(`reqStatus.${r.status === 'COMPLETED' || r.status === 'PENDING' ? r.status : 'OTHER'}`)}</Badge>
+                {r.status === 'COMPLETED' && !r.applied && <ApplyApproval takeoverId={takeoverId} requestId={r.id} type={r.type} />}
+              </li>
+            ))}
+          </ul>
+        )}
+        {s.backOut && (
+          <Alert tone="warn">{t('backOut.due', { total: formatINR(s.backOut.totalPaise), paid: formatINR(s.backOut.paidPaise), interest: formatINR(s.backOut.interestPaise), days: s.backOut.days, charges: formatINR(s.backOut.chargesPaise) })}</Alert>
+        )}
+        {(can(actor, 'takeover.backOut', { branchId: s.branchId }) && ['PAYING', 'PAID', 'COLLECTED', 'REAPPRAISED'].includes(s.status)) || (s.moneyAtRiskOpen && can(actor, 'takeover.loss.request', { branchId: s.branchId })) ? (
+          <details className="text-sm">
+            <summary className="min-h-11 cursor-pointer py-2">{t('problems')}</summary>
+            <div className="flex flex-wrap gap-6 pt-2">
+              {can(actor, 'takeover.backOut', { branchId: s.branchId }) && ['PAYING', 'PAID', 'COLLECTED', 'REAPPRAISED'].includes(s.status) && <BackOut takeoverId={takeoverId} />}
+              {s.moneyAtRiskOpen && can(actor, 'takeover.loss.request', { branchId: s.branchId }) && !s.requests.some((r) => r.type === 'TAKEOVER_LOSS' && r.status === 'PENDING') && <RecordLoss takeoverId={takeoverId} />}
+            </div>
+          </details>
+        ) : null}
       </CardBody>
     </Card>
   );

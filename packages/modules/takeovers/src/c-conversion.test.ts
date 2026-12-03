@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { appraisals, customers, documents, eq, goldLots, goldRates, jewels, loans, moneyAtRisk, payouts, requests, takeovers, sql } from '@mmgc/db';
 import { insertTestScheme } from '@mmgc/db/testing';
 import { custodyConsistencyViolations } from '@mmgc/custody';
-import { custodyPhotoS3Key } from '@mmgc/domain';
+import { addDays, custodyPhotoS3Key } from '@mmgc/domain';
 import { publishFinalAgreementForTests } from '../../lending/src/test-support/final-agreement';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { TAKEOVER_OPERATIONS_DV, todayIST } from '@mmgc/domain';
@@ -21,6 +21,9 @@ import { checkLenderPayout, prepareLenderPayout, recordLenderConfirmation } from
 import { recordCollection, startCollection } from './collection';
 import { startReappraisal } from './reappraisal';
 import { confirmConversion, convertToLoan, quoteConversion } from './conversion';
+import { completeTakeoverLoss, requestTakeoverLoss } from './loss';
+import { backOutDue, recordBackOut } from './back-out';
+import { decideStep } from '@mmgc/workflow';
 import './index';
 
 let t: TestDb;
@@ -100,5 +103,53 @@ describe('track C main path', () => {
     expect((await t.db.select().from(moneyAtRisk).where(eq(moneyAtRisk.takeoverId, takeoverId)))[0]!.status).toBe('CLOSED');
     expect((await t.db.select().from(takeovers).where(eq(takeovers.id, takeoverId)))[0]!.status).toBe('CLOSED');
     expect(await custodyConsistencyViolations(t.db)).toEqual([]);
+  });
+});
+
+/** A takeover paid to one lender (₹50,500), for the side paths. */
+async function paidTakeover(no: string) {
+  const [c] = await t.db.insert(customers).values({ cid: `CID7${String(Math.floor(Math.random() * 1e7)).padStart(7, '0')}`, branchId: ops.actor.branchId, fullName: `Side ${no}`, nameNormalised: `side ${no}`, riskFlags: [] }).returning();
+  const { lenderId } = await addLender(t.db, ops.actor, { kind: 'BANK', name: `Bank ${no}`, branchName: 'Main', town: 'Salem', contactPhone: null, isSource: true, isNewLender: false, usualReleaseHours: 2 });
+  await approveLender(t.db, oh.actor, { lenderId, version: 1 });
+  const { accountId } = await recordLenderAccount(t.db, acc1.actor, { kind: 'BANK', lenderId, holderName: 'X', ifsc: 'SBIN0001234', accountNumber: '123456789012', bankName: 'SBI', proofFileKey: `lender-accounts/${lenderId}/${crypto.randomUUID()}.jpg` });
+  await verifyLenderAccount(t.db, acc2.actor, { accountId });
+  const { takeoverId } = await startTakeover(t.db, ops.actor, { customerId: c!.id, branchId: ops.actor.branchId, concernId, expectedOutcome: 'LOAN', referralPartnerId: null, switchReasonCode: null, switchReasonNote: null });
+  const l = await addLenderLoan(t.db, ops.actor, { takeoverId, lenderId, lenderLoanNo: no, loanDate: '2026-10-01', rateBpsPerMonth: 150, grossMg: 20_000, netMg: 19_000, itemCount: 2, closingPaise: '5000000', lenderChargesPaise: '50000', jewels: [] });
+  const { requestId } = await submitTakeover(t.db, ops.actor, { takeoverId, version: (await getTakeover(t.db, ops.actor, takeoverId)).version });
+  const [r] = await t.db.select().from(requests).where(eq(requests.id, requestId));
+  await decideTakeoverLines(t.db, oh.actor, { requestId, expectedVersion: r!.version, decision: 'APPROVE', reason: null, lines: [{ lenderLoanId: l.lenderLoanId, approved: true }] });
+  const bank = await addBankAccount(t.db, md.actor, { name: `Bank ${no} src`, bankName: 'SBI', last4: '4444' });
+  const pay = await prepareLenderPayout(t.db, acc1.actor, { lenderLoanId: l.lenderLoanId, mode: 'BANK', sourceAccountId: bank.id, lenderAccountId: accountId, amountPaise: '5050000', reference: `UTR-${no}` });
+  const [p] = await t.db.select().from(payouts).where(eq(payouts.id, pay.payoutId));
+  const [doc] = await t.db.insert(documents).values({ customerId: c!.id, type: 'PAYMENT_PROOF', category: 'PAYMENT', s3Key: `vault/customers/${c!.id}/payout-proofs/${p!.requestId}/${crypto.randomUUID()}.png`, sha256: crypto.randomUUID().replace(/-/g, '').padEnd(64, '0'), mime: 'image/png', sizeBytes: 10, uploadedBy: acc1.id }).returning();
+  await t.db.update(payouts).set({ proofDocumentId: doc!.id, version: 2 }).where(eq(payouts.id, pay.payoutId));
+  await checkLenderPayout(t.db, acc2.actor, { payoutId: pay.payoutId, version: 2 });
+  return takeoverId;
+}
+
+describe('track C side paths', () => {
+  it('loss: requested → both MDs approve → applied → money at risk IN_RECOVERY, takeover IN_RECOVERY', async () => {
+    const takeoverId = await paidTakeover('LS-1');
+    const { requestId } = await requestTakeoverLoss(t.db, oh.actor, { takeoverId, cause: 'FAKE_GOLD', reason: 'The lender says the gold is fake' });
+    await expect(completeTakeoverLoss(t.db, oh.actor, { requestId })).rejects.toThrow('not been approved');
+    const md2 = await makeStaff(t.db, { roles: ['MD'] });
+    for (const who of [md, md2]) {
+      const [x] = await t.db.select().from(requests).where(eq(requests.id, requestId));
+      if (x!.status !== 'PENDING') break;
+      await decideStep(t.db, who.actor, { requestId, expectedVersion: x!.version, decision: 'APPROVE', reason: 'Checked' });
+    }
+    const [r] = await t.db.select().from(requests).where(eq(requests.id, requestId));
+    expect(r!.status).toBe('COMPLETED');
+    await completeTakeoverLoss(t.db, oh.actor, { requestId });
+    expect((await t.db.select().from(moneyAtRisk).where(eq(moneyAtRisk.takeoverId, takeoverId)))[0]!.status).toBe('IN_RECOVERY');
+    expect((await t.db.select().from(takeovers).where(eq(takeovers.id, takeoverId)))[0]!.status).toBe('IN_RECOVERY');
+  });
+  it('back-out: recorded with what is owed (2 % a month from the payment day; 0 days today → interest 0)', async () => {
+    const takeoverId = await paidTakeover('BO-1');
+    await recordBackOut(t.db, oh.actor, { takeoverId, reason: 'Customer changed their mind' });
+    expect((await t.db.select().from(takeovers).where(eq(takeovers.id, takeoverId)))[0]!.status).toBe('BACKED_OUT');
+    // 5 050 000 × 200 bps × 15 days / (10 000 × 30) = 50 500 paise.
+    const due = await backOutDue(t.db, takeoverId, addDays(todayIST(), 15));
+    expect(due).toMatchObject({ paidPaise: 5_050_000n, interestPaise: 50_500n, chargesPaise: 0n, totalPaise: 5_100_500n, days: 15 });
   });
 });
