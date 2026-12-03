@@ -337,6 +337,10 @@ describe('loan events (3b kinds)', () => {
     await evOn(u!.id)(1, 'DISBURSAL', {}, 100_000n);
     await expect(evOn(u!.id)(2, 'FEE_CHARGE', fee, 0n, 50_000n)).rejects.toSatisfy(isRaisedException);
     await evOn(u!.id)(2, 'FEE_CHARGE', fee);
+    // M2 m-E3: a stored LATE charge (late charges are derived) and a charge of 0 are refused by the database.
+    await expect(evOn(u!.id)(3, 'FEE_CHARGE', { ...fee, feeKind: 'LATE' })).rejects.toSatisfy(isRaisedException);
+    await expect(evOn(u!.id)(3, 'FEE_CHARGE', { ...fee, amountPaise: '0' })).rejects.toSatisfy(isRaisedException);
+    await evOn(u!.id)(3, 'FEE_CHARGE', { ...fee, feeKind: 'FORECLOSURE', instalmentNo: null });
   });
 });
 
