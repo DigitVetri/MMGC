@@ -8,7 +8,7 @@ import { can } from '@mmgc/platform';
 import { Alert, PageHeader, buttonClass } from '@mmgc/ui';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
-import { ReminderCards } from './forms';
+import { BuildNowButton, ReminderCards } from './forms';
 
 export const dynamic = 'force-dynamic';
 const chip = 'inline-flex min-h-11 items-center rounded-lg border border-line px-3 text-sm';
@@ -28,6 +28,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ t
     <div className="mx-auto max-w-6xl space-y-4">
       <PageHeader title={t('title')} subtitle={t('subtitle', { date: q.date })} actions={<div className="flex flex-wrap gap-2">{links}</div>} />
       {q.upiMissing && <Alert tone="warn">{t('queue.upiMissing')}</Alert>}
+      {can(user.actor, 'collection.view.all') && <BuildNowButton />}
       <nav className="flex gap-2" aria-label={t('queue.tabs')}>
         <Link href="/collection/reminders" className={chip} aria-current={tab === 'TODO' ? 'page' : undefined}>{t('queue.todo', { count: q.counts.todo })}</Link>
         <Link href="/collection/reminders?tab=DONE" className={chip} aria-current={tab === 'DONE' ? 'page' : undefined}>{t('queue.done', { count: q.counts.done })}</Link>

@@ -6,7 +6,7 @@ import { useTranslations } from 'next-intl';
 import { Badge, Field, Input, Select, Textarea, buttonClass } from '@mmgc/ui';
 import { ActionForm, ConfirmForm } from '@/components/takeover-forms';
 import {
-  addHolidayAction, addStopAction, approveTemplateAction, liftStopAction, markSentAction, removeHolidayAction, saveDraftAction, skipAction, withdrawTemplateAction,
+  addHolidayAction, addStopAction, approveTemplateAction, buildNowAction, liftStopAction, markSentAction, removeHolidayAction, saveDraftAction, skipAction, withdrawTemplateAction,
 } from './actions';
 
 export interface ReminderCard {
@@ -134,4 +134,9 @@ export function StopForm({ reasons }: { reasons: string[] }) {
 export function LiftStop({ id }: { id: string }) {
   const t = useTranslations('reminders.stops');
   return <ConfirmForm action={liftStopAction} hidden={{ id }} label={t('lift')} confirmLabel={t('liftConfirm')} />;
+}
+
+export function BuildNowButton() {
+  const t = useTranslations('reminders.queue');
+  return <ActionForm action={buildNowAction} submitLabel={t('buildNow')} variant="secondary" className="flex flex-wrap items-center gap-2" />;
 }

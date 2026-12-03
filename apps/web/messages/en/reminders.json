@@ -37,7 +37,8 @@
     "skip": "Skip this reminder",
     "skipReason": "Why skip?",
     "skipSubmit": "Skip",
-    "skippedBecause": "Skipped: {reason}"
+    "skippedBecause": "Skipped: {reason}",
+    "buildNow": "Build today's reminders now"
   },
   "done": {
     "sent": "Marked as sent.",
@@ -48,7 +49,8 @@
     "holidayAdded": "Holiday added.",
     "holidayRemoved": "Holiday removed.",
     "stopAdded": "Added to the stop list.",
-    "stopLifted": "Stop lifted."
+    "stopLifted": "Stop lifted.",
+    "built": "{queued} queued, {call} to call instead, {missing} held (no approved text)."
   },
   "templates": {
     "title": "Message templates",
