@@ -72,7 +72,8 @@ describe('track A money paths (payments world)', () => {
     expect(await trialBalanceZero(t.db)).toBe(true);
   });
 
-  it('a reversal and a new payment on the same loan: the loan lock orders them; a payment quoted before the reversal is refused after it', async () => {
+  it('a reversal and a new payment on the same loan: the loan lock orders them, and exactly one goes through', async () => {
+    const { PAYMENT_MESSAGES } = await import('./payments');
     const { loanId } = await bookedLoan(t.db, w, { daysAgo: 45 });
     // The first payment clears the interest and some principal; the next one (quoted after it) is principal only.
     const first = await takePayment(t.db, w.ops.actor, await confirmedPayment(t.db, w, w.ops.actor, loanId, 600_000n));
@@ -81,22 +82,21 @@ describe('track A money paths (payments world)', () => {
     const req = await requestPaymentReversal(t.db, w.acc1.actor, { paymentId: first.paymentId, reason: 'Duplicate entry' });
     await approve(t.db, req.requestId, w.md);
     const [rev, pay] = await Promise.allSettled([reversePayment(t.db, w.acc1.actor, { requestId: req.requestId }), takePayment(t.db, w.ops2.actor, next)]);
-    // The reversal never loses here: reversing an earlier payment keeps a later one valid.
-    expect(rev.status).toBe('fulfilled');
-    const evs = await t.db.select({ kind: loanEvents.kind, seq: loanEvents.seq }).from(loanEvents).where(eq(loanEvents.loanId, loanId)).orderBy(loanEvents.seq);
-    const reversalSeq = evs.find((e) => e.kind === 'REVERSAL')!.seq;
-    if (pay.status === 'rejected') {
-      // The reversal came first: interest is owed again, so the principal-only split shown has moved.
-      expect(pay.reason).toBeInstanceOf(ConflictError);
+    // 3b merge (M1 I-17): whichever takes the loan lock first wins. The reversal first: interest is owed again, so the
+    // principal-only split shown has moved and the payment is refused. The payment first: the earlier payment now has a
+    // later one in force, so its reversal is refused ("the latest first").
+    expect([rev.status, pay.status].sort()).toEqual(['fulfilled', 'rejected']);
+    const evs = await t.db.select({ kind: loanEvents.kind }).from(loanEvents).where(eq(loanEvents.loanId, loanId)).orderBy(loanEvents.seq);
+    if (rev.status === 'fulfilled') {
+      expect((pay as PromiseRejectedResult).reason).toBeInstanceOf(ConflictError);
       expect(evs.map((e) => e.kind)).toEqual(['DISBURSAL', 'PAYMENT', 'REVERSAL']);
     } else {
-      // The payment came first (both stand): its event precedes the reversal's.
-      expect(evs.map((e) => e.kind)).toEqual(['DISBURSAL', 'PAYMENT', 'PAYMENT', 'REVERSAL']);
-      expect(evs.find((e) => e.kind === 'PAYMENT' && e.seq === 3)).toBeTruthy();
-      expect(reversalSeq).toBe(4);
+      expect(rev.reason).toBeInstanceOf(ConflictError);
+      expect((rev.reason as Error).message).toBe(PAYMENT_MESSAGES.reverseLater);
+      expect(evs.map((e) => e.kind)).toEqual(['DISBURSAL', 'PAYMENT', 'PAYMENT']);
     }
     const live = (await t.db.select().from(payments).where(eq(payments.loanId, loanId))).filter((p) => p.reversedByRequestId === null);
-    expect(live).toHaveLength(pay.status === 'fulfilled' ? 1 : 0);
+    expect(live).toHaveLength(rev.status === 'fulfilled' ? 0 : 2);
     const cmp = await engineVsLedger(t.db, loanId);
     expect(cmp.ledger.principalPaise).toBe(cmp.engine.principalPaise);
     expect(await trialBalanceZero(t.db)).toBe(true);

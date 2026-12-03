@@ -13,6 +13,7 @@ import { custodyConsistencyViolations, receiveHandover, startHandover } from '@m
 import { closeLoan } from './closing';
 import { completePartRelease, requestPartRelease } from './part-release';
 import { registerHandoverStarter, servicingReleaseGate, startHandback } from './handback';
+import { uploadedPartReleasePhoto } from './test-support/part-release-photo';
 import { bookedLoan, setupClosingWorld, type ClosingWorld } from './test-support/closing-world';
 
 let t: TestDb;
@@ -57,7 +58,7 @@ describe('final review C-3: a real hand-back', () => {
     const [rq] = await t.db.select({ version: requests.version }).from(requests).where(eq(requests.id, requestId));
     await decideStep(t.db, w.oh.actor, { requestId, expectedVersion: rq!.version, decision: 'APPROVE' });
     await completePartRelease(t.db, w.ops.actor, {
-      requestId, expectedRequiredPaise: '5045000', payment: { mode: 'CASH' }, referencePhotoKeys: [`vault/gold-lots/${l.lotId}/part-release/${requestId}/${randomUUID()}.jpg`],
+      requestId, expectedRequiredPaise: '5045000', payment: { mode: 'CASH' }, referencePhotoKeys: [await uploadedPartReleasePhoto(t.db, w.ops.actor, requestId)],
     });
     const before = await lotOf(l.lotId);
     expect(before.referenceGrossMg).toBe(8_000); // the ring's: the chain's 12.500 g left the reference at the part release

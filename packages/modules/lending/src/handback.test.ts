@@ -157,7 +157,7 @@ describe('final review I-6: the slips add exactly the payments the closure / par
     const [rq] = await t.db.select({ version: requests.version }).from(requests).where(eq(requests.id, requestId));
     await decideStep(t.db, w.oh.actor, { requestId, expectedVersion: rq!.version, decision: 'APPROVE' });
     const done = await completePartRelease(t.db, w.ops.actor, {
-      requestId, expectedRequiredPaise: '0', payment: null, referencePhotoKeys: [`vault/gold-lots/${l.lotId}/part-release/${requestId}/${randomUUID()}.jpg`],
+      requestId, expectedRequiredPaise: '0', payment: null, referencePhotoKeys: [await uploadedPartReleasePhoto(t.db, w.ops.actor, requestId)],
     });
     expect(done.paymentId).toBeNull();
     const slip = await closingDocumentData(t.db, { kind: 'PART_RELEASE_SLIP', sourceType: 'loan_event', sourceId: done.partReleaseEventId, loanId: l.loanId, createdAt: new Date() });

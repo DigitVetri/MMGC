@@ -244,7 +244,7 @@ describe('final review C-4: a part-release payment is not reversed once the jewe
     const { requestId } = await requestPartRelease(t.db, w.ops.actor, { loanId: l.loanId, jewelIds: [l.chainId] });
     await approve(requestId);
     const done = await completePartRelease(t.db, w.ops.actor, {
-      requestId, expectedRequiredPaise: '5000000', payment: { mode: 'CASH' }, referencePhotoKeys: [photo(l.lotId, requestId)],
+      requestId, expectedRequiredPaise: '5000000', payment: { mode: 'CASH' }, referencePhotoKeys: [await uploadedPartReleasePhoto(t.db, w.ops.actor, requestId)],
     });
     expect(done.paymentId).not.toBeNull();
     await expect(requestPaymentReversal(t.db, w.oh.actor, { paymentId: done.paymentId!, reason: 'The UPI payment bounced' }))
@@ -285,7 +285,7 @@ describe('final review C-2: a part release and a purchase of the same loan’s g
       });
     });
     await expect(completePartRelease(t.db, w.ops.actor, {
-      requestId, expectedRequiredPaise: '5045000', payment: { mode: 'CASH' }, referencePhotoKeys: [photo(l.lotId, requestId)],
+      requestId, expectedRequiredPaise: '5045000', payment: { mode: 'CASH' }, referencePhotoKeys: [await uploadedPartReleasePhoto(t.db, w.ops.actor, requestId)],
     })).rejects.toThrow(PURCHASE_IN_FLIGHT_MESSAGE);
     expect((await t.db.select().from(jewels).where(eq(jewels.id, l.chainId)))[0]!.releasedAt).toBeNull();
     expect(await t.db.select().from(payments).where(eq(payments.loanId, l.loanId))).toHaveLength(0);
@@ -299,6 +299,43 @@ describe('final review C-2: a part release and a purchase of the same loan’s g
       });
     });
     await expect(requestPartRelease(t.db, w.ops.actor, { loanId: other.loanId, jewelIds: [other.chainId] })).rejects.toThrow(PURCHASE_IN_FLIGHT_MESSAGE);
+  });
+
+  it('3b merge (M1 C-2 with M2 C-7): a prepared top-up payout refuses the approved part release; once it is gone, a purchase in progress still does', async () => {
+    const { PURCHASE_IN_FLIGHT_MESSAGE } = await import('./part-release');
+    const { TOP_UP_PAYOUT_IN_FLIGHT_MESSAGE } = await import('./servicing-state');
+    const { goldPurchases: gp, payouts: po, sql: q } = await import('@mmgc/db');
+    const l = await bookedLoan(t.db, w, 5);
+    const { requestId } = await requestPartRelease(t.db, w.ops.actor, { loanId: l.loanId, jewelIds: [l.chainId] });
+    await approve(requestId);
+    const key = await uploadedPartReleasePhoto(t.db, w.ops.actor, requestId);
+    const complete = () => completePartRelease(t.db, w.ops.actor, {
+      requestId, expectedRequiredPaise: '5045000', payment: { mode: 'CASH' }, referencePhotoKeys: [key],
+    });
+    // A top-up payout of the loan prepared and not yet checked (row written directly, DB guards bypassed for this test only).
+    const payoutId = randomUUID();
+    await t.db.transaction(async (tx) => {
+      await tx.execute(q`SET LOCAL session_replication_role = replica`);
+      await tx.insert(po).values({
+        id: payoutId, requestId: randomUUID(), requestRound: 1, purpose: 'TOPUP', beneficiaryType: 'CUSTOMER', customerId: w.customerId, loanId: l.loanId,
+        branchId: w.branchId, amountPaise: 1_000_000n, mode: 'CASH', sourceAccountId: randomUUID(), status: 'PREPARED', preparedBy: w.ops.id,
+      } as never);
+    });
+    await expect(complete()).rejects.toThrow(TOP_UP_PAYOUT_IN_FLIGHT_MESSAGE);
+    // The top-up payout gone; a purchase of the loan's gold in progress instead.
+    await t.db.transaction(async (tx) => {
+      await tx.execute(q`SET LOCAL session_replication_role = replica`);
+      await tx.execute(q`DELETE FROM payouts WHERE id = ${payoutId}`);
+      await tx.insert(gp).values({
+        ref: `PUR${String(Math.floor(Math.random() * 900_000) + 100_000)}`, customerId: w.customerId, branchId: w.branchId, source: 'LOAN_LOT',
+        sourceLoanId: l.loanId, lotId: l.lotId, rateDate: todayIST(), valuation: {}, goldValuePaise: 14_400_000n, deductionLines: [], deductionsPaise: 0n,
+        loanSettlementPaise: 9_045_000n, netPayablePaise: 5_355_000n, shortfallPaise: 0n, createdBy: w.ops.id,
+      });
+    });
+    await expect(complete()).rejects.toThrow(PURCHASE_IN_FLIGHT_MESSAGE);
+    // Nothing released and no money taken either time.
+    expect((await t.db.select().from(jewels).where(eq(jewels.id, l.chainId)))[0]!.releasedAt).toBeNull();
+    expect(await t.db.select().from(payments).where(eq(payments.loanId, l.loanId))).toHaveLength(0);
   });
 });
 
