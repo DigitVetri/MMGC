@@ -327,6 +327,8 @@ export interface EmiScheduleView {
   scheduleVersion: number;
   method: (typeof EMI_METHODS_3B)[number];
   instalments: { no: number; dueDate: string; principalPaise: bigint; interestPaise: bigint; emiPaise: bigint; paid: boolean }[];
+  /** M2 I-9: the closure date of a closed loan (null while open): an instalment not paid by then was closed early. */
+  closedOn?: string | null;
 }
 
 export interface EmiOverdueRow {

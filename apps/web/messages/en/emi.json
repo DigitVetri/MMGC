@@ -31,7 +31,8 @@
       "PAID": "Paid",
       "OVERDUE": "Overdue",
       "DUE": "Due today",
-      "UPCOMING": "Not due yet"
+      "UPCOMING": "Not due yet",
+      "CLOSED": "Closed early"
     }
   },
   "settings": {

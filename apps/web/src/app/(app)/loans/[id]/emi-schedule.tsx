@@ -13,8 +13,8 @@ import { EmiForecloseForm } from './emi-foreclose-form';
 import { ForeclosurePrint } from './emi-foreclosure-print';
 import { EmiRepaymentNote } from '../new/emi/repayment-note';
 
-type Status = 'PAID' | 'OVERDUE' | 'DUE' | 'UPCOMING';
-const TONE: Record<Status, BadgeTone> = { PAID: 'ok', OVERDUE: 'danger', DUE: 'warn', UPCOMING: 'neutral' };
+type Status = 'PAID' | 'OVERDUE' | 'DUE' | 'UPCOMING' | 'CLOSED';
+const TONE: Record<Status, BadgeTone> = { PAID: 'ok', OVERDUE: 'danger', DUE: 'warn', UPCOMING: 'neutral', CLOSED: 'neutral' };
 
 /** A read that refuses in plain words (rule still TBC, imported loan …) shows the refusal, never a crash or ₹0. */
 async function plain<T>(f: () => Promise<T>): Promise<{ value: T | null; problem: string | null }> {
@@ -47,8 +47,9 @@ export async function EmiScheduleSection({ actor, page }: { actor: Actor; page: 
     plain<LoanDues>(() => emiLoanDues(db, loanId, today)),
     closed ? Promise.resolve({ value: null, problem: null }) : plain<EmiForeclosureQuote>(() => quoteForeclosure(db, actor, { loanId })),
   ]);
+  // M2 I-9: a closed loan owes nothing more — an instalment it did not pay was closed early (never overdue).
   const rows = view.value.instalments.map((i) => ({
-    ...i, status: (i.paid ? 'PAID' : i.dueDate < today ? 'OVERDUE' : i.dueDate === today ? 'DUE' : 'UPCOMING') as Status,
+    ...i, status: (i.paid ? 'PAID' : closed ? 'CLOSED' : i.dueDate < today ? 'OVERDUE' : i.dueDate === today ? 'DUE' : 'UPCOMING') as Status,
   }));
   const overdue = rows.filter((r) => r.status === 'OVERDUE').length;
   return (

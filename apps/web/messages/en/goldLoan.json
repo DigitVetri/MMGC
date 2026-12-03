@@ -360,6 +360,13 @@
         "followByAsWritten": "Follow by (as written)",
         "supportAsWritten": "Support by (as written)"
       }
+    },
+    "emi": {
+      "principal": "Principal still to repay",
+      "interest": "Interest due",
+      "charges": "Charges due (late, bounce)",
+      "dueNow": "Due now",
+      "total": "Total owed (all principal, with interest and charges due)"
     }
   },
   "rules": {
