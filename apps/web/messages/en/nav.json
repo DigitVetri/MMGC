@@ -57,5 +57,8 @@
   "bankAccounts": "Bank accounts",
   "dashboard": "Dashboard",
   "riskBands": "Risk bands",
-  "collection": "Collection list"
+  "collection": "Collection list",
+  "reminders": "Reminders",
+  "messageTemplates": "Message templates",
+  "collectionReports": "Collection reports"
 }

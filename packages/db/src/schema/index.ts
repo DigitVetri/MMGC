@@ -20,3 +20,4 @@ export * from './servicing';
 export * from './takeovers';
 export * from './risk';
 export * from './collection';
+export * from './reminders';

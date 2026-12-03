@@ -45,6 +45,10 @@ export const NAV: NavItem[] = [
   { href: '/risk/bands', key: 'riskBands', icon: 'risk', section: 'work', permission: 'risk.view' },
   // Stage 6 · B: the collectors' morning list.
   { href: '/collection', key: 'collection', icon: 'alarm', section: 'work', anyPermission: ['collection.view.own', 'collection.view.all'] },
+  // Stage 6 · D: the reminders queue and the WhatsApp message templates (an MD approves).
+  { href: '/collection/reminders', key: 'reminders', icon: 'inbox', section: 'work', permission: 'reminders.view' },
+  { href: '/collection/reports', key: 'collectionReports', icon: 'chart', section: 'work', permission: 'collection.reports' },
+  { href: '/collection/templates', key: 'messageTemplates', icon: 'template', section: 'work', anyPermission: ['templates.edit', 'templates.approve'] },
   // Stage 5: "Takeovers" (plan §3.9), by permission.
   { href: '/takeovers', key: 'takeovers', icon: 'switch', section: 'takeovers', permission: 'takeover.view' },
   { href: '/takeovers/money-at-risk', key: 'moneyAtRisk', icon: 'risk', section: 'takeovers', permission: 'moneyAtRisk.view' },

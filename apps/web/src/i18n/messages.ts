@@ -65,6 +65,7 @@ import vehicles from '../../messages/en/vehicles.json';
 import risk from '../../messages/en/risk.json';
 import dashboard from '../../messages/en/dashboard.json';
 import collection from '../../messages/en/collection.json';
+import reminders from '../../messages/en/reminders.json';
 
 /** English messages, merged by namespace. Owners — Stage 1 / T0: common, errors, nav, roles, departments, loanTypes,
  * auth, account, home, search, staff, org, settings, schemes, goldRates, audit. Stage 2: aadhaar (T1), customers +
@@ -82,7 +83,7 @@ export const messages = {
   custody, lockers, audits, field, transit, insurance, goldPosition,
   payments, importedLoans, topUp, renewal, partRelease, closing, purchase, emi, vehicles, policies,
   takeover, takeovers, lenders, takeoverPayouts, moneyAtRisk, takeoverConversion, takeoverFunding, takeoverReports,
-  risk, dashboard, collection,
+  risk, dashboard, collection, reminders,
 };
 
 export type Messages = typeof messages;
