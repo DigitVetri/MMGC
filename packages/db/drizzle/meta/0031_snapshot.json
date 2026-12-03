@@ -7006,6 +7006,24 @@
           "primaryKey": false,
           "notNull": false
         },
+        "withdrawn_at": {
+          "name": "withdrawn_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "withdrawn_by": {
+          "name": "withdrawn_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "withdrawn_reason": {
+          "name": "withdrawn_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "version": {
           "name": "version",
           "type": "integer",
@@ -7040,10 +7058,10 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"requests\".\"appraisal_id\" IS NOT NULL AND \"requests\".\"status\" IN ('PENDING', 'RETURNED')",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "requests_one_open_servicing_per_loan": {
           "name": "requests_one_open_servicing_per_loan",
@@ -7056,10 +7074,10 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"requests\".\"loan_id\" IS NOT NULL AND \"requests\".\"status\" IN ('PENDING', 'RETURNED') AND \"requests\".\"type\" IN ('LOAN_TOPUP', 'LOAN_PART_RELEASE', 'LOAN_RENEWAL', 'GOLD_PURCHASE')",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "requests_one_open_scheme_assign_per_loan": {
           "name": "requests_one_open_scheme_assign_per_loan",
@@ -7072,26 +7090,26 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"requests\".\"loan_id\" IS NOT NULL AND \"requests\".\"status\" IN ('PENDING', 'RETURNED') AND \"requests\".\"type\" = 'IMPORTED_SCHEME_ASSIGN'",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "requests_one_open_reversal_per_payment": {
           "name": "requests_one_open_reversal_per_payment",
           "columns": [
             {
               "expression": "(\"data\"->>'paymentId')",
-              "isExpression": true,
               "asc": true,
+              "isExpression": true,
               "nulls": "last"
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"requests\".\"status\" IN ('PENDING', 'RETURNED') AND \"requests\".\"type\" = 'PAYMENT_REVERSAL'",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "requests_loan_idx": {
           "name": "requests_loan_idx",
@@ -7104,9 +7122,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "requests_role_pending_idx": {
           "name": "requests_role_pending_idx",
@@ -7125,10 +7143,10 @@
             }
           ],
           "isUnique": false,
-          "with": {},
-          "method": "btree",
           "where": "\"requests\".\"status\" = 'PENDING'",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "requests_staff_pending_idx": {
           "name": "requests_staff_pending_idx",
@@ -7141,10 +7159,10 @@
             }
           ],
           "isUnique": false,
-          "with": {},
-          "method": "btree",
           "where": "\"requests\".\"status\" = 'PENDING'",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "requests_sla_idx": {
           "name": "requests_sla_idx",
@@ -7157,10 +7175,10 @@
             }
           ],
           "isUnique": false,
-          "with": {},
-          "method": "btree",
           "where": "\"requests\".\"status\" = 'PENDING'",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "requests_customer_idx": {
           "name": "requests_customer_idx",
@@ -7173,127 +7191,140 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "requests_type_request_types_code_fk": {
           "name": "requests_type_request_types_code_fk",
           "tableFrom": "requests",
+          "tableTo": "request_types",
           "columnsFrom": [
             "type"
           ],
-          "tableTo": "request_types",
           "columnsTo": [
             "code"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "requests_customer_id_customers_id_fk": {
           "name": "requests_customer_id_customers_id_fk",
           "tableFrom": "requests",
+          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
-          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "requests_branch_id_branches_id_fk": {
           "name": "requests_branch_id_branches_id_fk",
           "tableFrom": "requests",
+          "tableTo": "branches",
           "columnsFrom": [
             "branch_id"
           ],
-          "tableTo": "branches",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "requests_assignee_staff_id_staff_id_fk": {
           "name": "requests_assignee_staff_id_staff_id_fk",
           "tableFrom": "requests",
+          "tableTo": "staff",
           "columnsFrom": [
             "assignee_staff_id"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "requests_appraisal_id_appraisals_id_fk": {
           "name": "requests_appraisal_id_appraisals_id_fk",
           "tableFrom": "requests",
+          "tableTo": "appraisals",
           "columnsFrom": [
             "appraisal_id"
           ],
-          "tableTo": "appraisals",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "requests_loan_id_loans_id_fk": {
           "name": "requests_loan_id_loans_id_fk",
           "tableFrom": "requests",
+          "tableTo": "loans",
           "columnsFrom": [
             "loan_id"
           ],
-          "tableTo": "loans",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "requests_raised_by_staff_id_fk": {
           "name": "requests_raised_by_staff_id_fk",
           "tableFrom": "requests",
+          "tableTo": "staff",
           "columnsFrom": [
             "raised_by"
           ],
-          "tableTo": "staff",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "requests_withdrawn_by_staff_id_fk": {
+          "name": "requests_withdrawn_by_staff_id_fk",
+          "tableFrom": "requests",
+          "tableTo": "staff",
+          "columnsFrom": [
+            "withdrawn_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "requests_chain_fk": {
           "name": "requests_chain_fk",
           "tableFrom": "requests",
+          "tableTo": "approval_chain_versions",
           "columnsFrom": [
             "type",
             "chain_version"
           ],
-          "tableTo": "approval_chain_versions",
           "columnsTo": [
             "request_type",
             "version"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "requests_ref_unique": {
           "name": "requests_ref_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "ref"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -7329,6 +7360,10 @@
         "requests_escalation": {
           "name": "requests_escalation",
           "value": "\"requests\".\"escalation_level\" BETWEEN 0 AND 3"
+        },
+        "requests_withdrawn": {
+          "name": "requests_withdrawn",
+          "value": "(\"requests\".\"withdrawn_at\" IS NULL AND \"requests\".\"withdrawn_by\" IS NULL AND \"requests\".\"withdrawn_reason\" IS NULL) OR (\"requests\".\"status\" = 'COMPLETED' AND \"requests\".\"withdrawn_at\" IS NOT NULL AND \"requests\".\"withdrawn_by\" IS NOT NULL AND length(trim(coalesce(\"requests\".\"withdrawn_reason\", ''))) > 0)"
         },
         "requests_3b_loan": {
           "name": "requests_3b_loan",

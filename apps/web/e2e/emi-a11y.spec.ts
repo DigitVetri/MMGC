@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { EMI_CID, emiDb, seedEmi, type EmiSeed } from './emi-seed';
+import { emiDb, seedEmi, type EmiSeed } from './emi-seed';
 
 /**
  * Stage 3b track E: the EMI screens on every viewport project, light and dark — h1, no serious / critical axe
@@ -43,7 +43,7 @@ for (const theme of ['light', 'dark'] as const) {
     test.describe('Operations', () => {
       test.use({ storageState: 'e2e/.auth/viewOps.json' });
       test('the EMI loan booking form', async ({ page }) => {
-        await check(page, `/loans/new/emi?cid=${EMI_CID}`);
+        await check(page, `/loans/new/emi?customer=${seed.customerId}`);
         await page.getByRole('radio', { name: 'Bike loan' }).check();
         await expect(page.getByLabel('Registration number')).toBeVisible();
         expect(await seriousViolations(page)).toEqual([]);

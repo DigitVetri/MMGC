@@ -54,10 +54,13 @@ export class Book {
     });
   }
   /** `renewalDayInterest` (M-3, TBC): IN only; defaults here to BOTH_LOANS so tests read as before (the payload needs it). */
-  renewal(date: string, direction: RenewalDirection, principal: bigint, renewalDayInterest: RenewalDayInterest = 'BOTH_LOANS'): LoanEventLike {
+  renewal(
+    date: string, direction: RenewalDirection, principal: bigint, renewalDayInterest: RenewalDayInterest = 'BOTH_LOANS', oldLoanChargedRenewalDay?: boolean,
+  ): LoanEventLike {
     return this.add('RENEWAL', date, {
       direction, requestId: uid(4000 + this.events.length + 1), otherLoanId: uid(8001), principalPaise: String(principal),
       renewalDayInterest: direction === 'IN' ? renewalDayInterest : null,
+      ...(oldLoanChargedRenewalDay === undefined ? {} : { oldLoanChargedRenewalDay }),
     });
   }
   close(date: string, reason: ClosureReason = 'CLOSURE', closingRules: ClosingRulesChoice = 'APPLY'): LoanEventLike {

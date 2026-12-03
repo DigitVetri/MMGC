@@ -23,7 +23,7 @@ test('an OH proposes; an MD approves; the OH cannot approve', async ({ page }) =
   await page.getByLabel('Purity').selectOption('916');
   await page.getByLabel('Rate per gram (₹)').fill('7,300');
   await page.getByRole('button', { name: 'Propose rate' }).click();
-  await expect(page.getByText('Proposed. A different MD must approve it.')).toBeVisible();
+  await expect(page.getByText('Proposed. An MD must approve it.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0);
   await logout(page);
 
@@ -63,7 +63,7 @@ test('Enter in the reason box does not approve; rejecting needs its own step', a
   await page.getByLabel('Purity').selectOption('750');
   await page.getByLabel('Rate per gram (₹)').fill('5,400');
   await page.getByRole('button', { name: 'Propose rate' }).click();
-  await expect(page.getByText('Proposed. A different MD must approve it.')).toBeVisible();
+  await expect(page.getByText('Proposed. An MD must approve it.')).toBeVisible();
   await logout(page);
 
   await loginAs(page, E2E.md2);

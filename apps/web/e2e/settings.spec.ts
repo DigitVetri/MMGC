@@ -96,3 +96,17 @@ test('a save on top of a newer save from another tab is refused, not silently ov
 });
 
 // The scheme editor journey moved to schemes-v2.spec.ts (Stage 3a track A, scheme config v2).
+
+test('final review P-I9: an MD alone changes the vehicle insurance reminder days', async ({ page }) => {
+  await loginAs(page, E2E.md1);
+  await page.goto('/admin/settings');
+  const card = page.getByTestId('emi-settings');
+  const field = card.getByLabel('Insurance reminder (days before expiry)');
+  const next = (await field.inputValue()) === '45' ? '46' : '45';
+  await field.fill(next);
+  await card.getByLabel('Reason for this change').fill('Remind earlier');
+  await card.getByRole('button', { name: 'Save' }).click();
+  await expect(card.getByText('Saved as a new version.')).toBeVisible();
+  await page.reload();
+  await expect(page.getByTestId('emi-settings').getByLabel('Insurance reminder (days before expiry)')).toHaveValue(next);
+});

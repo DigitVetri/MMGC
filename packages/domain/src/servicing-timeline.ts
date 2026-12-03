@@ -133,7 +133,9 @@ export function timelineFromEvents(
           // A renewed loan: like a disbursal of the carried principal; interest is never carried (MMGC 1.5). M-3: with both
           // days charged and the renewal day charged on the old loan only, interest starts the next day (months, due dates
           // and minimum days still count from the renewal date).
-          const nextDay = p.renewalDayInterest === 'OLD_LOAN_ONLY' && dayCount === 'BOTH_DAYS_CHARGED';
+          // M2 I-18: whether the renewal day was charged is the OLD loan's (its scheme's day count, recorded in the event).
+          const oldCharged = p.oldLoanChargedRenewalDay ?? dayCount === 'BOTH_DAYS_CHARGED';
+          const nextDay = p.renewalDayInterest === 'OLD_LOAN_ONLY' && oldCharged;
           t = fresh(nextDay ? addDays(e.eventDate, 1) : e.eventDate, e.eventDate, e.eventDate, e.eventDate, 0n, BigInt(p.principalPaise));
         } else {
           t!.changes.push({ date: e.eventDate, deltaPaise: -BigInt(p.principalPaise), kind: 'REPAY' });

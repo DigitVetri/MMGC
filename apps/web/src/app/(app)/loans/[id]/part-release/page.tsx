@@ -3,13 +3,13 @@
 // (payment + new reference photos), then the jewels are handed back (hand-back screen).
 import Link from 'next/link';
 import { getTranslations } from 'next-intl/server';
-import { partReleaseView, quotePartRelease, servicingReleaseGate, type PartReleaseView } from '@mmgc/lending';
-import type { Tx } from '@mmgc/db';
+import { partReleaseView, quotePartRelease, type PartReleaseView } from '@mmgc/lending';
 import { DomainError, can } from '@mmgc/platform';
 import { Alert, PageHeader, buttonClass } from '@mmgc/ui';
 import { getDb } from '@/server/db';
 import { receivingBanks } from '@/server/receiving-banks';
 import { requireUser } from '@/server/session';
+import { WithdrawApprovalForm } from '../../../approvals/withdraw-approval-form';
 import { CompleteForm } from './complete-form';
 import { dayText } from './day-text';
 import { JewelPicker } from './jewel-picker';
@@ -65,6 +65,8 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
             <CompleteForm loanId={view.loan.id} requestId={r.id} requiredPaise={q.value.requiredPaymentPaise.toString()} canHandBack={can(user.roles, 'custody.handover.give')}
               banks={await receivingBanks(db, user.actor.branchId ?? '')} />
           )}
+          {/* Final review P-I3: an approval that can no longer be carried out is withdrawn here; the picker then returns. */}
+          <WithdrawApprovalForm requestId={r.id} refText={r.ref} back={`/loans/${view.loan.id}/part-release`} />
         </section>
       </div>
     );
@@ -78,19 +80,15 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
     );
   }
   const returned = r?.status === 'RETURNED' && r.raisedBy === user.actor.staffId ? r : null;
-  // H (3b integration): released jewels still to hand back — the completion's confirmation and the hand-back link stay
-  // after the action refreshes this page (the counter form unmounts once its request is done).
-  const waiting = view.lot ? await servicingReleaseGate(db as unknown as Tx, { lotId: view.lot.id, purpose: 'RETURN_TO_CUSTOMER', jewelIds: null }) : null;
   return (
     <div className="mx-auto max-w-3xl space-y-6">
       {header}
       {frozen}
-      {waiting?.requestId && (
+      {/* Released jewels still in the lot (the completion refreshes this page): say so, with the hand-back. */}
+      {view.waitingHandBack > 0 && (
         <div className="space-y-2">
           <Alert tone="ok">{t('complete.done')}</Alert>
-          {can(user.roles, 'custody.handover.give') && (
-            <Link href={`/loans/${view.loan.id}/hand-back`} className={buttonClass('primary')}>{t('complete.handBack')}</Link>
-          )}
+          {can(user.roles, 'custody.handover.give') && <Link href={`/loans/${view.loan.id}/hand-back`} className={buttonClass('primary')}>{t('complete.handBack')}</Link>}
         </div>
       )}
       {returned && <Alert tone="warn">{t('request.returned', { ref: returned.ref })}</Alert>}

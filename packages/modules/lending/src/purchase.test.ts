@@ -8,13 +8,13 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   actionItems, and, appraisalGoldRates, appraisals, auditLog, custodyEvents, customerEvents, customers, documentJobs, documents, eq, goldLotChanges, goldLotFreezes,
-  goldLots, goldPurchases, goldRates, jewels, ledgerAccounts, ledgerEntries, ledgerTransactions, loanEvents, loans, payouts, requests, settings, sql,
-  isCheckViolation, type Tx,
+  goldLots, goldPurchases, goldRates, jewels, ledgerAccounts, ledgerEntries, ledgerTransactions, loanEvents, loans, payouts, requests, settings, sql, staff,
+  isCheckViolation, isUniqueViolation, type Tx,
 } from '@mmgc/db';
 import { createTestDb, insertTestScheme, TEST_SCHEME_CONFIG_V2_MMGC, type TestDb } from '@mmgc/db/testing';
 import { accountCode, isBalanced, todayIST } from '@mmgc/domain';
-import { ConflictError, NotFoundError, TwoPersonViolation, ValidationError, ensureBucket, filesBucket, getObjectBytes, s3FromEnv, updateSetting } from '@mmgc/platform';
-import { STAGE3B_TEST_SETTINGS, makeStaff, saveStage3bTestSettings, type TestStaff } from '@mmgc/platform/testing';
+import { ConflictError, ForbiddenError, NotFoundError, TwoPersonViolation, ValidationError, ensureBucket, filesBucket, getObjectBytes, s3FromEnv, updateSetting } from '@mmgc/platform';
+import { STAGE3B_TEST_SETTINGS, makeStaff, saveStage3bTestSettings, seedBranch, type TestStaff } from '@mmgc/platform/testing';
 import { addTemplateVersion } from '@mmgc/pdf';
 import { decideStep } from '@mmgc/workflow';
 import {
@@ -71,6 +71,10 @@ async function freshAppraisal(opts: { small?: boolean } = {}): Promise<string> {
 }
 
 /** The customer's signed-form photo as a PURCHASE_CONSENT document uploaded by `by`. */
+/** P-M3: the consent-to-confirm items of a purchase (one per person told). */
+const consentItems = (purchaseId: string) => t.db.select().from(actionItems)
+  .where(sql`starts_with(${actionItems.dedupeKey}, ${`purchase.consentToConfirm:${purchaseId}`})`);
+
 async function consentDoc(by: TestStaff, customerId = w.customerId): Promise<string> {
   const [d] = await t.db.insert(documents).values({
     customerId, type: 'PURCHASE_CONSENT', category: 'GOLD', s3Key: `vault/customers/${customerId}/purchase-consents/x/${crypto.randomUUID()}.jpg`, sha256: 'a'.repeat(64),
@@ -169,7 +173,7 @@ describe('fresh gold: start → consent → approval → payout → stock', () =
     await recordConsent(t.db, w.ops.actor, { purchaseId, documentId: await consentDoc(w.ops), expectedVersion: 1 });
     await cancelPurchase(t.db, w.ops.actor, { purchaseId, expectedVersion: 2, reason: 'Customer changed mind' });
     expect((await t.db.select().from(appraisals).where(eq(appraisals.id, appraisalId)))[0]!.status).toBe('COMPLETED');
-    expect((await t.db.select().from(actionItems).where(eq(actionItems.dedupeKey, `purchase.consentToConfirm:${purchaseId}`)))[0]!.doneAt).not.toBeNull();
+    expect((await consentItems(purchaseId)).every((i) => i.doneAt !== null)).toBe(true);
     await startPurchase(t.db, w.ops.actor, { source: 'FRESH_APPRAISAL', customerId: w.customerId, appraisalId });
   });
 
@@ -188,15 +192,18 @@ describe('fresh gold: start → consent → approval → payout → stock', () =
     await expect(recordConsent(t.db, w.ops.actor, { purchaseId, documentId: await consentDoc(ops2), expectedVersion: 1 })).rejects.toThrow(/uploaded yourself/);
     const docId = await consentDoc(w.ops);
     await recordConsent(t.db, w.ops.actor, { purchaseId, documentId: docId, expectedVersion: 1 });
-    const item = await t.db.select().from(actionItems).where(eq(actionItems.dedupeKey, `purchase.consentToConfirm:${purchaseId}`));
-    expect(item.map((i) => [i.kind, i.assigneeRole, i.doneAt])).toEqual([['purchase.consentToConfirm', 'OH', null]]);
+    // P-M3: every other holder of purchase.request in the branch is told (ops2 among them); never the uploader.
+    const items = await consentItems(purchaseId);
+    expect(items.every((i) => i.kind === 'purchase.consentToConfirm' && i.doneAt === null && i.assigneeStaffId !== null)).toBe(true);
+    expect(items.map((i) => i.assigneeStaffId)).toContain(ops2.id);
+    expect(items.map((i) => i.assigneeStaffId)).not.toContain(w.ops.id);
     await expect(confirmConsent(t.db, w.ops.actor, { purchaseId, expectedVersion: 2 })).rejects.toBeInstanceOf(TwoPersonViolation);
     // The DB refuses it too (CHECK gold_purchases_two_person).
     const e = await t.db.update(goldPurchases).set({ consentConfirmedBy: w.ops.id, consentConfirmedAt: new Date(), status: 'CONSENT_CONFIRMED' })
       .where(eq(goldPurchases.id, purchaseId)).catch((x: unknown) => x);
     expect(isCheckViolation(e)).toBe(true);
     await confirmConsent(t.db, ops2.actor, { purchaseId, expectedVersion: 2 });
-    expect((await t.db.select().from(actionItems).where(eq(actionItems.dedupeKey, `purchase.consentToConfirm:${purchaseId}`)))[0]!.doneAt).not.toBeNull();
+    expect((await consentItems(purchaseId)).every((i) => i.doneAt !== null)).toBe(true);
     expect((await row(purchaseId)).status).toBe('CONSENT_CONFIRMED');
   });
 
@@ -218,12 +225,25 @@ describe('fresh gold: start → consent → approval → payout → stock', () =
   it('the signed-form photo upload: sniffed, metadata stripped, filed as PURCHASE_CONSENT under the purchase', async () => {
     const { purchaseId } = await startPurchase(t.db, w.ops.actor, { source: 'FRESH_APPRAISAL', customerId: w.customerId, appraisalId: await freshAppraisal() });
     process.env.S3_BUCKET_FILES ??= 'test-files';
-    const keys: string[] = [];
-    const s3 = { send: vi.fn(async (cmd: { input: { Key: string } }) => { keys.push(cmd.input.Key); return {}; }) } as unknown as Parameters<typeof uploadConsentPhoto>[1];
+    const puts: { Key: string; Body: Uint8Array }[] = [];
+    const s3 = { send: vi.fn(async (cmd: { input: { Key: string; Body: Uint8Array } }) => { puts.push(cmd.input); return {}; }) } as unknown as Parameters<typeof uploadConsentPhoto>[1];
     await expect(uploadConsentPhoto(t.db, s3, w.ops.actor, { purchaseId, file: { bytes: new Uint8Array([1, 2, 3]), mime: 'image/png' } })).rejects.toBeInstanceOf(ValidationError);
-    const { documentId } = await uploadConsentPhoto(t.db, s3, w.ops.actor, { purchaseId, file: { bytes: PNG, mime: 'image/png', name: 'form.png' } });
+    expect(puts).toEqual([]);
+    // The same 1×1 PNG with a tEXt chunk (camera / location text) inserted before IEND.
+    const secret = 'Comment\0GPS 13.0827N 80.2707E';
+    const withText = Uint8Array.from([...PNG.subarray(0, 33), 0, 0, 0, secret.length, ...Buffer.from('tEXt'), ...Buffer.from(secret, 'latin1'), 0, 0, 0, 0, ...PNG.subarray(33)]);
+    const { documentId } = await uploadConsentPhoto(t.db, s3, w.ops.actor, { purchaseId, file: { bytes: withText, mime: 'image/png', name: 'form.png' } });
     const [d] = await t.db.select().from(documents).where(eq(documents.id, documentId));
-    expect([d!.type, d!.uploadedBy, d!.s3Key.startsWith(`vault/customers/${w.customerId}/purchase-consents/${purchaseId}/`)]).toEqual(['PURCHASE_CONSENT', w.ops.id, true]);
+    expect([d!.type, d!.uploadedBy]).toEqual(['PURCHASE_CONSENT', w.ops.id]);
+    expect(puts).toHaveLength(1);
+    expect(puts[0]!.Key).toBe(d!.s3Key);
+    expect(puts[0]!.Key).toBe(`vault/customers/${w.customerId}/purchase-consents/${purchaseId}/${documentId}.png`);
+    // Metadata stripped: what is stored is the bare image, not the upload.
+    const stored = Buffer.from(puts[0]!.Body);
+    expect(stored.equals(Buffer.from(withText))).toBe(false);
+    expect(stored.equals(Buffer.from(PNG))).toBe(true);
+    expect(stored.includes(Buffer.from('GPS'))).toBe(false);
+    expect(d!.sizeBytes).toBe(PNG.byteLength);
     await recordConsent(t.db, w.ops.actor, { purchaseId, documentId, expectedVersion: 1 });
   });
 
@@ -278,7 +298,8 @@ describe('fresh gold: start → consent → approval → payout → stock', () =
     const lotsBefore = (await t.db.select({ n: sql<number>`count(*)::int` }).from(goldLots))[0]!.n;
     // The slip outbox row already exists for this purchase → the unique (kind, source) refuses at the very end.
     await t.db.insert(documentJobs).values({ kind: 'PURCHASE_SLIP', sourceType: 'gold_purchase', sourceId: purchaseId, customerId: w.customerId });
-    await expect(payOut(requestId)).rejects.toThrow();
+    // P-M25: the late failure is the outbox row's unique violation, not any error.
+    await expect(payOut(requestId)).rejects.toSatisfy((e: unknown) => isUniqueViolation(e));
     expect((await row(purchaseId)).status).toBe('SUBMITTED');
     expect((await t.db.select({ n: sql<number>`count(*)::int` }).from(goldLots))[0]!.n).toBe(lotsBefore);
     expect((await t.db.select().from(ledgerTransactions).where(eq(ledgerTransactions.sourceId, purchaseId))).length).toBe(0);
@@ -359,6 +380,36 @@ describe('the customer’s own loan lot: the loan settled and closed, the lot to
     expect((await t.db.select().from(loanEvents).where(and(eq(loanEvents.loanId, loanId), eq(loanEvents.kind, 'ADJUSTMENT_IN')))).length).toBe(0);
   });
 
+  it('final review C-2: jewels taken out of the lot after approval (guards bypassed) → prepare and check refused, nothing posted, the lot unchanged', async () => {
+    const { PURCHASE_GOLD_MESSAGES } = await import('./purchase');
+    const { loanId, lotId } = await bookedLoan();
+    const { purchaseId, requestId } = await toPayout({ source: 'LOAN_LOT', customerId: w.customerId, loanId });
+    const { payoutId } = await preparePayout(t.db, w.acc1.actor, { requestId, expectedVersion: (await req(requestId)).version, purpose: 'GOLD_PURCHASE', mode: 'CASH', sourceAccountId: w.cashAccountId });
+    // One jewel leaves the lot as if a part release had completed meanwhile (its own guards bypassed for this test).
+    const [first] = await t.db.select({ id: jewels.id }).from(jewels).where(eq(jewels.goldLotId, lotId)).orderBy(jewels.lineNo).limit(1);
+    await t.db.transaction(async (tx) => {
+      await tx.execute(sql`SET LOCAL session_replication_role = replica`);
+      await tx.update(jewels).set({ releasedAt: new Date(), releasedByRequestId: requestId }).where(eq(jewels.id, first!.id));
+    });
+    const [p] = await t.db.select().from(payouts).where(eq(payouts.id, payoutId));
+    await expect(checkPayout(t.db, w.acc2.actor, { payoutId, expectedVersion: p!.version })).rejects.toThrow(PURCHASE_GOLD_MESSAGES.jewelsChanged);
+    expect((await row(purchaseId)).status).toBe('SUBMITTED');
+    expect((await t.db.select().from(loanEvents).where(and(eq(loanEvents.loanId, loanId), eq(loanEvents.kind, 'ADJUSTMENT_IN')))).length).toBe(0);
+    expect((await t.db.select().from(ledgerTransactions).where(and(eq(ledgerTransactions.kind, 'GOLD_PURCHASE'), eq(ledgerTransactions.sourceId, purchaseId)))).length).toBe(0);
+    const [lot] = await t.db.select().from(goldLots).where(eq(goldLots.id, lotId));
+    expect([lot!.ownerKind, lot!.status]).toEqual(['LOAN', 'UNDER_LOAN']);
+    // Released before the payout is prepared: the prepare is refused (no money leaves on a stale valuation).
+    const b = await bookedLoan();
+    const sub = await toPayout({ source: 'LOAN_LOT', customerId: w.customerId, loanId: b.loanId });
+    const [j] = await t.db.select({ id: jewels.id }).from(jewels).where(eq(jewels.goldLotId, b.lotId)).orderBy(jewels.lineNo).limit(1);
+    await t.db.transaction(async (tx) => {
+      await tx.execute(sql`SET LOCAL session_replication_role = replica`);
+      await tx.update(jewels).set({ releasedAt: new Date(), releasedByRequestId: sub.requestId }).where(eq(jewels.id, j!.id));
+    });
+    await expect(preparePayout(t.db, w.acc1.actor, { requestId: sub.requestId, expectedVersion: (await req(sub.requestId)).version, purpose: 'GOLD_PURCHASE', mode: 'CASH', sourceAccountId: w.cashAccountId }))
+      .rejects.toThrow(PURCHASE_GOLD_MESSAGES.jewelsChanged);
+  });
+
   it('D-8: the loan’s closing amount grew between approval and payout → the payout is refused (no rule says who bears it)', async () => {
     const { loanId } = await bookedLoan();
     const { requestId } = await toPayout({ source: 'LOAN_LOT', customerId: w.customerId, loanId });
@@ -398,7 +449,7 @@ describe('screen lookups', () => {
     expect((await findPurchaseCustomer(t.db, w.ops.actor, c!.id)).cid).toBe(cid);
     await expect(findPurchaseCustomer(t.db, w.ops.actor, 'not a cid')).rejects.toBeInstanceOf(ValidationError);
     await expect(findPurchaseCustomer(t.db, w.ops.actor, 'CID999999999')).rejects.toBeInstanceOf(NotFoundError);
-    await expect(findPurchaseCustomer(t.db, w.acc1.actor, cid)).rejects.toThrow(); // Accounts cannot start a purchase
+    await expect(findPurchaseCustomer(t.db, w.acc1.actor, cid)).rejects.toBeInstanceOf(ForbiddenError); // Accounts cannot start a purchase (P-I11)
     // A new customer has nothing to sell yet.
     expect(await purchaseSources(t.db, w.ops.actor, c!.id)).toEqual({ appraisals: [], loans: [] });
   });
@@ -415,6 +466,28 @@ describe('screen lookups', () => {
 });
 
 // Last: it approves a new rate for today, which every later quote would use.
+describe('final review P-I11: purchase scope (a real B2 Operations staff row; Accounts has no purchase.request)', () => {
+  it('every mutation is refused with a typed error and changes nothing; the other branch lists none of these purchases', async () => {
+    const { purchaseId } = await startPurchase(t.db, w.ops.actor, { source: 'FRESH_APPRAISAL', customerId: w.customerId, appraisalId: await freshAppraisal() });
+    const b2 = await seedBranch(t.db, 'B2');
+    const s = await makeStaff(t.db, { roles: ['OPERATIONS'], name: 'Ops B2 purchase' });
+    await t.db.update(staff).set({ branchId: b2.id }).where(eq(staff.id, s.id));
+    const other = { ...s.actor, branchId: b2.id };
+    const typed = (e: unknown) => e instanceof ForbiddenError || e instanceof NotFoundError;
+    const docId = await consentDoc(w.ops);
+    for (const actor of [other, w.acc1.actor]) {
+      await expect(recordConsent(t.db, actor, { purchaseId, documentId: docId, expectedVersion: 1 })).rejects.toSatisfy(typed);
+      await expect(confirmConsent(t.db, actor, { purchaseId, expectedVersion: 1 })).rejects.toSatisfy(typed);
+      await expect(submitPurchase(t.db, actor, { purchaseId, expectedVersion: 1 })).rejects.toSatisfy(typed);
+      await expect(cancelPurchase(t.db, actor, { purchaseId, expectedVersion: 1, reason: 'Not mine' })).rejects.toSatisfy(typed);
+      await expect(startPurchase(t.db, actor, { source: 'FRESH_APPRAISAL', customerId: w.customerId, appraisalId: await freshAppraisal() })).rejects.toSatisfy(typed);
+    }
+    const p = await row(purchaseId);
+    expect([p.status, p.version]).toEqual(['DRAFT', 1]);
+    expect((await listPurchases(t.db, other, {})).some((x) => x.id === purchaseId)).toBe(false);
+  });
+});
+
 describe('consent figures are frozen', () => {
   it('the figures must not move between the consent and the submit (a new rate approved today → refused)', async () => {
     const { purchaseId } = await startPurchase(t.db, w.ops.actor, { source: 'FRESH_APPRAISAL', customerId: w.customerId, appraisalId: await freshAppraisal() });
@@ -424,6 +497,95 @@ describe('consent figures are frozen', () => {
     expect(rate!.ratePaisePerGram).toBe(710_000n);
     await expect(submitPurchase(t.db, w.ops.actor, { purchaseId, expectedVersion: 3 })).rejects.toThrow(/not the ones the customer signed/);
     expect((await row(purchaseId)).status).toBe('CONSENT_CONFIRMED');
+  });
+});
+
+describe('final review m-D2: a purchase leaves the closed loan’s books at exactly 0', () => {
+  it('a ₹1 principal the engine does not know (books ≠ figures) → the completion is refused, nothing written', async () => {
+    const { postDisbursal, post: postIt } = await import('@mmgc/ledger');
+    const { loanId } = await bookedLoan();
+    const s = await loanSettlementOn(t.db, loanId, todayIST());
+    const [cash] = await t.db.select({ code: ledgerAccounts.code }).from(ledgerAccounts).where(eq(ledgerAccounts.id, w.cashAccountId));
+    await postIt(t.db, w.md.actor, postDisbursal({
+      loanId, subHead: s.subHead, concernId: s.concernId, concernCode: s.concernCode, loanType: 'GOLD', branchId: w.branchId, businessDate: todayIST(),
+      amountPaise: 100n, sourceAccountCode: cash!.code, payoutId: crypto.randomUUID(),
+    }));
+    const { purchaseId, requestId } = await toPayout({ source: 'LOAN_LOT', customerId: w.customerId, loanId });
+    await expect(payOut(requestId)).rejects.toThrow(/do not match its figures/);
+    expect((await row(purchaseId)).status).toBe('SUBMITTED');
+    expect((await t.db.select().from(loans).where(eq(loans.id, loanId)))[0]!.status).toBe('OPEN');
+  });
+});
+
+describe('final review m-D3: the purchase slip is dated the payout day', () => {
+  it('started today, paid out tomorrow → the slip says tomorrow (the GOLD_PURCHASE posting’s date)', async () => {
+    const { requestId, purchaseId } = await toPayout({ source: 'FRESH_APPRAISAL', customerId: w.customerId, appraisalId: await freshAppraisal({ small: true }) });
+    const tomorrow = (await import('@mmgc/domain')).addDays(todayIST(), 1);
+    control.today = tomorrow;
+    try {
+      await payOut(requestId);
+    } finally {
+      control.today = null;
+    }
+    const { purchaseDocumentData } = await import('./purchase');
+    expect((await purchaseDocumentData(t.db, purchaseId, 'PURCHASE_SLIP')).data.purchaseDate).toBe(tomorrow);
+  });
+});
+
+describe('final review m-D1: the deduction booking is the one at submit', () => {
+  it('purchase.deductionAccounting switched to FEE_INCOME after submit: a fresh purchase still pays out, booked as at submit', async () => {
+    const { requestId, purchaseId } = await toPayout({ source: 'FRESH_APPRAISAL', customerId: w.customerId, appraisalId: await freshAppraisal({ small: true }) });
+    expect((await req(requestId)).data).toMatchObject({ purchaseId, deductionAccounting: 'PRICE_REDUCTION' });
+    const [cur] = await t.db.select().from(settings).where(eq(settings.key, 'purchase.deductionAccounting')).orderBy(sql`version desc`).limit(1);
+    await updateSetting(t.db, w.md.actor, 'purchase.deductionAccounting', 'FEE_INCOME', 'test', cur!.version);
+    try {
+      const done = await payOut(requestId);
+      expect(done.kind).toBe('PURCHASE_COMPLETED');
+    } finally {
+      await saveStage3bTestSettings(t.db, w.md.id);
+    }
+  });
+});
+
+describe('final review m-D4: closing a GOLD_PURCHASE request cancels the purchase', () => {
+  it('an OH closes the approved request before payout → purchase CANCELLED, the appraisal free again', async () => {
+    const { closePurchaseRequest } = await import('./purchase');
+    const appraisalId = await freshAppraisal({ small: true });
+    const { requestId, purchaseId } = await toPayout({ source: 'FRESH_APPRAISAL', customerId: w.customerId, appraisalId });
+    await closePurchaseRequest(t.db, w.oh.actor, { requestId, expectedVersion: (await req(requestId)).version, reason: 'Customer walked away' });
+    expect((await req(requestId)).status).toBe('CANCELLED');
+    expect((await row(purchaseId)).status).toBe('CANCELLED');
+    expect((await t.db.select().from(appraisals).where(eq(appraisals.id, appraisalId)))[0]!.status).toBe('COMPLETED');
+  });
+});
+
+describe('final review I-4: no payout at a stale or superseded gold rate (as booking)', () => {
+  it('older than appraisal.maxRateAgeDays on the payout day → prepare refused', async () => {
+    const { requestId } = await toPayout({ source: 'FRESH_APPRAISAL', customerId: w.customerId, appraisalId: await freshAppraisal({ small: true }) });
+    control.today = (await import('@mmgc/domain')).addDays(todayIST(), 5);
+    try {
+      await expect(preparePayout(t.db, w.acc1.actor, { requestId, expectedVersion: (await req(requestId)).version, purpose: 'GOLD_PURCHASE', mode: 'CASH', sourceAccountId: w.cashAccountId }))
+        .rejects.toThrow(/more than 3 day\(s\) before/);
+    } finally {
+      control.today = null;
+    }
+  });
+
+  it('an MD re-decides the rate of that date → prepare and check refused, nothing posted', async () => {
+    const a = await toPayout({ source: 'FRESH_APPRAISAL', customerId: w.customerId, appraisalId: await freshAppraisal({ small: true }) });
+    const b = await toPayout({ source: 'FRESH_APPRAISAL', customerId: w.customerId, appraisalId: await freshAppraisal({ small: true }) });
+    const { payoutId } = await preparePayout(t.db, w.acc1.actor, { requestId: a.requestId, expectedVersion: (await req(a.requestId)).version, purpose: 'GOLD_PURCHASE', mode: 'CASH', sourceAccountId: w.cashAccountId });
+    const rateDate = (await row(a.purchaseId)).rateDate;
+    expect((await row(b.purchaseId)).rateDate).toBe(rateDate);
+    await t.db.insert(goldRates).values({
+      rateDate, purity: 916, ratePaisePerGram: 700_000n, status: 'APPROVED', proposedBy: w.acc1.id, decidedBy: w.md.id, decidedAt: new Date(Date.now() + 1000),
+    });
+    const [p] = await t.db.select().from(payouts).where(eq(payouts.id, payoutId));
+    await expect(checkPayout(t.db, w.acc2.actor, { payoutId, expectedVersion: p!.version })).rejects.toThrow(/no longer the approved rate/);
+    expect((await row(a.purchaseId)).status).toBe('SUBMITTED');
+    expect((await t.db.select().from(ledgerTransactions).where(and(eq(ledgerTransactions.kind, 'GOLD_PURCHASE'), eq(ledgerTransactions.sourceId, a.purchaseId)))).length).toBe(0);
+    await expect(preparePayout(t.db, w.acc1.actor, { requestId: b.requestId, expectedVersion: (await req(b.requestId)).version, purpose: 'GOLD_PURCHASE', mode: 'CASH', sourceAccountId: w.cashAccountId }))
+      .rejects.toThrow(/no longer the approved rate/);
   });
 });
 

@@ -18,7 +18,7 @@ export async function ClosingSettings({ isSet }: { isSet: (key: SettingKey) => b
       <p className="text-sm text-muted">{t('desc')}</p>
       <div className="space-y-2">
         <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
-          <code className="text-xs">{key}</code>
+          {t('rounding')}
           {isSet(key) ? <Badge tone="ok">{ts('custody.set')}</Badge> : <Badge tone="warn">{ts('custody.notSet')}</Badge>}
         </p>
         <NumberSettingForm settingKey={key} label={t('rounding')} hint={t('roundingHint')} kind="rupees" value={String(row?.value ?? '')} meta={meta} />

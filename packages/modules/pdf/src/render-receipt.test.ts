@@ -1,7 +1,7 @@
 // Track A: the payment receipt PDF — receipt number, split, balance after, the plain UPI QR (or its hint), the draft-wording
 // note until a FINAL receipt template exists, and the MD's wording with placeholders filled.
 import { describe, expect, it } from 'vitest';
-import { renderPaymentReceipt, sampleReceiptPaymentData, upiAmount, upiPayUri } from './render-receipt';
+import { balanceRows, renderPaymentReceipt, sampleReceiptPaymentData, upiAmount, upiPayUri } from './render-receipt';
 import { pdfText } from './pdf-text.test-util';
 import type { RenderOptions, TemplateVersionRow } from './types';
 
@@ -43,5 +43,18 @@ describe('renderPaymentReceipt', () => {
     const t = await pdfText(await renderPaymentReceipt(d, null, opts()));
     expect(t.flat).toContain('Extra (kept as your credit)');
     expect(t.flat).toContain('Your credit with us');
+  });
+});
+
+describe('final review I-3: "Loan after this payment" is never a closing amount', () => {
+  it('gold: the total is what is owed after the payment (closing charges extra) — never "to close today"', async () => {
+    const t = await pdfText(await renderPaymentReceipt(sampleReceiptPaymentData(), null, opts()));
+    expect(t.flat).not.toContain('Total to close today');
+    expect(t.flat).toContain('Total owed after this payment (closing charges, if any, are extra)');
+  });
+  it('EMI: principal still to repay, interest, charges (no penal row); the rows add up to the total', () => {
+    const rows = balanceRows({ principalPaise: 8_000_000n, interestPaise: 75_000n, penalPaise: 0n, feesPaise: 50_000n, totalPaise: 8_125_000n, emi: true });
+    expect(rows.map((r) => r[0])).toEqual(['Principal still to repay', 'Interest due', 'Charges due', 'Total owed after this payment (a foreclosure charge, if any, is extra)']);
+    expect(rows.map((r) => r[1])).toEqual(['₹80,000.00', '₹750.00', '₹500.00', '₹81,250.00']);
   });
 });

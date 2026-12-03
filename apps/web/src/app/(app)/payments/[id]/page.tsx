@@ -1,5 +1,4 @@
-// Owner: 3b track A. One receipt: split, balance after, receipt PDF, wa.me message.
-// Contract placeholder: replace the body; keep the requireUser({ permission }) gate and an h1.
+// Owner: 3b track A. One receipt: split, balance after, receipt PDF, wa.me message; the reversal (ask, apply, withdraw).
 import Link from 'next/link';
 import { getFormatter, getTranslations } from 'next-intl/server';
 import { formatINR } from '@mmgc/domain';
@@ -12,6 +11,7 @@ import { documentFileUrl } from '@/server/documents';
 import { requireUser } from '@/server/session';
 import { ActionForm } from '../_components/action-form';
 import { applyReversalAction, regenerateReceiptAction, requestReversalAction } from '../actions';
+import { WithdrawApprovalForm } from '../../approvals/withdraw-approval-form';
 
 const LINK = 'inline-flex min-h-11 items-center font-medium text-accent underline underline-offset-2';
 
@@ -27,7 +27,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
       <div className="mx-auto max-w-3xl space-y-4">
         <PageHeader title={t('detailTitle')} />
         <Alert tone="danger">{t('detail.notFound')}</Alert>
-        <Link href="/payments" className={buttonClass('secondary')}>{t('detail.back')}</Link>
+        {can(user.actor, 'payments.post') && <Link href="/payments" className={buttonClass('secondary')}>{t('detail.back')}</Link>}
       </div>
     );
   }
@@ -38,8 +38,13 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   try {
     const contact = await getDocumentContact(db, user.actor, p.customerCid);
     if (contact.whatsappPhone) {
-      const text = t(contact.preferredLanguage === 'ta' ? 'wa.ta' : 'wa.en', {
-        name: contact.fullName, amount: formatINR(p.amountPaise, { paise: 'auto' }), loan: p.subHead, date, receipt: p.receiptNo,
+      // Final review P-M18: the loan's own type, and the date in the customer's language (Tamil month names for Tamil).
+      const ta = contact.preferredLanguage === 'ta';
+      const customerDate = new Intl.DateTimeFormat(ta ? 'ta-IN' : 'en-IN', { dateStyle: 'medium', timeZone: 'Asia/Kolkata' })
+        .format(new Date(`${p.businessDate}T00:00:00+05:30`));
+      const text = t(ta ? 'wa.ta' : 'wa.en', {
+        name: contact.fullName, amount: formatINR(p.amountPaise, { paise: 'auto' }), loan: p.subHead, date: customerDate, receipt: p.receiptNo,
+        type: p.loanType ?? 'OTHER',
       });
       waHref = whatsAppLink(contact.whatsappPhone, text);
     }
@@ -52,6 +57,9 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   ] as [string, bigint][]).filter(([, v]) => v > 0n);
   const mayRequestReversal = !p.reversed && !p.reversalRequest && can(user.actor, 'payments.reverse.request');
   const approvedReversal = !p.reversed && p.reversalRequest && p.reversalRequest.status === 'COMPLETED';
+  // Final review P-M4: applying (or withdrawing) the approved reversal is for its raiser or a payments.reverse.request holder.
+  const mayApplyReversal = Boolean(approvedReversal)
+    && (p.reversalRequest!.raisedBy === user.actor.staffId || can(user.actor, 'payments.reverse.request'));
   return (
     <div className="mx-auto max-w-3xl space-y-4">
       <PageHeader
@@ -64,14 +72,14 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
         <CardHeader title={t('detail.amountTitle')} />
         <CardBody className="space-y-3">
           <p className="text-2xl font-semibold tabular-nums"><Money paise={p.amountPaise} /></p>
-          <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
+          <dl className="grid gap-x-6 gap-y-2 text-sm tabular-nums sm:grid-cols-2">
             <div><dt className="text-muted">{t('detail.date')}</dt><dd>{date}</dd></div>
             <div><dt className="text-muted">{t('detail.mode')}</dt><dd>{t(`modes.${p.mode}`)}</dd></div>
             <div><dt className="text-muted">{t('detail.reference')}</dt><dd>{p.reference ?? '—'}</dd></div>
             <div><dt className="text-muted">{t('detail.receivedBy')}</dt><dd>{p.receivedByName}</dd></div>
           </dl>
           <h3 className="pt-2 font-semibold">{t('detail.splitTitle')}</h3>
-          <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 text-sm">
+          <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 text-sm tabular-nums">
             {rows.map(([label, v]) => (
               <div key={label} className="contents"><dt>{label}</dt><dd className="text-right"><Money paise={v} /></dd></div>
             ))}
@@ -101,9 +109,14 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
           <CardHeader title={t('reversal.title')} />
           <CardBody className="space-y-3">
             {p.reversalRequest && !approvedReversal && <Alert tone="info">{t('reversal.waiting', { ref: p.reversalRequest.ref })}</Alert>}
-            {approvedReversal && (
-              <ActionForm action={applyReversalAction} submitLabel={t('reversal.apply')} confirm={{ confirmLabel: t('reversal.applyConfirm') }} variant="danger"
-                hidden={{ requestId: p.reversalRequest!.id, paymentId: p.paymentId }} />
+            {approvedReversal && !mayApplyReversal && <Alert tone="info">{t('reversal.approvedOther', { ref: p.reversalRequest!.ref })}</Alert>}
+            {mayApplyReversal && (
+              <>
+                <ActionForm action={applyReversalAction} submitLabel={t('reversal.apply')} confirm={{ confirmLabel: t('reversal.applyConfirm') }} variant="danger"
+                  hidden={{ requestId: p.reversalRequest!.id, paymentId: p.paymentId }} />
+                {/* Final review P-I3: a reversal that can no longer be applied is withdrawn here. */}
+                <WithdrawApprovalForm requestId={p.reversalRequest!.id} refText={p.reversalRequest!.ref} back={`/payments/${p.paymentId}`} />
+              </>
             )}
             {mayRequestReversal && (
               <ActionForm action={requestReversalAction} submitLabel={t('reversal.request')} variant="secondary" hidden={{ paymentId: p.paymentId }}>
@@ -114,7 +127,8 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
           </CardBody>
         </Card>
       )}
-      <Link href="/payments" className={LINK}>{t('detail.back')}</Link>
+      {/* Final review P-M5: the receipts list is for payments.post holders; others go back to the loan (header link). */}
+      {can(user.actor, 'payments.post') && <Link href="/payments" className={LINK}>{t('detail.back')}</Link>}
     </div>
   );
 }

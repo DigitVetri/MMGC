@@ -1,5 +1,6 @@
 // I3 (Stage 2 final review, wired at the Stage 3a integration): the ONE derivation of a loan's balance. The customers
 // list, the Customer 360, the loans export, the loan page and the opening-balance posting all read it.
+import type { EmiDues } from './emi-dues';
 import { accrue, type Accrual, type OpeningAnchorKind } from './interest';
 import { LoanEventError, openingBalancePayloadSchema, type LoanBalance, type LoanEventLike, type LoanSource } from './loan-balance';
 import { SchemeConfigError, isChargeableSchemeConfig, type StoredSchemeConfig } from './scheme-v2';
@@ -32,6 +33,8 @@ export type LoanBalanceResult =
   | { kind: 'IMPORTED'; balance: LoanBalance; pending: ImportedPending }
   /** No events at all (e.g. a closed loan imported without figures): zero. */
   | { kind: 'NONE'; balance: LoanBalance }
+  /** M2 I-2: an EMI (non-gold) loan — its schedule and payments (emiLoanBalance), never the gold engine. */
+  | { kind: 'EMI'; balance: LoanBalance; dues: EmiDues }
   /** Cannot be worked out: shown flagged, never as ₹0 in a total. `error` is for the caller's log (name only). */
   | { kind: 'UNREADABLE'; problem: LoanBalanceProblem; error?: unknown };
 

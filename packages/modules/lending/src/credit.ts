@@ -4,7 +4,7 @@
 // gatedAction's transaction; S3 / PDFs only through the document_jobs outbox.
 import { z } from 'zod';
 import {
-  and, asc, concerns, customerCreditEntries, customerEvents, customers, desc, eq, ledgerAccounts, loanEvents, loans, requests, sql, staff, type DbOrTx, type Tx,
+  and, asc, concerns, customerCreditEntries, customerEvents, customers, desc, eq, isNull, ledgerAccounts, loanEvents, loans, requests, sql, staff, type DbOrTx, type Tx,
 } from '@mmgc/db';
 import {
   PAYOUT_MODES, adjustmentInPayloadSchema, creditAdjustmentRequestDataSchema, creditRefundRequestDataSchema, formatINR, paymentPlan, positivePaiseString,
@@ -14,10 +14,12 @@ import { ensureCustomerPayableAccount, ensureServicingAccounts, post, postCredit
 import {
   ConflictError, ForbiddenError, NotFoundError, ValidationError, assertCan, can, parseInput, recordAudit, toAuditJson, type Actor,
 } from '@mmgc/platform';
-import { raiseRequest } from '@mmgc/workflow';
+import { WITHDRAWN_APPROVAL_MESSAGE, closeToCompleteItem, raiseRequest } from '@mmgc/workflow';
+import { planPayment } from './dues-provider';
+import { closeEmiLoanIfRepaid, emiLoanDues } from './emi-loans';
 import { creditBalance, lockCustomerCredit } from './payments';
 import {
-  SERVICING_MESSAGES, assertServiceable, engine, goldDues, goldEngineState, nextEventSeq, openingBalancePosted, postingContext, recogniseInterestInTx,
+  SERVICING_MESSAGES, assertNoTopUpPayoutInFlight, assertServiceable, engine, goldDues, goldEngineState, nextEventSeq, openingBalancePosted, postingContext, recogniseInterestInTx,
   servicingLoan,
 } from './servicing-state';
 import type { CustomerCreditBalance, PayoutCompletion, PayoutCompletionInput, PayoutTerms, RequestRecord } from './types-3b';
@@ -27,8 +29,9 @@ const reason = z.string().trim().min(3, 'Give a reason (at least 3 characters)')
 
 export const CREDIT_MESSAGES = {
   notEnough: (have: bigint) => `The customer’s credit in this concern is ${formatINR(have)}, less than the amount asked.`,
-  goldOnly: 'Credit can be used on gold loans here. For a vehicle or personal loan, refund the credit instead.',
   moreThanOwed: 'The amount is more than the loan owes today. Use at most what it owes.',
+  /** M2 I-11: an EMI loan takes credit only for what has fallen due (charges, interest and principal of EMIs due). */
+  moreThanOwedEmi: 'The amount is more than what has fallen due on this EMI loan today. Apply the credit on or after the EMI date, for at most what is due.',
   paysOff: 'This adjustment would pay the whole loan off. Close the loan instead; the closing uses the approved credit.',
 } as const;
 
@@ -77,7 +80,7 @@ export async function requestAdjustment(db: DbOrTx, actor: Actor, input: unknown
     const l = await servicingLoan(tx, v.toLoanId);
     if (!can(actor, 'adjustment.request', { branchId: l.branchId })) throw new NotFoundError(SERVICING_MESSAGES.notFound);
     assertServiceable(l);
-    if (l.type !== 'GOLD') throw new ValidationError(CREDIT_MESSAGES.goldOnly);
+    // M2 I-11: EMI loans too (answer 1.2: credit is usable on the next payment through the approved adjustment).
     const have = await creditBalance(tx, l.customerId, l.concernId);
     if (have < BigInt(v.amountPaise)) throw new ValidationError(CREDIT_MESSAGES.notEnough(have), { amountPaise: 'More than the credit' });
     const data = creditAdjustmentRequestDataSchema.parse({ concernId: l.concernId, toLoanId: l.id, amountPaise: v.amountPaise, reason: v.reason });
@@ -107,15 +110,18 @@ export async function completeAdjustment(db: DbOrTx, actor: Actor, input: unknow
     if (!r || r.type !== 'CREDIT_ADJUSTMENT') throw new NotFoundError('This adjustment request was not found.');
     if (r.raisedBy !== actor.staffId && !can(actor, 'adjustment.request', { branchId: r.branchId })) throw new ForbiddenError();
     if (r.status !== 'COMPLETED') throw new ConflictError('This adjustment is not approved yet.');
+    if (r.withdrawnAt) throw new ConflictError(WITHDRAWN_APPROVAL_MESSAGE);
+    await closeToCompleteItem(tx, r.id, actor.staffId); // P-I2: the raiser's "carry it out" item
     const d = creditAdjustmentRequestDataSchema.parse(r.data);
     const [done] = await tx.select({ id: loanEvents.id }).from(loanEvents)
       .where(and(eq(loanEvents.loanId, d.toLoanId), eq(loanEvents.kind, 'ADJUSTMENT_IN'), sql`${loanEvents.payload}->>'requestId' = ${r.id}`));
     if (done) throw new ConflictError('This adjustment has already been applied.');
     const l = await servicingLoan(tx, d.toLoanId, { lock: true });
     assertServiceable(l);
-    if (l.type !== 'GOLD') throw new ValidationError(CREDIT_MESSAGES.goldOnly);
     if (l.concernId !== d.concernId || l.customerId !== r.customerId) throw new ValidationError('The credit and the loan must be the same customer’s, in the same concern.');
     if (l.source === 'IMPORT' && !(await openingBalancePosted(tx, l.id))) throw new ConflictError(SERVICING_MESSAGES.openingNotPosted);
+    await assertNoTopUpPayoutInFlight(tx, l.id); // M2 C-7
+    if (l.type !== 'GOLD') return completeEmiAdjustment(tx, actor, l, r, d);
     const today = todayIST();
     const amount = BigInt(d.amountPaise);
     const s = await goldEngineState(tx, l);
@@ -164,6 +170,61 @@ export async function completeAdjustment(db: DbOrTx, actor: Actor, input: unknow
     });
     return { loanEventId: ev!.id, creditEntryId: entry!.id, ledgerTransactionId: posted.transactionId };
   });
+}
+
+/**
+ * M2 I-11: the approved CREDIT_ADJUSTMENT of an EMI loan (inside completeAdjustment's transaction, the loan locked): the
+ * credit settles what has FALLEN DUE, split over the scheme's allocation order (E's emiLoanDues + planPayment, as a
+ * counter payment); more than is due today is refused (principal not yet due is never taken early). Charges and interest
+ * recognised first (the difference), the ADJUSTMENT posting with the fee bucket, the credit entry −, the ADJUSTMENT_IN
+ * event (its feesPaise read by the EMI dues). The last instalment settled this way closes the loan (as a payment would).
+ * The credit is applied only when a person raises it and it is approved — never automatically (product owner: a person
+ * confirms everything).
+ */
+async function completeEmiAdjustment(
+  tx: Tx, actor: Actor, l: Awaited<ReturnType<typeof servicingLoan>>, r: typeof requests.$inferSelect, d: ReturnType<typeof creditAdjustmentRequestDataSchema.parse>,
+): Promise<{ loanEventId: string; creditEntryId: string; ledgerTransactionId: string }> {
+  const today = todayIST();
+  const amount = BigInt(d.amountPaise);
+  const dues = await emiLoanDues(tx, l.id, today);
+  const split = planPayment(dues, amount);
+  if (split.excessPaise > 0n) throw new ValidationError(CREDIT_MESSAGES.moreThanOwedEmi);
+  const of = (b: string, xs: { bucket: string; paise: bigint }[]) => xs.find((x) => x.bucket === b)?.paise ?? 0n;
+  const buckets = { interestPaise: of('INTEREST', split.lines), principalPaise: of('PRINCIPAL', split.lines), feesPaise: of('FEES', split.lines) };
+  await lockCustomerCredit(tx, l.customerId, l.concernId);
+  const have = await creditBalance(tx, l.customerId, l.concernId);
+  if (have < amount) throw new ConflictError(CREDIT_MESSAGES.notEnough(have));
+  const recognised = await recogniseInterestInTx(tx, actor, l, { interestPaise: of('INTEREST', dues.due), penalPaise: 0n, feesPaise: of('FEES', dues.due) }, today,
+    { type: 'request', id: r.id });
+  await ensureServicingAccounts(tx, { concernId: l.concernId, concernCode: l.concernCode, loanType: l.type });
+  await ensureCustomerPayableAccount(tx, { concernId: l.concernId, concernCode: l.concernCode });
+  const posted = await post(tx, actor, postCreditAdjustment({ ...postingContext(l, today), requestId: r.id, penalPaise: 0n, ...buckets }));
+  const [entry] = await tx.insert(customerCreditEntries).values({
+    customerId: l.customerId, concernId: l.concernId, deltaPaise: -amount, source: 'ADJUSTMENT', sourceId: r.id, loanId: l.id,
+    ledgerTransactionId: posted.transactionId, note: `Used on loan ${l.subHead}`, createdBy: actor.staffId,
+  }).returning({ id: customerCreditEntries.id });
+  const payload = adjustmentInPayloadSchema.parse({
+    reason: 'CUSTOMER_CREDIT', requestId: r.id, creditEntryId: entry!.id, correctionInterest: null, feesPaise: buckets.feesPaise.toString(),
+    split: { interestPaise: buckets.interestPaise.toString(), penalPaise: '0', principalPaise: buckets.principalPaise.toString() },
+  });
+  const [ev] = await tx.insert(loanEvents).values({
+    loanId: l.id, seq: await nextEventSeq(tx, l.id), kind: 'ADJUSTMENT_IN', eventDate: today, principalPaise: buckets.principalPaise,
+    interestPaise: buckets.interestPaise, payload, createdBy: actor.staffId,
+  }).returning({ id: loanEvents.id });
+  await tx.insert(customerEvents).values({
+    customerId: l.customerId, kind: 'CREDIT_USED', actorStaffId: actor.staffId, entityType: 'loan', entityId: l.id,
+    summary: toAuditJson({ ref: r.ref, subHead: l.subHead, amountPaise: amount }) as Record<string, unknown>,
+  });
+  const closureEventId = await closeEmiLoanIfRepaid(tx, actor, l.id, { adjustmentEventIds: [ev!.id] }, today);
+  await recordAudit(tx, {
+    actorStaffId: actor.staffId, action: 'credit.adjusted', entityType: 'loan', entityId: l.id,
+    after: {
+      requestId: r.id, ref: r.ref, amountPaise: amount, split: buckets, loanEventId: ev!.id, creditEntryId: entry!.id, ledgerTransactionId: posted.transactionId,
+      recognitionTransactionIds: recognised.transactionIds, closureEventId,
+    },
+    ip: actor.ip,
+  });
+  return { loanEventId: ev!.id, creditEntryId: entry!.id, ledgerTransactionId: posted.transactionId };
 }
 
 // ---------------------------------------------------------------- refund (credit → the customer)
@@ -249,7 +310,7 @@ export async function creditPanel(db: DbOrTx, actor: Actor, customerId: string) 
     db.select({ id: loans.id, subHead: loans.subHead, concernId: loans.concernId }).from(loans)
       .where(and(eq(loans.customerId, customerId), eq(loans.status, 'OPEN'), eq(loans.type, 'GOLD'))).orderBy(asc(loans.subHead)),
     db.select({ id: requests.id, ref: requests.ref, type: requests.type, status: requests.status, data: requests.data, raisedBy: requests.raisedBy }).from(requests)
-      .where(and(eq(requests.customerId, customerId), sql`${requests.type} IN ('CREDIT_ADJUSTMENT', 'CREDIT_REFUND')`,
+      .where(and(eq(requests.customerId, customerId), sql`${requests.type} IN ('CREDIT_ADJUSTMENT', 'CREDIT_REFUND')`, isNull(requests.withdrawnAt),
         sql`${requests.status} IN ('PENDING', 'RETURNED', 'COMPLETED')`)).orderBy(desc(requests.raisedAt)).limit(50),
   ]);
   const usedIds = new Set((await db.select({ sourceId: customerCreditEntries.sourceId }).from(customerCreditEntries)

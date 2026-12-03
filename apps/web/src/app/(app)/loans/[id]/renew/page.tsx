@@ -12,6 +12,7 @@ import { getDb } from '@/server/db';
 import { receivingBanks } from '@/server/receiving-banks';
 import { requireUser } from '@/server/session';
 import { dayText } from '../../top-up/format';
+import { WithdrawApprovalForm } from '../../../approvals/withdraw-approval-form';
 import { RenewalCounterForm, RenewalRequestForm } from './renew-forms';
 
 type Params = Promise<{ id: string }>;
@@ -27,7 +28,7 @@ export default async function Page({ params, searchParams }: { params: Params; s
   let quote: RenewalQuote | null = null;
   let problem: string | null = null;
   try {
-    if (!isUuid(id)) throw new DomainError('NOT_FOUND', 'This loan was not found.');
+    if (!isUuid(id)) throw new DomainError('NOT_FOUND', t('loanNotFound')); // P-M16: worded by i18n
     counter = await renewalAtCounter(db, user.actor, id);
     if (!counter) quote = await quoteRenewal(db, user.actor, { loanId: id });
   } catch (e) {
@@ -93,13 +94,15 @@ async function Counter({ counter, banks }: { counter: RenewalAtCounter; banks: A
           <RenewalCounterForm requestId={counter.requestId} paymentPaise={counter.requiredPaymentPaise.toString()} banks={banks} />
         </>
       )}
+      {/* Final review P-I3: an approval that can no longer be carried out is withdrawn here; the quote then returns. */}
+      <WithdrawApprovalForm requestId={counter.requestId} refText={counter.ref} back={`/loans/${counter.loanId}/renew`} />
     </section>
   );
 }
 
 async function Quote({ quote, loanId, resubmit }: { quote: RenewalQuote; loanId: string; resubmit: { requestId: string; version: number } | null }) {
   const t = await getTranslations('renewal');
-  const notSet = quote.explain.filter((l) => l.startsWith('An MD must'));
+  const notSet = quote.notSet; // P-M17: a flag from the service, never matched on the words
   return (
     <section aria-labelledby="renewal-quote" className="space-y-4 rounded-xl border border-line bg-surface p-4" data-testid="renewal-quote">
       <h2 id="renewal-quote" className="font-semibold">{t('rateDate', { date: dayText(quote.rateDate) })}</h2>

@@ -126,7 +126,11 @@ export const renewalRequestDataSchema = z.object({
 export type RenewalRequestData = z.output<typeof renewalRequestDataSchema>;
 
 /** GOLD_PURCHASE (track D): the purchase row holds the figures; the request carries its id (amount = net payable). */
-export const goldPurchaseRequestDataSchema = z.object({ purchaseId: uuid }).strict();
+export const goldPurchaseRequestDataSchema = z.object({
+  purchaseId: uuid,
+  /** Final review m-D1: purchase.deductionAccounting as it was at submit — the payout posts from this, never the live setting. */
+  deductionAccounting: z.enum(['PRICE_REDUCTION', 'FEE_INCOME']).optional(),
+}).strict();
 export type GoldPurchaseRequestData = z.output<typeof goldPurchaseRequestDataSchema>;
 
 /** EMI_LOAN (track E): a non-gold loan (UNSECURED / BIKE / CAR) under an EMI scheme version (amount = principal). */

@@ -104,6 +104,16 @@ export class EmiRuleRequiredError extends Error {
 
 export const LATE_CHARGE_PERCENT_RULE_MESSAGE =
   'This scheme’s late charge is a percentage per month, but how a part month is counted is a rule MMGC still has to confirm. Until then this loan’s late charge cannot be worked out. Ask an MD.';
+/**
+ * M2 I-12: a percentage late charge cannot be worked out until MMGC gives the part-month rule, so a scheme version is
+ * refused at save and a version saved with it takes no new loans (a late customer could otherwise not pay at all).
+ */
+export const LATE_CHARGE_PERCENT_NOT_YET_MESSAGE =
+  'A late charge as a percentage per month cannot be used yet: how a part month is counted is a rule MMGC still has to confirm. Choose no late charge or a fixed amount per late EMI.';
+
+/** M2 I-12: whether new loans may be booked under this EMI config (a percentage late charge may not, until its rule exists). */
+export const emiLateChargeUsable = (c: Pick<EmiSchemeConfig, 'lateCharge'>): boolean => c.lateCharge.kind !== 'PERCENT_PER_MONTH_ON_OVERDUE';
+
 export const FORECLOSURE_DAYS_RULE_MESSAGE =
   'This scheme charges interest up to the foreclosure date, but how interest for part of an EMI month is counted is a rule MMGC still has to confirm. A foreclosure quote can be given on an EMI date until then. Ask an MD.';
 
@@ -295,12 +305,16 @@ export function foreclosureQuote(
   const fc = config.foreclosure;
   const today = dayNo(asOf);
   const explain: string[] = [];
-  const allowed = d.paidInstalments >= fc.allowedAfterInstalments;
+  const nextRow = schedule.find((r) => dayNo(r.dueDate) > today) ?? null;
+  // C-5 (final review): on or after the last EMI date every instalment has fallen due, so nothing is closed EARLY — the
+  // amount is what is unpaid of the schedule (+ charges); no foreclosure charge and no "after N EMIs" rule.
+  const matured = nextRow === null;
+  const allowed = matured || d.paidInstalments >= fc.allowedAfterInstalments;
   const refusal = allowed ? null
     : `This loan can be closed early after ${fc.allowedAfterInstalments} EMI(s) are paid; ${d.paidInstalments} ${d.paidInstalments === 1 ? 'is' : 'are'} paid so far.`;
+  if (matured) explain.push('Every EMI has fallen due: closing now is not early, so no foreclosure charge applies');
 
   let extraInterest = 0n;
-  const nextRow = schedule.find((r) => dayNo(r.dueDate) > today) ?? null;
   if (d.principalOutstandingPaise > 0n && nextRow) {
     if (fc.interest === 'TO_NEXT_EMI_DATE') {
       extraInterest = nextRow.interestPaise;
@@ -315,7 +329,7 @@ export function foreclosureQuote(
   const alreadyCharged = fees.some((f) => f.feeKind === 'FORECLOSURE' && dayNo(f.date) <= today);
   let chargePaise = 0n;
   const ch = fc.charge;
-  if (!alreadyCharged && d.principalOutstandingPaise > 0n) {
+  if (!alreadyCharged && !matured && d.principalOutstandingPaise > 0n) {
     if (ch.kind === 'PERCENT_OF_OUTSTANDING') {
       chargePaise = roundR(rat(d.principalOutstandingPaise * BigInt(ch.bps), 10_000n), config.rounding.mode, config.rounding.tieBreak);
       explain.push(`Foreclosure charge ${formatBps(ch.bps)} of ${formatINR(d.principalOutstandingPaise)} = ${formatINR(chargePaise)}`);

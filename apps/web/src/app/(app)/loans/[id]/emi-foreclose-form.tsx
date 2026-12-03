@@ -10,7 +10,9 @@ import { useFormAction } from '@/components/use-form-action';
 import { IDLE, type ActionState } from '@/lib/action-state';
 import { forecloseEmiAction } from './emi-actions';
 
-export function EmiForecloseForm({ loanId, totalPaise, totalText, banks }: { loanId: string; totalPaise: string; totalText: string; banks: readonly BankOption[] }) {
+export function EmiForecloseForm({ loanId, subHead, totalPaise, totalText, banks }: {
+  loanId: string; subHead: string; totalPaise: string; totalText: string; banks: readonly BankOption[];
+}) {
   const t = useTranslations('emi.foreclosure');
   const [mode, setMode] = useState<'CASH' | 'UPI' | 'BANK'>('CASH');
   const { state, pending, onSubmit } = useFormAction(forecloseEmiAction, IDLE as ActionState);
@@ -18,6 +20,8 @@ export function EmiForecloseForm({ loanId, totalPaise, totalText, banks }: { loa
   return (
     <form method="post" onSubmit={onSubmit} className="space-y-3" aria-label={t('payTitle')}>
       <input type="hidden" name="loanId" value={loanId} />
+      {/* M2 m-E2: the loan number for the "closed early" message. */}
+      <input type="hidden" name="subHead" value={subHead} />
       <input type="hidden" name="expectedTotalPaise" value={totalPaise} />
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label={t('mode')} htmlFor="fc-mode">
@@ -27,7 +31,7 @@ export function EmiForecloseForm({ loanId, totalPaise, totalText, banks }: { loa
         </Field>
         {mode !== 'CASH' && (
           <Field label={t('reference')} htmlFor="fc-ref" hint={t('referenceHint')}>
-            <Input id="fc-ref" name="reference" autoComplete="off" required maxLength={60} />
+            <Input id="fc-ref" name="reference" autoComplete="off" required minLength={6} maxLength={40} />
           </Field>
         )}
         {mode !== 'CASH' && <ReceivingBankField id="fc-bank" banks={banks} />}

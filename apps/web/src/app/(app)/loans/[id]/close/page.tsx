@@ -3,9 +3,8 @@
 import Link from 'next/link';
 import { getTranslations } from 'next-intl/server';
 import { formatINR } from '@mmgc/domain';
-import { closingView, dayLabel, type ClosingView } from '@mmgc/lending';
-import { eq, loans } from '@mmgc/db';
-import { ConflictError, DomainError, can } from '@mmgc/platform';
+import { closedLoanSubHead, closingView, dayLabel, type ClosingView } from '@mmgc/lending';
+import { DomainError, can } from '@mmgc/platform';
 import { Alert, Money, PageHeader, buttonClass } from '@mmgc/ui';
 import { toAccrualWire } from '@/lib/accrual-wire';
 import { getDb } from '@/server/db';
@@ -20,34 +19,27 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   const t = await getTranslations('closing');
   let view: ClosingView | null = null;
   let problem: string | null = null;
-  let closedSubHead: string | null = null;
   try {
     view = await closingView(getDb(), user.actor, { loanId: id });
   } catch (e) {
     if (!(e instanceof DomainError)) throw e;
     problem = e.message;
-    // The closing view refuses a closed loan only after its branch scope passed. H (3b integration): the close action
-    // refreshes this page, so a loan just closed here shows the confirmation and the hand-back link, not a refusal.
-    if (e instanceof ConflictError) {
-      const [l] = await getDb().select({ subHead: loans.subHead, status: loans.status }).from(loans).where(eq(loans.id, id));
-      if (l?.status === 'CLOSED') closedSubHead = l.subHead;
-    }
-  }
-  if (!view && closedSubHead) {
-    return (
-      <div className="mx-auto max-w-3xl space-y-6">
-        <PageHeader title={t('title')} />
-        <Alert tone="ok">{t('done.closed', { subHead: closedSubHead })}</Alert>
-        <div className="flex flex-wrap gap-2">
-          {can(user.roles, 'custody.handover.give') && (
-            <Link href={`/loans/${id}/hand-back`} className={buttonClass('primary')}>{t('done.handBack')}</Link>
-          )}
-          <Link href={`/loans/${id}`} className={buttonClass('secondary')}>{t('done.backToLoan')}</Link>
-        </div>
-      </div>
-    );
   }
   if (!view) {
+    // A loan closed here (the closing refreshes this page) or before: say so plainly, with the next steps.
+    const closed = await closedLoanSubHead(getDb(), user.actor, id);
+    if (closed) {
+      return (
+        <div className="mx-auto max-w-3xl space-y-6">
+          <PageHeader title={t('title')} />
+          <Alert tone="ok">{t('done.closed', { subHead: closed })}</Alert>
+          <div className="flex flex-wrap gap-2">
+            {can(user.roles, 'custody.handover.give') && <Link href={`/loans/${id}/hand-back`} className={buttonClass('primary')}>{t('done.handBack')}</Link>}
+            <Link href={`/loans/${id}`} className={buttonClass('secondary')}>{t('done.backToLoan')}</Link>
+          </div>
+        </div>
+      );
+    }
     return (
       <div className="mx-auto max-w-3xl space-y-6">
         <PageHeader title={t('title')} subtitle={t('quote.notAvailable')} />

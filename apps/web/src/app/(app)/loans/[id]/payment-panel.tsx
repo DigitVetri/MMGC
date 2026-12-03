@@ -13,7 +13,8 @@ import type { LoanPageData } from '@mmgc/lending';
 import { Alert, Badge, Field, Input, Money, Select, Textarea, buttonClass } from '@mmgc/ui';
 import { getDb } from '@/server/db';
 import { ActionForm } from '../../payments/_components/action-form';
-import { PaymentForm } from '../../payments/_components/payment-form';
+import { PaymentForm, ProofField } from '../../payments/_components/payment-form';
+import { WithdrawApprovalForm } from '../../approvals/withdraw-approval-form';
 import {
   applyOpeningCorrectionAction, postBackdatedAction, requestBackdateAction, requestOpeningCorrectionAction,
 } from '../../payments/actions';
@@ -35,7 +36,7 @@ export async function PaymentPanel({ actor, page }: { actor: Actor; page: LoanPa
   // Product owner (2 Dec): an imported loan waits for its scheme; nothing is processed on it until an MD assigns one.
   if (loan.source === 'IMPORT' && !loan.scheme) {
     return (
-      <section aria-label={t('panel.title')} className="space-y-3 rounded-xl border border-line bg-surface p-4">
+      <section id="payment" aria-label={t('panel.title')} className="scroll-mt-20 space-y-3 rounded-xl border border-line bg-surface p-4">
         <h2 className="font-semibold">{t('panel.title')}</h2>
         <Alert tone="warn">{t('panel.waitingForScheme')}</Alert>
         {can(actor, 'importedLoans.assignScheme', branch)
@@ -55,7 +56,7 @@ export async function PaymentPanel({ actor, page }: { actor: Actor; page: LoanPa
   const mayBackdate = can(actor, 'payments.backdate.request', branch);
 
   return (
-    <section aria-label={t('panel.title')} className="space-y-4 rounded-xl border border-line bg-surface p-4">
+    <section id="payment" aria-label={t('panel.title')} className="scroll-mt-20 space-y-4 rounded-xl border border-line bg-surface p-4">
       <h2 className="font-semibold">{t('panel.title')}</h2>
       {mayPost && <PaymentForm loanId={loan.id} banks={banks} closeHref={`/loans/${loan.id}/close`} />}
 
@@ -84,6 +85,7 @@ export async function PaymentPanel({ actor, page }: { actor: Actor; page: LoanPa
                     </Field>
                   )}
                 </ActionForm>
+                <WithdrawApprovalForm requestId={b.requestId} refText={b.ref} back={`/loans/${loan.id}`} />
               </li>
             ))}
           </ul>
@@ -106,6 +108,8 @@ export async function PaymentPanel({ actor, page }: { actor: Actor; page: LoanPa
               </Field>
               <Field label={t('form.referenceOptional')} htmlFor="bd-ref" hint={t('form.referenceHint')}><Input id="bd-ref" name="reference" autoComplete="off" /></Field>
             </div>
+            {/* Final review m-A3: the proof of a UPI / bank payment travels with the request to the posted payment. */}
+            <ProofField loanId={loan.id} inputId="bd-proof" />
             <Field label={t('backdate.reason')} htmlFor="bd-reason"><Textarea id="bd-reason" name="reason" required /></Field>
           </ActionForm>
         </details>
@@ -126,8 +130,11 @@ export async function PaymentPanel({ actor, page }: { actor: Actor; page: LoanPa
                     <span>{ti('correction.interest')} <Money paise={c.data.interestPaise} /></span>
                   </p>
                   {c.status === 'COMPLETED' && (
-                    <ActionForm action={applyOpeningCorrectionAction} submitLabel={ti('correction.apply')} confirm={{ confirmLabel: ti('correction.applyConfirm') }}
-                      hidden={{ requestId: c.requestId, loanId: loan.id }} />
+                    <>
+                      <ActionForm action={applyOpeningCorrectionAction} submitLabel={ti('correction.apply')} confirm={{ confirmLabel: ti('correction.applyConfirm') }}
+                        hidden={{ requestId: c.requestId, loanId: loan.id }} />
+                      <WithdrawApprovalForm requestId={c.requestId} refText={c.ref} back={`/loans/${loan.id}`} />
+                    </>
                   )}
                 </li>
               ))}
@@ -150,7 +157,8 @@ export async function PaymentPanel({ actor, page }: { actor: Actor; page: LoanPa
           </ActionForm>
         </details>
       )}
-      <p className="text-sm"><Link href="/payments" className={LINK}>{t('panel.todayLink')}</Link></p>
+      {/* Final review P-M5: today's receipts are for payments.post holders (an MD here only to correct gets no dead link). */}
+      {mayPost && <p className="text-sm"><Link href="/payments" className={LINK}>{t('panel.todayLink')}</Link></p>}
     </section>
   );
 }

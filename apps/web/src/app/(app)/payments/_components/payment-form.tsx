@@ -36,6 +36,7 @@ export function PaymentForm({ loanId, banks, closeHref }: { loanId: string; bank
     );
   }
 
+  const cashBlocked = Boolean(q && mode === 'CASH' && BigInt(q.amountPaise) >= BigInt(q.cashBlockAtPaise));
   return (
     <div className="space-y-4">
       <form method="post" onSubmit={quote.onSubmit} className="flex flex-wrap items-end gap-3">
@@ -54,7 +55,7 @@ export function PaymentForm({ loanId, banks, closeHref }: { loanId: string; bank
           {q.paysOff ? (
             <Alert tone="warn">
               {t('form.paysOff')}{' '}
-              <Link href={closeHref} className="font-medium underline underline-offset-2">{t('form.closeLink')}</Link>
+              <Link href={closeHref} className="inline-flex min-h-11 items-center font-medium underline underline-offset-2">{t('form.closeLink')}</Link>
             </Alert>
           ) : (
             <>
@@ -109,13 +110,11 @@ export function PaymentForm({ loanId, banks, closeHref }: { loanId: string; bank
                       ))}
                     </div>
                   </fieldset>
-                  {mode === 'CASH' && BigInt(q.amountPaise) >= BigInt(q.cashBlockAtPaise) && (
-                    <Alert tone="warn">{t('form.cashBlocked')}</Alert>
-                  )}
+                  {cashBlocked && <Alert tone="warn">{t('form.cashBlocked')}</Alert>}
                   {mode !== 'CASH' && (
                     <>
                       <Field label={t('form.reference')} htmlFor="pay-reference" hint={t('form.referenceHint')} error={fieldError(take.state, 'reference')}>
-                        <Input id="pay-reference" name="reference" autoComplete="off" required />
+                        <Input id="pay-reference" name="reference" autoComplete="off" required minLength={6} maxLength={40} />
                       </Field>
                       <ProofField loanId={loanId} />
                       {banks.length > 1 && (
@@ -129,9 +128,10 @@ export function PaymentForm({ loanId, banks, closeHref }: { loanId: string; bank
                     </>
                   )}
                   {take.state.status === 'error' && <Alert tone="danger">{take.state.message}</Alert>}
+                  {/* Final review P-M7: no Confirm while cash at or above the limit is chosen (the service refuses it too). */}
                   {q.excessPaise !== '0' && !choice
                     ? <p className="text-sm text-muted">{t('form.excessAgain')}</p>
-                    : <SubmitButton pending={take.pending}>{t('form.confirm')}</SubmitButton>}
+                    : !cashBlocked && <SubmitButton pending={take.pending}>{t('form.confirm')}</SubmitButton>}
                 </form>
               )}
             </>
@@ -146,7 +146,7 @@ export function PaymentForm({ loanId, banks, closeHref }: { loanId: string; bank
  * H (track A For H): the optional proof of a UPI / bank payment — uploaded when chosen (POST /payments/proof), its
  * document id posted with the payment (only its uploader may attach it; the service checks).
  */
-function ProofField({ loanId }: { loanId: string }) {
+export function ProofField({ loanId, inputId = 'pay-proof' }: { loanId: string; inputId?: string }) {
   const t = useTranslations('payments');
   const [state, setState] = useState<{ kind: 'idle' | 'uploading' } | { kind: 'saved'; documentId: string } | { kind: 'error'; message: string }>({ kind: 'idle' });
   const onChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -166,18 +166,19 @@ function ProofField({ loanId }: { loanId: string }) {
     }
   };
   return (
-    <Field label={t('form.proof')} htmlFor="pay-proof" hint={t('form.proofHint')} error={state.kind === 'error' ? state.message : undefined}>
-      <div className="space-y-1">
-        <input id="pay-proof" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={onChange} disabled={state.kind === 'uploading'}
+    <div className="space-y-1">
+      {/* Final review P-M14: the hint and the error are described on the file input itself (Field's only child). */}
+      <Field label={t('form.proof')} htmlFor={inputId} hint={t('form.proofHint')} error={state.kind === 'error' ? state.message : undefined}>
+        <input id={inputId} type="file" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={onChange} disabled={state.kind === 'uploading'}
           className="block min-h-11 text-sm" />
-        {state.kind === 'uploading' && <p className="text-xs text-muted" role="status">{t('form.proofUploading')}</p>}
-        {state.kind === 'saved' && (
-          <>
-            <input type="hidden" name="proofDocumentId" value={state.documentId} />
-            <p className="text-xs text-ok" role="status">{t('form.proofSaved')}</p>
-          </>
-        )}
-      </div>
-    </Field>
+      </Field>
+      {state.kind === 'uploading' && <p className="text-xs text-muted" role="status">{t('form.proofUploading')}</p>}
+      {state.kind === 'saved' && (
+        <>
+          <input type="hidden" name="proofDocumentId" value={state.documentId} />
+          <p className="text-xs text-ok" role="status">{t('form.proofSaved')}</p>
+        </>
+      )}
+    </div>
   );
 }

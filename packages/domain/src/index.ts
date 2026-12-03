@@ -32,6 +32,7 @@ export * from './servicing-payloads';
 export * from './emi';
 export * from './emi-config';
 export * from './emi-dues';
+export * from './emi-loan-figures';
 export * from './policies';
 export * from './purchase';
 export * from './vehicles';

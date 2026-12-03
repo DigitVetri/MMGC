@@ -7,7 +7,7 @@ import { revalidatePath } from 'next/cache';
 import { getTranslations } from 'next-intl/server';
 import { MoneyParseError, parseRupees } from '@mmgc/domain';
 import {
-  PAYMENT_MESSAGES, applyImportedScheme, paymentDetail, assignImportedScheme, completeAdjustment, completeOpeningCorrection, expectedSplitOf, generateDocumentJob, quotePayment,
+  applyImportedScheme, paymentDetail, assignImportedScheme, completeAdjustment, completeOpeningCorrection, expectedSplitOf, generateDocumentJob, quotePayment,
   requestAdjustment, requestBackdatedPayment, requestOpeningCorrection, requestPaymentReversal, requestRefund, reversePayment, takePayment,
   type PaymentQuote,
 } from '@mmgc/lending';
@@ -16,6 +16,7 @@ import type { ActionState } from '@/lib/action-state';
 import { gatedAction, runAction, str } from '@/server/action';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
+import { parseExpectedSplit } from './expected-split';
 
 /** Rupees typed by a person → paise (string), or a plain error on that field. */
 function paiseOf(fd: FormData, field: string): string {
@@ -47,12 +48,12 @@ export interface QuoteWire {
   expectedSplit: Record<string, string>;
 }
 
-const wire = (q: PaymentQuote, amountPaise: string, paysOffText: string): QuoteWire => ({
+const wire = (q: PaymentQuote, amountPaise: string): QuoteWire => ({
   loanId: q.loanId, businessDate: q.businessDate, amountPaise,
   lines: q.plan.lines.map((l) => ({ bucket: l.bucket, paise: l.paise.toString() })), excessPaise: q.plan.excessPaise.toString(), explain: q.plan.explain,
   dues: q.dues.outstanding.map((d) => ({ bucket: d.bucket, paise: d.paise.toString() })), outstandingPaise: q.dues.totalOutstandingPaise.toString(),
   cashBlockAtPaise: q.cashBlockAtPaise.toString(), creditPaise: q.creditPaise.toString(),
-  choiceNeeded: q.plan.excessPaise > 0n && q.plan.lines.length === 0, paysOff: q.plan.explain.includes(paysOffText),
+  choiceNeeded: q.plan.excessPaise > 0n && q.plan.lines.length === 0, paysOff: q.paysOff, // P-M17: the service's flag
   expectedSplit: expectedSplitOf(q),
 });
 
@@ -63,7 +64,7 @@ export async function quotePaymentAction(_p: ActionState<QuoteWire>, fd: FormDat
     const amountPaise = paiseOf(fd, 'amount');
     const choice = opt(fd, 'excessChoice');
     const q = await quotePayment(getDb(), user.actor, { loanId: str(fd, 'loanId'), amountPaise, excessChoice: choice });
-    return { data: wire(q, amountPaise, PAYMENT_MESSAGES.fullPayoff) };
+    return { data: wire(q, amountPaise) };
   });
 }
 
@@ -72,12 +73,7 @@ export async function takePaymentAction(_p: ActionState<{ paymentId: string; rec
   return gatedAction({ permission: 'payments.post', idempotency: { form: fd, action: 'payments.take' } }, async (user, db) => {
     const t = await getTranslations('payments');
     const loanId = str(fd, 'loanId');
-    let expectedSplit: unknown;
-    try {
-      expectedSplit = JSON.parse(str(fd, 'expectedSplit'));
-    } catch {
-      throw new ValidationError(t('form.quoteFirst'));
-    }
+    const expectedSplit = parseExpectedSplit(str(fd, 'expectedSplit'), t('form.quoteFirst'));
     const r = await takePayment(db, user.actor, {
       loanId, amountPaise: str(fd, 'amountPaise'), mode: str(fd, 'mode'), reference: opt(fd, 'reference'),
       proofDocumentId: str(fd, 'mode') === 'CASH' ? null : opt(fd, 'proofDocumentId'),
@@ -97,7 +93,7 @@ export async function postBackdatedAction(_p: ActionState, fd: FormData): Promis
     const r = await takePayment(db, user.actor, {
       loanId, amountPaise: str(fd, 'amountPaise'), mode: str(fd, 'mode'), reference: opt(fd, 'reference'), proofDocumentId: null,
       businessDate: str(fd, 'businessDate'), backdateRequestId: str(fd, 'requestId'), excessChoice: opt(fd, 'excessChoice'),
-      expectedSplit: JSON.parse(str(fd, 'expectedSplit')), receivingAccountId: opt(fd, 'receivingAccountId'),
+      expectedSplit: parseExpectedSplit(str(fd, 'expectedSplit'), t('form.quoteFirst')), receivingAccountId: opt(fd, 'receivingAccountId'),
     });
     revalidatePath(`/loans/${loanId}`);
     return { message: t('form.posted', { receipt: r.receiptNo }) };
@@ -110,6 +106,8 @@ export async function requestBackdateAction(_p: ActionState, fd: FormData): Prom
     const r = await requestBackdatedPayment(db, user.actor, {
       loanId: str(fd, 'loanId'), businessDate: str(fd, 'businessDate'), amountPaise: paiseOf(fd, 'amount'), mode: str(fd, 'mode'),
       reference: opt(fd, 'reference'), excessChoice: opt(fd, 'excessChoice'), reason: str(fd, 'reason'),
+      // Final review m-A3: the proof is uploaded with the request; the posting takes it from the approved request.
+      proofDocumentId: str(fd, 'mode') === 'CASH' ? null : opt(fd, 'proofDocumentId'),
     });
     revalidatePath(`/loans/${str(fd, 'loanId')}`);
     return { message: t('backdate.raised', { ref: r.ref }) };

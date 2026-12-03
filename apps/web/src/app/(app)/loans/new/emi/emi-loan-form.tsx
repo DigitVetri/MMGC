@@ -5,7 +5,7 @@
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
-import { EmiScheduleError, buildEmiSchedule, formatINR, parseRupees, type DocumentType, type EmiSchemeConfig } from '@mmgc/domain';
+import { EmiScheduleError, MoneyParseError, buildEmiSchedule, formatINR, parseRupees, type DocumentType, type EmiSchemeConfig } from '@mmgc/domain';
 import { Alert, Field, Input, Select, buttonClass } from '@mmgc/ui';
 import { SubmitButton } from '@/components/submit-button';
 import { useFormAction } from '@/components/use-form-action';
@@ -49,9 +49,10 @@ export function EmiLoanForm({
       const p = parseRupees(amount);
       return { schedule: buildEmiSchedule({ principalPaise: p, disbursedOn: today, tenureMonths: Number(tenure), config: scheme.config }), error: null };
     } catch (e) {
-      return { schedule: null, error: e instanceof EmiScheduleError || e instanceof Error ? e.message : String(e) };
+      // Final review P-M16: the schedule engine's plain sentence, or a worded message — never a raw error.
+      return { schedule: null, error: e instanceof EmiScheduleError ? e.message : e instanceof MoneyParseError ? e.message : t('previewFailed') };
     }
-  }, [scheme, amount, tenure, today]);
+  }, [scheme, amount, tenure, today, t]);
 
   const { state, pending, clientError, onSubmit } = useFormAction(submitEmiLoanAction, IDLE as ActionState<{ requestId: string; ref: string }>, {
     prepare: (fd) => {
@@ -75,7 +76,7 @@ export function EmiLoanForm({
         <Alert tone="ok">{state.message}</Alert>
         <div className="flex flex-wrap gap-3">
           <Link className={buttonClass()} href={`/approvals?open=${state.data.requestId}`}>{t('openRequest')}</Link>
-          <a className={buttonClass('secondary')} href={`/loans/new/emi?cid=${encodeURIComponent(customerCid)}`}>{t('another')}</a>
+          <a className={buttonClass('secondary')} href={`/loans/new/emi?customer=${encodeURIComponent(customerId)}`}>{t('another')}</a>
         </div>
       </div>
     );
@@ -130,7 +131,7 @@ export function EmiLoanForm({
           {needsVehicle && (
             <div className="space-y-2">
               <VehicleFields value={vehicle} onChange={setVehicle} docs={insuranceDocs} errors={fe} formatDate={dayText} />
-              <p className="text-xs text-muted">{t('vehicleDocsHint')} <Link className="underline" href={`/customers/${encodeURIComponent(customerCid)}`}>{t('customerDocs')}</Link></p>
+              <p className="text-xs text-muted">{t('vehicleDocsHint')} <Link className="inline-flex min-h-11 items-center underline" href={`/customers/${encodeURIComponent(customerCid)}`}>{t('customerDocs')}</Link></p>
             </div>
           )}
           {checklist && checklist.items.length > 0 && (
@@ -141,12 +142,13 @@ export function EmiLoanForm({
                 return (
                   <div key={i.code} className="flex flex-wrap items-center gap-3 rounded-lg border border-line px-3 py-2" data-field={`checklist.${i.code}`}>
                     <span className="min-w-40 flex-1 text-sm">{i.label}{i.required ? ` · ${t('required')}` : ''}{onFile ? ` · ${t('onFile')}` : ''}</span>
-                    <Select aria-label={i.label} value={marks[i.code] ?? 'NOT_MARKED'} onChange={(e) => setMarks({ ...marks, [i.code]: e.target.value as 'WITH_US' })}>
+                    <Select aria-label={i.label} value={marks[i.code] ?? 'NOT_MARKED'} onChange={(e) => setMarks({ ...marks, [i.code]: e.target.value as 'WITH_US' })}
+                      aria-invalid={Boolean(fe[`checklist.${i.code}`])} aria-describedby={fe[`checklist.${i.code}`] ? `emi-check-${i.code}-error` : undefined}>
                       <option value="NOT_MARKED">{t('notMarked')}</option>
                       <option value="WITH_US">{t('withUs')}</option>
                       <option value="WITH_CUSTOMER">{t('withCustomer')}</option>
                     </Select>
-                    {fe[`checklist.${i.code}`] && <p role="alert" className="w-full text-xs text-danger">{fe[`checklist.${i.code}`]}</p>}
+                    {fe[`checklist.${i.code}`] && <p id={`emi-check-${i.code}-error`} role="alert" className="w-full text-xs text-danger">{fe[`checklist.${i.code}`]}</p>}
                   </div>
                 );
               })}

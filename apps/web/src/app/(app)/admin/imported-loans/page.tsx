@@ -1,13 +1,14 @@
-// Owner: 3b track A. Assign a scheme to imported loans (MD; a second MD confirms) — ?request=<id> resumes a returned one.
-// Contract placeholder: replace the body; keep the requireUser({ permission }) gate and an h1.
+// Owner: 3b track A. Assign a scheme to imported loans (one MD assigns it; it applies at once — PO 3 Dec) —
+// ?request=<id> resumes a request raised before 3 Dec.
 //
 // Product owner (2 Dec): every old loan comes in from MMGC's Excel files and waits here until an MD assigns its scheme
 // (nothing is processed on it until then). "Create a scheme" links to the scheme editor when the right one does not
-// exist yet. The AI suggestion (Stage 10) shows as a hint when a suggester is registered; it is never applied by itself.
+// exist yet. The AI suggests each loan's scheme when it is configured (a hint, never applied by itself); the suggester
+// is passed for this MD's request only (final review P-I5), and the list waits for it a few seconds at most.
 import Link from 'next/link';
 import { getFormatter, getTranslations } from 'next-intl/server';
 import { getAiProvider } from '@mmgc/ai';
-import { aiSchemeSuggester, assignableSchemes, listImportedLoansWithoutScheme, registerSchemeSuggester } from '@mmgc/lending';
+import { aiSchemeSuggester, assignableSchemes, listImportedLoansWithoutScheme } from '@mmgc/lending';
 import { formatBps } from '@mmgc/domain';
 import { can } from '@mmgc/platform';
 import { Alert, Badge, Card, CardBody, EmptyState, Field, Money, PageHeader, Select, Textarea, buttonClass } from '@mmgc/ui';
@@ -24,8 +25,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ l
   const db = getDb();
   // H (controller 3 Dec): the AI suggests each loan's scheme when it is configured (ANTHROPIC_API_KEY); else the rate match.
   const ai = getAiProvider(getDb());
-  registerSchemeSuggester(ai ? aiSchemeSuggester(getDb(), (input, loanId) => ai.suggestScheme(input, { actorStaffId: user.actor.staffId, entityType: 'loan', entityId: loanId })) : null);
-  const rows = await listImportedLoansWithoutScheme(db, user.actor);
+  const suggester = ai ? aiSchemeSuggester(db, (input, loanId) => ai.suggestScheme(input, { actorStaffId: user.actor.staffId, entityType: 'loan', entityId: loanId })) : null;
+  const rows = await listImportedLoansWithoutScheme(db, user.actor, { suggester });
   const concernIds = [...new Set(rows.map((r) => r.concernId))];
   const schemesByConcern = new Map(await Promise.all(concernIds.map(async (c) => [c, await assignableSchemes(db, user.actor, c)] as const)));
   const focus = sp.loan ?? rows.find((r) => r.request?.id === sp.request)?.loanId ?? null;
@@ -50,12 +51,12 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ l
                 <CardBody className="space-y-3">
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
                     <h2 className="font-semibold">
-                      <Link href={`/loans/${r.loanId}`} className="text-accent underline underline-offset-2">{r.subHead}</Link>
+                      <Link href={`/loans/${r.loanId}`} className="inline-flex min-h-11 items-center text-accent underline underline-offset-2">{r.subHead}</Link>
                       <span className="ml-2 text-sm font-normal text-muted">{r.customerName} · {r.customerCid}</span>
                     </h2>
                     {r.request && <Badge tone={r.request.status === 'COMPLETED' ? 'ok' : 'warn'}>{t(`status.${r.request.status}`)}</Badge>}
                   </div>
-                  <dl className="grid grid-cols-2 gap-x-6 gap-y-1 text-sm sm:grid-cols-4">
+                  <dl className="grid grid-cols-2 gap-x-6 gap-y-1 text-sm tabular-nums sm:grid-cols-4">
                     <div><dt className="text-muted">{t('excelAsOf')}</dt><dd>{day(r.asOf)}</dd></div>
                     <div><dt className="text-muted">{t('principal')}</dt><dd><Money paise={r.principalPaise} /></dd></div>
                     <div><dt className="text-muted">{t('interest')}</dt><dd><Money paise={r.interestPaise} /></dd></div>

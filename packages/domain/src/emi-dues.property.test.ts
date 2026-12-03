@@ -70,6 +70,7 @@ describe('EMI schedule properties', () => {
   it('Σ principal = the loan; Σ EMIs = principal + interest; the residual only on the configured instalment', () => {
     fc.assert(fc.property(termsArb, (t) => {
       const s = scheduleOf(t);
+      fc.pre(s !== null); // P-M25: a skipped case counts as rejected, not as passed
       if (!s) return;
       const rows = s.instalments;
       expect(sum(rows.map((r) => r.principalPaise))).toBe(t.principalPaise);
@@ -89,6 +90,7 @@ describe('EMI schedule properties', () => {
   it('reducing-balance interest is never negative and never grows from one EMI to the next', () => {
     fc.assert(fc.property(termsArb, (t) => {
       const s = scheduleOf(t);
+      fc.pre(s !== null); // P-M25: a skipped case counts as rejected, not as passed
       if (!s) return;
       s.instalments.forEach((r, i) => {
         expect(r.interestPaise >= 0n && r.principalPaise >= 0n).toBe(true);
@@ -100,6 +102,7 @@ describe('EMI schedule properties', () => {
   it('rebuildable: the schedule rebuilt from its stored terms (JSON, as emi_schedules.terms) is identical', () => {
     fc.assert(fc.property(termsArb, (t) => {
       const s = scheduleOf(t);
+      fc.pre(s !== null); // P-M25: a skipped case counts as rejected, not as passed
       if (!s) return;
       const stored = JSON.parse(JSON.stringify({ ...t, principalPaise: t.principalPaise.toString() })) as Record<string, unknown>;
       const again = buildEmiSchedule({ ...(stored as unknown as EmiTerms), principalPaise: BigInt(stored.principalPaise as string) });
@@ -119,6 +122,7 @@ describe('EMI dues properties', () => {
   it('any order and size of payments leaves no negative bucket; each split adds up to the amount paid', () => {
     fc.assert(fc.property(scenarioArb, ({ terms, pays, bounce }) => {
       const s = scheduleOf(terms);
+      fc.pre(s !== null); // P-M25: a skipped case counts as rejected, not as passed
       if (!s) return;
       const rows = s.instalments;
       const c = terms.config;
@@ -150,6 +154,7 @@ describe('EMI dues properties', () => {
   it('paying the foreclosure quote leaves the loan owing nothing', () => {
     fc.assert(fc.property(scenarioArb, fc.integer({ min: 0, max: 800 }), ({ terms, pays }, offset) => {
       const s = scheduleOf(terms);
+      fc.pre(s !== null); // P-M25: a skipped case counts as rejected, not as passed
       if (!s) return;
       const c = terms.config;
       const made: EmiPaymentLike[] = [];

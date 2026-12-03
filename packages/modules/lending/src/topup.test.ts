@@ -2,10 +2,11 @@
 // request's refusals, and the payout check booking the TOP_UP once (replay, rate drop, ledger = engine).
 // H (3b integration): A's real postInterestRecognition posts the difference.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { and, documentJobs, eq, ledgerEntries, ledgerTransactions, loanEvents, payouts, requests, settings, type Db } from '@mmgc/db';
+import { and, documentJobs, eq, ledgerEntries, ledgerTransactions, loanEvents, payouts, requests, settings, staff, type Db } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { servicingDues, parseStoredSchemeConfig, topUpPayloadSchema } from '@mmgc/domain';
-import { ConflictError, NotFoundError, ValidationError } from '@mmgc/platform';
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '@mmgc/platform';
+import { makeStaff, seedBranch } from '@mmgc/platform/testing';
 import { decideStep } from '@mmgc/workflow';
 import type { PayoutWorld } from './test-support/payout-world';
 import { TODAY, TOPUP_SCHEME_CONFIG, approveRate, bookTestLoan, daysAgo, setupTopUpWorld } from './test-support/topup-world';
@@ -53,10 +54,18 @@ describe('quoteTopUp', () => {
     expect((await quoteTopUp(t.db, w.ops.actor, { loanId, amountPaise: '150000' })).reasons).toEqual(['DUES_NOT_COVERED']);
   });
 
-  it('a loan of another branch is not found', async () => {
+  it('a loan of another branch is not found (P-I11: a real B2 staff row); Accounts may not top up; nothing raised', async () => {
     const { loanId } = await bookTestLoan(t.db, w, { amountPaise: 6_000_000n, loanDate: daysAgo(5) });
-    const other = { ...w.ops.actor, branchId: '00000000-0000-4000-8000-00000000ffff' };
+    const b2 = await seedBranch(t.db, 'B2');
+    const s = await makeStaff(t.db, { roles: ['OPERATIONS'], name: 'Ops B2 top-up' });
+    await t.db.update(staff).set({ branchId: b2.id }).where(eq(staff.id, s.id));
+    const other = { ...s.actor, branchId: b2.id };
     await expect(quoteTopUp(t.db, other, { loanId })).rejects.toBeInstanceOf(NotFoundError);
+    await expect(requestTopUp(t.db, other, { loanId, amountPaise: '1000000', expectedNetPayoutPaise: '850000' })).rejects.toBeInstanceOf(NotFoundError);
+    await expect(quoteTopUp(t.db, w.acc1.actor, { loanId })).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(requestTopUp(t.db, w.acc1.actor, { loanId, amountPaise: '1000000', expectedNetPayoutPaise: '850000' })).rejects.toBeInstanceOf(ForbiddenError);
+    expect(await t.db.select().from(requests).where(and(eq(requests.loanId, loanId), eq(requests.type, 'LOAN_TOPUP')))).toEqual([]);
+    expect((await listTopUpEligible(t.db, other, {})).some((r) => r.loanId === loanId)).toBe(false);
   });
 });
 
@@ -149,7 +158,7 @@ describe('completeTopUp (through checkPayout)', () => {
     const done = await checkPayout(t.db, w.acc2.actor, { payoutId: a.payoutId, expectedVersion: a.payout.version });
     expect(done).toMatchObject({ kind: 'TOPUP_COMPLETED', loanId: a.loanId, subHead: a.subHead });
     // Replay (double tap / retry): refused, nothing booked twice.
-    await expect(checkPayout(t.db, w.acc2.actor, { payoutId: a.payoutId, expectedVersion: a.payout.version })).rejects.toThrow();
+    await expect(checkPayout(t.db, w.acc2.actor, { payoutId: a.payoutId, expectedVersion: a.payout.version })).rejects.toBeInstanceOf(ConflictError); // P-M25
     const tops = await t.db.select().from(loanEvents).where(and(eq(loanEvents.loanId, a.loanId), eq(loanEvents.kind, 'TOP_UP')));
     expect(tops).toHaveLength(1);
     const payload = topUpPayloadSchema.parse(tops[0]!.payload);

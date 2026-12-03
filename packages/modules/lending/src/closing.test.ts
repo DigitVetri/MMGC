@@ -8,9 +8,10 @@ import {
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { addDays, todayIST } from '@mmgc/domain';
 import { trialBalance } from '@mmgc/ledger';
-import { ConflictError, ValidationError } from '@mmgc/platform';
+import { ConflictError, ForbiddenError, ValidationError } from '@mmgc/platform';
 import { fakePostPaymentInTx } from './test-support/fake-payment';
 import { bookedLoan, freezeLot, loanLedgerNet, loanStatus, pledgeOut, setupClosingWorld, type ClosingWorld } from './test-support/closing-world';
+import { engineVsLedger, trialBalanceZero } from './test-support/payments-world';
 
 vi.mock('./payments', async (importOriginal) => ({ ...(await importOriginal<typeof import('./payments')>()), postPaymentInTx: fakePostPaymentInTx }));
 const { closeLoan, closeLoanInTx, closingView, quoteClosing } = await import('./index');
@@ -42,7 +43,7 @@ describe('quoteClosing', () => {
   it('is for today only, needs closing.request and the branch', async () => {
     const l = await bookedLoan(t.db, w, 3);
     await expect(quoteClosing(t.db, w.ops.actor, { loanId: l.loanId, asOf: addDays(today(), 1) })).rejects.toThrow(/today only/);
-    await expect(quoteClosing(t.db, w.acc1.actor, { loanId: l.loanId })).rejects.toThrow();
+    await expect(quoteClosing(t.db, w.acc1.actor, { loanId: l.loanId })).rejects.toBeInstanceOf(ForbiddenError);
     await expect(quoteClosing(t.db, { ...w.ops.actor, branchId: randomUUID() }, { loanId: l.loanId })).rejects.toThrow(/not found/);
   });
 });
@@ -55,7 +56,10 @@ describe('closeLoan (counter action)', () => {
     expect(await loanStatus(t.db, l.loanId)).toBe('CLOSED');
     const evs = await t.db.select().from(loanEvents).where(eq(loanEvents.loanId, l.loanId));
     expect(evs.map((e) => e.kind)).toEqual(['DISBURSAL', 'PAYMENT', 'CLOSURE']);
-    expect(evs[2]!.payload).toEqual({ reason: 'CLOSURE', closingRules: 'APPLY' });
+    // I-6: the CLOSURE names exactly the payment that settled it.
+    expect(evs[2]!.payload).toEqual({
+      reason: 'CLOSURE', closingRules: 'APPLY', paymentIds: [(evs[1]!.payload as { paymentId: string }).paymentId], adjustmentEventIds: [],
+    });
     expect((evs[1]!.payload as { split: unknown }).split).toEqual({ interestPaise: '135000', penalPaise: '0', principalPaise: '9000000' });
     // The documents kept with the loan go back to the customer; the closure slip is queued; customer event; audit.
     const items = await t.db.select().from(customerChecklistItems).where(eq(customerChecklistItems.loanId, l.loanId));
@@ -105,14 +109,25 @@ describe('closeLoan (counter action)', () => {
       expectedSplit: { interestPaise: '45000', penalPaise: '0', principalPaise: '0', feesPaise: '0', excessPaise: '0' },
     }));
     const rs = await Promise.allSettled([pay, close(l.loanId, 9_135_000n)]);
+    expect(rs.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
     const closed = await loanStatus(t.db, l.loanId);
+    const onLoan = await t.db.select().from(payments).where(eq(payments.loanId, l.loanId));
+    expect(onLoan).toHaveLength(1);
     if (closed === 'CLOSED') {
       expect(rs[1]!.status).toBe('fulfilled');
-      expect(rs[0]!.status).toBe('rejected'); // a receipt on a closed loan is refused by the DB
+      expect((rs[0] as PromiseRejectedResult).reason).toBeInstanceOf(ConflictError); // a receipt on a closed loan is refused
+      expect(onLoan[0]!.amountPaise).toBe(9_135_000n);
+      expect(await loanLedgerNet(t.db, l.loanId)).toBe(0n);
     } else {
       expect(rs[0]!.status).toBe('fulfilled');
       expect((rs[1] as PromiseRejectedResult).reason).toBeInstanceOf(ConflictError); // the quote moved
+      expect(onLoan[0]!.amountPaise).toBe(45_000n);
+      expect((await t.db.select().from(loanEvents).where(and(eq(loanEvents.loanId, l.loanId), eq(loanEvents.kind, 'CLOSURE'))))).toHaveLength(0);
+      const cmp = await engineVsLedger(t.db, l.loanId);
+      expect(cmp.ledger).toEqual(cmp.engine);
+      expect(await loanLedgerNet(t.db, l.loanId)).toBe(9_000_000n);
     }
+    expect(await trialBalanceZero(t.db)).toBe(true);
   });
 
   it('frozen lot: the loan can still be closed (the hand-back is what waits)', async () => {
@@ -210,18 +225,29 @@ describe('H: the document outbox', () => {
 });
 
 describe('H: closing.roundingTolerancePaise (required MD setting, no default)', () => {
-  it('unset: a closing is refused with the setting’s own message and nothing is written', async () => {
+  it('final review m-C1: unset, a closing whose books are exactly 0 is not held up by it (read only when there is a difference to clear)', async () => {
     const t2 = await createTestDb();
     try {
       const w2 = await setupClosingWorld(t2.db, { roundingTolerancePaise: null });
       const l = await bookedLoan(t2.db, w2, 5);
       const q = await quoteClosing(t2.db, w2.ops.actor, { loanId: l.loanId });
-      await expect(closeLoan(t2.db, w2.ops.actor, { loanId: l.loanId, expectedTotalPaise: q.totalPaise.toString(), mode: 'UPI', reference: 'UTR4455667788' }))
-        .rejects.toThrow('An MD must set how much rounding difference a loan closing may clear to the rounding account');
-      expect(await loanStatus(t2.db, l.loanId)).toBe('OPEN');
-      expect(await t2.db.select().from(payments).where(eq(payments.loanId, l.loanId))).toHaveLength(0);
+      const r = await closeLoan(t2.db, w2.ops.actor, { loanId: l.loanId, expectedTotalPaise: q.totalPaise.toString(), mode: 'UPI', reference: 'UTR4455667788' });
+      expect(r.ledgerTransactionId).toBeNull();
+      expect(await loanStatus(t2.db, l.loanId)).toBe('CLOSED');
     } finally {
       await t2.drop();
     }
+  });
+});
+
+describe('final review m-C4: a closing cancels the loan’s part release / top-up still waiting for a decision', () => {
+  it('a PENDING part release is CANCELLED with the closing (it could never be carried out)', async () => {
+    const { requestPartRelease } = await import('./index');
+    const { requests: rq, eq: is } = await import('@mmgc/db');
+    const l = await bookedLoan(t.db, w, 5);
+    const { requestId } = await requestPartRelease(t.db, w.ops.actor, { loanId: l.loanId, jewelIds: [l.chainId] });
+    await closeLoan(t.db, w.ops.actor, { loanId: l.loanId, expectedTotalPaise: '9135000', mode: 'CASH' });
+    const [r] = await t.db.select().from(rq).where(is(rq.id, requestId));
+    expect(r!.status).toBe('CANCELLED');
   });
 });

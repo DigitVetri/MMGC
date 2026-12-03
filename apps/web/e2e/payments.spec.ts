@@ -5,6 +5,8 @@
 import { expect, test, type Page } from '@playwright/test';
 import { E2E } from './fixtures';
 import { loginAs, logout } from './helpers';
+import { createDb, eq, payments } from '@mmgc/db';
+import { E2E_DATABASE_URL } from './env';
 import { latestRequestId, retirePayments, seedPayments, type PaymentsSeed } from './payments-seed';
 
 let seed: PaymentsSeed;
@@ -69,6 +71,77 @@ test('Operations takes a cash payment: split and explanation first, then the rec
   await page.reload();
   await expect(page.getByText(/This payment was reversed/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Ask for the reversal' })).toHaveCount(0);
+});
+
+test('final review P-I14/P-I3: a back-dated payment is asked for, approved by the OH and recorded as approved; a second one is withdrawn', async ({ page }) => {
+  const yesterday = new Date(Date.now() + 5.5 * 3600_000 - 86_400_000).toISOString().slice(0, 10);
+  const ask = async (amount: string) => {
+    await page.goto(`/loans/${seed.loanId}`);
+    const panel = page.getByRole('region', { name: 'Take a payment' });
+    await panel.getByText('Record a payment received on an earlier day').click();
+    await panel.getByLabel('Day the money was received').fill(yesterday);
+    await panel.locator('#bd-amount').fill(amount);
+    await panel.locator('#bd-mode').selectOption('CASH');
+    await panel.getByLabel('Why it was not recorded that day').fill('Paid at the village camp');
+    await panel.getByRole('button', { name: 'Ask for approval' }).click();
+    await expect(panel.getByText(/Back-dated payment request \S+ sent for approval\./)).toBeVisible();
+    return latestRequestId('PAYMENT_BACKDATE', seed.loanId);
+  };
+  await loginAs(page, E2E.operations);
+  const first = await ask('500');
+  await logout(page);
+  await loginAs(page, E2E.oh);
+  await approveInPanel(page, first);
+  await logout(page);
+  await loginAs(page, E2E.operations);
+  await page.goto(`/loans/${seed.loanId}`);
+  // The row by its approved line (the button's own text changes when it is armed).
+  const approved = page.getByRole('listitem').filter({ hasText: /received on .* by Cash/ });
+  await approved.getByRole('button', { name: 'Record this payment' }).click();
+  await approved.getByRole('button', { name: 'Yes, record it' }).click();
+  // The approved row disappears once it is recorded (the panel re-renders): read the database.
+  const { db, pool } = createDb(E2E_DATABASE_URL, { max: 1 });
+  try {
+    await expect.poll(async () => (await db.select().from(payments).where(eq(payments.backdateRequestId, first))).length).toBe(1);
+    const [p] = await db.select().from(payments).where(eq(payments.backdateRequestId, first));
+    expect(p).toMatchObject({ businessDate: yesterday, amountPaise: 50_000n, mode: 'CASH' });
+  } finally {
+    await pool.end();
+  }
+  // A second approved back-date that is no longer wanted is withdrawn (P-I3): it leaves the list.
+  const second = await ask('400');
+  await logout(page);
+  await loginAs(page, E2E.oh);
+  await approveInPanel(page, second);
+  await logout(page);
+  await loginAs(page, E2E.operations);
+  await page.goto(`/loans/${seed.loanId}`);
+  const item = page.getByRole('listitem').filter({ hasText: /received on .* by Cash/ });
+  await item.getByText(/^Withdraw approval /).click();
+  await item.getByLabel('Why the approval is withdrawn').fill('Customer paid it today instead');
+  await item.getByRole('button', { name: 'Withdraw this approval' }).click();
+  await item.getByRole('button', { name: 'Yes, withdraw it' }).click();
+  await expect(page.getByRole('button', { name: 'Record this payment' })).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Record this payment' })).toHaveCount(0);
+  await logout(page);
+});
+
+test('final review P-I4: the "Interest payment" tile finds the loan and takes a payment on it', async ({ page }) => {
+  await loginAs(page, E2E.operations);
+  await page.goto('/loans/new');
+  await page.getByRole('link', { name: 'Interest payment', exact: true }).click();
+  await page.waitForURL('**/payments');
+  const find = page.getByRole('region', { name: 'Take a payment' });
+  await find.getByLabel('Loan number or customer').fill(seed.subHead);
+  await find.getByRole('button', { name: 'Find' }).click();
+  await find.getByRole('link', { name: `Take a payment on ${seed.subHead}` }).click();
+  await page.waitForURL(`**/loans/${seed.loanId}#payment`);
+  const panel = page.getByRole('region', { name: 'Take a payment' });
+  await panel.locator('#pay-amount').fill('1000');
+  await panel.getByRole('button', { name: 'Show the split' }).click();
+  await panel.getByRole('button', { name: 'Confirm and record the payment' }).click();
+  await expect(panel.getByText(/Payment recorded\. Receipt EPAY-R\d+\./)).toBeVisible();
 });
 
 test('An imported loan waits for its scheme: one MD assigns it (suggested, not pre-chosen) and it applies at once; every MD is told', async ({ page }) => {

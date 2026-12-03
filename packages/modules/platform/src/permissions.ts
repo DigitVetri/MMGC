@@ -245,7 +245,7 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   'policies.pause': ['MD'],
   /** The daily auto-approval report. */
   'policies.report.view': ['MD', 'OH'],
-  /** Assign a scheme to an imported loan (3a money M-1; a second MD confirms). */
+  /** Assign a scheme to an imported loan (3a money M-1; one MD assigns it and it applies at once — PO 3 Dec). */
   'importedLoans.assignScheme': ['MD'],
   /**
    * Ask to correct an imported loan's opening balance (OPENING_CORRECTION; an MD other than the raiser approves). Product

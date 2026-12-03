@@ -18,7 +18,7 @@ import {
 // Minor 1: the one byte sniffer (platform), shared with customer documents and jewel photos.
 import { sniffDocumentMime as sniffProofMime } from '@mmgc/platform';
 import { REQUEST_TYPE_REGISTRY, completePayoutStep, requestTypeEntry } from '@mmgc/workflow';
-import { completePayout, payoutTermsFor } from './payout-completion';
+import { completePayout, payoutAmountPreview, payoutTermsFor, type PayoutAmountPreview } from './payout-completion';
 import { checkPhotoSize, stripPhotoMetadata } from './photo-image';
 import type { FundingCheck, PayoutRow } from './types-3a';
 import type { PayoutCompletion } from './types-3b';
@@ -656,6 +656,14 @@ export interface PayoutPrepareRow {
   upiIds: { id: string; masked: string }[];
   /** Accounts the money may come from (branch cash; MMGC's bank accounts). */
   sourceAccounts: { id: string; code: string; name: string; kind: string; bankName: string | null; last4: string | null }[];
+  /**
+   * M2 C-6: what is taken off the request's amount before it is paid out — a top-up nets the interest and penal due
+   * (MMGC 1.3), an EMI loan the broken-period interest the scheme deducts — so `amountPaise` is the payout itself (what
+   * preparePayout records); null when nothing is taken off.
+   */
+  deduction: { grossPaise: bigint; interestPaise: bigint; penalPaise: bigint } | null;
+  /** Why the payout amount cannot be worked out today (preparing it is refused with the same words); null when it can. */
+  amountProblem: string | null;
 }
 
 /** payout.prepare or payout.check: requests (of every type that pays out) waiting at a PAYOUT_PREPARE step (oldest first). */
@@ -668,7 +676,7 @@ export async function listPayoutsToPrepare(db: DbOrTx, actor: Actor): Promise<Pa
       requestId: requests.id, ref: requests.ref, version: requests.version, type: requests.type, chainVersion: requests.chainVersion,
       currentStep: requests.currentStep, customerId: requests.customerId, customerCid: customers.cid, customerName: customers.fullName,
       branchId: requests.branchId, amountPaise: requests.amountPaise, raisedBy: requests.raisedBy, raisedByName: raiser.name,
-      stepStartedAt: requests.stepStartedAt, slaDueAt: requests.slaDueAt,
+      stepStartedAt: requests.stepStartedAt, slaDueAt: requests.slaDueAt, data: requests.data,
     })
     .from(requests)
     .innerJoin(customers, eq(customers.id, requests.customerId))
@@ -696,9 +704,11 @@ export async function listPayoutsToPrepare(db: DbOrTx, actor: Actor): Promise<Pa
     ));
   const sources = new Map<string, PayoutPrepareRow['sourceAccounts']>();
   for (const b of new Set(waiting.map((w) => w.branchId))) sources.set(b, await payoutSourceAccounts(db, b));
+  const amounts = new Map<string, PayoutAmountPreview>();
+  for (const w of waiting) amounts.set(w.requestId, await payoutAmountPreview(db, w));
   return waiting.map((w) => ({
     requestId: w.requestId, ref: w.ref, version: w.version, customerId: w.customerId, customerCid: w.customerCid, customerName: w.customerName,
-    branchId: w.branchId, amountPaise: w.amountPaise ?? 0n, raisedBy: w.raisedBy, raisedByName: w.raisedByName, stepStartedAt: w.stepStartedAt,
+    branchId: w.branchId, ...amounts.get(w.requestId)!, raisedBy: w.raisedBy, raisedByName: w.raisedByName, stepStartedAt: w.stepStartedAt,
     slaDueAt: w.slaDueAt,
     bankAccounts: secrets.filter((s) => s.customerId === w.customerId && s.kind === 'BANK_ACCOUNT')
       .map((s) => ({ id: s.id, bankName: s.bankName, last4: s.last4, ifsc: s.ifsc })),

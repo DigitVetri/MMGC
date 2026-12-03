@@ -73,6 +73,15 @@ export default async function PayoutsPage({ searchParams }: { searchParams: SP }
             {prep ? (
               <div className="space-y-5 p-4">
                 {summary(prep.ref, prep.customerCid, prep.customerName, prep.amountPaise)}
+                {/* M2 C-6: the payout is the net — what is taken off the request's amount is shown, never paid out. */}
+                {prep.deduction && (
+                  <p className="text-sm text-muted tabular-nums" data-testid="payout-net-line">
+                    {prep.deduction.penalPaise > 0n
+                      ? t('netLineWithPenal', { gross: formatINR(prep.deduction.grossPaise), interest: formatINR(prep.deduction.interestPaise), penal: formatINR(prep.deduction.penalPaise), net: formatINR(prep.amountPaise) })
+                      : t('netLine', { gross: formatINR(prep.deduction.grossPaise), interest: formatINR(prep.deduction.interestPaise), net: formatINR(prep.amountPaise) })}
+                  </p>
+                )}
+                {prep.amountProblem && <Alert tone="warn">{prep.amountProblem}</Alert>}
                 <p className="text-sm text-muted">{t('summaryRaisedBy')}: {prep.raisedByName}</p>
                 {!canPrepare ? (
                   <Alert tone="info">{t('prepareOnlyAccounts')}</Alert>
@@ -84,7 +93,7 @@ export default async function PayoutsPage({ searchParams }: { searchParams: SP }
                     requestId={prep.requestId}
                     requestRef={prep.ref}
                     version={prep.version}
-                    cashAllowed={cashLimit !== null && prep.amountPaise < cashLimit}
+                    cashAllowed={cashLimit !== null && prep.amountProblem === null && prep.amountPaise < cashLimit}
                     cashBlockedText={cashLimit === null ? t('cashLimitUnreadable') : t('cashBlocked', { amount: formatINR(prep.amountPaise), limit: formatINR(cashLimit) })}
                     cashLimitHint={cashLimit === null ? t('cashLimitUnreadable') : t('cashLimitHint', { limit: formatINR(cashLimit) })}
                     cashAccounts={(() => {

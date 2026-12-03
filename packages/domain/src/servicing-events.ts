@@ -140,6 +140,8 @@ export const partReleasePayloadSchema = z.object({
   principalReductionPaise: paiseString,
   keptEligiblePaise: paiseString,
   goldRateIds: z.array(z.uuid()).min(1),
+  /** Final review I-6: the payment made for this release (null: none was needed). Absent on events written before. */
+  paymentId: z.uuid().nullable().optional(),
 }).strict().superRefine((p, ctx) => {
   const kept = new Set(p.keptJewelIds);
   if (p.releasedJewelIds.some((j) => kept.has(j)) || new Set(p.releasedJewelIds).size !== p.releasedJewelIds.length) {
@@ -180,9 +182,19 @@ export const renewalPayloadSchema = z.object({
   principalPaise: positivePaiseString,
   /** IN only (null on OUT): setting servicing.renewal.renewalDayInterest at the time (M-3, TBC). */
   renewalDayInterest: z.enum(RENEWAL_DAY_INTEREST).nullable(),
+  /**
+   * M2 I-18 (IN only): whether the OLD loan's scheme charged the renewal day (its day count: BOTH_DAYS_CHARGED), recorded at
+   * the renewal — a renewal may change the scheme, so the new loan's own day count cannot tell. With OLD_LOAN_ONLY the
+   * new loan's interest starts the next day exactly when the old loan charged the renewal day. Written on every renewal
+   * since the fix; absent only on events written before it (then the new loan's day count stands in, as before).
+   */
+  oldLoanChargedRenewalDay: z.boolean().optional(),
 }).strict().superRefine((p, ctx) => {
   if ((p.direction === 'IN') !== (p.renewalDayInterest !== null)) {
     ctx.addIssue({ code: 'custom', path: ['renewalDayInterest'], message: 'A renewed loan (IN) says whether the renewal day is charged on it too, and only it' });
+  }
+  if (p.direction === 'OUT' && p.oldLoanChargedRenewalDay !== undefined) {
+    ctx.addIssue({ code: 'custom', path: ['oldLoanChargedRenewalDay'], message: 'Only a renewed loan (IN) records whether the old loan charged the renewal day' });
   }
 });
 export type RenewalPayload = z.infer<typeof renewalPayloadSchema>;
@@ -211,6 +223,9 @@ export type ClosureReason = (typeof CLOSURE_REASONS)[number];
 export const closurePayloadSchema = z.object({
   reason: z.enum(CLOSURE_REASONS),
   closingRules: z.enum(CLOSING_RULES),
+  /** Final review I-6: exactly what settled the loan (the slip reads these). Absent on events written before. */
+  paymentIds: z.array(z.uuid()).optional(),
+  adjustmentEventIds: z.array(z.uuid()).optional(),
 }).strict().superRefine((p, ctx) => {
   if (p.reason !== 'RENEWAL' && p.closingRules !== 'APPLY') {
     ctx.addIssue({ code: 'custom', path: ['closingRules'], message: 'A closure or a purchase always follows the closing rules' });
@@ -277,9 +292,17 @@ export const adjustmentInPayloadSchema = z.object({
   /** The gold_purchases row that settles the loan (PURCHASE_SETTLEMENT only). */
   purchaseId: z.uuid().optional(),
   split: splitSchema,
+  /**
+   * M2 I-11: an EMI loan's charges (late / bounce) the customer's credit settles — CUSTOMER_CREDIT on a non-gold loan only
+   * (absent on gold loans: the gold engine has no fee bucket). Not a column (charges are not principal or interest).
+   */
+  feesPaise: paiseString.optional(),
   /** OPENING_CORRECTION only (null otherwise): setting servicing.openingCorrection at the time (I-3, TBC). */
   correctionInterest: z.enum(OPENING_CORRECTION_INTEREST_RULES).nullable(),
 }).strict().superRefine((p, ctx) => {
+  if (p.feesPaise !== undefined && p.reason !== 'CUSTOMER_CREDIT') {
+    ctx.addIssue({ code: 'custom', path: ['feesPaise'], message: 'Only a credit adjustment (of an EMI loan) settles charges' });
+  }
   if ((p.reason === 'CUSTOMER_CREDIT') !== (p.creditEntryId !== null)) {
     ctx.addIssue({ code: 'custom', path: ['creditEntryId'], message: 'A credit adjustment names the credit entry it uses, and only it' });
   }
@@ -289,7 +312,7 @@ export const adjustmentInPayloadSchema = z.object({
   if ((p.reason === 'OPENING_CORRECTION') !== (p.correctionInterest !== null)) {
     ctx.addIssue({ code: 'custom', path: ['correctionInterest'], message: 'An opening-balance correction says how interest on the corrected amount is charged, and only it' });
   }
-  if (sum(p.split.interestPaise, p.split.penalPaise, p.split.principalPaise) === 0n) {
+  if (sum(p.split.interestPaise, p.split.penalPaise, p.split.principalPaise, p.feesPaise ?? '0') === 0n) {
     ctx.addIssue({ code: 'custom', path: ['split'], message: 'An adjustment must move some money' });
   }
 });

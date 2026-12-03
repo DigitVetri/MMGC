@@ -224,7 +224,8 @@
     "cancelReason": "Why it is cancelled",
     "cancel": "Cancel hand-over",
     "cancelConfirm": "Yes, cancel it",
-    "cancelled": "Hand-over cancelled. The lot stays where it was."
+    "cancelled": "Hand-over cancelled. The lot stays where it was.",
+    "partialReturn": "{count, plural, one {# jewel goes} other {# jewels go}} back to the customer; the rest of the lot stays here. Weigh the jewels that STAY with MMGC and compare them with the reference."
   },
   "geo": {
     "label": "Your location",

@@ -18,9 +18,13 @@ export async function PurchaseSettings({ isSet }: { isSet: (key: SettingKey) => 
     const meta: PurchaseSettingMeta = { version: row?.version ?? 0, updatedBy: row?.updatedBy ?? null, updatedAt: row?.updatedAt?.toISOString() ?? null };
     return { value: row?.value ?? null, meta };
   };
+  // Final review P-M19: each setting is named in words (its internal key is never shown to the MD).
+  const LABEL: Partial<Record<SettingKey, string>> = {
+    'purchase.rateBasis': t('rateBasis'), 'purchase.deductions': t('deductions'), 'purchase.shortfall': t('shortfall'), 'purchase.deductionAccounting': t('accounting'),
+  };
   const head = (k: SettingKey) => (
     <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
-      <code className="text-xs">{k}</code>
+      {LABEL[k]}
       {isSet(k) ? <Badge tone="ok">{ts('custody.set')}</Badge> : <Badge tone="warn">{ts('custody.notSet')}</Badge>}
     </p>
   );

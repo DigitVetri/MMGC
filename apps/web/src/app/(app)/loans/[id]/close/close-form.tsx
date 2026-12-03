@@ -8,6 +8,7 @@ import { ConfirmButton } from '@/components/confirm-button';
 import { useFormAction } from '@/components/use-form-action';
 import { IDLE, type ActionState } from '@/lib/action-state';
 import { ReceivingBankField, type BankOption } from '@/components/receiving-bank-field';
+import { ProofField } from '../../../payments/_components/payment-form';
 import { closeLoanAction } from './actions';
 
 export function CloseForm({ loanId, subHead, totalPaise, totalText, canHandBack, banks = [] }: {
@@ -44,10 +45,12 @@ export function CloseForm({ loanId, subHead, totalPaise, totalText, canHandBack,
           </Field>
           {mode !== 'CASH' && (
             <Field label={t('form.reference')} htmlFor="close-ref" hint={t('form.referenceHint')}>
-              <Input id="close-ref" name="reference" autoComplete="off" required maxLength={60} />
+              <Input id="close-ref" name="reference" autoComplete="off" required minLength={6} maxLength={40} />
             </Field>
           )}
           {mode !== 'CASH' && <ReceivingBankField id="close-bank" banks={banks} />}
+          {/* Final review m-C5: the UPI / bank proof travels with the closing payment, as on the payment form. */}
+          {mode !== 'CASH' && <ProofField loanId={loanId} inputId="close-proof" />}
         </div>
       )}
       {nothing && <input type="hidden" name="mode" value="CASH" />}

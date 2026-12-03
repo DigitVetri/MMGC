@@ -6,10 +6,11 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { actionItems, and, eq, type Tx } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { renderClosureSlip, mmgcLogoPng } from '@mmgc/pdf';
-import { ConflictError, ValidationError } from '@mmgc/platform';
+import { ConflictError, ForbiddenError, ValidationError } from '@mmgc/platform';
 import { decideStep } from '@mmgc/workflow';
 import { requests } from '@mmgc/db';
 import { fakePostPaymentInTx } from './test-support/fake-payment';
+import { uploadedPartReleasePhoto } from './test-support/part-release-photo';
 import { bookedLoan, freezeLot, pledgeOut, setupClosingWorld, type ClosingWorld } from './test-support/closing-world';
 
 vi.mock('./payments', async (importOriginal) => ({ ...(await importOriginal<typeof import('./payments')>()), postPaymentInTx: fakePostPaymentInTx }));
@@ -81,7 +82,7 @@ describe('startHandback', () => {
     const [rq] = await t.db.select({ version: requests.version }).from(requests).where(eq(requests.id, requestId));
     await decideStep(t.db, w.oh.actor, { requestId, expectedVersion: rq!.version, decision: 'APPROVE' });
     const done = await completePartRelease(t.db, w.ops.actor, {
-      requestId, expectedRequiredPaise: '5045000', payment: { mode: 'CASH' }, referencePhotoKeys: [`vault/gold-lots/${l.lotId}/part-release/${requestId}/${randomUUID()}.jpg`],
+      requestId, expectedRequiredPaise: '5045000', payment: { mode: 'CASH' }, referencePhotoKeys: [await uploadedPartReleasePhoto(t.db, w.ops.actor, requestId)],
     });
     const v = await handbackView(t.db, w.locker.actor, l.loanId);
     expect(v.readiness).toMatchObject({ kind: 'JEWELS', requestId, jewels: [{ id: l.chainId, lineNo: 1 }] });
@@ -111,7 +112,7 @@ describe('startHandback', () => {
     const items = await t.db.select().from(actionItems).where(and(eq(actionItems.kind, 'closing.pledgeReleaseNeeded'), eq(actionItems.entityId, p.lotId)));
     expect(items).toHaveLength(1);
     // Operations cannot give gold (custody.handover.give).
-    await expect(startHandback(t.db, w.ops.actor, { loanId: a.loanId, witnessStaffId: w.witness.id })).rejects.toThrow();
+    await expect(startHandback(t.db, w.ops.actor, { loanId: a.loanId, witnessStaffId: w.witness.id })).rejects.toBeInstanceOf(ForbiddenError); // P-I11
   });
 });
 
@@ -130,5 +131,37 @@ describe('closure slip data', () => {
     expect(pdf.byteLength).toBeGreaterThan(1000);
     await expect(closingDocumentData(t.db, { kind: 'CLOSURE_SLIP', sourceType: 'loan_event', sourceId: randomUUID(), loanId: l.loanId, createdAt: new Date() }))
       .rejects.toThrow(/not found/);
+  });
+});
+
+describe('final review I-6: the slips add exactly the payments the closure / part release names', () => {
+  const pay = (loanId: string, interest: bigint, principal: bigint) => t.db.transaction((tx) => fakePostPaymentInTx(tx as Tx, w.acc1.actor, {
+    loanId, amountPaise: (interest + principal).toString(), mode: 'CASH', reference: null, proofDocumentId: null, excessChoice: null,
+    expectedSplit: { interestPaise: interest.toString(), penalPaise: '0', principalPaise: principal.toString(), feesPaise: '0', excessPaise: '0' },
+  }));
+  it('a morning payment, then the closing: the closure slip shows only the closing payment and its receipt', async () => {
+    const { quoteClosing } = lending;
+    const l = await bookedLoan(t.db, w, 5);
+    const morning = await pay(l.loanId, 45_000n, 500_000n);
+    const q = await quoteClosing(t.db, w.ops.actor, { loanId: l.loanId });
+    const r = await closeLoan(t.db, w.ops.actor, { loanId: l.loanId, expectedTotalPaise: q.totalPaise.toString(), mode: 'CASH' });
+    const d = await closingDocumentData(t.db, { kind: 'CLOSURE_SLIP', sourceType: 'loan_event', sourceId: r.closureEventId, loanId: l.loanId, createdAt: new Date() });
+    expect(d.amountSettledPaise).toBe(q.totalPaise);
+    expect(d.receiptNos).toHaveLength(1);
+    expect(d.receiptNos).not.toContain(morning.receiptNo);
+  });
+  it('a ₹0 part release after a same-day payment: no payment is printed as paid for the release', async () => {
+    const l = await bookedLoan(t.db, w, 5);
+    await pay(l.loanId, 45_000n, 3_000_000n); // principal ₹60,000: the chain kept covers it, releasing the ring needs ₹0
+    const { requestId } = await requestPartRelease(t.db, w.ops.actor, { loanId: l.loanId, jewelIds: [l.ringId], expectedRequiredPaise: '0' });
+    const [rq] = await t.db.select({ version: requests.version }).from(requests).where(eq(requests.id, requestId));
+    await decideStep(t.db, w.oh.actor, { requestId, expectedVersion: rq!.version, decision: 'APPROVE' });
+    const done = await completePartRelease(t.db, w.ops.actor, {
+      requestId, expectedRequiredPaise: '0', payment: null, referencePhotoKeys: [await uploadedPartReleasePhoto(t.db, w.ops.actor, requestId)],
+    });
+    expect(done.paymentId).toBeNull();
+    const slip = await closingDocumentData(t.db, { kind: 'PART_RELEASE_SLIP', sourceType: 'loan_event', sourceId: done.partReleaseEventId, loanId: l.loanId, createdAt: new Date() });
+    expect(slip.amountSettledPaise).toBe(0n);
+    expect(slip.receiptNos).toEqual([]);
   });
 });

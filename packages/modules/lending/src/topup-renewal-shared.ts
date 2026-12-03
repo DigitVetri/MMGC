@@ -3,7 +3,7 @@
 // latest approved gold rate within appraisal.maxRateAgeDays, the engine's refusals as plain messages (AM-15), and what
 // the ledger already holds as the loan's interest / penal receivable (for the difference posting, 3a M-7).
 import {
-  and, asc, concerns, customers, desc, eq, goldRates, inArray, isNull, jewels, ledgerAccounts, ledgerEntries, loanEvents, loans, lte, requests,
+  actionItems, and, asc, concerns, customers, desc, eq, goldRates, inArray, isNull, jewels, ledgerAccounts, ledgerEntries, loanEvents, loans, lte, requests,
   schemeVersions, schemes, sql, type DbOrTx,
 } from '@mmgc/db';
 import {
@@ -15,6 +15,7 @@ import {
   NotFoundError, SettingNotSetError, ValidationError, assertCan, branchScope, getRequiredSetting, type Actor, type Permission,
 } from '@mmgc/platform';
 import { approvedGoldRatesOn, dayLabel } from './appraisal';
+import { SERVICING_MESSAGES, openingBalancePosted } from './servicing-state';
 
 /** A gold loan as top-up and renewal read it (the customer's branch is the loan's branch). */
 export interface ServicedLoan {
@@ -27,6 +28,8 @@ export interface ServicedLoan {
   branchId: string;
   concernId: string;
   concernCode: string;
+  /** M2 I-15: whether the loan's concern still lends (G-1: no new lending under a switched-off concern). */
+  concernActive: boolean;
   subHead: string;
   status: 'OPEN' | 'REVIEW' | 'CLOSED';
   source: 'NATIVE' | 'IMPORT';
@@ -48,17 +51,18 @@ export async function loadServicedLoan(
 ): Promise<ServicedLoan> {
   assertCan(actor, permission);
   const scope = branchScope(actor, permission);
-  const q = db.select({ l: loans, c: { name: customers.fullName, cid: customers.cid, branchId: customers.branchId, language: customers.preferredLanguage, optIn: customers.marketingOptIn }, concernCode: concerns.code })
+  const q = db.select({ l: loans, c: { name: customers.fullName, cid: customers.cid, branchId: customers.branchId, language: customers.preferredLanguage, optIn: customers.marketingOptIn }, concernCode: concerns.code, concernActive: concerns.active })
     .from(loans).innerJoin(customers, eq(customers.id, loans.customerId)).innerJoin(concerns, eq(concerns.id, loans.concernId))
     .where(and(eq(loans.id, loanId), scope ? eq(customers.branchId, scope) : undefined));
   const [row] = opts.lock ? await q.for('update', { of: loans }) : await q;
   if (!row || row.l.type !== 'GOLD') throw new NotFoundError(NOT_FOUND);
   assertCan(actor, permission, { branchId: row.c.branchId });
-  return withSchemeAndEvents(db, row.l, { ...row.c, concernCode: row.concernCode });
+  return withSchemeAndEvents(db, row.l, { ...row.c, concernCode: row.concernCode, concernActive: row.concernActive });
 }
 
 async function withSchemeAndEvents(
-  db: DbOrTx, l: typeof loans.$inferSelect, c: { name: string; cid: string; branchId: string; language: string; optIn: boolean; concernCode: string },
+  db: DbOrTx, l: typeof loans.$inferSelect,
+  c: { name: string; cid: string; branchId: string; language: string; optIn: boolean; concernCode: string; concernActive: boolean },
 ): Promise<ServicedLoan> {
   let scheme: ServicedLoan['scheme'] = null;
   if (l.schemeId && l.schemeVersion !== null) {
@@ -80,14 +84,23 @@ async function withSchemeAndEvents(
   }).from(loanEvents).where(eq(loanEvents.loanId, l.id)).orderBy(asc(loanEvents.seq));
   return {
     id: l.id, customerId: l.customerId, customerName: c.name, customerCid: c.cid, customerLanguage: c.language, marketingOptIn: c.optIn,
-    branchId: c.branchId, concernId: l.concernId, concernCode: c.concernCode, subHead: l.subHead, status: l.status, source: l.source,
-    loanDate: l.loanDate, openingAnchor: (l.openingAnchor as OpeningAnchor | null) ?? null, goldLotId: l.goldLotId, scheme, events,
+    branchId: c.branchId, concernId: l.concernId, concernCode: c.concernCode, concernActive: c.concernActive, subHead: l.subHead, status: l.status, source: l.source,
+    // M2 I-13 / C-8: the stored anchor is the MD's choice ('AS_OF_DATE' | 'ORIGINAL_LOAN_DATE'); the engine takes its own
+    // shape (with the original loan date) — the raw string was passed before, so an imported loan's figures were wrong.
+    loanDate: l.loanDate, openingAnchor: anchorOf(l.openingAnchor, l.loanDate), goldLotId: l.goldLotId, scheme, events,
   };
+}
+
+/** The engine's opening anchor of an imported loan from the stored choice (null while not chosen). */
+export function anchorOf(stored: string | null, loanDate: string | null): OpeningAnchor | null {
+  if (stored === 'AS_OF_DATE') return { kind: 'AS_OF_DATE' };
+  if (stored === 'ORIGINAL_LOAN_DATE') return { kind: 'ORIGINAL_LOAN_DATE', loanDate: loanDate ?? '' };
+  return null;
 }
 
 /** Every open native-or-assigned gold loan with a gold lot, in `branchId` (null = all branches) — the lists' candidates. */
 export async function openGoldLoansWithLot(db: DbOrTx, branchId: string | null): Promise<ServicedLoan[]> {
-  const rows = await db.select({ l: loans, c: { name: customers.fullName, cid: customers.cid, branchId: customers.branchId, language: customers.preferredLanguage, optIn: customers.marketingOptIn }, concernCode: concerns.code })
+  const rows = await db.select({ l: loans, c: { name: customers.fullName, cid: customers.cid, branchId: customers.branchId, language: customers.preferredLanguage, optIn: customers.marketingOptIn }, concernCode: concerns.code, concernActive: concerns.active })
     .from(loans).innerJoin(customers, eq(customers.id, loans.customerId)).innerJoin(concerns, eq(concerns.id, loans.concernId))
     .where(and(eq(loans.type, 'GOLD'), eq(loans.status, 'OPEN'), sql`${loans.goldLotId} IS NOT NULL`, sql`${loans.schemeId} IS NOT NULL`,
       branchId ? eq(customers.branchId, branchId) : undefined))
@@ -95,12 +108,22 @@ export async function openGoldLoansWithLot(db: DbOrTx, branchId: string | null):
   const out: ServicedLoan[] = [];
   for (const r of rows) {
     try {
-      out.push(await withSchemeAndEvents(db, r.l, { ...r.c, concernCode: r.concernCode }));
+      out.push(await withSchemeAndEvents(db, r.l, { ...r.c, concernCode: r.concernCode, concernActive: r.concernActive }));
     } catch (e) {
       if (!(e instanceof ValidationError)) throw e; // an unreadable scheme is left out of a list, never shown as ₹0
     }
   }
   return out;
+}
+
+/**
+ * What a top-up or a renewal (both lend on the loan) needs before any figure is worked out: M2 I-15 the loan's concern
+ * still lends (G-1, as booking re-checks); M2 C-8 an imported loan's opening balance is in the ledger (else the opening
+ * interest would be recognised as income here and posted again by the opening run — payments refuse it the same way).
+ */
+export async function assertLendable(db: DbOrTx, loan: ServicedLoan): Promise<void> {
+  if (!loan.concernActive) throw new ValidationError('This loan’s concern has been switched off, so nothing more can be lent on it.');
+  if (loan.source === 'IMPORT' && !(await openingBalancePosted(db, loan.id))) throw new ValidationError(SERVICING_MESSAGES.openingNotPosted);
 }
 
 /** The scheme the engine charges the loan by; refuses a loan with none (an imported loan before its scheme is assigned). */
@@ -246,4 +269,15 @@ export async function servicingRequestForEdit(db: DbOrTx, actor: Actor, requestI
   const scope = branchScope(actor, permission);
   if (!r || r.type !== type || !r.loanId || (scope && r.branchId !== scope)) throw new NotFoundError('This request was not found.');
   return { ...r, loanId: r.loanId, mine: r.raisedBy === actor.staffId };
+}
+
+/** One offer per loan per month at most (operational placeholder, not a money rule): `renewal.topUpOffer:<loanId>:<YYYY-MM>`. */
+export const topUpOfferKeyPrefix = (loanId: string) => `renewal.topUpOffer:${loanId}:`;
+
+/** m-B1: closes every open top-up offer of a loan (closed, renewed, topped up, or no longer eligible). */
+export async function closeTopUpOffers(db: DbOrTx, loanId: string, doneBy: string | null): Promise<number> {
+  const r = await db.update(actionItems).set({ doneAt: sql`now()`, doneBy })
+    .where(and(eq(actionItems.kind, 'renewal.topUpOffer'), isNull(actionItems.doneAt), sql`${actionItems.dedupeKey} LIKE ${`${topUpOfferKeyPrefix(loanId)}%`}`))
+    .returning({ id: actionItems.id });
+  return r.length;
 }

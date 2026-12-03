@@ -54,7 +54,9 @@ export function OverdueList({ rows }: { rows: OverdueRowView[] }) {
     },
     { id: 'count', accessorKey: 'overdueInstalments', header: t('emi.overdue.count'), meta: { label: t('emi.overdue.count'), align: 'right' } },
     {
-      id: 'amount', accessorFn: (r) => Number(r.overduePaise), header: t('emi.overdue.amount'), meta: { label: t('emi.overdue.amount'), align: 'right' },
+      // M2 m-E4: money is sorted as bigint paise, never a float.
+      id: 'amount', accessorFn: (r) => r.overduePaise, header: t('emi.overdue.amount'), meta: { label: t('emi.overdue.amount'), align: 'right' },
+      sortingFn: (a, b) => { const x = a.original.overduePaise; const y = b.original.overduePaise; return x < y ? -1 : x > y ? 1 : 0; },
       cell: ({ row }) => <Money paise={row.original.overduePaise} display="always" />,
     },
   ], [t]);

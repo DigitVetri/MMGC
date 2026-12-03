@@ -163,6 +163,23 @@ describe('foreclosureQuote (worked examples per option)', () => {
     expect([q1.chargePaise, q1.feesPaise, q1.totalPaise]).toEqual([0n, 50_000n + q0.chargePaise, q0.totalPaise]);
   });
 
+  it('C-5: on or after the last EMI date nothing is closed early — no foreclosure charge, and allowedAfterInstalments does not apply', () => {
+    // 12 EMIs, the last due 15 Jan 2027; only EMI 1 paid; 20 Jan 2027 (past maturity, in arrears). The amount to close is
+    // what is unpaid of the schedule (+ late charges), never a foreclosure charge, and it is allowed whatever was paid.
+    const c = config({ foreclosure: { allowedAfterInstalments: 6, charge: { kind: 'PERCENT_OF_OUTSTANDING', bps: 200 }, interest: 'TO_NEXT_EMI_DATE' } });
+    const s = schedule(c);
+    const d = emiDues(s, [EMI1], [], '2027-01-20', c);
+    const q = foreclosureQuote(s, [EMI1], [], '2027-01-20', c);
+    expect([q.allowed, q.refusal, q.chargePaise]).toEqual([true, null, 0n]);
+    expect(q.totalPaise).toBe(d.principalOutstandingPaise + d.interestDuePaise + d.feesPaise);
+    // On the last EMI date itself (15 Jan 2027) too.
+    const last = foreclosureQuote(s, [EMI1], [], s.at(-1)!.dueDate, c);
+    expect([last.allowed, last.chargePaise]).toEqual([true, 0n]);
+    // The day before the last EMI date it is still a foreclosure (charged, and the instalment rule applies).
+    const before = foreclosureQuote(s, [EMI1], [], '2027-01-14', c);
+    expect([before.allowed, before.chargePaise > 0n]).toEqual([false, true]);
+  });
+
   it('paying the quote leaves nothing: dues 0 and no principal', () => {
     const q = foreclosureQuote(schedule(), [EMI1], [], '2026-03-20', config());
     const charge: EmiFeeChargeLike = { date: '2026-03-20', feeKind: 'FORECLOSURE', amountPaise: q.chargePaise };

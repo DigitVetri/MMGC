@@ -3,7 +3,9 @@
 // with parseInput; functions that compose into one business transaction take Tx. I6: callers run them inside
 // gatedAction's transaction; S3 / PDFs only through the document_jobs outbox.
 import { z } from 'zod';
-import { customerEvents, customers, documentJobs, eq, ledgerAccounts, loanEvents, loans, requests, type DbOrTx, type Tx } from '@mmgc/db';
+import {
+  actionItems, and, customerEvents, customers, documentJobs, eq, isNull, ledgerAccounts, loanEvents, requests, type DbOrTx, type Tx,
+} from '@mmgc/db';
 import {
   eligibilityForSchemes, eventColumnsFor, formatINR, interestToRecognise, paiseString, positivePaiseString, servicingDues,
   todayIST, topUpEligibility, topUpPayloadSchema, topUpRequestDataSchema, valueGold, type TopUpRefusal, type TopUpRequestData,
@@ -11,13 +13,13 @@ import {
 import { ensureServicingAccounts, post, postInterestRecognition, postTopUp } from '@mmgc/ledger';
 import { NO_FINAL_TOPUP_ADDENDUM_MESSAGE, topUpAddendumTemplate } from '@mmgc/pdf';
 import {
-  ConflictError, NotFoundError, StaleEditError, ValidationError, assertCan, branchScope, completeActionItemsByDedupeKey, createActionItem, getRequiredSetting,
-  getSetting, getSettingStrict, parseInput, recordAudit, toAuditJson, type Actor,
+  ConflictError, NotFoundError, StaleEditError, ValidationError, assertCan, branchScope, createActionItem, getRequiredSetting,
+  SettingUnreadableError, getSetting, getSettingStrict, parseInput, recordAudit, toAuditJson, type Actor,
 } from '@mmgc/platform';
 import { raiseRequest, resubmitRequest } from '@mmgc/workflow';
 import {
-  engineOptions, fromEngine, loadServicedLoan, loanGold, loanReceivables, nextSeq, openGoldLoansWithLot, pinnedCandidate,
-  pinnedScheme, requireLatestRates, type ServicedLoan,
+  assertLendable, closeTopUpOffers, engineOptions, fromEngine, loadServicedLoan, loanGold, loanReceivables, nextSeq, openGoldLoansWithLot, pinnedCandidate,
+  pinnedScheme, requireLatestRates, topUpOfferKeyPrefix, type ServicedLoan,
 } from './topup-renewal-shared';
 import type { PayoutCompletion, PayoutCompletionInput, PayoutTerms, RequestRecord, TopUpEligibleRow, TopUpQuote } from './types-3b';
 
@@ -52,7 +54,10 @@ const refusalText = (reasons: readonly string[]) => reasons.map((r) => TOP_UP_RE
  * one derivation). `rules` is servicing.topUp (null while unset). Throws ValidationError for what makes a quote
  * impossible (no scheme / lot / jewels / current rate; a scheme rule the engine needs).
  */
-async function computeTopUp(db: DbOrTx, loan: ServicedLoan, asOf: string, requestedPaise: bigint | null): Promise<TopUpQuote> {
+async function computeTopUp(
+  db: DbOrTx, loan: ServicedLoan, asOf: string, requestedPaise: bigint | null, settings?: { rules: TopUpQuote['rules'] },
+): Promise<TopUpQuote> {
+  await assertLendable(db, loan); // M2 I-15 concern still lends; M2 C-8 an imported loan's opening balance is posted
   const scheme = pinnedScheme(loan);
   const gold = await loanGold(db, loan);
   const rates = await requireLatestRates(db, gold.jewels.map((j) => j.purityPpt), asOf);
@@ -64,7 +69,7 @@ async function computeTopUp(db: DbOrTx, loan: ServicedLoan, asOf: string, reques
     dues: { principalPaise: dues.principalPaise, interestDuePaise: dues.interestDuePaise, penalDuePaise: dues.penalDuePaise, closed: dues.detail.closedOn !== null },
     requestedPaise,
   });
-  const rules = await getSettingStrict(db, 'servicing.topUp');
+  const rules = settings ? settings.rules : await getSettingStrict(db, 'servicing.topUp');
   return {
     loanId: loan.id, subHead: loan.subHead, asOf, rateDate: rates.rateDate, goldRateIds: valuation.byPurity.map((p) => p.goldRateId),
     eligible: e.eligible, reasons: e.reasons, eligibleTotalPaise: e.eligibleTotalPaise, maxTopUpPaise: e.maxTopUpPaise, topUpPaise: e.topUpPaise,
@@ -103,15 +108,22 @@ export async function listTopUpEligible(db: DbOrTx, actor: Actor, query: { page?
 
 /** Every listed loan of a branch (null = all) with its quote — shared by the list and the worker's offers. */
 async function eligibleRows(db: DbOrTx, branchId: string | null, today: string): Promise<{ row: TopUpEligibleRow; loan: ServicedLoan }[]> {
+  // m-B4: the settings are read once for the whole list (not per loan); one loan that cannot be quoted never fails it.
   const min = BigInt(await getSetting(db, 'servicing.topUpListMinPaise'));
+  let rules: TopUpQuote['rules'] = null;
+  try {
+    rules = await getSettingStrict(db, 'servicing.topUp');
+  } catch (e) {
+    if (!(e instanceof SettingUnreadableError)) throw e; // unreadable: the list still shows what can be lent (rules null)
+  }
   const out: { row: TopUpEligibleRow; loan: ServicedLoan }[] = [];
   for (const loan of await openGoldLoansWithLot(db, branchId)) {
     let q: TopUpQuote;
     try {
-      q = await computeTopUp(db, loan, today, null);
+      q = await computeTopUp(db, loan, today, null, { rules });
     } catch (e) {
-      if (e instanceof ValidationError) continue;
-      throw e;
+      if (!(e instanceof ValidationError)) console.error('[top-up list] loan skipped', { name: e instanceof Error ? e.name : typeof e });
+      continue;
     }
     if (!q.eligible || q.maxTopUpPaise < min) continue;
     out.push({ loan, row: { loanId: loan.id, subHead: loan.subHead, customerCid: loan.customerCid, customerName: loan.customerName, maxTopUpPaise: q.maxTopUpPaise, rateDate: q.rateDate } });
@@ -183,17 +195,46 @@ function requestData(r: RequestRecord): TopUpRequestData {
   return d.data;
 }
 
-/** preparePayout for a LOAN_TOPUP: the net payout (top-up − interest deducted) on the loan. */
+/**
+ * The approved top-up re-checked on `asOf` (M2 C-7: at PREPARE, before the money leaves, and again at CHECK): the loan
+ * open; the gold still allows the top-up at the latest approved rate; the dues still cover what the approval takes from
+ * it — a payment since the approval would make the top-up settle interest that was already paid: refused. Interest
+ * charged since the approval stays due on the loan.
+ */
+async function assertApprovedTopUpStands(tx: DbOrTx, loan: ServicedLoan, d: TopUpRequestData, asOf: string): Promise<TopUpQuote> {
+  if (loan.status !== 'OPEN') throw new ValidationError(`This loan is no longer open. ${CANNOT_PAY_WAY_OUT}`);
+  let now: TopUpQuote;
+  try {
+    now = await computeTopUp(tx, loan, asOf, BigInt(d.amountPaise));
+  } catch (e) {
+    if (e instanceof ValidationError) throw new ValidationError(`${e.message} ${CANNOT_PAY_WAY_OUT}`);
+    throw e;
+  }
+  if (now.reasons.some((x) => x === 'LOAN_CLOSED' || x === 'SCHEME_NOT_ELIGIBLE' || x === 'NO_HEADROOM' || x === 'ABOVE_MAXIMUM')) {
+    throw new ValidationError(`${refusalText(now.reasons.filter((x) => x !== 'DUES_NOT_COVERED'))} ${CANNOT_PAY_WAY_OUT}`);
+  }
+  if (now.settleInterestPaise < BigInt(d.settleInterestPaise) || now.settlePenalPaise < BigInt(d.settlePenalPaise)) {
+    throw new ValidationError(`A payment was taken on this loan after the top-up was approved, so the interest to take from it has changed. ${CANNOT_PAY_WAY_OUT}`);
+  }
+  return now;
+}
+
+/**
+ * preparePayout for a LOAN_TOPUP: the net payout (top-up − interest deducted) on the loan. M2 C-7: the money leaves at
+ * prepare, so the approved top-up is re-checked here, under the loan's row lock (request → loan, AM-6), exactly as at
+ * the check; while the payout is PREPARED, payments, closing, part release and renewal of the loan are refused
+ * (assertNoTopUpPayoutInFlight), so the check books on the figures the money was sent on.
+ */
 export async function topUpPayoutTerms(tx: Tx, actor: Actor, request: RequestRecord): Promise<PayoutTerms> {
   const d = requestData(request);
-  const [l] = await tx.select({ concernId: loans.concernId, status: loans.status }).from(loans).where(eq(loans.id, d.loanId));
-  if (!l) throw new NotFoundError('This loan was not found.');
-  if (l.status !== 'OPEN') throw new ValidationError('This loan is no longer open, so the top-up cannot be paid out.');
   assertCan(actor, 'payout.prepare', { branchId: request.branchId });
+  const loan = await loadServicedLoan(tx, actor, 'payout.prepare', d.loanId, { lock: true });
+  if (loan.status !== 'OPEN') throw new ValidationError('This loan is no longer open, so the top-up cannot be paid out.');
   // Decision Q4 pattern: no money leaves for a top-up whose addendum cannot be printed.
   const [c] = await tx.select({ language: customers.preferredLanguage }).from(customers).where(eq(customers.id, request.customerId));
   if (!(await topUpAddendumTemplate(tx, c?.language ?? 'en'))) throw new ValidationError(NO_FINAL_TOPUP_ADDENDUM_MESSAGE);
-  return { amountPaise: BigInt(d.netPayoutPaise), loanId: d.loanId, concernId: l.concernId };
+  await assertApprovedTopUpStands(tx, loan, d, todayIST());
+  return { amountPaise: BigInt(d.netPayoutPaise), loanId: d.loanId, concernId: loan.concernId };
 }
 
 /**
@@ -214,19 +255,11 @@ export async function completeTopUp(tx: Tx, actor: Actor, input: PayoutCompletio
     throw new ValidationError(`The payout amount does not match the approved top-up. ${CANNOT_PAY_WAY_OUT}`);
   }
   const loan = await loadServicedLoan(tx, actor, 'payout.check', d.loanId, { lock: true });
-  if (loan.status !== 'OPEN') throw new ValidationError(`This loan is no longer open. ${CANNOT_PAY_WAY_OUT}`);
   const amount = BigInt(d.amountPaise);
   const settled = { interestPaise: BigInt(d.settleInterestPaise), penalPaise: BigInt(d.settlePenalPaise) };
-  // Re-checked on the payout date: the gold still allows this top-up at the latest approved rate.
-  const now = await computeTopUp(tx, loan, businessDate, amount);
-  if (now.reasons.some((x) => x === 'LOAN_CLOSED' || x === 'SCHEME_NOT_ELIGIBLE' || x === 'NO_HEADROOM' || x === 'ABOVE_MAXIMUM')) {
-    throw new ValidationError(`${refusalText(now.reasons.filter((x) => x !== 'DUES_NOT_COVERED'))} ${CANNOT_PAY_WAY_OUT}`);
-  }
-  // The approval took the dues of its date from the top-up; interest charged since stays due on the loan. A payment since
-  // the approval would make the top-up settle interest that was already paid: refused.
-  if (now.settleInterestPaise < settled.interestPaise || now.settlePenalPaise < settled.penalPaise) {
-    throw new ValidationError(`A payment was taken on this loan after the top-up was approved, so the interest to take from it has changed. ${CANNOT_PAY_WAY_OUT}`);
-  }
+  // Re-checked on the payout date (as at prepare): loan open, the gold still allows it, no payment since the approval.
+  // m-B2: the gold rates the check re-validated at (the payout day's) are the ones recorded on the TOP_UP and its addendum.
+  const checkedAt = await assertApprovedTopUpStands(tx, loan, d, businessDate);
   const scheme = pinnedScheme(loan);
   const ctx = { loanId: loan.id, subHead: loan.subHead, concernId: loan.concernId, concernCode: loan.concernCode, loanType: 'GOLD' as const, branchId: r.branchId, businessDate };
   await ensureServicingAccounts(tx, { concernId: loan.concernId, concernCode: loan.concernCode, loanType: 'GOLD' });
@@ -243,7 +276,7 @@ export async function completeTopUp(tx: Tx, actor: Actor, input: PayoutCompletio
   // 2. The TOP_UP event (the engine's payload; columns = eventColumnsFor).
   const payload = topUpPayloadSchema.parse({
     requestId: r.id, amountPaise: amount.toString(), settled: { interestPaise: d.settleInterestPaise, penalPaise: d.settlePenalPaise },
-    netPayoutPaise: d.netPayoutPaise, goldRateIds: d.goldRateIds, rules: d.rules,
+    netPayoutPaise: d.netPayoutPaise, goldRateIds: checkedAt.goldRateIds, rules: d.rules,
   });
   const cols = eventColumnsFor('TOP_UP', payload);
   const [ev] = await tx.insert(loanEvents).values({
@@ -266,12 +299,13 @@ export async function completeTopUp(tx: Tx, actor: Actor, input: PayoutCompletio
   const [job] = await tx.insert(documentJobs).values({
     kind: 'TOPUP_ADDENDUM', sourceType: 'loan_event', sourceId: ev!.id, loanId: loan.id, customerId: loan.customerId,
   }).returning({ id: documentJobs.id });
-  await completeActionItemsByDedupeKey(tx, topUpOfferKeyPrefix(loan.id) + monthOf(businessDate), actor.staffId);
+  await closeTopUpOffers(tx, loan.id, actor.staffId); // m-B1: every open offer of the loan (any month)
   await recordAudit(tx, {
     actorStaffId: actor.staffId, action: 'loan.topped_up', entityType: 'loan', entityId: loan.id,
     after: {
       subHead: loan.subHead, requestId: r.id, ref: r.ref, payoutId: p.id, topUpPaise: amount, settledInterestPaise: settled.interestPaise,
-      settledPenalPaise: settled.penalPaise, netPayoutPaise: BigInt(d.netPayoutPaise), rules: d.rules, goldRateIds: d.goldRateIds,
+      settledPenalPaise: settled.penalPaise, netPayoutPaise: BigInt(d.netPayoutPaise), rules: d.rules, goldRateIds: checkedAt.goldRateIds,
+      approvedGoldRateIds: d.goldRateIds, rateDate: checkedAt.rateDate,
       topUpEventId: ev!.id, ledgerTransactionId: posted.transactionId, recognitionTransactionIds: recognitionIds, documentJobId: job!.id, businessDate,
     },
     ip: actor.ip,
@@ -281,23 +315,33 @@ export async function completeTopUp(tx: Tx, actor: Actor, input: PayoutCompletio
 
 // ---------------------------------------------------------------- top-up offers (opt-in customers only)
 
-/** One offer per loan per month at most (operational placeholder, not a money rule): `renewal.topUpOffer:<loanId>:<YYYY-MM>`. */
-export const topUpOfferKeyPrefix = (loanId: string) => `renewal.topUpOffer:${loanId}:`;
+export { closeTopUpOffers, topUpOfferKeyPrefix } from './topup-renewal-shared';
 const monthOf = (iso: string) => iso.slice(0, 7);
 
 /**
  * Raises a `renewal.topUpOffer` My-actions item (Operations of the loan's branch) for each listed loan whose customer opted in
- * to offers (Stage 2 marketing opt-in) — no message is sent by 3b. Idempotent per loan and month.
+ * to offers (Stage 2 marketing opt-in) — no message is sent by 3b. Once per loan and month: I-16 an offer done (or
+ * dismissed) this month is not raised again the next morning. m-B1: offers of loans no longer listed are closed.
  */
 export async function raiseTopUpOffers(db: DbOrTx, today: string): Promise<number> {
   let raised = 0;
+  const listed = new Set<string>();
   for (const { row, loan } of await eligibleRows(db, null, today)) {
     if (!loan.marketingOptIn) continue;
+    listed.add(loan.id);
+    const dedupeKey = topUpOfferKeyPrefix(loan.id) + monthOf(today);
+    const [seen] = await db.select({ id: actionItems.id }).from(actionItems).where(eq(actionItems.dedupeKey, dedupeKey)).limit(1);
+    if (seen) continue; // open, done or dismissed this month: never raised twice (I-16)
     const item = await createActionItem(db, {
       kind: 'renewal.topUpOffer', assigneeRole: 'OPERATIONS', branchId: loan.branchId, entityType: 'loan', entityId: loan.id, href: `/loans/${loan.id}/top-up`,
-      params: { customer: loan.customerName, subHead: loan.subHead, amount: formatINR(row.maxTopUpPaise) }, dedupeKey: topUpOfferKeyPrefix(loan.id) + monthOf(today),
+      params: { customer: loan.customerName, subHead: loan.subHead, amount: formatINR(row.maxTopUpPaise) }, dedupeKey,
     });
     if (item) raised += 1;
+  }
+  const open = await db.select({ key: actionItems.dedupeKey }).from(actionItems).where(and(eq(actionItems.kind, 'renewal.topUpOffer'), isNull(actionItems.doneAt)));
+  for (const o of open) {
+    const loanId = o.key?.split(':')[1];
+    if (loanId && !listed.has(loanId)) await closeTopUpOffers(db, loanId, null);
   }
   return raised;
 }

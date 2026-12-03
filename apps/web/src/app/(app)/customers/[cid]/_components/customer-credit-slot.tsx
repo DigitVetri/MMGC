@@ -6,6 +6,7 @@ import { can, type Actor } from '@mmgc/platform';
 import { Badge, Card, CardBody, Field, Input, Money, Select, Textarea } from '@mmgc/ui';
 import { getDb } from '@/server/db';
 import { ActionForm } from '../../../payments/_components/action-form';
+import { WithdrawApprovalForm } from '../../../approvals/withdraw-approval-form';
 import { applyAdjustmentAction, requestAdjustmentAction, requestRefundAction } from '../../../payments/actions';
 
 export async function CustomerCreditSlot({ customerId, actor }: { customerId: string; actor: Actor }) {
@@ -43,7 +44,11 @@ export async function CustomerCreditSlot({ customerId, actor }: { customerId: st
                   <Money paise={r.amountPaise} />
                 </p>
                 {r.type === 'CREDIT_ADJUSTMENT' && r.status === 'COMPLETED' && (
-                  <ActionForm action={applyAdjustmentAction} submitLabel={t('apply')} confirm={{ confirmLabel: t('applyConfirm') }} hidden={{ requestId: r.id, cid }} />
+                  <>
+                    <ActionForm action={applyAdjustmentAction} submitLabel={t('apply')} confirm={{ confirmLabel: t('applyConfirm') }} hidden={{ requestId: r.id, cid }} resetKey={r.id} />
+                    {/* Final review P-I3: an approved adjustment that can no longer be applied is withdrawn here. */}
+                    <WithdrawApprovalForm requestId={r.id} refText={r.ref} back={`/customers/${cid}`} />
+                  </>
                 )}
               </li>
             ))}

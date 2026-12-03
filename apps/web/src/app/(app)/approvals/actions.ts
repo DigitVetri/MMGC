@@ -3,7 +3,7 @@ import { revalidatePath } from 'next/cache';
 import { getTranslations } from 'next-intl/server';
 import { goldLoanRequestDataSchema } from '@mmgc/domain';
 import { ValidationError } from '@mmgc/platform';
-import { cancelGoldLoanRequest, closeGoldLoanRequest, resubmitGoldLoanRequest } from '@mmgc/lending';
+import { cancelGoldLoanRequest, closeGoldLoanRequest, closePurchaseRequest, resubmitGoldLoanRequest } from '@mmgc/lending';
 import { cancelRequest, closeRequest, decideStep, getRequest, reassignRequest, requestTypeEntry, resubmitRequest } from '@mmgc/workflow';
 import type { ActionState } from '@/lib/action-state';
 import { gatedAction, int, str } from '@/server/action';
@@ -51,7 +51,8 @@ export async function cancelAction(_p: ActionState, fd: FormData): Promise<Actio
 
 /**
  * Product owner, 30 Nov (Q1): an OH or MD who did not raise it closes an approved request before its payout. A gold
- * loan goes through closeGoldLoanRequest, so its appraisal is freed in the same transaction.
+ * loan goes through closeGoldLoanRequest, so its appraisal is freed in the same transaction; a gold purchase through
+ * closePurchaseRequest, so the purchase is cancelled with it.
  */
 export async function closeAction(_p: ActionState, fd: FormData): Promise<ActionState> {
   return gatedAction({ permission: 'requests.close', idempotency: { form: fd, action: 'requests.close' } }, async (user, db) => {
@@ -59,6 +60,8 @@ export async function closeAction(_p: ActionState, fd: FormData): Promise<Action
     const input = { requestId: str(fd, 'requestId'), expectedVersion: int(fd, 'expectedVersion'), reason: str(fd, 'reason') };
     const r = await getRequest(db, user.actor, input.requestId);
     if (r.type === 'GOLD_LOAN') await closeGoldLoanRequest(db, user.actor, input);
+    // Final review m-D4: a gold purchase is cancelled (its appraisal freed) with its request.
+    else if (r.type === 'GOLD_PURCHASE') await closePurchaseRequest(db, user.actor, input);
     else await closeRequest(db, user.actor, input);
     revalidatePath('/approvals');
     return { message: t('done') };

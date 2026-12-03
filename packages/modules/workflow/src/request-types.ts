@@ -181,6 +181,23 @@ export const REQUEST_TYPE_REGISTRY: Record<RequestType, RequestTypeEntry> = {
 };
 
 /** The registry entry of a request type (ValidationError for a type the registry does not know). */
+/**
+ * Final review P-I2: where the raiser carries out an approved SERVICE-completed request (the My-actions link). The type's
+ * own screen when it has one, else the request on the Approvals screen.
+ */
+export function completeHrefFor(type: string, r: { id: string; loanId: string | null; data: unknown }): string {
+  const d = (r.data ?? {}) as { paymentId?: unknown };
+  switch (type) {
+    case 'LOAN_PART_RELEASE': return r.loanId ? `/loans/${r.loanId}/part-release` : requestHref(r.id);
+    case 'LOAN_RENEWAL': return r.loanId ? `/loans/${r.loanId}/renew` : requestHref(r.id);
+    case 'PAYMENT_REVERSAL': return typeof d.paymentId === 'string' ? `/payments/${d.paymentId}` : requestHref(r.id);
+    case 'OPENING_CORRECTION': return r.loanId ? `/loans/${r.loanId}#payment` : requestHref(r.id);
+    case 'CREDIT_ADJUSTMENT': return r.loanId ? `/loans/${r.loanId}` : requestHref(r.id);
+    case 'IMPORTED_SCHEME_ASSIGN': return `/admin/imported-loans?request=${r.id}`;
+    default: return requestHref(r.id);
+  }
+}
+
 export function requestTypeEntry(type: string): RequestTypeEntry {
   if (!(REQUEST_TYPES as readonly string[]).includes(type)) throw new ValidationError('This type of request is not supported.');
   return REQUEST_TYPE_REGISTRY[type as RequestType];
