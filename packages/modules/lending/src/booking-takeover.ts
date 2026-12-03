@@ -11,9 +11,16 @@
 //    GST_PAYABLE; + Cr BANK / CASH for the extra cash, whose payout check books the loan);
 //  - DISBURSAL loan event dated `disbursalDate` (the lender payment day when the snapshot's gap rule is
 //    LOAN_DATED_FROM_PAYMENT_DAY — no DB guard refuses an earlier event date; see NEEDS_CONTEXT N-1 on the payload).
-import type { Tx } from '@mmgc/db';
-import { notImplemented5 } from '@mmgc/domain';
-import type { Actor } from '@mmgc/platform';
+import {
+  and, appraisalGoldRates, appraisals, asc, concerns, customerEvents, customers, eq, goldLotChanges, goldLots, jewels, loanDocumentJobs, loanEvents,
+  loanGoldRates, loans, schemes, schemeVersions, takeovers, type Tx,
+} from '@mmgc/db';
+import { accountCode, assertBookableSchemeConfig, disbursalPayloadSchema, isIsoDate, parseStoredSchemeConfig, SchemeConfigError, SchemeNotBookableError } from '@mmgc/domain';
+import { ensureLoanAccounts, post } from '@mmgc/ledger';
+import { NO_FINAL_AGREEMENT_MESSAGE, agreementForBooking } from '@mmgc/pdf';
+import { ConflictError, NotFoundError, ValidationError, assertCan, recordAudit, toAuditJson, type Actor } from '@mmgc/platform';
+import { SCHEME_RULE_MISSING_AT_PAYOUT } from './booking';
+import { nextLoanSubHead } from './loan-series';
 import type { BookedLoan } from './types-3a';
 
 export interface BookTakeoverLoanInput {
@@ -38,6 +45,90 @@ export interface BookTakeoverLoanInput {
   referencePhotoKeys: readonly string[];
 }
 
-export async function bookTakeoverLoanInTx(_tx: Tx, _actor: Actor, _input: BookTakeoverLoanInput): Promise<BookedLoan & { lotChangeId: string }> {
-  return notImplemented5('c', 'bookTakeoverLoanInTx');
+export async function bookTakeoverLoanInTx(tx: Tx, actor: Actor, input: BookTakeoverLoanInput): Promise<BookedLoan & { lotChangeId: string }> {
+  if (!isIsoDate(input.businessDate) || !isIsoDate(input.disbursalDate)) throw new ValidationError('Booking needs its dates (YYYY-MM-DD).');
+  if (!input.lastConversion) throw new ValidationError('Converting part of a takeover\'s gold is not built yet: convert all of it to one loan.');
+  if (input.extraCashPaise !== 0n || input.extraCashPayoutId) throw new ValidationError('Extra cash on a takeover conversion is not built yet.');
+  const [t] = await tx.select().from(takeovers).where(eq(takeovers.id, input.takeoverId)).for('update');
+  if (!t || !t.goldLotId) throw new NotFoundError('This takeover has no collected gold.');
+  assertCan(actor, 'takeover.conversion.confirm', { branchId: t.branchId });
+  const [a] = await tx.select().from(appraisals).where(eq(appraisals.id, input.appraisalId)).for('update');
+  if (!a || a.customerId !== t.customerId || a.status !== 'COMPLETED' || !a.rateDate) {
+    throw new ValidationError('The re-appraisal of this takeover\'s gold is not completed.');
+  }
+  const jewelRows = await tx.select().from(jewels).where(eq(jewels.appraisalId, a.id)).orderBy(asc(jewels.lineNo));
+  const want = new Set(input.jewelIds);
+  if (jewelRows.length === 0 || jewelRows.length !== want.size || jewelRows.some((j) => !want.has(j.id))) {
+    throw new ValidationError('Convert every jewel of the re-appraisal.');
+  }
+  if (jewelRows.some((j) => j.goldLotId)) throw new ConflictError('These jewels are already in a gold lot.');
+  const pinned = await tx.select({ purity: appraisalGoldRates.purity, goldRateId: appraisalGoldRates.goldRateId }).from(appraisalGoldRates)
+    .where(eq(appraisalGoldRates.appraisalId, a.id));
+  const [sv] = await tx.select({ config: schemeVersions.config, concernId: schemes.concernId, loanType: schemes.loanType }).from(schemeVersions)
+    .innerJoin(schemes, eq(schemes.id, schemeVersions.schemeId))
+    .where(and(eq(schemeVersions.schemeId, input.schemeId), eq(schemeVersions.version, input.schemeVersion)));
+  if (!sv || sv.concernId !== t.concernId || sv.loanType !== 'GOLD') throw new ValidationError('The chosen scheme version is not a gold scheme of this takeover\'s concern.');
+  let config;
+  try {
+    config = assertBookableSchemeConfig(parseStoredSchemeConfig(sv.config));
+  } catch (e) {
+    if (e instanceof SchemeNotBookableError && e.missing.length > 0) throw new ValidationError(SCHEME_RULE_MISSING_AT_PAYOUT);
+    if (e instanceof SchemeConfigError) throw new ValidationError(e.message);
+    throw e;
+  }
+  const [concern] = await tx.select({ id: concerns.id, code: concerns.code, active: concerns.active }).from(concerns).where(eq(concerns.id, t.concernId));
+  if (!concern?.active) throw new ValidationError('This takeover\'s concern is switched off, so no loan can be booked under it.');
+  const [cust] = await tx.select({ language: customers.preferredLanguage }).from(customers).where(eq(customers.id, t.customerId));
+  const template = await agreementForBooking(tx, cust?.language ?? 'en');
+  if (!template) throw new ValidationError(NO_FINAL_AGREEMENT_MESSAGE);
+  const principal = input.clearedReceivablePaise + input.feePaise + input.feeGstPaise + input.lenderChargesPaise + input.extraCashPaise;
+  if (principal <= 0n) throw new ValidationError('The loan amount must be above zero.');
+
+  const subHead = await nextLoanSubHead(tx, concern.code, 'GOLD');
+  // The loan first without its lot; the lot change names it; then the loan takes the lot (loans_gold_lot_guard).
+  const [loan] = await tx.insert(loans).values({
+    customerId: t.customerId, concernId: concern.id, type: 'GOLD', subHead, status: 'OPEN', principalPaise: principal,
+    roiBpsPerMonth: config.interestBasis === 'MONTHLY_RATE' ? config.rateBps : null, loanDate: input.disbursalDate, source: 'NATIVE',
+    schemeId: input.schemeId, schemeVersion: input.schemeVersion, appraisalId: a.id, agreementTemplateId: template.id, takeoverId: t.id, createdBy: actor.staffId,
+  }).returning({ id: loans.id });
+  const loanId = loan!.id;
+  if (pinned.length) await tx.insert(loanGoldRates).values(pinned.map((x) => ({ loanId, purity: x.purity, goldRateId: x.goldRateId })));
+  await tx.update(appraisals).set({ status: 'USED', version: a.version + 1 }).where(eq(appraisals.id, a.id));
+
+  const [lot] = await tx.select().from(goldLots).where(eq(goldLots.id, t.goldLotId)).for('update');
+  const [change] = await tx.insert(goldLotChanges).values({
+    lotId: lot!.id, kind: 'TAKEOVER_CONVERSION', jewelIds: input.jewelIds, ownerKindBefore: 'TAKEOVER', ownerKindAfter: 'LOAN',
+    statusBefore: lot!.status, statusAfter: 'UNDER_LOAN', loanToId: loanId, reason: `Takeover ${t.ref} converted to loan ${subHead}`, recordedBy: actor.staffId,
+  }).returning({ id: goldLotChanges.id });
+  await tx.update(goldLots).set({ ownerKind: 'LOAN', status: 'UNDER_LOAN' }).where(eq(goldLots.id, lot!.id));
+  await tx.update(loans).set({ goldLotId: lot!.id }).where(eq(loans.id, loanId));
+  await tx.update(jewels).set({ goldLotId: lot!.id }).where(eq(jewels.appraisalId, a.id));
+
+  // One posting (migration 0032): the loan's DISBURSAL naming the takeover — the new loan clears the takeover receivable.
+  await ensureLoanAccounts(tx, { concernId: concern.id, concernCode: concern.code, loanType: 'GOLD' });
+  const entries = [
+    { accountCode: accountCode.loanPrincipal(concern.code, 'GOLD'), side: 'DR' as const, amountPaise: principal, loanId, memo: null },
+    { accountCode: accountCode.takeoverReceivable(concern.code), side: 'CR' as const, amountPaise: input.clearedReceivablePaise, loanId, memo: null },
+  ];
+  if (input.feePaise > 0n || input.feeGstPaise > 0n || input.lenderChargesPaise > 0n) throw new ValidationError('A takeover fee or separate lender charges on conversion are not built yet.');
+  const posted = await post(tx, actor, {
+    kind: 'DISBURSAL', businessDate: input.businessDate, narration: `Takeover ${t.ref} converted to loan ${subHead}`, branchId: t.branchId, concernId: concern.id,
+    loanId, takeoverId: t.id, source: { type: 'takeover_conversion', id: a.id }, entries,
+  });
+  const [ev] = await tx.insert(loanEvents).values({
+    loanId, seq: 1, kind: 'DISBURSAL', eventDate: input.disbursalDate, principalPaise: principal, createdBy: actor.staffId,
+    payload: disbursalPayloadSchema.parse({ takeoverId: t.id, appraisalId: a.id, ledgerTransactionId: posted.transactionId }),
+  }).returning({ id: loanEvents.id });
+  await tx.insert(customerEvents).values({
+    customerId: t.customerId, kind: 'LOAN_BOOKED', actorStaffId: actor.staffId, entityType: 'loan', entityId: loanId,
+    summary: toAuditJson({ subHead, lotNo: lot!.lotNo, principalPaise: principal, takeover: t.ref }) as Record<string, unknown>,
+  });
+  await tx.insert(loanDocumentJobs).values({ loanId });
+  await recordAudit(tx, {
+    actorStaffId: actor.staffId, action: 'loan.booked', entityType: 'loan', entityId: loanId,
+    after: { subHead, lotNo: lot!.lotNo, takeoverId: t.id, ref: t.ref, principalPaise: principal, schemeId: input.schemeId, schemeVersion: input.schemeVersion,
+      ledgerTransactionId: posted.transactionId, businessDate: input.businessDate, disbursalDate: input.disbursalDate },
+    ip: actor.ip,
+  });
+  return { loanId, subHead, goldLotId: lot!.id, lotNo: lot!.lotNo, ledgerTransactionId: posted.transactionId, disbursalEventId: ev!.id, lotChangeId: change!.id };
 }

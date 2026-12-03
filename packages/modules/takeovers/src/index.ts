@@ -43,3 +43,4 @@ export * from './funding-watch';
 export * from './intelligence';
 export * from './intelligence-export';
 export * from './openings';
+export * from './c-views';

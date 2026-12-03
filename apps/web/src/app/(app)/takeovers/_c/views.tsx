@@ -1,0 +1,97 @@
+'use client';
+// Owner: Stage 5 track C. Client forms: send the runner, the runner's collection (weight + photo of the whole lot, from
+// the phone), start the re-appraisal, prepare the conversion (scheme), confirm it.
+import { useRouter } from 'next/navigation';
+import { useState } from 'react';
+import { useTranslations } from 'next-intl';
+import { Button, Field, Input, Select } from '@mmgc/ui';
+import { ActionForm, ConfirmForm } from '@/components/takeover-forms';
+import { IDEMPOTENCY_FIELD, newIdempotencyKey } from '@/lib/idempotency';
+import { confirmConversionAction, convertToLoanAction, startCollectionAction, startReappraisalAction } from './actions';
+
+export interface Opt { value: string; label: string }
+
+export function SendRunner({ takeoverId, runners }: { takeoverId: string; runners: Opt[] }) {
+  const t = useTranslations('takeoverConversion.send');
+  return (
+    <ActionForm action={startCollectionAction} hidden={{ takeoverId }} submitLabel={t('submit')} className="grid gap-3 sm:grid-cols-2">
+      {(fe) => (
+        <>
+          <Field label={t('runner')} htmlFor="c-runner" error={fe.runnerStaffId}>
+            <Select id="c-runner" name="runnerStaffId" required defaultValue=""><option value="" disabled>{t('choose')}</option>{runners.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}</Select>
+          </Field>
+          <Field label={t('second')} htmlFor="c-second" hint={t('secondHint')} error={fe.secondStaffId}>
+            <Select id="c-second" name="secondStaffId" defaultValue=""><option value="">{t('none')}</option>{runners.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}</Select>
+          </Field>
+        </>
+      )}
+    </ActionForm>
+  );
+}
+
+/** The runner at the lender: weight on the scale and one photo of the whole lot, sent together (one key). */
+export function CollectForm({ takeoverId }: { takeoverId: string }) {
+  const t = useTranslations('takeoverConversion.collect');
+  const router = useRouter();
+  const [lotId] = useState(() => crypto.randomUUID());
+  const [key] = useState(() => newIdempotencyKey());
+  const [state, setState] = useState<{ busy: boolean; error: string | null; frozen: boolean | null }>({ busy: false, error: null, frozen: null });
+  const onSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const body = new FormData(e.currentTarget);
+    body.set('takeoverId', takeoverId); body.set('lotId', lotId); body.set(IDEMPOTENCY_FIELD, key);
+    setState({ busy: true, error: null, frozen: null });
+    const pos = await new Promise<GeolocationPosition | null>((res) => {
+      if (!navigator.geolocation) return res(null);
+      navigator.geolocation.getCurrentPosition(res, () => res(null), { timeout: 8000 });
+    });
+    if (pos) { body.set('lat', String(pos.coords.latitude)); body.set('lng', String(pos.coords.longitude)); body.set('accuracyM', String(pos.coords.accuracy)); }
+    try {
+      const res = await fetch('/takeovers/receipts?purpose=collection', { method: 'POST', body, credentials: 'same-origin' });
+      const j = (await res.json().catch(() => null)) as { ok?: boolean; message?: string; frozen?: boolean } | null;
+      if (res.ok && j?.ok) { setState({ busy: false, error: null, frozen: !!j.frozen }); router.refresh(); } else setState({ busy: false, error: j?.message ?? t('failed'), frozen: null });
+    } catch { setState({ busy: false, error: t('failed'), frozen: null }); }
+  };
+  return (
+    <form onSubmit={onSubmit} className="space-y-3" aria-label={t('title')}>
+      <Field label={t('weight')} htmlFor="c-weight" hint={t('weightHint')}><Input id="c-weight" name="weightGrams" inputMode="decimal" required pattern="\d+(\.\d{1,3})?" className="tabular-nums" /></Field>
+      <Field label={t('photo')} htmlFor="c-photo" hint={t('photoHint')}><input id="c-photo" name="file" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" required className="block min-h-11 text-sm" /></Field>
+      <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" name="weighedOutside" value="true" /> {t('outside')}</label>
+      {state.error && <p role="alert" className="text-sm text-danger">{state.error}</p>}
+      {state.frozen === true && <p role="status" className="text-sm text-danger">{t('frozen')}</p>}
+      {state.frozen === false && <p role="status" className="text-sm">{t('saved')}</p>}
+      <Button type="submit" disabled={state.busy} aria-busy={state.busy}>{t('submit')}</Button>
+    </form>
+  );
+}
+
+export function StartReappraisal({ takeoverId, appraisers }: { takeoverId: string; appraisers: Opt[] }) {
+  const t = useTranslations('takeoverConversion.reappraise');
+  return (
+    <ActionForm action={startReappraisalAction} hidden={{ takeoverId }} submitLabel={t('submit')}>
+      {(fe) => (
+        <Field label={t('appraiser')} htmlFor="c-appraiser" error={fe.appraiserStaffId}>
+          <Select id="c-appraiser" name="appraiserStaffId" required defaultValue=""><option value="" disabled>{t('choose')}</option>{appraisers.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}</Select>
+        </Field>
+      )}
+    </ActionForm>
+  );
+}
+
+export function ConvertToLoan({ takeoverId, appraisalId, jewelIds, schemes }: { takeoverId: string; appraisalId: string; jewelIds: string[]; schemes: Opt[] }) {
+  const t = useTranslations('takeoverConversion.convert');
+  return (
+    <ActionForm action={convertToLoanAction} hidden={{ takeoverId, appraisalId, jewelIds: jewelIds.join(',') }} submitLabel={t('submit')}>
+      {(fe) => (
+        <Field label={t('scheme')} htmlFor="c-scheme" hint={t('schemeHint')} error={fe.schemeId}>
+          <Select id="c-scheme" name="scheme" required defaultValue=""><option value="" disabled>{t('choose')}</option>{schemes.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}</Select>
+        </Field>
+      )}
+    </ActionForm>
+  );
+}
+
+export function ConfirmConversion({ takeoverId, draftId }: { takeoverId: string; draftId: string }) {
+  const t = useTranslations('takeoverConversion.confirm');
+  return <ConfirmForm action={confirmConversionAction} hidden={{ takeoverId, draftId }} variant="primary" label={t('submit')} confirmLabel={t('yes')} resetKey={draftId} />;
+}

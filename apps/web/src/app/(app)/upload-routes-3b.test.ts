@@ -12,6 +12,11 @@
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import type { Permission } from '@mmgc/platform';
 
+// The route fingerprints the form with the real idempotencyPayloadHash (a keyed hash): a test-only lookup key, as the
+// other route tests set it (action.test.ts), so the suite never depends on a local .env.
+vi.stubEnv('APP_LOOKUP_KEY', 'bG9va3VwLWtleS1mb3ItdGVzdHMtb25seS0wMDAwMDA=');
+vi.stubEnv('APP_ENCRYPTION_KEY', 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=');
+
 vi.mock('server-only', () => ({}));
 vi.mock('next-intl/server', async () => {
   const { createTranslator } = await import('next-intl');

@@ -13,7 +13,7 @@ const CONTRACT: Record<'a' | 'b' | 'c' | 'd' | 'e', string[]> = {
   e: ['takeoverIntelligence', 'exportTakeoverIntelligence', 'recordOpeningTakeover', 'confirmOpeningTakeover', 'rejectOpeningTakeover', 'listOpeningTakeovers'],
 };
 /** Still stubs (tracks remove their names here as they implement them). */
-const STUBBED: Record<'a' | 'b' | 'c' | 'd' | 'e', string[]> = { ...structuredClone(CONTRACT), a: [], b: [] }; // A, B implemented
+const STUBBED: Record<'a' | 'b' | 'c' | 'd' | 'e', string[]> = { ...structuredClone(CONTRACT), a: [], b: [], c: ['convertToSale', 'takeoverSaleSettlement', 'requestShortfallException', 'recordBackOut', 'recordBackOutRepayment', 'requestTakeoverLoss', 'completeTakeoverLoss'] }; // A, B implemented; C core (collect, re-appraise, convert to a loan)
 
 const fn = (name: string) => (takeovers as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>)[name];
 
@@ -39,8 +39,6 @@ describe('@mmgc/takeovers contract functions', () => {
     for (const purpose of ['TRANSFER', 'VERIFICATION', 'RETURN_TO_CUSTOMER', 'PLEDGE_DELIVERY', 'PLEDGE_COLLECTION'] as const) {
       await expect(takeovers.takeoverReleaseGate({} as never, { lotId: 'x', purpose, jewelIds: null })).resolves.toBeNull();
     }
-    await expect(takeovers.takeoverReleaseGate({} as never, { lotId: 'x', purpose: 'TAKEOVER_COLLECTION', jewelIds: null }))
-      .rejects.toThrow('not implemented: s5-c (collectionReleaseAuthorisation)');
     await expect(takeovers.takeoverReleaseGate({} as never, { lotId: 'x', purpose: 'TAKEOVER_FUNDING_DELIVERY', jewelIds: null }))
       .rejects.toThrow('not implemented: s5-d (fundingDeliveryAuthorisation)');
   });
