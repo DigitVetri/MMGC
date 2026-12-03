@@ -54,11 +54,11 @@ export const ledgerAccounts = pgTable(
     check('ledger_accounts_kind_type', sql`${t.kind}::text = 'OTHER'
       OR (${t.kind}::text IN ('CASH', 'BANK', 'LOAN_PRINCIPAL', 'INTEREST_RECEIVABLE', 'STOCK_GOLD', 'PENAL_RECEIVABLE', 'FEE_RECEIVABLE', 'TAKEOVER_RECEIVABLE') AND ${t.type}::text = 'ASSET')
       OR (${t.kind}::text IN ('IPM', 'SUSPENSE') AND ${t.type}::text IN ('ASSET', 'LIABILITY'))
-      OR (${t.kind}::text IN ('INTEREST_INCOME', 'PENAL_INCOME', 'FEE_INCOME') AND ${t.type}::text = 'INCOME')
+      OR (${t.kind}::text IN ('INTEREST_INCOME', 'PENAL_INCOME', 'FEE_INCOME', 'INTEREST_WAIVED') AND ${t.type}::text = 'INCOME')
       OR (${t.kind}::text IN ('CUSTOMER_PAYABLE', 'GST_PAYABLE') AND ${t.type}::text = 'LIABILITY')
       OR (${t.kind}::text = 'ROUNDING' AND ${t.type}::text IN ('INCOME', 'EXPENSE'))`),
     check('ledger_accounts_cash_branch', sql`${t.kind} <> 'CASH' OR ${t.branchId} IS NOT NULL`),
-    check('ledger_accounts_loan_dims', sql`${t.kind}::text NOT IN ('LOAN_PRINCIPAL', 'INTEREST_RECEIVABLE', 'INTEREST_INCOME', 'PENAL_INCOME', 'PENAL_RECEIVABLE', 'FEE_RECEIVABLE')
+    check('ledger_accounts_loan_dims', sql`${t.kind}::text NOT IN ('LOAN_PRINCIPAL', 'INTEREST_RECEIVABLE', 'INTEREST_INCOME', 'PENAL_INCOME', 'PENAL_RECEIVABLE', 'FEE_RECEIVABLE', 'INTEREST_WAIVED')
       OR (${t.concernId} IS NOT NULL AND ${t.loanType} IS NOT NULL)`),
     check('ledger_accounts_bank_last4', sql`${t.bankAccountLast4} IS NULL OR ${t.bankAccountLast4} ~ '^[0-9]{4}$'`),
     check('ledger_accounts_unavailable', sql`(${t.unavailable} = (${t.unavailableBy} IS NOT NULL AND ${t.unavailableAt} IS NOT NULL
@@ -114,7 +114,7 @@ export const ledgerTransactions = pgTable(
     // as "not one of the kinds that may repeat", because the predicate cannot name REFUND / FEE_CHARGE (added in the same
     // migration). DISBURSAL / OPENING_BALANCE have their own indexes; REVERSAL is unique per reversed posting.
     uniqueIndex('ledger_transactions_one_posting_per_source').on(t.kind, t.sourceType, t.sourceId)
-      .where(sql`${t.sourceId} IS NOT NULL AND ${t.kind} NOT IN ('DISBURSAL', 'REVERSAL', 'ADJUSTMENT', 'OPENING_BALANCE', 'WAIVER')`),
+      .where(sql`${t.sourceId} IS NOT NULL AND ${t.kind} NOT IN ('DISBURSAL', 'REVERSAL', 'ADJUSTMENT', 'OPENING_BALANCE')`),
     check('ledger_transactions_takeover_kinds', sql`${t.kind}::text NOT IN ('TAKEOVER_PAYOUT', 'TAKEOVER_CONVERSION', 'TAKEOVER_FUNDING_REPAYMENT', 'TAKEOVER_LOSS') OR ${t.takeoverId} IS NOT NULL`),
     index('ledger_transactions_loan_idx').on(t.loanId),
     index('ledger_transactions_takeover_idx').on(t.takeoverId),

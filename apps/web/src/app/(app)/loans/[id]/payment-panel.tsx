@@ -6,8 +6,9 @@
 // and an imported loan's opening-balance corrections.
 import Link from 'next/link';
 import { getFormatter, getTranslations } from 'next-intl/server';
-import { approvedBackdates, openingCorrectionsOf } from '@mmgc/lending';
+import { approvedBackdates, openingCorrectionsOf, usableWaivers } from '@mmgc/lending';
 import { payoutSourceAccounts } from '@mmgc/ledger';
+import { formatINR } from '@mmgc/domain';
 import { can, type Actor } from '@mmgc/platform';
 import type { LoanPageData } from '@mmgc/lending';
 import { Alert, Badge, Field, Input, Money, Select, Textarea, buttonClass } from '@mmgc/ui';
@@ -52,13 +53,20 @@ export async function PaymentPanel({ actor, page }: { actor: Actor; page: LoanPa
       .map((a) => ({ id: a.id, label: `${a.name}${a.bankName ? ` · ${a.bankName}` : ''}${a.last4 ? ` ·· ${a.last4}` : ''}` }))
     : [];
   const backdates = mayPost ? await approvedBackdates(db, actor, loan.id) : [];
+  // Stage 6 · F: approved waivers the counter may use with this payment.
+  const waivers = mayPost && loan.type === 'GOLD'
+    ? (await usableWaivers(db, actor, loan.id)).map((w) => ({
+      requestId: w.requestId,
+      label: t('form.waiverOption', { ref: w.ref, amount: formatINR(w.interestPaise + w.penalPaise), until: date(w.validUntil) }),
+    }))
+    : [];
   const corrections = loan.source === 'IMPORT' && mayCorrect ? await openingCorrectionsOf(db, actor, loan.id) : [];
   const mayBackdate = can(actor, 'payments.backdate.request', branch);
 
   return (
     <section id="payment" aria-label={t('panel.title')} className="scroll-mt-20 space-y-4 rounded-xl border border-line bg-surface p-4">
       <h2 className="font-semibold">{t('panel.title')}</h2>
-      {mayPost && <PaymentForm loanId={loan.id} banks={banks} closeHref={`/loans/${loan.id}/close`} />}
+      {mayPost && <PaymentForm loanId={loan.id} banks={banks} closeHref={`/loans/${loan.id}/close`} waivers={waivers} />}
 
       {backdates.length > 0 && (
         <div className="space-y-2">

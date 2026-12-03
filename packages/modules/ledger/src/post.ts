@@ -597,6 +597,7 @@ export async function ensureServicingAccounts(
   await ensureAccount(db, { code: accountCode.interestIncome(c.concernCode, c.loanType), name: `${c.concernCode} ${type} loans — interest income`, type: 'INCOME', kind: 'INTEREST_INCOME', ...dims });
   await ensureAccount(db, { code: accountCode.penalReceivable(c.concernCode, c.loanType), name: `${c.concernCode} ${type} loans — penal receivable`, type: 'ASSET', kind: 'PENAL_RECEIVABLE', ...dims });
   await ensureAccount(db, { code: accountCode.penalIncome(c.concernCode, c.loanType), name: `${c.concernCode} ${type} loans — penal income`, type: 'INCOME', kind: 'PENAL_INCOME', ...dims });
+  await ensureAccount(db, { code: accountCode.interestWaived(c.concernCode, c.loanType), name: `${c.concernCode} ${type} loans — interest and penal waived`, type: 'INCOME', kind: 'INTEREST_WAIVED', ...dims });
   if (c.loanType !== 'GOLD') {
     await ensureAccount(db, { code: accountCode.feeReceivable(c.concernCode, c.loanType), name: `${c.concernCode} ${type} loans — fees receivable`, type: 'ASSET', kind: 'FEE_RECEIVABLE', ...dims });
     await ensureAccount(db, { code: accountCode.feeIncome(c.concernCode, c.loanType), name: `${c.concernCode} ${type} loans — fee income`, type: 'INCOME', kind: 'FEE_INCOME', ...dims });

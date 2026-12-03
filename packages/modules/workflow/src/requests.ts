@@ -173,6 +173,7 @@ async function stepContext(tx: DbOrTx, chain: ChainDefinition, amountPaise: bigi
     // Money limits fail closed (D6): an unreadable stored value throws SettingUnreadableError; approval.limits is required
     // with no default (integration), so while no MD has set it SettingNotSetError refuses in plain words.
     if (key === 'approval.limits.ohMaxPaise') limits[key] = BigInt((await getRequiredSetting(tx, 'approval.limits')).ohMaxPaise);
+    else if (key === 'waivers.approvals.ohMaxPaise') limits[key] = BigInt((await getRequiredSetting(tx, 'waivers.approvals')).ohMaxPaise);
     else limits[key] = await takeoverStepLimit(tx, key);
   }
   return { amountPaise, limits };

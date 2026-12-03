@@ -3,7 +3,7 @@
 // is resubmitted, the raise permission and the payout purpose). GOLD_LOAN keeps its exact 3a behaviour. The approval
 // screen's per-type summary is the web slot `approvals/summaries/<type>.tsx` (lending cannot be imported here).
 import {
-  REQUEST_TYPES, STAGE3B_REQUEST_DATA_SCHEMAS, STAGE5_REQUEST_DATA_SCHEMAS, goldLoanRequestDataSchema, type PayoutPurpose, type RequestType,
+  REQUEST_TYPES, STAGE3B_REQUEST_DATA_SCHEMAS, STAGE5_REQUEST_DATA_SCHEMAS, goldLoanRequestDataSchema, waiverRequestDataSchema, type PayoutPurpose, type RequestType,
 } from '@mmgc/domain';
 import { ValidationError, parseInput, type Permission } from '@mmgc/platform';
 import type { z } from 'zod';
@@ -35,7 +35,7 @@ export interface RequestTypeEntry {
   /** What the chain's payout steps pay (null: the chain has no payout). Used by preparePayout and the payout dispatcher. */
   payoutPurpose: PayoutPurpose | null;
   /** The track that owns the type's services (contract report §9). */
-  owner: '3a' | '3b-a' | '3b-b' | '3b-c' | '3b-d' | '3b-e' | 's5-a' | 's5-b' | 's5-c' | 's5-d';
+  owner: '3a' | '3b-a' | '3b-b' | '3b-c' | '3b-d' | '3b-e' | 's5-a' | 's5-b' | 's5-c' | 's5-d' | 's6-f';
   /**
    * Who finishes the work once the chain is COMPLETED (review m3). PAYOUT: the payout check completes it
    * (completePayout). SERVICE: the type's own completing service (reversePayment, postPaymentInTx with the back-date,
@@ -177,6 +177,16 @@ export const REQUEST_TYPE_REGISTRY: Record<RequestType, RequestTypeEntry> = {
     appraisal: 'NONE', loan: 'NONE', amount: 'REQUIRED',
     assertDataMatches(data, cols) { sameAmount(data as { amountPaise: string }, cols, 'correction'); },
     returnedHref: requestHref, resubmit: 'GENERIC', payoutPurpose: null, owner: 's5-b', completion: { by: 'SERVICE', permission: 'takeover.pay.prepare' },
+  },
+  // Stage 6 · F: carried out by the counter — posted with the payment that pays the rest (DV 6.200).
+  WAIVER: {
+    type: 'WAIVER', dataSchema: waiverRequestDataSchema, raisePermission: 'waivers.request', appraisal: 'NONE', loan: 'REQUIRED', amount: 'REQUIRED',
+    assertDataMatches(data, cols) {
+      const d = data as { interestPaise: string; penalPaise: string; loanId: string };
+      sameAmount({ amountPaise: (BigInt(d.interestPaise) + BigInt(d.penalPaise)).toString() }, cols, 'waiver');
+      sameLoan(d.loanId, cols);
+    },
+    returnedHref: requestHref, resubmit: 'GENERIC', payoutPurpose: null, owner: 's6-f', completion: { by: 'SERVICE', permission: 'payments.post' },
   },
 };
 
