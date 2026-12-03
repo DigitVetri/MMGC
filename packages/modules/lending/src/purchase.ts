@@ -384,7 +384,7 @@ async function consentConfirmers(tx: DbOrTx, branchId: string, uploaderId: strin
     e.roles.push(r.role);
     byStaff.set(r.id, e);
   }
-  return [...byStaff].filter(([id, e]) => id !== uploaderId && can({ staffId: id, roles: e.roles, branchId: e.branchId, ip: null }, 'purchase.request', { branchId }))
+  return [...byStaff].filter(([id, e]) => id !== uploaderId && can({ staffId: id, roles: e.roles, branchId: e.branchId ?? '', ip: null }, 'purchase.request', { branchId }))
     .map(([id]) => id);
 }
 

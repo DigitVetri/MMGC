@@ -5,7 +5,7 @@
 // type's completion permission withdraws it (reason required, audited); the completing services then refuse it and the
 // screens offer a new request.
 import { z } from 'zod';
-import { and, eq, loanEvents, loans, payments, requests, sql, type DbOrTx, type Tx } from '@mmgc/db';
+import { eq, loanEvents, loans, payments, requests, sql, type DbOrTx, type Tx } from '@mmgc/db';
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError, can, parseInput, type Actor } from '@mmgc/platform';
 import { markApprovalWithdrawn, requestTypeEntry } from '@mmgc/workflow';
 

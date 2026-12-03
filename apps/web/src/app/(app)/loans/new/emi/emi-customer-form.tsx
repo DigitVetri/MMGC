@@ -2,7 +2,7 @@
 // Final review P-M8: the EMI journey's customer step. The CID goes in the POST body (never the URL, like the gold-loan and
 // purchase journeys); the server answers with a redirect that carries only the customer's id.
 import { useTranslations } from 'next-intl';
-import { Alert, Field, Input } from '@mmgc/ui';
+import { Field, Input } from '@mmgc/ui';
 import { SubmitButton } from '@/components/submit-button';
 import { useFormAction } from '@/components/use-form-action';
 import { IDLE, type ActionState } from '@/lib/action-state';

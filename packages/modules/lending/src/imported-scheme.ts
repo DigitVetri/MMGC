@@ -109,7 +109,7 @@ export async function listImportedLoansWithoutScheme(
         .catch(() => null),
       deadline,
     )))
-    : rows.map(() => TIMED_OUT);
+    : rows.map((): typeof TIMED_OUT => TIMED_OUT);
   return rows.map((r, i) => {
     const req = reqs.find((q) => q.loanId === r.loanId);
     const d = req ? importedSchemeAssignRequestDataSchema.safeParse(req.data) : null;
