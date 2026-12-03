@@ -235,6 +235,9 @@ export const ACTION_ITEM_KINDS = {
   'funding.pledgeNotice': { manualDone: true },
   'funding.pledgeMarginCallToDecide': { manualDone: false },
   'funding.pledgeMarginCallToResolve': { manualDone: false },
+  'funding.pledgeOpeningToConfirm': { manualDone: false },
+  'funding.pledgeOpeningDifferences': { manualDone: false },
+  'funding.pledgeOpeningToSignOff': { manualDone: false },
   /** C: a TAKEOVER_LOSS request waits for the MD(s). */
   'takeover.lossToDecide': { manualDone: false },
   /** C: an approved loss is handed to legal recovery (until Stage 6's openRecoveryCaseFromTakeover). */
@@ -402,4 +405,5 @@ export const STAGE7_ACTION_ITEM_KINDS = [
   'funding.pledgeReleaseToPay', 'funding.pledgeReleasePaymentToConfirm', 'funding.pledgeGoldToCollect', 'funding.pledgeReleaseForClosing',
   'funding.pledgeDueSoon', 'funding.pledgeDuePlanNeeded', 'funding.pledgeOverdue', 'funding.pledgeLapsed', 'funding.pledgeGoldNotBack', 'funding.pledgeInterestToConfirm',
   'funding.pledgeRenewalToConfirm', 'funding.pledgeNotice', 'funding.pledgeMarginCallToDecide', 'funding.pledgeMarginCallToResolve',
+  'funding.pledgeOpeningToConfirm', 'funding.pledgeOpeningDifferences', 'funding.pledgeOpeningToSignOff',
 ] as const satisfies readonly ActionItemKind[];

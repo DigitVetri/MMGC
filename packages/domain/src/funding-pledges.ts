@@ -15,6 +15,8 @@ export const PLEDGE_EVENT_KINDS = [
   'RECEIPT_RECORDED', 'RECEIPT_CONFIRMED', 'MONEY_IN', 'INTEREST_ACCRUED', 'INTEREST_PAID', 'RELEASE_PAID', 'RELEASE_CONFIRMED', 'RETURNED', 'CANCELLED',
   // Stage 7 · B2 (appended): the due-date plan, a renewal, an institution's notice or margin call.
   'DUE_PLAN', 'RENEWED', 'NOTICE', 'MARGIN_CALL',
+  // Stage 7 · B2b: a pledge running at go-live, signed off by an MD.
+  'OPENING',
 ] as const;
 export type PledgeEventKind = (typeof PLEDGE_EVENT_KINDS)[number];
 
@@ -232,3 +234,16 @@ export function marginCallDeadline(receivedOn: string, institutionDeadline: stri
   const own = new Date(Date.parse(`${receivedOn}T00:00:00Z`) + r.marginCallDays * 86_400_000).toISOString().slice(0, 10);
   return institutionDeadline && institutionDeadline < own ? institutionDeadline : own;
 }
+
+// ------------------------------------------------------------------------------------- Stage 7 · B2b opening pledges
+
+/** DV 7.356–7.360: a pledge running at go-live, listed by the Banker, confirmed by Accounts, differences signed by the OH, signed off by an MD. */
+export const PLEDGE_OPENING_STATUSES = ['REGISTERED', 'CONFIRMED', 'SIGNED_OFF', 'REJECTED'] as const;
+export type PledgeOpeningStatus = (typeof PLEDGE_OPENING_STATUSES)[number];
+
+export const pledgeOpeningLineSchema = z.object({
+  loanId: z.uuid('Choose the loan'),
+  grossMg: z.number().int().min(1, 'The gross weight on the statement'),
+  netMg: z.number().int().min(1, 'The net weight on the statement'),
+}).strict().refine((l) => l.netMg <= l.grossMg, { message: 'Net is not more than gross', path: ['netMg'] });
+export type PledgeOpeningLine = z.infer<typeof pledgeOpeningLineSchema>;

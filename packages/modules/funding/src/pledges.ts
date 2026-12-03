@@ -41,7 +41,7 @@ const isUniqueViolation = (e: unknown) => (e as { code?: string } | null)?.code 
 
 type PledgeRow = typeof pledges.$inferSelect;
 
-async function nextPledgeRef(tx: DbOrTx): Promise<string> {
+export async function nextPledgeRef(tx: DbOrTx): Promise<string> {
   await tx.insert(counters).values({ name: 'pledge.ref', nextValue: 1 }).onConflictDoNothing();
   const [r] = await tx.update(counters).set({ nextValue: sql`${counters.nextValue} + 1` }).where(eq(counters.name, 'pledge.ref'))
     .returning({ issued: sql<number>`${counters.nextValue} - 1` });
@@ -455,10 +455,11 @@ async function bankAccountCode(tx: DbOrTx, accountId: string): Promise<{ code: s
   return { code: a.code, id: a.id };
 }
 
-async function pledgeAccounts(tx: DbOrTx, p: PledgeRow, borrowedAs: 'LOAN_FROM_MEMBER' | 'LOAN_FROM_INSTITUTION') {
-  const [x] = await tx.select({ member: ipmMembers.fullName, memberRef: ipmMembers.ref, inst: institutions.name }).from(pledges)
-    .innerJoin(ipmMembers, eq(ipmMembers.id, pledges.memberId)).innerJoin(institutionBranches, eq(institutionBranches.id, pledges.institutionBranchId))
-    .innerJoin(institutions, eq(institutions.id, institutionBranches.institutionId)).where(eq(pledges.id, p.id));
+/** The pledge's ledger accounts (created once): its loan, its interest payable, and the shared expense / charges heads. */
+export async function pledgeAccounts(tx: DbOrTx, p: { ref: string; branchId: string; memberId: string; institutionBranchId: string }, borrowedAs: 'LOAN_FROM_MEMBER' | 'LOAN_FROM_INSTITUTION') {
+  const [x] = await tx.select({ member: ipmMembers.fullName, memberRef: ipmMembers.ref, inst: institutions.name }).from(ipmMembers)
+    .innerJoin(institutionBranches, eq(institutionBranches.id, p.institutionBranchId))
+    .innerJoin(institutions, eq(institutions.id, institutionBranches.institutionId)).where(eq(ipmMembers.id, p.memberId));
   const lender = borrowedAs === 'LOAN_FROM_MEMBER' ? `${x!.member} (${x!.memberRef})` : `${x!.inst}, in ${x!.member}'s name (${x!.memberRef})`;
   const loan = await ensureAccount(tx, { code: `PLEDGE_LOAN:${p.ref}`, name: `Pledge loan ${p.ref} · ${lender}`, type: 'LIABILITY', kind: 'PLEDGE_LOAN', branchId: p.branchId });
   const payable = await ensureAccount(tx, { code: `PLEDGE_INTEREST_PAYABLE:${p.ref}`, name: `Interest owed on pledge ${p.ref}`, type: 'LIABILITY', kind: 'INTEREST_PAYABLE', branchId: p.branchId });

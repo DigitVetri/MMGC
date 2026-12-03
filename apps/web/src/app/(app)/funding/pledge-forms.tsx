@@ -12,6 +12,7 @@ import {
   startPledgeCollectionAction, startPledgeDeliveryAction,
   confirmPledgeInterestAction, confirmPledgeRenewalAction, decideMarginCallAction, recordInstitutionNoticeAction, recordPledgeInterestAction, recordPledgeRenewalAction,
   resolvePledgeNoticeAction, setPledgeDuePlanAction,
+  confirmPledgeOpeningAction, registerPledgeOpeningAction, rejectPledgeOpeningAction, signOffPledgeOpeningAction, signPledgeOpeningDifferencesAction,
 } from './pledge-actions';
 
 type Opt = { id: string; label: string };
@@ -290,6 +291,72 @@ export function ResolveNoticeForm({ pledgeId, noticeId }: { pledgeId: string; no
   return (
     <ActionForm action={resolvePledgeNoticeAction} hidden={{ pledgeId, noticeId }} submit={t('resolve')}>
       <Field label={t('resolution')} htmlFor={`nr-${noticeId}`}><Textarea id={`nr-${noticeId}`} name="resolution" rows={2} minLength={3} maxLength={1000} required /></Field>
+    </ActionForm>
+  );
+}
+
+// ------------------------------------------------------------------- B2b opening pledges
+
+const METHODS = ['SIMPLE_DAILY_365', 'SIMPLE_DAILY_360', 'MONTHLY_FLAT', 'MONTHLY_COMPOUND'] as const;
+
+/** The Banker lists a pledge running at go-live from the institution's statement (the statement wins). */
+export function RegisterOpeningForm({ openingId, members, institutionBranches, loans }: { openingId: string; members: Opt[]; institutionBranches: Opt[]; loans: Opt[] }) {
+  const t = useTranslations('funding.pledgeOpening');
+  const tc = useTranslations('funding.card');
+  return (
+    <ActionForm action={registerPledgeOpeningAction} hidden={{ openingId }} submit={t('register')}>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Pick id="po-member" name="memberId" label={t('member')} options={members} />
+        <Pick id="po-ib" name="institutionBranchId" label={t('institution')} options={institutionBranches} />
+        <Field label={t('pledgeNo')} htmlFor="po-no"><Input id="po-no" name="institutionPledgeNo" required maxLength={60} /></Field>
+        <Field label={t('amount')} htmlFor="po-amount"><Input id="po-amount" name="amount" inputMode="decimal" required /></Field>
+        <Field label={t('ratePct')} htmlFor="po-rate"><Input id="po-rate" name="ratePct" inputMode="decimal" required /></Field>
+        <Field label={tc('interestMethod')} htmlFor="po-method">
+          <Select id="po-method" name="interestMethod" required defaultValue="">
+            <option value="" disabled>—</option>
+            {METHODS.map((m) => <option key={m} value={m}>{tc(`interest.${m}`)}</option>)}
+          </Select>
+        </Field>
+        <Field label={tc('minimumDays')} htmlFor="po-min"><Input id="po-min" name="minimumDays" type="number" min={0} defaultValue={0} required /></Field>
+        <Field label={t('receiptDate')} htmlFor="po-rd"><Input id="po-rd" name="receiptDate" type="date" required /></Field>
+        <Field label={t('dueDate')} htmlFor="po-dd"><Input id="po-dd" name="dueDate" type="date" required /></Field>
+        <Field label={t('goLiveDate')} htmlFor="po-gl"><Input id="po-gl" name="goLiveDate" type="date" required /></Field>
+        <Field label={t('accrued')} htmlFor="po-acc" hint={t('accruedHint')}><Input id="po-acc" name="accrued" inputMode="decimal" defaultValue="0" required /></Field>
+      </div>
+      <UploadField owner={{ pledgeId: openingId, opening: 'true' }} name="statementFileKey" label={t('statement')} inputId="po-statement" />
+      <fieldset className="space-y-2">
+        <legend className="text-sm font-medium text-ink">{t('loans')}</legend>
+        <p className="text-xs text-muted">{t('loansHint')}</p>
+        {[0, 1, 2, 3, 4].map((n) => (
+          <div key={n} className="grid gap-2 sm:grid-cols-[2fr_1fr_1fr]">
+            <Field label={t('loan', { n: n + 1 })} htmlFor={`po-loan${n}`}>
+              <Select id={`po-loan${n}`} name={`loan${n}`} defaultValue="" required={n === 0}>
+                <option value="">—</option>
+                {loans.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+              </Select>
+            </Field>
+            <Field label={t('gross')} htmlFor={`po-gross${n}`}><Input id={`po-gross${n}`} name={`gross${n}`} inputMode="decimal" /></Field>
+            <Field label={t('net')} htmlFor={`po-net${n}`}><Input id={`po-net${n}`} name={`net${n}`} inputMode="decimal" /></Field>
+          </div>
+        ))}
+      </fieldset>
+      <Field label={t('differences')} htmlFor="po-diff" hint={t('differencesHint')}><Textarea id="po-diff" name="differences" rows={2} maxLength={2000} /></Field>
+      <Field label={t('note')} htmlFor="po-note"><Textarea id="po-note" name="registerNote" rows={2} maxLength={1000} /></Field>
+    </ActionForm>
+  );
+}
+
+export function OpeningDecision({ openingId, version, step }: { openingId: string; version: number; step: 'confirm' | 'differences' | 'signOff' }) {
+  const t = useTranslations('funding.pledgeOpening');
+  const action = step === 'confirm' ? confirmPledgeOpeningAction : step === 'differences' ? signPledgeOpeningDifferencesAction : signOffPledgeOpeningAction;
+  return <ActionForm action={action} hidden={{ openingId, version: String(version) }} submit={t(`do.${step}`)} />;
+}
+
+export function RejectOpeningForm({ openingId, version }: { openingId: string; version: number }) {
+  const t = useTranslations('funding.pledgeOpening');
+  return (
+    <ActionForm action={rejectPledgeOpeningAction} hidden={{ openingId, version: String(version) }} submit={t('do.reject')}>
+      <Reason id={`po-rej-${openingId}`} label={t('rejectReason')} />
     </ActionForm>
   );
 }

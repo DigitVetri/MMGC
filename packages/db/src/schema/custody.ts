@@ -188,6 +188,8 @@ export const custodyEvents = pgTable(
     check('custody_events_tolerance', sql`${t.toleranceMg} >= 0 AND ${t.withinTolerance} = (abs(${t.differenceMg}) <= ${t.toleranceMg})`),
     check('custody_events_weights', sql`${t.weighedGrossMg} > 0 AND ${t.referenceNetMg} > 0 AND ${t.referenceNetMg} <= ${t.referenceGrossMg}`),
     check('custody_events_source', sql`(${t.weightSource} = 'APPRAISAL') = (${t.kind} = 'INTAKE')`),
+    // Stage 7 · B2b: STATEMENT only for the go-live opening of a lot already pledged at an institution.
+    check('custody_events_statement', sql`${t.weightSource}::text <> 'STATEMENT' OR (${t.kind} = 'OPENING' AND ${t.toKind}::text = 'INSTITUTION')`),
     check('custody_events_photos', sql`cardinality(${t.photoKeys}) >= 1`),
     check('custody_events_photo_mismatch', sql`NOT ${t.photoMismatch} OR length(trim(coalesce(${t.photoMismatchNote}, ''))) > 0`),
     check('custody_events_from', sql`(${t.fromKind} = 'LOCATION') = (${t.fromLocationId} IS NOT NULL) AND (${t.fromKind} <> 'STAFF' OR ${t.fromStaffId} IS NOT NULL)

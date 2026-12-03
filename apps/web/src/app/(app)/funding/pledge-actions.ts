@@ -7,6 +7,7 @@ import { parseRupees } from '@mmgc/domain';
 import {
   confirmPledgeInterestPayment, confirmPledgeRenewal, decideMarginCall, recordInstitutionNotice, recordPledgeInterestPayment, recordPledgeRenewal, resolvePledgeNotice,
   setPledgeDuePlan,
+  confirmPledgeOpening, registerPledgeOpening, rejectPledgeOpening, signOffPledgeOpening, signPledgeOpeningDifferences,
   acceptPledgeGap, applyPledgeApproval, applyPledgeRelease, cancelPledge, confirmPledgeMoney, confirmPledgeReceipt, confirmPledgeReleasePayment, proposePledge,
   recordPledgeReceipt, recordPledgeReleasePayment, requestPledgeRelease, startPledgeCollection, startPledgeDelivery,
 } from '@mmgc/funding';
@@ -158,4 +159,59 @@ export async function decideMarginCallAction(_p: ActionState, fd: FormData): Pro
 }
 export async function resolvePledgeNoticeAction(_p: ActionState, fd: FormData): Promise<ActionState> {
   return run(fd, 'pledges.manage', 'pledge.resolveNotice', (u, db) => resolvePledgeNotice(db, u.actor, { noticeId: str(fd, 'noticeId'), resolution: str(fd, 'resolution') }));
+}
+
+// ------------------------------------------------------------------- B2b opening pledges (/funding/pledges/opening)
+
+const OPENING = '/funding/pledges/opening';
+const grams = (fd: FormData, k: string): number => {
+  const v = str(fd, k).trim();
+  if (!/^\d{1,6}(\.\d{1,3})?$/.test(v)) throw new ValidationError('Grams, up to 3 decimals.', { [k]: 'Grams, up to 3 decimals' });
+  return Math.round(Number(v) * 1000);
+};
+const openingDone = async () => {
+  revalidatePath(OPENING);
+  return { message: (await getTranslations('funding.pledgeOpening'))('done') };
+};
+
+export async function registerPledgeOpeningAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: 'pledges.manage', idempotency: { form: fd, action: 'pledge.opening.register' } }, async (u, db) => {
+    const lines = [0, 1, 2, 3, 4].filter((n) => str(fd, `loan${n}`).trim()).map((n) => ({ loanId: str(fd, `loan${n}`), grossMg: grams(fd, `gross${n}`), netMg: grams(fd, `net${n}`) }));
+    await registerPledgeOpening(db, u.actor, {
+      openingId: str(fd, 'openingId'), memberId: str(fd, 'memberId'), institutionBranchId: str(fd, 'institutionBranchId'), institutionPledgeNo: str(fd, 'institutionPledgeNo'),
+      receiptDate: str(fd, 'receiptDate'), amountPaise: money(fd, 'amount'), rateBpsPerYear: pct(fd, 'ratePct'), interestMethod: str(fd, 'interestMethod'),
+      minimumDays: int(fd, 'minimumDays'), dueDate: str(fd, 'dueDate'), goLiveDate: str(fd, 'goLiveDate'), accruedPaise: money(fd, 'accrued'),
+      statementFileKey: str(fd, 'statementFileKey'), lines, registerNote: opt(fd, 'registerNote'), differences: opt(fd, 'differences'),
+    });
+    revalidatePath(OPENING);
+    redirect(OPENING);
+  });
+}
+
+const openingIn = (fd: FormData) => ({ openingId: str(fd, 'openingId'), version: int(fd, 'version') });
+export async function confirmPledgeOpeningAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: 'pledges.receipt.confirm', idempotency: { form: fd, action: 'pledge.opening.confirm' } }, async (u, db) => {
+    await confirmPledgeOpening(db, u.actor, openingIn(fd));
+    return openingDone();
+  });
+}
+export async function signPledgeOpeningDifferencesAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: 'pledges.opening.differences', idempotency: { form: fd, action: 'pledge.opening.differences' } }, async (u, db) => {
+    await signPledgeOpeningDifferences(db, u.actor, openingIn(fd));
+    return openingDone();
+  });
+}
+export async function signOffPledgeOpeningAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: 'pledges.opening.signoff', idempotency: { form: fd, action: 'pledge.opening.signoff' } }, async (u, db) => {
+    const r = await signOffPledgeOpening(db, u.actor, openingIn(fd));
+    revalidatePath('/funding/pledges');
+    revalidatePath(OPENING);
+    redirect(path(r.pledgeId));
+  });
+}
+export async function rejectPledgeOpeningAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: 'pledges.view', idempotency: { form: fd, action: 'pledge.opening.reject' } }, async (u, db) => {
+    await rejectPledgeOpening(db, u.actor, { ...openingIn(fd), reason: str(fd, 'reason') });
+    return openingDone();
+  });
 }

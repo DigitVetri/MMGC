@@ -4,3 +4,4 @@ export * from './ipm-accounts';
 export * from './institutions';
 export * from './files';
 export * from './pledges';
+export * from './pledge-openings';

@@ -8,12 +8,13 @@ import { actionItems, eq, goldLots, ledgerAccounts, ledgerEntries, pledgeEvents,
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { PLEDGING_REMINDERS_DEFAULT, addDays, custodyPhotoS3Key, pledgeWorkingDueDate, todayIST, type RateCardTerms } from '@mmgc/domain';
 import { custodyConsistencyViolations, receiveHandover, startHandover } from '@mmgc/custody';
-import { bookedLoan, setupPaymentsWorld, trialBalanceZero, type PaymentsWorld } from '@mmgc/lending/testing/payments-world';
+import { bookedLoan, importedLoan, setupPaymentsWorld, trialBalanceZero, type PaymentsWorld } from '@mmgc/lending/testing/payments-world';
 import { ForbiddenError, newDeviceId, updateSetting, type Actor } from '@mmgc/platform';
 import { makeStaff, type TestStaff } from '@mmgc/platform/testing';
 import { decideStep, getRequest } from '@mmgc/workflow';
 import {
-  acceptPledgeGap, addInstitutionBranch, addIpmMemberAccount, applyIpmMemberChange, applyPledgeApproval, applyPledgeRelease, approveInstitution, cancelPledge,
+  acceptPledgeGap, addInstitutionBranch, confirmPledgeOpening, listPledgeOpenings, pledgeOpeningLoanChoices, registerPledgeOpening, rejectPledgeOpening,
+  signOffPledgeOpening, signPledgeOpeningDifferences, addIpmMemberAccount, applyIpmMemberChange, applyPledgeApproval, applyPledgeRelease, approveInstitution, cancelPledge,
   confirmPledgeInterestPayment, confirmPledgeMoney, confirmPledgeReceipt, confirmPledgeReleasePayment, confirmPledgeRenewal, createIpmMember, decideMarginCall,
   recordInstitutionNotice, recordPledgeInterestPayment, recordPledgeRenewal, resolvePledgeNotice, runPledgeDueWatch, setPledgeDuePlan, decideRateCard, getPledge, listPledges, pledgeFormOptions, proposeInstitution,
   proposePledge, proposeRateCard, raiseIpmMemberChange, recordPledgeReceipt, recordPledgeReleasePayment, releaseForClosing, requestPledgeRelease, runPledgeAccrual,
@@ -305,5 +306,83 @@ describe('interest and release (spec §2.4, §2.5)', () => {
     expect((await runPledgeDueWatch(t.db, new Date(Date.now() + 86_400_000))).notBack).toBe(2);
     expect((await runPledgeDueWatch(t.db, new Date(Date.now() + 86_400_000))).notBack).toBe(0);
     void ledgerAccounts; void ledgerEntries;
+  });
+});
+
+describe('B2b opening pledges (DV 7.356–7.360): running at go-live, listed, confirmed, differences signed, signed off', () => {
+  it('three people; sign-off makes the pledge, the lots at the institution and the opening balances; it releases like any pledge', async () => {
+    const loansIn = [await importedLoan(t.db, w), await importedLoan(t.db, w)];
+    const choices = await pledgeOpeningLoanChoices(t.db, banker.actor);
+    expect(loansIn.every((l) => choices.some((c) => c.id === l.loanId))).toBe(true);
+    const openingId = randomUUID();
+    const listing = {
+      openingId, memberId, institutionBranchId: ibId, institutionPledgeNo: 'GL/2026/0042', receiptDate: addDays(today, -30), amountPaise: '50000000', rateBpsPerYear: 900,
+      interestMethod: 'SIMPLE_DAILY_365' as const, minimumDays: 7, dueDate: addDays(today, 60), goLiveDate: addDays(today, -1), accruedPaise: '357534',
+      statementFileKey: pledgeKey(openingId), lines: loansIn.map((l) => ({ loanId: l.loanId, grossMg: 52_000, netMg: 50_000 })), registerNote: null,
+      differences: 'The old register said 9.5 %; the statement says 9 %.',
+    };
+    await expect(registerPledgeOpening(t.db, banker.actor, { ...listing, statementFileKey: pledgeKey(randomUUID()) })).rejects.toThrow(/statement again/);
+    await registerPledgeOpening(t.db, banker.actor, listing);
+    await expect(registerPledgeOpening(t.db, banker.actor, { ...listing, openingId: randomUUID(), statementFileKey: pledgeKey(randomUUID()) }))
+      .rejects.toThrow(/statement again|another opening pledge/);
+    expect((await pledgeOpeningLoanChoices(t.db, banker.actor)).some((c) => c.id === loansIn[0]!.loanId)).toBe(false);
+    let [o] = await listPledgeOpenings(t.db, w.md.actor);
+    expect(o).toMatchObject({ status: 'REGISTERED', institutionPledgeNo: 'GL/2026/0042', lines: [{ subHead: loansIn[0]!.subHead }, { subHead: loansIn[1]!.subHead }] });
+    await expect(confirmPledgeOpening(t.db, banker.actor, { openingId, version: 1 })).rejects.toBeInstanceOf(ForbiddenError);
+    await confirmPledgeOpening(t.db, w.acc1.actor, { openingId, version: 1 });
+    expect((await openItems('funding.pledgeOpeningDifferences'))[0]).toMatchObject({ assigneeRole: 'OH' });
+    await expect(signOffPledgeOpening(t.db, dev(w.md.actor), { openingId, version: 2 })).rejects.toThrow(/OH signs the differences/);
+    await signPledgeOpeningDifferences(t.db, w.oh.actor, { openingId, version: 2 });
+    await expect(t.db.execute(sql`UPDATE pledge_openings SET amount_paise = 1 WHERE id = ${openingId}`)).rejects.toMatchObject(dbError(/never changes/));
+    await expect(t.db.execute(sql`INSERT INTO pledges (id, ref, branch_id, member_id, institution_branch_id, status, amount_paise, rate_bps_per_year, rate_source, rate_reason,
+      interest_method, minimum_days, tenure_days, proposed_by, opening) SELECT ${randomUUID()}, 'IPL-9999', branch_id, member_id, institution_branch_id, 'ACTIVE', 1, 900, 'OVERRIDE',
+      'xyz', 'SIMPLE_DAILY_365', 0, 30, registered_by, true FROM pledge_openings WHERE id = ${openingId}`)).rejects.toMatchObject(dbError(/sign-off|pledges_active/));
+    const signed = await signOffPledgeOpening(t.db, dev(w.md.actor), { openingId, version: 3 });
+    expect(signed.pledgeId).toBe(openingId);
+    [o] = await listPledgeOpenings(t.db, w.md.actor);
+    expect(o).toMatchObject({ status: 'SIGNED_OFF', pledgeRef: signed.ref, differencesSigned: true });
+    const d = await getPledge(t.db, w.md.actor, openingId);
+    expect(d!.pledge).toMatchObject({ status: 'ACTIVE', opening: true, institutionPledgeNo: 'GL/2026/0042', dueDate: addDays(today, 60) });
+    const lotsIn = await t.db.select().from(pledgeLots).where(eq(pledgeLots.pledgeId, openingId));
+    expect(lotsIn.map((l) => [l.opening, l.open, l.deliveryHandoverId, l.statusBefore])).toEqual([[true, true, null, 'UNDER_LOAN'], [true, true, null, 'UNDER_LOAN']]);
+    const golds = await t.db.select().from(goldLots).where(sql`${goldLots.id} IN (${sql.join(lotsIn.map((l) => sql`${l.lotId}`), sql`, `)})`);
+    expect(golds.map((g) => [g.status, g.location, g.referenceGrossMg])).toEqual([['PLEDGED_OUT', 'INSTITUTION', 52_000], ['PLEDGED_OUT', 'INSTITUTION', 52_000]]);
+    const linked = await t.db.execute(sql`SELECT count(*)::int AS n FROM loans WHERE gold_lot_id IS NOT NULL AND id IN (${sql.join(loansIn.map((l) => sql`${l.loanId}`), sql`, `)})`);
+    expect(linked.rows).toEqual([{ n: 2 }]);
+    expect(await custodyConsistencyViolations(t.db)).toEqual([]);
+    const bal = async () => (await t.db.execute(sql`SELECT a.code, coalesce(sum(CASE e.side WHEN 'CR' THEN e.amount_paise ELSE -e.amount_paise END), 0)::text AS b
+      FROM ledger_entries e JOIN ledger_accounts a ON a.id = e.account_id WHERE a.code LIKE ${'PLEDGE_%:' + signed.ref} GROUP BY a.code ORDER BY a.code`)).rows;
+    expect(await bal()).toEqual([{ code: `PLEDGE_INTEREST_PAYABLE:${signed.ref}`, b: '357534' }, { code: `PLEDGE_LOAN:${signed.ref}`, b: '50000000' }]);
+    expect(await trialBalanceZero(t.db)).toBe(true);
+    // The daily accrual carries on from the statement's figure (one more day's interest).
+    expect((await runPledgeAccrual(t.db, today)).postedPaise).toBe(12_329n);
+    // Released like any pledge: the gold comes back from the institution to its status before.
+    const r = await requestPledgeRelease(t.db, banker.actor, { pledgeId: openingId, reason: 'Customer closing' });
+    await approveAll(r.requestId);
+    await applyPledgeRelease(t.db, banker.actor, { pledgeId: openingId });
+    await recordPledgeReleasePayment(t.db, w.acc1.actor, { pledgeId: openingId, paidOn: today, interestPaise: '369863', fromAccountId: w.bankAccountId, paymentRef: 'UTR777', slipFileKey: pledgeKey(openingId) });
+    await confirmPledgeReleasePayment(t.db, w.acc2.actor, { pledgeId: openingId });
+    for (const l of lotsIn) {
+      const h = await startPledgeCollection(t.db, dev(banker.actor), { pledgeId: openingId, lotId: l.lotId, carrierStaffId: w.ops.id, geo });
+      await receiveHandover(t.db, dev(w.ops.actor), { handoverId: h.handoverId, weighedGrossGrams: '52.000', photoKeys: [custodyPhotoS3Key(l.lotId, h.handoverId, randomUUID(), 'image/jpeg')], geo });
+    }
+    expect((await getPledge(t.db, w.md.actor, openingId))!.pledge.status).toBe('RELEASED');
+    expect(await bal()).toEqual([{ code: `PLEDGE_INTEREST_PAYABLE:${signed.ref}`, b: '0' }, { code: `PLEDGE_LOAN:${signed.ref}`, b: '0' }]);
+    expect(await custodyConsistencyViolations(t.db)).toEqual([]);
+    expect(await trialBalanceZero(t.db)).toBe(true);
+  });
+
+  it('a listing is rejected with a reason; its loans can be listed again', async () => {
+    const l = await importedLoan(t.db, w);
+    const openingId = randomUUID();
+    await registerPledgeOpening(t.db, banker.actor, {
+      openingId, memberId, institutionBranchId: ibId, institutionPledgeNo: 'GL/2026/0050', receiptDate: addDays(today, -10), amountPaise: '1000000', rateBpsPerYear: 900,
+      interestMethod: 'SIMPLE_DAILY_365', minimumDays: 0, dueDate: addDays(today, 80), goLiveDate: today, accruedPaise: '0', statementFileKey: pledgeKey(openingId),
+      lines: [{ loanId: l.loanId, grossMg: 10_000, netMg: 9_000 }], registerNote: null, differences: null,
+    });
+    await expect(rejectPledgeOpening(t.db, banker.actor, { openingId, version: 1, reason: 'Wrong number' })).rejects.toBeInstanceOf(ForbiddenError);
+    await rejectPledgeOpening(t.db, w.acc1.actor, { openingId, version: 1, reason: 'Wrong pledge number' });
+    expect((await pledgeOpeningLoanChoices(t.db, banker.actor)).some((c) => c.id === l.loanId)).toBe(true);
+    expect(await openItems('funding.pledgeOpeningToConfirm')).toHaveLength(0);
   });
 });
