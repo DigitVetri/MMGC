@@ -149,7 +149,7 @@ describe('completeTopUp (through checkPayout)', () => {
     const done = await checkPayout(t.db, w.acc2.actor, { payoutId: a.payoutId, expectedVersion: a.payout.version });
     expect(done).toMatchObject({ kind: 'TOPUP_COMPLETED', loanId: a.loanId, subHead: a.subHead });
     // Replay (double tap / retry): refused, nothing booked twice.
-    await expect(checkPayout(t.db, w.acc2.actor, { payoutId: a.payoutId, expectedVersion: a.payout.version })).rejects.toThrow();
+    await expect(checkPayout(t.db, w.acc2.actor, { payoutId: a.payoutId, expectedVersion: a.payout.version })).rejects.toBeInstanceOf(ConflictError); // P-M25
     const tops = await t.db.select().from(loanEvents).where(and(eq(loanEvents.loanId, a.loanId), eq(loanEvents.kind, 'TOP_UP')));
     expect(tops).toHaveLength(1);
     const payload = topUpPayloadSchema.parse(tops[0]!.payload);

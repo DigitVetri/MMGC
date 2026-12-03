@@ -192,7 +192,7 @@ describe('checkPayout → bookEmiLoan (one transaction)', () => {
       checkPayout(t.db, w.acc2.actor, { payoutId: r.payout.id, expectedVersion: r.payout.version }),
     ]);
     expect(results.filter((x) => x.status === 'fulfilled')).toHaveLength(1);
-    await expect(checkPayout(t.db, w.acc2.actor, { payoutId: r.payout.id, expectedVersion: r.payout.version })).rejects.toThrow();
+    await expect(checkPayout(t.db, w.acc2.actor, { payoutId: r.payout.id, expectedVersion: r.payout.version })).rejects.toBeInstanceOf(ConflictError); // P-M25
     expect((await t.db.select({ n: count() }).from(loans))[0]!.n).toBe(loansBefore + 1);
     expect((await t.db.select({ n: count() }).from(ledgerTransactions).where(and(eq(ledgerTransactions.sourceId, r.payout.id), eq(ledgerTransactions.kind, 'DISBURSAL'))))[0]!.n).toBe(1);
   });
