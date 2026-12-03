@@ -81,7 +81,7 @@ export function SchemeForm({ mode, schemeId, nextVersion, loanType: fixedType, c
   const shownLocal = localErrors ? (gold ? built.errors : builtEmi.errors) : null;
   const fe: Record<string, string> = {};
   if (clientError && shownLocal) {
-    for (const [k, e] of Object.entries(shownLocal)) fe[k] = 'code' in e ? (gold ? t(`required.${e.code}`) : te(`errors.${e.code}`, 'params' in e ? e.params : undefined)) : e.message;
+    for (const [k, e] of Object.entries(shownLocal)) fe[k] = 'code' in e ? (gold ? t(`required.${e.code}`) : te(`errors.${e.code}`, 'params' in e ? (e.params as Record<string, number> | undefined) : undefined)) : e.message;
   } else if (state.status === 'error' && state.fieldErrors) {
     for (const [k, m] of Object.entries(state.fieldErrors)) fe[gold ? editorFieldOf(k) : emiEditorFieldOf(k)] ??= m;
   }
