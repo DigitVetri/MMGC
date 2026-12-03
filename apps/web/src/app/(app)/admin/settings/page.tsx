@@ -6,7 +6,7 @@ import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
 import {
   ApprovalLimitsForm, CashLimitsForm, CompanyForm, CustomerLimitsForm, DefaultLanguageForm, FlaggedLoanPolicyForm, ImportRetentionForm,
-  LoanSeriesForm, LtvBandsForm, PuritiesForm, SlaForm, TemplatesForm, UploaderMayVerifyForm,
+  LoanSeriesForm, LtvBandsForm, PuritiesForm, RiskBasisForm, RiskOperationsForm, RiskScopeForm, SlaForm, TemplatesForm, UploaderMayVerifyForm,
 } from './settings-forms';
 import { CustodyAuditSettings } from './custody/audit-settings';
 import { CustodyHandoverSettings } from './custody/handover-settings';
@@ -51,6 +51,11 @@ export default async function SettingsPage() {
     <div className="mx-auto max-w-4xl space-y-6">
       <PageHeader title={t('title')} subtitle={t('subtitle')} />
       {section(t('ltv.title'), t('ltv.desc'), <LtvBandsForm {...get('ltv.bands')} />)}
+      <div id="risk" className="space-y-6">
+        {section(t('risk.basisTitle'), t('risk.basisDesc'), <RiskBasisForm {...get('risk.ltvBasis')} />)}
+        {section(t('risk.scopeTitle'), t('risk.scopeDesc'), <RiskScopeForm {...get('risk.ltvScope')} />)}
+        {section(t('risk.opsTitle'), t('risk.opsDesc'), <RiskOperationsForm {...get('risk.operations')} />)}
+      </div>
       {section(t('approval.title'), t('approval.desc'), <ApprovalLimitsForm {...get('approval.limits')} />)}
       {section(t('cash.title'), t('cash.desc'), <CashLimitsForm {...get('cash.limits')} />)}
       {section(t('purities.title'), t('purities.desc'), <PuritiesForm {...get('gold.purities')} />)}

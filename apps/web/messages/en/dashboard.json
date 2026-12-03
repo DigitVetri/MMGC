@@ -1,0 +1,40 @@
+{
+  "title": "Dashboard",
+  "subtitle": "The loan book and its risk today.",
+  "book": {
+    "title": "Loan book (principal outstanding)",
+    "row": "{concern} · {type} ({count, plural, one {# loan} other {# loans}})",
+    "empty": "No loans yet."
+  },
+  "bands": {
+    "title": "Loans by risk band",
+    "notSet": "Risk bands are not set yet (Settings).",
+    "valueUnknown": "{count, plural, one {# loan} other {# loans}} with gold value unknown"
+  },
+  "moneyAtRisk": {
+    "title": "Money at risk (takeovers)",
+    "count": "{count, plural, =0 {No open cases} one {# open case} other {# open cases}}"
+  },
+  "rates": {
+    "title": "Gold rates in use",
+    "none": "No gold rate approved yet.",
+    "stale": "Today's rate is not approved yet — using {date}."
+  },
+  "stuck": {
+    "title": "Approvals past their deadline",
+    "none": "None."
+  },
+  "stress": {
+    "title": "Gold-fall test",
+    "desc": "How many loans would be in each band if gold fell by this much today.",
+    "fall": "Gold falls by (%)",
+    "run": "Run test",
+    "invalid": "Enter a fall between 0.01 and 90 %.",
+    "caption": "Loans per band now and after a {fall} fall",
+    "band": "Band",
+    "now": "Now",
+    "after": "After {fall} fall",
+    "toTop": "{count, plural, =0 {No loans would reach {band}} one {# loan would reach {band}} other {# loans would reach {band}}}",
+    "pledgesLater": "Bank pledges are added to this test with Stage 7."
+  }
+}

@@ -61,6 +61,9 @@ import purchase from '../../messages/en/purchase.json';
 import renewal from '../../messages/en/renewal.json';
 import topUp from '../../messages/en/topUp.json';
 import vehicles from '../../messages/en/vehicles.json';
+// Stage 6 (collection & live gold value)
+import risk from '../../messages/en/risk.json';
+import dashboard from '../../messages/en/dashboard.json';
 
 /** English messages, merged by namespace. Owners — Stage 1 / T0: common, errors, nav, roles, departments, loanTypes,
  * auth, account, home, search, staff, org, settings, schemes, goldRates, audit. Stage 2: aadhaar (T1), customers +
@@ -70,7 +73,7 @@ import vehicles from '../../messages/en/vehicles.json';
  * Stage 3b (actionItems blocks are the contract's): payments + importedLoans (A), topUp + renewal (B), partRelease + closing
  * (C), purchase (D), emi + vehicles (E), policies (F). Stage 5: takeover (contract: actionItems only), takeovers + lenders (A;
  * lenders' actionItems block is the contract's), takeoverPayouts + moneyAtRisk (B), takeoverConversion (C), takeoverFunding (D),
- * takeoverReports (E); ledger.actionItems.bankAccountUnavailable (contract). */
+ * takeoverReports (E); ledger.actionItems.bankAccountUnavailable (contract). Stage 6: risk + dashboard (A). */
 export const messages = {
   common, errors, nav, roles, departments, loanTypes, auth, account, home, search, staff, org, settings, schemes, goldRates, audit,
   aadhaar, customers, registration, documents, customer360, relationships, import: importNs, security,
@@ -78,6 +81,7 @@ export const messages = {
   custody, lockers, audits, field, transit, insurance, goldPosition,
   payments, importedLoans, topUp, renewal, partRelease, closing, purchase, emi, vehicles, policies,
   takeover, takeovers, lenders, takeoverPayouts, moneyAtRisk, takeoverConversion, takeoverFunding, takeoverReports,
+  risk, dashboard,
 };
 
 export type Messages = typeof messages;

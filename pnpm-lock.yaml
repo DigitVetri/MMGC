@@ -221,6 +221,9 @@ importers:
       '@mmgc/ai':
         specifier: workspace:*
         version: link:../../packages/modules/ai
+      '@mmgc/collection':
+        specifier: workspace:*
+        version: link:../../packages/modules/collection
       '@mmgc/custody':
         specifier: workspace:*
         version: link:../../packages/modules/custody

@@ -190,7 +190,8 @@
     "maxAgeNotSet": "Not set yet — loans cannot be booked until an MD sets it.",
     "maxAgeCurrent": "Now: {days, plural, =0 {the booking day’s rate only} one {# day} other {# days}}",
     "enterDays": "Enter whole days from 0 to 365.",
-    "saved": "Saved."
+    "saved": "Saved.",
+    "bandsNotSet": "the safe band — not set yet (Settings → Loan-to-value risk bands)"
   },
   "withdraw": {
     "title": "Withdraw this request",

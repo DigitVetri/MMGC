@@ -3,7 +3,9 @@ import { landsOnField, navFor } from './nav';
 
 /** Stage 5 items are checked in their own test below; the earlier stages' expectations stay as they were. */
 const STAGE5 = ['takeovers', 'moneyAtRisk', 'takeoverFunding', 'takeoverIntelligence', 'takeoverOpening', 'lenders', 'bankAccounts'];
-const keys = (roles: Parameters<typeof navFor>[0]) => navFor(roles).map((i) => i.key).filter((k) => !STAGE5.includes(k));
+const STAGE6 = ['dashboard', 'riskBands'];
+const keys = (roles: Parameters<typeof navFor>[0]) => navFor(roles).map((i) => i.key).filter((k) => !STAGE5.includes(k) && !STAGE6.includes(k));
+const stage6 = (roles: Parameters<typeof navFor>[0]) => navFor(roles).filter((i) => STAGE6.includes(i.key)).map((i) => i.key);
 const stage5 = (roles: Parameters<typeof navFor>[0]) => navFor(roles).filter((i) => STAGE5.includes(i.key)).map((i) => i.key);
 
 describe('navFor', () => {
@@ -61,6 +63,12 @@ describe('navFor', () => {
     expect(landsOnField(['FIELD_RUNNER'])).toBe(true);
     expect(landsOnField(['FIELD_RUNNER', 'LOCKER'])).toBe(false);
     expect(landsOnField([])).toBe(false);
+  });
+  it('Stage 6: the dashboard (MD, OH) and the risk bands (risk.view)', () => {
+    expect(stage6(['MD'])).toEqual(['dashboard', 'riskBands']);
+    expect(stage6(['OH'])).toEqual(['dashboard', 'riskBands']);
+    expect(stage6(['COLLECTION'])).toEqual(['riskBands']);
+    expect(stage6(['OPERATIONS'])).toEqual([]);
   });
   it('Stage 5: the Takeovers section by permission (spec §6 proposals)', () => {
     expect(stage5(['OPERATIONS'])).toEqual(['takeovers', 'takeoverFunding', 'lenders']);

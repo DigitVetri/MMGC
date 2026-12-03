@@ -54,5 +54,7 @@
   "takeoverIntelligence": "Takeover intelligence",
   "takeoverOpening": "Running takeovers",
   "lenders": "Lenders",
-  "bankAccounts": "Bank accounts"
+  "bankAccounts": "Bank accounts",
+  "dashboard": "Dashboard",
+  "riskBands": "Risk bands"
 }
