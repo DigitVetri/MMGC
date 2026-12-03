@@ -107,7 +107,8 @@ describe('the replay model', () => {
   it('placeAfter maps each to-side to the gold_lots columns', () => {
     expect(placeAfter({ kind: 'STAFF', locationId: null, staffId: runner }, null)).toEqual({ location: 'STAFF', locationId: null, holderStaffId: runner });
     expect(placeAfter({ kind: 'CUSTOMER', locationId: null, staffId: null }, null)).toEqual({ location: 'CUSTOMER', locationId: null, holderStaffId: null });
-    expect(() => placeAfter({ kind: 'EXTERNAL_LENDER', locationId: null, staffId: null }, null)).toThrow(RangeError);
+    // Stage 5: a funded takeover's RELEASE_TO_LENDER ends with the new lender (the lot is RELEASED).
+    expect(placeAfter({ kind: 'EXTERNAL_LENDER', locationId: null, staffId: null }, null)).toEqual({ location: 'EXTERNAL_LENDER', locationId: null, holderStaffId: null });
     expect(() => placeAfter({ kind: 'LOCATION', locationId: counter, staffId: null }, null)).toThrow(RangeError);
   });
 });

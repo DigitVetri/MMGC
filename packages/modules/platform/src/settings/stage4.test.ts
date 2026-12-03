@@ -43,7 +43,7 @@ describe('Stage 4 setting keys', () => {
     }
   });
   it('sla.hours.goldInTransit stays readable but is hidden (replaced by custody.transitAlert)', () => {
-    expect(HIDDEN_SLA_FIELDS).toEqual(['goldInTransit']);
+    expect(HIDDEN_SLA_FIELDS).toContain('goldInTransit'); // Stage 5 hides takeoverOpen too
     expect(parseSettingValue('sla.hours', SETTINGS['sla.hours'].default).goldInTransit).toBe(4);
   });
 });

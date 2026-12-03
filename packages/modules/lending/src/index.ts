@@ -7,6 +7,7 @@ export * from './loan-series';
 export * from './appraisal';
 export * from './payout';
 export * from './booking';
+export * from './booking-takeover';
 export * from './gold-loan';
 export * from './loans';
 export * from './loan-documents';

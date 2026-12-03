@@ -44,6 +44,8 @@ describe('restricted document types (C1 + m4, decision 30 Nov: every identity do
       // Stage 3b: generated servicing / purchase PDFs, the signed consent photo and vehicle papers show no vault number.
       'CLOSURE_SLIP', 'FORECLOSURE_QUOTE', 'PART_RELEASE_SLIP', 'PAYMENT_RECEIPT', 'PURCHASE_CONSENT', 'PURCHASE_SLIP', 'TOPUP_ADDENDUM',
       'VEHICLE_INSURANCE', 'VEHICLE_RC',
+      // Stage 5: lender receipts / closure slips and the generated takeover papers show no vault number.
+      'FUNDED_TAKEOVER_AGREEMENT', 'LENDER_AUTHORITY_LETTER', 'LENDER_CLOSURE_SLIP', 'LENDER_RECEIPT', 'NEW_LENDER_COMMITMENT', 'TAKEOVER_ACK', 'TAKEOVER_UNDERTAKING',
     ].sort());
     expect(DOCUMENT_TYPE_ID_NUMBER.PAYMENT_PROOF).toBe('BANK_ACCOUNT');
   });

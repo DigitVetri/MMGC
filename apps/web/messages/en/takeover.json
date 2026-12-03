@@ -1,0 +1,24 @@
+{
+  "actionItems": {
+    "settingsMissing": "Takeovers wait for a setting: {setting}. An MD must set it in Settings.",
+    "receiptToConfirm": "Confirm the figures read from a lender receipt of takeover {ref}",
+    "lenderToApprove": "Check and approve the new lender {lender}",
+    "confirmWithLender": "Confirm with {lender} that the money for takeover {ref} arrived",
+    "transferFailed": "A lender transfer of takeover {ref} failed — check the account and pay again",
+    "collectionDue": "Collect the gold for takeover {ref} from {lender}",
+    "collectionMismatch": "The gold collected for takeover {ref} weighed differently from the receipt — lot {lotNo} is frozen",
+    "reappraisalDue": "Re-appraise the gold of takeover {ref}",
+    "conversionDue": "Convert takeover {ref} (loan, sale or funding)",
+    "conversionToConfirm": "Confirm the conversion of takeover {ref} (second person)",
+    "shortfall": "The gold of takeover {ref} is worth less than the payoff",
+    "lenderDelay": "{lender} has not released the gold of takeover {ref} after being paid",
+    "moneyAtRiskOverdue": "Money at risk on takeover {ref} has been open for {hours} hours",
+    "backOutDue": "The customer of takeover {ref} backed out and has not repaid yet",
+    "lossToDecide": "Decide the loss reported on takeover {ref}",
+    "recoveryHandOff": "Takeover {ref} is a loss — hand it to legal recovery",
+    "fundingRepaymentDue": "The new lender's repayment for takeover {ref} is due",
+    "fundingRepaymentLate": "The new lender's repayment for takeover {ref} is late",
+    "fundingHandOverReady": "Hand the gold of takeover {ref} to the new lender",
+    "openingToConfirm": "Confirm a takeover running at go-live (customer {customer})"
+  }
+}

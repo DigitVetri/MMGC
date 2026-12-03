@@ -37,3 +37,4 @@ export * from './policies';
 export * from './purchase';
 export * from './vehicles';
 export * from './stage3b-requests';
+export * from './takeover';

@@ -30,7 +30,14 @@
     "PURCHASE_SLIP": "Purchase slip",
     "FORECLOSURE_QUOTE": "Foreclosure quote",
     "VEHICLE_RC": "Vehicle RC",
-    "VEHICLE_INSURANCE": "Vehicle insurance"
+    "VEHICLE_INSURANCE": "Vehicle insurance",
+    "LENDER_RECEIPT": "Lender receipt",
+    "LENDER_CLOSURE_SLIP": "Lender closure slip",
+    "TAKEOVER_UNDERTAKING": "Takeover undertaking",
+    "LENDER_AUTHORITY_LETTER": "Authority letter to the lender",
+    "TAKEOVER_ACK": "Takeover payment acknowledgement",
+    "FUNDED_TAKEOVER_AGREEMENT": "Funded takeover agreement",
+    "NEW_LENDER_COMMITMENT": "New lender commitment"
   },
   "categories": {
     "IDENTITY": "Identity",

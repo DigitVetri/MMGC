@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { actionItems, and, auditLog, branches, eq } from '@mmgc/db';
-import { ACTION_ITEM_KINDS, STAGE3B_ACTION_ITEM_KINDS, STAGE4_ACTION_ITEM_KINDS, completeActionItem, completeActionItemsByDedupeKey, createActionItem, listMyActionItems } from './action-items';
+import { ACTION_ITEM_KINDS, STAGE3B_ACTION_ITEM_KINDS, STAGE4_ACTION_ITEM_KINDS, STAGE5_ACTION_ITEM_KINDS, completeActionItem, completeActionItemsByDedupeKey, createActionItem, listMyActionItems } from './action-items';
 import { ValidationError } from './errors';
 import { latestJobRun, recordJobRun } from './job-runs';
 import { makeStaff, type TestStaff } from './testing/fixtures';
@@ -116,6 +116,8 @@ describe('closing by hand (I5)', () => {
         'payments.importedSchemeAssigned',
         // H: the note to every MD that one MD set a gold rate alone (product owner 3 Dec).
         'settings.goldRateSet',
+        // Stage 5: the recovery hand-off note (until Stage 6) and the unavailable-bank-account notice to Accounts.
+        'takeover.recoveryHandOff', 'ledger.bankAccountUnavailable',
       ].sort());
     const mention = await createActionItem(t.db, { kind: 'customer360.mention', assigneeStaffId: ops.id, entityType: 'customer', entityId: null });
     expect(await completeActionItem(t.db, ops.actor, mention!.id)).toBe(true);
@@ -150,5 +152,14 @@ describe('job runs', () => {
     const last = await latestJobRun(t.db, 'audit.verify');
     expect(last!.ok).toBe(false);
     expect(last!.info).toEqual({ brokenSeq: '5' });
+  });
+});
+
+describe('Stage 5 item kinds (plan §3.7)', () => {
+  it('every takeover kind is registered; only the recovery hand-off note and the unavailable-account notice are dismissible', () => {
+    const kinds5 = { 'takeover.settingsMissing': false, 'takeover.receiptToConfirm': false, 'takeover.lenderToApprove': false, 'lenders.accountToVerify': false, 'takeover.confirmWithLender': false, 'takeover.transferFailed': false, 'takeover.collectionDue': false, 'takeover.collectionMismatch': false, 'takeover.reappraisalDue': false, 'takeover.conversionDue': false, 'takeover.conversionToConfirm': false, 'takeover.shortfall': false, 'takeover.lenderDelay': false, 'takeover.moneyAtRiskOverdue': false, 'takeover.backOutDue': false, 'takeover.lossToDecide': false, 'takeover.recoveryHandOff': true, 'takeover.fundingRepaymentDue': false, 'takeover.fundingRepaymentLate': false, 'takeover.fundingHandOverReady': false, 'takeover.openingToConfirm': false, 'ledger.bankAccountUnavailable': true } as const;
+    expect([...STAGE5_ACTION_ITEM_KINDS].sort()).toEqual(Object.keys(kinds5).sort());
+    for (const [kind, manualDone] of Object.entries(kinds5)) expect(ACTION_ITEM_KINDS[kind as keyof typeof ACTION_ITEM_KINDS].manualDone, kind).toBe(manualDone);
+    expect(STAGE5_ACTION_ITEM_KINDS).toHaveLength(22);
   });
 });

@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { landsOnField, navFor } from './nav';
 
-const keys = (roles: Parameters<typeof navFor>[0]) => navFor(roles).map((i) => i.key);
+/** Stage 5 items are checked in their own test below; the earlier stages' expectations stay as they were. */
+const STAGE5 = ['takeovers', 'moneyAtRisk', 'takeoverFunding', 'takeoverIntelligence', 'takeoverOpening', 'lenders', 'bankAccounts'];
+const keys = (roles: Parameters<typeof navFor>[0]) => navFor(roles).map((i) => i.key).filter((k) => !STAGE5.includes(k));
+const stage5 = (roles: Parameters<typeof navFor>[0]) => navFor(roles).filter((i) => STAGE5.includes(i.key)).map((i) => i.key);
 
 describe('navFor', () => {
   it('a collector sees only work items, including customers', () => {
@@ -58,5 +61,14 @@ describe('navFor', () => {
     expect(landsOnField(['FIELD_RUNNER'])).toBe(true);
     expect(landsOnField(['FIELD_RUNNER', 'LOCKER'])).toBe(false);
     expect(landsOnField([])).toBe(false);
+  });
+  it('Stage 5: the Takeovers section by permission (spec §6 proposals)', () => {
+    expect(stage5(['OPERATIONS'])).toEqual(['takeovers', 'takeoverFunding', 'lenders']);
+    expect(stage5(['ACCOUNTS'])).toEqual(['takeovers', 'moneyAtRisk', 'takeoverFunding', 'takeoverOpening', 'lenders', 'bankAccounts']);
+    expect(stage5(['OH'])).toEqual(['takeovers', 'moneyAtRisk', 'takeoverFunding', 'takeoverIntelligence', 'takeoverOpening', 'lenders']);
+    expect(stage5(['MD'])).toEqual(['takeovers', 'moneyAtRisk', 'takeoverIntelligence', 'lenders']);
+    expect(stage5(['FIELD_RUNNER'])).toEqual(['takeovers', 'lenders']);
+    expect(stage5(['COLLECTION'])).toEqual([]);
+    expect(navFor(['OH']).filter((i) => i.section === 'takeovers').map((i) => i.key)).not.toContain('bankAccounts');
   });
 });

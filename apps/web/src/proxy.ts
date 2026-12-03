@@ -26,8 +26,9 @@ export const config = {
       // ends at a path boundary, so a future page such as /accounts/payouts/proofs still gets the proxy's headers.
       // Stage 4: the custody photo upload (10 MB, track A) and the insurance policy file upload (10 MB, track D), with the
       // same path boundary. Stage 3b (H): the payment proof upload (10 MB), same path boundary. Final review P-M1: the
-      // purchase consent upload and the part-release photo upload (10 MiB + 256 KiB each), same path boundary.
-      source: '/((?!_next/static|_next/image|favicon.ico|brand/|api/documents/upload|api/aadhaar/decode|admin/import/upload|accounts/payouts/proof(?:/|$)|custody/photos(?:/|$)|custody/insurance/upload(?:/|$)|payments/proof(?:/|$)|purchases/[^/]+/consent(?:/|$)|loans/[^/]+/part-release/photo(?:/|$)).*)',
+      // purchase consent upload and the part-release photo upload (10 MiB + 256 KiB each), same path boundary. Stage 5: the
+      // lender receipt upload, same path boundary.
+      source: '/((?!_next/static|_next/image|favicon.ico|brand/|api/documents/upload|api/aadhaar/decode|admin/import/upload|accounts/payouts/proof(?:/|$)|custody/photos(?:/|$)|custody/insurance/upload(?:/|$)|payments/proof(?:/|$)|purchases/[^/]+/consent(?:/|$)|loans/[^/]+/part-release/photo(?:/|$)|takeovers/receipts(?:/|$)).*)',
       missing: [
         { type: 'header', key: 'next-router-prefetch' },
         { type: 'header', key: 'purpose', value: 'prefetch' },

@@ -251,6 +251,9 @@ importers:
       '@mmgc/platform':
         specifier: workspace:*
         version: link:../../packages/modules/platform
+      '@mmgc/takeovers':
+        specifier: workspace:*
+        version: link:../../packages/modules/takeovers
       '@mmgc/ui':
         specifier: workspace:*
         version: link:../../packages/ui
@@ -387,6 +390,9 @@ importers:
       '@mmgc/platform':
         specifier: workspace:*
         version: link:../../packages/modules/platform
+      '@mmgc/takeovers':
+        specifier: workspace:*
+        version: link:../../packages/modules/takeovers
       '@mmgc/workflow':
         specifier: workspace:*
         version: link:../../packages/modules/workflow
@@ -740,6 +746,40 @@ importers:
       tsx:
         specifier: ^4.23.15
         version: 4.23.15
+
+  packages/modules/takeovers:
+    dependencies:
+      '@mmgc/custody':
+        specifier: workspace:*
+        version: link:../custody
+      '@mmgc/db':
+        specifier: workspace:*
+        version: link:../../db
+      '@mmgc/domain':
+        specifier: workspace:*
+        version: link:../../domain
+      '@mmgc/ledger':
+        specifier: workspace:*
+        version: link:../ledger
+      '@mmgc/lending':
+        specifier: workspace:*
+        version: link:../lending
+      '@mmgc/platform':
+        specifier: workspace:*
+        version: link:../platform
+      '@mmgc/workflow':
+        specifier: workspace:*
+        version: link:../workflow
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@types/pg':
+        specifier: ^8.23.1
+        version: 8.23.1
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
 
   packages/modules/workflow:
     dependencies:

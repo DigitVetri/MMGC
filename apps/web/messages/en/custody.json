@@ -75,7 +75,8 @@
     "RETURN_TO_CUSTOMER": "Return to customer",
     "PLEDGE_DELIVERY": "Pledge delivery",
     "PLEDGE_COLLECTION": "Pledge collection",
-    "TAKEOVER_COLLECTION": "Takeover collection"
+    "TAKEOVER_COLLECTION": "Takeover collection",
+    "TAKEOVER_FUNDING_DELIVERY": "Delivery to the new lender"
   },
   "cause": {
     "WEIGHT_MISMATCH": "Weight did not match",
@@ -92,7 +93,8 @@
     "AUDIT_WEIGH": "Weighed in a surprise audit",
     "VERIFICATION_WEIGH": "Weighed for verification",
     "RELEASE_TO_CUSTOMER": "Returned to the customer",
-    "COLLECTION": "Collected"
+    "COLLECTION": "Collected",
+    "RELEASE_TO_LENDER": "Handed to the new lender"
   },
   "change": {
     "REFERENCE_CORRECTION": "Reference weight corrected",
@@ -102,7 +104,8 @@
     "TO_STOCK": "Moved to stock",
     "RENEWAL_REPOINT": "Renewed",
     "PLEDGE_OUT": "Pledged out",
-    "PLEDGE_RETURN": "Back from pledge"
+    "PLEDGE_RETURN": "Back from pledge",
+    "TAKEOVER_CONVERSION": "Takeover converted"
   },
   "timeline": {
     "title": "Custody record",

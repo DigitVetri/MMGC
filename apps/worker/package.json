@@ -22,6 +22,7 @@
     "@mmgc/ledger": "workspace:*",
     "@mmgc/lending": "workspace:*",
     "@mmgc/platform": "workspace:*",
+    "@mmgc/takeovers": "workspace:*",
     "@mmgc/workflow": "workspace:*",
     "pg": "^8.23.1",
     "pg-boss": "~10.4.2",

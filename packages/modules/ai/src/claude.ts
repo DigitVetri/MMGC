@@ -153,14 +153,15 @@ export class ClaudeAiProvider implements AiProvider {
     );
     content.push({
       type: 'text',
-      text: `Read this ${s.label} (${input.purpose === 'REGISTRATION' ? 'customer registration' : 'document upload'}). `
+      text: `Read this ${s.label} (${input.purpose === 'REGISTRATION' ? 'customer registration' : input.purpose === 'LENDER_RECEIPT' ? 'a takeover from another lender' : 'document upload'}). `
         + `Return each field exactly as printed. Dates as YYYY-MM-DD. Use null when a field is missing or unreadable. `
         + `confidence is 0 to 1: how sure you are the value is exactly right.`
+        + (input.schemaName === 'LENDER_RECEIPT' ? ' Weights as plain numbers in grams, amounts as plain numbers in rupees, no symbols or commas.' : '')
         + (input.schemaName === 'AADHAAR_CARD' ? ' For aadhaarLast4 return ONLY the last 4 digits of the Aadhaar number, never the full number.' : ''),
     });
     return this.call(
       'DOCUMENT_EXTRACT', MODELS.documents, 'high',
-      'You read Indian KYC documents for a gold-loan company. A person checks every value you return before it is saved.',
+      (input.schemaName === 'LENDER_RECEIPT' ? 'You read gold-loan receipts of other lenders for a gold-loan company.' : 'You read Indian KYC documents for a gold-loan company.') + ' A person checks every value you return before it is saved.',
       content, documentJsonSchema(input.schemaName), documentResultSchema(input.schemaName), ctx,
     ) as Promise<ExtractDocumentResult>;
   }

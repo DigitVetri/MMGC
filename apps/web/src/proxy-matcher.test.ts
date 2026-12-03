@@ -17,7 +17,9 @@ describe('proxy matcher', () => {
       // Final review P-M1: the purchase and part-release pages keep the headers; only their upload routes skip the proxy.
       '/purchases/7c0a3c3e-0000-4000-8000-000000000001', '/purchases/7c0a3c3e-0000-4000-8000-000000000001/consents',
       '/loans/7c0a3c3e-0000-4000-8000-000000000001/part-release', '/loans/7c0a3c3e-0000-4000-8000-000000000001/part-release/photos',
-      '/loans/part-release']) {
+      '/loans/part-release',
+      // Stage 5: the takeover pages (and a receipt file GET) keep the headers; only the receipt upload skips the proxy.
+      '/takeovers', '/takeovers/new', '/takeovers/receiptsx', '/takeovers/7c0a3c3e-0000-4000-8000-000000000001/receipt/7c0a3c3e-0000-4000-8000-000000000002']) {
       expect(matches(p), p).toBe(true);
     }
   });
@@ -30,7 +32,9 @@ describe('proxy matcher', () => {
       // Stage 3b (H): the payment proof upload (10 MB).
       '/payments/proof',
       // Final review P-M1: the purchase consent upload and the part-release photo upload (10 MiB + 256 KiB).
-      '/purchases/7c0a3c3e-0000-4000-8000-000000000001/consent', '/loans/7c0a3c3e-0000-4000-8000-000000000001/part-release/photo']) {
+      '/purchases/7c0a3c3e-0000-4000-8000-000000000001/consent', '/loans/7c0a3c3e-0000-4000-8000-000000000001/part-release/photo',
+      // Stage 5 (contracts): the lender receipt upload.
+      '/takeovers/receipts', '/takeovers/receipts/x']) {
       expect(matches(p), p).toBe(false);
     }
   });

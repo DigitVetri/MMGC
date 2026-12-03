@@ -129,6 +129,53 @@ export const ACTION_ITEM_KINDS = {
   'settings.goldRateSet': { manualDone: true },
   /** A 3b document (receipt, slip, addendum, consent form, foreclosure quote) failed repeatedly; closes when generated. */
   'documents.generationFailed': { manualDone: false },
+  // Stage 5 (plan §3.7). Messages: <namespace>.actionItems.<key> — namespaces takeover (contract-owned file), lenders and
+  // ledger (contract-owned actionItems blocks). The plan's lenderAccounts.* / takeoverFunding.* / bankAccounts.* kinds are
+  // renamed: ACTION_ITEM_KIND_PATTERN needs a lower-case namespace.
+  /** any track: a required takeover setting is unset (MD role; dedupe takeover.settingsMissing:<key>; closes when set). */
+  'takeover.settingsMissing': { manualDone: false },
+  /** A: an AI-read lender receipt waits for a person to confirm every figure. */
+  'takeover.receiptToConfirm': { manualDone: false },
+  /** A: a lender added as new — not checked waits for an OH / MD (not the adder). */
+  'takeover.lenderToApprove': { manualDone: false },
+  /** A: a lender's payment account waits for a second Accounts person to verify it. */
+  'lenders.accountToVerify': { manualDone: false },
+  /** B: after paying, Accounts confirm with the lender that the money arrived before the runner sets out (DV 5.084). */
+  'takeover.confirmWithLender': { manualDone: false },
+  /** B: a lender transfer failed (OH told; money at risk stays open; pay again with two people). */
+  'takeover.transferFailed': { manualDone: false },
+  /** C: the runner collects the gold from the lender. */
+  'takeover.collectionDue': { manualDone: false },
+  /** C: the collected weight differs beyond takeover.collectionTolerance (OH; plus custody.lotFrozen). */
+  'takeover.collectionMismatch': { manualDone: false },
+  /** C: the collected gold waits for re-appraisal (DV 5.116). */
+  'takeover.reappraisalDue': { manualDone: false },
+  /** C: the re-appraised takeover waits to be converted (loan / sale / funding). */
+  'takeover.conversionDue': { manualDone: false },
+  /** C: a no-cash conversion waits for its second person. */
+  'takeover.conversionToConfirm': { manualDone: false },
+  /** C: the gold is worth less than the payoff (takeover.shortfall). */
+  'takeover.shortfall': { manualDone: false },
+  /** B: a paid lender has not released the gold in time (OH, then MDs — DV 5.100). */
+  'takeover.lenderDelay': { manualDone: false },
+  /** B: money at risk reached an escalation level (one per level; closes on conversion). */
+  'takeover.moneyAtRiskOverdue': { manualDone: false },
+  /** C: a backed-out customer has not repaid (takeover.backOut). */
+  'takeover.backOutDue': { manualDone: false },
+  /** C: a TAKEOVER_LOSS request waits for the MD(s). */
+  'takeover.lossToDecide': { manualDone: false },
+  /** C: an approved loss is handed to legal recovery (until Stage 6's openRecoveryCaseFromTakeover). */
+  'takeover.recoveryHandOff': { manualDone: true },
+  /** D: the new lender's repayment is due. */
+  'takeover.fundingRepaymentDue': { manualDone: false },
+  /** D: the repayment is late (one per level; repeats every 6 h — DV 5.159–5.161). */
+  'takeover.fundingRepaymentLate': { manualDone: false },
+  /** D: the funding is repaid per takeoverFunding.commitment — hand the gold to the new lender. */
+  'takeover.fundingHandOverReady': { manualDone: false },
+  /** E: a takeover running at go-live waits for the OH to confirm it. */
+  'takeover.openingToConfirm': { manualDone: false },
+  /** B: information to Accounts — an MMGC bank account was marked unavailable. */
+  'ledger.bankAccountUnavailable': { manualDone: true },
 } as const satisfies Record<string, { manualDone: boolean }>;
 export type ActionItemKind = keyof typeof ACTION_ITEM_KINDS;
 
@@ -239,4 +286,30 @@ export const STAGE4_ACTION_ITEM_KINDS = (Object.keys(ACTION_ITEM_KINDS) as Actio
 export const STAGE3B_ACTION_ITEM_KINDS = [
   'payments.backdateApproved', 'payments.creditHeld', 'closing.pledgeReleaseNeeded', 'renewal.due', 'renewal.topUpOffer', 'purchase.consentToConfirm',
   'emi.overdue', 'policies.dailyReport', 'documents.generationFailed', 'payments.importedSchemeAssigned',
+] as const satisfies readonly ActionItemKind[];
+
+/** Stage 5: every takeover / takeover-funding My-actions kind (registered above). */
+export const STAGE5_ACTION_ITEM_KINDS = [
+  'takeover.settingsMissing',
+  'takeover.receiptToConfirm',
+  'takeover.lenderToApprove',
+  'lenders.accountToVerify',
+  'takeover.confirmWithLender',
+  'takeover.transferFailed',
+  'takeover.collectionDue',
+  'takeover.collectionMismatch',
+  'takeover.reappraisalDue',
+  'takeover.conversionDue',
+  'takeover.conversionToConfirm',
+  'takeover.shortfall',
+  'takeover.lenderDelay',
+  'takeover.moneyAtRiskOverdue',
+  'takeover.backOutDue',
+  'takeover.lossToDecide',
+  'takeover.recoveryHandOff',
+  'takeover.fundingRepaymentDue',
+  'takeover.fundingRepaymentLate',
+  'takeover.fundingHandOverReady',
+  'takeover.openingToConfirm',
+  'ledger.bankAccountUnavailable',
 ] as const satisfies readonly ActionItemKind[];

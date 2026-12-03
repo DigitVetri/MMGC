@@ -23,6 +23,7 @@
     "@mmgc/lending": "workspace:*",
     "@mmgc/pdf": "workspace:*",
     "@mmgc/platform": "workspace:*",
+    "@mmgc/takeovers": "workspace:*",
     "@mmgc/ui": "workspace:*",
     "@mmgc/workflow": "workspace:*",
     "@napi-rs/canvas": "^1.2.1",

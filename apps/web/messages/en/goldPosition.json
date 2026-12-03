@@ -74,7 +74,8 @@
     "STATUS_PLEDGED_OUT": "Pledged out",
     "STATUS_FOR_SALE": "For sale",
     "STATUS_IN_TRANSIT": "In transit",
-    "STATUS_RELEASED": "Released"
+    "STATUS_RELEASED": "Released",
+    "EXTERNAL_LENDER": "With the new lender"
   },
   "statuses": {
     "UNDER_LOAN": "Under loan",

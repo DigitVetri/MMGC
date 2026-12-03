@@ -13,6 +13,8 @@ export const REQUEST_TYPES = [
   'GOLD_LOAN',
   'LOAN_TOPUP', 'LOAN_PART_RELEASE', 'LOAN_RENEWAL', 'GOLD_PURCHASE', 'EMI_LOAN', 'PAYMENT_REVERSAL', 'PAYMENT_BACKDATE',
   'CREDIT_ADJUSTMENT', 'CREDIT_REFUND', 'IMPORTED_SCHEME_ASSIGN', 'OPENING_CORRECTION',
+  // Stage 5 (placeholder chains; completion SERVICE — approval only; amount limits from takeover.* settings).
+  'TAKEOVER', 'TAKEOVER_FUNDING', 'TAKEOVER_EXCEPTION', 'TAKEOVER_LOSS', 'TAKEOVER_PAYMENT_CORRECTION',
 ] as const;
 export type RequestType = (typeof REQUEST_TYPES)[number];
 export const REQUEST_TYPE_PATTERN = /^[A-Z][A-Z0-9_]{1,39}$/;
@@ -49,7 +51,17 @@ export const SLA_STEP_KEYS = ['appraisalCheck', 'approvalOh', 'approvalMd', 'pay
 export type SlaStepKey = (typeof SLA_STEP_KEYS)[number];
 
 /** Settings a step condition can compare the request amount with. */
-export const STEP_LIMIT_SETTINGS = ['approval.limits.ohMaxPaise'] as const;
+/**
+ * Stage 5 adds the takeover limits (REQUIRED settings, refused while unset — workflow resolves each). The last is not a
+ * money figure: takeover.lossApproval BOTH_MDS reads as 0 (a second MD for every loss) and ONE_MD as the largest amount
+ * (never), so a placeholder chain can express the setting with an amount condition.
+ */
+export const STEP_LIMIT_SETTINGS = [
+  'approval.limits.ohMaxPaise',
+  'takeover.approvalLimits.ohMaxPaise', 'takeover.approvalLimits.oneMdMaxPaise', 'takeover.approvalLimits.fundedOhMaxPaise',
+  'takeover.approvalLimits.fundedOneMdMaxPaise', 'takeover.approvalLimits.paymentCorrectionMaxPaise', 'takeover.collectionTolerance.ohMayAcceptUpToPaise',
+  'takeover.lossApproval.secondMdAbovePaise',
+] as const;
 export type StepLimitSetting = (typeof STEP_LIMIT_SETTINGS)[number];
 
 /** Pseudo step code for "the person who raised the request" in differentFrom. */

@@ -11,6 +11,7 @@ import { PartReleaseSummary } from './summaries/part-release-summary';
 import { PaymentRequestSummary } from './summaries/payments-summary';
 import { PolicyEvidenceSummary } from './summaries/policy-evidence';
 import { PurchaseSummary } from './summaries/purchase-summary';
+import { TakeoverSummary } from './summaries/takeover-summary';
 import { RenewalSummary } from './summaries/renewal-summary';
 import { TopUpSummary } from './summaries/topup-summary';
 
@@ -31,6 +32,8 @@ export async function RequestTypeSummary({ requestId, type, data, appraisalId, a
       case 'LOAN_PART_RELEASE': return <PartReleaseSummary {...props} />;
       case 'GOLD_PURCHASE': return <PurchaseSummary {...props} />;
       case 'EMI_LOAN': return <EmiLoanSummary {...props} />;
+      // Stage 5 (B): the takeover approval summary.
+      case 'TAKEOVER': case 'TAKEOVER_FUNDING': return <TakeoverSummary requestId={requestId} data={data} actor={actor} />;
       case 'PAYMENT_REVERSAL': case 'PAYMENT_BACKDATE': case 'CREDIT_ADJUSTMENT': case 'CREDIT_REFUND': case 'IMPORTED_SCHEME_ASSIGN': case 'OPENING_CORRECTION':
         return <PaymentRequestSummary {...props} />;
       default: return null;

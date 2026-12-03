@@ -85,6 +85,30 @@ const EXPECTED: Record<Permission, readonly Role[]> = {
   'policies.report.view': ['MD', 'OH'],
   'importedLoans.assignScheme': ['MD'],
   'openingCorrection.request': ['ACCOUNTS', 'MD'],
+  // Stage 5 (spec §6 proposals; plan §3.5).
+  'takeover.view': ['MD', 'OH', 'ACCOUNTS', 'OPERATIONS', 'APPRAISER', 'COMPLIANCE', 'FIELD_RUNNER'],
+  'takeover.raise': ['OPERATIONS', 'OH', 'FIELD_RUNNER'],
+  'takeover.receipt.confirm': ['OPERATIONS', 'OH'],
+  'takeover.cancel': ['OH', 'OPERATIONS', 'FIELD_RUNNER'],
+  'lenders.add': ['OPERATIONS', 'OH', 'FIELD_RUNNER'],
+  'lenders.manage': ['OH', 'MD'],
+  'lenders.approve': ['OH', 'MD'],
+  'lenderAccounts.record': ['ACCOUNTS'],
+  'lenderAccounts.verify': ['ACCOUNTS'],
+  'bankAccounts.setUnavailable': ['ACCOUNTS'],
+  'takeover.pay.prepare': ['ACCOUNTS'],
+  'takeover.pay.check': ['ACCOUNTS'],
+  'takeover.collect': ['FIELD_RUNNER'],
+  'takeover.convert': ['OPERATIONS', 'OH'],
+  'takeover.conversion.confirm': ['ACCOUNTS'],
+  'takeover.backOut': ['OH'],
+  'takeover.loss.request': ['OH'],
+  'takeoverFunding.manage': ['OPERATIONS', 'OH'],
+  'takeoverFunding.repayment.record': ['ACCOUNTS'],
+  'moneyAtRisk.view': ['MD', 'OH', 'ACCOUNTS'],
+  'takeover.intelligence.view': ['MD', 'OH'],
+  'takeover.opening.record': ['ACCOUNTS'],
+  'takeover.opening.confirm': ['OH'],
 };
 
 describe('permission matrix', () => {
@@ -104,6 +128,15 @@ describe('permission matrix', () => {
     expect(overlap('custody.audit.run', 'custody.audit.countersign')).toEqual([]);
     // Verification is the OH's (the frozen lot goes to the OH who designated it; the DB checks the role too).
     expect(EXPECTED['custody.verify']).toEqual(EXPECTED['custody.unfreeze.propose']);
+  });
+  it('Stage 5 two-person splits: the people who convert never confirm the conversion; who records an opening never confirms it; the raiser never collects alone', () => {
+    const overlap = (a: Permission, b: Permission) => EXPECTED[a].filter((r) => EXPECTED[b].includes(r));
+    expect(overlap('takeover.convert', 'takeover.conversion.confirm')).toEqual([]);
+    expect(overlap('takeover.opening.record', 'takeover.opening.confirm')).toEqual([]);
+    // Same role, different people (service + DB CHECKs): lender adder ≠ approver, account recorder ≠ verifier, payout preparer ≠ checker.
+    expect(EXPECTED['lenderAccounts.record']).toEqual(EXPECTED['lenderAccounts.verify']);
+    expect(EXPECTED['takeover.pay.prepare']).toEqual(EXPECTED['takeover.pay.check']);
+    expect(EXPECTED['takeover.intelligence.view']).toEqual(['MD', 'OH']);
   });
   it('Stage 4 did not change who needs 2-step sign-in (Q17 is open)', () => {
     expect([...MFA_REQUIRED_ROLES].sort()).toEqual(['ACCOUNTS', 'APPRAISER', 'COMPLIANCE', 'HR_ADMIN', 'IT_ADMIN', 'MD', 'OH']);

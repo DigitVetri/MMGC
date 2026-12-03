@@ -78,6 +78,7 @@ describe('seed rows', () => {
     const c = await t.db.select().from(counters);
     expect(c.map((r) => [r.name, r.nextValue]).sort()).toEqual([
       ['custody.audit', 1], ['custody.handover', 1], ['customer.cid', 1], ['gold.lot', 1], ['purchase.ref', 1], ['request.ref', 1],
+      ['takeover.ref', 1], // Stage 5 (0031)
     ]);
     // Stage 3b seeds its own request types after GOLD_LOAN (schema.stage3b.test.ts).
     expect((await t.db.select().from(requestTypes)).map((r) => r.code)).toContain('GOLD_LOAN');

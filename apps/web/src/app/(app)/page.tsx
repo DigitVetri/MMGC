@@ -9,6 +9,7 @@ import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
 import { landsOnField } from '@/nav';
 import { GoldPositionCard } from './_home/gold-position-card';
+import { MoneyAtRiskCard } from './_home/money-at-risk-card';
 import { MarkDone } from './_home/mark-done';
 
 export default async function HomePage({ searchParams }: { searchParams: Promise<{ notice?: string }> }) {
@@ -81,6 +82,8 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
 
       {/* Stage 4 slot (track D). */}
       <GoldPositionCard actor={user.actor} />
+      {/* Stage 5 (B): money at risk; Stage 6 moves it onto the dashboard. */}
+      <MoneyAtRiskCard actor={user.actor} />
 
       <Card>
         <CardHeader title={t('ratesTitle')} />

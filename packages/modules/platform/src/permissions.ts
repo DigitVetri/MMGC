@@ -85,6 +85,30 @@ export const PERMISSIONS = [
   'policies.report.view',
   'importedLoans.assignScheme',
   'openingCorrection.request',
+  // Stage 5 (spec §6; role lists are proposals the controller confirms)
+  'takeover.view',
+  'takeover.raise',
+  'takeover.receipt.confirm',
+  'takeover.cancel',
+  'lenders.add',
+  'lenders.manage',
+  'lenders.approve',
+  'lenderAccounts.record',
+  'lenderAccounts.verify',
+  'bankAccounts.setUnavailable',
+  'takeover.pay.prepare',
+  'takeover.pay.check',
+  'takeover.collect',
+  'takeover.convert',
+  'takeover.conversion.confirm',
+  'takeover.backOut',
+  'takeover.loss.request',
+  'takeoverFunding.manage',
+  'takeoverFunding.repayment.record',
+  'moneyAtRisk.view',
+  'takeover.intelligence.view',
+  'takeover.opening.record',
+  'takeover.opening.confirm',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -228,6 +252,33 @@ const MATRIX: Record<Permission, readonly Role[]> = {
    * owner 2 Dec 2026, placeholder until MMGC answers (client sheet Stage 3 Q46).
    */
   'openingCorrection.request': ['ACCOUNTS', 'MD'],
+  // Stage 5 (spec §6). takeover.view is branch-scoped; raisers see their own cases (service). takeover.cancel: the raiser
+  // (own case, before payment) or the OH — the service checks it is the raiser's own case for Operations / runners.
+  // Two-person rules (service + DB): lender adder ≠ approver; account recorder ≠ verifier; payout preparer ≠ checker;
+  // conversion preparer ≠ confirmer; opening recorder ≠ confirmer.
+  'takeover.view': ['MD', 'OH', 'ACCOUNTS', 'OPERATIONS', 'APPRAISER', 'COMPLIANCE', 'FIELD_RUNNER'],
+  'takeover.raise': ['OPERATIONS', 'OH', 'FIELD_RUNNER'],
+  'takeover.receipt.confirm': ['OPERATIONS', 'OH'],
+  'takeover.cancel': ['OH', 'OPERATIONS', 'FIELD_RUNNER'],
+  'lenders.add': ['OPERATIONS', 'OH', 'FIELD_RUNNER'],
+  'lenders.manage': ['OH', 'MD'],
+  'lenders.approve': ['OH', 'MD'],
+  'lenderAccounts.record': ['ACCOUNTS'],
+  'lenderAccounts.verify': ['ACCOUNTS'],
+  'bankAccounts.setUnavailable': ['ACCOUNTS'],
+  'takeover.pay.prepare': ['ACCOUNTS'],
+  'takeover.pay.check': ['ACCOUNTS'],
+  'takeover.collect': ['FIELD_RUNNER'],
+  'takeover.convert': ['OPERATIONS', 'OH'],
+  'takeover.conversion.confirm': ['ACCOUNTS'],
+  'takeover.backOut': ['OH'],
+  'takeover.loss.request': ['OH'],
+  'takeoverFunding.manage': ['OPERATIONS', 'OH'],
+  'takeoverFunding.repayment.record': ['ACCOUNTS'],
+  'moneyAtRisk.view': ['MD', 'OH', 'ACCOUNTS'],
+  'takeover.intelligence.view': ['MD', 'OH'],
+  'takeover.opening.record': ['ACCOUNTS'],
+  'takeover.opening.confirm': ['OH'],
 };
 
 export interface Actor {

@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import {
   AlarmClock, Archive, Bot, CalendarClock, FileCheck, Receipt, ShoppingCart, TrendingUp, BookOpenText, Building2, ClipboardCheck, ClipboardList, Coins, Contact, FileText, Gem, HandCoins, Handshake, Inbox, Lock, MapPin, Menu,
   MessageSquareWarning, Package, Percent, PieChart, ScrollText, Search, Settings, ShieldCheck, Truck, Upload, UserRound, Users, Vault, Wallet, Workflow, X,
+  ArrowLeftRight, Banknote, History, Landmark, Lightbulb, TriangleAlert,
 } from 'lucide-react';
 import { cn } from '@mmgc/ui';
 import { GLOBAL_SEARCH_EVENT, stashGlobalSearch } from '@/lib/global-search';
@@ -20,17 +21,20 @@ const ICONS = {
   loan: HandCoins, approval: ClipboardCheck, wallet: Wallet, ledger: BookOpenText, workflow: Workflow, template: FileText, gem: Gem,
   vault: Vault, package: Package, chart: PieChart, audit: ClipboardList, lock: Lock, shield: ShieldCheck, truck: Truck, mapPin: MapPin, archive: Archive,
   receipt: Receipt, cart: ShoppingCart, trendUp: TrendingUp, calendar: CalendarClock, alarm: AlarmClock, bot: Bot, fileCheck: FileCheck,
+  switch: ArrowLeftRight, landmark: Landmark, risk: TriangleAlert, banknote: Banknote, lightbulb: Lightbulb, history: History,
 } satisfies Record<IconName, unknown>;
 
 export interface ShellNavItem {
   href: string;
   label: string;
   icon: IconName;
-  section: 'work' | 'custody' | 'manage';
+  section: 'work' | 'takeovers' | 'custody' | 'manage';
 }
 
 export interface ShellLabels {
   work: string;
+  /** Stage 5: "Takeovers". */
+  takeovers: string;
   /** Stage 4: "Gold & custody". */
   custody: string;
   manage: string;
@@ -133,13 +137,13 @@ export function AppShell({
 
   const navList = (
     <nav aria-label={labels.main} className="flex-1 space-y-6 overflow-y-auto px-3 py-4">
-      {(['work', 'custody', 'manage'] as const).map((section) => {
+      {(['work', 'takeovers', 'custody', 'manage'] as const).map((section) => {
         const items = nav.filter((i) => i.section === section);
         if (items.length === 0) return null;
         return (
           <div key={section}>
             <p className="px-3 pb-2 text-xs font-semibold uppercase tracking-wider text-muted">
-              {section === 'work' ? labels.work : section === 'custody' ? labels.custody : labels.manage}
+              {labels[section]}
             </p>
             <ul className="space-y-1">
               {items.map((i) => {

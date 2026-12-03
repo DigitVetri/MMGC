@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { useTranslations } from 'next-intl';
 import {
   APPRAISER_OF_RECORD, RAISER, ROLES, SLA_STEP_KEYS, STEP_KINDS, STEP_PERMISSIONS, type ChainDefinition, type Role, type SlaStepKey,
-  type StepKind, type StepPermission,
+  type StepKind, type StepLimitSetting, type StepPermission,
 } from '@mmgc/domain';
 import { Alert, Button, Field, Input, Select, Textarea } from '@mmgc/ui';
 import { ConfirmButton } from '@/components/confirm-button';
@@ -21,6 +21,8 @@ interface Row {
   assigneeRole: Role;
   slaKey: SlaStepKey;
   when: When;
+  /** The limit the condition compares with (Stage 5: takeover chains use takeover.* limits; kept as loaded). */
+  limit: StepLimitSetting;
   /** differentFrom APPRAISER_OF_RECORD. RAISER is always included. */
   appraiser: boolean;
   /** Earlier steps (by row key) whose decider must differ. */
@@ -36,6 +38,7 @@ function toRows(def: ChainDefinition): Row[] {
     return {
       key, code: s.code, kind: s.kind, permission: s.permission, assigneeRole: s.assigneeRole, slaKey: s.slaKey,
       when: s.when ? s.when.op : 'always',
+      limit: s.when?.setting ?? 'approval.limits.ohMaxPaise',
       appraiser: s.differentFrom.includes(APPRAISER_OF_RECORD),
       refs: s.differentFrom.flatMap((r) => (keys.has(r) ? [keys.get(r)!] : [])),
     };
@@ -50,7 +53,7 @@ export function rowsToDefinition(rows: Row[]): ChainDefinition {
       const earlier = new Map(rows.slice(0, i).map((x) => [x.key, x.code.trim().toUpperCase()]));
       return {
         code: r.code.trim().toUpperCase(), kind: r.kind, permission: r.permission, assigneeRole: r.assigneeRole, slaKey: r.slaKey,
-        when: r.when === 'always' ? null : { field: 'amountPaise' as const, op: r.when, setting: 'approval.limits.ohMaxPaise' as const },
+        when: r.when === 'always' ? null : { field: 'amountPaise' as const, op: r.when, setting: r.limit },
         differentFrom: [RAISER, ...(r.appraiser ? [APPRAISER_OF_RECORD] : []), ...r.refs.flatMap((k) => (earlier.has(k) ? [earlier.get(k)!] : []))],
       };
     }),
@@ -164,7 +167,7 @@ export function ChainEditor({ requestType, version, definition }: { requestType:
         variant="secondary"
         className="w-full sm:w-auto"
         onClick={() => setRows([...rows, {
-          key: nextKey++, code: '', kind: 'APPROVE', permission: 'requests.approve.oh', assigneeRole: 'OH', slaKey: 'approvalOh', when: 'always', appraiser: true, refs: [],
+          key: nextKey++, code: '', kind: 'APPROVE', permission: 'requests.approve.oh', assigneeRole: 'OH', slaKey: 'approvalOh', when: 'always', limit: 'approval.limits.ohMaxPaise', appraiser: true, refs: [],
         }])}
       >
         {ta('addStep')}

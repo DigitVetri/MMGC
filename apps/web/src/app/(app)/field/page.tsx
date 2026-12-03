@@ -9,6 +9,7 @@ import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
 import { toSnapshot } from './_lib/snapshot';
 import { FieldApp } from './_components/field-app';
+import { TakeoverCollectionCard } from './_components/takeover-collection-card';
 
 export const dynamic = 'force-dynamic';
 
@@ -29,6 +30,8 @@ export default async function Page() {
     <div className="mx-auto max-w-2xl space-y-4">
       <PageHeader title={t('title')} subtitle={t('subtitle')} />
       <FieldApp initial={toSnapshot(work)} hasDevice={Boolean(user.actor.deviceId)} />
+      {/* Stage 5 (C): collect gold from another lender. */}
+      <TakeoverCollectionCard actor={user.actor} />
     </div>
   );
 }

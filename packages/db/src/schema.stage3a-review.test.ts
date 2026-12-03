@@ -319,8 +319,11 @@ describe('payouts', () => {
   it('purpose and beneficiary: top-ups name their loan; others name their beneficiary; loan purposes need the customer', async () => {
     await expect(payout({ purpose: 'TOPUP' })).rejects.toSatisfy(isCheckViolation);
     await payout({ purpose: 'TOPUP', loanId: (await nativeLoan('4')).id });
-    await expect(payout({ purpose: 'TAKEOVER_LENDER', beneficiaryType: 'LENDER', customerId: null })).rejects.toSatisfy(isCheckViolation);
-    await payout({ purpose: 'TAKEOVER_LENDER', beneficiaryType: 'LENDER', beneficiaryName: 'Other Finance Ltd' });
+    // Stage 5: a TAKEOVER_LENDER payout names its lender line (payouts_lender_line); a non-customer beneficiary still names
+    // itself (OTHER here — schema.stage5.test.ts covers lender payouts).
+    await expect(payout({ purpose: 'TAKEOVER_LENDER', beneficiaryType: 'LENDER', beneficiaryName: 'Other Finance Ltd' })).rejects.toSatisfy(isCheckViolation);
+    await expect(payout({ purpose: 'OTHER', beneficiaryType: 'OTHER', customerId: null })).rejects.toSatisfy(isCheckViolation);
+    await payout({ purpose: 'OTHER', beneficiaryType: 'OTHER', beneficiaryName: 'Other Finance Ltd' });
     await expect(payout({ beneficiaryType: 'OTHER', beneficiaryName: 'X', customerId: null })).rejects.toSatisfy(isCheckViolation);
     const p = await payout({ purpose: 'REFUND', amountPaise: 500n });
     await t.db.update(payouts).set({ status: 'PAID', checkedBy: acc2, checkedAt: new Date(), ledgerTransactionId: await posted() }).where(eq(payouts.id, p.id));

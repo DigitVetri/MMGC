@@ -70,6 +70,9 @@ export function documentFieldNames(type: DocumentType): readonly string[] {
     // (vehicle details are entered on the vehicle record, track E).
     case 'PAYMENT_RECEIPT': case 'CLOSURE_SLIP': case 'TOPUP_ADDENDUM': case 'PART_RELEASE_SLIP': case 'PURCHASE_CONSENT': case 'PURCHASE_SLIP':
     case 'FORECLOSURE_QUOTE': case 'VEHICLE_RC': case 'VEHICLE_INSURANCE': return [];
+    // Stage 5: a lender receipt is read (AI) and confirmed inside the takeover flow (takeover_receipts), not here.
+    case 'LENDER_RECEIPT': case 'LENDER_CLOSURE_SLIP': case 'TAKEOVER_UNDERTAKING': case 'LENDER_AUTHORITY_LETTER': case 'TAKEOVER_ACK':
+    case 'FUNDED_TAKEOVER_AGREEMENT': case 'NEW_LENDER_COMMITMENT': return [];
   }
 }
 

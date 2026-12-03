@@ -1,11 +1,12 @@
 import { sql } from 'drizzle-orm';
-import { bigint, check, index, integer, pgEnum, pgTable, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { bigint, check, customType, index, integer, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid, type AnyPgColumn } from 'drizzle-orm/pg-core';
 import { PAYOUT_BENEFICIARY_TYPES, PAYOUT_MODES, PAYOUT_PURPOSES, PAYOUT_STATUSES } from '@mmgc/domain';
 import { customers, kycSecrets } from './customers';
 import { documents } from './documents';
 import { ledgerAccounts, ledgerTransactions } from './ledger';
 import { loans } from './loans';
 import { branches, staff } from './org';
+import { lenderPaymentAccounts, takeoverLenderLoans } from './takeovers';
 import { requests } from './workflow';
 
 export const payoutModeEnum = pgEnum('payout_mode', PAYOUT_MODES);
@@ -14,6 +15,7 @@ export const payoutPurposeEnum = pgEnum('payout_purpose', PAYOUT_PURPOSES);
 export const payoutBeneficiaryTypeEnum = pgEnum('payout_beneficiary_type', PAYOUT_BENEFICIARY_TYPES);
 
 const ts = (name: string) => timestamp(name, { withTimezone: true, mode: 'date' });
+const xid8 = customType<{ data: string; driverData: string }>({ dataType: () => 'xid8' });
 
 /**
  * Money released for a request (spec §2.4). One Accounts person prepares, a different person checks (CHECK
@@ -59,6 +61,15 @@ export const payouts = pgTable(
     /** UPI mode (required): the beneficiary's UPI id (UPI_ID_PATTERN). */
     /** UPI: the customer's own saved UPI id (kyc_secrets UPI_ID, decision Q5) — never a typed id. */
     beneficiaryUpiSecretId: uuid('beneficiary_upi_secret_id').references(() => kycSecrets.id),
+    /**
+     * Stage 5: a LENDER beneficiary's own verified, live payment account (BANK / UPI; never the customer's). The DB
+     * refuses an unverified or retired account on insert and when the payout is marked PAID.
+     */
+    beneficiaryLenderAccountId: uuid('beneficiary_lender_account_id').references((): AnyPgColumn => lenderPaymentAccounts.id),
+    /** Stage 5: purpose TAKEOVER_LENDER pays exactly one lender line (several payouts per TAKEOVER request, one live per line). */
+    takeoverLenderLoanId: uuid('takeover_lender_loan_id').references((): AnyPgColumn => takeoverLenderLoans.id),
+    /** Stage 5: pg_current_xact_id() of the transaction that marked it PAID (trigger-owned) — money at risk opens with it. */
+    paidTxid: xid8('paid_txid'),
     status: payoutStatusEnum('status').notNull().default('PREPARED'),
     preparedBy: uuid('prepared_by').notNull().references(() => staff.id),
     preparedAt: ts('prepared_at').notNull().defaultNow(),
@@ -73,7 +84,9 @@ export const payouts = pgTable(
     updatedAt: ts('updated_at').notNull().defaultNow().$onUpdate(() => new Date()),
   },
   (t) => [
-    unique('payouts_request_round').on(t.requestId, t.requestRound),
+    // Stage 5: one payout per request round for every purpose except TAKEOVER_LENDER (a completed TAKEOVER request pays
+    // each lender line; one live payout per line — trigger payouts_takeover_line).
+    uniqueIndex('payouts_request_round').on(t.requestId, t.requestRound).where(sql`${t.takeoverLenderLoanId} IS NULL`),
     check('payouts_amount', sql`${t.amountPaise} > 0`),
     check('payouts_two_person', sql`${t.checkedBy} IS NULL OR ${t.checkedBy} <> ${t.preparedBy}`),
     check('payouts_checked_pair', sql`(${t.checkedBy} IS NULL) = (${t.checkedAt} IS NULL)`),
@@ -88,11 +101,21 @@ export const payouts = pgTable(
     check('payouts_cancelled', sql`(${t.status} = 'CANCELLED') = (${t.cancelledBy} IS NOT NULL AND ${t.cancelledAt} IS NOT NULL
       AND length(trim(coalesce(${t.cancelReason}, ''))) > 0)`),
     check('payouts_reference', sql`${t.mode} = 'CASH' OR length(trim(coalesce(${t.reference}, ''))) > 0`),
-    check('payouts_beneficiary', sql`(${t.mode} = 'BANK') = (${t.beneficiaryKycSecretId} IS NOT NULL)`),
+    // Stage 5 (plan §9.6): BANK names exactly one of the customer's vault bank account or a lender payment account; UPI
+    // exactly one of the customer's saved UPI id or a lender payment account; CASH neither.
+    check('payouts_beneficiary', sql`(${t.beneficiaryKycSecretId} IS NULL OR ${t.mode} = 'BANK')
+      AND (${t.mode} <> 'BANK' OR ((${t.beneficiaryKycSecretId} IS NOT NULL) <> (${t.beneficiaryLenderAccountId} IS NOT NULL)))`),
     // Decision Q5: a UPI payout goes to the customer's own saved UPI id (payouts_accounts_check checks whose it is).
-    check('payouts_beneficiary_upi', sql`(${t.mode} = 'UPI') = (${t.beneficiaryUpiSecretId} IS NOT NULL)`),
-    // One live payout per request (a cancelled one can be prepared again).
-    uniqueIndex('payouts_one_live_per_request').on(t.requestId).where(sql`${t.status} <> 'CANCELLED'`),
+    check('payouts_beneficiary_upi', sql`(${t.beneficiaryUpiSecretId} IS NULL OR ${t.mode} = 'UPI')
+      AND (${t.mode} <> 'UPI' OR ((${t.beneficiaryUpiSecretId} IS NOT NULL) <> (${t.beneficiaryLenderAccountId} IS NOT NULL)))`),
+    check('payouts_lender_account', sql`(${t.beneficiaryLenderAccountId} IS NULL OR (${t.beneficiaryType} = 'LENDER' AND ${t.mode} <> 'CASH'))
+      AND (${t.beneficiaryType} <> 'LENDER' OR ${t.mode} = 'CASH' OR ${t.beneficiaryLenderAccountId} IS NOT NULL)`),
+    check('payouts_lender_line', sql`(${t.purpose} = 'TAKEOVER_LENDER') = (${t.takeoverLenderLoanId} IS NOT NULL)
+      AND (${t.purpose} <> 'TAKEOVER_LENDER' OR ${t.beneficiaryType} = 'LENDER')`),
+    check('payouts_paid_txid', sql`(${t.status} = 'PAID') = (${t.paidTxid} IS NOT NULL) OR ${t.purpose} NOT IN ('TAKEOVER_LENDER')`),
+    // One live payout per request (a cancelled one can be prepared again); lender lines: one PREPARED per line (+ trigger).
+    uniqueIndex('payouts_one_live_per_request').on(t.requestId).where(sql`${t.status} <> 'CANCELLED' AND ${t.takeoverLenderLoanId} IS NULL`),
+    uniqueIndex('payouts_one_prepared_per_lender_line').on(t.takeoverLenderLoanId).where(sql`${t.status} = 'PREPARED' AND ${t.takeoverLenderLoanId} IS NOT NULL`),
     // Money review M-3: one bank / UPI transfer (its UTR / UPI reference) evidences at most one live payout.
     uniqueIndex('payouts_reference_once').on(sql`upper(${t.reference})`).where(sql`${t.mode} <> 'CASH' AND ${t.status} <> 'CANCELLED'`),
     index('payouts_status_idx').on(t.status, t.branchId),

@@ -11,7 +11,7 @@ import { resolveSyncConflictAction } from '../actions';
 
 export interface ConflictView {
   id: string;
-  kind: 'START_HANDOVER' | 'RECEIVE_HANDOVER' | 'CHECKPOINT';
+  kind: 'START_HANDOVER' | 'RECEIVE_HANDOVER' | 'CHECKPOINT' | 'COLLECTION';
   result: 'CONFLICT' | 'REJECTED';
   reason: string;
   lotNo: string | null;

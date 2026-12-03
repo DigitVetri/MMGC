@@ -1,13 +1,13 @@
 // Owner: 3a track F. Server views of the gold-loan journey: service picker, customer, appraisal hand-off, choice, status.
 import Link from 'next/link';
 import { getFormatter, getTranslations } from 'next-intl/server';
-import { Banknote, Gem, type LucideIcon, Bike, ArrowLeftRight, RefreshCw, Scale, ShoppingBag, Unlock, Wallet } from 'lucide-react';
+import { Banknote, Gem, type LucideIcon, Bike, ArrowLeftRight, HandCoins, RefreshCw, Scale, ShoppingBag, Unlock, Wallet } from 'lucide-react';
 import { formatGrams, formatINR, goldLoanRequestDataSchema } from '@mmgc/domain';
 import {
   findJourneyCustomer, flaggedLoanCheck, getJourneyAppraisal, goldLoanChecklist, journeyDocumentsOnFile, journeyRateCheck, journeySchemeTerms, listJourneyAppraisals,
   type JourneyAppraisal, type JourneyAppraisalRow,
 } from '@mmgc/lending';
-import { NotFoundError, can, type Actor, type Permission } from '@mmgc/platform';
+import { NotFoundError, can, getSetting, type Actor, type Permission } from '@mmgc/platform';
 import { Alert, Badge, Card, CardBody, CardHeader, buttonClass, cn, type BadgeTone } from '@mmgc/ui';
 import { getRequest, type RequestDetail } from '@mmgc/workflow';
 import { goldLoanAppraisalHref, goldLoanRequestHref, goldLoanResubmitOnHref, loanHref, newLoanHref, registerCustomerForLoanHref } from '@/lib/loan-links';
@@ -29,14 +29,17 @@ const NOW: { key: string; icon: LucideIcon; href: string; permission: Permission
   { key: 'renewal', icon: RefreshCw, href: '/loans/renewals-due', permission: 'renewal.request' },
   { key: 'goldPurchase', icon: ShoppingBag, href: '/purchases/new', permission: 'purchase.request' },
   { key: 'vehicleLoan', icon: Bike, href: '/loans/new/emi', permission: 'emiLoan.request' },
+  // Stage 5 (contracts): placeholders until A lands.
+  { key: 'takeover', icon: ArrowLeftRight, href: '/takeovers/new', permission: 'takeover.raise' },
 ];
-const LATER: { key: string; icon: LucideIcon; stage: '5' }[] = [
-  { key: 'takeover', icon: ArrowLeftRight, stage: '5' },
-];
+/** Stage 5: shown only while takeoverFunding.enabled is on (S5-Q3 — off until the lawyer confirms). */
+const FUNDING = { key: 'takeoverFunding', icon: HandCoins, href: '/takeovers/new?funding=1', permission: 'takeoverFunding.manage' as Permission };
+const LATER: { key: string; icon: LucideIcon; stage: '6' | '7' }[] = [];
 
 export async function ServicePicker({ actor }: { actor: Actor }) {
   const t = await getTranslations('goldLoan');
-  const now = NOW.filter((s) => can(actor, s.permission));
+  const fundingOn = can(actor, FUNDING.permission) && (await getSetting(getDb(), 'takeoverFunding.enabled')) === true;
+  const now = [...NOW, ...(fundingOn ? [FUNDING] : [])].filter((s) => can(actor, s.permission));
   return (
     <div className="space-y-4">
       <Link
@@ -64,7 +67,7 @@ export async function ServicePicker({ actor }: { actor: Actor }) {
           </ul>
         </section>
       )}
-      <section aria-labelledby="later-services">
+      {LATER.length > 0 && <section aria-labelledby="later-services">
         <h2 id="later-services" className="mb-2 text-sm font-medium text-muted">{t('services.laterTitle')}</h2>
         <ul className="grid gap-2 sm:grid-cols-2">
           {LATER.map(({ key, icon: Icon, stage }) => (
@@ -75,7 +78,7 @@ export async function ServicePicker({ actor }: { actor: Actor }) {
             </li>
           ))}
         </ul>
-      </section>
+      </section>}
     </div>
   );
 }

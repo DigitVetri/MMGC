@@ -38,7 +38,8 @@
     "goldPurchase": "Gold purchase",
     "vehicleLoan": "Bike, car or personal loan",
     "takeover": "Takeover from another lender",
-    "nowTitle": "Other services"
+    "nowTitle": "Other services",
+    "takeoverFunding": "Takeover funding (move a loan to a new lender)"
   },
   "notFound": {
     "request": "This request was not found, or it is not in your branch.",
@@ -445,7 +446,8 @@
     "LOCKER": "In the locker",
     "STAFF": "With a staff member",
     "INSTITUTION": "At an institution",
-    "CUSTOMER": "With the customer"
+    "CUSTOMER": "With the customer",
+    "EXTERNAL_LENDER": "With the new lender"
   },
   "testMethod": {
     "TOUCHSTONE": "touchstone",
@@ -491,7 +493,14 @@
     "PURCHASE_SLIP": "Purchase slip",
     "FORECLOSURE_QUOTE": "Foreclosure quote",
     "VEHICLE_RC": "Vehicle RC",
-    "VEHICLE_INSURANCE": "Vehicle insurance"
+    "VEHICLE_INSURANCE": "Vehicle insurance",
+    "LENDER_RECEIPT": "Lender receipt",
+    "LENDER_CLOSURE_SLIP": "Lender closure slip",
+    "TAKEOVER_UNDERTAKING": "Takeover undertaking",
+    "LENDER_AUTHORITY_LETTER": "Authority letter to the lender",
+    "TAKEOVER_ACK": "Takeover payment acknowledgement",
+    "FUNDED_TAKEOVER_AGREEMENT": "Funded takeover agreement",
+    "NEW_LENDER_COMMITMENT": "New lender commitment"
   },
   "resubmitOn": {
     "title": "Which appraisal",

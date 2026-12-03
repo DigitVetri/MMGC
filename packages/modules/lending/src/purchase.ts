@@ -20,7 +20,7 @@ import {
   divHalfUp, eventColumnsFor, formatGrams, formatINR, formatPurchaseRef, goldPurchaseRequestDataSchema, interestToRecognise, isIsoDate,
   parseStoredSchemeConfig, purchaseDeductionLinesSchema, settlementQuote, todayIST, valueGold, type AppraisalValuationSnapshot, type GoldValuation,
   type LoanEventLike, type PurchaseDeductionAccounting, type PurchaseDeductionCode, type PurchaseDeductionLine, type PurchaseDeductionsSetting,
-  type PurchaseShortfallRule, type PurchaseSource, type PurchaseStatus, type Role,
+  type PurchaseShortfallRule, type PurchaseSource, type PurchaseStatus, type GoldLotOwnerKind, type Role,
 } from '@mmgc/domain';
 import { ensureCounterLocation, lockLot, recordIntakeInTx } from '@mmgc/custody/kernel';
 import {
@@ -999,7 +999,7 @@ export async function completePurchase(tx: Tx, actor: Actor, input: PayoutComple
   await assertRateStillGood(tx, p, businessDate);
 
   let lotId: string;
-  let lotBefore: { ownerKind: 'LOAN' | 'STOCK' | 'PLEDGE'; status: 'UNDER_LOAN' | 'IN_TRANSIT' | 'PLEDGED_OUT' | 'FOR_SALE' | 'RELEASED' };
+  let lotBefore: { ownerKind: GoldLotOwnerKind; status: 'UNDER_LOAN' | 'IN_TRANSIT' | 'PLEDGED_OUT' | 'FOR_SALE' | 'RELEASED' };
   let settlement: LoanSettlement | null = null;
   let adjustmentEventId: string | null = null;
   if (p.sourceLoanId) {

@@ -1,0 +1,28 @@
+{
+  "title": "Money at risk",
+  "subtitle": "Money paid to other lenders whose gold is not yet secured, aged every hour.",
+  "card": {
+    "title": "Money at risk",
+    "open": "Open the list",
+    "count": "{count, plural, one {# takeover} other {# takeovers}}"
+  },
+  "groups": "Age groups",
+  "all": "All: {amount} ({count})",
+  "group": {
+    "0": "Under 6 h",
+    "1": "6–24 h",
+    "2": "1–3 days",
+    "3": "Over 3 days"
+  },
+  "listTitle": "{count, plural, one {# case} other {# cases}}",
+  "empty": "No money at risk.",
+  "age": "{hours} h",
+  "inRecovery": "In recovery",
+  "level": {
+    "0": "Not escalated",
+    "1": "Raiser told",
+    "2": "Department head told",
+    "3": "OH told",
+    "4": "MDs told"
+  }
+}

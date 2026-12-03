@@ -60,6 +60,10 @@ export const DOCUMENT_TYPES = [
   // (No HANDBACK_PHOTO: a hand-back is a Stage 4 RETURN_TO_CUSTOMER hand-over; its photos are custody photos.)
   'PAYMENT_RECEIPT', 'CLOSURE_SLIP', 'TOPUP_ADDENDUM', 'PART_RELEASE_SLIP', 'PURCHASE_CONSENT', 'PURCHASE_SLIP', 'FORECLOSURE_QUOTE',
   'VEHICLE_RC', 'VEHICLE_INSURANCE',
+  // Stage 5 (category TAKEOVER): uploaded lender receipt / closure slip; generated undertaking, authority letter,
+  // acknowledgement, funded-takeover agreement and new-lender commitment (MD-approved templates, customer's language).
+  'LENDER_RECEIPT', 'LENDER_CLOSURE_SLIP', 'TAKEOVER_UNDERTAKING', 'LENDER_AUTHORITY_LETTER', 'TAKEOVER_ACK', 'FUNDED_TAKEOVER_AGREEMENT',
+  'NEW_LENDER_COMMITMENT',
 ] as const;
 export type DocumentType = (typeof DOCUMENT_TYPES)[number];
 
@@ -70,6 +74,8 @@ export const DOCUMENT_TYPE_CATEGORY: Record<DocumentType, DocumentCategory> = {
   LOAN_AGREEMENT: 'LOAN_AGREEMENT', APPRAISAL_SLIP: 'GOLD', PAYOUT_RECEIPT: 'PAYMENT', PAYMENT_PROOF: 'PAYMENT',
   PAYMENT_RECEIPT: 'PAYMENT', CLOSURE_SLIP: 'LOAN_AGREEMENT', TOPUP_ADDENDUM: 'LOAN_AGREEMENT', PART_RELEASE_SLIP: 'GOLD',
   PURCHASE_CONSENT: 'GOLD', PURCHASE_SLIP: 'PAYMENT', FORECLOSURE_QUOTE: 'PAYMENT', VEHICLE_RC: 'VEHICLE', VEHICLE_INSURANCE: 'VEHICLE',
+  LENDER_RECEIPT: 'TAKEOVER', LENDER_CLOSURE_SLIP: 'TAKEOVER', TAKEOVER_UNDERTAKING: 'TAKEOVER', LENDER_AUTHORITY_LETTER: 'TAKEOVER', TAKEOVER_ACK: 'TAKEOVER',
+  FUNDED_TAKEOVER_AGREEMENT: 'TAKEOVER', NEW_LENDER_COMMITMENT: 'TAKEOVER',
 };
 
 /**
@@ -87,6 +93,10 @@ export const DOCUMENT_TYPE_ID_NUMBER: Record<DocumentType, KycKind | null> = {
   // the consent form lists jewels and money; RC and insurance papers carry no Aadhaar / PAN / account number.
   PAYMENT_RECEIPT: null, CLOSURE_SLIP: null, TOPUP_ADDENDUM: null, PART_RELEASE_SLIP: null, PURCHASE_CONSENT: null, PURCHASE_SLIP: null,
   FORECLOSURE_QUOTE: null, VEHICLE_RC: null, VEHICLE_INSURANCE: null,
+  // Stage 5: a lender's receipt / closure slip shows the lender's loan number and weights; the generated takeover papers
+  // name the lender and amounts — none prints a vault number.
+  LENDER_RECEIPT: null, LENDER_CLOSURE_SLIP: null, TAKEOVER_UNDERTAKING: null, LENDER_AUTHORITY_LETTER: null, TAKEOVER_ACK: null,
+  FUNDED_TAKEOVER_AGREEMENT: null, NEW_LENDER_COMMITMENT: null,
 };
 
 /**
@@ -106,6 +116,9 @@ export const DOCUMENT_TYPE_RESTRICTED: Record<DocumentType, boolean> = {
   // Stage 3b: generated servicing PDFs, the signed consent photo and the vehicle papers show no vault number.
   PAYMENT_RECEIPT: false, CLOSURE_SLIP: false, TOPUP_ADDENDUM: false, PART_RELEASE_SLIP: false, PURCHASE_CONSENT: false, PURCHASE_SLIP: false,
   FORECLOSURE_QUOTE: false, VEHICLE_RC: false, VEHICLE_INSURANCE: false,
+  // Stage 5: takeover papers show no vault number.
+  LENDER_RECEIPT: false, LENDER_CLOSURE_SLIP: false, TAKEOVER_UNDERTAKING: false, LENDER_AUTHORITY_LETTER: false, TAKEOVER_ACK: false,
+  FUNDED_TAKEOVER_AGREEMENT: false, NEW_LENDER_COMMITMENT: false,
 };
 
 /** Document types whose image is shown only to Compliance (DOCUMENT_TYPE_RESTRICTED). */
@@ -117,6 +130,9 @@ export const LOAN_DOCUMENT_TYPES = [
   'LOAN_AGREEMENT', 'APPRAISAL_SLIP', 'PAYOUT_RECEIPT', 'PAYMENT_PROOF',
   // Stage 3b: made by the system (or, for the consent photo, uploaded inside the purchase flow) — not in the picker.
   'PAYMENT_RECEIPT', 'CLOSURE_SLIP', 'TOPUP_ADDENDUM', 'PART_RELEASE_SLIP', 'PURCHASE_CONSENT', 'PURCHASE_SLIP', 'FORECLOSURE_QUOTE',
+  // Stage 5: uploaded or generated inside the takeover flow — not in the picker.
+  'LENDER_RECEIPT', 'LENDER_CLOSURE_SLIP', 'TAKEOVER_UNDERTAKING', 'LENDER_AUTHORITY_LETTER', 'TAKEOVER_ACK', 'FUNDED_TAKEOVER_AGREEMENT',
+  'NEW_LENDER_COMMITMENT',
 ] as const satisfies readonly DocumentType[];
 /**
  * Stage 3b: generated PDFs of which a loan has many (one per payment, top-up, part release, …): never "one current" —

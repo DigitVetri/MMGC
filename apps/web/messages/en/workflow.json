@@ -15,7 +15,12 @@
     "CREDIT_ADJUSTMENT": "Use of customer credit",
     "CREDIT_REFUND": "Refund of customer credit",
     "IMPORTED_SCHEME_ASSIGN": "Scheme for an imported loan",
-    "OPENING_CORRECTION": "Correction of an imported opening balance"
+    "OPENING_CORRECTION": "Correction of an imported opening balance",
+    "TAKEOVER": "Takeover",
+    "TAKEOVER_FUNDING": "Takeover funding",
+    "TAKEOVER_EXCEPTION": "Takeover exception",
+    "TAKEOVER_LOSS": "Takeover loss",
+    "TAKEOVER_PAYMENT_CORRECTION": "Takeover payment correction"
   },
   "actionItems": {
     "stepPending": "{ref}: {step, select, APPRAISER_CHECK {Appraiser check} OH_APPROVAL {OH approval} MD_APPROVAL {MD approval} MD_CONFIRM {MD confirmation} PAYOUT_PREPARE {Prepare payout} PAYOUT_CHECK {Check payout} other {{stepName}}} for {customer} is waiting for you",
@@ -115,7 +120,8 @@
     "payoutStep": "This step is the payout. Accounts prepare it and a second person checks it on the Payouts screen.",
     "openPayouts": "Open Payouts",
     "cannotDecide": "You cannot decide this step. It needs a different person from the one who raised the request, appraised the gold or decided an earlier step.",
-    "closed": "This request is closed."
+    "closed": "This request is closed.",
+    "decideInSummary": "Decide this takeover in its summary above: each lender loan is approved or rejected there."
   },
   "history": {
     "SUBMITTED": "Raised",

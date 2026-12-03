@@ -6,7 +6,7 @@ import {
   ledgerAccounts, ne, payouts, requestHistory, requests, sql, staff, max, violatedConstraint, type DbOrTx, type Tx,
 } from '@mmgc/db';
 import {
-  PAYOUT_MODES, PAYOUT_PURPOSES, REQUEST_TYPES, chainDefinitionSchema, maskUpiId, formatINR, todayIST,
+  FLAGGED_LOAN_RISK_FLAGS, PAYOUT_MODES, PAYOUT_PURPOSES, REQUEST_TYPES, chainDefinitionSchema, maskUpiId, formatINR, todayIST,
   type ChainStep, type PayoutMode, type PayoutPurpose,
 } from '@mmgc/domain';
 import { ensureBranchCashAccount, payoutSourceAccounts } from '@mmgc/ledger';
@@ -216,6 +216,7 @@ export async function preparePayout(db: DbOrTx, actor: Actor, input: unknown, fu
       const message = v.mode === 'CASH' ? 'Choose the cash account of this branch.' : 'Choose one of MMGC’s bank accounts.';
       throw new ValidationError(message, { sourceAccountId: message });
     }
+    assertSourceAvailable(acc!);
     if (v.beneficiaryKycSecretId) await assertBeneficiaryBank(tx, v.beneficiaryKycSecretId, r.customerId, 'Choose a current bank account of this customer.');
     if (v.beneficiaryUpiSecretId) await assertBeneficiaryUpi(tx, v.beneficiaryUpiSecretId, r.customerId, 'Choose a current UPI id of this customer.');
     if (v.proofDocumentId) {
@@ -325,6 +326,9 @@ export async function checkPayout(db: DbOrTx, actor: Actor, input: unknown): Pro
         'The customer’s UPI id changed after this payout was prepared. Cancel the payout and prepare it again.');
     }
     await assertCashAllowed(tx, p.amountPaise, p.mode);
+    // Stage 5 (PO v6 stage5 Q1): an account marked unavailable after preparing is refused at the check too (DB repeats it).
+    const [src] = await tx.select().from(ledgerAccounts).where(eq(ledgerAccounts.id, p.sourceAccountId));
+    if (src) assertSourceAvailable(src);
 
     // D-4 counter photos of the whole lot (optional, GOLD_LOAN): only this payout's keys.
     const counter = v.referencePhotoKeys ?? [];
@@ -747,4 +751,85 @@ export async function listPayoutsToCheck(db: DbOrTx, actor: Actor): Promise<Payo
     beneficiaryBank: bankLast4 ? { bankName, last4: bankLast4 } : null,
     beneficiaryUpi: upiLast4 ? maskUpiId(upiLast4, upiHandle ?? '') : null,
   }));
+}
+
+// ---------------------------------------------------------------------------------------------------------------- Stage 5
+
+/** Plain words for a payout whose paying account Accounts marked unavailable (frozen / unusable — PO v6 stage5 Q1). */
+export const SOURCE_UNAVAILABLE_MESSAGE =
+  'This MMGC account is marked unavailable. Cancel this payout and prepare it again from another account.';
+
+/**
+ * Stage 5 (contracts): every payout purpose refuses an MMGC account marked unavailable, at prepare and at check (the DB
+ * trigger payouts_source_available repeats it on insert and PAID). Cancelling is always allowed — that is the switch.
+ */
+export function assertSourceAvailable(acc: { unavailable: boolean }): void {
+  if (acc.unavailable) throw new ValidationError(SOURCE_UNAVAILABLE_MESSAGE, { sourceAccountId: SOURCE_UNAVAILABLE_MESSAGE });
+}
+
+/** Plain words for the KYC hard block (decision 28 Nov: no lender is paid until the customer's KYC is verified). */
+export const KYC_NOT_VERIFIED_FOR_PAYOUT_MESSAGE =
+  'This customer’s KYC is not verified yet, so no money can be paid to another lender for them. Verify the KYC first (Aadhaar checked, imported record reviewed).';
+
+/**
+ * Stage 5 (contracts) — the KYC hard block, no override (decision 28 Nov): the customer's KYC is verified (none of the
+ * identity flags FLAGGED_LOAN_RISK_FLAGS). Called at raise (A), at lender payout prepare and check (B); the DB repeats
+ * it (customer_kyc_verified at submit, at payout insert and at PAID).
+ */
+export async function assertKycVerifiedForPayout(tx: DbOrTx, customerId: string): Promise<void> {
+  const [c] = await tx.select({ riskFlags: customers.riskFlags }).from(customers).where(eq(customers.id, customerId));
+  if (!c) throw new NotFoundError('This customer was not found.');
+  if ((FLAGGED_LOAN_RISK_FLAGS as readonly string[]).some((f) => c.riskFlags.includes(f))) throw new ValidationError(KYC_NOT_VERIFIED_FOR_PAYOUT_MESSAGE);
+}
+
+/** One MMGC cash / bank account in the funding snapshot. */
+export interface FundingSnapshotAccount {
+  accountId: string;
+  code: string;
+  name: string;
+  kind: 'CASH' | 'BANK';
+  /** Bank accounts: the last 4 digits only. */
+  last4: string | null;
+  /** The account's branch (cash accounts); null for bank accounts. */
+  branchId: string | null;
+  /** Ledger balance (Σ DR − Σ CR), paise. */
+  balancePaise: bigint;
+  unavailable: boolean;
+  unavailableReason: string | null;
+  /** balance ≥ the amount asked about (and the account usable). */
+  covers: boolean;
+}
+export interface FundingSnapshot {
+  amountPaise: bigint;
+  accounts: FundingSnapshotAccount[];
+  /** Σ balances of usable accounts (active, not unavailable; cash of the asked branch only). */
+  usablePaise: bigint;
+}
+
+/**
+ * Stage 5 (contracts; show only — DV 5.068, spec §4.3): the balance of every active MMGC cash and bank account, the
+ * unavailable ones marked, so the approver and Accounts see whether the money is there today. No block in Stage 5;
+ * Stage 7 replaces it with fundingCheck (source, cost, reserves, the PDF's hard block). Read-only. Cash accounts of other
+ * branches are left out (a branch's cash pays only its own payouts).
+ */
+export async function fundingSnapshot(db: DbOrTx, input: { branchId: string; amountPaise: bigint }): Promise<FundingSnapshot> {
+  const rows = await db
+    .select({
+      id: ledgerAccounts.id, code: ledgerAccounts.code, name: ledgerAccounts.name, kind: ledgerAccounts.kind, last4: ledgerAccounts.bankAccountLast4,
+      branchId: ledgerAccounts.branchId, unavailable: ledgerAccounts.unavailable, unavailableReason: ledgerAccounts.unavailableReason,
+      balance: sql<string>`coalesce((SELECT sum(CASE WHEN e.side = 'DR' THEN e.amount_paise ELSE -e.amount_paise END) FROM ledger_entries e WHERE e.account_id = "ledger_accounts"."id"), 0)`,
+    })
+    .from(ledgerAccounts)
+    .where(and(eq(ledgerAccounts.active, true), inArray(ledgerAccounts.kind, ['CASH', 'BANK'])))
+    .orderBy(asc(ledgerAccounts.kind), asc(ledgerAccounts.code));
+  const accounts = rows
+    .filter((r) => r.kind === 'BANK' || r.branchId === input.branchId)
+    .map((r): FundingSnapshotAccount => {
+      const balancePaise = BigInt(r.balance);
+      return {
+        accountId: r.id, code: r.code, name: r.name, kind: r.kind as 'CASH' | 'BANK', last4: r.last4, branchId: r.branchId, balancePaise,
+        unavailable: r.unavailable, unavailableReason: r.unavailableReason, covers: !r.unavailable && balancePaise >= input.amountPaise,
+      };
+    });
+  return { amountPaise: input.amountPaise, accounts, usablePaise: accounts.filter((a) => !a.unavailable).reduce((s, a) => s + a.balancePaise, 0n) };
 }

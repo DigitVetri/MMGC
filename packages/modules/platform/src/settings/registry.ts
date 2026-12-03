@@ -6,6 +6,14 @@ import {
   runnerLocationSettingSchema, syncConflictSettingSchema, transitAlertSettingSchema, unfreezeSettingSchema, weightToleranceSettingSchema,
   backdateSettingSchema, dailyReportTimeSettingSchema, insuranceReminderDaysSettingSchema, interestRecognitionSettingSchema,
   purchaseDeductionAccountingSettingSchema, purchaseDeductionsSettingSchema, purchaseRateBasisSettingSchema, purchaseShortfallSettingSchema, renewalOfferDaysSettingSchema,
+  takeoverAiReadReceiptsSettingSchema, takeoverApprovalLimitsSettingSchema, takeoverBackOutSettingSchema, takeoverBranchCashSettingSchema,
+  takeoverCollectionSettingSchema, takeoverCollectionToleranceSettingSchema, takeoverEligibilitySettingSchema, takeoverEscalationSettingSchema,
+  takeoverEstimateSettingSchema, takeoverFeeSettingSchema, takeoverFundingAlertsSettingSchema, takeoverFundingChargePayerSettingSchema,
+  takeoverFundingChargeSettingSchema, takeoverFundingCommitmentSettingSchema, takeoverFundingEnabledSettingSchema, takeoverFundingLateHandlingSettingSchema,
+  takeoverGapDaysInterestSettingSchema, takeoverLenderChargesSettingSchema, takeoverLenderTypesSettingSchema, takeoverListsSettingSchema,
+  takeoverLoanTermsSettingSchema, takeoverLossApprovalSettingSchema, takeoverMoneyLimitsSettingSchema, takeoverOperationsSettingSchema,
+  takeoverOverpayToleranceSettingSchema, takeoverPaymentModesSettingSchema, takeoverReferralCommissionSettingSchema, takeoverShortfallSettingSchema,
+  takeoverTransitSafetySettingSchema, TAKEOVER_FUNDING_ALERTS_DV, TAKEOVER_LISTS_DV, TAKEOVER_OPERATIONS_DV,
   renewalOldLoanClosingRulesSettingSchema, renewalSchemeSettingSchema, renewalDayInterestSettingSchema, openingCorrectionSettingSchema, closingRoundingToleranceSettingSchema, topUpListMinSettingSchema, topUpRulesSchema, upiVpaSettingSchema,
 } from '@mmgc/domain';
 
@@ -302,10 +310,73 @@ export const SETTINGS = {
   'vehicles.insuranceReminderDays': def(insuranceReminderDaysSettingSchema, 30),
   /** Operational placeholder (not money; F-4 open): the daily auto-approval report time, IST. */
   'policies.dailyReportTime': def(dailyReportTimeSettingSchema, '08:00'),
+
+  // ---- Stage 5 (takeovers & takeover funding; spec §7). Every SL 5#n item is REQUIRED with no default (each refuses
+  // with its own message and raises takeover.settingsMissing for MDs); the DigitalVetri defaults (DV 5.nnn) that move no
+  // money are def(...). Rules that change a running case are copied into takeovers.settings_snapshot at submit.
+  /** SL 5#1. */
+  'takeover.lenderTypes': required(takeoverLenderTypesSettingSchema, 'An MD must choose which kinds of lender MMGC takes loans over from, in Settings.'),
+  /** SL 5#2. */
+  'takeover.eligibility': required(takeoverEligibilitySettingSchema, 'An MD must choose which customers may ask for a takeover, in Settings.'),
+  /** SL 5#3 (TAKEOVER / TAKEOVER_FUNDING / TAKEOVER_PAYMENT_CORRECTION chain limits). */
+  'takeover.approvalLimits': required(takeoverApprovalLimitsSettingSchema, 'An MD must set who approves a takeover up to which amount, in Settings.'),
+  /** SL 5#4. */
+  'takeover.moneyLimits': required(takeoverMoneyLimitsSettingSchema, 'An MD must set the takeover money limits (per case, per customer, in all), in Settings.'),
+  /** SL 5#7. */
+  'takeover.branchCashAllowed': required(takeoverBranchCashSettingSchema, 'An MD must choose whether branch cash may pay another lender, in Settings.'),
+  /** SL 5#8. */
+  'takeover.loanTerms': required(takeoverLoanTermsSettingSchema, 'An MD must choose the loan terms a takeover converts to, in Settings.'),
+  /** SL 5#9. */
+  'takeover.estimate': required(takeoverEstimateSettingSchema, 'An MD must set how a takeover is estimated from the lender receipt, in Settings.'),
+  /** SL 5#10. */
+  'takeover.shortfall': required(takeoverShortfallSettingSchema, 'An MD must choose what happens when the gold is worth less than the payoff, in Settings.'),
+  /** SL 5#11 (GST: the CA, S8-Q5). */
+  'takeover.fee': required(takeoverFeeSettingSchema, 'An MD must set the takeover fee (or choose no fee), in Settings.'),
+  /** SL 5#12. */
+  'takeover.gapDaysInterest': required(takeoverGapDaysInterestSettingSchema, 'An MD must choose how the days between paying the lender and booking the loan are charged, in Settings.'),
+  /** SL 5#13. */
+  'takeover.lenderCharges': required(takeoverLenderChargesSettingSchema, 'An MD must choose who bears the other lender\'s charges, in Settings.'),
+  /** SL 5#14 (the lower of ₹ and % applies). */
+  'takeover.overpayTolerance': required(takeoverOverpayToleranceSettingSchema, 'An MD must set how much more than approved Accounts may pay a lender, in Settings.'),
+  /** SL 5#15 (no cheque, no DD — PO). */
+  'takeover.paymentModes': required(takeoverPaymentModesSettingSchema, 'An MD must choose how MMGC pays other lenders (bank, UPI, cash), in Settings.'),
+  /** SL 5#16. */
+  'takeover.collection': required(takeoverCollectionSettingSchema, 'An MD must choose who collects gold from another lender, in Settings.'),
+  /** SL 5#17. */
+  'takeover.transitSafety': required(takeoverTransitSafetySettingSchema, 'An MD must set the transit safety limits for takeover collections, in Settings.'),
+  /** SL 5#18 (replaces the custody tolerance for COLLECTION only). */
+  'takeover.collectionTolerance': required(takeoverCollectionToleranceSettingSchema, 'An MD must set the weight difference allowed when gold is collected from a lender, in Settings.'),
+  /** SL 5#19 (replaces sla.hours.takeoverOpen). */
+  'takeover.escalation': required(takeoverEscalationSettingSchema, 'An MD must set when money at risk is escalated (owner, department head, OH, MDs), in Settings.'),
+  /** SL 5#20, S5-Q1. */
+  'takeover.backOut': required(takeoverBackOutSettingSchema, 'An MD must choose what happens when a customer backs out after MMGC paid the lender, in Settings.'),
+  /** SL 5#21. */
+  'takeover.lossApproval': required(takeoverLossApprovalSettingSchema, 'An MD must choose who approves a takeover loss (one MD or both MDs), in Settings.'),
+  /** SL 5#24. */
+  'takeover.aiReadReceipts': required(takeoverAiReadReceiptsSettingSchema, 'An MD must choose whether the AI reads lender receipts, in Settings. Until then staff type every figure.'),
+  /** SL 5#31, S5-Q5. */
+  'takeover.referralCommission': required(takeoverReferralCommissionSettingSchema, 'An MD must set the referral partner commission for takeovers (or choose none), in Settings.'),
+  /** S5-Q3 (decided overnight: funded takeovers stay off until the lawyer confirms). */
+  'takeoverFunding.enabled': required(takeoverFundingEnabledSettingSchema, 'An MD must switch takeover funding on in Settings (after the lawyer confirms it is allowed).'),
+  /** SL 5#26. */
+  'takeoverFunding.charge': required(takeoverFundingChargeSettingSchema, 'An MD must set the takeover funding charge (or choose none), in Settings.'),
+  /** PO (v6 stage5 Q5). */
+  'takeoverFunding.chargePayer': required(takeoverFundingChargePayerSettingSchema, 'An MD must choose who pays the takeover funding charge, in Settings.'),
+  /** SL 5#27. */
+  'takeoverFunding.commitment': required(takeoverFundingCommitmentSettingSchema, 'An MD must set when the new lender\'s written commitment is needed and when the gold is handed over, in Settings.'),
+  /** SL 5#28. */
+  'takeoverFunding.lateHandling': required(takeoverFundingLateHandlingSettingSchema, 'An MD must choose what happens when a new lender repays late, in Settings.'),
+  /** DigitalVetri defaults (DV 5.072, 5.083, 5.084, 5.139, 5.116, 5.117, 5.109, 5.110, 5.100, 5.113) — "change in Settings". */
+  'takeover.operations': def(takeoverOperationsSettingSchema, TAKEOVER_OPERATIONS_DV),
+  /** DigitalVetri defaults (DV 5.141–5.143): switch reasons, drop reasons, extra fields. */
+  'takeover.lists': def(takeoverListsSettingSchema, TAKEOVER_LISTS_DV),
+  /** DigitalVetri defaults (DV 5.159–5.161): funding late alarms. */
+  'takeoverFunding.alerts': def(takeoverFundingAlertsSettingSchema, TAKEOVER_FUNDING_ALERTS_DV),
 } as const;
 
 /** sla.hours fields the settings screen no longer shows (still in the schema so saved values read). */
-export const HIDDEN_SLA_FIELDS = ['goldInTransit'] as const;
+/** Stage 5: takeoverOpen (Stage 1's assumed 48 h) is no longer read — replaced by the required takeover.escalation. */
+export const HIDDEN_SLA_FIELDS = ['goldInTransit', 'takeoverOpen'] as const;
 /** Stage 4: every custody / insurance setting (each required, no default; custody.weightToleranceMg reads 0 while unset). */
 export const CUSTODY_SETTING_KEYS = [
   'custody.weightToleranceMg', 'custody.handoverAlert', 'custody.counterToLocker', 'custody.unfreeze', 'custody.audit', 'custody.openingLots',
@@ -317,6 +388,21 @@ export const STAGE3B_REQUIRED_SETTING_KEYS = [
   'payments.backdate', 'payments.upiVpa', 'servicing.topUp', 'servicing.renewal.scheme', 'servicing.renewal.oldLoanClosingRules',
   'servicing.renewal.renewalDayInterest', 'servicing.openingCorrection', 'closing.roundingTolerancePaise', 'purchase.deductions', 'purchase.shortfall', 'purchase.deductionAccounting', 'purchase.rateBasis', 'ledger.interestRecognition',
 ] as const satisfies readonly (keyof typeof SETTINGS)[];
+/**
+ * Stage 5: every takeover / takeover-funding money or business rule (each required, no default; spec §7). The TAKEOVER
+ * and TAKEOVER_FUNDING entries of documents.checklists are required too (no entry → payout refused; checked by B).
+ */
+export const STAGE5_REQUIRED_SETTING_KEYS = [
+  'takeover.lenderTypes', 'takeover.eligibility', 'takeover.approvalLimits', 'takeover.moneyLimits', 'takeover.branchCashAllowed', 'takeover.loanTerms',
+  'takeover.estimate', 'takeover.shortfall', 'takeover.fee', 'takeover.gapDaysInterest', 'takeover.lenderCharges', 'takeover.overpayTolerance',
+  'takeover.paymentModes', 'takeover.collection', 'takeover.transitSafety', 'takeover.collectionTolerance', 'takeover.escalation', 'takeover.backOut',
+  'takeover.lossApproval', 'takeover.aiReadReceipts', 'takeover.referralCommission',
+  'takeoverFunding.enabled', 'takeoverFunding.charge', 'takeoverFunding.chargePayer', 'takeoverFunding.commitment', 'takeoverFunding.lateHandling',
+] as const satisfies readonly (keyof typeof SETTINGS)[];
+/** Stage 5: DigitalVetri defaults (seeded through def — editable, move no money). */
+export const STAGE5_DV_SETTING_KEYS = ['takeover.operations', 'takeover.lists', 'takeoverFunding.alerts'] as const satisfies readonly (keyof typeof SETTINGS)[];
+/** Stage 5: the checklist request types that must exist in documents.checklists before a lender payout (SL 5#6). */
+export const STAGE5_REQUIRED_CHECKLISTS = ['TAKEOVER', 'TAKEOVER_FUNDING'] as const;
 /** Stage 3b: operational placeholders (defaults until MMGC sets them; listed in the contract report). */
 export const STAGE3B_PLACEHOLDER_SETTING_KEYS = [
   'servicing.renewalOfferDaysBeforeMaturity', 'servicing.topUpListMinPaise', 'vehicles.insuranceReminderDays', 'policies.dailyReportTime',

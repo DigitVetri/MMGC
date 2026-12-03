@@ -10,6 +10,7 @@ import { importBatches } from './imports';
 import { goldRates, loanTypeEnum, schemeVersions, schemes } from './lending';
 import { documentTemplateVersions } from './templates';
 import { concerns, staff } from './org';
+import { takeovers } from './takeovers';
 
 export const loanStatusEnum = pgEnum('loan_status', LOAN_STATUSES);
 export const loanSourceEnum = pgEnum('loan_source', LOAN_SOURCES);
@@ -64,6 +65,8 @@ export const loans = pgTable(
      * Maturity stays derived from the scheme tenure, never stored.
      */
     renewedFromLoanId: uuid('renewed_from_loan_id').references((): AnyPgColumn => loans.id),
+    /** Stage 5: the takeover this loan was booked from (bookGoldLoan source TAKEOVER); set at insert only, same customer (DB). */
+    takeoverId: uuid('takeover_id').references((): AnyPgColumn => takeovers.id),
     createdBy: uuid('created_by').references(() => staff.id),
     createdAt: ts('created_at').notNull().defaultNow(),
     updatedAt: ts('updated_at').notNull().defaultNow().$onUpdate(() => new Date()),
@@ -84,6 +87,7 @@ export const loans = pgTable(
     uniqueIndex('loans_one_per_appraisal').on(t.appraisalId).where(sql`${t.appraisalId} IS NOT NULL`),
     uniqueIndex('loans_one_renewal_per_loan').on(t.renewedFromLoanId).where(sql`${t.renewedFromLoanId} IS NOT NULL`),
     check('loans_renewed_from_other', sql`${t.renewedFromLoanId} IS NULL OR ${t.renewedFromLoanId} <> ${t.id}`),
+    index('loans_takeover_idx').on(t.takeoverId),
     index('loans_customer_idx').on(t.customerId),
   ],
 );

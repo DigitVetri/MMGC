@@ -7,13 +7,15 @@ export type IconName =
   // Stage 4
   | 'vault' | 'package' | 'chart' | 'audit' | 'lock' | 'shield' | 'truck' | 'mapPin' | 'archive'
   // Stage 3b
-  | 'receipt' | 'cart' | 'trendUp' | 'calendar' | 'alarm' | 'bot' | 'fileCheck';
+  | 'receipt' | 'cart' | 'trendUp' | 'calendar' | 'alarm' | 'bot' | 'fileCheck'
+  // Stage 5
+  | 'switch' | 'landmark' | 'risk' | 'banknote' | 'lightbulb' | 'history';
 
 export interface NavItem {
   href: string;
   key: string;
   icon: IconName;
-  section: 'work' | 'custody' | 'manage';
+  section: 'work' | 'takeovers' | 'custody' | 'manage';
   permission?: Permission;
   /** Shown when the person has any of these (final review I5 / minor 6: confirmers and auditors reach their screens). */
   anyPermission?: readonly Permission[];
@@ -38,6 +40,14 @@ export const NAV: NavItem[] = [
   { href: '/loans/renewals-due', key: 'renewalsDue', icon: 'calendar', section: 'work', permission: 'renewal.request' },
   { href: '/loans/emi-overdue', key: 'emiOverdue', icon: 'alarm', section: 'work', permission: 'loans.view' },
   { href: '/purchases', key: 'purchases', icon: 'cart', section: 'work', permission: 'purchase.request' },
+  // Stage 5: "Takeovers" (plan §3.9), by permission.
+  { href: '/takeovers', key: 'takeovers', icon: 'switch', section: 'takeovers', permission: 'takeover.view' },
+  { href: '/takeovers/money-at-risk', key: 'moneyAtRisk', icon: 'risk', section: 'takeovers', permission: 'moneyAtRisk.view' },
+  { href: '/takeovers/funding', key: 'takeoverFunding', icon: 'banknote', section: 'takeovers', anyPermission: ['takeoverFunding.manage', 'takeoverFunding.repayment.record'] },
+  { href: '/takeovers/intelligence', key: 'takeoverIntelligence', icon: 'lightbulb', section: 'takeovers', permission: 'takeover.intelligence.view' },
+  { href: '/takeovers/opening', key: 'takeoverOpening', icon: 'history', section: 'takeovers', anyPermission: ['takeover.opening.record', 'takeover.opening.confirm'] },
+  { href: '/lenders', key: 'lenders', icon: 'landmark', section: 'takeovers', anyPermission: ['lenders.add', 'lenders.manage', 'lenderAccounts.record', 'lenderAccounts.verify'] },
+  { href: '/accounts/bank-accounts', key: 'bankAccounts', icon: 'wallet', section: 'manage', permission: 'bankAccounts.setUnavailable' },
   // Stage 4: "Gold & custody" (plan §3.9). The runner's phone-first home is /field (FIELD_RUNNER lands there).
   { href: '/field', key: 'field', icon: 'mapPin', section: 'custody', permission: 'custody.view', roles: ['FIELD_RUNNER'] },
   { href: '/custody', key: 'custody', icon: 'vault', section: 'custody', permission: 'custody.view' },

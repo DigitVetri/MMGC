@@ -12,6 +12,10 @@ import { CustodyAuditSettings } from './custody/audit-settings';
 import { CustodyHandoverSettings } from './custody/handover-settings';
 import { CustodyTransitSettings } from './custody/transit-settings';
 import { InsuranceSettings } from './custody/insurance-settings';
+import { TakeoverCollectionConversionSettings } from './takeovers/collection-conversion-settings';
+import { TakeoverFundingSettings } from './takeovers/funding-settings';
+import { TakeoverLendersReceiptsSettings } from './takeovers/lenders-receipts-settings';
+import { TakeoverPayoutsEscalationSettings } from './takeovers/payouts-escalation-settings';
 import { ProvisionalRules } from './servicing/provisional-rules';
 import { EmiSettings } from './servicing/emi-settings';
 import { PaymentsSettings } from './servicing/payments-settings';
@@ -75,6 +79,18 @@ export default async function SettingsPage() {
           <InsuranceSettings isSet={isSet} />
         </div>
       ))}
+      {/* Stage 5: the Takeovers section — one slot per track (A lenders + receipts, B payouts + escalation, C collection +
+          conversion, D funding). Each required key refuses its feature until an MD sets it (takeover.settingsMissing). */}
+      <div id="takeovers">
+        {section(t('takeovers.title'), t('takeovers.desc'), (
+          <div className="space-y-6">
+            <TakeoverLendersReceiptsSettings isSet={(k) => isSet(k as SettingKey)} />
+            <TakeoverPayoutsEscalationSettings isSet={(k) => isSet(k as SettingKey)} />
+            <TakeoverCollectionConversionSettings isSet={(k) => isSet(k as SettingKey)} />
+            <TakeoverFundingSettings isSet={(k) => isSet(k as SettingKey)} />
+          </div>
+        ))}
+      </div>
       {/* Stage 3b: one slot per track with settings (A payments, B top-up + renewal, D purchase, E EMI, F policies; C: the closing rounding tolerance (H); 1.4 is a provisional rule, below). */}
       {section(t('servicing.title'), t('servicing.desc'), (
         <div className="space-y-6">

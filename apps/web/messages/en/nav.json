@@ -46,5 +46,13 @@
   "topUpEligible": "Top-up eligible",
   "policies": "Auto-approval policies",
   "policiesReport": "Auto-approval report",
-  "importedLoans": "Imported loans"
+  "importedLoans": "Imported loans",
+  "sectionTakeovers": "Takeovers",
+  "takeovers": "Takeovers",
+  "moneyAtRisk": "Money at risk",
+  "takeoverFunding": "Takeover funding",
+  "takeoverIntelligence": "Takeover intelligence",
+  "takeoverOpening": "Running takeovers",
+  "lenders": "Lenders",
+  "bankAccounts": "Bank accounts"
 }

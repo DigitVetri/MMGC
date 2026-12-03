@@ -15,7 +15,7 @@ export interface AuditRunLot {
   referenceGrossMg: number;
   referenceNetMg: number;
   /** Where the custody record puts the lot when it is no longer at a counter / locker of the audit's branch (null = here). */
-  movedTo: { kind: 'COUNTER' | 'LOCKER' | 'STAFF' | 'INSTITUTION' | 'CUSTOMER'; locationName: string | null; branchCode: string | null; staffName: string | null } | null;
+  movedTo: { kind: 'COUNTER' | 'LOCKER' | 'STAFF' | 'INSTITUTION' | 'CUSTOMER' | 'EXTERNAL_LENDER'; locationName: string | null; branchCode: string | null; staffName: string | null } | null;
   /**
    * Where the custody record puts the lot when it is still at a counter / locker of the audit's branch but not the one it
    * was sampled in (moved to the counter or re-shelved after the audit was planned): the auditor weighs it there. Null when
