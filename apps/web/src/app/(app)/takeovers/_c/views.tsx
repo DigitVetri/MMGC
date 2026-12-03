@@ -97,7 +97,7 @@ export function ConvertToLoan({ takeoverId, appraisalId, jewelIds, schemes }: { 
 export function ConvertToSale({ takeoverId, appraisalId, jewelIds }: { takeoverId: string; appraisalId: string; jewelIds: string[] }) {
   const t = useTranslations('takeoverConversion.sale');
   return (
-    <ConfirmForm action={convertToSaleAction} hidden={{ takeoverId, appraisalId, jewelIds: jewelIds.join(',') }} variant="secondary" label={t('submit')} confirmLabel={t('yes')} resetKey={appraisalId}>
+    <ConfirmForm action={convertToSaleAction} hidden={{ takeoverId, appraisalId, jewelIds: jewelIds.join(',') }} label={t('submit')} confirmLabel={t('yes')} resetKey={appraisalId}>
       <p className="text-sm text-muted">{t('hint')}</p>
     </ConfirmForm>
   );
