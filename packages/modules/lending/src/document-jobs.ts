@@ -60,7 +60,7 @@ export async function paymentReceiptData(db: DbOrTx, paymentId: string): Promise
     .where(eq(payments.id, paymentId));
   if (!p) throw new Error('document-jobs: payment not found');
   const l = await servicingLoan(db, p.p.loanId);
-  let balanceAfter = { principalPaise: 0n, interestPaise: 0n, penalPaise: 0n, totalPaise: 0n };
+  let balanceAfter: PaymentReceiptData['balanceAfter'] = { principalPaise: 0n, interestPaise: 0n, penalPaise: 0n, totalPaise: 0n };
   let nextDue: PaymentReceiptData['nextDue'] = null;
   if (l.type === 'GOLD') {
     const s = await goldEngineState(db, l);
@@ -84,8 +84,8 @@ export async function paymentReceiptData(db: DbOrTx, paymentId: string): Promise
     const s = await loadEmiLoan(db, l.id, { upToSeq: ev!.seq });
     const d = emiDues(s.schedule, s.payments, s.fees, p.p.businessDate, s.config);
     balanceAfter = {
-      principalPaise: d.principalOutstandingPaise, interestPaise: d.interestDuePaise, penalPaise: 0n,
-      totalPaise: d.principalOutstandingPaise + d.interestDuePaise + d.feesPaise,
+      principalPaise: d.principalOutstandingPaise, interestPaise: d.interestDuePaise, penalPaise: 0n, feesPaise: d.feesPaise,
+      totalPaise: d.principalOutstandingPaise + d.interestDuePaise + d.feesPaise, emi: true,
     };
     if (d.totalDuePaise > 0n) nextDue = { date: p.p.businessDate, amountPaise: d.totalDuePaise };
     else if (d.next && d.principalOutstandingPaise > 0n) nextDue = { date: d.next.dueDate, amountPaise: d.next.emiPaise };
