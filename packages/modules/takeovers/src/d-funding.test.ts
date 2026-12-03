@@ -3,6 +3,7 @@
 // open (the gold is with MMGC) → hand-over to the new lender on two phones → lot RELEASED, money at risk CLOSED, takeover
 // CLOSED; the watch raises the OH then the MDs; refused while funding is switched off.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { takeoverPapersWithUs } from './test-support/checklist';
 import { actionItems, customers, documents, eq, goldLots, goldRates, moneyAtRisk, payouts, requests, takeoverFundings, takeovers, and, sql } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { custodyConsistencyViolations, receiveHandover } from '@mmgc/custody';
@@ -49,6 +50,7 @@ afterAll(async () => { await t.drop(); });
 /** A takeover paid (₹50,500) and collected by the runner. */
 async function collectedTakeover(no: string) {
   const [c] = await t.db.insert(customers).values({ cid: `CID6${String(Math.floor(Math.random() * 1e7)).padStart(7, '0')}`, branchId: ops.actor.branchId, fullName: `Fund ${no}`, nameNormalised: `fund ${no}`, riskFlags: [] }).returning();
+  await takeoverPapersWithUs(t.db, c!.id, ops.id);
   const { lenderId } = await addLender(t.db, ops.actor, { kind: 'BANK', name: `Old ${no}`, branchName: 'Main', town: 'Salem', contactPhone: null, isSource: true, isNewLender: false, usualReleaseHours: 2 });
   await approveLender(t.db, oh.actor, { lenderId, version: 1 });
   const { accountId } = await recordLenderAccount(t.db, acc1.actor, { kind: 'BANK', lenderId, holderName: 'X', ifsc: 'SBIN0001234', accountNumber: '123456789012', bankName: 'SBI', proofFileKey: `lender-accounts/${lenderId}/${crypto.randomUUID()}.jpg` });

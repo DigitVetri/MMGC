@@ -94,6 +94,23 @@ export async function getCustomerChecklist(db: DbOrTx, actor: Actor, customerId:
 }
 
 /**
+ * System check (no actor; the caller has already scoped the customer): the required items of a request type's checklist
+ * still missing for a customer — not marked "with us" and no current document. null = the checklist is not set up.
+ * Stage 5: no TAKEOVER / TAKEOVER_FUNDING checklist, or an item missing, and the lender is not paid (SL 5#6).
+ */
+export async function missingChecklistItemsFor(db: DbOrTx, customerId: string, requestType: string): Promise<string[] | null> {
+  const tpl = await template(db, requestType);
+  if (!tpl) return null;
+  const [marked, docTypes] = await Promise.all([
+    db.select({ itemCode: customerChecklistItems.itemCode, status: customerChecklistItems.status }).from(customerChecklistItems)
+      .where(and(eq(customerChecklistItems.customerId, customerId), eq(customerChecklistItems.requestType, requestType), isNull(customerChecklistItems.loanId))),
+    currentDocumentTypes(db, customerId),
+  ]);
+  const withUs = new Set(marked.filter((m) => m.status === 'WITH_US').map((m) => m.itemCode));
+  return tpl.items.filter((i) => i.required && !withUs.has(i.code) && !docTypes.some((d) => documentSatisfies(i.documentType, d))).map((i) => i.label);
+}
+
+/**
  * Items still missing: not marked "with us" and no current document for them. Required items only unless
  * includeOptional. Used for the WhatsApp request and the 360 overview. Pure.
  */

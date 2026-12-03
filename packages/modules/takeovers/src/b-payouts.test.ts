@@ -3,6 +3,7 @@
 // from bank Y → Accounts 2 checks → TAKEOVER_PAYOUT posted, money at risk opened, takeover PAID; the hourly watch
 // escalates once per level; the tile counts it.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { takeoverPapersWithUs } from './test-support/checklist';
 import { customers, documents, eq, goldRates, moneyAtRisk, payouts, requests, sql, takeovers } from '@mmgc/db';
 import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { TAKEOVER_OPERATIONS_DV, addDays, todayIST } from '@mmgc/domain';
@@ -74,6 +75,9 @@ describe('track B main path', () => {
     const prep = (sourceAccountId: string, reference: string, paidOn: string | null = null) => prepareLenderPayout(t.db, acc1.actor, {
       lenderLoanId: l1.lenderLoanId, mode: 'BANK', sourceAccountId, lenderAccountId, amountPaise: '5050000', reference, paidOn,
     });
+    // SL 5#6: the takeover papers (checklist) must be with MMGC before any lender is paid.
+    await expect(prep(x.id, 'UTR-X-0')).rejects.toThrow('still missing');
+    await takeoverPapersWithUs(t.db, c!.id, ops.id);
     // Overpay above the tolerance (lower of ₹1,000 / 1 %) is refused.
     await expect(prepareLenderPayout(t.db, acc1.actor, { lenderLoanId: l1.lenderLoanId, mode: 'BANK', sourceAccountId: x.id, lenderAccountId, amountPaise: '5100501', reference: 'U0' }))
       .rejects.toBeInstanceOf(ValidationError);

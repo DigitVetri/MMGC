@@ -3,6 +3,7 @@
 // conversion → Accounts confirm (not the preparer) → loan booked from the takeover, lot → LOAN, receivable cleared,
 // money at risk CLOSED, takeover CLOSED; every gram traceable.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { takeoverPapersWithUs } from './test-support/checklist';
 import { appraisals, customers, documents, eq, goldLotChanges, goldLots, goldPurchases, goldRates, jewels, loans, moneyAtRisk, payouts, requests, takeoverConversions, takeovers, sql } from '@mmgc/db';
 import { insertTestScheme } from '@mmgc/db/testing';
 import { custodyConsistencyViolations, receiveHandover, startHandover } from '@mmgc/custody';
@@ -55,6 +56,7 @@ afterAll(async () => { await t.drop(); });
 describe('track C main path', () => {
   it('paid → confirmed → collect → re-appraise → convert → confirm → closed', async () => {
     const [c] = await t.db.insert(customers).values({ cid: `CID8${String(Date.now() % 10_000_000).padStart(7, '0')}`, branchId: ops.actor.branchId, fullName: 'Meena C', nameNormalised: 'meena c', riskFlags: [] }).returning();
+    await takeoverPapersWithUs(t.db, c!.id, ops.id);
     const { lenderId } = await addLender(t.db, ops.actor, { kind: 'BANK', name: 'Hill Bank', branchName: 'Main', town: 'Salem', contactPhone: null, isSource: true, isNewLender: false, usualReleaseHours: 2 });
     await approveLender(t.db, oh.actor, { lenderId, version: 1 });
     const { accountId: lenderAccountId } = await recordLenderAccount(t.db, acc1.actor, { kind: 'BANK', lenderId, holderName: 'Hill Bank', ifsc: 'SBIN0001234', accountNumber: '123456789012', bankName: 'SBI', proofFileKey: `lender-accounts/${lenderId}/${crypto.randomUUID()}.jpg` });
@@ -123,6 +125,7 @@ async function purchaseSetup() {
 /** A takeover paid to one lender (₹50,500), for the side paths. */
 async function paidTakeover(no: string) {
   const [c] = await t.db.insert(customers).values({ cid: `CID7${String(Math.floor(Math.random() * 1e7)).padStart(7, '0')}`, branchId: ops.actor.branchId, fullName: `Side ${no}`, nameNormalised: `side ${no}`, riskFlags: [] }).returning();
+  await takeoverPapersWithUs(t.db, c!.id, ops.id);
   const { lenderId } = await addLender(t.db, ops.actor, { kind: 'BANK', name: `Bank ${no}`, branchName: 'Main', town: 'Salem', contactPhone: null, isSource: true, isNewLender: false, usualReleaseHours: 2 });
   await approveLender(t.db, oh.actor, { lenderId, version: 1 });
   const { accountId } = await recordLenderAccount(t.db, acc1.actor, { kind: 'BANK', lenderId, holderName: 'X', ifsc: 'SBIN0001234', accountNumber: '123456789012', bankName: 'SBI', proofFileKey: `lender-accounts/${lenderId}/${crypto.randomUUID()}.jpg` });

@@ -758,6 +758,9 @@ importers:
       '@mmgc/domain':
         specifier: workspace:*
         version: link:../../domain
+      '@mmgc/kyc':
+        specifier: workspace:*
+        version: link:../kyc
       '@mmgc/ledger':
         specifier: workspace:*
         version: link:../ledger

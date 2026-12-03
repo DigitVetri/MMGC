@@ -35,8 +35,11 @@ describe('@mmgc/takeovers contract functions', () => {
       expect(typeof fn(name), name).toBe('function');
     }
   });
-  it('the release gate answers only the Stage 5 purposes (3b / Stage 7 purposes get null at once, even while stubs)', async () => {
-    for (const purpose of ['TRANSFER', 'VERIFICATION', 'RETURN_TO_CUSTOMER', 'PLEDGE_DELIVERY', 'PLEDGE_COLLECTION'] as const) {
+  // RETURN_TO_CUSTOMER of a whole takeover lot (a backed-out customer who repaid) is answered too — it reads the lot's
+  // takeover, so it is covered by the real hand-back in c-conversion.test.ts; a part hand-back is still null at once.
+  it('the release gate answers only the Stage 5 purposes (3b / Stage 7 purposes get null at once)', async () => {
+    await expect(takeovers.takeoverReleaseGate({} as never, { lotId: 'x', purpose: 'RETURN_TO_CUSTOMER', jewelIds: ['j'] })).resolves.toBeNull();
+    for (const purpose of ['TRANSFER', 'VERIFICATION', 'PLEDGE_DELIVERY', 'PLEDGE_COLLECTION'] as const) {
       await expect(takeovers.takeoverReleaseGate({} as never, { lotId: 'x', purpose, jewelIds: null })).resolves.toBeNull();
     }
   });

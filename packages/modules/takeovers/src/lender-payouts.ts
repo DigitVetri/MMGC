@@ -21,6 +21,7 @@ import {
   createActionItem, deleteObjects, filesBucket, getSetting, parseInput, putObject, recordAudit, sniffDocumentMime, type Actor,
 } from '@mmgc/platform';
 import { z } from 'zod';
+import { missingChecklistItemsFor } from '@mmgc/kyc';
 import { addMoneyAtRiskInTx, openMoneyAtRiskInTx } from './money-at-risk';
 import { requireTakeoverSetting } from './settings';
 
@@ -43,6 +44,13 @@ async function assertBeforeCutoff(db: DbOrTx, now: Date) {
 }
 
 /** The approved amount of a line: the lender's closing figure plus its charges (the buffer only widens money at risk). */
+/** SL 5#6: the takeover's documents checklist is set up by an MD and every required item is with MMGC — else no payout. */
+export async function assertTakeoverChecklist(db: DbOrTx, customerId: string, requestType: string): Promise<void> {
+  const missing = await missingChecklistItemsFor(db, customerId, requestType === 'TAKEOVER_FUNDING' ? 'TAKEOVER_FUNDING' : 'TAKEOVER');
+  if (missing === null) throw new ValidationError('The takeover documents checklist is not set up. An MD must save it in Settings → Document checklists before any lender is paid.');
+  if (missing.length > 0) throw new ValidationError(`These documents are still missing for this customer: ${missing.join(', ')}. Collect them (or mark them as with us) on the customer's Documents tab.`);
+}
+
 /** The day's figure approved for a lender loan by a completed OVERPAY exception (0 when none). */
 export async function approvedOverpayPaise(db: DbOrTx, lenderLoanId: string): Promise<bigint> {
   const rows = await db.select({ data: requests.data, withdrawnAt: requests.withdrawnAt }).from(requests)
@@ -84,6 +92,7 @@ export async function prepareLenderPayout(db: DbOrTx, actor: Actor, input: unkno
     if (x.payoutId) throw new ConflictError('This lender loan is already paid.');
     assertDifferentPeople(t.raisedBy, actor.staffId, 'raise a takeover and prepare its lender payout');
     await assertKycVerifiedForPayout(tx, t.customerId);
+    await assertTakeoverChecklist(tx, t.customerId, r.type);
     await assertBeforeCutoff(tx, new Date());
     const [lender] = await tx.select().from(lenders).where(eq(lenders.id, x.lenderId));
     if (lender?.status !== 'ACTIVE') throw new ValidationError('This lender is not approved yet; an OH or MD must check it first.');
