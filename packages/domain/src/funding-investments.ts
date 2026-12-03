@@ -436,3 +436,64 @@ export const investmentInRequestDataSchema = z.object({
   investorId: z.uuid(), investmentId: z.uuid(), amountPaise: positivePaise, rateBpsPerYear: bps.min(1), cardRateBps: bps.nullable(),
   reasons: z.array(z.enum(['AMOUNT', 'RATE_OFF_CARD'])).min(1),
 }).strict();
+
+// ------------------------------------------------------------------------------------------------ D2: payout runs
+
+/**
+ * An investor payout run (PDF §7.7 "payouts prepared for approval"): Accounts prepares it for a branch up to a date; it
+ * waits for an MD when investments.payoutApproval asks (AWAITING_APPROVAL), else it is APPROVED at once; COMPLETED once
+ * every line to pay is paid; CANCELLED (unpaid lines go back to due).
+ */
+export const INVESTOR_PAYOUT_RUN_STATUSES = ['AWAITING_APPROVAL', 'APPROVED', 'COMPLETED', 'CANCELLED'] as const;
+export type InvestorPayoutRunStatus = (typeof INVESTOR_PAYOUT_RUN_STATUSES)[number];
+/** One line of a run: HELD (not paid, with the reason) · TO_PAY → PAYMENT_RECORDED (one Accounts person) → PAID (another) · CANCELLED. */
+export const INVESTOR_PAYOUT_STATUSES = ['HELD', 'TO_PAY', 'PAYMENT_RECORDED', 'PAID', 'CANCELLED'] as const;
+export type InvestorPayoutStatus = (typeof INVESTOR_PAYOUT_STATUSES)[number];
+/** Why a line is held (DV 7.216): an open hold, the investor died, no verified payout account, TDS says hold, TDS not set. */
+export const INVESTOR_PAYOUT_HOLD_CODES = ['INVESTOR_HOLD', 'DECEASED', 'NO_ACCOUNT', 'TDS_HOLD', 'TDS_NOT_SET'] as const;
+export type InvestorPayoutHoldCode = (typeof INVESTOR_PAYOUT_HOLD_CODES)[number];
+
+/** INVESTOR_PAYOUT_RUN request data: an MD approves a run (every run, or one with a payout above investments.payoutApproval.abovePaise). */
+export const investorPayoutRunRequestDataSchema = z.object({
+  runId: z.uuid(), ref: z.string().min(1).max(20), upTo: z.iso.date(), toPay: z.number().int().min(1), held: z.number().int().min(0),
+  interestPaise: paise, principalPaise: paise, tdsPaise: paise, netPaise: positivePaise,
+  reason: z.enum(['EVERY_RUN', 'ABOVE']), aboveCount: z.number().int().min(0),
+}).strict();
+export type InvestorPayoutRunRequestData = z.infer<typeof investorPayoutRunRequestDataSchema>;
+
+/** Whether a run needs an MD (investments.payoutApproval): every run, any payout above the amount, or never (Accounts' two-person check). */
+export function payoutRunNeedsMd(rule: z.infer<typeof investmentPayoutApprovalSchema>, netPerPayout: readonly bigint[]): { needed: boolean; reason: 'EVERY_RUN' | 'ABOVE'; aboveCount: number } {
+  if (rule.mode === 'MD_RUN') return { needed: true, reason: 'EVERY_RUN', aboveCount: 0 };
+  if (rule.mode === 'ACCOUNTS') return { needed: false, reason: 'ABOVE', aboveCount: 0 };
+  const above = netPerPayout.filter((n) => n > BigInt(rule.abovePaise!)).length;
+  return { needed: above > 0, reason: 'ABOVE', aboveCount: above };
+}
+
+export interface RunTdsLine {
+  id: string;
+  /** The TDS counting scope (tds.investor.countPer): the investor's id or the investment's. */
+  scope: string;
+  /** The pay date — the TDS is on the payout's date (and its financial year). */
+  date: string;
+  interestPaise: bigint;
+  profile: InvestorTdsProfile;
+}
+
+/**
+ * TDS for every line of a run, in the order given (the caller sorts by pay date). `prior(scope, fyStart)` gives the
+ * interest paid and TDS deducted in that scope and year before this run; lines earlier in the run add to it as they are
+ * worked out (a held line adds nothing — it is not paid). Worked examples in funding-investments.test.ts.
+ */
+export function tdsForRun(rule: TdsInvestorRule, lines: readonly RunTdsLine[], prior: (scope: string, fyStart: string) => { interestPaise: bigint; tdsPaise: bigint }): Map<string, TdsResult> {
+  const running = new Map<string, { interestPaise: bigint; tdsPaise: bigint }>();
+  const out = new Map<string, TdsResult>();
+  for (const l of lines) {
+    const k = `${l.scope}|${financialYearStart(l.date)}`;
+    const so = running.get(k) ?? prior(l.scope, financialYearStart(l.date));
+    const r = tdsOnPayout(rule, l.profile, { date: l.date, interestPaise: l.interestPaise, yearSoFarPaise: so.interestPaise, yearTdsSoFarPaise: so.tdsPaise });
+    out.set(l.id, r);
+    if (r.kind !== 'HOLD') running.set(k, { interestPaise: so.interestPaise + l.interestPaise, tdsPaise: so.tdsPaise + (r.kind === 'TDS' ? r.tdsPaise : 0n) });
+    else running.set(k, so);
+  }
+  return out;
+}

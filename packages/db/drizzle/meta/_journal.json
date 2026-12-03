@@ -379,6 +379,13 @@
       "when": 1796323960676,
       "tag": "0053_stage7_investors",
       "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1796325424350,
+      "tag": "0054_stage7_investor_payouts",
+      "breakpoints": true
     }
   ]
 }

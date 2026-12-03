@@ -27,7 +27,8 @@
     "PLEDGE_RELEASE": "Pledge release",
     "PLEDGE_AMOUNT_CHANGE": "Pledge amount change at renewal",
     "PLEDGE_PART_RELEASE": "Pledge part release",
-    "INVESTMENT_IN": "Investment to accept"
+    "INVESTMENT_IN": "Investment to accept",
+    "INVESTOR_PAYOUT_RUN": "Investor payout run"
   },
   "actionItems": {
     "stepPending": "{ref}: {step, select, APPRAISER_CHECK {Appraiser check} OH_APPROVAL {OH approval} MD_APPROVAL {MD approval} MD_CONFIRM {MD confirmation} PAYOUT_PREPARE {Prepare payout} PAYOUT_CHECK {Check payout} other {{stepName}}} for {customer} is waiting for you",

@@ -4,7 +4,8 @@ import { sql } from 'drizzle-orm';
 import { bigint, boolean, check, date, index, integer, jsonb, pgEnum, pgTable, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import {
   INVESTMENT_LINE_STATUSES, INVESTMENT_MONEY_MODES, INVESTMENT_STATUSES, INVESTOR_ACCOUNT_PROOFS, INVESTOR_FORMS, INVESTOR_HOLD_KINDS,
-  INVESTOR_PAN_STATUSES, INVESTOR_RELATIONS, INVESTOR_STATUSES, PAYOUT_FREQUENCIES,
+  INVESTOR_PAN_STATUSES, INVESTOR_PAYOUT_HOLD_CODES, INVESTOR_PAYOUT_RUN_STATUSES, INVESTOR_PAYOUT_STATUSES, INVESTOR_RELATIONS, INVESTOR_STATUSES,
+  PAYOUT_FREQUENCIES,
 } from '@mmgc/domain';
 import { ledgerAccounts, ledgerTransactions } from './ledger';
 import { branches, staff } from './org';
@@ -20,6 +21,9 @@ export const payoutFrequencyEnum = pgEnum('payout_frequency', PAYOUT_FREQUENCIES
 export const investmentStatusEnum = pgEnum('investment_status', INVESTMENT_STATUSES);
 export const investmentLineStatusEnum = pgEnum('investment_line_status', INVESTMENT_LINE_STATUSES);
 export const investmentMoneyModeEnum = pgEnum('investment_money_mode', INVESTMENT_MONEY_MODES);
+export const investorPayoutRunStatusEnum = pgEnum('investor_payout_run_status', INVESTOR_PAYOUT_RUN_STATUSES);
+export const investorPayoutStatusEnum = pgEnum('investor_payout_status', INVESTOR_PAYOUT_STATUSES);
+export const investorPayoutHoldCodeEnum = pgEnum('investor_payout_hold_code', INVESTOR_PAYOUT_HOLD_CODES);
 
 const ts = (name: string) => timestamp(name, { withTimezone: true, mode: 'date' });
 const paise = (name: string) => bigint(name, { mode: 'bigint' });
@@ -258,5 +262,107 @@ export const investmentScheduleLines = pgTable(
     check('investment_schedule_lines_amounts', sql`${t.interestPaise} >= 0 AND ${t.principalPaise} >= 0 AND ${t.days} > 0 AND ${t.periodTo} >= ${t.periodFrom} AND ${t.dueDate} > ${t.periodTo}`),
     check('investment_schedule_lines_tds', sql`${t.tdsPaise} IS NULL OR (${t.tdsPaise} >= 0 AND ${t.tdsPaise} <= ${t.interestPaise})`),
     index('investment_schedule_lines_pay_idx').on(t.payDate, t.status),
+  ],
+);
+
+/**
+ * Stage 7 · D2 — an investor payout run (PDF §7.7 "payouts prepared for approval"): Accounts prepares it for a branch,
+ * taking every due (or earlier held) schedule line paid on or before `up_to`; the totals are of the lines to pay. An MD
+ * approves it through its INVESTOR_PAYOUT_RUN request when investments.payoutApproval asks. One open run per branch.
+ * Never deleted (guard in 0054).
+ */
+export const investorPayoutRuns = pgTable(
+  'investor_payout_runs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ref: text('ref').notNull().unique(),
+    branchId: uuid('branch_id').notNull().references(() => branches.id),
+    upTo: date('up_to', { mode: 'string' }).notNull(),
+    status: investorPayoutRunStatusEnum('status').notNull(),
+    /** investments.payoutApproval as it stood when the run was prepared. */
+    approvalRule: jsonb('approval_rule').notNull(),
+    requestId: uuid('request_id').references(() => requests.id),
+    toPay: integer('to_pay').notNull(),
+    held: integer('held').notNull(),
+    interestPaise: paise('interest_paise').notNull(),
+    principalPaise: paise('principal_paise').notNull(),
+    tdsPaise: paise('tds_paise').notNull(),
+    netPaise: paise('net_paise').notNull(),
+    preparedBy: uuid('prepared_by').notNull().references(() => staff.id),
+    preparedAt: ts('prepared_at').notNull().defaultNow(),
+    completedAt: ts('completed_at'),
+    cancelledBy: uuid('cancelled_by').references(() => staff.id),
+    cancelledAt: ts('cancelled_at'),
+    cancelReason: text('cancel_reason'),
+    version: integer('version').notNull().default(1),
+  },
+  (t) => [
+    check('investor_payout_runs_totals', sql`${t.toPay} >= 0 AND ${t.held} >= 0 AND ${t.toPay} + ${t.held} > 0 AND ${t.interestPaise} >= 0 AND ${t.principalPaise} >= 0
+      AND ${t.tdsPaise} >= 0 AND ${t.tdsPaise} <= ${t.interestPaise} AND ${t.netPaise} = ${t.interestPaise} + ${t.principalPaise} - ${t.tdsPaise}`),
+    check('investor_payout_runs_completed', sql`(${t.status} = 'COMPLETED') = (${t.completedAt} IS NOT NULL)`),
+    check('investor_payout_runs_cancelled', sql`(${t.status} = 'CANCELLED') = (${t.cancelledBy} IS NOT NULL AND ${t.cancelledAt} IS NOT NULL
+      AND length(trim(coalesce(${t.cancelReason}, ''))) > 0)`),
+    uniqueIndex('investor_payout_runs_one_open').on(t.branchId).where(sql`${t.status} IN ('AWAITING_APPROVAL', 'APPROVED')`),
+  ],
+);
+
+/**
+ * Stage 7 · D2 — one schedule line in a run: held (with why) or paid. The TDS is worked out when the run is prepared
+ * (tdsForRun) and kept with its reason. One Accounts person records the transfer (the MMGC account it left, the date, the
+ * UTR and the bank's slip) into the investor's verified account; a different one confirms it against the bank statement,
+ * which posts INVESTOR_PAYOUT (Dr interest expense and, at maturity, the deposit; Cr TDS payable and the bank). One live
+ * payout per schedule line. Never deleted (guard in 0054).
+ */
+export const investorPayouts = pgTable(
+  'investor_payouts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    runId: uuid('run_id').notNull().references(() => investorPayoutRuns.id),
+    scheduleLineId: uuid('schedule_line_id').notNull().references(() => investmentScheduleLines.id),
+    investmentId: uuid('investment_id').notNull().references(() => investments.id),
+    investorId: uuid('investor_id').notNull().references(() => investors.id),
+    branchId: uuid('branch_id').notNull().references(() => branches.id),
+    payDate: date('pay_date', { mode: 'string' }).notNull(),
+    interestPaise: paise('interest_paise').notNull(),
+    principalPaise: paise('principal_paise').notNull(),
+    tdsPaise: paise('tds_paise').notNull(),
+    netPaise: paise('net_paise').notNull(),
+    tdsRateBps: integer('tds_rate_bps'),
+    tdsSection: text('tds_section'),
+    /** Why this TDS (or none) — shown to Accounts and on the payout advice. */
+    tdsWhy: text('tds_why').notNull(),
+    status: investorPayoutStatusEnum('status').notNull(),
+    holdCode: investorPayoutHoldCodeEnum('hold_code'),
+    holdNote: text('hold_note'),
+    /** The investor's verified payout account at the time the run was prepared (re-checked when the payment is recorded). */
+    bankAccountId: uuid('bank_account_id').references(() => investorBankAccounts.id),
+    fromAccountId: uuid('from_account_id').references(() => ledgerAccounts.id),
+    paidOn: date('paid_on', { mode: 'string' }),
+    paymentRef: text('payment_ref'),
+    proofFileKey: text('proof_file_key'),
+    paidBy: uuid('paid_by').references(() => staff.id),
+    paidAt: ts('paid_at'),
+    checkedBy: uuid('checked_by').references(() => staff.id),
+    checkedAt: ts('checked_at'),
+    ledgerTransactionId: uuid('ledger_transaction_id').unique().references(() => ledgerTransactions.id),
+    version: integer('version').notNull().default(1),
+    createdAt: ts('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    check('investor_payouts_amounts', sql`${t.interestPaise} >= 0 AND ${t.principalPaise} >= 0 AND ${t.tdsPaise} >= 0 AND ${t.tdsPaise} <= ${t.interestPaise}
+      AND ${t.netPaise} = ${t.interestPaise} + ${t.principalPaise} - ${t.tdsPaise}`),
+    check('investor_payouts_tds_rate', sql`(${t.tdsRateBps} IS NULL) = (${t.tdsSection} IS NULL) AND (${t.tdsRateBps} IS NULL OR ${t.tdsRateBps} BETWEEN 0 AND 10000)`),
+    check('investor_payouts_held', sql`(${t.status} = 'HELD') = (${t.holdCode} IS NOT NULL) AND (${t.holdCode} IS NULL OR length(trim(coalesce(${t.holdNote}, ''))) > 0)`),
+    check('investor_payouts_account', sql`${t.status} IN ('HELD', 'CANCELLED') OR ${t.bankAccountId} IS NOT NULL`),
+    check('investor_payouts_recorded', sql`(${t.status} IN ('PAYMENT_RECORDED', 'PAID')) = (${t.paidBy} IS NOT NULL)
+      AND (${t.paidBy} IS NULL) = (${t.paidAt} IS NULL) AND (${t.paidBy} IS NULL) = (${t.paidOn} IS NULL) AND (${t.paidBy} IS NULL) = (${t.fromAccountId} IS NULL)
+      AND (${t.paidBy} IS NULL OR (length(trim(coalesce(${t.paymentRef}, ''))) >= 3 AND ${t.proofFileKey} IS NOT NULL))`),
+    check('investor_payouts_proof_key', sql.raw(`proof_file_key IS NULL OR proof_file_key ~ ${FILE}`)),
+    check('investor_payouts_two_person', sql`${t.checkedBy} IS NULL OR ${t.checkedBy} <> ${t.paidBy}`),
+    check('investor_payouts_paid', sql`(${t.status} = 'PAID') = (${t.checkedBy} IS NOT NULL AND ${t.checkedAt} IS NOT NULL AND ${t.ledgerTransactionId} IS NOT NULL)`),
+    uniqueIndex('investor_payouts_line_live').on(t.scheduleLineId).where(sql`${t.status} NOT IN ('CANCELLED', 'HELD')`),
+    uniqueIndex('investor_payouts_line_in_run').on(t.runId, t.scheduleLineId),
+    uniqueIndex('investor_payouts_ref_once').on(sql`upper(${t.paymentRef})`).where(sql`${t.paymentRef} IS NOT NULL AND ${t.status} <> 'CANCELLED'`),
+    index('investor_payouts_investor_idx').on(t.investorId, t.status),
   ],
 );

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import fc from 'fast-check';
 import {
   cardRateBps, financialYearStart, interestStartDate, investmentTermsSchema, investorInterestSchedule, payoutWorkingDay,
-  tdsOnPayout, type InvestmentTerms, type InvestorTdsProfile, type TdsInvestorRule,
+  payoutRunNeedsMd, tdsForRun, tdsOnPayout, type InvestmentTerms, type InvestorTdsProfile, type TdsInvestorRule,
 } from './funding-investments';
 
 const base: ScheduleTerms = {
@@ -233,5 +233,52 @@ describe('dates, rates and terms', () => {
     expect(investmentTermsSchema.safeParse(t).success).toBe(false);
     expect(investmentTermsSchema.safeParse({ ...t, fixedDay: 5 }).success).toBe(true);
     expect(investmentTermsSchema.safeParse({ ...t, fixedDay: 5, maxAmountPaise: '100' }).success).toBe(false);
+  });
+});
+
+describe('D2 — TDS across a payout run (tdsForRun) and when an MD approves a run', () => {
+  const rule: TdsInvestorRule = {
+    mode: 'FIXED', section: '194A', rateBps: 1000, formRates: {}, thresholdPaise: '4000000', seniorThresholdPaise: null,
+    countPer: 'INVESTOR', onCrossing: 'WHOLE_YEAR', noPan: 'HIGHER_RATE', noPanRateBps: 2000, inoperativePan: 'HOLD', form15WarnAbovePaise: null, rounding: 'NEAREST_RUPEE',
+  };
+  const who: InvestorTdsProfile = { form: 'INDIVIDUAL', senior: false, pan: 'VALID', rateBps: null, form15Fy: null, lowerCert: null };
+  const R = (n: number) => BigInt(n) * 100n;
+  const none = () => ({ interestPaise: 0n, tdsPaise: 0n });
+  const amt = (m: Map<string, ReturnType<typeof tdsOnPayout>>, id: string) => { const x = m.get(id)!; return x.kind === 'TDS' ? x.tdsPaise / 100n : x.kind; };
+
+  it('two investments of one investor in one run: ₹25,000 then ₹25,000 — the second crosses ₹40,000 and bears 10 % of ₹50,000', () => {
+    const m = tdsForRun(rule, [
+      { id: 'a', scope: 'V1', date: '2026-12-10', interestPaise: R(25000), profile: who },
+      { id: 'b', scope: 'V1', date: '2026-12-10', interestPaise: R(25000), profile: who },
+    ], none);
+    expect(amt(m, 'a')).toBe('NONE');
+    expect(amt(m, 'b')).toBe(5000n);
+  });
+  it('counted per investment: each ₹25,000 stays within the threshold', () => {
+    const m = tdsForRun({ ...rule, countPer: 'INVESTMENT' }, [
+      { id: 'a', scope: 'I1', date: '2026-12-10', interestPaise: R(25000), profile: who },
+      { id: 'b', scope: 'I2', date: '2026-12-10', interestPaise: R(25000), profile: who },
+    ], none);
+    expect([amt(m, 'a'), amt(m, 'b')]).toEqual(['NONE', 'NONE']);
+  });
+  it('what was paid earlier this year counts (₹38,000 paid, ₹2,000 TDS so far not yet taken): ₹5,000 crosses → 10 % of ₹43,000 = ₹4,300', () => {
+    const m = tdsForRun(rule, [{ id: 'a', scope: 'V1', date: '2026-12-10', interestPaise: R(5000), profile: who }], () => ({ interestPaise: R(38000), tdsPaise: 0n }));
+    expect(amt(m, 'a')).toBe(4300n);
+  });
+  it('a held line (inoperative PAN, HOLD) adds nothing; a new financial year starts again from nothing', () => {
+    const m = tdsForRun(rule, [
+      { id: 'h', scope: 'V1', date: '2027-03-10', interestPaise: R(50000), profile: { ...who, pan: 'INOPERATIVE' } },
+      { id: 'a', scope: 'V1', date: '2027-03-20', interestPaise: R(30000), profile: who },
+      { id: 'b', scope: 'V1', date: '2027-04-10', interestPaise: R(30000), profile: who },
+    ], (_s, fy) => (fy === '2026-04-01' ? { interestPaise: R(20000), tdsPaise: 0n } : none()));
+    expect(amt(m, 'h')).toBe('HOLD');
+    expect(amt(m, 'a')).toBe(5000n); // 20,000 + 30,000 crosses: 10 % of 50,000
+    expect(amt(m, 'b')).toBe('NONE'); // FY 2027-28: within the threshold
+  });
+  it('payoutRunNeedsMd: every run; above an amount (counted); Accounts only', () => {
+    expect(payoutRunNeedsMd({ mode: 'MD_RUN', abovePaise: null }, [R(1)])).toEqual({ needed: true, reason: 'EVERY_RUN', aboveCount: 0 });
+    expect(payoutRunNeedsMd({ mode: 'MD_ABOVE', abovePaise: '5000000' }, [R(10000), R(60000), R(50000)])).toEqual({ needed: true, reason: 'ABOVE', aboveCount: 1 });
+    expect(payoutRunNeedsMd({ mode: 'MD_ABOVE', abovePaise: '5000000' }, [R(50000)]).needed).toBe(false);
+    expect(payoutRunNeedsMd({ mode: 'ACCOUNTS', abovePaise: null }, [R(9_99_999)]).needed).toBe(false);
   });
 });
