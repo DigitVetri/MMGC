@@ -83,7 +83,7 @@ export async function retirePayments(seed: PaymentsSeed | undefined): Promise<vo
 }
 
 /** The latest request of `type` on a loan (the spec opens it in the approvals panel). */
-export async function latestRequestId(type: 'PAYMENT_REVERSAL' | 'IMPORTED_SCHEME_ASSIGN', loanId: string): Promise<string> {
+export async function latestRequestId(type: 'PAYMENT_REVERSAL' | 'IMPORTED_SCHEME_ASSIGN' | 'PAYMENT_BACKDATE', loanId: string): Promise<string> {
   const { db, pool } = createDb(E2E_DATABASE_URL, { max: 1 });
   try {
     const [r] = await db.select({ id: requests.id }).from(requests)
