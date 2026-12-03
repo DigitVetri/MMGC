@@ -656,8 +656,35 @@ export async function forecloseEmiLoan(db: DbOrTx, actor: Actor, input: unknown)
     const closed = await closeLoanInTx(tx, actor, {
       loanId: s.loanId, asOf, reason: 'CLOSURE', closingRules: 'APPLY', adjustmentEventIds: [], paymentIds: [payment.paymentId], requestId: null,
     });
+    await completeOverdueItems(tx, actor, s);
     return { payment, closureEventId: closed.closureEventId, feeChargeEventId };
   });
+}
+
+/** M2 I-10: a closed EMI loan's overdue items are done (the overdue job skips closed loans; the kind is not manual). */
+async function completeOverdueItems(tx: DbOrTx, actor: Actor, s: Pick<EmiLoanState, 'loanId' | 'schedule'>): Promise<void> {
+  for (const r of s.schedule) await completeActionItemsByDedupeKey(tx, emiOverdueItemKey(s.loanId, r.no), actor.staffId);
+}
+
+/**
+ * M2 C-5: called by A's postPaymentInTx after an ordinary (not settlement) payment of an EMI loan, in its transaction:
+ * once every instalment has fallen due (no next EMI) and nothing is owed (principal, interest, charges), the loan is
+ * closed here (C's closeLoanInTx, CLOSURE, as of the payment's date) — paying the scheduled last EMI is not a
+ * foreclosure, so no foreclosure charge. Returns the CLOSURE event id, or null when the loan stays open.
+ */
+export async function closeEmiLoanIfRepaid(
+  tx: Tx, actor: Actor, loanId: string, settledBy: { paymentIds?: string[]; adjustmentEventIds?: string[] }, businessDate: string,
+): Promise<string | null> {
+  const s = await loadEmiLoan(tx, loanId);
+  if (s.status !== 'OPEN') return null;
+  const d = duesOf(s, businessDate);
+  if (d.next !== null || d.principalOutstandingPaise !== 0n || d.totalDuePaise !== 0n) return null;
+  const closed = await closeLoanInTx(tx, actor, {
+    loanId, asOf: businessDate, reason: 'CLOSURE', closingRules: 'APPLY', adjustmentEventIds: settledBy.adjustmentEventIds ?? [],
+    paymentIds: settledBy.paymentIds ?? [], requestId: null,
+  });
+  await completeOverdueItems(tx, actor, s);
+  return closed.closureEventId;
 }
 
 // ---------------------------------------------------------------- foreclosure quote PDF (document_jobs outbox)

@@ -21,11 +21,11 @@ import {
 } from '@mmgc/platform';
 import { raiseRequest } from '@mmgc/workflow';
 import { duesProviderFor, planPayment } from './dues-provider';
-import { emiSettlementDues } from './emi-loans';
+import { closeEmiLoanIfRepaid, emiSettlementDues } from './emi-loans';
 
 import { stripPhotoMetadata } from './photo-image';
 import {
-  SERVICING_MESSAGES, assertServiceable, engine, goldDues, goldEngineState, loanDuesFromEngine, nextEventSeq, openingBalancePosted, planGoldPayment,
+  SERVICING_MESSAGES, assertNoTopUpPayoutInFlight, assertServiceable, engine, goldDues, goldEngineState, loanDuesFromEngine, nextEventSeq, openingBalancePosted, planGoldPayment,
   postingContext, recogniseInterestInTx, servicingLoan, type ServicingLoan,
 } from './servicing-state';
 import type { LoanDues, PaymentQuote, PaymentSplitPlan, PostedPayment, ReceiptRow } from './types-3b';
@@ -137,10 +137,11 @@ async function counterPlan(
     interestPaise: bucket(split, 'INTEREST'), penalPaise: 0n, principalPaise: bucket(split, 'PRINCIPAL'), feesPaise: bucket(split, 'FEES'),
     excessPaise: split.excessPaise,
   };
-  const principalOut = dues.outstanding.find((x) => x.bucket === 'PRINCIPAL')?.paise ?? 0n;
   const choiceNeeded = split.excessPaise > 0n && excessChoice === null;
   return {
-    dues, split, buckets: b, choiceNeeded, paysOff: principalOut > 0n && b.principalPaise === principalOut,
+    // M2 C-5: an ordinary EMI payment never takes principal not yet due (allocateEmiPayment), so it never "pays off" the
+    // loan early; paying the last instalment that fell due closes the loan (closeEmiLoanIfRepaid), no foreclosure.
+    dues, split, buckets: b, choiceNeeded, paysOff: false,
     payload: (paymentId, mode) => {
       if (choiceNeeded) throw new ValidationError(PAYMENT_MESSAGES.excessChoice);
       const payload = emiPaymentPayloadSchema.parse({
@@ -397,9 +398,11 @@ export async function postPaymentInTx(tx: Tx, actor: Actor, input: unknown): Pro
     },
     ip: actor.ip,
   });
+  // M2 C-5: the last instalment paid at the counter (every EMI fell due, nothing left owed) closes an EMI loan here.
+  const closureEventId = l.type !== 'GOLD' && !v.settlement ? await closeEmiLoanIfRepaid(tx, actor, l.id, { paymentIds: [paymentId] }, businessDate) : null;
   return {
     paymentId, receiptNo, loanEventId: event!.id, ledgerTransactionId: posted.transactionId, recognitionTransactionIds: recognised.transactionIds,
-    creditPaise: b.excessPaise, refundRequestId: null, documentJobId: job!.id,
+    creditPaise: b.excessPaise, refundRequestId: null, documentJobId: job!.id, closureEventId,
   };
 }
 

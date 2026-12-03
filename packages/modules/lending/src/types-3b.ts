@@ -84,6 +84,11 @@ export interface PostedPayment {
   refundRequestId: string | null;
   /** The receipt's outbox row (document_jobs). */
   documentJobId: string;
+  /**
+   * M2 C-5: an EMI payment that leaves nothing owed once every instalment has fallen due closes the loan in the same
+   * transaction — the CLOSURE event's id (null / absent otherwise).
+   */
+  closureEventId?: string | null;
 }
 
 export interface CustomerCreditBalance {
