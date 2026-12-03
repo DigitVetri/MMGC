@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { COLLECTION_LIST_DV, LTV_BAND_PRESETS, bandMove, collectionListSchema, customerLtv, ltvBandsSchemaV2, owedFor, riskBandOf, promiseVerdict, workingDayOnOrBefore, reminderKindsOn, REMINDERS_SCHEDULE_DV, unknownTemplateFields, renderTemplate, upiLink, collectionPromisesSchema, collectionOutcomesSchema, COLLECTION_PROMISES_DV, riskScores, stressTest, topBandOf, valueForLtv } from './risk';
+import { COLLECTION_LIST_DV, LTV_BAND_PRESETS, bandMove, collectionListSchema, customerLtv, ltvBandsSchemaV2, owedFor, riskBandOf, promiseVerdict, ageLoan, ageingBucketOf, workingDayOnOrBefore, reminderKindsOn, REMINDERS_SCHEDULE_DV, unknownTemplateFields, renderTemplate, upiLink, collectionPromisesSchema, collectionOutcomesSchema, COLLECTION_PROMISES_DV, riskScores, stressTest, topBandOf, valueForLtv } from './risk';
 
 const five = LTV_BAND_PRESETS.PO_FIVE;
 
@@ -115,5 +115,13 @@ describe('reminders (DV 6.044–6.070)', () => {
     expect(unknownTemplateFields('Hi {name}, {amount} due {dueDate}. Gold {weight}')).toEqual(['weight']);
     expect(renderTemplate('வணக்கம் {name}, {amount}', { name: 'Selvi', amount: '₹6,750', loans: '', dueDate: '', breakup: '', upiLink: '', collector: '' })).toBe('வணக்கம் Selvi, ₹6,750');
     expect(upiLink({ vpa: 'mmgc@sbi', payee: 'MMGC', amountPaise: 675_005n, note: 'GRC 5970', ref: 'R1' })).toBe('upi://pay?pa=mmgc%40sbi&pn=MMGC&am=6750.05&cu=INR&tn=GRC%205970&tr=R1');
+  });
+});
+
+describe('ageing (PDF §10.2, DV 6.208)', () => {
+  it('three months unpaid → three age groups', () => {
+    expect(ageLoan([{ unpaidPaise: 650_000n, daysPastDue: 75 }, { unpaidPaise: 650_000n, daysPastDue: 45 }, { unpaidPaise: 650_000n, daysPastDue: 14 }]))
+      .toEqual({ D0_30: 650_000n, D31_60: 650_000n, D61_90: 650_000n, D90_PLUS: 0n });
+    expect([30, 31, 60, 61, 90, 91].map(ageingBucketOf)).toEqual(['D0_30', 'D31_60', 'D31_60', 'D61_90', 'D61_90', 'D90_PLUS']);
   });
 });

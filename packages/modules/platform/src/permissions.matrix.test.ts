@@ -122,6 +122,8 @@ const EXPECTED: Record<Permission, readonly Role[]> = {
   'templates.edit': ['MD', 'IT_ADMIN'],
   'templates.approve': ['MD'],
   'holidays.manage': ['MD'],
+  'collection.reports': ['MD', 'OH', 'COLLECTION'],
+  'collection.targets': ['MD', 'OH'],
 };
 
 describe('permission matrix', () => {

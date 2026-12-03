@@ -483,6 +483,9 @@ importers:
       '@mmgc/platform':
         specifier: workspace:*
         version: link:../platform
+      write-excel-file:
+        specifier: ^4.1.1
+        version: 4.1.1
       zod:
         specifier: ^4.6.7
         version: 4.6.7

@@ -144,5 +144,70 @@
       "KEPT": "Promise kept",
       "BROKEN": "Promise broken"
     }
+  },
+  "reports": {
+    "title": "Collection reports",
+    "tabs": "Report",
+    "ageing": "Overdue ageing",
+    "performance": "Collector performance",
+    "ageingSub": "Unpaid amounts by how long past their due date, as of {date}. Each unpaid month sits in its own group.",
+    "performanceSub": "{from} to {to}",
+    "period": "Period",
+    "periods": {
+      "THIS_WEEK": "This week",
+      "LAST_WEEK": "Last week",
+      "THIS_MONTH": "This month",
+      "LAST_MONTH": "Last month"
+    },
+    "export": "Download Excel",
+    "any": "Any",
+    "apply": "Show",
+    "pool": "Pool (no collector)",
+    "unreadable": "{count, plural, one {# loan} other {# loans}} could not be read (scheme rules not set) and are left out.",
+    "f": {
+      "concern": "Company",
+      "branch": "Branch",
+      "type": "Loan type",
+      "scheme": "Scheme",
+      "collector": "Collector",
+      "band": "Risk band"
+    },
+    "buckets": {
+      "D0_30": "0–30 days",
+      "D31_60": "31–60 days",
+      "D61_90": "61–90 days",
+      "D90_PLUS": "Over 90 days"
+    },
+    "cols": {
+      "loan": "Loan",
+      "customer": "Customer",
+      "collector": "Collector",
+      "band": "Band",
+      "total": "Total",
+      "due": "Due",
+      "collected": "Collected",
+      "pct": "Collected %",
+      "target": "Target",
+      "promises": "Promises kept / made",
+      "promisedAmt": "Paid / promised",
+      "promisesMade": "Promises made",
+      "promisesKept": "Promises kept",
+      "promised": "Amount promised",
+      "promisePaid": "Paid against promises",
+      "avgDays": "Avg days to collect",
+      "followUps": "Calls & visits logged",
+      "upToDate": "Loans brought up to date"
+    },
+    "definitions": "Due = arrears at the start of the period + everything that fell due in it. Collected = every payment on the collector's customers' loans, credited to the collector at the time of payment. Days to collect = from the day the customer joined the list to the payment.",
+    "target": {
+      "title": "Monthly target",
+      "collector": "Collector",
+      "choose": "Choose…",
+      "month": "Month",
+      "amount": "Target (₹)",
+      "save": "Save target",
+      "saved": "Target saved.",
+      "amountInvalid": "Enter the amount in rupees, like 500000"
+    }
   }
 }

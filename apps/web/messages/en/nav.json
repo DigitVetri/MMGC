@@ -59,5 +59,6 @@
   "riskBands": "Risk bands",
   "collection": "Collection list",
   "reminders": "Reminders",
-  "messageTemplates": "Message templates"
+  "messageTemplates": "Message templates",
+  "collectionReports": "Collection reports"
 }

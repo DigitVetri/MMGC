@@ -304,3 +304,22 @@ export function reminderKindsOn(today: string, f: { dueDates: string[]; oldestUn
   if (f.maturity) for (const b of s.maturityDaysBefore) if (on(addDaysIso(f.maturity, -b))) out.add('MATURITY');
   return REMINDER_KINDS.filter((k) => out.has(k));
 }
+
+// ---------------------------------------------------------------- Stage 6 · F: ageing, collector performance, targets
+
+export const AGEING_BUCKETS = ['D0_30', 'D31_60', 'D61_90', 'D90_PLUS'] as const;
+export type AgeingBucket = (typeof AGEING_BUCKETS)[number];
+/** PDF §10.2: 0–30 / 31–60 / 61–90 / over 90 days past the due date. */
+export function ageingBucketOf(daysPastDue: number): AgeingBucket {
+  if (daysPastDue <= 30) return 'D0_30';
+  if (daysPastDue <= 60) return 'D31_60';
+  if (daysPastDue <= 90) return 'D61_90';
+  return 'D90_PLUS';
+}
+
+/** DV 6.208: each unpaid amount sits in its own age group (a loan with three months unpaid spans three groups). */
+export function ageLoan(items: readonly { unpaidPaise: bigint; daysPastDue: number }[]): Record<AgeingBucket, bigint> {
+  const out: Record<AgeingBucket, bigint> = { D0_30: 0n, D31_60: 0n, D61_90: 0n, D90_PLUS: 0n };
+  for (const i of items) out[ageingBucketOf(i.daysPastDue)] += i.unpaidPaise;
+  return out;
+}

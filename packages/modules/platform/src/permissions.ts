@@ -126,6 +126,9 @@ export const PERMISSIONS = [
   'templates.edit',
   'templates.approve',
   'holidays.manage',
+  // Stage 6 · F: overdue ageing and collector performance (a collector sees their own), monthly targets.
+  'collection.reports',
+  'collection.targets',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -312,6 +315,8 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   'templates.edit': ['MD', 'IT_ADMIN'],
   'templates.approve': ['MD'],
   'holidays.manage': ['MD'],
+  'collection.reports': ['MD', 'OH', 'COLLECTION'],
+  'collection.targets': ['MD', 'OH'],
 };
 
 export interface Actor {

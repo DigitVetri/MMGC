@@ -47,6 +47,11 @@ async function canManage(db: DbOrTx, actor: Actor, perm: 'collection.view.all' |
 /** The active staff who can hold a list (role COLLECTION). */
 export async function listCollectors(db: DbOrTx, actor: Actor): Promise<{ id: string; name: string; branchId: string | null }[]> {
   if (!(await canManage(db, actor, 'collection.view.all'))) throw new ForbiddenError('You cannot see the collectors.');
+  return allCollectors(db);
+}
+
+/** Internal (no permission check): the active staff with the COLLECTION role. */
+export async function allCollectors(db: DbOrTx): Promise<{ id: string; name: string; branchId: string | null }[]> {
   const rows = (await db.execute(sql`
     SELECT s.id, s.name, s.branch_id FROM staff s WHERE s.active AND EXISTS (SELECT 1 FROM staff_roles r WHERE r.staff_id = s.id AND r.role = 'COLLECTION') ORDER BY s.name`)).rows as { id: string; name: string; branch_id: string | null }[];
   return rows.map((r) => ({ id: r.id, name: r.name, branchId: r.branch_id }));

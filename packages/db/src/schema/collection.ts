@@ -127,3 +127,21 @@ export const promises = pgTable(
     check('promises_settled', sql`(${t.status} = 'OPEN') = (${t.settledAt} IS NULL) AND (${t.settledAt} IS NULL) = (${t.paidPaise} IS NULL)`),
   ],
 );
+
+/** F — a collector's monthly target (incentive money is Stage 9). Append-only: the latest row per (collector, month) counts. */
+export const collectionTargets = pgTable(
+  'collection_targets',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    collectorStaffId: uuid('collector_staff_id').notNull().references(() => staff.id),
+    month: text('month').notNull(),
+    amountPaise: money('amount_paise').notNull(),
+    setBy: uuid('set_by').notNull().references(() => staff.id),
+    createdAt: ts('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    index('collection_targets_lookup').on(t.collectorStaffId, t.month, t.createdAt),
+    check('collection_targets_month', sql`${t.month} ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'`),
+    check('collection_targets_amount', sql`${t.amountPaise} >= 0`),
+  ],
+);
