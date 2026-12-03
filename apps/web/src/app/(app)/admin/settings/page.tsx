@@ -6,7 +6,7 @@ import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
 import {
   ApprovalLimitsForm, CashLimitsForm, CompanyForm, CustomerLimitsForm, DefaultLanguageForm, FlaggedLoanPolicyForm, ImportRetentionForm,
-  LoanSeriesForm, LtvBandsForm, PuritiesForm, RiskBasisForm, RiskOperationsForm, RiskScopeForm, CollectionListForm, CollectionOutcomesForm, CollectionPromisesForm, RemindersScheduleForm, WaiverApprovalsForm, WaiverLimitsForm, WaiverValidityForm, MarginCallCureForm, MarginCallNoticeApprovalForm, MarginCallTermsForm, MarginCallTriggerForm, SlaForm, TemplatesForm, UploaderMayVerifyForm,
+  LoanSeriesForm, LtvBandsForm, PuritiesForm, RiskBasisForm, RiskOperationsForm, RiskScopeForm, CollectionListForm, CollectionOutcomesForm, CollectionPromisesForm, RemindersScheduleForm, WaiverApprovalsForm, WaiverLimitsForm, WaiverValidityForm, MarginCallCureForm, MarginCallNoticeApprovalForm, MarginCallTermsForm, MarginCallTriggerForm, RecoveryNoticeDeliveryForm, RecoveryOpeningForm, RecoveryProcessForm, RecoveryValuationForm as RecoveryValuationSettingForm, SlaForm, TemplatesForm, UploaderMayVerifyForm,
 } from './settings-forms';
 import { CustodyAuditSettings } from './custody/audit-settings';
 import { CustodyHandoverSettings } from './custody/handover-settings';
@@ -32,6 +32,7 @@ export default async function SettingsPage() {
   const trem = await getTranslations('reminders.settings');
   const twv = await getTranslations('waivers.settings');
   const tmc = await getTranslations('marginCalls.settings');
+  const trc = await getTranslations('recovery.settings');
   const db = getDb();
   const [list, concerns] = await Promise.all([listSettings(db), listConcerns(db, { activeOnly: true })]);
   const get = <K extends SettingKey>(key: K) => {
@@ -66,6 +67,9 @@ export default async function SettingsPage() {
       </div>
       <div id="margin-calls" className="space-y-6">
         {section(tmc('title'), tmc('desc'), <><MarginCallTriggerForm {...get('marginCall.trigger')} /><MarginCallCureForm {...get('marginCall.cure')} /><MarginCallTermsForm {...get('marginCall.terms')} /><MarginCallNoticeApprovalForm {...get('marginCall.noticeApproval')} /></>)}
+      </div>
+      <div id="recovery" className="space-y-6">
+        {section(trc('title'), trc('desc'), <><RecoveryProcessForm {...get('recovery.process')} /><RecoveryOpeningForm {...get('recovery.opening')} /><RecoveryNoticeDeliveryForm {...get('recovery.noticeDelivery')} /><RecoveryValuationSettingForm {...get('recovery.valuation')} /></>)}
       </div>
       <div id="waivers" className="space-y-6">
         {section(twv('title'), twv('intro'), <><WaiverLimitsForm {...get('waivers.limits')} /><WaiverApprovalsForm {...get('waivers.approvals')} /><WaiverValidityForm {...get('waivers.validityDays')} /></>)}

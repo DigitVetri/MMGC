@@ -3,13 +3,14 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { getFormatter, getTranslations } from 'next-intl/server';
-import { marginCallDetail } from '@mmgc/collection';
+import { liveRecoveryCaseOf, marginCallDetail, recoveryRules } from '@mmgc/collection';
 import { formatBps, formatINR } from '@mmgc/domain';
 import { can } from '@mmgc/platform';
 import { Alert, Badge, PageHeader, buttonClass } from '@mmgc/ui';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
 import { ApproveNoticeButton, ExtendForm, MarkSentButton } from '../forms';
+import { OpenRecoveryForm } from '../../recovery/forms';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,6 +20,9 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   const d = await marginCallDetail(getDb(), user.actor, id);
   if (!d) notFound();
   const t = await getTranslations('marginCalls');
+  const tr = await getTranslations('recovery');
+  const lapsed = d.status === 'LAPSED' && can(user.actor, 'recovery.open', { branchId: d.branchId });
+  const [liveCase, rules] = lapsed ? await Promise.all([liveRecoveryCaseOf(getDb(), d.loanId), recoveryRules(getDb())]) : [null, null];
   const format = await getFormatter();
   const when = (x: Date) => format.dateTime(x, { dateStyle: 'medium', timeStyle: 'short' });
   const branch = { branchId: d.branchId };
@@ -72,6 +76,21 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
           <h2 className="font-semibold">{t('detail.extend')}</h2>
           <p className="text-sm text-muted">{t('detail.extendLeft', { days: d.extension.leftDays, by: t(`settings.${d.extension.by}`) })}</p>
           <ExtendForm id={d.id} maxDays={d.extension.leftDays} />
+        </section>
+      )}
+
+      {lapsed && (
+        <section className="space-y-2 rounded-xl border border-line bg-surface p-4">
+          <h2 className="font-semibold">{tr('open.title')}</h2>
+          {liveCase ? (
+            <Link href={`/collection/recovery/${liveCase.id}`} className="text-accent underline underline-offset-2">{tr('open.live', { ref: liveCase.ref, status: tr(`status.${liveCase.status}`) })}</Link>
+          ) : rules!.missing.length > 0 ? <Alert tone="warn">{tr('open.rulesMissing', { names: rules!.missing.join(', ') })}</Alert>
+            : user.actor.roles.includes(rules!.opening!.by) ? (
+              <>
+                <p className="text-sm text-muted">{tr('open.help', { by: rules!.opening!.by, scope: rules!.opening!.scope })}</p>
+                <OpenRecoveryForm loanId={d.loanId} marginCallId={d.id} />
+              </>
+            ) : <p className="text-sm text-muted">{tr('open.help', { by: rules!.opening!.by, scope: rules!.opening!.scope })}</p>}
         </section>
       )}
 

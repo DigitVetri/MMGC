@@ -79,7 +79,8 @@ describe('seed rows', () => {
     expect(c.map((r) => [r.name, r.nextValue]).sort()).toEqual([
       ['custody.audit', 1], ['custody.handover', 1], ['customer.cid', 1], ['gold.lot', 1],
       ['margin_call.ref', 1], // Stage 6 · E1 (0041)
-      ['purchase.ref', 1], ['request.ref', 1],
+      ['purchase.ref', 1], ['recovery.ref', 1], // Stage 6 · E2 (0042)
+      ['request.ref', 1],
       ['takeover.ref', 1], // Stage 5 (0031)
     ]);
     // Stage 3b seeds its own request types after GOLD_LOAN (schema.stage3b.test.ts).

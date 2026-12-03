@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { COLLECTION_LIST_DV, LTV_BAND_PRESETS, bandMove, collectionListSchema, customerLtv, ltvBandsSchemaV2, owedFor, riskBandOf, promiseVerdict, ageLoan, ageingBucketOf, workingDayOnOrBefore, reminderKindsOn, REMINDERS_SCHEDULE_DV, unknownTemplateFields, renderTemplate, upiLink, collectionPromisesSchema, collectionOutcomesSchema, COLLECTION_PROMISES_DV, riskScores, stressTest, topBandOf, valueForLtv } from './risk';
+import { nextStepOf, recoveryProcessSchema, reservePricePaise, valuersNeeded } from './recovery';
+import { addDays } from './dates';
 import { belowCure, cureLtvBps, extensionAllowed, marginCallRequirement, marginCallTriggered } from './margin-calls';
 import { waiverProblems, waiverRequestDataSchema } from './waivers';
 
@@ -170,5 +172,26 @@ describe('margin calls (6.131–6.145)', () => {
     const terms = { deadlineDays: 7, extension: { by: 'OH' as const, maxDays: 5 }, onLapse: { kind: 'RECOVERY' as const } };
     expect(extensionAllowed(terms, 3, 2)).toBe(true);
     expect(extensionAllowed(terms, 3, 3)).toBe(false);
+  });
+});
+
+describe('recovery process (6.150–6.166)', () => {
+  const s = (kind: string, minDaysAfterPrevious = 0, name: string | null = null) => ({ kind, name, minDaysAfterPrevious });
+  it('order rules: valued and approved before the sale, a notice first, closing last', () => {
+    const ok = { steps: [s('FINAL_CALL'), s('FIRST_NOTICE', 2), s('FINAL_NOTICE', 15), s('VALUATION'), s('MD_APPROVAL'), s('SALE', 7), s('SURPLUS_OR_SHORTFALL'), s('CLOSE')] };
+    expect(recoveryProcessSchema.safeParse(ok).success).toBe(true);
+    expect(recoveryProcessSchema.safeParse({ steps: [s('FIRST_NOTICE'), s('SALE'), s('VALUATION'), s('MD_APPROVAL')] }).success).toBe(false);
+    expect(recoveryProcessSchema.safeParse({ steps: [s('VALUATION'), s('MD_APPROVAL'), s('SALE')] }).success).toBe(false);
+    expect(recoveryProcessSchema.safeParse({ steps: [s('FIRST_NOTICE'), s('CLOSE'), s('FINAL_NOTICE')] }).success).toBe(false);
+    expect(recoveryProcessSchema.safeParse({ steps: [s('FIRST_NOTICE'), s('OTHER', 0, null)] }).success).toBe(false);
+    expect(recoveryProcessSchema.safeParse({ steps: [s('FIRST_NOTICE'), s('OTHER', 3, 'Visit with a witness')] }).success).toBe(true);
+  });
+  it('the next step and its earliest date; the reserve price', () => {
+    const p = recoveryProcessSchema.parse({ steps: [s('FIRST_NOTICE'), s('SECOND_NOTICE', 15), s('FINAL_NOTICE', 15)] });
+    expect(nextStepOf(p, [], addDays)).toMatchObject({ index: 0, kind: 'FIRST_NOTICE', earliest: null });
+    expect(nextStepOf(p, [{ doneOn: '2026-12-01' }], addDays)).toMatchObject({ kind: 'SECOND_NOTICE', earliest: '2026-12-16' });
+    expect(nextStepOf(p, [{ doneOn: 'a' }, { doneOn: 'b' }, { doneOn: 'c' }], addDays)).toBeNull();
+    expect(reservePricePaise([12_000_000n, 11_000_050n], 9000)).toBe(9_900_100n); // 90 % of ₹1,10,000.50 = ₹99,000.45 → ₹99,001
+    expect(valuersNeeded({ valuers: 'BOTH', reservePriceBps: 9000 })).toEqual(['APPRAISER', 'INDEPENDENT']);
   });
 });

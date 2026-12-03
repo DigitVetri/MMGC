@@ -22,3 +22,4 @@ export * from './risk';
 export * from './collection';
 export * from './reminders';
 export * from './margin-calls';
+export * from './recovery';
