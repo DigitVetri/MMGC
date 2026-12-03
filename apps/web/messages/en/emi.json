@@ -79,6 +79,7 @@
     "done": "Loan {subHead} is closed early. The receipt and the closure slip are being prepared."
   },
   "book": {
+    "previewFailed": "The schedule cannot be shown for this amount and tenure. Check them.",
     "back": "Back to services",
     "returned": "This request was sent back. Cancel it on the Approvals screen, then raise a new one here with the changes.",
     "customerStep": "Find the customer",
@@ -361,14 +362,16 @@
       "title": "Sample schedule",
       "incomplete": "Choose every rule to see a sample schedule.",
       "summary": "A loan of {amount} for {months} months paid out today: EMI {emi}, total interest {interest}.",
-      "sampleNote": "A sample only, to check the rules — not a real loan."
+      "sampleNote": "A sample only, to check the rules — not a real loan.",
+      "failed": "A sample schedule cannot be made from these rules. Check each rule."
     },
     "errors": {
       "choose": "Choose one",
       "enter": "Enter a number",
       "positive": "Must be more than zero",
       "allocation": "Choose all three, in order",
-      "allocationOnce": "Use charges, interest and principal once each"
+      "allocationOnce": "Use charges, interest and principal once each",
+      "range": "Enter a whole number from {min} to {max}"
     },
     "neededTitle": "Set the EMI rules before lending",
     "neededBody": "This scheme was saved before EMI rules existed, so no loan can be booked under it. Choose every EMI rule below and save a new version."
