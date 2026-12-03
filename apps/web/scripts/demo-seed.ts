@@ -15,13 +15,13 @@ import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import sharp from 'sharp';
-import { branches, concerns, count, createDb, customers, desc, documents, documentTemplateVersions, and, eq, requests, staff, staffRoles, takeovers, ledgerAccounts, takeoverLenderLoans, lenderPaymentAccounts, loans } from '@mmgc/db';
+import { branches, concerns, count, customerChecklistItems, createDb, customers, desc, documents, documentTemplateVersions, and, eq, requests, staff, staffRoles, takeovers, ledgerAccounts, takeoverLenderLoans, lenderPaymentAccounts, loans } from '@mmgc/db';
 import { accountCode, addDays, todayIST, type Department, type Role } from '@mmgc/domain';
 import {
   createBranch, createConcern, createStaff, encryptSecret, ensureBucket, filesBucket, putObject, hashPin, newTotpSecret, recordAudit, s3FromEnv,
   newDeviceId, totpUri, updateSetting, getSetting, validateNewPin, type Actor,
 } from '@mmgc/platform';
-import { STAGE3B_TEST_SETTINGS, saveStage5TestSettings } from '@mmgc/platform/testing';
+import { STAGE3B_TEST_SETTINGS, STAGE5_TEST_CHECKLISTS, saveStage5TestSettings } from '@mmgc/platform/testing';
 import { FakeAiProvider } from '@mmgc/ai';
 import {
   addLender, addLenderLoan, approveLender, confirmReceipt, recordEnquiry, recordLenderAccount, startTakeover, storeLenderAccountProof, storeReceipt,
@@ -740,6 +740,13 @@ async function seedTakeovers(who: Record<string, Person>) {
   // Aadhaar QR cannot be verified here; in the real app KYC is verified through the Customer screens).
   const branchCustomers = await db.select({ id: customers.id, name: customers.fullName }).from(customers).where(eq(customers.branchId, ops.branchId)).limit(6);
   for (const c of branchCustomers) await db.update(customers).set({ riskFlags: [] }).where(eq(customers.id, c.id));
+  // Their takeover papers marked "with us" (SL 5#6: no papers, no lender payout) — sample only; in the app staff mark them
+  // on the customer's Documents tab.
+  for (const c of branchCustomers) {
+    for (const list of STAGE5_TEST_CHECKLISTS) {
+      await db.insert(customerChecklistItems).values(list.items.map((i) => ({ customerId: c.id, requestType: list.requestType, itemCode: i.code, status: 'WITH_US' as const, markedBy: ops.staffId, markedAt: new Date() })));
+    }
+  }
   const [grc] = await db.select({ id: concerns.id }).from(concerns).where(eq(concerns.code, 'GRC'));
   const start = (customerId: string) => startTakeover(db, ops, { customerId, branchId: ops.branchId, concernId: grc!.id, expectedOutcome: 'LOAN', referralPartnerId: null, switchReasonCode: 'LOWER_INTEREST', switchReasonNote: null });
 
