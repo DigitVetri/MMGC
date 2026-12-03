@@ -2,8 +2,8 @@
 // (figures from the server: the engine's topUpEligibility) → the OH approves on the one-screen summary → Accounts 1
 // prepares the payout, Accounts 2 checks it → the TOP_UP is booked (principal grows; the addendum waits in the outbox).
 // Renewal: a loan near maturity is in Renewals due; Operations renews a loan (scheme choice, nothing to pay first) → the
-// OH approves → the counter step shows the approved figures. Completing it runs A's payment and C's closing, stubs on this
-// branch: integration H runs that last step end to end. Scheme figures and settings are TEST values, not MMGC's rules.
+// OH approves → the counter step shows the approved figures. Completing a renewal at the counter (payment, old loan
+// closed, new loan) is covered by renewal.test.ts. Scheme figures and settings are TEST values, not MMGC's rules.
 import { expect, test } from '@playwright/test';
 import { and, desc, documentJobs, eq, loanEvents, payouts, requests } from '@mmgc/db';
 import { E2E } from './fixtures';
