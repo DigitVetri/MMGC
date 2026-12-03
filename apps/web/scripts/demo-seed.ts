@@ -731,7 +731,7 @@ async function seedRisk(who: Record<string, Person>) {
   const oh = Object.values(who).find((p) => p.roles.includes('OH'));
   if (collector && oh) {
     const live = await db.selectDistinct({ id: loans.customerId }).from(loans).where(ne(loans.status, 'CLOSED'));
-    if (live.length > 0) await assignCustomers(db, oh.actor, { customerIds: live.map((r) => r.id), collectorStaffId: collector.id, reason: 'Demo: one collector for every customer' });
+    if (live.length > 0) await assignCustomers(db, oh.actor, { customerIds: live.map((r) => r.id), collectorStaffId: collector.actor.staffId, reason: 'Demo: one collector for every customer' });
   }
   const r = await runRevaluation(db);
   const list = await buildMorningList(db);
