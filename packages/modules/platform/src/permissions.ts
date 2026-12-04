@@ -196,6 +196,9 @@ export const PERMISSIONS = [
   'deceased.report',
   'deceased.confirm',
   'auditPack.download',
+  'accounts.reports',
+  'accounts.mapping',
+  'accounts.export',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -455,6 +458,10 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   'deceased.report': ['OPERATIONS', 'OH', 'ACCOUNTS', 'COLLECTION', 'COMPLIANCE'],
   'deceased.confirm': ['OH'],
   'auditPack.download': ['MD', 'ACCOUNTS', 'COMPLIANCE'],
+  // Stage 8 · G: registers and statements; the Tally mapping (Accounts with the CA); the Tally export.
+  'accounts.reports': ['MD', 'OH', 'ACCOUNTS'],
+  'accounts.mapping': ['ACCOUNTS'],
+  'accounts.export': ['MD', 'ACCOUNTS'],
   'ipm.manage': ['BANKER'],
   'ipm.stop': ['MD', 'OH'],
   'ipm.kyc.verify': ['COMPLIANCE'],

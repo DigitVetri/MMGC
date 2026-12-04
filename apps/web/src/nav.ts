@@ -91,6 +91,8 @@ export const NAV: NavItem[] = [
   { href: '/accounts/journals', key: 'journals', icon: 'ledger', section: 'manage', permission: 'journals.view' },
   { href: '/accounts/tds', key: 'tds', icon: 'ledger', section: 'manage', permission: 'tds.view' },
   { href: '/compliance/flags', key: 'complianceFlags', icon: 'ledger', section: 'manage', permission: 'compliance.flags.view' },
+  { href: '/accounts/reports', key: 'statements', icon: 'ledger', section: 'manage', permission: 'accounts.reports' },
+  { href: '/accounts/export', key: 'tallyExport', icon: 'ledger', section: 'manage', permission: 'accounts.reports' },
   { href: '/compliance/rekyc', key: 'rekyc', icon: 'ledger', section: 'manage', anyPermission: ['kyc.rekyc.view', 'deceased.report'] },
   { href: '/accounts/audit-pack', key: 'auditPack', icon: 'ledger', section: 'manage', permission: 'auditPack.download' },
   { href: '/admin/staff', key: 'staff', icon: 'users', section: 'manage', permission: 'admin.staff.manage' },
