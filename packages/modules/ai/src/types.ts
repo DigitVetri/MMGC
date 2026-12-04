@@ -113,8 +113,16 @@ export interface AiCallContext {
 export interface ComparePhotosInput { reference: AiImage[]; current: AiImage[] }
 export interface ComparePhotosResult { verdict: 'SAME' | 'DIFFERENT' | 'UNSURE'; confidence: number; note: string }
 
+/** Stage 10 · E: what a staff member said (already text — the phone's speech recognition; no audio is sent). */
+export interface StructureNoteInput { text: string; today: string }
+export interface StructureNoteResult {
+  note: string; language: 'en' | 'ta' | 'mixed';
+  amounts: { rupees: string; what: string }[]; dates: { date: string; what: string }[]; nextSteps: string[];
+}
+
 export interface AiProvider {
   readonly name: string;
+  structureNote(input: StructureNoteInput, ctx?: AiCallContext): Promise<StructureNoteResult>;
   compareJewelPhotos(input: ComparePhotosInput, ctx?: AiCallContext): Promise<ComparePhotosResult>;
   extractDocument(input: ExtractDocumentInput, ctx?: AiCallContext): Promise<ExtractDocumentResult>;
   suggestColumnMapping(input: SuggestColumnMappingInput, ctx?: AiCallContext): Promise<SuggestColumnMappingResult>;

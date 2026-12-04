@@ -3,7 +3,7 @@ import { AiError } from './errors';
 import { logAiCall, type AiPurpose } from './log';
 import {
   DOCUMENT_SCHEMAS, type AiCallContext, type AiProvider, type DocumentSchemaName, type ExplainIssuesInput, type ExplainIssuesResult,
-  type ComparePhotosInput, type ComparePhotosResult, type ExtractDocumentInput, type ExtractDocumentResult, type ExtractedField, type SuggestColumnMappingInput,
+  type ComparePhotosInput, type ComparePhotosResult, type StructureNoteInput, type StructureNoteResult, type ExtractDocumentInput, type ExtractDocumentResult, type ExtractedField, type SuggestColumnMappingInput,
   type SuggestColumnMappingResult, type SuggestSchemeInput, type SuggestSchemeResult,
 } from './types';
 
@@ -80,5 +80,13 @@ export class FakeAiProvider implements AiProvider {
 
   compareJewelPhotos(_input: ComparePhotosInput, ctx?: AiCallContext): Promise<ComparePhotosResult> {
     return this.run('PHOTO_MATCH', ctx, () => this.opts.photoMatch ?? { verdict: 'SAME', confidence: 0.95, note: 'fake: same' });
+  }
+
+  /** Fake: the text as the note; every ₹ amount; no dates (deterministic). */
+  structureNote(input: StructureNoteInput, ctx?: AiCallContext): Promise<StructureNoteResult> {
+    return this.run('NOTE_STRUCTURE', ctx, () => ({
+      note: input.text.trim(), language: /[\u0B80-\u0BFF]/.test(input.text) ? 'ta' : 'en',
+      amounts: [...input.text.matchAll(/₹\s?([\d,]+)/g)].map((m) => ({ rupees: m[1]!.replace(/,/g, ''), what: 'fake: amount said' })), dates: [], nextSteps: [],
+    }));
   }
 }

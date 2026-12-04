@@ -129,3 +129,23 @@ export const COMPARE_PHOTOS_JSON_SCHEMA: Record<string, unknown> = {
   required: ['verdict', 'confidence', 'note'],
   additionalProperties: false,
 };
+
+/** Stage 10 · E: a spoken update (as text) → a written note with amounts, dates and next steps (suggestions only). */
+export const structureNoteResultSchema = z.object({
+  note: z.string().max(2000),
+  language: z.enum(['en', 'ta', 'mixed']),
+  amounts: z.array(z.object({ rupees: z.string().regex(/^\d{1,11}(\.\d{1,2})?$/), what: z.string().max(200) })).max(10),
+  dates: z.array(z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), what: z.string().max(200) })).max(10),
+  nextSteps: z.array(z.string().max(200)).max(10),
+});
+export const STRUCTURE_NOTE_JSON_SCHEMA: Record<string, unknown> = {
+  type: 'object',
+  properties: {
+    note: { type: 'string' }, language: { type: 'string', enum: ['en', 'ta', 'mixed'] },
+    amounts: { type: 'array', items: { type: 'object', properties: { rupees: { type: 'string' }, what: { type: 'string' } }, required: ['rupees', 'what'], additionalProperties: false } },
+    dates: { type: 'array', items: { type: 'object', properties: { date: { type: 'string' }, what: { type: 'string' } }, required: ['date', 'what'], additionalProperties: false } },
+    nextSteps: { type: 'array', items: { type: 'string' } },
+  },
+  required: ['note', 'language', 'amounts', 'dates', 'nextSteps'],
+  additionalProperties: false,
+};

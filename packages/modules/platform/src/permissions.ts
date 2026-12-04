@@ -232,6 +232,7 @@ export const PERMISSIONS = [
   'signals.view',
   'signals.scan',
   'photos.review',
+  'ai.notes',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -539,6 +540,8 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   'signals.scan': ['MD'],
   // Stage 10 · D: a held return photo check.
   'photos.review': ['MD', 'OH'],
+  // Stage 10 · E: turn your own spoken update into a written note (a suggestion you edit).
+  'ai.notes': ['MD', 'OH', 'OPERATIONS', 'APPRAISER', 'LOCKER', 'BANKER', 'ACCOUNTS', 'COMPLIANCE', 'COLLECTION', 'INVESTMENT', 'MARKETING', 'HR_ADMIN', 'IT_ADMIN', 'FIELD_RUNNER'],
   'ipm.manage': ['BANKER'],
   'ipm.stop': ['MD', 'OH'],
   'ipm.kyc.verify': ['COMPLIANCE'],

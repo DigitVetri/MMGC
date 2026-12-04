@@ -127,7 +127,7 @@ describe('mapping', () => {
     const { batchId } = await upload(bytes);
     const seen: SuggestColumnMappingInput[] = [];
     const fake = new FakeAiProvider({ db, mappings: { 'Bal Amt Xq': 'remarks' } });
-    const spy: AiProvider = { ...fake, name: 'spy', suggestScheme: fake.suggestScheme.bind(fake), extractDocument: fake.extractDocument.bind(fake), explainIssues: fake.explainIssues.bind(fake), compareJewelPhotos: fake.compareJewelPhotos.bind(fake),
+    const spy: AiProvider = { ...fake, name: 'spy', suggestScheme: fake.suggestScheme.bind(fake), extractDocument: fake.extractDocument.bind(fake), explainIssues: fake.explainIssues.bind(fake), compareJewelPhotos: fake.compareJewelPhotos.bind(fake), structureNote: fake.structureNote.bind(fake),
       suggestColumnMapping: (input, ctx) => { seen.push(input); return fake.suggestColumnMapping(input, ctx); } };
     const s = await suggestImportMapping(db, s3, spy, it_.actor, batchId);
     expect(s.find((x) => x.header === 'CID')).toMatchObject({ field: 'cid', source: 'RULE' });
@@ -330,7 +330,7 @@ describe('issues gate the commit; decisions are honoured', () => {
     await runImportChecks(db, s3, it_.actor, batchId);
     const seen: ExplainIssuesInput[] = [];
     const fake = new FakeAiProvider({ db });
-    const spy: AiProvider = { ...fake, name: 'spy', suggestScheme: fake.suggestScheme.bind(fake), extractDocument: fake.extractDocument.bind(fake), suggestColumnMapping: fake.suggestColumnMapping.bind(fake), compareJewelPhotos: fake.compareJewelPhotos.bind(fake),
+    const spy: AiProvider = { ...fake, name: 'spy', suggestScheme: fake.suggestScheme.bind(fake), extractDocument: fake.extractDocument.bind(fake), suggestColumnMapping: fake.suggestColumnMapping.bind(fake), compareJewelPhotos: fake.compareJewelPhotos.bind(fake), structureNote: fake.structureNote.bind(fake),
       explainIssues: (input, ctx) => { seen.push(input); return fake.explainIssues(input, ctx); } };
     const ex = await explainImportIssues(db, spy, it_.actor, batchId);
     expect(ex.map((e) => e.code)).toContain('BAD_AMOUNT');
