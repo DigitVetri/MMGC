@@ -209,6 +209,11 @@ export const PERMISSIONS = [
   'attendance.lock',
   'attendance.branchLocation',
   'leave.manage',
+  'payroll.view',
+  'payroll.prepare',
+  'payroll.review',
+  'payroll.approve',
+  'payroll.pay',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -486,6 +491,12 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   'attendance.branchLocation': ['MD', 'HR_ADMIN'],
   // Stage 9 · C: HR credits the year and enters opening balances (requests use attendance.self; heads / OH / MD decide).
   'leave.manage': ['HR_ADMIN'],
+  // Stage 9 · D: HR prepares (and proposes salaries) → OH reviews → MD approves (and approves salaries) → Accounts pays (two people).
+  'payroll.view': ['MD', 'OH', 'HR_ADMIN', 'ACCOUNTS'],
+  'payroll.prepare': ['HR_ADMIN'],
+  'payroll.review': ['OH'],
+  'payroll.approve': ['MD'],
+  'payroll.pay': ['ACCOUNTS'],
   'ipm.manage': ['BANKER'],
   'ipm.stop': ['MD', 'OH'],
   'ipm.kyc.verify': ['COMPLIANCE'],

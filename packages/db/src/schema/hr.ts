@@ -2,7 +2,7 @@
 // Employees are never deleted and their status only moves forward; vault rows are never changed except to be superseded
 // or verified once (by a second person); change requests are decided once by HR (not the requester).
 import { sql } from 'drizzle-orm';
-import { boolean, check, date, doublePrecision, index, integer, pgSequence, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { bigint, boolean, check, date, doublePrecision, index, integer, jsonb, pgSequence, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { branches, staff } from './org';
 
 const ts = (name: string) => timestamp(name, { withTimezone: true, mode: 'date' });
@@ -178,5 +178,76 @@ export const leaveLedger = pgTable(
     check('leave_ledger_kind', sql`${t.kind} IN ('CREDIT', 'OPENING', 'USE', 'RETURN', 'ADJUST')`),
     check('leave_ledger_units', sql`${t.units} <> 0`),
     uniqueIndex('leave_ledger_once').on(t.employeeId, t.typeCode, t.kind, t.ref),
+  ],
+);
+
+// Stage 9 · D — salary structures (HR proposes, an MD approves; versioned by effective date), payroll runs (HR prepares →
+// OH reviews → MD approves → Accounts pays with a second person) and one line per person.
+export const salaryStructures = pgTable(
+  'salary_structures',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    employeeId: uuid('employee_id').notNull().references(() => employees.id),
+    effectiveFrom: date('effective_from', { mode: 'string' }).notNull(),
+    /** Monthly paise per component code (strings). */
+    components: jsonb('components').$type<Record<string, string>>().notNull(),
+    status: text('status').notNull().default('PROPOSED'),
+    note: text('note').notNull(),
+    proposedBy: uuid('proposed_by').notNull().references(() => staff.id),
+    decidedBy: uuid('decided_by').references(() => staff.id),
+    decidedAt: ts('decided_at'),
+    createdAt: ts('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    check('salary_structures_status', sql`${t.status} IN ('PROPOSED', 'APPROVED', 'REJECTED')`),
+    check('salary_structures_decider', sql`${t.decidedBy} IS NULL OR ${t.decidedBy} <> ${t.proposedBy}`),
+    uniqueIndex('salary_structures_one_live').on(t.employeeId, t.effectiveFrom).where(sql`${t.status} <> 'REJECTED'`),
+  ],
+);
+
+export const payrollRuns = pgTable(
+  'payroll_runs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    month: text('month').notNull().unique(),
+    status: text('status').notNull().default('PREPARED'),
+    preparedBy: uuid('prepared_by').notNull().references(() => staff.id),
+    reviewedBy: uuid('reviewed_by').references(() => staff.id),
+    approvedBy: uuid('approved_by').references(() => staff.id),
+    transactionId: uuid('transaction_id'),
+    paymentAccountId: uuid('payment_account_id'),
+    paymentPreparedBy: uuid('payment_prepared_by').references(() => staff.id),
+    paymentCheckedBy: uuid('payment_checked_by').references(() => staff.id),
+    paymentRef: text('payment_ref'),
+    paymentTransactionId: uuid('payment_transaction_id'),
+    createdAt: ts('created_at').notNull().defaultNow(),
+    version: integer('version').notNull().default(1),
+  },
+  (t) => [
+    check('payroll_runs_status', sql`${t.status} IN ('PREPARED', 'REVIEWED', 'APPROVED', 'PAID')`),
+    check('payroll_runs_people', sql`(${t.reviewedBy} IS NULL OR ${t.reviewedBy} <> ${t.preparedBy}) AND (${t.approvedBy} IS NULL OR (${t.approvedBy} <> ${t.preparedBy} AND ${t.approvedBy} <> ${t.reviewedBy}))`),
+    check('payroll_runs_payers', sql`${t.paymentCheckedBy} IS NULL OR ${t.paymentCheckedBy} <> ${t.paymentPreparedBy}`),
+    check('payroll_runs_month', sql`${t.month} ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'`),
+  ],
+);
+
+export const payrollLines = pgTable(
+  'payroll_lines',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    runId: uuid('run_id').notNull().references(() => payrollRuns.id),
+    employeeId: uuid('employee_id').notNull().references(() => employees.id),
+    structureId: uuid('structure_id').notNull().references(() => salaryStructures.id),
+    unpaidUnits: integer('unpaid_units').notNull(),
+    adjustments: jsonb('adjustments').$type<{ kind: 'EARNING' | 'DEDUCTION'; label: string; paise: string }[]>().notNull().default(sql`'[]'::jsonb`),
+    /** The full computePayrollLine result (amounts as strings) with its explain lines. */
+    result: jsonb('result').$type<Record<string, unknown>>().notNull(),
+    grossPaise: bigint('gross_paise', { mode: 'bigint' }).notNull(),
+    deductionsPaise: bigint('deductions_paise', { mode: 'bigint' }).notNull(),
+    netPaise: bigint('net_paise', { mode: 'bigint' }).notNull(),
+  },
+  (t) => [
+    check('payroll_lines_net', sql`${t.netPaise} >= 0`),
+    uniqueIndex('payroll_lines_one').on(t.runId, t.employeeId),
   ],
 );

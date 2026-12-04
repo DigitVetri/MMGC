@@ -607,6 +607,9 @@ importers:
       '@mmgc/domain':
         specifier: workspace:*
         version: link:../../domain
+      '@mmgc/ledger':
+        specifier: workspace:*
+        version: link:../ledger
       '@mmgc/platform':
         specifier: workspace:*
         version: link:../platform
