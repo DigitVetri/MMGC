@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { FundingPanel } from './funding-panel';
 import { goldLoanRequestHref } from '@/lib/loan-links';
 import { getFormatter, getTranslations } from 'next-intl/server';
 import type { Actor } from '@mmgc/platform';
@@ -54,6 +55,7 @@ export async function RequestPanel({ r, people, roles, actor }: { r: RequestDeta
         <>
           {r.amountPaise !== null && r.type !== 'GOLD_LOAN' && <p className="text-lg font-semibold"><Money paise={r.amountPaise} /></p>}
           <RequestTypeSummary requestId={r.id} type={r.type} data={r.data} appraisalId={r.appraisalId} actor={actor} />
+          <FundingPanel r={r} />
         </>
       ), `sum-${r.id}`)}
 

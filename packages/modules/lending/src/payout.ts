@@ -17,7 +17,7 @@ import {
 } from '@mmgc/platform';
 // Minor 1: the one byte sniffer (platform), shared with customer documents and jewel photos.
 import { sniffDocumentMime as sniffProofMime } from '@mmgc/platform';
-import { REQUEST_TYPE_REGISTRY, completePayoutStep, requestTypeEntry, requestCustomerId } from '@mmgc/workflow';
+import { REQUEST_TYPE_REGISTRY, assertFundedAtPrepare, completePayoutStep, requestTypeEntry, requestCustomerId } from '@mmgc/workflow';
 import { completePayout, payoutAmountPreview, payoutTermsFor, type PayoutAmountPreview } from './payout-completion';
 import { checkPhotoSize, stripPhotoMetadata } from './photo-image';
 import type { FundingCheck, PayoutRow } from './types-3a';
@@ -227,6 +227,8 @@ export async function preparePayout(db: DbOrTx, actor: Actor, input: unknown, fu
     }
     if (v.mode !== 'CASH' && v.reference) await assertReferenceUnused(tx, v.reference);
     await assertCashAllowed(tx, amountPaise, v.mode);
+    // Stage 7 · G: the funding check again at prepare, for request types in scope (E).
+    await assertFundedAtPrepare(tx, { id: r.id, type: r.type, branchId: r.branchId }, amountPaise);
     if (terms.concernId) {
       const f = await funding({ branchId: r.branchId, concernId: terms.concernId, amountPaise, mode: v.mode });
       if (!f.ok) throw new ValidationError(f.message);

@@ -823,5 +823,13 @@
     "kind_CASH": "Cash",
     "kind_IPM": "IPM member",
     "unavailable": "Unavailable"
+  },
+  "panel": {
+    "title": "Funding check",
+    "off": "The funding check has not started: an MD sets the money kept aside in Settings.",
+    "line": "This approval moves {amount}; available today for it: {available} (after reserves, payouts waiting and money set aside for others).",
+    "short": "Short by {short}: approving will be refused. The Banker is asked to raise it.",
+    "ok": "Enough money: approving sets it aside for 24 hours.",
+    "treasury": "Open the treasury"
   }
 }

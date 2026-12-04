@@ -43,5 +43,16 @@
     "overdue": "{count, plural, one {# pledge} other {# pledges}} past the due date ({amount})",
     "within7": "Due within 7 days: {count} ({amount})",
     "within30": "Due within 30 days: {count} ({amount})"
+  },
+  "treasury": {
+    "title": "Available today",
+    "line": "Bank {bank} · cash {cash} · set aside for approvals {set}",
+    "off": "The funding check has not started (reserves not set).",
+    "open": "Treasury"
+  },
+  "profit": {
+    "title": "Profit (contribution, known terms)",
+    "line": "{count} loans · {negative} below zero",
+    "incomplete": "{count} incomplete: a cost term is not set"
   }
 }
