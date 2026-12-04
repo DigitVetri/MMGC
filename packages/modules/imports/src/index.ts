@@ -7,3 +7,4 @@ export type { SheetLayout } from './detect';
 // Stage 8 · B: bank statements reuse the reader and the money / date cell parsers.
 export { readWorkbook, detectFileKind, UnreadableFileError } from './reader';
 export { parseMoneyCell, parseDateCell, type Cell } from './cells';
+export { buildAuditPack } from './audit-pack';

@@ -1470,3 +1470,20 @@ export function ComplianceFlagRulesForm({ value, meta }: { value: { structuring:
     </Shell>
   );
 }
+
+// Stage 8 · F: how often each risk level's KYC is refreshed (months).
+export function KycRefreshForm({ value, meta }: { value: { monthsByRisk: { LOW: number; MEDIUM: number; HIGH: number } } | null; meta: SettingMeta }) {
+  const t = useTranslations('settings.paymentsDesk');
+  const n = (fd: FormData, k: string) => Number(s(fd, k));
+  return (
+    <Shell settingKey="kyc.refresh" meta={meta} build={(fd) => ({ monthsByRisk: { LOW: n(fd, 'low'), MEDIUM: n(fd, 'medium'), HIGH: n(fd, 'high') } })}>
+      <h3 className="text-sm font-semibold">{t('rekyc')}</h3>{ivNotSet(value, t)}
+      <p className="text-xs text-muted">{t('rekycHint')}</p>
+      <div className="grid gap-3 sm:grid-cols-3">
+        {(['low', 'medium', 'high'] as const).map((k) => (
+          <Field key={k} label={t(`rekyc_${k}`)} htmlFor={`kr-${k}`}><Input id={`kr-${k}`} name={k} inputMode="numeric" required defaultValue={value ? value.monthsByRisk[k.toUpperCase() as 'LOW'] : ''} /></Field>
+        ))}
+      </div>
+    </Shell>
+  );
+}

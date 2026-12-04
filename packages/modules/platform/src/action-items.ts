@@ -270,6 +270,10 @@ export const ACTION_ITEM_KINDS = {
   'close.reopened': { manualDone: false },
   // Stage 8 · E: an unusual-pattern flag for Compliance to decide; closes when decided.
   'compliance.flag': { manualDone: false },
+  // Stage 8 · F: a customer's re-KYC falls due within 30 days (Compliance); closes when the re-KYC is recorded.
+  'compliance.rekycDue': { manualDone: false },
+  // Stage 8 · F: a reported death for the OH to confirm.
+  'compliance.deathToConfirm': { manualDone: false },
   /** C: a TAKEOVER_LOSS request waits for the MD(s). */
   'takeover.lossToDecide': { manualDone: false },
   /** C: an approved loss is handed to legal recovery (until Stage 6's openRecoveryCaseFromTakeover). */

@@ -77,5 +77,7 @@
   "expenses": "Expenses",
   "journals": "Transfers & journals",
   "tds": "TDS register",
-  "complianceFlags": "Unusual patterns"
+  "complianceFlags": "Unusual patterns",
+  "rekyc": "Re-KYC & deceased",
+  "auditPack": "Audit pack"
 }

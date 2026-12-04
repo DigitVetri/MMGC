@@ -253,6 +253,11 @@
     "flagsHint": "A customer's cash payments within this % below the cash limit, this many times within these days, raise a flag for Compliance.",
     "flagsWithin": "Within % below the limit",
     "flagsDays": "Within days",
-    "flagsCount": "Times"
+    "flagsCount": "Times",
+    "rekyc": "Re-KYC periods",
+    "rekycHint": "Months after the last KYC each risk level is due again; Compliance is reminded 30 days before. While not set, no risk level can be given.",
+    "rekyc_low": "Low risk (months)",
+    "rekyc_medium": "Medium risk (months)",
+    "rekyc_high": "High risk (months)"
   }
 }

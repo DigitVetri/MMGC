@@ -29,3 +29,4 @@ export * from './bank';
 export * from './close';
 export * from './expenses';
 export * from './compliance';
+export * from './kyc-reviews';

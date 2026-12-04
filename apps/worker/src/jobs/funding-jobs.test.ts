@@ -13,6 +13,7 @@ describe('Stage 7 worker jobs', () => {
       ['payout-unchecked-watch', '*/15 * * * *'],
       ['day-close-prepare', '0 18 * * *'],
       ['compliance-flags', '30 2 * * *'],
+      ['rekyc-due', '50 6 * * *'],
     ]);
   });
 });

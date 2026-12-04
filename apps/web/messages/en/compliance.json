@@ -17,6 +17,48 @@
   "decidedBy": "{name}: {reason}",
   "decided": "Decision recorded.",
   "actionItems": {
-    "flag": "{count} cash payments just under the limit by one customer: decide"
+    "flag": "{count} cash payments just under the limit by one customer: decide",
+    "rekycDue": "Re-KYC of {cid} is due on {date}",
+    "deathToConfirm": "Confirm the reported death of {name} ({cid})"
+  },
+  "rekyc": {
+    "title": "Re-KYC and deceased borrowers",
+    "subtitle": "Each customer's KYC risk level gives the next re-KYC date (the MD's periods); Compliance is reminded 30 days before. A reported death is confirmed by the OH; reminders then stop.",
+    "due": "Re-KYC due dates",
+    "withoutRisk": "{n} customers have no risk level yet.",
+    "setRisk": "Set risk level",
+    "level": "Risk level",
+    "choose": "Choose",
+    "levels": {
+      "LOW": "Low risk",
+      "MEDIUM": "Medium risk",
+      "HIGH": "High risk"
+    },
+    "reason": "Reason",
+    "lastKyc": "last KYC {date}",
+    "dueOn": "due {date}",
+    "recordRekyc": "Record re-KYC done",
+    "collected": "What was collected (self-declaration, photo, address proof)",
+    "deceased": "Deceased borrowers",
+    "reportDeath": "Report a death",
+    "diedOn": "Date of death",
+    "howKnown": "How it was learned",
+    "diedOnShort": "died {date}",
+    "reportedBy": "reported by {name}",
+    "confirmedBy": "Confirmed by {name}",
+    "toConfirm": "The OH confirms",
+    "confirmDeath": "Confirm (OH)",
+    "riskSet": "Risk level saved.",
+    "rekycDone": "Re-KYC recorded.",
+    "deathReported": "Recorded. The OH is asked to confirm.",
+    "deathConfirmed": "Confirmed. Reminders stop for this customer."
+  },
+  "auditPack": {
+    "title": "Audit pack",
+    "subtitle": "Every register for a period in one workbook. Downloaded by an MD, the Accounts Head or Compliance; each download is recorded.",
+    "from": "From",
+    "to": "To",
+    "download": "Download (.xlsx)",
+    "contents": "Contains: ledger postings, receipts, payouts, expenses, journals, daily closes, complaints and the audit trail. Identity numbers are not included."
   }
 }
