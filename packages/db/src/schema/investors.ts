@@ -210,9 +210,15 @@ export const investments = pgTable(
     renewsInvestmentId: uuid('renews_investment_id'),
     /** Opening investments (D3) carry their history. */
     opening: boolean('opening').notNull().default(false),
+    /** D3: the investor's instruction at maturity (REPAY / RENEW / HOLD), who recorded it and when; null = none yet (investments.maturity.noInstruction applies). */
+    maturityInstruction: text('maturity_instruction'),
+    maturityInstructionNote: text('maturity_instruction_note'),
+    maturityInstructionBy: uuid('maturity_instruction_by').references(() => staff.id),
+    maturityInstructionAt: ts('maturity_instruction_at'),
     version: integer('version').notNull().default(1),
   },
   (t) => [
+    check('investments_maturity_instruction', sql`(${t.maturityInstruction} IS NULL OR ${t.maturityInstruction} IN ('REPAY', 'RENEW', 'HOLD')) AND (${t.maturityInstruction} IS NULL) = (${t.maturityInstructionBy} IS NULL) AND (${t.maturityInstructionBy} IS NULL) = (${t.maturityInstructionAt} IS NULL)`),
     check('investments_ref', sql`${t.ref} ~ '^INVT[0-9]{5,}$'`),
     check('investments_amount', sql`${t.amountPaise} > 0`),
     check('investments_rate', sql`${t.rateBpsPerYear} BETWEEN 1 AND 10000 AND (${t.cardRateBps} IS NULL OR ${t.cardRateBps} BETWEEN 1 AND 10000)`),
