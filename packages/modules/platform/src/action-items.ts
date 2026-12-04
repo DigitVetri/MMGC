@@ -277,6 +277,8 @@ export const ACTION_ITEM_KINDS = {
   // Stage 9 · A
   'hr.changeToApprove': { manualDone: false },
   'hr.bankToVerify': { manualDone: false },
+  // Stage 9 · B
+  'hr.outsidePunch': { manualDone: false },
   /** C: a TAKEOVER_LOSS request waits for the MD(s). */
   'takeover.lossToDecide': { manualDone: false },
   /** C: an approved loss is handed to legal recovery (until Stage 6's openRecoveryCaseFromTakeover). */

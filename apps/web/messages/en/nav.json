@@ -82,5 +82,7 @@
   "auditPack": "Audit pack",
   "tallyExport": "Tally export",
   "statements": "Statements",
-  "employees": "Employees"
+  "employees": "Employees",
+  "myAttendance": "My attendance",
+  "teamAttendance": "Attendance"
 }

@@ -28,7 +28,7 @@ export const config = {
       // same path boundary. Stage 3b (H): the payment proof upload (10 MB), same path boundary. Final review P-M1: the
       // purchase consent upload and the part-release photo upload (10 MiB + 256 KiB each), same path boundary. Stage 5: the
       // lender receipt upload, same path boundary.
-      source: '/((?!_next/static|_next/image|favicon.ico|brand/|api/documents/upload|api/aadhaar/decode|admin/import/upload|accounts/payouts/proof(?:/|$)|custody/photos(?:/|$)|custody/insurance/upload(?:/|$)|payments/proof(?:/|$)|purchases/[^/]+/consent(?:/|$)|loans/[^/]+/part-release/photo(?:/|$)|takeovers/receipts(?:/|$)|funding/files(?:/|$)|accounts/files(?:/|$)).*)',
+      source: '/((?!_next/static|_next/image|favicon.ico|brand/|api/documents/upload|api/aadhaar/decode|admin/import/upload|accounts/payouts/proof(?:/|$)|custody/photos(?:/|$)|custody/insurance/upload(?:/|$)|payments/proof(?:/|$)|purchases/[^/]+/consent(?:/|$)|loans/[^/]+/part-release/photo(?:/|$)|takeovers/receipts(?:/|$)|funding/files(?:/|$)|accounts/files(?:/|$)|hr/files(?:/|$)).*)',
       missing: [
         { type: 'header', key: 'next-router-prefetch' },
         { type: 'header', key: 'purpose', value: 'prefetch' },

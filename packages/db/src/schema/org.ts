@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
-  bigint, boolean, check, integer, pgEnum, pgTable, primaryKey, text, timestamp, uuid,
+  bigint, boolean, check, integer, pgEnum, pgTable, primaryKey, text, timestamp, uuid, doublePrecision,
 } from 'drizzle-orm/pg-core';
 import { DEPARTMENTS, ROLES } from '@mmgc/domain';
 
@@ -15,6 +15,9 @@ export const branches = pgTable('branches', {
   name: text('name').notNull(),
   address: text('address').notNull().default(''),
   active: boolean('active').notNull().default(true),
+  /** Stage 9 · B: the office location for attendance (set by an MD or HR); null → punches recorded and flagged. */
+  latitude: doublePrecision('latitude'),
+  longitude: doublePrecision('longitude'),
   createdAt: createdAt(),
 });
 

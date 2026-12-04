@@ -1,7 +1,8 @@
 {
   "actionItems": {
     "changeToApprove": "{name} ({code}) asked to change their details",
-    "bankToVerify": "Check the new bank account of {code} against the passbook or cheque"
+    "bankToVerify": "Check the new bank account of {code} against the passbook or cheque",
+    "outsidePunch": "{name} punched {distance} m from the branch — approve or reject"
   },
   "employees": {
     "title": "Employees",
@@ -68,5 +69,57 @@
       "emergencyContactName": "Emergency contact",
       "emergencyContactPhone": "Emergency contact phone"
     }
+  },
+  "attendance": {
+    "myTitle": "My attendance",
+    "mySubtitle": "Take a selfie with the camera, then check in or out. Your location is read only now, at the punch.",
+    "checkIn": "Check in",
+    "checkOut": "Check out",
+    "locating": "Reading your location…",
+    "located": "Location found (± {acc} m).",
+    "noLocation": "Location is off or blocked. Allow location for this site and try again.",
+    "retry": "Try again",
+    "selfie": "Selfie",
+    "photoFailed": "The photo could not be saved.",
+    "uploading": "Saving the photo…",
+    "outsideReason": "If you are away from the branch, say why",
+    "needBoth": "A selfie and your location are needed.",
+    "punched": "Recorded.",
+    "punchedFlagged": "Recorded, with notes: {flags}.",
+    "thisMonth": "This month",
+    "notLinked": "Your login is not linked to an employee record yet; ask HR.",
+    "lateBy": "Late {n} min",
+    "flags": {
+      "OUTSIDE_AREA": "Outside the area",
+      "POOR_ACCURACY": "Poor location",
+      "NO_BRANCH_LOCATION": "Branch location not set",
+      "LATE_SYNC": "Sent late"
+    },
+    "status": {
+      "PRESENT": "Present",
+      "INCOMPLETE": "No check-out",
+      "ABSENT": "Absent",
+      "HOLIDAY": "Holiday",
+      "WEEKLY_OFF": "Weekly off"
+    },
+    "teamTitle": "Team attendance",
+    "teamSubtitle": "Everyone's day from their punches, the working hours and the late rules set by an MD.",
+    "outside": "Punches from outside the branch",
+    "metres": "{n} m away",
+    "approve": "Approve",
+    "reject": "Reject",
+    "decided": "Decided.",
+    "date": "Date",
+    "show": "Show",
+    "lock": "Lock month",
+    "month": "Month",
+    "locked": "Locked. Fixes now go to the next month.",
+    "branchLocation": "Branch locations",
+    "branch": "Branch",
+    "lat": "Latitude",
+    "lng": "Longitude",
+    "notSet": "not set",
+    "save": "Save",
+    "locationSaved": "Branch location saved."
   }
 }

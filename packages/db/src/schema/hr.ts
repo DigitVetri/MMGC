@@ -2,7 +2,7 @@
 // Employees are never deleted and their status only moves forward; vault rows are never changed except to be superseded
 // or verified once (by a second person); change requests are decided once by HR (not the requester).
 import { sql } from 'drizzle-orm';
-import { boolean, check, date, index, integer, pgSequence, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { boolean, check, date, doublePrecision, index, integer, pgSequence, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { branches, staff } from './org';
 
 const ts = (name: string) => timestamp(name, { withTimezone: true, mode: 'date' });
@@ -86,3 +86,43 @@ export const employeeChangeRequests = pgTable(
     uniqueIndex('employee_change_requests_one_pending').on(t.employeeId, t.field).where(sql`${t.status} = 'PENDING'`),
   ],
 );
+
+// Stage 9 · B — attendance punches (append-only; an outside-area punch is decided once by the head) and month locks.
+export const attendanceEvents = pgTable(
+  'attendance_events',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    employeeId: uuid('employee_id').notNull().references(() => employees.id),
+    kind: text('kind').notNull(),
+    /** The phone's time of the punch (offline punches arrive later; receivedAt shows when). */
+    at: ts('at').notNull(),
+    receivedAt: ts('received_at').notNull().defaultNow(),
+    source: text('source').notNull().default('PHONE'),
+    latitude: doublePrecision('latitude'),
+    longitude: doublePrecision('longitude'),
+    accuracyM: integer('accuracy_m'),
+    distanceM: integer('distance_m'),
+    photoKey: text('photo_key').notNull(),
+    flags: text('flags').array().notNull().default(sql`'{}'::text[]`),
+    outsideReason: text('outside_reason'),
+    clientEventId: text('client_event_id').notNull(),
+    decision: text('decision'),
+    decidedBy: uuid('decided_by').references(() => staff.id),
+    decidedAt: ts('decided_at'),
+    createdBy: uuid('created_by').notNull().references(() => staff.id),
+  },
+  (t) => [
+    check('attendance_events_kind', sql`${t.kind} IN ('IN', 'OUT')`),
+    check('attendance_events_source', sql`${t.source} IN ('PHONE', 'OFFICE')`),
+    check('attendance_events_decision', sql`${t.decision} IS NULL OR (${t.decision} IN ('APPROVED', 'REJECTED') AND ${t.decidedBy} IS NOT NULL AND ${t.decidedBy} <> ${t.createdBy})`),
+    check('attendance_events_outside', sql`NOT ('OUTSIDE_AREA' = ANY(${t.flags})) OR length(trim(coalesce(${t.outsideReason}, ''))) >= 3`),
+    uniqueIndex('attendance_events_client').on(t.employeeId, t.clientEventId),
+    index('attendance_events_employee_at_idx').on(t.employeeId, t.at),
+  ],
+);
+
+export const attendanceMonthLocks = pgTable('attendance_month_locks', {
+  month: text('month').primaryKey(),
+  lockedBy: uuid('locked_by').notNull().references(() => staff.id),
+  lockedAt: ts('locked_at').notNull().defaultNow(),
+});
