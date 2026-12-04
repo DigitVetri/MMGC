@@ -311,6 +311,14 @@
     "incentiveRules": "Incentive rules",
     "incentiveRulesHint": "One rule per line: ROLE | SOURCE | ₹ per case | % of the loan amount. Sources: GOLD_LOAN, TOP_UP, RENEWAL, GOLD_PURCHASE, EMI_LOAN. Example: OPERATIONS | GOLD_LOAN | 200 | 0.1. A case counts for the person who raised it, in the month it completed; a person with two roles gets the better rule. While not set, no incentive list can be prepared.",
     "incentiveMinimum": "Monthly minimum ₹ (below it, nothing is paid)",
-    "incentiveCap": "Monthly cap ₹ (blank = none)"
+    "incentiveCap": "Monthly cap ₹ (blank = none)",
+    "advanceLimits": "Staff advances",
+    "advanceMax": "Most per advance ₹",
+    "advanceMonths": "Recovered over at most (months)",
+    "advanceOpen": "How many may run at once",
+    "claimRules": "Expense claims",
+    "claimRulesHint": "One category per line: CODE | Name | most per claim ₹ (blank = no limit). Example: TRAVEL | Travel | 2000. While not set, nobody can claim.",
+    "claimCategories": "Categories",
+    "claimDays": "A bill may be at most this many days old"
   }
 }

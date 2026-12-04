@@ -29,6 +29,7 @@ export const NAV: NavItem[] = [
   { href: '/me/leave', key: 'myLeave', icon: 'inbox', section: 'work', permission: 'attendance.self' },
   { href: '/me/payslips', key: 'myPayslips', icon: 'inbox', section: 'work', permission: 'attendance.self' },
   { href: '/me/incentive', key: 'myIncentive', icon: 'inbox', section: 'work', permission: 'attendance.self' },
+  { href: '/me/claims', key: 'myClaims', icon: 'inbox', section: 'work', permission: 'attendance.self' },
   { href: '/search', key: 'search', icon: 'search', section: 'work' },
   { href: '/customers', key: 'customers', icon: 'contact', section: 'work', permission: 'customers.view' },
   // Stage 3a: loans (journey starts from /loans/new), approvals (requests + My actions items), payouts
@@ -100,6 +101,8 @@ export const NAV: NavItem[] = [
   { href: '/hr/payroll', key: 'payroll', icon: 'ledger', section: 'manage', permission: 'payroll.view' },
   { href: '/hr/incentives', key: 'incentives', icon: 'ledger', section: 'manage', permission: 'incentives.view' },
   { href: '/hr/performance', key: 'performance', icon: 'ledger', section: 'manage', permission: 'performance.view' },
+  { href: '/hr/advances', key: 'staffMoney', icon: 'ledger', section: 'manage', anyPermission: ['advances.decide', 'advances.pay', 'claims.decide'] },
+  { href: '/hr/exits', key: 'exits', icon: 'ledger', section: 'manage', anyPermission: ['exits.manage', 'exits.clear', 'exits.pay'] },
   { href: '/hr/employees', key: 'employees', icon: 'ledger', section: 'manage', permission: 'hr.employees.view' },
   { href: '/accounts/reports', key: 'statements', icon: 'ledger', section: 'manage', permission: 'accounts.reports' },
   { href: '/accounts/export', key: 'tallyExport', icon: 'ledger', section: 'manage', permission: 'accounts.reports' },

@@ -91,5 +91,8 @@
   "payroll": "Payroll",
   "myIncentive": "My incentive",
   "incentives": "Incentives",
-  "performance": "Performance"
+  "performance": "Performance",
+  "myClaims": "My advances and claims",
+  "staffMoney": "Advances and claims",
+  "exits": "Exits"
 }

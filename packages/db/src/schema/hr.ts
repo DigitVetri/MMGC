@@ -2,7 +2,7 @@
 // Employees are never deleted and their status only moves forward; vault rows are never changed except to be superseded
 // or verified once (by a second person); change requests are decided once by HR (not the requester).
 import { sql } from 'drizzle-orm';
-import { bigint, boolean, check, date, doublePrecision, index, integer, jsonb, pgSequence, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { bigint, boolean, check, date, doublePrecision, index, integer, jsonb, pgSequence, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { branches, staff } from './org';
 
 const ts = (name: string) => timestamp(name, { withTimezone: true, mode: 'date' });
@@ -239,7 +239,7 @@ export const payrollLines = pgTable(
     employeeId: uuid('employee_id').notNull().references(() => employees.id),
     structureId: uuid('structure_id').notNull().references(() => salaryStructures.id),
     unpaidUnits: integer('unpaid_units').notNull(),
-    adjustments: jsonb('adjustments').$type<{ kind: 'EARNING' | 'DEDUCTION'; label: string; paise: string }[]>().notNull().default(sql`'[]'::jsonb`),
+    adjustments: jsonb('adjustments').$type<{ kind: 'EARNING' | 'DEDUCTION' | 'REIMBURSEMENT'; label: string; paise: string }[]>().notNull().default(sql`'[]'::jsonb`),
     /** The full computePayrollLine result (amounts as strings) with its explain lines. */
     result: jsonb('result').$type<Record<string, unknown>>().notNull(),
     grossPaise: bigint('gross_paise', { mode: 'bigint' }).notNull(),
@@ -290,5 +290,110 @@ export const incentiveLines = pgTable(
     check('incentive_lines_amount', sql`${t.amountPaise} >= 0`),
     check('incentive_lines_changed', sql`${t.amountPaise} = ${t.computedPaise} OR (${t.changeReason} IS NOT NULL AND ${t.changedBy} IS NOT NULL)`),
     uniqueIndex('incentive_lines_one').on(t.listId, t.employeeId),
+  ],
+);
+
+// Stage 9 · F — advances (the person asks, an MD approves, Accounts pays with a second person; recovered through payroll),
+// expense claims (the person claims, the head approves; paid with payroll), and exits (access removed at once; desks clear;
+// HR prepares the final settlement, an MD approves once every desk has cleared, Accounts pays with a second person).
+export const staffAdvances = pgTable(
+  'staff_advances',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    employeeId: uuid('employee_id').notNull().references(() => employees.id),
+    amountPaise: bigint('amount_paise', { mode: 'bigint' }).notNull(),
+    months: integer('months').notNull(),
+    reason: text('reason').notNull(),
+    status: text('status').notNull().default('REQUESTED'),
+    requestedBy: uuid('requested_by').notNull().references(() => staff.id),
+    decidedBy: uuid('decided_by').references(() => staff.id),
+    decidedNote: text('decided_note'),
+    payPreparedBy: uuid('pay_prepared_by').references(() => staff.id),
+    payCheckedBy: uuid('pay_checked_by').references(() => staff.id),
+    paymentAccountId: uuid('payment_account_id'),
+    paymentRef: text('payment_ref'),
+    transactionId: uuid('transaction_id'),
+    createdAt: ts('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    check('staff_advances_amount', sql`${t.amountPaise} > 0 AND ${t.months} BETWEEN 1 AND 60`),
+    check('staff_advances_status', sql`${t.status} IN ('REQUESTED', 'APPROVED', 'REJECTED', 'PAID')`),
+    check('staff_advances_decider', sql`${t.decidedBy} IS NULL OR ${t.decidedBy} <> ${t.requestedBy}`),
+    check('staff_advances_payers', sql`${t.payCheckedBy} IS NULL OR ${t.payCheckedBy} <> ${t.payPreparedBy}`),
+    check('staff_advances_paid', sql`(${t.status} = 'PAID') = (${t.transactionId} IS NOT NULL)`),
+  ],
+);
+
+export const expenseClaims = pgTable(
+  'expense_claims',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    employeeId: uuid('employee_id').notNull().references(() => employees.id),
+    category: text('category').notNull(),
+    spentOn: date('spent_on', { mode: 'string' }).notNull(),
+    amountPaise: bigint('amount_paise', { mode: 'bigint' }).notNull(),
+    billNo: text('bill_no'),
+    note: text('note').notNull(),
+    status: text('status').notNull().default('SUBMITTED'),
+    createdBy: uuid('created_by').notNull().references(() => staff.id),
+    decidedBy: uuid('decided_by').references(() => staff.id),
+    decidedNote: text('decided_note'),
+    /** The payroll run that pays it (set when the month is prepared; cleared if the claim leaves a re-prepared run). */
+    payrollRunId: uuid('payroll_run_id').references(() => payrollRuns.id),
+    createdAt: ts('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    check('expense_claims_amount', sql`${t.amountPaise} > 0`),
+    check('expense_claims_status', sql`${t.status} IN ('SUBMITTED', 'APPROVED', 'REJECTED')`),
+    check('expense_claims_decider', sql`${t.decidedBy} IS NULL OR ${t.decidedBy} <> ${t.createdBy}`),
+    uniqueIndex('expense_claims_one_bill').on(t.employeeId, t.billNo, t.spentOn).where(sql`${t.billNo} IS NOT NULL AND ${t.status} <> 'REJECTED'`),
+  ],
+);
+
+export const employeeExits = pgTable(
+  'employee_exits',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    employeeId: uuid('employee_id').notNull().unique().references(() => employees.id),
+    kind: text('kind').notNull(),
+    lastDay: date('last_day', { mode: 'string' }).notNull(),
+    reason: text('reason').notNull(),
+    markedBy: uuid('marked_by').notNull().references(() => staff.id),
+    accessRemovedAt: ts('access_removed_at'),
+    status: text('status').notNull().default('CLEARING'),
+    /** [{ kind: 'EARN' | 'DEDUCT', label, paise }] (strings), HR's settlement. */
+    settlementItems: jsonb('settlement_items').$type<{ kind: 'EARN' | 'DEDUCT'; label: string; paise: string }[]>(),
+    settlementNetPaise: bigint('settlement_net_paise', { mode: 'bigint' }),
+    preparedBy: uuid('prepared_by').references(() => staff.id),
+    approvedBy: uuid('approved_by').references(() => staff.id),
+    payPreparedBy: uuid('pay_prepared_by').references(() => staff.id),
+    payCheckedBy: uuid('pay_checked_by').references(() => staff.id),
+    paymentAccountId: uuid('payment_account_id'),
+    paymentRef: text('payment_ref'),
+    transactionId: uuid('transaction_id'),
+    createdAt: ts('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    check('employee_exits_kind', sql`${t.kind} IN ('RESIGNATION', 'TERMINATION', 'ABSCONDING', 'RETIREMENT', 'DEATH')`),
+    check('employee_exits_status', sql`${t.status} IN ('CLEARING', 'PREPARED', 'APPROVED', 'PAID')`),
+    check('employee_exits_approver', sql`${t.approvedBy} IS NULL OR ${t.approvedBy} <> ${t.preparedBy}`),
+    check('employee_exits_payers', sql`${t.payCheckedBy} IS NULL OR ${t.payCheckedBy} <> ${t.payPreparedBy}`),
+    check('employee_exits_net', sql`${t.settlementNetPaise} IS NULL OR ${t.settlementNetPaise} >= 0`),
+  ],
+);
+
+export const exitClearances = pgTable(
+  'exit_clearances',
+  {
+    exitId: uuid('exit_id').notNull().references(() => employeeExits.id),
+    desk: text('desk').notNull(),
+    doneBy: uuid('done_by').references(() => staff.id),
+    doneAt: ts('done_at'),
+    note: text('note'),
+  },
+  (t) => [
+    primaryKey({ columns: [t.exitId, t.desk] }),
+    check('exit_clearances_desk', sql`${t.desk} IN ('HEAD', 'LOCKER', 'ACCOUNTS', 'IT', 'HR')`),
+    check('exit_clearances_done', sql`(${t.doneBy} IS NULL) = (${t.doneAt} IS NULL)`),
   ],
 );

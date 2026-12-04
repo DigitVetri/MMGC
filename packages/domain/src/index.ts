@@ -59,3 +59,4 @@ export * from './hr-attendance';
 export * from './hr-leave';
 export * from './hr-payroll';
 export * from './hr-incentives';
+export * from './hr-exits';
