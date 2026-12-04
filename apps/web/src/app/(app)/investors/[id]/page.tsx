@@ -5,12 +5,12 @@ import { notFound } from 'next/navigation';
 import { getTranslations } from 'next-intl/server';
 import { formatINR } from '@mmgc/domain';
 import { getInvestor } from '@mmgc/funding';
-import { NotFoundError, can } from '@mmgc/platform';
+import { NotFoundError, can, getSetting } from '@mmgc/platform';
 import { Badge, PageHeader } from '@mmgc/ui';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
 import {
-  AddAccountForm, ClearHoldForm, ConsentForm, HoldForm, InvestorFilesForm, RetireAccountForm, TdsProfileForm, VerifyAccountForm, VerifyInvestorKycForm,
+  AddAccountForm, ClearHoldForm, ConsentForm, HoldForm, InvestorDeathForm, InvestorFilesForm, RetireAccountForm, TdsProfileForm, VerifyAccountForm, VerifyInvestorKycForm,
 } from '../forms';
 
 export const dynamic = 'force-dynamic';
@@ -28,7 +28,11 @@ export default async function InvestorPage({ params }: { params: Promise<{ id: s
   return (
     <div className="mx-auto max-w-5xl space-y-4">
       <PageHeader title={`${v.fullName} · ${v.ref}`} subtitle={`${t(`relation_${v.relation}`)} · ${t(`form_${v.form}`)} · ${t(`status_${v.status}`)}`} />
-      {can(a, 'investments.record') && v.status === 'ACTIVE' && v.kycVerifiedAt && <Link className={link} href={`/investments/new?investor=${v.id}`}>{t('recordFor')}</Link>}
+      <p className="flex flex-wrap gap-4 text-sm">
+        {can(a, 'investments.record') && v.status === 'ACTIVE' && v.kycVerifiedAt && <Link className={link} href={`/investments/new?investor=${v.id}`}>{t('recordFor')}</Link>}
+        <Link className={link} href={`/investors/${v.id}/statement`}>{t('statement.open')}</Link>
+      </p>
+      {v.status === 'DECEASED' && <p className="text-sm text-danger">{t('death.recorded', { date: v.diedOn ?? '' })}</p>}
 
       <section className={card}>
         <h2 className="text-base font-semibold">{t('details')}</h2>
@@ -74,6 +78,7 @@ export default async function InvestorPage({ params }: { params: Promise<{ id: s
             </li>))}</ul>
         )}
         {can(a, 'investors.hold') && openHolds.length < 6 && <HoldForm investorId={v.id} />}
+        {can(a, 'investors.hold') && v.status === 'ACTIVE' && <InvestorDeathForm investorId={v.id} documents={(await getSetting(getDb(), 'investments.onDeath'))?.documents ?? null} />}
       </section>
 
       <section className={card}>

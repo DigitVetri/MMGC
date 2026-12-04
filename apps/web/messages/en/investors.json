@@ -498,5 +498,59 @@
     "paymentRejected": "Sent back to be paid again.",
     "payoutCancelled": "Taken out of the run; it is due again.",
     "runCancelled": "Run cancelled; its payouts are due again."
+  },
+  "maturity": {
+    "title": "At maturity ({date})",
+    "none": "No instruction from the investor yet; the setting for this case applies, and the maturity payout is held until it says repay.",
+    "current": "Investor's instruction: {instruction} — {note}",
+    "instruction": "What the investor wants",
+    "choose": "Choose…",
+    "note": "How the investor told you",
+    "noteHint": "For example: phone call on 2 Dec, WhatsApp message.",
+    "save": "Save the instruction",
+    "saved": "Instruction saved.",
+    "i_REPAY": "Repay the money",
+    "i_RENEW": "Renew",
+    "i_HOLD": "Hold it with MMGC for now"
+  },
+  "death": {
+    "record": "Record the investor's death",
+    "diedOn": "Date of death",
+    "certificate": "Death certificate",
+    "note": "Who told us, and how",
+    "documents": "For the claim the nominee gives: {list}",
+    "saved": "Death recorded. Every payout is held; an MD is asked to take the claim.",
+    "recorded": "This investor died on {date}. Payouts are held until the claim is settled."
+  },
+  "statement": {
+    "open": "Statement",
+    "title": "Statement · {name} ({ref})",
+    "period": "{from} to {to}",
+    "back": "Back to the investor",
+    "p_thisQuarter": "This quarter",
+    "p_lastQuarter": "Last quarter",
+    "p_thisYear": "This financial year",
+    "p_lastYear": "Last financial year",
+    "send": "Send on WhatsApp",
+    "noConsent": "No WhatsApp consent — print it instead",
+    "interest": "Interest",
+    "tds": "TDS deducted",
+    "principal": "Principal repaid",
+    "net": "Paid to you",
+    "payoutsTitle": "Payouts paid",
+    "noPayouts": "No payout paid in this period.",
+    "cols": {
+      "paidOn": "Paid on",
+      "investment": "Investment",
+      "interest": "Interest",
+      "tds": "TDS",
+      "principal": "Principal",
+      "net": "Paid",
+      "utr": "UTR"
+    },
+    "runningTitle": "Running now",
+    "noRunning": "No investment running.",
+    "runningLine": "{ref}: {amount} at {rate} % · {frequency} · matures {maturity} · next payout {next}",
+    "waText": "Dear {name}, your MMGC statement for {from} to {to}: {count} payouts — interest {interest}, TDS deducted {tds}, principal repaid {principal}, paid to you {net}. Investments running: {running}. — MMGC"
   }
 }

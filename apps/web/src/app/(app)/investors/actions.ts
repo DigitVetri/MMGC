@@ -7,7 +7,7 @@ import { parseRupees } from '@mmgc/domain';
 import {
   addInvestorAccount, cancelRecordedInvestment, clearInvestorHold, confirmInvestment, createInvestor, placeInvestorHold, recordInvestment,
   retireInvestorAccount, setInvestorConsent, preparePayoutRun, recordInvestorPayment, confirmInvestorPayment, rejectInvestorPayment,
-  cancelInvestorPayout, cancelPayoutRun, setInvestorFiles, setInvestorTds, verifyInvestorAccount, verifyInvestorKyc,
+  cancelInvestorPayout, cancelPayoutRun, recordMaturityInstruction, markInvestorDeath, setInvestorFiles, setInvestorTds, verifyInvestorAccount, verifyInvestorKyc,
 } from '@mmgc/funding';
 import { ValidationError } from '@mmgc/platform';
 import type { ActionState } from '@/lib/action-state';
@@ -208,5 +208,25 @@ export async function cancelPayoutRunAction(_p: ActionState, fd: FormData): Prom
     await cancelPayoutRun(db, u.actor, { runId, reason: str(fd, 'reason') });
     revalidatePath(runPath(runId));
     return { message: await trr('runCancelled') };
+  });
+}
+
+// ------------------------------------------------------------------------------------------------ D3: maturity, death
+
+export async function recordMaturityInstructionAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: 'investments.record', idempotency: { form: fd, action: 'investment.maturityInstruction' } }, async (u, db) => {
+    const investmentId = str(fd, 'investmentId');
+    await recordMaturityInstruction(db, u.actor, { investmentId, instruction: str(fd, 'instruction'), note: str(fd, 'note') });
+    revalidatePath(investmentPath(investmentId));
+    return { message: await tr('maturity.saved') };
+  });
+}
+
+export async function markInvestorDeathAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: 'investors.hold', idempotency: { form: fd, action: 'investor.death' } }, async (u, db) => {
+    const investorId = str(fd, 'investorId');
+    await markInvestorDeath(db, u.actor, { investorId, diedOn: str(fd, 'diedOn'), note: str(fd, 'note'), certificateFileKey: str(fd, 'certificateFileKey') });
+    revalidatePath(investorPath(investorId));
+    return { message: await tr('death.saved') };
   });
 }
