@@ -274,6 +274,9 @@ export const ACTION_ITEM_KINDS = {
   'compliance.rekycDue': { manualDone: false },
   // Stage 8 · F: a reported death for the OH to confirm.
   'compliance.deathToConfirm': { manualDone: false },
+  // Stage 9 · A
+  'hr.changeToApprove': { manualDone: false },
+  'hr.bankToVerify': { manualDone: false },
   /** C: a TAKEOVER_LOSS request waits for the MD(s). */
   'takeover.lossToDecide': { manualDone: false },
   /** C: an approved loss is handed to legal recovery (until Stage 6's openRecoveryCaseFromTakeover). */

@@ -239,6 +239,9 @@ importers:
       '@mmgc/funding':
         specifier: workspace:*
         version: link:../../packages/modules/funding
+      '@mmgc/hrms':
+        specifier: workspace:*
+        version: link:../../packages/modules/hrms
       '@mmgc/imports':
         specifier: workspace:*
         version: link:../../packages/modules/imports
@@ -592,6 +595,25 @@ importers:
       '@types/pg':
         specifier: ^8.23.1
         version: 8.23.1
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
+
+  packages/modules/hrms:
+    dependencies:
+      '@mmgc/db':
+        specifier: workspace:*
+        version: link:../../db
+      '@mmgc/domain':
+        specifier: workspace:*
+        version: link:../../domain
+      '@mmgc/platform':
+        specifier: workspace:*
+        version: link:../platform
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
       pg:
         specifier: ^8.23.1
         version: 8.23.1

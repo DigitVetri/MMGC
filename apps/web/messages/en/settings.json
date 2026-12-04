@@ -261,6 +261,13 @@
     "rekyc_high": "High risk (months)",
     "tally": "Tally export",
     "tallyHint": "The company name exactly as in Tally (the CA gives it). While not set, no export.",
-    "tallyCompany": "Tally company name"
+    "tallyCompany": "Tally company name",
+    "staffBorrow": "Staff as borrowers",
+    "staffBorrowMode": "A loan to a staff member or a declared relative is",
+    "staffBorrow_REFUSE": "Refused",
+    "staffBorrow_OTHERS_HANDLE": "Allowed, handled only by others",
+    "staffBorrow_STAFF_TERMS": "Allowed on staff terms",
+    "hrReveal": "HR identity-number reveals",
+    "hrRevealPerDay": "Reveals a day per HR person (DigitalVetri default 20)"
   }
 }

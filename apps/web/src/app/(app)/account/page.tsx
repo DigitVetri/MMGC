@@ -4,6 +4,7 @@ import { listPasskeys } from '@mmgc/platform';
 import { Badge, Card, CardBody, CardHeader, PageHeader, buttonClass } from '@mmgc/ui';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
+import { EmployeeRecord } from './employee-record';
 import { Passkeys } from './passkeys';
 
 export default async function AccountPage() {
@@ -19,6 +20,7 @@ export default async function AccountPage() {
           {user.roles.map((r) => <Badge key={r} tone="navy">{t(`roles.${r}`)}</Badge>)}
         </CardBody>
       </Card>
+      <EmployeeRecord actor={user.actor} />
       <Card>
         <CardHeader title={t('account.changePin')} actions={<Link href="/account/pin" className={buttonClass('secondary', 'sm')}>{t('account.changePin')}</Link>} />
         <CardBody>

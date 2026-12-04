@@ -199,6 +199,11 @@ export const PERMISSIONS = [
   'accounts.reports',
   'accounts.mapping',
   'accounts.export',
+  'hr.employees.view',
+  'hr.employees.manage',
+  'hr.secrets.reveal',
+  'hr.secrets.verify',
+  'hr.employees.linkLogin',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -462,6 +467,13 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   'accounts.reports': ['MD', 'OH', 'ACCOUNTS'],
   'accounts.mapping': ['ACCOUNTS'],
   'accounts.export': ['MD', 'ACCOUNTS'],
+  // Stage 9 · A: employee records (HR keeps them; MD, OH see), the vault (HR reveals; a second person verifies a bank
+  // account), and the login link (the MD creates each login — PO 2 Dec).
+  'hr.employees.view': ['MD', 'OH', 'HR_ADMIN'],
+  'hr.employees.manage': ['HR_ADMIN'],
+  'hr.secrets.reveal': ['HR_ADMIN'],
+  'hr.secrets.verify': ['MD', 'HR_ADMIN'],
+  'hr.employees.linkLogin': ['MD'],
   'ipm.manage': ['BANKER'],
   'ipm.stop': ['MD', 'OH'],
   'ipm.kyc.verify': ['COMPLIANCE'],
