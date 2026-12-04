@@ -33,3 +33,4 @@ export * from './kyc-reviews';
 export * from './export';
 export * from './hr';
 export * from './online';
+export * from './whatsapp';

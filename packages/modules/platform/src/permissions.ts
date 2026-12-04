@@ -241,6 +241,9 @@ export const PERMISSIONS = [
   'onlinePayments.post',
   'onlinePayments.refund',
   'onlinePayments.refundDecide',
+  'whatsapp.view',
+  'whatsapp.consent',
+  'whatsapp.templates',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -559,6 +562,10 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   // Stage 11 · B: refunds — prepared by Accounts, decided by someone else (the OH or an MD above the amount).
   'onlinePayments.refund': ['ACCOUNTS'],
   'onlinePayments.refundDecide': ['ACCOUNTS', 'OH', 'MD'],
+  // Stage 11 · C: the WhatsApp outbox, recording consent, and naming the Meta templates (IT).
+  'whatsapp.view': ['MD', 'OH', 'COLLECTION', 'IT_ADMIN'],
+  'whatsapp.consent': ['OPERATIONS', 'OH', 'COLLECTION', 'ACCOUNTS'],
+  'whatsapp.templates': ['IT_ADMIN', 'MD'],
   // Stage 10 · E: turn your own spoken update into a written note (a suggestion you edit).
   'ai.notes': ['MD', 'OH', 'OPERATIONS', 'APPRAISER', 'LOCKER', 'BANKER', 'ACCOUNTS', 'COMPLIANCE', 'COLLECTION', 'INVESTMENT', 'MARKETING', 'HR_ADMIN', 'IT_ADMIN', 'FIELD_RUNNER'],
   'ipm.manage': ['BANKER'],

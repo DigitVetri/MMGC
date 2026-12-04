@@ -248,14 +248,15 @@ export async function buildReminders(db: DbOrTx, now = new Date()): Promise<Buil
     const loanNos = p.loans.map((l) => l.subHead).join(', ');
     const link = vpa && amount > 0n ? upiLink({ vpa, payee: 'MMGC', amountPaise: amount, note: loanNos, ref: id.slice(0, 18) }) : null;
     const [c] = await db.select({ name: customers.fullName }).from(customers).where(eq(customers.id, p.customerId));
-    const message = template ? renderTemplate(template.body, {
+    const templateValues = {
       name: c!.name, loans: loanNos, amount: formatINR(amount), dueDate: dmy(p.loans.map((l) => l.date).sort()[0]!),
       breakup: breakup.map((b) => `${BUCKET_WORDS[lang]![b.bucket] ?? b.bucket.toLowerCase()} ${formatINR(BigInt(b.paise))}`).join(', '),
       upiLink: link ?? '', collector: collector ? names.get(collector) ?? NO_COLLECTOR[lang]! : NO_COLLECTOR[lang]!, grams: '',
-    }) : null;
+    };
+    const message = template ? renderTemplate(template.body, templateValues) : null;
     const [row] = await db.insert(reminders).values({
       id, customerId: p.customerId, businessDate: today, kinds, loanIds: p.loans.map((l) => l.id), amountPaise: amount, breakup, language: p.language as 'ta' | 'en',
-      templateId: template?.id ?? null, message, upiLink: link, callInstead, collectorStaffId: collector, carriedFrom: p.carriedFrom,
+      templateId: template?.id ?? null, message, templateValues: template ? templateValues : null, upiLink: link, callInstead, collectorStaffId: collector, carriedFrom: p.carriedFrom,
     }).onConflictDoNothing().returning({ id: reminders.id });
     if (row) {
       if (callInstead) res.callInstead++;

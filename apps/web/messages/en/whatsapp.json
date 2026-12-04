@@ -1,0 +1,33 @@
+{
+  "title": "WhatsApp outbox",
+  "subtitle": "Messages go by the WhatsApp API only with an approved Meta template, a WhatsApp number, inside the hours, under the daily limit and with consent. Otherwise staff send them by WhatsApp as before.",
+  "all": "All",
+  "none": "Nothing here.",
+  "status_QUEUED": "Waiting",
+  "status_SENT": "Sent",
+  "status_DELIVERED": "Delivered",
+  "status_READ": "Read",
+  "status_FAILED": "Failed",
+  "status_FALLBACK": "With staff",
+  "status_SKIPPED": "Not sent",
+  "consentTitle": "WhatsApp consent",
+  "consentIntro": "Record the customer's answer. The latest answer counts; a \"no\" always stops messages by the API.",
+  "cid": "Customer id",
+  "consent": "Answer",
+  "consentYes": "Yes, send me messages on WhatsApp",
+  "consentNo": "No",
+  "note": "Note",
+  "saveConsent": "Save",
+  "consentSaved": "Saved.",
+  "templatesTitle": "WhatsApp templates",
+  "templatesSubtitle": "Each approved message template needs a Meta template with the same text, the fields as {{1}}, {{2}}, … in the order they appear. Enter its Meta name; the status comes from Meta every hour.",
+  "noMeta": "No Meta template",
+  "noApproved": "No approved template in this language.",
+  "metaName": "Meta template name",
+  "saveMeta": "Save",
+  "metaSaved": "Saved. Its status comes from Meta within the hour.",
+  "actionItems": {
+    "failed": "WhatsApp message to {cid} failed — follow up",
+    "templateRejected": "Meta {status} the WhatsApp template {name}"
+  }
+}

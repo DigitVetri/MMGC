@@ -300,6 +300,9 @@ export const ACTION_ITEM_KINDS = {
   // Stage 11 · B: a refund to decide; a dispute the gateway reported.
   'online.refundToDecide': { manualDone: false },
   'online.dispute': { manualDone: false },
+  // Stage 11 · C: a WhatsApp message that failed (Collection follows up); a Meta template rejected or paused (IT).
+  'whatsapp.failed': { manualDone: true },
+  'whatsapp.templateRejected': { manualDone: false },
   'ai.photoHeld': { manualDone: false },
   /** C: a TAKEOVER_LOSS request waits for the MD(s). */
   'takeover.lossToDecide': { manualDone: false },

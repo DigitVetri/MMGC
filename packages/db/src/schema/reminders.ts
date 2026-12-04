@@ -80,6 +80,8 @@ export const reminders = pgTable(
     language: customerLanguageEnum('language').notNull(),
     templateId: uuid('template_id').references(() => messageTemplates.id),
     message: text('message'),
+    /** Stage 11 · C: the template's field values (so the WhatsApp API can fill Meta's numbered variables in order). */
+    templateValues: jsonb('template_values').$type<Record<string, string>>(),
     upiLink: text('upi_link'),
     /** DV 6.057: opted out of WhatsApp reminders (or no WhatsApp on the main number) — the collector calls. */
     callInstead: boolean('call_instead').notNull().default(false),
