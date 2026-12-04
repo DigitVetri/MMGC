@@ -30,10 +30,11 @@ export const payrollStatutorySchema = z.object({
 }).strict();
 export type PayrollStatutory = z.infer<typeof payrollStatutorySchema>;
 
-export interface PayrollAdjustment { kind: 'EARNING' | 'DEDUCTION'; label: string; paise: bigint }
+/** EARNING adds to gross (PT counts it); DEDUCTION reduces net; REIMBURSEMENT (approved expense claims) adds to net only. */
+export interface PayrollAdjustment { kind: 'EARNING' | 'DEDUCTION' | 'REIMBURSEMENT'; label: string; paise: bigint }
 export interface PayrollLineResult {
   monthlyGross: bigint; earned: Record<string, bigint>; earnedGross: bigint; unpaidDays: number; divisorDays: number;
-  pfEmployee: bigint; pfEmployer: bigint; esiEmployee: bigint; esiEmployer: bigint; pt: bigint; otherDeductions: bigint; totalDeductions: bigint;
+  pfEmployee: bigint; pfEmployer: bigint; esiEmployee: bigint; esiEmployer: bigint; pt: bigint; otherDeductions: bigint; totalDeductions: bigint; reimbursements: bigint;
   roundOff: bigint; net: bigint; explain: string[];
 }
 
@@ -72,6 +73,7 @@ export function computePayrollLine(input: {
   const adj = input.adjustments ?? [];
   const extraEarn = adj.filter((a) => a.kind === 'EARNING').reduce((s, a) => s + a.paise, 0n);
   const otherDeductions = adj.filter((a) => a.kind === 'DEDUCTION').reduce((s, a) => s + a.paise, 0n);
+  const reimbursements = adj.filter((a) => a.kind === 'REIMBURSEMENT').reduce((s, a) => s + a.paise, 0n);
   earnedGross += extraEarn;
   const { pf, esi, pt } = input.statutory;
   let pfEmployee = 0n; let pfEmployer = 0n;
@@ -91,9 +93,9 @@ export function computePayrollLine(input: {
     ptAmt = slab ? BigInt(slab.monthlyPaise) : 0n;
     if (ptAmt) explain.push(`Professional tax ${rs(ptAmt)}`);
   }
-  for (const a of adj) explain.push(`${a.kind === 'EARNING' ? '+' : '−'} ${a.label} ${rs(a.paise)}`);
+  for (const a of adj) explain.push(`${a.kind === 'DEDUCTION' ? '−' : '+'} ${a.label} ${rs(a.paise)}`);
   const totalDeductions = pfEmployee + esiEmployee + ptAmt + otherDeductions;
-  const raw = earnedGross - totalDeductions;
+  const raw = earnedGross - totalDeductions + reimbursements;
   const net = input.dayPay.roundNetTo === 'RUPEE' ? ((raw + 50n) / 100n) * 100n : raw;
-  return { monthlyGross, earned, earnedGross, unpaidDays, divisorDays, pfEmployee, pfEmployer, esiEmployee, esiEmployer, pt: ptAmt, otherDeductions, totalDeductions, roundOff: net - raw, net, explain };
+  return { monthlyGross, earned, earnedGross, unpaidDays, divisorDays, pfEmployee, pfEmployer, esiEmployee, esiEmployer, pt: ptAmt, otherDeductions, totalDeductions, reimbursements, roundOff: net - raw, net, explain };
 }

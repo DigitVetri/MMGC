@@ -235,6 +235,22 @@ export async function setStaffActive(db: DbOrTx, actor: Actor, staffId: string, 
   });
 }
 
+/**
+ * Stage 9 · F: a leaver's access goes in the caller's transaction (the exit service checks who may mark an exit). Sign-in is
+ * refused from now on and every session and passkey goes. The last active MD is never removed.
+ */
+export async function removeAccessForExit(tx: DbOrTx, actor: Actor, staffId: string): Promise<void> {
+  if (actor.staffId === staffId) throw new ForbiddenError('You cannot mark your own exit.');
+  await lockMdChanges(tx);
+  await assertStaffExists(tx, staffId);
+  const roles = await rolesOf(tx, staffId);
+  if (roles.includes('MD')) await assertAnotherActiveMd(tx, staffId);
+  await tx.update(staff).set({ active: false, updatedAt: new Date() }).where(eq(staff.id, staffId));
+  await revokeAllSessions(tx, staffId);
+  const removed = await deletePasskeys(tx, staffId);
+  await recordAudit(tx, { actorStaffId: actor.staffId, ip: actor.ip, action: 'staff.deactivated', entityType: 'staff', entityId: staffId, reason: 'Exit', after: { passkeysRemoved: removed } });
+}
+
 export async function resetStaffPin(db: DbOrTx, actor: Actor, staffId: string): Promise<{ starterPin: string }> {
   assertCan(actor, 'admin.staff.manage');
   if (actor.staffId === staffId) throw new ForbiddenError('Use "Change PIN" on your own account.');

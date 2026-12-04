@@ -10,7 +10,7 @@
 //   payslip    → each person sees their own lines of approved months.
 import { z } from 'zod';
 import { and, attendanceMonthLocks, employees, eq, payrollLines, payrollRuns, salaryStructures, sql, type DbOrTx } from '@mmgc/db';
-import { INCENTIVE_PAYROLL_LABEL, addDays, computePayrollLine, todayIST, type PayrollAdjustment, type PayrollLineResult } from '@mmgc/domain';
+import { ADVANCE_PAYROLL_LABEL, CLAIMS_PAYROLL_LABEL, INCENTIVE_PAYROLL_LABEL, addDays, computePayrollLine, todayIST, type PayrollAdjustment, type PayrollLineResult } from '@mmgc/domain';
 import { ensureAccount, post } from '@mmgc/ledger';
 import {
   ConflictError, NotFoundError, ValidationError, assertCan, assertDifferentPeople, completeActionItemsByDedupeKey, createActionItem, decryptSecret,
@@ -19,6 +19,7 @@ import {
 import { attendanceForMonth } from './attendance';
 import { employeeVaultAad } from './employees';
 import { incentiveForMonth } from './incentives';
+import { advanceRecoveryFor, claimsForRun } from './exits';
 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 const lastDay = (month: string) => addDays(`${addDays(`${month}-01`, 32).slice(0, 7)}-01`, -1);
@@ -120,6 +121,7 @@ export async function preparePayrollRun(db: DbOrTx, actor: Actor, month: string)
     if (run) {
       for (const l of await tx.select().from(payrollLines).where(eq(payrollLines.runId, run.id))) kept.set(l.employeeId, l.adjustments.map((a) => ({ ...a, paise: BigInt(a.paise) })));
       await tx.delete(payrollLines).where(eq(payrollLines.runId, run.id));
+      await tx.execute(sql`UPDATE expense_claims SET payroll_run_id = NULL WHERE payroll_run_id = ${run.id}`);
     } else {
       [run] = await tx.insert(payrollRuns).values({ month, preparedBy: actor.staffId }).returning();
     }
@@ -132,9 +134,14 @@ export async function preparePayrollRun(db: DbOrTx, actor: Actor, month: string)
         .where(and(eq(salaryStructures.employeeId, e.id), eq(salaryStructures.status, 'APPROVED'), sql`${salaryStructures.effectiveFrom} <= ${end}`))
         .orderBy(sql`${salaryStructures.effectiveFrom} DESC`).limit(1);
       if (!s) { missing.push(`${e.fullName} (${e.code})`); continue; }
-      const adj = (kept.get(e.id) ?? []).filter((x) => x.label !== INCENTIVE_PAYROLL_LABEL);
+      const auto = new Set([INCENTIVE_PAYROLL_LABEL, ADVANCE_PAYROLL_LABEL, CLAIMS_PAYROLL_LABEL]);
+      const adj = (kept.get(e.id) ?? []).filter((x) => !auto.has(x.label));
       const inc = await incentiveForMonth(tx, e.id, month);
       if (inc && inc > 0n) adj.push({ kind: 'EARNING', label: INCENTIVE_PAYROLL_LABEL, paise: inc });
+      const claims = await claimsForRun(tx, e.id, run!.id, end);
+      if (claims > 0n) adj.push({ kind: 'REIMBURSEMENT', label: CLAIMS_PAYROLL_LABEL, paise: claims });
+      const rec = await advanceRecoveryFor(tx, e.id, run!.id);
+      if (rec > 0n) adj.push({ kind: 'DEDUCTION', label: ADVANCE_PAYROLL_LABEL, paise: rec });
       const { units, r } = await computeFor(tx, month, e, s, adj);
       await tx.insert(payrollLines).values({
         runId: run!.id, employeeId: e.id, structureId: s.id, unpaidUnits: units, adjustments: adj.map((a) => ({ ...a, paise: a.paise.toString() })),
@@ -190,20 +197,23 @@ export async function approvePayrollRun(db: DbOrTx, actor: Actor, input: { runId
     if (run.status !== 'REVIEWED') throw new ConflictError('This payroll is not waiting for an MD.');
     assertDifferentPeople(run.preparedBy, actor.staffId, 'prepare and approve the same payroll');
     assertDifferentPeople(run.reviewedBy, actor.staffId, 'review and approve the same payroll');
-    const lines = (await tx.execute(sql`SELECT l.result, e.branch_id, b.code FROM payroll_lines l JOIN employees e ON e.id = l.employee_id JOIN branches b ON b.id = e.branch_id WHERE l.run_id = ${run.id}`)).rows as { result: Record<string, string>; branch_id: string; code: string }[];
+    const lines = (await tx.execute(sql`SELECT l.result, l.adjustments, e.branch_id, b.code FROM payroll_lines l JOIN employees e ON e.id = l.employee_id JOIN branches b ON b.id = e.branch_id WHERE l.run_id = ${run.id}`)).rows as { result: Record<string, string>; adjustments: { kind: string; label: string; paise: string }[]; branch_id: string; code: string }[];
     if (!lines.length) throw new ConflictError('This payroll has no lines.');
     for (const [code, name, type, kind] of [
       ['SALARY_EXPENSE', 'Salaries and wages', 'EXPENSE', 'OTHER'], ['SALARY_EMPLOYER_STATUTORY', 'Employer PF and ESI', 'EXPENSE', 'OTHER'], ['SALARY_ROUNDING', 'Salary rounding', 'EXPENSE', 'OTHER'],
       ['SALARY_PAYABLE', 'Salaries payable', 'LIABILITY', 'OTHER'], ['PF_PAYABLE', 'PF payable', 'LIABILITY', 'OTHER'], ['ESI_PAYABLE', 'ESI payable', 'LIABILITY', 'OTHER'],
       ['PT_PAYABLE', 'Professional tax payable', 'LIABILITY', 'OTHER'], ['PAYROLL_DEDUCTIONS', 'Other salary deductions (TDS, recoveries) to clear', 'LIABILITY', 'OTHER'],
+      ['STAFF_ADVANCE', 'Advances to staff', 'ASSET', 'OTHER'], ['STAFF_CLAIMS_EXPENSE', 'Staff expense claims', 'EXPENSE', 'OTHER'],
     ] as const) await ensureAccount(tx, { code, name, type, kind });
     const byBranch = new Map<string, { code: string; t: Record<string, bigint> }>();
     for (const l of lines) {
-      const b = byBranch.get(l.branch_id) ?? { code: l.code, t: { gross: 0n, er: 0n, net: 0n, pf: 0n, esi: 0n, pt: 0n, other: 0n, round: 0n } };
+      const b = byBranch.get(l.branch_id) ?? { code: l.code, t: { gross: 0n, er: 0n, net: 0n, pf: 0n, esi: 0n, pt: 0n, other: 0n, round: 0n, adv: 0n, claims: 0n } };
       const r = l.result;
       const n = (k: string) => BigInt(r[k] as string);
       b.t.gross! += n('earnedGross'); b.t.er! += n('pfEmployer') + n('esiEmployer'); b.t.net! += n('net'); b.t.pf! += n('pfEmployee') + n('pfEmployer');
-      b.t.esi! += n('esiEmployee') + n('esiEmployer'); b.t.pt! += n('pt'); b.t.other! += n('otherDeductions'); b.t.round! += n('roundOff');
+      b.t.esi! += n('esiEmployee') + n('esiEmployer'); b.t.pt! += n('pt'); b.t.round! += n('roundOff');
+      const adv = l.adjustments.filter((a) => a.label === ADVANCE_PAYROLL_LABEL && a.kind === 'DEDUCTION').reduce((s, a) => s + BigInt(a.paise), 0n);
+      b.t.adv! += adv; b.t.other! += n('otherDeductions') - adv; b.t.claims! += BigInt((r.reimbursements as string | undefined) ?? '0');
       byBranch.set(l.branch_id, b);
     }
     let lastTxn: string | null = null;
@@ -212,6 +222,7 @@ export async function approvePayrollRun(db: DbOrTx, actor: Actor, input: { runId
       const add = (accountCode: string, side: 'DR' | 'CR', p: bigint) => { if (p > 0n) e.push({ accountCode, side, amountPaise: p }); else if (p < 0n) e.push({ accountCode, side: side === 'DR' ? 'CR' : 'DR', amountPaise: -p }); };
       add('SALARY_EXPENSE', 'DR', t.gross!); add('SALARY_EMPLOYER_STATUTORY', 'DR', t.er!); add('SALARY_ROUNDING', 'DR', t.round!);
       add('SALARY_PAYABLE', 'CR', t.net!); add('PF_PAYABLE', 'CR', t.pf!); add('ESI_PAYABLE', 'CR', t.esi!); add('PT_PAYABLE', 'CR', t.pt!); add('PAYROLL_DEDUCTIONS', 'CR', t.other!);
+      add('STAFF_ADVANCE', 'CR', t.adv!); add('STAFF_CLAIMS_EXPENSE', 'DR', t.claims!);
       const { transactionId } = await post(tx, actor, { kind: 'PAYROLL', businessDate: todayIST(), branchId, source: { type: `payroll_run:${code}`, id: run.id }, narration: `Payroll ${run.month}`, entries: e });
       lastTxn = transactionId;
     }

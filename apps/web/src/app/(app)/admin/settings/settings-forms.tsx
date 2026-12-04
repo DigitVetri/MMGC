@@ -1682,3 +1682,39 @@ export function IncentiveRulesForm({ value, meta }: { value: { rules: IncRule[];
     </Shell>
   );
 }
+
+// Stage 9 · F: advance limits and expense claim rules.
+export function StaffAdvanceLimitsForm({ value, meta }: { value: { maxPaise: string; maxMonths: number; maxOpen: number } | null; meta: SettingMeta }) {
+  const t = useTranslations('settings.paymentsDesk');
+  const build = (fd: FormData) => ({ maxPaise: rsToPaise(s(fd, 'max')), maxMonths: Number(s(fd, 'months')), maxOpen: Number(s(fd, 'open')) });
+  return (
+    <Shell settingKey="staffLoans.limits" meta={meta} build={build}>
+      <h3 className="text-sm font-semibold">{t('advanceLimits')}</h3>{ivNotSet(value, t)}
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Field label={t('advanceMax')} htmlFor="al-m"><Input id="al-m" name="max" inputMode="decimal" required defaultValue={paiseToRs(value?.maxPaise)} /></Field>
+        <Field label={t('advanceMonths')} htmlFor="al-n"><Input id="al-n" name="months" type="number" min={1} max={60} required defaultValue={value?.maxMonths ?? ''} /></Field>
+        <Field label={t('advanceOpen')} htmlFor="al-o"><Input id="al-o" name="open" type="number" min={1} max={5} required defaultValue={value?.maxOpen ?? ''} /></Field>
+      </div>
+    </Shell>
+  );
+}
+
+export function ExpenseClaimRulesForm({ value, meta }: { value: { categories: { code: string; name: string; maxPaise: string | null }[]; withinDays: number } | null; meta: SettingMeta }) {
+  const t = useTranslations('settings.paymentsDesk');
+  const text = (value?.categories ?? []).map((c) => [c.code, c.name, paiseToRs(c.maxPaise)].join(' | ')).join('\n');
+  const build = (fd: FormData) => ({
+    categories: s(fd, 'cats').split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
+      const [code = '', name = '', max = ''] = l.split('|').map((x) => x.trim());
+      return { code: code.toUpperCase(), name, maxPaise: max === '' ? null : rsToPaise(max) };
+    }),
+    withinDays: Number(s(fd, 'days')),
+  });
+  return (
+    <Shell settingKey="expenses.claims" meta={meta} build={build}>
+      <h3 className="text-sm font-semibold">{t('claimRules')}</h3>{ivNotSet(value, t)}
+      <p className="text-xs text-muted">{t('claimRulesHint')}</p>
+      <Field label={t('claimCategories')} htmlFor="cr-c"><Textarea id="cr-c" name="cats" rows={4} required defaultValue={text} /></Field>
+      <Field label={t('claimDays')} htmlFor="cr-d"><Input id="cr-d" name="days" type="number" min={1} max={365} required defaultValue={value?.withinDays ?? ''} /></Field>
+    </Shell>
+  );
+}
