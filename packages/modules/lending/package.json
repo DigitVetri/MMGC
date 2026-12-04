@@ -15,6 +15,7 @@
     "@mmgc/customers": "workspace:*",
     "@mmgc/db": "workspace:*",
     "@mmgc/domain": "workspace:*",
+    "@mmgc/kyc": "workspace:*",
     "@mmgc/ledger": "workspace:*",
     "@mmgc/pdf": "workspace:*",
     "@mmgc/platform": "workspace:*",

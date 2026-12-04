@@ -229,6 +229,8 @@ export const PERMISSIONS = [
   'exits.pay',
   'ai.usage.view',
   'ai.resume',
+  'signals.view',
+  'signals.scan',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -531,6 +533,9 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   // Stage 10 · A: AI reader accuracy and spend; an MD resumes a paused document type.
   'ai.usage.view': ['MD', 'OH', 'IT_ADMIN'],
   'ai.resume': ['MD'],
+  // Stage 10 · B: risk signals, routed (collection: call early; Compliance: shared details, top-ups; OH: odd hours; MD: all).
+  'signals.view': ['MD', 'OH', 'COMPLIANCE', 'COLLECTION'],
+  'signals.scan': ['MD'],
   'ipm.manage': ['BANKER'],
   'ipm.stop': ['MD', 'OH'],
   'ipm.kyc.verify': ['COMPLIANCE'],

@@ -1718,3 +1718,49 @@ export function ExpenseClaimRulesForm({ value, meta }: { value: { categories: { 
     </Shell>
   );
 }
+
+// Stage 10 · B — document mismatches and risk signals.
+export function KycMismatchActionForm({ value, meta }: { value: { mode: 'BLOCK_UNTIL_CLEARED' | 'WARN_ONLY' } | null; meta: SettingMeta }) {
+  const t = useTranslations('settings.paymentsDesk');
+  return (
+    <Shell settingKey="kyc.mismatchAction" meta={meta} build={(fd) => ({ mode: s(fd, 'mode') })}>
+      <h3 className="text-sm font-semibold">{t('mismatchAction')}</h3>{ivNotSet(value, t)}
+      <Field label={t('mismatchActionMode')} htmlFor="km-m">
+        <Select id="km-m" name="mode" required defaultValue={value?.mode ?? ''}>
+          <option value="" disabled>—</option>
+          {(['BLOCK_UNTIL_CLEARED', 'WARN_ONLY'] as const).map((m) => <option key={m} value={m}>{t(`mismatch_${m}`)}</option>)}
+        </Select>
+      </Field>
+    </Shell>
+  );
+}
+
+export function RiskSignalsForm({ value, meta }: { value: { enabled: boolean } | null; meta: SettingMeta }) {
+  const t = useTranslations('settings.paymentsDesk');
+  return (
+    <Shell settingKey="ai.riskSignals" meta={meta} build={(fd) => ({ enabled: s(fd, 'on') === 'YES' })}>
+      <h3 className="text-sm font-semibold">{t('riskSignals')}</h3>{ivNotSet(value, t)}
+      <Field label={t('riskSignalsOn')} htmlFor="rs-on">
+        <Select id="rs-on" name="on" required defaultValue={value ? (value.enabled ? 'YES' : 'NO') : ''}>
+          <option value="" disabled>—</option><option value="YES">{t('yes')}</option><option value="NO">{t('no')}</option>
+        </Select>
+      </Field>
+    </Shell>
+  );
+}
+
+export function RiskSignalRulesForm({ value, meta }: { value: { oddFrom: string; oddTo: string; topUpsIn90Days: number; callEarlyDays: number } | null; meta: SettingMeta }) {
+  const t = useTranslations('settings.paymentsDesk');
+  const build = (fd: FormData) => ({ oddFrom: s(fd, 'from'), oddTo: s(fd, 'to'), topUpsIn90Days: Number(s(fd, 'tops')), callEarlyDays: Number(s(fd, 'early')) });
+  return (
+    <Shell settingKey="ai.riskSignalRules" meta={meta} build={build}>
+      <h3 className="text-sm font-semibold">{t('signalRules')}</h3>
+      <div className="grid gap-3 sm:grid-cols-4">
+        <Field label={t('oddFrom')} htmlFor="sr-f"><Input id="sr-f" name="from" type="time" required defaultValue={value?.oddFrom ?? ''} /></Field>
+        <Field label={t('oddTo')} htmlFor="sr-t"><Input id="sr-t" name="to" type="time" required defaultValue={value?.oddTo ?? ''} /></Field>
+        <Field label={t('topUps90')} htmlFor="sr-u"><Input id="sr-u" name="tops" type="number" min={1} max={50} required defaultValue={value?.topUpsIn90Days ?? ''} /></Field>
+        <Field label={t('callEarlyDays')} htmlFor="sr-e"><Input id="sr-e" name="early" type="number" min={1} max={30} required defaultValue={value?.callEarlyDays ?? ''} /></Field>
+      </div>
+    </Shell>
+  );
+}

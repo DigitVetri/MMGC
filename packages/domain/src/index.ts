@@ -61,3 +61,4 @@ export * from './hr-payroll';
 export * from './hr-incentives';
 export * from './hr-exits';
 export * from './ai-reader';
+export * from './ai-signals';

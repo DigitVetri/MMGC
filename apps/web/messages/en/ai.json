@@ -1,6 +1,7 @@
 {
   "actionItems": {
-    "typePaused": "AI reading of {type} documents is paused ({pct} % corrected) — check and resume"
+    "typePaused": "AI reading of {type} documents is paused ({pct} % corrected) — check and resume",
+    "newSignals": "{count} new risk signals ({date})"
   },
   "usage": {
     "title": "AI usage and accuracy",
@@ -26,5 +27,36 @@
     "reason": "Why it is safe to resume",
     "resumedOk": "Resumed.",
     "none": "Nothing yet this month."
+  },
+  "checks": {
+    "mismatchesTitle": "Document mismatches",
+    "mismatchesSubtitle": "Customers whose name or date of birth differs between their documents. Open the documents, then clear with a reason (someone who uploaded one of them cannot clear).",
+    "none": "Nothing to check.",
+    "clear": "Clear",
+    "clearReason": "Why the details are right",
+    "cleared": "Cleared."
+  },
+  "signals": {
+    "title": "Risk signals",
+    "subtitle": "Customers likely to fall overdue and unusual patterns. Signals only flag; check, then dismiss with a reason.",
+    "off": "Risk signals are off. An MD turns them on in Settings.",
+    "scan": "Run now",
+    "scanned": "{count} new signals.",
+    "open": "Open",
+    "dismissedTab": "Dismissed",
+    "none": "No signals.",
+    "dismiss": "Dismiss",
+    "reason": "Why this is fine",
+    "dismissed": "Dismissed.",
+    "dismissedWhy": "Dismissed: {reason}",
+    "kind_CALL_EARLY": "Call early — likely to fall overdue",
+    "kind_SHARED_PHONE": "Same phone on different customers",
+    "kind_SHARED_BANK": "Same bank account on different customers",
+    "kind_MANY_TOPUPS": "Many top-ups in 90 days",
+    "kind_ODD_HOURS_CUSTODY": "Gold moved at odd hours",
+    "kind_ODD_HOURS_PAYMENT": "Payment taken at odd hours",
+    "route_COLLECTION": "Collection",
+    "route_COMPLIANCE": "Compliance",
+    "route_OH": "Operations head"
   }
 }
