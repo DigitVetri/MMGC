@@ -5,7 +5,8 @@
     "outsidePunch": "{name} punched {distance} m from the branch — approve or reject",
     "leaveToDecide": "{name} asks for {days} days of {type} from {from}",
     "salaryToApprove": "Approve the salary of {name} ({code}) from {from}",
-    "payrollStep": "Payroll {month}: {step, select, approve {approve it} pay {pay the salaries} other {next step}}"
+    "payrollStep": "Payroll {month}: {step, select, approve {approve it} pay {pay the salaries} other {next step}}",
+    "incentiveStep": "Approve the incentive list for {month}"
   },
   "employees": {
     "title": "Employees",
@@ -226,5 +227,43 @@
     "pt": "Professional tax",
     "other": "Other deductions",
     "netPay": "Net pay"
+  },
+  "incentives": {
+    "title": "Incentives",
+    "subtitle": "From the MD's rules: each completed loan, top-up, renewal, purchase or EMI loan counts for the person who raised it. HR prepares a finished month → the OH reviews → an MD approves → it is added to payroll.",
+    "month": "Month",
+    "prepare": "Prepare",
+    "prepared": "Prepared for {n} people.",
+    "status": "Status",
+    "people": "People",
+    "total": "Total",
+    "review": "Mark reviewed",
+    "approve": "Approve",
+    "reviewed": "Reviewed; an MD approves next.",
+    "approved": "Approved; payroll adds it.",
+    "person": "Person",
+    "credits": "Credits",
+    "computed": "By the rules",
+    "amount": "Amount",
+    "change": "Change",
+    "reason": "Reason (the person sees it)",
+    "rupees": "Rupees",
+    "changed": "Amount changed.",
+    "BELOW_MINIMUM": "below the monthly minimum",
+    "CAPPED": "capped",
+    "noRules": "An MD sets the incentive rules in Settings first.",
+    "myTitle": "My incentive and work",
+    "mySubtitle": "Your own figures only.",
+    "estimate": "Estimate until approved",
+    "final": "Approved",
+    "changedBy": "Changed: {reason}",
+    "noCredits": "Nothing counted yet this month.",
+    "perfTitle": "Performance",
+    "perfSubtitle": "Measured from real work, per person per month.",
+    "raised": "Raised",
+    "completed": "Completed",
+    "sentBack": "Sent back",
+    "decisions": "Decisions",
+    "avgHours": "Avg hours to complete"
   }
 }

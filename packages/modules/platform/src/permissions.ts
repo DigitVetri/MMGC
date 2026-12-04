@@ -214,6 +214,11 @@ export const PERMISSIONS = [
   'payroll.review',
   'payroll.approve',
   'payroll.pay',
+  'incentives.view',
+  'incentives.prepare',
+  'incentives.review',
+  'incentives.approve',
+  'performance.view',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -497,6 +502,12 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   'payroll.review': ['OH'],
   'payroll.approve': ['MD'],
   'payroll.pay': ['ACCOUNTS'],
+  // Stage 9 · E: HR prepares the incentive list → OH reviews → MD approves; heads see everyone's performance.
+  'incentives.view': ['MD', 'OH', 'HR_ADMIN'],
+  'incentives.prepare': ['HR_ADMIN'],
+  'incentives.review': ['OH'],
+  'incentives.approve': ['MD'],
+  'performance.view': ['MD', 'OH', 'HR_ADMIN'],
   'ipm.manage': ['BANKER'],
   'ipm.stop': ['MD', 'OH'],
   'ipm.kyc.verify': ['COMPLIANCE'],

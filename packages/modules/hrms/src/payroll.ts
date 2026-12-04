@@ -10,7 +10,7 @@
 //   payslip    → each person sees their own lines of approved months.
 import { z } from 'zod';
 import { and, attendanceMonthLocks, employees, eq, payrollLines, payrollRuns, salaryStructures, sql, type DbOrTx } from '@mmgc/db';
-import { addDays, computePayrollLine, todayIST, type PayrollAdjustment, type PayrollLineResult } from '@mmgc/domain';
+import { INCENTIVE_PAYROLL_LABEL, addDays, computePayrollLine, todayIST, type PayrollAdjustment, type PayrollLineResult } from '@mmgc/domain';
 import { ensureAccount, post } from '@mmgc/ledger';
 import {
   ConflictError, NotFoundError, ValidationError, assertCan, assertDifferentPeople, completeActionItemsByDedupeKey, createActionItem, decryptSecret,
@@ -18,6 +18,7 @@ import {
 } from '@mmgc/platform';
 import { attendanceForMonth } from './attendance';
 import { employeeVaultAad } from './employees';
+import { incentiveForMonth } from './incentives';
 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 const lastDay = (month: string) => addDays(`${addDays(`${month}-01`, 32).slice(0, 7)}-01`, -1);
@@ -131,7 +132,9 @@ export async function preparePayrollRun(db: DbOrTx, actor: Actor, month: string)
         .where(and(eq(salaryStructures.employeeId, e.id), eq(salaryStructures.status, 'APPROVED'), sql`${salaryStructures.effectiveFrom} <= ${end}`))
         .orderBy(sql`${salaryStructures.effectiveFrom} DESC`).limit(1);
       if (!s) { missing.push(`${e.fullName} (${e.code})`); continue; }
-      const adj = kept.get(e.id) ?? [];
+      const adj = (kept.get(e.id) ?? []).filter((x) => x.label !== INCENTIVE_PAYROLL_LABEL);
+      const inc = await incentiveForMonth(tx, e.id, month);
+      if (inc && inc > 0n) adj.push({ kind: 'EARNING', label: INCENTIVE_PAYROLL_LABEL, paise: inc });
       const { units, r } = await computeFor(tx, month, e, s, adj);
       await tx.insert(payrollLines).values({
         runId: run!.id, employeeId: e.id, structureId: s.id, unpaidUnits: units, adjustments: adj.map((a) => ({ ...a, paise: a.paise.toString() })),
