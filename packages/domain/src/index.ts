@@ -47,3 +47,4 @@ export * from './funding-pledges';
 export * from './funding-optimiser';
 export * from './funding-investments';
 export * from './funding-treasury';
+export * from './profit';

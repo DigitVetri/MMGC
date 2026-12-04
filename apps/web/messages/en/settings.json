@@ -210,5 +210,18 @@
     "ownAmount": "The MDs' own money in the business (₹)",
     "ownCost": "What it costs (% a year)",
     "ownCostHint": "Leave empty if no cost is set; the treasury shows \"cost not set\"."
+  },
+  "profit": {
+    "title": "Profit per loan",
+    "desc": "PDF §11.5: income − cost of funds − staff cost − expected loss. A term not set here shows as 'not set'; it is never counted as ₹0.",
+    "notSet": "Not set yet.",
+    "staff": "Staff cost per loan",
+    "staffHint": "A flat amount per loan, by loan type. Leave a type blank if it has no cost set.",
+    "perLoan": "{type} loan (₹)",
+    "loss": "Expected loss by risk band",
+    "lossHint": "The share of the amount lent expected to be lost, for a loan in each LTV risk band (its latest revaluation).",
+    "lossBand": "{band} (%)",
+    "bandsFirst": "Set the LTV risk bands first; the table has one value per band.",
+    "suggested": "Start from DigitalVetri's suggested values"
   }
 }
