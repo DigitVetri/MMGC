@@ -57,6 +57,8 @@ export const LEDGER_TXN_KINDS = [
   'REFUND', 'FEE_CHARGE',
   // Stage 8 · B: bank charges and interest posted from a statement line.
   'BANK_CHARGE', 'BANK_INTEREST',
+  // Stage 8 · D: an expense paid; a transfer between MMGC's own money accounts; a manual journal (ADJUSTMENT already exists).
+  'EXPENSE', 'TRANSFER', 'JOURNAL',
   // Stage 5: pay a lender (Dr TAKEOVER_RECEIVABLE), convert (Cr TAKEOVER_RECEIVABLE), funding repaid; TAKEOVER_LOSS reserved.
   'TAKEOVER_PAYOUT', 'TAKEOVER_CONVERSION', 'TAKEOVER_FUNDING_REPAYMENT', 'TAKEOVER_LOSS',
   // Stage 6 · E2: the gold sold in recovery — proceeds in, the loan's buckets out, any surplus to the customer payable.

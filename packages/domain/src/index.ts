@@ -50,3 +50,4 @@ export * from './funding-treasury';
 export * from './profit';
 export * from './accounts-payments';
 export * from './accounts-close';
+export * from './accounts-expenses';

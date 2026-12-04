@@ -27,3 +27,4 @@ export * from './funding';
 export * from './investors';
 export * from './bank';
 export * from './close';
+export * from './expenses';

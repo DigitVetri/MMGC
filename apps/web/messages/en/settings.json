@@ -233,6 +233,13 @@
     "headAbove": "Amount (₹)",
     "cashDiff": "Cash differences at the daily close",
     "cashDiffHint": "A counted cash difference up to this amount may be signed with an explanation. Above it, or while this is not set, the day cannot be signed until the difference is dealt with.",
-    "acceptUpTo": "Accept with an explanation up to (₹)"
+    "acceptUpTo": "Accept with an explanation up to (₹)",
+    "expenses": "Who approves expenses",
+    "expensesHint": "Up to the first amount the Accounts Head approves; up to the second the OH; above it an MD. Never the person who submitted it. While not set, no expense can be submitted.",
+    "headUpTo": "Accounts Head up to (₹)",
+    "ohUpTo": "OH up to (₹)",
+    "journals": "Transfers, adjustments and journals",
+    "journalsHint": "A second Accounts person always checks; above this amount the OH also approves. While not set, none can be prepared.",
+    "ohAbove": "The OH also approves above (₹)"
   }
 }

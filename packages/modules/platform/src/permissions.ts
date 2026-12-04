@@ -179,6 +179,15 @@ export const PERMISSIONS = [
   'close.count',
   'close.sign',
   'close.reopen',
+  'expenses.view',
+  'expenses.submit',
+  'expenses.approve',
+  'expenses.pay',
+  'expenses.heads',
+  'vendors.manage',
+  'journals.view',
+  'journals.prepare',
+  'journals.check',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -417,6 +426,16 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   'close.count': ['ACCOUNTS', 'OPERATIONS'],
   'close.sign': ['ACCOUNTS', 'OH'],
   'close.reopen': ['MD'],
+  // Stage 8 · D: expenses (submitted at the branch, approved by band, paid by Accounts), vendors, transfers / adjustments / journals.
+  'expenses.view': ['MD', 'OH', 'ACCOUNTS', 'OPERATIONS'],
+  'expenses.submit': ['ACCOUNTS', 'OPERATIONS', 'OH'],
+  'expenses.approve': ['ACCOUNTS', 'OH', 'MD'],
+  'expenses.pay': ['ACCOUNTS'],
+  'expenses.heads': ['MD'],
+  'vendors.manage': ['ACCOUNTS'],
+  'journals.view': ['MD', 'OH', 'ACCOUNTS'],
+  'journals.prepare': ['ACCOUNTS'],
+  'journals.check': ['ACCOUNTS', 'OH'],
   'ipm.manage': ['BANKER'],
   'ipm.stop': ['MD', 'OH'],
   'ipm.kyc.verify': ['COMPLIANCE'],

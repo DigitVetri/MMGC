@@ -13,3 +13,5 @@ export * from './posting-rules-recovery';
 export * from './posting-rules-emi';
 export * from './bank-rec';
 export * from './day-close';
+export * from './expenses';
+export * from './journals';

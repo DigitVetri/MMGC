@@ -73,5 +73,7 @@
   "treasury": "Treasury",
   "profit": "Profit",
   "bank": "Bank reconciliation",
-  "close": "Daily close"
+  "close": "Daily close",
+  "expenses": "Expenses",
+  "journals": "Transfers & journals"
 }

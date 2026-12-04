@@ -421,6 +421,13 @@
       "when": 1796365799688,
       "tag": "0059_stage8_daily_close",
       "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1796366408513,
+      "tag": "0060_stage8_expenses_journals",
+      "breakpoints": true
     }
   ]
 }

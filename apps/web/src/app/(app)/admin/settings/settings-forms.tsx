@@ -1395,3 +1395,29 @@ export function CashDifferencesForm({ value, meta }: { value: { acceptUpToPaise:
     </Shell>
   );
 }
+
+// Stage 8 · D: who approves expenses by amount; above which amount a transfer, adjustment or journal also needs the OH.
+export function ExpensesApprovalsForm({ value, meta }: { value: { accountsHeadUpToPaise: string; ohUpToPaise: string } | null; meta: SettingMeta }) {
+  const t = useTranslations('settings.paymentsDesk');
+  return (
+    <Shell settingKey="expenses.approvals" meta={meta} build={(fd) => ({ accountsHeadUpToPaise: paise(fd, 'headUpTo'), ohUpToPaise: paise(fd, 'ohUpTo') })}>
+      <h3 className="text-sm font-semibold">{t('expenses')}</h3>{ivNotSet(value, t)}
+      <p className="text-xs text-muted">{t('expensesHint')}</p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label={t('headUpTo')} htmlFor="ea-h"><Input id="ea-h" name="headUpTo" inputMode="decimal" required defaultValue={value ? rupees(value.accountsHeadUpToPaise) : ''} /></Field>
+        <Field label={t('ohUpTo')} htmlFor="ea-o"><Input id="ea-o" name="ohUpTo" inputMode="decimal" required defaultValue={value ? rupees(value.ohUpToPaise) : ''} /></Field>
+      </div>
+    </Shell>
+  );
+}
+
+export function AdjustmentApprovalsForm({ value, meta }: { value: { ohAbovePaise: string } | null; meta: SettingMeta }) {
+  const t = useTranslations('settings.paymentsDesk');
+  return (
+    <Shell settingKey="accounts.adjustmentApprovals" meta={meta} build={(fd) => ({ ohAbovePaise: paise(fd, 'ohAbove') })}>
+      <h3 className="text-sm font-semibold">{t('journals')}</h3>{ivNotSet(value, t)}
+      <p className="text-xs text-muted">{t('journalsHint')}</p>
+      <Field label={t('ohAbove')} htmlFor="aa-o"><Input id="aa-o" name="ohAbove" inputMode="decimal" required defaultValue={value ? rupees(value.ohAbovePaise) : ''} /></Field>
+    </Shell>
+  );
+}
