@@ -10,3 +10,5 @@ export * from './recovery';
 export * from './recovery-delivery';
 export * from './risk-signals';
 export * from './brief-ask';
+export * from './whatsapp-sender';
+export * from './whatsapp';

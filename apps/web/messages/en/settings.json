@@ -353,6 +353,14 @@
     "linkAmount_STAFF_ENTERS": "Staff enter the amount",
     "linkDays": "Days a link stays open (DV suggests 7)",
     "refundRules": "Refunds of online payments",
-    "refundOhAbove": "Above this amount (₹) the OH or an MD decides; below, another Accounts person"
+    "refundOhAbove": "Above this amount (₹) the OH or an MD decides; below, another Accounts person",
+    "waConsent": "WhatsApp by the API",
+    "waConsentWho": "Who may get messages by the WhatsApp API",
+    "wa_RECORDED_CONSENT_ONLY": "Only customers whose consent is recorded",
+    "wa_ALL_WITH_WHATSAPP": "Every customer with WhatsApp on the main number (unless they said no)",
+    "waRules": "WhatsApp hours and limit",
+    "waFrom": "From hour (IST)",
+    "waTo": "Until hour (IST)",
+    "waPerDay": "Messages a day per customer (receipts not counted)"
   }
 }

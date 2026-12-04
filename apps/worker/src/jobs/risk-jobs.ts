@@ -4,7 +4,7 @@ import { getAiProvider } from '@mmgc/ai';
 import { drainGatewayEvents, expirePaymentLinks } from '@mmgc/lending';
 import type PgBoss from 'pg-boss';
 import type { Db } from '@mmgc/db';
-import { buildMorningListIfDue, buildRemindersIfDue, carryReminders, runMarginCallWatch, runPromisesWatch, runRecoveryWatch, runBandChangesDigest, scanRiskSignals, buildMorningBrief, runBandTaskRepeat, runNightlyRevaluationIfDue, runRateMissingCheck, runRevaluation } from '@mmgc/collection';
+import { buildMorningListIfDue, buildRemindersIfDue, carryReminders, runMarginCallWatch, runPromisesWatch, runRecoveryWatch, runBandChangesDigest, scanRiskSignals, buildMorningBrief, runWhatsappSend, syncMetaTemplates, getWhatsappSender, runBandTaskRepeat, runNightlyRevaluationIfDue, runRateMissingCheck, runRevaluation } from '@mmgc/collection';
 
 export interface RiskJob {
   name: string;
@@ -42,4 +42,7 @@ export const RISK_JOBS: readonly RiskJob[] = [
   // Stage 11 · A: open payment links past their time expire; webhook events left unprocessed are retried.
   { name: 'payment-links-expire', cron: '15 * * * *', queue: { retryLimit: 2, retryDelay: 120, expireInSeconds: 600 }, run: (db) => expirePaymentLinks(db) },
   { name: 'gateway-webhook-drain', cron: '*/5 * * * *', queue: { retryLimit: 1, retryDelay: 60, expireInSeconds: 240 }, run: (db) => drainGatewayEvents(db) },
+  // Stage 11 · C: WhatsApp sending every 5 minutes (hours, limits and consent inside); Meta template statuses hourly.
+  { name: 'whatsapp-send', cron: '*/5 * * * *', queue: { retryLimit: 1, retryDelay: 60, expireInSeconds: 240 }, run: (db) => runWhatsappSend(db, getWhatsappSender()) },
+  { name: 'whatsapp-template-sync', cron: '20 * * * *', queue: { retryLimit: 2, retryDelay: 300, expireInSeconds: 600 }, run: (db) => syncMetaTemplates(db, getWhatsappSender()) },
 ];

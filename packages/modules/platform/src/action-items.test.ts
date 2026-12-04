@@ -141,6 +141,8 @@ describe('closing by hand (I5)', () => {
         'funding.investmentMaturing', 'funding.investorDeath',
         // Stage 7 · E: a funding shortfall — the Banker closes it once the money is raised.
         'funding.shortfall',
+        // Stage 11 · C: a failed WhatsApp message — Collection follows up by phone and closes it.
+        'whatsapp.failed',
       ].sort());
     const mention = await createActionItem(t.db, { kind: 'customer360.mention', assigneeStaffId: ops.id, entityType: 'customer', entityId: null });
     expect(await completeActionItem(t.db, ops.actor, mention!.id)).toBe(true);

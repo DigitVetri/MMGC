@@ -1853,3 +1853,31 @@ export function RefundRulesForm({ value, meta }: { value: { ohAbovePaise: string
     </Shell>
   );
 }
+
+// Stage 11 · C — WhatsApp: who may get API messages; hours and daily limit.
+export function WhatsappConsentForm({ value, meta }: { value: { api: 'RECORDED_CONSENT_ONLY' | 'ALL_WITH_WHATSAPP' } | null; meta: SettingMeta }) {
+  const t = useTranslations('settings.paymentsDesk');
+  return (
+    <Shell settingKey="whatsapp.consent" meta={meta} build={(fd) => ({ api: s(fd, 'api') })}>
+      <h3 className="text-sm font-semibold">{t('waConsent')}</h3>{ivNotSet(value, t)}
+      <Field label={t('waConsentWho')} htmlFor="wa-c">
+        <Select id="wa-c" name="api" required defaultValue={value?.api ?? ''}>
+          <option value="" disabled>—</option>
+          {(['RECORDED_CONSENT_ONLY', 'ALL_WITH_WHATSAPP'] as const).map((m) => <option key={m} value={m}>{t(`wa_${m}`)}</option>)}
+        </Select>
+      </Field>
+    </Shell>
+  );
+}
+
+export function WhatsappRulesForm({ value, meta }: { value: { fromHour: number; toHour: number; perDay: number } | null; meta: SettingMeta }) {
+  const t = useTranslations('settings.paymentsDesk');
+  return (
+    <Shell settingKey="whatsapp.rules" meta={meta} build={(fd) => ({ fromHour: Number(s(fd, 'from')), toHour: Number(s(fd, 'to')), perDay: Number(s(fd, 'n')) })}>
+      <h3 className="text-sm font-semibold">{t('waRules')}</h3>
+      <Field label={t('waFrom')} htmlFor="wa-f"><Input id="wa-f" name="from" type="number" min={0} max={23} required defaultValue={value?.fromHour ?? ''} /></Field>
+      <Field label={t('waTo')} htmlFor="wa-t"><Input id="wa-t" name="to" type="number" min={1} max={24} required defaultValue={value?.toHour ?? ''} /></Field>
+      <Field label={t('waPerDay')} htmlFor="wa-n"><Input id="wa-n" name="n" type="number" min={1} max={10} required defaultValue={value?.perDay ?? ''} /></Field>
+    </Shell>
+  );
+}

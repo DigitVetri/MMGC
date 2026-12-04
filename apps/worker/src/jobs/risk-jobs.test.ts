@@ -19,6 +19,8 @@ describe('Stage 6 risk worker jobs', () => {
       ['morning-brief', '0 7 * * *'],
       ['payment-links-expire', '15 * * * *'],
       ['gateway-webhook-drain', '*/5 * * * *'],
+      ['whatsapp-send', '*/5 * * * *'],
+      ['whatsapp-template-sync', '20 * * * *'],
     ]);
   });
 });
