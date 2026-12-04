@@ -25,3 +25,4 @@ export * from './margin-calls';
 export * from './recovery';
 export * from './funding';
 export * from './investors';
+export * from './bank';

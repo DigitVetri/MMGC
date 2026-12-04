@@ -173,6 +173,8 @@ export const PERMISSIONS = [
   'investments.payout.pay',
   'funding.treasury.view',
   'profit.view',
+  'bank.view',
+  'bank.reconcile',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -403,6 +405,9 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   'funding.treasury.view': ['MD', 'OH', 'BANKER', 'ACCOUNTS'],
   /** Stage 7 · F: profit per loan and its roll-ups (MDs and OH only — PDF §11.5). */
   'profit.view': ['MD', 'OH'],
+  /** Stage 8 · B: bank statements and reconciliation (Accounts imports and matches; MD / OH see). */
+  'bank.view': ['MD', 'OH', 'ACCOUNTS'],
+  'bank.reconcile': ['ACCOUNTS'],
   'ipm.manage': ['BANKER'],
   'ipm.stop': ['MD', 'OH'],
   'ipm.kyc.verify': ['COMPLIANCE'],
