@@ -55,6 +55,8 @@ export const LEDGER_TXN_KINDS = [
   'DISBURSAL', 'PAYMENT', 'REVERSAL', 'ADJUSTMENT', 'OPENING_BALANCE',
   'INTEREST_CHARGE', 'PENAL_CHARGE', 'WAIVER', 'TOPUP', 'PART_RELEASE', 'CLOSURE', 'RENEWAL', 'GOLD_PURCHASE',
   'REFUND', 'FEE_CHARGE',
+  // Stage 8 · B: bank charges and interest posted from a statement line.
+  'BANK_CHARGE', 'BANK_INTEREST',
   // Stage 5: pay a lender (Dr TAKEOVER_RECEIVABLE), convert (Cr TAKEOVER_RECEIVABLE), funding repaid; TAKEOVER_LOSS reserved.
   'TAKEOVER_PAYOUT', 'TAKEOVER_CONVERSION', 'TAKEOVER_FUNDING_REPAYMENT', 'TAKEOVER_LOSS',
   // Stage 6 · E2: the gold sold in recovery — proceeds in, the loan's buckets out, any surplus to the customer payable.

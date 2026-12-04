@@ -85,6 +85,7 @@ export const NAV: NavItem[] = [
   { href: '/admin/imported-loans', key: 'importedLoans', icon: 'archive', section: 'manage', permission: 'importedLoans.assignScheme' },
   { href: '/referrals', key: 'referrals', icon: 'handshake', section: 'manage', permission: 'referrals.manage' },
   { href: '/accounts/ledger', key: 'ledger', icon: 'ledger', section: 'manage', permission: 'ledger.view' },
+  { href: '/accounts/bank', key: 'bank', icon: 'ledger', section: 'manage', permission: 'bank.view' },
   { href: '/admin/staff', key: 'staff', icon: 'users', section: 'manage', permission: 'admin.staff.manage' },
   { href: '/admin/org', key: 'org', icon: 'building', section: 'manage', permission: 'admin.org.manage' },
   { href: '/admin/schemes', key: 'schemes', icon: 'percent', section: 'manage', permission: 'schemes.manage' },

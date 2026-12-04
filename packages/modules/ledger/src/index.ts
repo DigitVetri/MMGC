@@ -11,3 +11,4 @@ export * from './posting-rules-closing';
 export * from './posting-rules-purchase';
 export * from './posting-rules-recovery';
 export * from './posting-rules-emi';
+export * from './bank-rec';
