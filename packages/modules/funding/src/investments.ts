@@ -39,7 +39,7 @@ const recordSchema = z.object({
 const confirmSchema = z.object({ investmentId: uuid, moneyDate: isoDate }).strict();
 const cancelSchema = z.object({ investmentId: uuid, reason: z.string().trim().min(3, 'Write a few words').max(1000) }).strict();
 
-async function nextRef(tx: DbOrTx): Promise<string> {
+export async function nextInvestmentRef(tx: DbOrTx): Promise<string> {
   await tx.insert(counters).values({ name: 'investment.ref', nextValue: 1 }).onConflictDoNothing();
   const [r] = await tx.update(counters).set({ nextValue: sql`${counters.nextValue} + 1` }).where(eq(counters.name, 'investment.ref'))
     .returning({ issued: sql<number>`${counters.nextValue} - 1` });
@@ -89,7 +89,7 @@ export async function recordInvestment(db: DbOrTx, actor: Actor, input: unknown)
     const reasons: ('AMOUNT' | 'RATE_OFF_CARD')[] = [];
     if (approval.mdApproval === 'ALWAYS' || (approval.mdApproval === 'ABOVE' && amount > BigInt(approval.abovePaise!))) reasons.push('AMOUNT');
     if (rates.mode === 'CARD_DEFAULT' && inp.rateBpsPerYear !== card) reasons.push('RATE_OFF_CARD');
-    const ref = await nextRef(tx);
+    const ref = await nextInvestmentRef(tx);
     const [inv] = await tx.insert(investments).values({
       ref, investorId: v.id, branchId: v.branchId, amountPaise: amount, rateBpsPerYear: inp.rateBpsPerYear, cardRateBps: card, tenureMonths: inp.tenureMonths,
       frequency: inp.frequency, terms, mode: inp.mode, intoAccountId: acc.id, paymentRef: inp.paymentRef, claimedDate: inp.claimedDate, receiptDate: inp.receiptDate,
@@ -123,7 +123,7 @@ async function lockInvestment(tx: DbOrTx, actor: Actor, investmentId: string, pe
   return i;
 }
 
-async function holidaySet(db: DbOrTx, from: string, to: string): Promise<Set<string>> {
+export async function investmentHolidays(db: DbOrTx, from: string, to: string): Promise<Set<string>> {
   const rows = await db.select({ d: holidays.date }).from(holidays).where(and(gte(holidays.date, addDays(from, -31)), lte(holidays.date, addDays(to, 31))));
   return new Set(rows.map((r) => r.d));
 }
@@ -152,7 +152,7 @@ export async function confirmInvestment(db: DbOrTx, actor: Actor, input: unknown
     const startDate = interestStartDate(terms.interestFrom, inp.moneyDate, i.receiptDate);
     const lines = investorInterestSchedule({ principalPaise: i.amountPaise, rateBpsPerYear: i.rateBpsPerYear, startDate, tenureMonths: i.tenureMonths, frequency: i.frequency as PayoutFrequency, terms });
     const maturityDate = lines.at(-1)!.dueDate;
-    const hol = await holidaySet(tx, startDate, maturityDate);
+    const hol = await investmentHolidays(tx, startDate, maturityDate);
     const [v] = await tx.select({ fullName: investors.fullName, ref: investors.ref }).from(investors).where(eq(investors.id, i.investorId));
     const [into] = await tx.select({ code: ledgerAccounts.code, unavailable: ledgerAccounts.unavailable }).from(ledgerAccounts).where(eq(ledgerAccounts.id, i.intoAccountId));
     if (!into || into.unavailable) throw new ValidationError('The account the money went into is marked unavailable; ask Accounts to correct the recording.');
@@ -193,6 +193,7 @@ export async function cancelRecordedInvestment(db: DbOrTx, actor: Actor, input: 
     if (!can(actor, 'investments.confirm') && i.recordedBy !== actor.staffId) throw new NotFoundError('This investment was not found.');
     await tx.update(investments).set({ status: 'CANCELLED', cancelledBy: actor.staffId, cancelledAt: new Date(), cancelReason: inp.reason, version: i.version + 1 }).where(eq(investments.id, i.id));
     await completeActionItemsByDedupeKey(tx, `investment.toConfirm:${i.id}`, actor.staffId);
+    if (i.opening) await completeActionItemsByDedupeKey(tx, `investment.openingToConfirm:${i.id}`, actor.staffId);
     await recordAudit(tx, { actorStaffId: actor.staffId, action: 'investment.cancelled', entityType: 'investment', entityId: i.id, before: { status: i.status }, after: { status: 'CANCELLED' }, reason: inp.reason, ip: actor.ip });
     return { investmentId: i.id };
   });

@@ -210,6 +210,15 @@ export const investments = pgTable(
     renewsInvestmentId: uuid('renews_investment_id'),
     /** Opening investments (D3) carry their history. */
     opening: boolean('opening').notNull().default(false),
+    /** D4: an investment running at go-live (opening = true) — from the old register: interest paid up to (date) or paid so far
+     *  (amount), per investments.openingInterestFrom; this financial year's interest paid and TDS deducted before go-live
+     *  (for the TDS threshold); the register / agreement scan. */
+    openingPaidUpTo: date('opening_paid_up_to', { mode: 'string' }),
+    openingPaidPaise: paise('opening_paid_paise'),
+    openingFyStart: date('opening_fy_start', { mode: 'string' }),
+    openingFyInterestPaise: paise('opening_fy_interest_paise'),
+    openingFyTdsPaise: paise('opening_fy_tds_paise'),
+    openingFileKey: text('opening_file_key'),
     /** D3: the investor's instruction at maturity (REPAY / RENEW / HOLD), who recorded it and when; null = none yet (investments.maturity.noInstruction applies). */
     maturityInstruction: text('maturity_instruction'),
     maturityInstructionNote: text('maturity_instruction_note'),
@@ -218,6 +227,9 @@ export const investments = pgTable(
     version: integer('version').notNull().default(1),
   },
   (t) => [
+    check('investments_opening', sql`${t.opening} OR (${t.openingPaidUpTo} IS NULL AND ${t.openingPaidPaise} IS NULL AND ${t.openingFyStart} IS NULL AND ${t.openingFileKey} IS NULL)`),
+    check('investments_opening_fy', sql`(${t.openingFyStart} IS NULL) = (${t.openingFyInterestPaise} IS NULL) AND (${t.openingFyStart} IS NULL) = (${t.openingFyTdsPaise} IS NULL)
+      AND (${t.openingFyTdsPaise} IS NULL OR (${t.openingFyTdsPaise} >= 0 AND ${t.openingFyInterestPaise} >= ${t.openingFyTdsPaise}))`),
     check('investments_maturity_instruction', sql`(${t.maturityInstruction} IS NULL OR ${t.maturityInstruction} IN ('REPAY', 'RENEW', 'HOLD')) AND (${t.maturityInstruction} IS NULL) = (${t.maturityInstructionBy} IS NULL) AND (${t.maturityInstructionBy} IS NULL) = (${t.maturityInstructionAt} IS NULL)`),
     check('investments_ref', sql`${t.ref} ~ '^INVT[0-9]{5,}$'`),
     check('investments_amount', sql`${t.amountPaise} > 0`),
