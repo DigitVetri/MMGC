@@ -1574,3 +1574,86 @@ export function LeaveTypesForm({ value, meta }: { value: { types: LeaveTypeRow[]
     </Shell>
   );
 }
+
+// Stage 9 · D: payroll — salary components, how pay is cut for unpaid days, and the CA's PF / ESI / PT rates.
+type PayComp = { code: string; name: string; pfWage: boolean; esiWage: boolean };
+export function PayrollComponentsForm({ value, meta }: { value: { components: PayComp[] } | null; meta: SettingMeta }) {
+  const t = useTranslations('settings.paymentsDesk');
+  const text = (value?.components ?? []).map((x) => [x.code, x.name, x.pfWage ? 'yes' : 'no', x.esiWage ? 'yes' : 'no'].join(' | ')).join('\n');
+  const build = (fd: FormData) => ({
+    components: s(fd, 'components').split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
+      const [code = '', name = '', pf = '', esi = ''] = l.split('|').map((x) => x.trim());
+      return { code: code.toUpperCase(), name, pfWage: /^y/i.test(pf), esiWage: /^y/i.test(esi) };
+    }),
+  });
+  return (
+    <Shell settingKey="payroll.components" meta={meta} build={build}>
+      <h3 className="text-sm font-semibold">{t('payrollComponents')}</h3>{ivNotSet(value, t)}
+      <p className="text-xs text-muted">{t('payrollComponentsHint')}</p>
+      <Field label={t('payrollComponents')} htmlFor="pc-c"><Textarea id="pc-c" name="components" rows={5} required defaultValue={text} /></Field>
+    </Shell>
+  );
+}
+
+export function PayrollDayPayForm({ value, meta }: { value: { divisor: string; unpaidLeaveTypes: string[]; roundNetTo: string } | null; meta: SettingMeta }) {
+  const t = useTranslations('settings.paymentsDesk');
+  const build = (fd: FormData) => ({
+    divisor: s(fd, 'divisor'), roundNetTo: s(fd, 'roundNetTo'),
+    unpaidLeaveTypes: s(fd, 'unpaid').split(',').map((x) => x.trim().toUpperCase()).filter(Boolean),
+  });
+  return (
+    <Shell settingKey="payroll.dayPay" meta={meta} build={build}>
+      <h3 className="text-sm font-semibold">{t('payrollDayPay')}</h3>{ivNotSet(value, t)}
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Field label={t('payrollDivisor')} htmlFor="dp-d"><Select id="dp-d" name="divisor" defaultValue={value?.divisor ?? ''} required>
+          <option value="" disabled>—</option><option value="CALENDAR">{t('payrollDivisorCalendar')}</option><option value="FIXED_26">26</option><option value="FIXED_30">30</option>
+        </Select></Field>
+        <Field label={t('payrollUnpaidTypes')} htmlFor="dp-u"><Input id="dp-u" name="unpaid" defaultValue={(value?.unpaidLeaveTypes ?? []).join(', ')} /></Field>
+        <Field label={t('payrollRoundNet')} htmlFor="dp-r"><Select id="dp-r" name="roundNetTo" defaultValue={value?.roundNetTo ?? ''} required>
+          <option value="" disabled>—</option><option value="RUPEE">{t('payrollRoundRupee')}</option><option value="PAISA">{t('payrollRoundPaisa')}</option>
+        </Select></Field>
+      </div>
+    </Shell>
+  );
+}
+
+type Stat = {
+  pf: { employeeBps: number; employerBps: number; wageCeilingPaise: string | null; rounding: string } | null;
+  esi: { employeeBps: number; employerBps: number; grossCeilingPaise: string; rounding: string } | null;
+  pt: { slabs: { grossAbovePaise: string; monthlyPaise: string }[] } | null; caNote: string;
+};
+const pctToBps = (x: string) => Math.round(Number(x) * 100);
+const rsToPaise = (x: string) => String(Math.round(Number(x.replace(/,/g, '')) * 100));
+const paiseToRs = (p: string | null | undefined) => (p == null ? '' : String(Number(p) / 100));
+export function PayrollStatutoryForm({ value, meta }: { value: Stat | null; meta: SettingMeta }) {
+  const t = useTranslations('settings.paymentsDesk');
+  const rounding = (id: string, name: string, v?: string) => (
+    <Field label={t('payrollRounding')} htmlFor={id}><Select id={id} name={name} defaultValue={v ?? 'NEAREST_RUPEE'}>
+      <option value="NEAREST_RUPEE">{t('payrollRoundNearest')}</option><option value="UP_RUPEE">{t('payrollRoundUp')}</option><option value="PAISA">{t('payrollRoundPaisa')}</option>
+    </Select></Field>
+  );
+  const build = (fd: FormData) => ({
+    pf: s(fd, 'pfEe') === '' ? null : { employeeBps: pctToBps(s(fd, 'pfEe')), employerBps: pctToBps(s(fd, 'pfEr')), wageCeilingPaise: s(fd, 'pfCap') === '' ? null : rsToPaise(s(fd, 'pfCap')), rounding: s(fd, 'pfRound') },
+    esi: s(fd, 'esiEe') === '' ? null : { employeeBps: pctToBps(s(fd, 'esiEe')), employerBps: pctToBps(s(fd, 'esiEr')), grossCeilingPaise: rsToPaise(s(fd, 'esiCap')), rounding: s(fd, 'esiRound') },
+    pt: s(fd, 'pt') === '' ? null : { slabs: s(fd, 'pt').split('\n').map((l) => l.trim()).filter(Boolean).map((l) => { const [a = '', m = ''] = l.split('|').map((x) => x.trim()); return { grossAbovePaise: rsToPaise(a), monthlyPaise: rsToPaise(m) }; }) },
+    caNote: s(fd, 'caNote'),
+  });
+  return (
+    <Shell settingKey="payroll.statutory" meta={meta} build={build}>
+      <h3 className="text-sm font-semibold">{t('payrollStatutory')}</h3>{ivNotSet(value, t)}
+      <p className="text-xs text-muted">{t('payrollStatutoryHint')}</p>
+      <div className="grid gap-3 sm:grid-cols-4">
+        <Field label={t('payrollPfEmployee')} htmlFor="st-pe"><Input id="st-pe" name="pfEe" inputMode="decimal" defaultValue={value?.pf ? value.pf.employeeBps / 100 : ''} /></Field>
+        <Field label={t('payrollPfEmployer')} htmlFor="st-pr"><Input id="st-pr" name="pfEr" inputMode="decimal" defaultValue={value?.pf ? value.pf.employerBps / 100 : ''} /></Field>
+        <Field label={t('payrollPfCeiling')} htmlFor="st-pc"><Input id="st-pc" name="pfCap" inputMode="decimal" defaultValue={paiseToRs(value?.pf?.wageCeilingPaise)} /></Field>
+        {rounding('st-pR', 'pfRound', value?.pf?.rounding)}
+        <Field label={t('payrollEsiEmployee')} htmlFor="st-ee"><Input id="st-ee" name="esiEe" inputMode="decimal" defaultValue={value?.esi ? value.esi.employeeBps / 100 : ''} /></Field>
+        <Field label={t('payrollEsiEmployer')} htmlFor="st-er"><Input id="st-er" name="esiEr" inputMode="decimal" defaultValue={value?.esi ? value.esi.employerBps / 100 : ''} /></Field>
+        <Field label={t('payrollEsiCeiling')} htmlFor="st-ec"><Input id="st-ec" name="esiCap" inputMode="decimal" defaultValue={paiseToRs(value?.esi?.grossCeilingPaise)} /></Field>
+        {rounding('st-eR', 'esiRound', value?.esi?.rounding)}
+      </div>
+      <Field label={t('payrollPtSlabs')} htmlFor="st-pt"><Textarea id="st-pt" name="pt" rows={3} defaultValue={(value?.pt?.slabs ?? []).map((x) => `${paiseToRs(x.grossAbovePaise)} | ${paiseToRs(x.monthlyPaise)}`).join('\n')} /></Field>
+      <Field label={t('payrollCaNote')} htmlFor="st-ca"><Input id="st-ca" name="caNote" minLength={3} required defaultValue={value?.caNote ?? ''} /></Field>
+    </Shell>
+  );
+}

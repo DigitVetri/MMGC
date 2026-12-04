@@ -57,3 +57,4 @@ export * from './accounts-export';
 export * from './hr';
 export * from './hr-attendance';
 export * from './hr-leave';
+export * from './hr-payroll';

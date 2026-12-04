@@ -12,6 +12,7 @@
   "dependencies": {
     "@mmgc/db": "workspace:*",
     "@mmgc/domain": "workspace:*",
+    "@mmgc/ledger": "workspace:*",
     "@mmgc/platform": "workspace:*",
     "zod": "^4.6.7"
   },
