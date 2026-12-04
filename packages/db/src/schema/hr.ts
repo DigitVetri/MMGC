@@ -126,3 +126,57 @@ export const attendanceMonthLocks = pgTable('attendance_month_locks', {
   lockedBy: uuid('locked_by').notNull().references(() => staff.id),
   lockedAt: ts('locked_at').notNull().defaultNow(),
 });
+
+// Stage 9 · C — leave: requests (one active request per day per person — DB) and the append-only ledger (half days).
+export const leaveRequests = pgTable(
+  'leave_requests',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    employeeId: uuid('employee_id').notNull().references(() => employees.id),
+    typeCode: text('type_code').notNull(),
+    fromDate: date('from_date', { mode: 'string' }).notNull(),
+    toDate: date('to_date', { mode: 'string' }).notNull(),
+    halfDay: boolean('half_day').notNull().default(false),
+    units: integer('units').notNull(),
+    reason: text('reason').notNull(),
+    status: text('status').notNull().default('PENDING'),
+    /** Who decides: the reporting head's login, else anyone with approverRole (OH; an MD for an OH's own leave). */
+    approverStaffId: uuid('approver_staff_id').references(() => staff.id),
+    approverRole: text('approver_role'),
+    decidedBy: uuid('decided_by').references(() => staff.id),
+    decidedAt: ts('decided_at'),
+    decisionNote: text('decision_note'),
+    createdBy: uuid('created_by').notNull().references(() => staff.id),
+    createdAt: ts('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    check('leave_requests_status', sql`${t.status} IN ('PENDING', 'APPROVED', 'REJECTED', 'CANCELLED')`),
+    check('leave_requests_dates', sql`${t.toDate} >= ${t.fromDate} AND (NOT ${t.halfDay} OR ${t.toDate} = ${t.fromDate})`),
+    check('leave_requests_units', sql`${t.units} > 0`),
+    check('leave_requests_reason', sql`length(trim(${t.reason})) >= 3`),
+    check('leave_requests_decider', sql`${t.decidedBy} IS NULL OR ${t.decidedBy} <> ${t.createdBy} OR ${t.status} = 'CANCELLED'`),
+    index('leave_requests_employee_idx').on(t.employeeId, t.fromDate),
+  ],
+);
+
+export const leaveLedger = pgTable(
+  'leave_ledger',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    employeeId: uuid('employee_id').notNull().references(() => employees.id),
+    typeCode: text('type_code').notNull(),
+    kind: text('kind').notNull(),
+    /** Half-day units: + credit / opening / return, − use. */
+    units: integer('units').notNull(),
+    /** What this row comes from: `year:2026`, a request id, `opening`, … — one row per (employee, type, kind, ref). */
+    ref: text('ref').notNull(),
+    note: text('note'),
+    createdBy: uuid('created_by').notNull().references(() => staff.id),
+    createdAt: ts('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    check('leave_ledger_kind', sql`${t.kind} IN ('CREDIT', 'OPENING', 'USE', 'RETURN', 'ADJUST')`),
+    check('leave_ledger_units', sql`${t.units} <> 0`),
+    uniqueIndex('leave_ledger_once').on(t.employeeId, t.typeCode, t.kind, t.ref),
+  ],
+);

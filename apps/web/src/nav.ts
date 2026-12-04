@@ -26,6 +26,7 @@ export interface NavItem {
 export const NAV: NavItem[] = [
   { href: '/', key: 'myActions', icon: 'inbox', section: 'work' },
   { href: '/me/attendance', key: 'myAttendance', icon: 'inbox', section: 'work', permission: 'attendance.self' },
+  { href: '/me/leave', key: 'myLeave', icon: 'inbox', section: 'work', permission: 'attendance.self' },
   { href: '/search', key: 'search', icon: 'search', section: 'work' },
   { href: '/customers', key: 'customers', icon: 'contact', section: 'work', permission: 'customers.view' },
   // Stage 3a: loans (journey starts from /loans/new), approvals (requests + My actions items), payouts
@@ -93,6 +94,7 @@ export const NAV: NavItem[] = [
   { href: '/accounts/tds', key: 'tds', icon: 'ledger', section: 'manage', permission: 'tds.view' },
   { href: '/compliance/flags', key: 'complianceFlags', icon: 'ledger', section: 'manage', permission: 'compliance.flags.view' },
   { href: '/hr/attendance', key: 'teamAttendance', icon: 'ledger', section: 'manage', permission: 'attendance.team.view' },
+  { href: '/hr/leave', key: 'hrLeave', icon: 'ledger', section: 'manage', permission: 'leave.manage' },
   { href: '/hr/employees', key: 'employees', icon: 'ledger', section: 'manage', permission: 'hr.employees.view' },
   { href: '/accounts/reports', key: 'statements', icon: 'ledger', section: 'manage', permission: 'accounts.reports' },
   { href: '/accounts/export', key: 'tallyExport', icon: 'ledger', section: 'manage', permission: 'accounts.reports' },

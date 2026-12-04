@@ -1554,3 +1554,23 @@ export function LateRulesForm({ value, meta }: { value: { graceMinutes: number }
     </Shell>
   );
 }
+
+// Stage 9 · C: leave types — one per line: CODE | Name | days a year | may go below zero (yes/no) | most days at a time (blank = no limit).
+type LeaveTypeRow = { code: string; name: string; yearlyDays: number; allowNegative: boolean; maxDaysPerRequest: number | null };
+export function LeaveTypesForm({ value, meta }: { value: { types: LeaveTypeRow[] } | null; meta: SettingMeta }) {
+  const t = useTranslations('settings.paymentsDesk');
+  const text = (value?.types ?? []).map((x) => [x.code, x.name, x.yearlyDays, x.allowNegative ? 'yes' : 'no', x.maxDaysPerRequest ?? ''].join(' | ')).join('\n');
+  const build = (fd: FormData) => ({
+    types: s(fd, 'types').split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
+      const [code = '', name = '', days = '', neg = '', max = ''] = l.split('|').map((x) => x.trim());
+      return { code: code.toUpperCase(), name, yearlyDays: Number(days), allowNegative: /^y/i.test(neg), maxDaysPerRequest: max === '' ? null : Number(max) };
+    }),
+  });
+  return (
+    <Shell settingKey="hr.leaveTypes" meta={meta} build={build}>
+      <h3 className="text-sm font-semibold">{t('leaveTypes')}</h3>{ivNotSet(value, t)}
+      <p className="text-xs text-muted">{t('leaveTypesHint')}</p>
+      <Field label={t('leaveTypesLines')} htmlFor="lt-t"><Textarea id="lt-t" name="types" rows={5} required defaultValue={text} /></Field>
+    </Shell>
+  );
+}
