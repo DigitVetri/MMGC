@@ -78,6 +78,7 @@ import expenses from '../../messages/en/expenses.json';
 import compliance from '../../messages/en/compliance.json';
 import hr from '../../messages/en/hr.json';
 import ai from '../../messages/en/ai.json';
+import online from '../../messages/en/online.json';
 
 /** English messages, merged by namespace. Owners — Stage 1 / T0: common, errors, nav, roles, departments, loanTypes,
  * auth, account, home, search, staff, org, settings, schemes, goldRates, audit. Stage 2: aadhaar (T1), customers +
@@ -95,7 +96,7 @@ export const messages = {
   custody, lockers, audits, field, transit, insurance, goldPosition,
   payments, importedLoans, topUp, renewal, partRelease, closing, purchase, emi, vehicles, policies,
   takeover, takeovers, lenders, takeoverPayouts, moneyAtRisk, takeoverConversion, takeoverFunding, takeoverReports,
-  risk, dashboard, collection, reminders, waivers, marginCalls, recovery, funding, investors, profit, bank, close, expenses, compliance, hr, ai,
+  risk, dashboard, collection, reminders, waivers, marginCalls, recovery, funding, investors, profit, bank, close, expenses, compliance, hr, ai, online,
 };
 
 export type Messages = typeof messages;

@@ -1825,3 +1825,20 @@ export function AskLimitForm({ value, meta }: { value: { perDay: number } | null
     </Shell>
   );
 }
+
+// Stage 11 · A — payment link rules.
+export function PaymentLinkRulesForm({ value, meta }: { value: { amount: 'DUE_NOW' | 'STAFF_ENTERS'; validityDays: number } | null; meta: SettingMeta }) {
+  const t = useTranslations('settings.paymentsDesk');
+  return (
+    <Shell settingKey="onlinePayments.links" meta={meta} build={(fd) => ({ amount: s(fd, 'amount'), validityDays: Number(s(fd, 'days')) })}>
+      <h3 className="text-sm font-semibold">{t('linkRules')}</h3>{ivNotSet(value, t)}
+      <Field label={t('linkAmount')} htmlFor="pl-a">
+        <Select id="pl-a" name="amount" required defaultValue={value?.amount ?? ''}>
+          <option value="" disabled>—</option>
+          {(['DUE_NOW', 'STAFF_ENTERS'] as const).map((m) => <option key={m} value={m}>{t(`linkAmount_${m}`)}</option>)}
+        </Select>
+      </Field>
+      <Field label={t('linkDays')} htmlFor="pl-d"><Input id="pl-d" name="days" type="number" min={1} max={30} required defaultValue={value?.validityDays ?? ''} /></Field>
+    </Shell>
+  );
+}
