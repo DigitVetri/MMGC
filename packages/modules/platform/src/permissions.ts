@@ -204,6 +204,10 @@ export const PERMISSIONS = [
   'hr.secrets.reveal',
   'hr.secrets.verify',
   'hr.employees.linkLogin',
+  'attendance.self',
+  'attendance.team.view',
+  'attendance.lock',
+  'attendance.branchLocation',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -474,6 +478,11 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   'hr.secrets.reveal': ['HR_ADMIN'],
   'hr.secrets.verify': ['MD', 'HR_ADMIN'],
   'hr.employees.linkLogin': ['MD'],
+  // Stage 9 · B: everyone punches their own attendance; MD / OH / HR see the team; HR locks a month; MD / HR set branch locations.
+  'attendance.self': ['MD', 'OH', 'OPERATIONS', 'APPRAISER', 'LOCKER', 'BANKER', 'ACCOUNTS', 'COMPLIANCE', 'COLLECTION', 'INVESTMENT', 'MARKETING', 'HR_ADMIN', 'IT_ADMIN', 'FIELD_RUNNER'],
+  'attendance.team.view': ['MD', 'OH', 'HR_ADMIN'],
+  'attendance.lock': ['HR_ADMIN'],
+  'attendance.branchLocation': ['MD', 'HR_ADMIN'],
   'ipm.manage': ['BANKER'],
   'ipm.stop': ['MD', 'OH'],
   'ipm.kyc.verify': ['COMPLIANCE'],

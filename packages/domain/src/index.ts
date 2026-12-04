@@ -55,3 +55,4 @@ export * from './accounts-tax';
 export * from './accounts-compliance';
 export * from './accounts-export';
 export * from './hr';
+export * from './hr-attendance';

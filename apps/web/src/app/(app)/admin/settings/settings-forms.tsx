@@ -1525,3 +1525,32 @@ export function HrRevealLimitForm({ value, meta }: { value: { perDay: number } |
     </Shell>
   );
 }
+
+// Stage 9 · B: MMGC's working hours and weekly off days, and the late rules (grace minutes).
+export function WorkingTimeForm({ value, meta }: { value: { shiftStart: string; shiftEnd: string; weeklyOff: number[] } | null; meta: SettingMeta }) {
+  const t = useTranslations('settings.paymentsDesk');
+  const days = [0, 1, 2, 3, 4, 5, 6];
+  return (
+    <Shell settingKey="hr.workingTime" meta={meta} build={(fd) => ({ shiftStart: s(fd, 'start'), shiftEnd: s(fd, 'end'), weeklyOff: days.filter((d) => fd.get(`off${d}`) === 'on') })}>
+      <h3 className="text-sm font-semibold">{t('workingTime')}</h3>{ivNotSet(value, t)}
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label={t('shiftStart')} htmlFor="wt-s"><Input id="wt-s" name="start" type="time" required defaultValue={value?.shiftStart ?? ''} /></Field>
+        <Field label={t('shiftEnd')} htmlFor="wt-e"><Input id="wt-e" name="end" type="time" required defaultValue={value?.shiftEnd ?? ''} /></Field>
+      </div>
+      <fieldset className="flex flex-wrap gap-3 text-sm"><legend className="text-xs text-muted">{t('weeklyOff')}</legend>
+        {days.map((d) => <label key={d} className="flex items-center gap-1"><input type="checkbox" name={`off${d}`} defaultChecked={value?.weeklyOff.includes(d) ?? false} />{t(`day${d}`)}</label>)}
+      </fieldset>
+    </Shell>
+  );
+}
+
+export function LateRulesForm({ value, meta }: { value: { graceMinutes: number } | null; meta: SettingMeta }) {
+  const t = useTranslations('settings.paymentsDesk');
+  return (
+    <Shell settingKey="hr.lateRules" meta={meta} build={(fd) => ({ graceMinutes: Number(s(fd, 'grace')) })}>
+      <h3 className="text-sm font-semibold">{t('lateRules')}</h3>{ivNotSet(value, t)}
+      <p className="text-xs text-muted">{t('lateRulesHint')}</p>
+      <Field label={t('graceMinutes')} htmlFor="lr-g"><Input id="lr-g" name="grace" inputMode="numeric" required defaultValue={value?.graceMinutes ?? ''} /></Field>
+    </Shell>
+  );
+}
