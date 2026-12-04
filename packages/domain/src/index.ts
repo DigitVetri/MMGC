@@ -49,3 +49,4 @@ export * from './funding-investments';
 export * from './funding-treasury';
 export * from './profit';
 export * from './accounts-payments';
+export * from './accounts-close';

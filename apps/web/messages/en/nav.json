@@ -72,5 +72,6 @@
   "investments": "Investments",
   "treasury": "Treasury",
   "profit": "Profit",
-  "bank": "Bank reconciliation"
+  "bank": "Bank reconciliation",
+  "close": "Daily close"
 }

@@ -414,6 +414,13 @@
       "when": 1796365119411,
       "tag": "0058_stage8_bank_reconciliation",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1796365799688,
+      "tag": "0059_stage8_daily_close",
+      "breakpoints": true
     }
   ]
 }

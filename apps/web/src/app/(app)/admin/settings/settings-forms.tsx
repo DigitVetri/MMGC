@@ -1383,3 +1383,15 @@ export function PaymentsCheckerForm({ value, meta }: { value: { headChecksAboveP
     </Shell>
   );
 }
+
+// Stage 8 · C: up to what amount a counted cash difference may be signed with an explanation.
+export function CashDifferencesForm({ value, meta }: { value: { acceptUpToPaise: string } | null; meta: SettingMeta }) {
+  const t = useTranslations('settings.paymentsDesk');
+  return (
+    <Shell settingKey="cash.differences" meta={meta} build={(fd) => ({ acceptUpToPaise: paise(fd, 'acceptUpTo') })}>
+      <h3 className="text-sm font-semibold">{t('cashDiff')}</h3>{ivNotSet(value, t)}
+      <p className="text-xs text-muted">{t('cashDiffHint')}</p>
+      <Field label={t('acceptUpTo')} htmlFor="cd-a"><Input id="cd-a" name="acceptUpTo" inputMode="decimal" required defaultValue={value ? rupees(value.acceptUpToPaise) : ''} /></Field>
+    </Shell>
+  );
+}

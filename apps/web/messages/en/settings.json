@@ -230,6 +230,9 @@
     "notSet": "Not set yet: any second Accounts person (or the OH) checks every payout.",
     "checker": "Accounts Head checks above",
     "checkerHint": "Payouts above this amount can be checked only by the Accounts Head (an Accounts person marked head of the department).",
-    "headAbove": "Amount (₹)"
+    "headAbove": "Amount (₹)",
+    "cashDiff": "Cash differences at the daily close",
+    "cashDiffHint": "A counted cash difference up to this amount may be signed with an explanation. Above it, or while this is not set, the day cannot be signed until the difference is dealt with.",
+    "acceptUpTo": "Accept with an explanation up to (₹)"
   }
 }

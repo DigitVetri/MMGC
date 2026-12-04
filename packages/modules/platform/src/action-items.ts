@@ -266,6 +266,8 @@ export const ACTION_ITEM_KINDS = {
   'funding.shortfall': { manualDone: true },
   // Stage 8 · A: a payout prepared and unchecked for 1 h (Accounts) / 2 h (OH); closes when checked or cancelled.
   'payout.unchecked': { manualDone: false },
+  // Stage 8 · C: a reopened day to correct and re-sign (Accounts); closes when the day is locked again.
+  'close.reopened': { manualDone: false },
   /** C: a TAKEOVER_LOSS request waits for the MD(s). */
   'takeover.lossToDecide': { manualDone: false },
   /** C: an approved loss is handed to legal recovery (until Stage 6's openRecoveryCaseFromTakeover). */

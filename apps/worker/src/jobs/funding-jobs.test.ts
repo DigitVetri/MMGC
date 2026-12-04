@@ -11,6 +11,7 @@ describe('Stage 7 worker jobs', () => {
       ['ipm-member-statements', '40 7 1,2 * *'],
       ['optimiser-refresh', '45 6 * * *'],
       ['payout-unchecked-watch', '*/15 * * * *'],
+      ['day-close-prepare', '0 18 * * *'],
     ]);
   });
 });

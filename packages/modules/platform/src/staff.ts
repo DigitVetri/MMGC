@@ -281,3 +281,9 @@ export async function resetStaffPasskeys(db: DbOrTx, actor: Actor, staffId: stri
 
 /** Exposed so screens can show which roles need an MD. */
 export const isPrivilegedRole = (r: Role) => PRIVILEGED_ROLES.has(r);
+
+/** Stage 8: the Accounts Head is an Accounts person marked head of the department. */
+export async function isAccountsHead(db: DbOrTx, staffId: string): Promise<boolean> {
+  const rows = await db.execute(sql`SELECT s.is_department_head AS head FROM staff s JOIN staff_roles r ON r.staff_id = s.id AND r.role = 'ACCOUNTS' WHERE s.id = ${staffId}`);
+  return (rows.rows[0] as { head?: boolean } | undefined)?.head === true;
+}
