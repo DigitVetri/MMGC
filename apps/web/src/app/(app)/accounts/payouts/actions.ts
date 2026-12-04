@@ -7,6 +7,7 @@ import {
   BRANCH_CASH, attachPayoutProof, cancelPayout, checkPayout, ensurePayoutCashAccount, generateLoanDocuments, payoutPurposeOfRequest, preparePayout,
 } from '@mmgc/lending';
 import type { ActionState } from '@/lib/action-state';
+import { withFundingShortfall } from '@/server/funding-shortfall';
 import { gatedAction, str, strs } from '@/server/action';
 
 const PATH = '/accounts/payouts';
@@ -19,7 +20,7 @@ export async function preparePayoutAction(_p: ActionState, fd: FormData): Promis
     if (mode === 'CASH' && sourceAccountId === BRANCH_CASH) sourceAccountId = (await ensurePayoutCashAccount(db, u.actor, str(fd, 'requestId'))).id;
     // The purpose is the request type's (registry): LOAN_DISBURSAL, TOPUP, GOLD_PURCHASE or REFUND (Stage 3b).
     const purpose = await payoutPurposeOfRequest(db, str(fd, 'requestId'));
-    await preparePayout(db, u.actor, {
+    await withFundingShortfall(() => preparePayout(db, u.actor, {
       requestId: str(fd, 'requestId'),
       expectedVersion: str(fd, 'expectedVersion'),
       purpose: purpose ?? 'LOAN_DISBURSAL',
@@ -29,7 +30,7 @@ export async function preparePayoutAction(_p: ActionState, fd: FormData): Promis
       proofDocumentId: mode === 'CASH' ? null : str(fd, 'proofDocumentId') || null,
       beneficiaryKycSecretId: mode === 'BANK' ? str(fd, 'beneficiaryKycSecretId') || null : null,
       beneficiaryUpiSecretId: mode === 'UPI' ? str(fd, 'beneficiaryUpiSecretId') || null : null,
-    });
+    }));
     revalidatePath(PATH);
     revalidatePath('/');
     const ref = str(fd, 'ref');

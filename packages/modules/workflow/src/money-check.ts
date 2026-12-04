@@ -66,3 +66,14 @@ export async function assertFundedAtApproval(tx: DbOrTx, actorStaffId: string, r
     requestId: r.id, branchId: r.branchId, amountPaise: r.amountPaise!, availablePaise: a.availablePaise, expiresAt: sql`now() + make_interval(hours => ${EARMARK_HOURS})`, createdBy: actorStaffId,
   });
 }
+
+/**
+ * Stage 7 · G: at payout prepare (3a), a covered request is checked again — its own earmark is set free for it, so it
+ * passes when the approval's earmark still holds; after the earmark expired it competes with everything else.
+ */
+export async function assertFundedAtPrepare(tx: DbOrTx, r: { id: string; type: string; branchId: string }, amountPaise: bigint): Promise<void> {
+  if (!(await fundingCheckCovers(tx, r.type, amountPaise))) return;
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('mmgc.funding-check'))`);
+  const a = await moneyAvailable(tx, r.branchId, r.id);
+  if (a && a.availablePaise < amountPaise) throw new FundingShortError(r.id, r.branchId, amountPaise, a);
+}

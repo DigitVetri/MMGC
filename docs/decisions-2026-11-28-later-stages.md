@@ -248,3 +248,22 @@ Each is a required setting or scheme field with no default (the feature refuses 
 - A due paid in full on its date counts as paid when the dues fall at the calendar month end (two rare configurations) — S-1 / S-2 of the engine report.
 - Penal after the tenure end on overdue interest uses an approximate queue position (rare) — engine deviation 7.
 - A higher rate after the tenure (3.9) needs a scheme field — S-7.
+
+## Open questions for MMGC (Stage 7)
+
+Each is an MD setting with no default (Settings → Funding / Investors / Treasury / Profit). Until it is set, the screen that needs it refuses with a plain message.
+
+- `pledging.enabled`, `pledging.consentRule`, `pledging.capVsCustomerDues`: does MMGC pledge customers' gold onward, with what customer consent, and how much against what the customer owes.
+- `ipm.approvals`, `pledging.approvalLimits`: who approves IPM members and pledges, and up to what amount.
+- `pledging.carriers`, `pledging.moneyRoute`, `pledging.accounting`, `pledging.closingReturn`: who carries gold to the bank, where the loan money lands, how pledges are booked, and how gold comes back when a customer closes.
+- `investors.eligibility`, `investments.terms`, `investments.rates`: who may invest, the interest method and tenures, and the rate card.
+- `investments.approvalLimits`, `investments.payoutApproval`, `investments.signer`: who approves an investment and a payout run, and who signs the receipt.
+- `investments.withdrawal`, `investments.maturity`, `investments.onDeath`, `investments.loanAgainst`: early withdrawal, what happens at maturity, on an investor's death, and loans against an investment.
+- `investments.openingInterestFrom`: for investments running at go-live, interest is counted from the last paid date or from the start.
+- `funding.cashAllowed`: is investor money accepted or paid in cash.
+- `tds.investor`: the CA's TDS rule for investor interest (section, rate, threshold, no-PAN handling).
+- `funding.reserves`: money always kept aside (bank and each branch's cash). The funding check at approval starts only once this is set. To decide: should approvals instead be blocked until it is set?
+- `funding.checkScope`: which approvals besides takeovers the funding check covers, and from which amount.
+- `funding.ownCapital`: the MDs' own money in the business and its yearly cost (used for the average cost of money).
+- `profit.staffCost`: staff cost per loan, by loan type (only a flat amount per loan is built; per hour × time spent is not).
+- `profit.expectedLossTable`: expected loss per LTV risk band (DigitalVetri's suggested values can be filled in, then saved by an MD).

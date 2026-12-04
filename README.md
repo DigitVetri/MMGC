@@ -123,6 +123,17 @@ This compose file is for local / VPS-dev use. It binds web to `127.0.0.1:3200` a
 - **Uploads:** payment proofs, part-release photos, hand-back photos and purchase consent photos are at most 10 MB each — keep the reverse proxy's body limit at least that (see "Aadhaar Secure QR, uploads and the reverse proxy").
 - **Database:** migrations 0024–0029 (after Stage 4's 0020–0023). 0029 (integration) lets an MD set a gold rate and assign an imported loan's scheme alone, lets a DRAFT purchase be cancelled, and adds the AI purpose SCHEME_SUGGEST. Drop and re-migrate any dev database that ran the pre-2-Dec 3b migrations.
 
+## Stage 7: funding, investors, treasury, profit
+
+Before pledging, investments, the funding check and profit run, an MD sets these in Settings (with the advisor / CA). None has a default. The full list, one line each, is in `docs/decisions-2026-11-28-later-stages.md` under "Open questions for MMGC (Stage 7)".
+
+- Pledging: `pledging.*`, `ipm.approvals`.
+- Investors: `investors.eligibility`, `investments.*`, `funding.cashAllowed`, `tds.investor`.
+- Treasury: `funding.reserves` (the funding check starts when this is set), `funding.checkScope`, `funding.ownCapital`.
+- Profit: `profit.staffCost`, `profit.expectedLossTable`.
+
+The funding check runs inside every approval that moves money for takeovers, and for the other types in `funding.checkScope`. It runs again when the payout is prepared. An approval that passes sets its money aside for 24 hours (`funding_earmarks`). One that does not is refused, and the Banker gets a "raise it" item.
+
 ## Production notes
 
 - **Storage:** use AWS S3 with the buckets (`S3_BUCKET_FILES`, `S3_BUCKET_BACKUPS`) pre-provisioned and **versioning enabled**. Leave `S3_ENDPOINT` unset and give the app an IAM identity limited to those buckets.

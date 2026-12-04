@@ -9,7 +9,7 @@ import { createTestDb, type TestDb } from '@mmgc/db/testing';
 import { ensureAccount, post } from '@mmgc/ledger';
 import { ForbiddenError, updateSetting } from '@mmgc/platform';
 import { makeStaff, seedBranch, type TestStaff } from '@mmgc/platform/testing';
-import { FundingShortError, assertFundedAtApproval, moneyAvailable } from '@mmgc/workflow';
+import { FundingShortError, assertFundedAtApproval, assertFundedAtPrepare, moneyAvailable } from '@mmgc/workflow';
 import { raiseFundingShortfall, treasuryView } from './index';
 
 let t: TestDb;
@@ -83,6 +83,9 @@ describe('Stage 7 · E — funding check and treasury', () => {
 
     const v = await treasuryView(t.db, md.actor);
     expect(v.available).toMatchObject({ reservesPaise: rupees(100000), earmarkedPaise: rupees(400000), availablePaise: rupees(0) });
+    // G: at payout prepare the approved request's own earmark is freed for it; the refused one is still short.
+    await t.db.transaction((tx) => assertFundedAtPrepare(tx, a, a.amountPaise));
+    await expect(t.db.transaction((tx) => assertFundedAtPrepare(tx, b, b.amountPaise))).rejects.toBeInstanceOf(FundingShortError);
   });
 
   it('checks other request types only when funding.checkScope covers them, from its amount up', async () => {
