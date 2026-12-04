@@ -5,7 +5,7 @@ import {
   handoverAlertSettingSchema, insuranceCheckSettingSchema, ltvBandsSchemaV2, ltvBasisSchema, ltvScopeSchema, riskOperationsSchema, RISK_OPERATIONS_DV, collectionListSchema, COLLECTION_LIST_DV, collectionOutcomesSchema, COLLECTION_OUTCOMES_DV, collectionPromisesSchema, COLLECTION_PROMISES_DV, remindersScheduleSchema, REMINDERS_SCHEDULE_DV, waiverLimitsSchema, waiverApprovalsSchema, waiverValiditySchema, WAIVER_VALIDITY_DV,
   recoveryProcessSchema, recoveryOpeningSchema, recoverySaleApprovalSchema, recoverySaleRulesSchema, recoveryProceedsOrderSchema, recoveryAfterSaleSchema, recoveryNoticeDeliverySchema, recoveryValuationSchema, pledgingEnabledSchema, ipmApprovalsSchema,
   pledgingConsentRuleSchema, pledgingCapVsDuesSchema, pledgingApprovalLimitsSchema, pledgingCarriersSchema, pledgingMoneyRouteSchema, pledgingAccountingSchema, pledgingClosingReturnSchema, pledgingRemindersSchema, pledgingOperationsSchema, PLEDGING_OPERATIONS_DEFAULT, optimiserRulesSchema, OPTIMISER_RULES_DEFAULT,
-  investorsEligibilitySchema, investmentTermsSchema, investmentRatesSchema, investmentApprovalSchema, investmentPayoutApprovalSchema, fundingCashAllowedSchema, investmentSignerSchema, investmentWithdrawalSchema, investmentMaturitySchema, investmentOnDeathSchema, openingInterestFromSchema, investmentLoanAgainstSchema, investmentNoticesSchema, INVESTMENT_NOTICES_DEFAULT, tdsInvestorSchema, fundingReservesSchema, fundingCheckScopeSchema, fundingOwnCapitalSchema, profitStaffCostSchema, profitExpectedLossSchema, paymentsCheckerThresholdsSchema, cashDifferencesSchema, expensesApprovalsSchema, adjustmentApprovalsSchema, tdsPaymentsSchema, complianceFlagRulesSchema, kycRefreshSchema, COMPLIANCE_FLAG_RULES_DEFAULT, PLEDGING_REMINDERS_DEFAULT,
+  investorsEligibilitySchema, investmentTermsSchema, investmentRatesSchema, investmentApprovalSchema, investmentPayoutApprovalSchema, fundingCashAllowedSchema, investmentSignerSchema, investmentWithdrawalSchema, investmentMaturitySchema, investmentOnDeathSchema, openingInterestFromSchema, investmentLoanAgainstSchema, investmentNoticesSchema, INVESTMENT_NOTICES_DEFAULT, tdsInvestorSchema, fundingReservesSchema, fundingCheckScopeSchema, fundingOwnCapitalSchema, profitStaffCostSchema, profitExpectedLossSchema, paymentsCheckerThresholdsSchema, cashDifferencesSchema, expensesApprovalsSchema, adjustmentApprovalsSchema, tdsPaymentsSchema, complianceFlagRulesSchema, kycRefreshSchema, tallyExportSchema, COMPLIANCE_FLAG_RULES_DEFAULT, PLEDGING_REMINDERS_DEFAULT,
   marginCallTriggerSchema, marginCallCureSchema, marginCallTermsSchema, marginCallNoticeApprovalSchema, MARGIN_CALL_NOTICE_APPROVAL_DV, openingLotsSettingSchema, positivePaiseString as positivePaise,
   runnerLocationSettingSchema, syncConflictSettingSchema, transitAlertSettingSchema, unfreezeSettingSchema, weightToleranceSettingSchema,
   backdateSettingSchema, dailyReportTimeSettingSchema, insuranceReminderDaysSettingSchema, interestRecognitionSettingSchema,
@@ -144,6 +144,7 @@ export const SETTINGS = {
   /** Stage 8 · A: above this amount only the Accounts Head checks a payout (unset: any second Accounts person). */
   'expenses.approvals': required(expensesApprovalsSchema, 'An MD must set who approves expenses up to which amount, in Settings.'),
   'accounts.adjustmentApprovals': required(adjustmentApprovalsSchema, 'An MD must set above which amount a transfer, adjustment or journal also needs the OH, in Settings.'),
+  'tally.export': required(tallyExportSchema, 'An MD must set the Tally company name (as the CA gives it), in Settings.'),
   'kyc.refresh': required(kycRefreshSchema, 'An MD must set how often each risk level\'s KYC is refreshed, in Settings.'),
   'tds.payments': required(tdsPaymentsSchema, 'The CA must set the TDS sections and rates for vendor payments, in Settings.'),
   // Stage 8 · E: repeated cash just under the limit (DigitalVetri default, DV 8.227).
@@ -504,7 +505,7 @@ export const STAGE7_REQUIRED_SETTING_KEYS = [
   'profit.staffCost', 'profit.expectedLossTable',
 ] as const satisfies readonly (keyof typeof SETTINGS)[];
 /** Stage 8: required settings (accounts, daily close and compliance). */
-export const STAGE8_REQUIRED_SETTING_KEYS = ['payments.checkerThresholds', 'cash.differences', 'expenses.approvals', 'accounts.adjustmentApprovals', 'tds.payments', 'kyc.refresh'] as const satisfies readonly (keyof typeof SETTINGS)[];
+export const STAGE8_REQUIRED_SETTING_KEYS = ['payments.checkerThresholds', 'cash.differences', 'expenses.approvals', 'accounts.adjustmentApprovals', 'tds.payments', 'kyc.refresh', 'tally.export'] as const satisfies readonly (keyof typeof SETTINGS)[];
 /** Stage 6: DigitalVetri defaults (seeded through def — editable, move no money). */
 export const STAGE6_DV_SETTING_KEYS = ['risk.operations', 'collection.list', 'collection.outcomes', 'collection.promises', 'reminders.schedule', 'waivers.validityDays', 'marginCall.noticeApproval'] as const satisfies readonly (keyof typeof SETTINGS)[];
 /** Stage 3b: operational placeholders (defaults until MMGC sets them; listed in the contract report). */

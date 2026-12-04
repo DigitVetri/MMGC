@@ -442,6 +442,13 @@
       "when": 1796367530144,
       "tag": "0062_stage8_rekyc_deceased",
       "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1796368104753,
+      "tag": "0063_stage8_tally_map",
+      "breakpoints": true
     }
   ]
 }

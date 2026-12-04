@@ -30,14 +30,14 @@ describe('navFor', () => {
   it('an MD sees business settings and gold rates', () => {
     expect(keys(['MD'])).toEqual([
       'myActions', 'search', 'customers', 'loans', 'approvals', 'complaints', 'emiOverdue', 'profit', 'treasury', 'ipmMembers', 'institutions', 'pledges', 'investors', 'investments', 'custody', 'custodyLots', 'custodyTransit',
-      'goldPosition', 'custodyAudits', 'custodyLocations', 'insurance', 'goldRates', 'stock', 'policiesReport', 'policies', 'importedLoans', 'referrals', 'ledger', 'bank', 'close', 'expenses', 'journals', 'tds', 'complianceFlags', 'rekyc', 'auditPack', 'staff',
+      'goldPosition', 'custodyAudits', 'custodyLocations', 'insurance', 'goldRates', 'stock', 'policiesReport', 'policies', 'importedLoans', 'referrals', 'ledger', 'bank', 'close', 'expenses', 'journals', 'tds', 'complianceFlags', 'statements', 'tallyExport', 'rekyc', 'auditPack', 'staff',
       'org', 'schemes', 'workflow', 'templates', 'settings', 'import', 'audit',
     ]);
   });
   it('Stage 3a: accounts prepare/check payouts and see the ledger; appraisers see their queue, loans and approvals', () => {
     expect(keys(['ACCOUNTS'])).toEqual([
       'myActions', 'search', 'customers', 'loans', 'approvals', 'payouts', 'payments', 'emiOverdue', 'treasury', 'ipmMembers', 'institutions', 'pledges', 'investors', 'investments', 'custody', 'custodyLots',
-      'custodyTransit', 'goldPosition', 'insurance', 'goldRates', 'stock', 'ledger', 'bank', 'close', 'expenses', 'journals', 'tds', 'rekyc', 'auditPack',
+      'custodyTransit', 'goldPosition', 'insurance', 'goldRates', 'stock', 'ledger', 'bank', 'close', 'expenses', 'journals', 'tds', 'statements', 'tallyExport', 'rekyc', 'auditPack',
     ]);
     expect(keys(['APPRAISER'])).toEqual(['myActions', 'search', 'customers', 'loans', 'appraisals', 'approvals', 'emiOverdue', 'custody', 'custodyLots']);
   });

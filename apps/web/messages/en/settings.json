@@ -258,6 +258,9 @@
     "rekycHint": "Months after the last KYC each risk level is due again; Compliance is reminded 30 days before. While not set, no risk level can be given.",
     "rekyc_low": "Low risk (months)",
     "rekyc_medium": "Medium risk (months)",
-    "rekyc_high": "High risk (months)"
+    "rekyc_high": "High risk (months)",
+    "tally": "Tally export",
+    "tallyHint": "The company name exactly as in Tally (the CA gives it). While not set, no export.",
+    "tallyCompany": "Tally company name"
   }
 }

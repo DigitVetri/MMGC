@@ -1487,3 +1487,15 @@ export function KycRefreshForm({ value, meta }: { value: { monthsByRisk: { LOW: 
     </Shell>
   );
 }
+
+// Stage 8 · G: the Tally company the vouchers import into (as the CA gives it).
+export function TallyExportForm({ value, meta }: { value: { companyName: string } | null; meta: SettingMeta }) {
+  const t = useTranslations('settings.paymentsDesk');
+  return (
+    <Shell settingKey="tally.export" meta={meta} build={(fd) => ({ companyName: s(fd, 'companyName') })}>
+      <h3 className="text-sm font-semibold">{t('tally')}</h3>{ivNotSet(value, t)}
+      <p className="text-xs text-muted">{t('tallyHint')}</p>
+      <Field label={t('tallyCompany')} htmlFor="tx-c"><Input id="tx-c" name="companyName" required maxLength={120} defaultValue={value?.companyName ?? ''} /></Field>
+    </Shell>
+  );
+}

@@ -79,5 +79,7 @@
   "tds": "TDS register",
   "complianceFlags": "Unusual patterns",
   "rekyc": "Re-KYC & deceased",
-  "auditPack": "Audit pack"
+  "auditPack": "Audit pack",
+  "tallyExport": "Tally export",
+  "statements": "Statements"
 }
