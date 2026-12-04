@@ -2,7 +2,8 @@
   "title": "Payouts",
   "subtitle": "Prepare a payout, or check one a colleague prepared.",
   "actionItems": {
-    "loanDocumentsFailed": "Loan {loan}: its agreement, appraisal slip and receipt could not be generated ({attempts} tries, ref {ref}). Open the loan and generate them again; tell IT if it keeps failing."
+    "loanDocumentsFailed": "Loan {loan}: its agreement, appraisal slip and receipt could not be generated ({attempts} tries, ref {ref}). Open the loan and generate them again; tell IT if it keeps failing.",
+    "unchecked": "A payout of {amount} has waited {minutes} minutes to be checked"
   },
   "twoPersonRule": "Two people release every payout: one Accounts person prepares it, a different person checks it. Checking books the loan.",
   "waitingTitle": "Waiting",

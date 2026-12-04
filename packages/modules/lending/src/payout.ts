@@ -22,6 +22,7 @@ import { completePayout, payoutAmountPreview, payoutTermsFor, type PayoutAmountP
 import { checkPhotoSize, stripPhotoMetadata } from './photo-image';
 import type { FundingCheck, PayoutRow } from './types-3a';
 import type { PayoutCompletion } from './types-3b';
+import { assertCheckerAllowed, closePayoutUncheckedItems } from './payout-thresholds';
 
 /** Stage 3b: the request types whose chains pay out (registry payoutPurpose). */
 const PAYOUT_REQUEST_TYPES = REQUEST_TYPES.filter((t) => REQUEST_TYPE_REGISTRY[t].payoutPurpose !== null);
@@ -328,6 +329,8 @@ export async function checkPayout(db: DbOrTx, actor: Actor, input: unknown): Pro
         'The customer’s UPI id changed after this payout was prepared. Cancel the payout and prepare it again.');
     }
     await assertCashAllowed(tx, p.amountPaise, p.mode);
+    // Stage 8 · A: above payments.checkerThresholds only the Accounts Head checks.
+    await assertCheckerAllowed(tx, actor, p.amountPaise);
     // Stage 5 (PO v6 stage5 Q1): an account marked unavailable after preparing is refused at the check too (DB repeats it).
     const [src] = await tx.select().from(ledgerAccounts).where(eq(ledgerAccounts.id, p.sourceAccountId));
     if (src) assertSourceAvailable(src);
@@ -343,6 +346,7 @@ export async function checkPayout(db: DbOrTx, actor: Actor, input: unknown): Pro
       .set({ status: 'PAID', checkedBy: actor.staffId, checkedAt: new Date(), loanId: done.loanId ?? p.loanId, ledgerTransactionId: done.ledgerTransactionId, version: p.version + 1 })
       .where(and(eq(payouts.id, p.id), eq(payouts.version, p.version)));
     await completePayoutStep(tx, actor, { requestId: r.id, expectedVersion: r.version, kind: 'PAYOUT_CHECK' });
+    await closePayoutUncheckedItems(tx, p.id);
     await recordAudit(tx, {
       actorStaffId: actor.staffId, action: 'payout.checked', entityType: 'payout', entityId: p.id,
       after: {
@@ -420,6 +424,7 @@ export async function cancelPayout(db: DbOrTx, actor: Actor, input: unknown): Pr
       .update(payouts)
       .set({ status: 'CANCELLED', cancelledBy: actor.staffId, cancelledAt: new Date(), cancelReason: v.reason, version: p.version + 1 })
       .where(eq(payouts.id, p.id));
+    await closePayoutUncheckedItems(tx, p.id);
     const r = await lockRequest(tx, p.requestId);
     if (r && r.status === 'PENDING') {
       // D-1 (controller decision): the request starts a NEW ROUND at its PAYOUT_PREPARE step, so the next prepare and

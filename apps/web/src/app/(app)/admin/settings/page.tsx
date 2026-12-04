@@ -8,7 +8,7 @@ import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
 import {
   ApprovalLimitsForm, CashLimitsForm, CompanyForm, CustomerLimitsForm, DefaultLanguageForm, FlaggedLoanPolicyForm, ImportRetentionForm,
-  LoanSeriesForm, LtvBandsForm, PuritiesForm, RiskBasisForm, RiskOperationsForm, RiskScopeForm, CollectionListForm, CollectionOutcomesForm, CollectionPromisesForm, RemindersScheduleForm, WaiverApprovalsForm, PledgingEnabledForm, IpmApprovalsForm, PledgeAccountingForm, PledgeApprovalLimitsForm, PledgeCapForm, PledgeCarriersForm, PledgeClosingReturnForm, PledgeConsentForm, PledgeMoneyRouteForm, PledgeRemindersForm, PledgeOperationsForm, OptimiserRulesForm, InvestorsEligibilityForm, InvestmentTermsForm, InvestmentRatesForm, InvestmentApprovalForm, InvestmentPayoutApprovalForm, FundingCashForm, InvestmentSignerForm, InvestmentWithdrawalForm, InvestmentMaturityForm, InvestmentOnDeathForm, OpeningInterestFromForm, LoanAgainstForm, TdsInvestorForm, InvestmentNoticesForm, FundingReservesForm, FundingCheckScopeForm, FundingOwnCapitalForm, ProfitStaffCostForm, ProfitLossTableForm, WaiverLimitsForm, WaiverValidityForm, MarginCallCureForm, MarginCallNoticeApprovalForm, MarginCallTermsForm, MarginCallTriggerForm, RecoveryNoticeDeliveryForm, RecoveryOpeningForm, RecoveryProcessForm, RecoveryValuationForm as RecoveryValuationSettingForm, RecoverySaleApprovalForm, RecoverySaleRulesForm, RecoveryProceedsOrderForm, RecoveryAfterSaleForm, SlaForm, TemplatesForm, UploaderMayVerifyForm,
+  LoanSeriesForm, LtvBandsForm, PuritiesForm, RiskBasisForm, RiskOperationsForm, RiskScopeForm, CollectionListForm, CollectionOutcomesForm, CollectionPromisesForm, RemindersScheduleForm, WaiverApprovalsForm, PledgingEnabledForm, IpmApprovalsForm, PledgeAccountingForm, PledgeApprovalLimitsForm, PledgeCapForm, PledgeCarriersForm, PledgeClosingReturnForm, PledgeConsentForm, PledgeMoneyRouteForm, PledgeRemindersForm, PledgeOperationsForm, OptimiserRulesForm, InvestorsEligibilityForm, InvestmentTermsForm, InvestmentRatesForm, InvestmentApprovalForm, InvestmentPayoutApprovalForm, FundingCashForm, InvestmentSignerForm, InvestmentWithdrawalForm, InvestmentMaturityForm, InvestmentOnDeathForm, OpeningInterestFromForm, LoanAgainstForm, TdsInvestorForm, InvestmentNoticesForm, FundingReservesForm, FundingCheckScopeForm, FundingOwnCapitalForm, ProfitStaffCostForm, ProfitLossTableForm, PaymentsCheckerForm, WaiverLimitsForm, WaiverValidityForm, MarginCallCureForm, MarginCallNoticeApprovalForm, MarginCallTermsForm, MarginCallTriggerForm, RecoveryNoticeDeliveryForm, RecoveryOpeningForm, RecoveryProcessForm, RecoveryValuationForm as RecoveryValuationSettingForm, RecoverySaleApprovalForm, RecoverySaleRulesForm, RecoveryProceedsOrderForm, RecoveryAfterSaleForm, SlaForm, TemplatesForm, UploaderMayVerifyForm,
 } from './settings-forms';
 import { CustodyAuditSettings } from './custody/audit-settings';
 import { CustodyHandoverSettings } from './custody/handover-settings';
@@ -37,6 +37,7 @@ export default async function SettingsPage() {
   const tiv = await getTranslations('investors.settings');
   const ttr = await getTranslations('settings.treasury');
   const tpr = await getTranslations('settings.profit');
+  const tpd = await getTranslations('settings.paymentsDesk');
   const trt = await getTranslations('workflow.requestTypes');
   const tmc = await getTranslations('marginCalls.settings');
   const trc = await getTranslations('recovery.settings');
@@ -109,6 +110,11 @@ export default async function SettingsPage() {
           <>
             <ProfitStaffCostForm {...get('profit.staffCost')} />
             <ProfitLossTableForm {...get('profit.expectedLossTable')} bandLabels={(get('ltv.bands').value as { labels?: string[] } | null)?.labels ?? []} />
+          </>
+        ))}
+        {section(tpd('title'), tpd('desc'), (
+          <>
+            <PaymentsCheckerForm {...get('payments.checkerThresholds')} />
           </>
         ))}
       </div>

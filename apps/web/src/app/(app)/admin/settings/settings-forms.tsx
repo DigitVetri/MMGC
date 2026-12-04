@@ -1371,3 +1371,15 @@ export function ProfitLossTableForm({ value, meta, bandLabels }: { value: { bpsB
     </Shell>
   );
 }
+
+// Stage 8 · A: from which amount only the Accounts Head checks a payout.
+export function PaymentsCheckerForm({ value, meta }: { value: { headChecksAbovePaise: string } | null; meta: SettingMeta }) {
+  const t = useTranslations('settings.paymentsDesk');
+  return (
+    <Shell settingKey="payments.checkerThresholds" meta={meta} build={(fd) => ({ headChecksAbovePaise: paise(fd, 'headAbove') })}>
+      <h3 className="text-sm font-semibold">{t('checker')}</h3>{ivNotSet(value, t)}
+      <p className="text-xs text-muted">{t('checkerHint')}</p>
+      <Field label={t('headAbove')} htmlFor="pd-h"><Input id="pd-h" name="headAbove" inputMode="decimal" required defaultValue={value ? rupees(value.headChecksAbovePaise) : ''} /></Field>
+    </Shell>
+  );
+}

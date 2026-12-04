@@ -5,7 +5,7 @@ import {
   handoverAlertSettingSchema, insuranceCheckSettingSchema, ltvBandsSchemaV2, ltvBasisSchema, ltvScopeSchema, riskOperationsSchema, RISK_OPERATIONS_DV, collectionListSchema, COLLECTION_LIST_DV, collectionOutcomesSchema, COLLECTION_OUTCOMES_DV, collectionPromisesSchema, COLLECTION_PROMISES_DV, remindersScheduleSchema, REMINDERS_SCHEDULE_DV, waiverLimitsSchema, waiverApprovalsSchema, waiverValiditySchema, WAIVER_VALIDITY_DV,
   recoveryProcessSchema, recoveryOpeningSchema, recoverySaleApprovalSchema, recoverySaleRulesSchema, recoveryProceedsOrderSchema, recoveryAfterSaleSchema, recoveryNoticeDeliverySchema, recoveryValuationSchema, pledgingEnabledSchema, ipmApprovalsSchema,
   pledgingConsentRuleSchema, pledgingCapVsDuesSchema, pledgingApprovalLimitsSchema, pledgingCarriersSchema, pledgingMoneyRouteSchema, pledgingAccountingSchema, pledgingClosingReturnSchema, pledgingRemindersSchema, pledgingOperationsSchema, PLEDGING_OPERATIONS_DEFAULT, optimiserRulesSchema, OPTIMISER_RULES_DEFAULT,
-  investorsEligibilitySchema, investmentTermsSchema, investmentRatesSchema, investmentApprovalSchema, investmentPayoutApprovalSchema, fundingCashAllowedSchema, investmentSignerSchema, investmentWithdrawalSchema, investmentMaturitySchema, investmentOnDeathSchema, openingInterestFromSchema, investmentLoanAgainstSchema, investmentNoticesSchema, INVESTMENT_NOTICES_DEFAULT, tdsInvestorSchema, fundingReservesSchema, fundingCheckScopeSchema, fundingOwnCapitalSchema, profitStaffCostSchema, profitExpectedLossSchema, PLEDGING_REMINDERS_DEFAULT,
+  investorsEligibilitySchema, investmentTermsSchema, investmentRatesSchema, investmentApprovalSchema, investmentPayoutApprovalSchema, fundingCashAllowedSchema, investmentSignerSchema, investmentWithdrawalSchema, investmentMaturitySchema, investmentOnDeathSchema, openingInterestFromSchema, investmentLoanAgainstSchema, investmentNoticesSchema, INVESTMENT_NOTICES_DEFAULT, tdsInvestorSchema, fundingReservesSchema, fundingCheckScopeSchema, fundingOwnCapitalSchema, profitStaffCostSchema, profitExpectedLossSchema, paymentsCheckerThresholdsSchema, PLEDGING_REMINDERS_DEFAULT,
   marginCallTriggerSchema, marginCallCureSchema, marginCallTermsSchema, marginCallNoticeApprovalSchema, MARGIN_CALL_NOTICE_APPROVAL_DV, openingLotsSettingSchema, positivePaiseString as positivePaise,
   runnerLocationSettingSchema, syncConflictSettingSchema, transitAlertSettingSchema, unfreezeSettingSchema, weightToleranceSettingSchema,
   backdateSettingSchema, dailyReportTimeSettingSchema, insuranceReminderDaysSettingSchema, interestRecognitionSettingSchema,
@@ -141,6 +141,8 @@ export const SETTINGS = {
   /** Stage 7 · F: profit per loan — staff cost and the expected-loss table (MD-set; unset = that term "not set"). */
   'profit.staffCost': required(profitStaffCostSchema, 'An MD must set the staff cost per loan in Settings before profit is complete.'),
   'profit.expectedLossTable': required(profitExpectedLossSchema, 'An MD must set the expected-loss table in Settings before profit is complete.'),
+  /** Stage 8 · A: above this amount only the Accounts Head checks a payout (unset: any second Accounts person). */
+  'payments.checkerThresholds': required(paymentsCheckerThresholdsSchema, 'An MD must set from which amount the Accounts Head checks payouts, in Settings.'),
   /** Stage 7 · D: holiday shift, maturity flags, statements (DV 7.188, 7.201, 7.202, 7.232–7.236 defaults). */
   'investments.notices': def(investmentNoticesSchema, INVESTMENT_NOTICES_DEFAULT),
   /**
@@ -494,6 +496,8 @@ export const STAGE7_REQUIRED_SETTING_KEYS = [
   'funding.reserves', 'funding.checkScope', 'funding.ownCapital',
   'profit.staffCost', 'profit.expectedLossTable',
 ] as const satisfies readonly (keyof typeof SETTINGS)[];
+/** Stage 8: required settings (accounts, daily close and compliance). */
+export const STAGE8_REQUIRED_SETTING_KEYS = ['payments.checkerThresholds'] as const satisfies readonly (keyof typeof SETTINGS)[];
 /** Stage 6: DigitalVetri defaults (seeded through def — editable, move no money). */
 export const STAGE6_DV_SETTING_KEYS = ['risk.operations', 'collection.list', 'collection.outcomes', 'collection.promises', 'reminders.schedule', 'waivers.validityDays', 'marginCall.noticeApproval'] as const satisfies readonly (keyof typeof SETTINGS)[];
 /** Stage 3b: operational placeholders (defaults until MMGC sets them; listed in the contract report). */

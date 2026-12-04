@@ -223,5 +223,13 @@
     "lossBand": "{band} (%)",
     "bandsFirst": "Set the LTV risk bands first; the table has one value per band.",
     "suggested": "Start from DigitalVetri's suggested values"
+  },
+  "paymentsDesk": {
+    "title": "Payments desk",
+    "desc": "PDF §13.1: every payout is prepared by one person and checked by another; larger ones by the Accounts Head.",
+    "notSet": "Not set yet: any second Accounts person (or the OH) checks every payout.",
+    "checker": "Accounts Head checks above",
+    "checkerHint": "Payouts above this amount can be checked only by the Accounts Head (an Accounts person marked head of the department).",
+    "headAbove": "Amount (₹)"
   }
 }
