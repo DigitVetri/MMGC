@@ -58,6 +58,7 @@ function choiceFrom(fd: FormData) {
     schemeChoiceReason: str(fd, 'schemeChoiceReason') || null,
     amountPaise: paiseFrom(fd),
     checklist: json(fd, 'checklist'),
+    copilotReason: str(fd, 'copilotReason') || null,
   };
 }
 

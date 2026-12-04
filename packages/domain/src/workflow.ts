@@ -1,3 +1,4 @@
+import { copilotDataSchema } from './ai-copilot';
 import { FLAGGED_LOAN_RISK_FLAGS } from './customer';
 import { z } from 'zod';
 import { ROLES } from './org';
@@ -218,6 +219,8 @@ export const goldLoanRequestDataSchema = z
     riskFlagsWarned: z.array(z.enum(FLAGGED_LOAN_RISK_FLAGS)).min(1).optional(),
     /** Stage 10 · B: uncleared document mismatches shown under kyc.mismatchAction = WARN_ONLY. */
     documentMismatches: z.array(z.string().max(60)).min(1).max(20).optional(),
+    /** Stage 10 · C: what the case copilot found at submit and the reason given to go ahead with its warnings. */
+    copilot: copilotDataSchema.optional(),
   })
   .strict();
 export type GoldLoanRequestData = z.infer<typeof goldLoanRequestDataSchema>;

@@ -365,6 +365,10 @@ export function ChoiceSteps({
                   )}
                 </Alert>
               )}
+              {/* Stage 10 · C: the case copilot checks at submit; its warnings go ahead only with a reason. */}
+              <Field label={t('review.copilotReason')} htmlFor="copilot-reason" hint={t('review.copilotHint')} error={serverErrors.copilotReason}>
+                <Textarea id="copilot-reason" name="copilotReason" maxLength={500} rows={2} />
+              </Field>
               <p className="text-sm text-muted">{t(mode.kind === 'submit' ? 'review.whatNext' : 'review.whatNextResubmit')}</p>
               {reviewProblems.length === 0 || state.status === 'error' ? (
                 <ConfirmButton

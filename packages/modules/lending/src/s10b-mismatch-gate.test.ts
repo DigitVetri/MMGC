@@ -33,8 +33,11 @@ describe('Stage 10 · B — mismatch gate at submit', () => {
     await updateSetting(db, md.actor, 'kyc.mismatchAction', { mode: 'BLOCK_UNTIL_CLEARED' });
     await expect(submitGoldLoanRequest(db, ops.actor, { appraisalId: await appraise(), ...choice })).rejects.toBeInstanceOf(ConflictError);
     await updateSetting(db, md.actor, 'kyc.mismatchAction', { mode: 'WARN_ONLY' });
-    const r = await submitGoldLoanRequest(db, ops.actor, { appraisalId: await appraise(), ...choice });
+    const id = await appraise();
+    await expect(submitGoldLoanRequest(db, ops.actor, { appraisalId: id, ...choice })).rejects.toThrow(/Documents do not match: NAME:PAN/); // Stage 10 · C
+    const r = await submitGoldLoanRequest(db, ops.actor, { appraisalId: id, ...choice, copilotReason: 'Nickname on PAN, checked' });
     const [row] = await db.select().from(requests).where(eq(requests.id, r.requestId));
     expect(goldLoanRequestDataSchema.parse(row!.data).documentMismatches).toEqual(['NAME:PAN']);
+    expect(goldLoanRequestDataSchema.parse(row!.data).copilot).toEqual({ findings: [expect.objectContaining({ code: 'DOCUMENT_MISMATCH', level: 'WARN' })], reason: 'Nickname on PAN, checked' });
   });
 });
