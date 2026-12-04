@@ -174,7 +174,9 @@
     "whatNextResubmit": "The request goes back to the approval chain with these details.",
     "submit": "Submit for approval",
     "resubmit": "Send again for approval",
-    "confirm": "Yes, submit for {amount}"
+    "confirm": "Yes, submit for {amount}",
+    "copilotReason": "Reason to go ahead (only if the check asks)",
+    "copilotHint": "Before submitting, the case check looks at loan-to-value, unusual amounts, recent loans, other overdue loans and documents. If it warns, say why the case is still right."
   },
   "status": {
     "title": "Gold loan request",

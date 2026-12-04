@@ -14,6 +14,7 @@ import {
   parseInput, recordAudit, type Actor,
 } from '@mmgc/platform';
 import { assertMismatchGate } from '@mmgc/kyc';
+import { copilotGate, copilotReview } from './copilot';
 import { NO_FINAL_AGREEMENT_MESSAGE, agreementForBooking } from '@mmgc/pdf';
 import { assertFlaggedLoanPolicy } from './flagged';
 import { cancelRequest, closeRequest, raiseRequest, resubmitRequest, requestCustomerId } from '@mmgc/workflow';
@@ -36,6 +37,8 @@ const choiceInput = z.object({
   schemeChoiceReason: z.string().trim().max(500, 'Keep the reason under 500 characters').nullish(),
   amountPaise: positivePaiseString,
   checklist: z.array(checklistItemInput).max(60),
+  /** Stage 10 · C: the reason to go ahead with the case copilot's warnings. */
+  copilotReason: z.string().trim().max(500).nullish(),
 });
 const submitInput = choiceInput.extend({ appraisalId: uuid('an appraisal') }).strict();
 const resubmitInput = choiceInput.extend({
@@ -327,7 +330,9 @@ export async function submitGoldLoanRequest(db: DbOrTx, actor: Actor, input: unk
     await assertRatesCurrent(tx, a, todayIST());
     const warned = await assertFlaggedLoanPolicy(tx, a.customerId);
     const gate = await assertMismatchGate(tx, a.customerId); // Stage 10 · B: per kyc.mismatchAction
-    const data = { ...(await buildRequestData(tx, a, v)), ...(warned.length ? { riskFlagsWarned: warned } : {}), ...(gate.warning ? { documentMismatches: gate.warning } : {}) };
+    const base = await buildRequestData(tx, a, v);
+    const copilot = copilotGate(await copilotReview(tx, { customerId: a.customerId, eligibility: a.eligibility, schemeId: v.schemeId, schemeVersion: v.schemeVersion, amountPaise: v.amountPaise, mismatches: gate.warning }), v.copilotReason);
+    const data = { ...base, ...(warned.length ? { riskFlagsWarned: warned } : {}), ...(gate.warning ? { documentMismatches: gate.warning } : {}), ...(copilot ? { copilot } : {}) };
     await assertBookingSetUp(tx, data.concernId, a.customerId);
     await tx.update(appraisals).set({ status: 'USED', version: sql`${appraisals.version} + 1` }).where(eq(appraisals.id, a.id));
     // Final review M1: the appraiser's hand-back ("continue the gold loan") is done once the appraisal is used. Re-check m1:
@@ -396,7 +401,12 @@ export async function resubmitGoldLoanRequest(db: DbOrTx, actor: Actor, input: u
   }
   await assertRatesCurrent(db, a, todayIST());
   const warned = await assertFlaggedLoanPolicy(db, requestCustomerId(r));
-  const data = { ...(await buildRequestData(db, a, v)), ...(warned.length ? { riskFlagsWarned: warned } : {}) };
+  const gate = await assertMismatchGate(db, requestCustomerId(r)); // Stage 10 · B
+  const base = await buildRequestData(db, a, v);
+  const copilot = copilotGate(await copilotReview(db, {
+    customerId: requestCustomerId(r), eligibility: a.eligibility, schemeId: v.schemeId, schemeVersion: v.schemeVersion, amountPaise: v.amountPaise, mismatches: gate.warning, excludeRequestId: r.id,
+  }), v.copilotReason); // Stage 10 · C
+  const data = { ...base, ...(warned.length ? { riskFlagsWarned: warned } : {}), ...(gate.warning ? { documentMismatches: gate.warning } : {}), ...(copilot ? { copilot } : {}) };
   await assertBookingSetUp(db, data.concernId, requestCustomerId(r));
   await resubmitRequest(db, actor, {
     requestId: r.id, expectedVersion: v.expectedVersion, data, amountPaise: data.amountPaise,

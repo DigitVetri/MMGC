@@ -173,7 +173,10 @@
       "IMPORTED_UNCHECKED": "imported record not yet checked by Compliance"
     },
     "valuedAboveTest": "Valued above the tested purity — check these jewels: {lines}.",
-    "valuedAboveTestLine": "line {line} ({description}) valued at {valued}, tested {tested}"
+    "valuedAboveTestLine": "line {line} ({description}) valued at {valued}, tested {tested}",
+    "copilot": "Case check at submit",
+    "copilotReason": "Reason given: {reason}",
+    "documentMismatches": "Documents do not match and are not cleared yet: {codes}"
   },
   "decide": {
     "title": "Your decision",

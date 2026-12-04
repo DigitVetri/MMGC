@@ -79,6 +79,14 @@ async function GoldLoanSummary({ data, appraisalId, actor }: { data: unknown; ap
   );
   return (
     <div className="space-y-2">
+    {d.copilot && d.copilot.findings.length > 0 && (
+      <Alert tone="warn">
+        <p className="font-medium">{t('copilot')}</p>
+        <ul className="mt-1 list-disc pl-5">{d.copilot.findings.map((f) => <li key={f.code}>{f.text}</li>)}</ul>
+        {d.copilot.reason && <p className="mt-1">{t('copilotReason', { reason: d.copilot.reason })}</p>}
+      </Alert>
+    )}
+    {d.documentMismatches && <Alert tone="warn">{t('documentMismatches', { codes: d.documentMismatches.join(', ') })}</Alert>}
     {d.riskFlagsWarned && (
       <Alert tone="warn">{t('flaggedWarned', { flags: d.riskFlagsWarned.map((f) => t(`flags.${f}`)).join(', ') })}</Alert>
     )}
