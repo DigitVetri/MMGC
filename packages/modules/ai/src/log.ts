@@ -1,7 +1,7 @@
 import { aiCalls, type DbOrTx } from '@mmgc/db';
 import type { AiCallContext } from './types';
 
-export type AiPurpose = 'DOCUMENT_EXTRACT' | 'COLUMN_MAPPING' | 'ISSUE_EXPLAIN' | 'SCHEME_SUGGEST' | 'PHOTO_MATCH' | 'NOTE_STRUCTURE';
+export type AiPurpose = 'DOCUMENT_EXTRACT' | 'COLUMN_MAPPING' | 'ISSUE_EXPLAIN' | 'SCHEME_SUGGEST' | 'PHOTO_MATCH' | 'NOTE_STRUCTURE' | 'BRIEF_WRITE' | 'ASK_ROUTE';
 export type AiOutcome = 'OK' | 'ERROR' | 'TIMEOUT' | 'INVALID_OUTPUT';
 
 export interface AiCallLog {

@@ -340,6 +340,12 @@
     "photoMatch": "Return photo check",
     "photoRequired": "Every return needs a photo check first",
     "photoPass": "Match % that passes",
-    "photoWarn": "Match % below which it is a mismatch"
+    "photoWarn": "Match % below which it is a mismatch",
+    "briefRecipients": "Morning brief",
+    "briefWho": "Who gets it",
+    "brief_MDS": "The MDs",
+    "brief_MDS_AND_OH": "The MDs and the OH",
+    "askLimit": "Ask MMGC-360",
+    "askPerDay": "Questions a day per person (MDs unlimited)"
   }
 }

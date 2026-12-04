@@ -149,3 +149,16 @@ export const STRUCTURE_NOTE_JSON_SCHEMA: Record<string, unknown> = {
   required: ['note', 'language', 'amounts', 'dates', 'nextSteps'],
   additionalProperties: false,
 };
+
+/** Stage 10 · F: the brief's lines, each naming figures only by {{key}} placeholder. */
+export const writeBriefResultSchema = z.object({ lines: z.array(z.string().max(300)).max(15) });
+export const WRITE_BRIEF_JSON_SCHEMA: Record<string, unknown> = {
+  type: 'object', properties: { lines: { type: 'array', items: { type: 'string' } } }, required: ['lines'], additionalProperties: false,
+};
+/** Stage 10 · F: which read query answers the question (or none), with its arguments. */
+export const routeQuestionResultSchema = z.object({ tool: z.string().nullable(), args: z.record(z.string(), z.string()), reason: z.string().max(300) });
+export const ROUTE_QUESTION_JSON_SCHEMA: Record<string, unknown> = {
+  type: 'object',
+  properties: { tool: { type: ['string', 'null'] }, args: { type: 'object', additionalProperties: { type: 'string' } }, reason: { type: 'string' } },
+  required: ['tool', 'args', 'reason'], additionalProperties: false,
+};

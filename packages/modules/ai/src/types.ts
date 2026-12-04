@@ -120,8 +120,16 @@ export interface StructureNoteResult {
   amounts: { rupees: string; what: string }[]; dates: { date: string; what: string }[]; nextSteps: string[];
 }
 
+/** Stage 10 · F: figure keys and labels only — the values never go to AI (the verifier fills them in). */
+export interface WriteBriefInput { figures: { key: string; label: string }[]; date: string }
+export interface WriteBriefResult { lines: string[] }
+export interface RouteQuestionInput { question: string; today: string; tools: { name: string; description: string; args: string[] }[] }
+export interface RouteQuestionResult { tool: string | null; args: Record<string, string>; reason: string }
+
 export interface AiProvider {
   readonly name: string;
+  writeBrief(input: WriteBriefInput, ctx?: AiCallContext): Promise<WriteBriefResult>;
+  routeQuestion(input: RouteQuestionInput, ctx?: AiCallContext): Promise<RouteQuestionResult>;
   structureNote(input: StructureNoteInput, ctx?: AiCallContext): Promise<StructureNoteResult>;
   compareJewelPhotos(input: ComparePhotosInput, ctx?: AiCallContext): Promise<ComparePhotosResult>;
   extractDocument(input: ExtractDocumentInput, ctx?: AiCallContext): Promise<ExtractDocumentResult>;

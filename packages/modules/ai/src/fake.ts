@@ -3,7 +3,7 @@ import { AiError } from './errors';
 import { logAiCall, type AiPurpose } from './log';
 import {
   DOCUMENT_SCHEMAS, type AiCallContext, type AiProvider, type DocumentSchemaName, type ExplainIssuesInput, type ExplainIssuesResult,
-  type ComparePhotosInput, type ComparePhotosResult, type StructureNoteInput, type StructureNoteResult, type ExtractDocumentInput, type ExtractDocumentResult, type ExtractedField, type SuggestColumnMappingInput,
+  type ComparePhotosInput, type ComparePhotosResult, type StructureNoteInput, type StructureNoteResult, type WriteBriefInput, type WriteBriefResult, type RouteQuestionInput, type RouteQuestionResult, type ExtractDocumentInput, type ExtractDocumentResult, type ExtractedField, type SuggestColumnMappingInput,
   type SuggestColumnMappingResult, type SuggestSchemeInput, type SuggestSchemeResult,
 } from './types';
 
@@ -16,6 +16,9 @@ export interface FakeAiOptions {
   mappings?: Record<string, string>;
   /** Stage 10 · D: the photo comparison to return (default SAME at 0.95). */
   photoMatch?: ComparePhotosResult;
+  /** Stage 10 · F: brief lines to return (default: one line per figure) and the routing answer (default: none). */
+  briefLines?: string[];
+  route?: RouteQuestionResult;
   /** Every call throws AiError (for error-path tests). */
   fail?: boolean;
 }
@@ -88,5 +91,13 @@ export class FakeAiProvider implements AiProvider {
       note: input.text.trim(), language: /[\u0B80-\u0BFF]/.test(input.text) ? 'ta' : 'en',
       amounts: [...input.text.matchAll(/₹\s?([\d,]+)/g)].map((m) => ({ rupees: m[1]!.replace(/,/g, ''), what: 'fake: amount said' })), dates: [], nextSteps: [],
     }));
+  }
+
+  writeBrief(input: WriteBriefInput, ctx?: AiCallContext): Promise<WriteBriefResult> {
+    return this.run('BRIEF_WRITE', ctx, () => ({ lines: this.opts.briefLines ?? input.figures.map((f) => `${f.label}: {{${f.key}}}`) }));
+  }
+
+  routeQuestion(_input: RouteQuestionInput, ctx?: AiCallContext): Promise<RouteQuestionResult> {
+    return this.run('ASK_ROUTE', ctx, () => this.opts.route ?? { tool: null, args: {}, reason: 'fake: no route' });
   }
 }

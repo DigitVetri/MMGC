@@ -100,5 +100,36 @@
     "dates": "Dates",
     "next": "Next",
     "original": "Said"
+  },
+  "brief": {
+    "title": "Morning brief",
+    "titleFor": "Morning brief · {date}",
+    "subtitle": "Yesterday and today in a few lines. Every number comes from the data; a line with any other number is dropped.",
+    "build": "Build now",
+    "built": "Built.",
+    "already": "Today’s brief is already built.",
+    "recipientsUnset": "An MD must choose who gets the morning brief, in Settings. Until then only MDs see it.",
+    "notRecipient": "The morning brief goes to the MDs.",
+    "none": "No brief yet. It is built at 7:00 each morning.",
+    "sourceAi": "Written by AI; {dropped} lines dropped by the check.",
+    "sourcePlain": "AI was not used; the figures as they are.",
+    "figures": "The figures"
+  },
+  "ask": {
+    "title": "Ask MMGC-360",
+    "subtitle": "Ask in plain words. The answer is a list from live data, only what you may see. AI picks the list; it never sees the data.",
+    "question": "Your question",
+    "examples": "For example: “loans of CID0901”, “what did we collect from 1 to 3 December”, “requests waiting”.",
+    "ask": "Ask",
+    "asking": "Looking…",
+    "refused_PAY": "Pay and salary questions are not answered here. Ask HR.",
+    "refused_PERMISSIONS": "Questions about permissions are not answered here. Ask an MD.",
+    "refused_IDENTITY": "Full identity numbers are never shown here.",
+    "unknown": "I could not answer that from the lists I have. {reason}",
+    "fromData": "From live data at the time you asked.",
+    "history": "Questions asked",
+    "noHistory": "No questions yet.",
+    "when": "When",
+    "answer": "Answer"
   }
 }

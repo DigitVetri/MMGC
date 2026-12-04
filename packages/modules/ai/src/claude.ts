@@ -5,11 +5,11 @@ import { AiError } from './errors';
 import { logAiCall, type AiOutcome, type AiPurpose } from './log';
 import { maskIssueExample } from './mask';
 import {
-  COMPARE_PHOTOS_JSON_SCHEMA, EXPLAIN_JSON_SCHEMA, STRUCTURE_NOTE_JSON_SCHEMA, structureNoteResultSchema, MAPPING_JSON_SCHEMA, comparePhotosResultSchema, SUGGEST_SCHEME_JSON_SCHEMA, documentJsonSchema, documentResultSchema, explainResultSchema,
+  COMPARE_PHOTOS_JSON_SCHEMA, EXPLAIN_JSON_SCHEMA, STRUCTURE_NOTE_JSON_SCHEMA, structureNoteResultSchema, WRITE_BRIEF_JSON_SCHEMA, writeBriefResultSchema, ROUTE_QUESTION_JSON_SCHEMA, routeQuestionResultSchema, MAPPING_JSON_SCHEMA, comparePhotosResultSchema, SUGGEST_SCHEME_JSON_SCHEMA, documentJsonSchema, documentResultSchema, explainResultSchema,
   mappingResultSchema, normaliseMappings, suggestSchemeResultSchema,
 } from './schemas';
 import {
-  DOCUMENT_SCHEMAS, type AiCallContext, type AiImage, type AiProvider, type ComparePhotosInput, type ComparePhotosResult, type StructureNoteInput, type StructureNoteResult, type ExplainIssuesInput, type ExplainIssuesResult, type ExtractDocumentInput,
+  DOCUMENT_SCHEMAS, type AiCallContext, type AiImage, type AiProvider, type ComparePhotosInput, type ComparePhotosResult, type StructureNoteInput, type StructureNoteResult, type WriteBriefInput, type WriteBriefResult, type RouteQuestionInput, type RouteQuestionResult, type ExplainIssuesInput, type ExplainIssuesResult, type ExtractDocumentInput,
   type ExtractDocumentResult, type SuggestColumnMappingInput, type SuggestColumnMappingResult, type SuggestSchemeInput, type SuggestSchemeResult,
 } from './types';
 
@@ -21,6 +21,8 @@ export const MODELS = {
   schemes: 'claude-sonnet-5-5',
   photos: 'claude-opus-5-5',
   notes: 'claude-sonnet-5-5',
+  brief: 'claude-sonnet-5-5',
+  ask: 'claude-sonnet-5-5',
 } as const;
 
 /** Per call type: reading a document is slow (big images, high effort) but rarely worth retrying twice. */
@@ -31,6 +33,8 @@ const LIMITS = {
   SCHEME_SUGGEST: { timeout: 45_000, maxRetries: 2 },
   PHOTO_MATCH: { timeout: 90_000, maxRetries: 1 },
   NOTE_STRUCTURE: { timeout: 45_000, maxRetries: 2 },
+  BRIEF_WRITE: { timeout: 45_000, maxRetries: 2 },
+  ASK_ROUTE: { timeout: 30_000, maxRetries: 1 },
 } as const satisfies Record<AiPurpose, { timeout: number; maxRetries: number }>;
 /** Re-runs a declined request on Anthropic's recommended fallback model, server-side. */
 const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
@@ -230,5 +234,21 @@ export class ClaudeAiProvider implements AiProvider {
       [{ type: 'text', text: `Today is ${input.today}.\nSpoken update:\n${input.text}\n\n`
         + 'Return: note (English, 1–4 sentences); language of the update; amounts in rupees as plain numbers with what each is for; dates as YYYY-MM-DD (resolve "Friday" etc. from today) with what each is for; next steps.' }],
       STRUCTURE_NOTE_JSON_SCHEMA, structureNoteResultSchema, ctx);
+  }
+
+  async writeBrief(input: WriteBriefInput, ctx?: AiCallContext): Promise<WriteBriefResult> {
+    return this.call('BRIEF_WRITE', MODELS.brief, 'low',
+      'You write a gold-loan company\'s morning brief for its managing directors: short plain-English lines. You never see or write numbers: '
+        + 'name each figure only by its placeholder, exactly like {{key}}. A line with any other digit is thrown away.',
+      [{ type: 'text', text: `Brief for ${input.date}. Figures (placeholder → meaning):\n${input.figures.map((f) => `{{${f.key}}} → ${f.label}`).join('\n')}\n\nAbout 6–10 lines, most important first.` }],
+      WRITE_BRIEF_JSON_SCHEMA, writeBriefResultSchema, ctx);
+  }
+
+  async routeQuestion(input: RouteQuestionInput, ctx?: AiCallContext): Promise<RouteQuestionResult> {
+    return this.call('ASK_ROUTE', MODELS.ask, 'low',
+      'You route a gold-loan company staff member\'s question (Tamil, English or mixed) to one read-only query from the list, with its arguments. '
+        + 'If no query answers it, tool is null and reason says who to ask. Never invent a query. Dates as YYYY-MM-DD.',
+      [{ type: 'text', text: `Today is ${input.today}.\nQueries:\n${input.tools.map((t) => `${t.name}(${t.args.join(', ')}): ${t.description}`).join('\n')}\n\nQuestion: ${input.question}` }],
+      ROUTE_QUESTION_JSON_SCHEMA, routeQuestionResultSchema, ctx);
   }
 }
