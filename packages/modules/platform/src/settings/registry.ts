@@ -18,8 +18,7 @@ import {
   takeoverLoanTermsSettingSchema, takeoverLossApprovalSettingSchema, takeoverMoneyLimitsSettingSchema, takeoverOperationsSettingSchema,
   takeoverOverpayToleranceSettingSchema, takeoverPaymentModesSettingSchema, takeoverReferralCommissionSettingSchema, takeoverShortfallSettingSchema,
   takeoverTransitSafetySettingSchema, TAKEOVER_FUNDING_ALERTS_DV, TAKEOVER_LISTS_DV, TAKEOVER_OPERATIONS_DV,
-  renewalOldLoanClosingRulesSettingSchema, renewalSchemeSettingSchema, renewalDayInterestSettingSchema, openingCorrectionSettingSchema, closingRoundingToleranceSettingSchema, topUpListMinSettingSchema, topUpRulesSchema, upiVpaSettingSchema,
-} from '@mmgc/domain';
+  renewalOldLoanClosingRulesSettingSchema, renewalSchemeSettingSchema, renewalDayInterestSettingSchema, openingCorrectionSettingSchema, closingRoundingToleranceSettingSchema, topUpListMinSettingSchema, topUpRulesSchema, upiVpaSettingSchema, aiAccuracySchema, aiReadLimitsSchema } from '@mmgc/domain';
 
 export const TEMPLATE_PLACEHOLDERS = ['name', 'staff', 'company', 'type', 'loan', 'due', 'months'] as const;
 
@@ -156,6 +155,8 @@ export const SETTINGS = {
   'hr.lateRules': required(lateRulesSchema, 'An MD must set the late rules (grace minutes), in Settings; until then lateness is shown but nobody is marked late.'),
   'attendance.rules': def(attendanceRulesSchema, ATTENDANCE_RULES_DEFAULT), // DV 9.055, 9.056, 9.060, 9.066
   'staff.asBorrowers': required(staffAsBorrowersSchema, 'An MD must decide whether staff (and their relatives) may borrow, in Settings.'),
+  'ai.readLimits': def(aiReadLimitsSchema, { perDay: 150 }), // DV 10.011: 150 reads a day per staff member, nobody exempt
+  'ai.accuracy': def(aiAccuracySchema, { pauseAbovePct: 20, minFields: 20 }), // DV 10.020: more than 20 % corrected in a month pauses the type
   'hr.revealLimit': def(hrRevealLimitSchema, { perDay: 20 }), // DV 9.022: an HR person reveals at most 20 identity numbers a day
   'kyc.refresh': required(kycRefreshSchema, 'An MD must set how often each risk level\'s KYC is refreshed, in Settings.'),
   'tds.payments': required(tdsPaymentsSchema, 'The CA must set the TDS sections and rates for vendor payments, in Settings.'),

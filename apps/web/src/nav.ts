@@ -103,6 +103,7 @@ export const NAV: NavItem[] = [
   { href: '/hr/performance', key: 'performance', icon: 'ledger', section: 'manage', permission: 'performance.view' },
   { href: '/hr/advances', key: 'staffMoney', icon: 'ledger', section: 'manage', anyPermission: ['advances.decide', 'advances.pay', 'claims.decide'] },
   { href: '/hr/exits', key: 'exits', icon: 'ledger', section: 'manage', anyPermission: ['exits.manage', 'exits.clear', 'exits.pay'] },
+  { href: '/ai/usage', key: 'aiUsage', icon: 'ledger', section: 'manage', permission: 'ai.usage.view' },
   { href: '/hr/employees', key: 'employees', icon: 'ledger', section: 'manage', permission: 'hr.employees.view' },
   { href: '/accounts/reports', key: 'statements', icon: 'ledger', section: 'manage', permission: 'accounts.reports' },
   { href: '/accounts/export', key: 'tallyExport', icon: 'ledger', section: 'manage', permission: 'accounts.reports' },

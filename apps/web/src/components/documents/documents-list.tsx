@@ -18,7 +18,8 @@ import { DocHeading } from './heading';
 
 /** Mirrors @mmgc/kyc DOCUMENT_MAX_BYTES / LOW_CONFIDENCE (kept here so the client bundle does not pull in the server package). */
 const MAX_BYTES = 10 * 1024 * 1024;
-const LOW_CONFIDENCE = 0.8;
+const LOW_CONFIDENCE = 0.9; // Stage 10 · A (DV 10.040): red below 90 %; below 60 % or an always-retyped field comes back blank to type
+const RETYPE_FIELDS = new Set(['accountNumber']);
 const ACCEPT = 'image/jpeg,image/png,image/webp,application/pdf';
 const VAULT_FIELDS = new Set(['pan', 'accountNumber']);
 
@@ -194,16 +195,17 @@ function FieldsForm({ doc, canEdit, canIdNumbers, aiOn, aadhaarQrVerified }: {
             const lockedId = VAULT_FIELDS.has(f) && !canIdNumbers;
             // Without customers.edit the full number cannot be confirmed: show (and send back) only the masked value on file.
             const value = lockedId ? doc.extracted?.[f] ?? '' : aiField ? aiField.value ?? '' : doc.extracted?.[f] ?? '';
-            const low = !lockedId && conf !== undefined && conf < LOW_CONFIDENCE;
+            const typeIt = !!aiField && aiField.value === null && aiField.confidence > 0;
+            const low = !lockedId && conf !== undefined && conf < LOW_CONFIDENCE && !typeIt;
             if (low) lowFields.add(f);
             const percent = conf !== undefined ? Math.round(conf * 100) : 0;
             const hint = [
               lockedId ? t('read.idNumbersOnlyDesk') : null,
-              lockedId || conf === undefined ? null : aiField && aiField.value === null ? t('read.notRead') : low ? t('read.lowConfidence', { percent }) : t('read.confidence', { percent }),
+              lockedId || conf === undefined ? null : typeIt ? (RETYPE_FIELDS.has(f) ? t('read.retype') : t('read.typeIt', { percent })) : aiField && aiField.value === null ? t('read.notRead') : low ? t('read.lowConfidence', { percent }) : t('read.confidence', { percent }),
               VAULT_FIELDS.has(f) && !lockedId ? t('read.vaultHint') : null,
             ].filter(Boolean).join(' ');
             return (
-              <div key={f} className={cn(low && 'rounded-lg border border-warn bg-warn-soft p-2', f === 'address' && 'sm:col-span-2')} data-low-confidence={low || undefined}>
+              <div key={f} className={cn(low && 'rounded-lg border border-danger bg-danger-soft p-2', typeIt && 'rounded-lg border border-warn bg-warn-soft p-2', f === 'address' && 'sm:col-span-2')} data-low-confidence={low || undefined}>
                 <Field label={t(`fields.${f}` as 'fields.name')} htmlFor={id} hint={hint || undefined} error={errors[f]}>
                   {f === 'address'
                     ? <Textarea id={id} name={`f-${f}`} defaultValue={value} disabled={!canEdit} />

@@ -96,3 +96,44 @@ export const actionItems = pgTable(
     index('action_items_role_open_idx').on(t.assigneeRole).where(sql`${t.doneAt} IS NULL`),
   ],
 );
+
+// Stage 10 · A — how the AI reader did, per field (no values): CONFIRMED (kept as read), CORRECTED (the person changed it),
+// UNREAD (AI returned nothing or it was blanked for low confidence). A document type whose month runs over the corrected
+// share in `ai.accuracy` pauses until an MD resumes it.
+export const aiFieldOutcomes = pgTable(
+  'ai_field_outcomes',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    helper: text('helper').notNull(),
+    docType: text('doc_type').notNull(),
+    field: text('field').notNull(),
+    outcome: text('outcome').notNull(),
+    confidence: integer('confidence_pct').notNull(),
+    staffId: uuid('staff_id').notNull().references(() => staff.id),
+    entityId: uuid('entity_id').notNull(),
+    at: ts('at').notNull().defaultNow(),
+  },
+  (t) => [
+    check('ai_field_outcomes_outcome', sql`${t.outcome} IN ('CONFIRMED', 'CORRECTED', 'UNREAD')`),
+    check('ai_field_outcomes_pct', sql`${t.confidence} BETWEEN 0 AND 100`),
+    index('ai_field_outcomes_type_at').on(t.docType, t.at),
+  ],
+);
+
+export const aiTypePauses = pgTable(
+  'ai_type_pauses',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    docType: text('doc_type').notNull(),
+    month: text('month').notNull(),
+    correctedPct: integer('corrected_pct').notNull(),
+    pausedAt: ts('paused_at').notNull().defaultNow(),
+    resumedBy: uuid('resumed_by').references(() => staff.id),
+    resumedAt: ts('resumed_at'),
+    resumeReason: text('resume_reason'),
+  },
+  (t) => [
+    uniqueIndex('ai_type_pauses_one').on(t.docType, t.month),
+    check('ai_type_pauses_resumed', sql`(${t.resumedBy} IS NULL) = (${t.resumedAt} IS NULL) AND (${t.resumedAt} IS NULL OR ${t.resumeReason} IS NOT NULL)`),
+  ],
+);

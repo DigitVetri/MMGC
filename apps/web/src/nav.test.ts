@@ -30,7 +30,7 @@ describe('navFor', () => {
   it('an MD sees business settings and gold rates', () => {
     expect(keys(['MD'])).toEqual([
       'myActions', 'myAttendance', 'myLeave', 'myPayslips', 'myIncentive', 'myClaims', 'search', 'customers', 'loans', 'approvals', 'complaints', 'emiOverdue', 'profit', 'treasury', 'ipmMembers', 'institutions', 'pledges', 'investors', 'investments', 'custody', 'custodyLots', 'custodyTransit',
-      'goldPosition', 'custodyAudits', 'custodyLocations', 'insurance', 'goldRates', 'stock', 'policiesReport', 'policies', 'importedLoans', 'referrals', 'ledger', 'bank', 'close', 'expenses', 'journals', 'tds', 'complianceFlags', 'teamAttendance', 'payroll', 'incentives', 'performance', 'staffMoney', 'exits', 'employees', 'statements', 'tallyExport', 'rekyc', 'auditPack', 'staff',
+      'goldPosition', 'custodyAudits', 'custodyLocations', 'insurance', 'goldRates', 'stock', 'policiesReport', 'policies', 'importedLoans', 'referrals', 'ledger', 'bank', 'close', 'expenses', 'journals', 'tds', 'complianceFlags', 'teamAttendance', 'payroll', 'incentives', 'performance', 'staffMoney', 'exits', 'aiUsage', 'employees', 'statements', 'tallyExport', 'rekyc', 'auditPack', 'staff',
       'org', 'schemes', 'workflow', 'templates', 'settings', 'import', 'audit',
     ]);
   });
@@ -42,7 +42,7 @@ describe('navFor', () => {
     expect(keys(['APPRAISER'])).toEqual(['myActions', 'myAttendance', 'myLeave', 'myPayslips', 'myIncentive', 'myClaims', 'search', 'customers', 'loans', 'appraisals', 'approvals', 'emiOverdue', 'custody', 'custodyLots']);
   });
   it('IT Admin manages staff and branches but not business rules', () => {
-    expect(keys(['IT_ADMIN'])).toEqual(['myActions', 'myAttendance', 'myLeave', 'myPayslips', 'myIncentive', 'myClaims', 'search', 'exits', 'staff', 'org', 'import', 'audit']);
+    expect(keys(['IT_ADMIN'])).toEqual(['myActions', 'myAttendance', 'myLeave', 'myPayslips', 'myIncentive', 'myClaims', 'search', 'exits', 'aiUsage', 'staff', 'org', 'import', 'audit']);
   });
   it('Stage 4: the Gold & custody section — the runner\'s /field home, the Locker\'s lots, audits and opening lots, the OH\'s lockers', () => {
     expect(keys(['FIELD_RUNNER'])).toEqual(['myActions', 'myAttendance', 'myLeave', 'myPayslips', 'myIncentive', 'myClaims', 'search', 'field', 'custody', 'custodyLots']);

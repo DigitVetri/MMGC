@@ -1,0 +1,30 @@
+{
+  "actionItems": {
+    "typePaused": "AI reading of {type} documents is paused ({pct} % corrected) — check and resume"
+  },
+  "usage": {
+    "title": "AI usage and accuracy",
+    "subtitle": "What the AI helpers read this month, how often people corrected them, and what it cost. A type corrected too often pauses until an MD resumes it.",
+    "month": "Month",
+    "accuracy": "Accuracy",
+    "helper": "Helper",
+    "type": "Type",
+    "reads": "Reads",
+    "fields": "Fields",
+    "corrected": "Corrected",
+    "unread": "Not read",
+    "calls": "Calls",
+    "purpose": "Purpose",
+    "failed": "Failed",
+    "tokensIn": "Tokens in",
+    "tokensOut": "Tokens out",
+    "avgMs": "Avg ms",
+    "pauses": "Paused types",
+    "paused": "Paused {month} ({pct} % corrected)",
+    "resumed": "Resumed by {name}: {reason}",
+    "resume": "Resume",
+    "reason": "Why it is safe to resume",
+    "resumedOk": "Resumed.",
+    "none": "Nothing yet this month."
+  }
+}

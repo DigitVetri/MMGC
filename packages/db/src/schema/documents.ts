@@ -40,6 +40,8 @@ export const documents = pgTable(
     extracted: jsonb('extracted'),
     /** { [field]: 0..1 } for AI-read fields. */
     confidence: jsonb('confidence'),
+    /** Stage 10 · A: sha256 of each value the AI read (never the value) — compared with what the person confirms. */
+    aiValueHashes: jsonb('ai_value_hashes').$type<Record<string, string>>(),
     source: documentSourceEnum('source').notNull().default('MANUAL'),
     /** A person confirmed the extracted fields (required for AI-read fields). */
     fieldsConfirmedBy: uuid('fields_confirmed_by').references(() => staff.id),
