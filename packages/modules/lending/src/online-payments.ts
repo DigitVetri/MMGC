@@ -6,7 +6,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { and, customers, desc, eq, gatewayEvents, gatewayPayments, inArray, loans, lt, paymentLinks, sql, type Db, type DbOrTx } from '@mmgc/db';
-import { EXCESS_CHOICES, isCapturedPaymentEvent, razorpayEventFacts, todayIST, type GatewayEventFacts } from '@mmgc/domain';
+import { EXCESS_CHOICES, disputeStatusOf, isCapturedPaymentEvent, razorpayEventFacts, todayIST, type GatewayEventFacts } from '@mmgc/domain';
 import {
   ConflictError, ForbiddenError, NotFoundError, ValidationError, assertCan, branchScope, can, completeActionItemsByDedupeKey, createActionItem, getSetting,
   parseInput, recordAudit, type Actor,
@@ -14,6 +14,7 @@ import {
 import { loanDues } from './dues-provider';
 import { GatewayError, verifyRazorpaySignature, type PaymentGateway } from './gateway';
 import { expectedSplitOf, postPaymentInTx, quotePayment } from './payments';
+import { disputeEvent, refundEvent } from './online-refunds';
 import { servicingLoan } from './servicing-state';
 
 const uuid = z.uuid('Choose a payment.');
@@ -105,7 +106,8 @@ export async function receiveRazorpayWebhook(db: Db, input: { rawBody: string; s
   }
   const [row] = await db.insert(gatewayEvents).values({
     provider: 'RAZORPAY', providerEventId: eventId, event: facts.event, status: 'RECEIVED', providerPaymentId: facts.providerPaymentId, amountPaise: facts.amountPaise,
-    facts: JSON.stringify({ ...facts, amountPaise: facts.amountPaise?.toString() ?? null, capturedAt: facts.capturedAt?.toISOString() ?? null }),
+    facts: JSON.stringify({ ...facts, amountPaise: facts.amountPaise?.toString() ?? null, capturedAt: facts.capturedAt?.toISOString() ?? null,
+      dispute: facts.dispute ? { ...facts.dispute, amountPaise: facts.dispute.amountPaise.toString() } : null }),
   }).onConflictDoNothing().returning({ id: gatewayEvents.id });
   if (!row) return { accepted: true as const, duplicate: true };
   await processGatewayEvent(db, row.id);
@@ -117,7 +119,20 @@ export async function processGatewayEvent(db: Db, eventId: string) {
   await db.transaction(async (tx) => {
     const [e] = await tx.select().from(gatewayEvents).where(and(eq(gatewayEvents.id, eventId), eq(gatewayEvents.status, 'RECEIVED'))).for('update');
     if (!e) return;
-    const f = JSON.parse(e.facts ?? '{}') as { event: string; providerPaymentId: string | null; amountPaise: string | null; method: string | null; capturedAt: string | null; providerLinkId: string | null; loanId: string | null };
+    const f = JSON.parse(e.facts ?? '{}') as {
+      event: string; providerPaymentId: string | null; amountPaise: string | null; method: string | null; capturedAt: string | null; providerLinkId: string | null; loanId: string | null;
+      providerRefundId: string | null; dispute: { id: string; paymentId: string; amountPaise: string; reasonCode: string | null } | null;
+    };
+    if (f.event.startsWith('refund.') && f.providerRefundId) {
+      await refundEvent(tx, f.event, f.providerRefundId);
+      await tx.update(gatewayEvents).set({ status: 'PROCESSED', processedAt: new Date() }).where(eq(gatewayEvents.id, e.id));
+      return;
+    }
+    if (disputeStatusOf(f.event) && f.dispute) {
+      await disputeEvent(tx, disputeStatusOf(f.event)!, f.dispute);
+      await tx.update(gatewayEvents).set({ status: 'PROCESSED', processedAt: new Date() }).where(eq(gatewayEvents.id, e.id));
+      return;
+    }
     if (!isCapturedPaymentEvent(f.event) || !f.providerPaymentId || !f.amountPaise) {
       await tx.update(gatewayEvents).set({ status: 'IGNORED', processedAt: new Date() }).where(eq(gatewayEvents.id, e.id));
       return;

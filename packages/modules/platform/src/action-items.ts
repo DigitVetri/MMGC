@@ -297,6 +297,9 @@ export const ACTION_ITEM_KINDS = {
   'ai.newSignals': { manualDone: false },
   // Stage 11 · A: a gateway payment for Accounts to post (or to place, when it names no live loan).
   'online.toCheck': { manualDone: false },
+  // Stage 11 · B: a refund to decide; a dispute the gateway reported.
+  'online.refundToDecide': { manualDone: false },
+  'online.dispute': { manualDone: false },
   'ai.photoHeld': { manualDone: false },
   /** C: a TAKEOVER_LOSS request waits for the MD(s). */
   'takeover.lossToDecide': { manualDone: false },

@@ -16,6 +16,11 @@ export interface GatewayEventFacts {
   capturedAt: Date | null;
   providerLinkId: string | null;
   loanId: string | null;
+  /** refund.* events */
+  providerRefundId: string | null;
+  refundPaymentId: string | null;
+  /** payment.dispute.* events */
+  dispute: { id: string; paymentId: string; amountPaise: bigint; reasonCode: string | null } | null;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -31,6 +36,8 @@ export function razorpayEventFacts(body: unknown): GatewayEventFacts {
   const pay = obj(obj(p.payment).entity); const link = obj(obj(p.payment_link).entity); const qr = obj(obj(p.qr_code).entity);
   const notes = { ...obj(qr.notes), ...obj(link.notes), ...obj(pay.notes) };
   const amt = pay.amount;
+  const refund = obj(obj(p.refund).entity); const dispute = obj(obj(p.dispute).entity);
+  const dAmt = dispute.amount;
   const loanId = str(notes.loanId);
   return {
     event: str(b.event) ?? 'unknown',
@@ -40,8 +47,24 @@ export function razorpayEventFacts(body: unknown): GatewayEventFacts {
     capturedAt: typeof pay.created_at === 'number' ? new Date(pay.created_at * 1000) : null,
     providerLinkId: str(link.id),
     loanId: loanId && UUID.test(loanId) ? loanId : null,
+    providerRefundId: str(refund.id),
+    refundPaymentId: str(refund.payment_id),
+    dispute: str(dispute.id) && str(dispute.payment_id) && typeof dAmt === 'number' && Number.isSafeInteger(dAmt) && dAmt > 0
+      ? { id: str(dispute.id)!, paymentId: str(dispute.payment_id)!, amountPaise: BigInt(dAmt), reasonCode: str(dispute.reason_code) } : null,
   };
 }
 
 /** Whether an event is a payment the customer completed (the others are stored and ignored). */
 export const isCapturedPaymentEvent = (event: string) => ['payment.captured', 'payment_link.paid', 'qr_code.credited'].includes(event);
+
+/** onlinePayments.refunds (REQUIRED): above this amount the OH or an MD decides a refund (else another Accounts person). */
+export const onlineRefundsSchema = z.object({ ohAbovePaise: z.string().regex(/^\d{1,13}$/, 'Enter an amount.') }).strict();
+
+/** A dispute event's status (payment.dispute.created / under_review / won / lost / closed). */
+export function disputeStatusOf(event: string): 'OPEN' | 'UNDER_REVIEW' | 'WON' | 'LOST' | 'CLOSED' | null {
+  const m: Record<string, 'OPEN' | 'UNDER_REVIEW' | 'WON' | 'LOST' | 'CLOSED'> = {
+    'payment.dispute.created': 'OPEN', 'payment.dispute.under_review': 'UNDER_REVIEW', 'payment.dispute.action_required': 'OPEN',
+    'payment.dispute.won': 'WON', 'payment.dispute.lost': 'LOST', 'payment.dispute.closed': 'CLOSED',
+  };
+  return m[event] ?? null;
+}

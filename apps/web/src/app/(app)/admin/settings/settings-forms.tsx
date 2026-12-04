@@ -1842,3 +1842,14 @@ export function PaymentLinkRulesForm({ value, meta }: { value: { amount: 'DUE_NO
     </Shell>
   );
 }
+
+// Stage 11 · B — who decides refunds.
+export function RefundRulesForm({ value, meta }: { value: { ohAbovePaise: string } | null; meta: SettingMeta }) {
+  const t = useTranslations('settings.paymentsDesk');
+  return (
+    <Shell settingKey="onlinePayments.refunds" meta={meta} build={(fd) => ({ ohAbovePaise: String(Math.round(Number(s(fd, 'rs')) * 100)) })}>
+      <h3 className="text-sm font-semibold">{t('refundRules')}</h3>{ivNotSet(value, t)}
+      <Field label={t('refundOhAbove')} htmlFor="rr-a"><Input id="rr-a" name="rs" type="number" min={0} step="1" required defaultValue={value ? Number(value.ohAbovePaise) / 100 : ''} /></Field>
+    </Shell>
+  );
+}
