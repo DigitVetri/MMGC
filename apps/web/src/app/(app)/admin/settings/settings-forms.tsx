@@ -1657,3 +1657,28 @@ export function PayrollStatutoryForm({ value, meta }: { value: Stat | null; meta
     </Shell>
   );
 }
+
+// Stage 9 · E: incentive rules — one per line: ROLE | SOURCE | ₹ per case | % of the amount; a monthly minimum and cap.
+type IncRule = { role: string; source: string; perCasePaise: string; bps: number };
+export function IncentiveRulesForm({ value, meta }: { value: { rules: IncRule[]; minimumPaise: string; capPaise: string | null } | null; meta: SettingMeta }) {
+  const t = useTranslations('settings.paymentsDesk');
+  const text = (value?.rules ?? []).map((r) => [r.role, r.source, Number(r.perCasePaise) / 100, r.bps / 100].join(' | ')).join('\n');
+  const build = (fd: FormData) => ({
+    rules: s(fd, 'rules').split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
+      const [role = '', source = '', perCase = '0', pct = '0'] = l.split('|').map((x) => x.trim());
+      return { role: role.toUpperCase(), source: source.toUpperCase(), perCasePaise: rsToPaise(perCase || '0'), bps: pctToBps(pct || '0') };
+    }),
+    minimumPaise: rsToPaise(s(fd, 'min') || '0'), capPaise: s(fd, 'cap') === '' ? null : rsToPaise(s(fd, 'cap')),
+  });
+  return (
+    <Shell settingKey="incentives.rules" meta={meta} build={build}>
+      <h3 className="text-sm font-semibold">{t('incentiveRules')}</h3>{ivNotSet(value, t)}
+      <p className="text-xs text-muted">{t('incentiveRulesHint')}</p>
+      <Field label={t('incentiveRules')} htmlFor="ir-r"><Textarea id="ir-r" name="rules" rows={5} defaultValue={text} /></Field>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label={t('incentiveMinimum')} htmlFor="ir-m"><Input id="ir-m" name="min" inputMode="decimal" required defaultValue={paiseToRs(value?.minimumPaise)} /></Field>
+        <Field label={t('incentiveCap')} htmlFor="ir-c"><Input id="ir-c" name="cap" inputMode="decimal" defaultValue={paiseToRs(value?.capPaise)} /></Field>
+      </div>
+    </Shell>
+  );
+}

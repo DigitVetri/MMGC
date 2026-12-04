@@ -251,3 +251,44 @@ export const payrollLines = pgTable(
     uniqueIndex('payroll_lines_one').on(t.runId, t.employeeId),
   ],
 );
+
+// Stage 9 · E — the month's incentive list: HR prepares from the MD's rules → OH reviews → an MD approves; one line per
+// person (with each credit), an amount the reviewer or MD may change with a reason shown to the person.
+export const incentiveLists = pgTable(
+  'incentive_lists',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    month: text('month').notNull().unique(),
+    status: text('status').notNull().default('PREPARED'),
+    preparedBy: uuid('prepared_by').notNull().references(() => staff.id),
+    reviewedBy: uuid('reviewed_by').references(() => staff.id),
+    approvedBy: uuid('approved_by').references(() => staff.id),
+    createdAt: ts('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    check('incentive_lists_status', sql`${t.status} IN ('PREPARED', 'REVIEWED', 'APPROVED')`),
+    check('incentive_lists_people', sql`(${t.reviewedBy} IS NULL OR ${t.reviewedBy} <> ${t.preparedBy}) AND (${t.approvedBy} IS NULL OR (${t.approvedBy} <> ${t.preparedBy} AND ${t.approvedBy} <> ${t.reviewedBy}))`),
+    check('incentive_lists_month', sql`${t.month} ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'`),
+  ],
+);
+
+export const incentiveLines = pgTable(
+  'incentive_lines',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    listId: uuid('list_id').notNull().references(() => incentiveLists.id),
+    employeeId: uuid('employee_id').notNull().references(() => employees.id),
+    /** Each credit: { ref, source, paise } as strings, and the rule's note (BELOW_MINIMUM / CAPPED). */
+    credits: jsonb('credits').$type<{ ref: string; source: string; paise: string }[]>().notNull(),
+    note: text('note'),
+    computedPaise: bigint('computed_paise', { mode: 'bigint' }).notNull(),
+    amountPaise: bigint('amount_paise', { mode: 'bigint' }).notNull(),
+    changeReason: text('change_reason'),
+    changedBy: uuid('changed_by').references(() => staff.id),
+  },
+  (t) => [
+    check('incentive_lines_amount', sql`${t.amountPaise} >= 0`),
+    check('incentive_lines_changed', sql`${t.amountPaise} = ${t.computedPaise} OR (${t.changeReason} IS NOT NULL AND ${t.changedBy} IS NOT NULL)`),
+    uniqueIndex('incentive_lines_one').on(t.listId, t.employeeId),
+  ],
+);

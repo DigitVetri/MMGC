@@ -88,5 +88,8 @@
   "myLeave": "My leave",
   "hrLeave": "Leave (HR)",
   "myPayslips": "My payslips",
-  "payroll": "Payroll"
+  "payroll": "Payroll",
+  "myIncentive": "My incentive",
+  "incentives": "Incentives",
+  "performance": "Performance"
 }
