@@ -361,6 +361,11 @@
     "waRules": "WhatsApp hours and limit",
     "waFrom": "From hour (IST)",
     "waTo": "Until hour (IST)",
-    "waPerDay": "Messages a day per customer (receipts not counted)"
+    "waPerDay": "Messages a day per customer (receipts not counted)",
+    "waRouting": "WhatsApp inbox routing",
+    "waTeam_PAYMENTS": "Payment questions go to",
+    "waTeam_DOCUMENTS": "Photos and documents go to",
+    "waTeam_COMPLAINTS": "Complaints go to",
+    "waTeam_GENERAL": "Everything else goes to"
   }
 }

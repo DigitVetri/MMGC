@@ -45,3 +45,36 @@ export function nextWhatsappStatus(current: string, reported: 'sent' | 'delivere
   const want = reported.toUpperCase();
   return RANK[want]! > RANK[current]! ? want : null;
 }
+
+// ---------------------------------------------------------------- Stage 11 · D — inbox
+
+export const INBOX_TEAMS = ['PAYMENTS', 'DOCUMENTS', 'COMPLAINTS', 'GENERAL'] as const;
+export type InboxTeam = (typeof INBOX_TEAMS)[number];
+export const INBOX_ROLES = ['OPERATIONS', 'ACCOUNTS', 'COLLECTION', 'COMPLIANCE', 'OH'] as const;
+/** whatsapp.routing (REQUIRED): which role's inbox each kind of message goes to. Unset → the OH's. */
+export const whatsappRoutingSchema = z.object(Object.fromEntries(INBOX_TEAMS.map((t) => [t, z.enum(INBOX_ROLES)])) as Record<InboxTeam, z.ZodEnum<{ [K in (typeof INBOX_ROLES)[number]]: K }>>).strict();
+export type WhatsappRouting = z.infer<typeof whatsappRoutingSchema>;
+
+const COMPLAINT_WORDS = /\b(complaint|complain|cheat|cheated|fraud|harass|threat)\b|புகார்|ஏமாற்ற/i;
+const PAYMENT_WORDS = /\b(due|balance|paid|pay|payment|upi|interest|emi|receipt|amount)\b|வட்டி|பணம்|கட்ட|தவணை|ரசீது/i;
+
+/** Which team a message goes to (a document / photo → DOCUMENTS; complaint words win over payment words). */
+export function classifyInbound(type: 'TEXT' | 'IMAGE' | 'DOCUMENT' | 'AUDIO' | 'OTHER', text: string | null): { team: InboxTeam; complaintWords: boolean } {
+  const t = text ?? '';
+  const complaintWords = COMPLAINT_WORDS.test(t);
+  if (complaintWords) return { team: 'COMPLAINTS', complaintWords };
+  if (type === 'IMAGE' || type === 'DOCUMENT') return { team: 'DOCUMENTS', complaintWords };
+  if (PAYMENT_WORDS.test(t)) return { team: 'PAYMENTS', complaintWords };
+  return { team: 'GENERAL', complaintWords };
+}
+
+/** STOP / YES replies (English and Tamil). */
+export function consentReply(text: string | null): 'STOP' | 'YES' | null {
+  const t = (text ?? '').trim().toUpperCase().replace(/[.!]+$/, '');
+  if (['STOP', 'UNSUBSCRIBE', 'நிறுத்து', 'வேண்டாம்'].includes(t)) return 'STOP';
+  if (['YES', 'ஆம்', 'சரி'].includes(t)) return 'YES';
+  return null;
+}
+
+/** Free replies only within 24 hours of the customer's last message (Meta's customer service window). */
+export const inReplyWindow = (lastInboundAt: Date, now: Date) => now.getTime() - lastInboundAt.getTime() < 24 * 3_600_000;

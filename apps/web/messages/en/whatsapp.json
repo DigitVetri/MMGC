@@ -28,6 +28,31 @@
   "metaSaved": "Saved. Its status comes from Meta within the hour.",
   "actionItems": {
     "failed": "WhatsApp message to {cid} failed — follow up",
-    "templateRejected": "Meta {status} the WhatsApp template {name}"
-  }
+    "templateRejected": "Meta {status} the WhatsApp template {name}",
+    "inbound": "WhatsApp from {who} ({team})"
+  },
+  "inboxTitle": "WhatsApp inbox",
+  "inboxSubtitle": "Messages customers send to MMGC's WhatsApp number, for your team. File a photo or PDF as the customer's document; reply within 24 hours of their last message.",
+  "in_NEW": "New",
+  "in_DONE": "Handled",
+  "in_FILED": "Filed",
+  "team_PAYMENTS": "Payments",
+  "team_DOCUMENTS": "Documents",
+  "team_COMPLAINTS": "Complaints",
+  "team_GENERAL": "Other",
+  "unknownSender": "Unknown number …{last4}",
+  "complaintWords": "Sounds like a complaint",
+  "mediaKept": "File kept",
+  "mediaWaiting": "Fetching the file…",
+  "noVoiceText": "voice note — text not available",
+  "markDone": "Handled",
+  "doneSaved": "Marked handled.",
+  "file": "File as a document",
+  "docType": "Document type",
+  "filed": "Filed to the customer's documents.",
+  "reply": "Send reply",
+  "replyText": "Reply",
+  "replyHint": "No Aadhaar, PAN or account numbers.",
+  "replied": "Sent.",
+  "windowClosed": "More than 24 hours since the customer wrote: only an approved template can be sent now."
 }

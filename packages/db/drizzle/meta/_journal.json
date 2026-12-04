@@ -547,6 +547,13 @@
       "when": 1796376601289,
       "tag": "0077_stage11_whatsapp_send",
       "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "7",
+      "when": 1796376886878,
+      "tag": "0078_stage11_whatsapp_inbox",
+      "breakpoints": true
     }
   ]
 }

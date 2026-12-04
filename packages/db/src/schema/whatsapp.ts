@@ -77,3 +77,55 @@ export const whatsappMetaTemplates = pgTable(
   },
   (t) => [primaryKey({ columns: [t.templateKind, t.language] }), check('whatsapp_meta_name', sql`${t.metaName} ~ '^[a-z0-9_]+$' AND length(${t.metaName}) <= 512`)],
 );
+
+/**
+ * Stage 11 · D — messages customers send to MMGC's WhatsApp number (stored once per provider message id). The sender's
+ * phone is matched to one customer (none / several → unlinked); the message goes to a team's inbox (whatsapp.routing);
+ * a photo / PDF is fetched by the worker and Operations files it as the customer's document (AI only suggests).
+ */
+export const whatsappInbound = pgTable(
+  'whatsapp_inbound',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    providerMessageId: text('provider_message_id').notNull().unique(),
+    fromPhone: text('from_phone').notNull(),
+    customerId: uuid('customer_id').references(() => customers.id),
+    /** TEXT | IMAGE | DOCUMENT | AUDIO | OTHER */
+    type: text('type').notNull(),
+    text: text('text'),
+    mediaId: text('media_id'),
+    mediaMime: text('media_mime'),
+    /** Set once the worker stored the media (S3 key). */
+    mediaKey: text('media_key'),
+    mediaError: text('media_error'),
+    /** PAYMENTS | DOCUMENTS | COMPLAINTS | GENERAL */
+    team: text('team').notNull(),
+    assigneeRole: text('assignee_role').notNull(),
+    complaintWords: boolean('complaint_words').notNull().default(false),
+    /** NEW → DONE (handled) | FILED (its document filed). */
+    status: text('status').notNull().default('NEW'),
+    documentId: uuid('document_id'),
+    handledBy: uuid('handled_by').references(() => staff.id),
+    handledAt: ts('handled_at'),
+    receivedAt: ts('received_at').notNull(),
+    createdAt: ts('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    check('whatsapp_inbound_type', sql`${t.type} IN ('TEXT', 'IMAGE', 'DOCUMENT', 'AUDIO', 'OTHER')`),
+    check('whatsapp_inbound_status', sql`${t.status} IN ('NEW', 'DONE', 'FILED')`),
+    check('whatsapp_inbound_team', sql`${t.team} IN ('PAYMENTS', 'DOCUMENTS', 'COMPLAINTS', 'GENERAL')`),
+    check('whatsapp_inbound_filed', sql`(${t.status} = 'FILED') = (${t.documentId} IS NOT NULL)`),
+    index('whatsapp_inbound_status_idx').on(t.status, t.team),
+    index('whatsapp_inbound_phone').on(t.fromPhone, t.receivedAt),
+  ],
+);
+
+/** Stage 11 · D — staff replies inside the 24-hour window (free text by Operations / Collection only). */
+export const whatsappReplies = pgTable('whatsapp_replies', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  inboundId: uuid('inbound_id').notNull().references(() => whatsappInbound.id),
+  text: text('text').notNull(),
+  providerMessageId: text('provider_message_id').unique(),
+  sentBy: uuid('sent_by').notNull().references(() => staff.id),
+  createdAt: ts('created_at').notNull().defaultNow(),
+});

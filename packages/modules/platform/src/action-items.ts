@@ -303,6 +303,8 @@ export const ACTION_ITEM_KINDS = {
   // Stage 11 · C: a WhatsApp message that failed (Collection follows up); a Meta template rejected or paused (IT).
   'whatsapp.failed': { manualDone: true },
   'whatsapp.templateRejected': { manualDone: false },
+  // Stage 11 · D: a customer's WhatsApp message for a team.
+  'whatsapp.inbound': { manualDone: false },
   'ai.photoHeld': { manualDone: false },
   /** C: a TAKEOVER_LOSS request waits for the MD(s). */
   'takeover.lossToDecide': { manualDone: false },

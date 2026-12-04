@@ -42,6 +42,7 @@ export const NAV: NavItem[] = [
   // Stage 3b (servicing, purchase, EMI loans, policies; plan §2 "Web").
   { href: '/payments', key: 'payments', icon: 'receipt', section: 'work', permission: 'payments.post' },
   { href: '/payments/online', key: 'onlinePayments', icon: 'receipt', section: 'work', permission: 'onlinePayments.view' },
+  { href: '/whatsapp/inbox', key: 'whatsappInbox', icon: 'ledger', section: 'work', permission: 'whatsapp.inbox' },
   { href: '/whatsapp/outbox', key: 'whatsapp', icon: 'ledger', section: 'work', permission: 'whatsapp.view' },
   { href: '/payments/links', key: 'paymentLinks', icon: 'receipt', section: 'work', permission: 'paymentLinks.create' },
   { href: '/loans/top-up-eligible', key: 'topUpEligible', icon: 'trendUp', section: 'work', permission: 'topup.request' },

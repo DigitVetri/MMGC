@@ -227,6 +227,8 @@ const EXPECTED: Record<Permission, readonly Role[]> = {
   'whatsapp.view': ['MD', 'OH', 'COLLECTION', 'IT_ADMIN'],
   'whatsapp.consent': ['OPERATIONS', 'OH', 'COLLECTION', 'ACCOUNTS'],
   'whatsapp.templates': ['IT_ADMIN', 'MD'],
+  'whatsapp.inbox': ['MD', 'OH', 'OPERATIONS', 'ACCOUNTS', 'COLLECTION', 'COMPLIANCE'],
+  'whatsapp.reply': ['OPERATIONS', 'COLLECTION'],
   'ai.notes': ['MD', 'OH', 'OPERATIONS', 'APPRAISER', 'LOCKER', 'BANKER', 'ACCOUNTS', 'COMPLIANCE', 'COLLECTION', 'INVESTMENT', 'MARKETING', 'HR_ADMIN', 'IT_ADMIN', 'FIELD_RUNNER'],
   'ipm.manage': ['BANKER'],
   'ipm.stop': ['MD', 'OH'],

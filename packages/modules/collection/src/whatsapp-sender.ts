@@ -5,6 +5,10 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 export interface WhatsappSender {
   sendTemplate(i: { to: string; metaName: string; language: 'ta' | 'en'; params: string[] }): Promise<{ id: string }>;
   listTemplates(): Promise<{ name: string; language: string; status: string }[]>;
+  /** A free text reply (only inside the 24-hour window). */
+  sendText(i: { to: string; text: string }): Promise<{ id: string }>;
+  /** A received photo / PDF / voice note. */
+  downloadMedia(mediaId: string): Promise<{ bytes: Uint8Array; mime: string }>;
 }
 export class WhatsappSendError extends Error {}
 
@@ -25,6 +29,21 @@ export class CloudApiSender implements WhatsappSender {
     if (!id) throw new WhatsappSendError('WhatsApp sent an unexpected answer.');
     return { id };
   }
+  async sendText(i: { to: string; text: string }) {
+    const r = await this.call(`/${this.phoneNumberId}/messages`, { method: 'POST', body: JSON.stringify({ messaging_product: 'whatsapp', to: i.to, type: 'text', text: { body: i.text } }) });
+    const id = (r.messages as { id?: string }[] | undefined)?.[0]?.id;
+    if (!id) throw new WhatsappSendError('WhatsApp sent an unexpected answer.');
+    return { id };
+  }
+  async downloadMedia(mediaId: string) {
+    const meta = await this.call(`/${encodeURIComponent(mediaId)}`);
+    if (typeof meta.url !== 'string' || !meta.url.startsWith('https://')) throw new WhatsappSendError('WhatsApp sent an unexpected answer.');
+    const res = await fetch(meta.url, { headers: { authorization: `Bearer ${this.token}` }, signal: AbortSignal.timeout(30_000) });
+    if (!res.ok) throw new WhatsappSendError(`WhatsApp refused the file (${res.status}).`);
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (bytes.byteLength > 10 * 1024 * 1024) throw new WhatsappSendError('The file is over 10 MB.');
+    return { bytes, mime: typeof meta.mime_type === 'string' ? meta.mime_type.split(';')[0]! : 'application/octet-stream' };
+  }
   async listTemplates() {
     if (!this.wabaId) return [];
     const r = await this.call(`/${this.wabaId}/message_templates?limit=200&fields=name,language,status`);
@@ -41,6 +60,10 @@ export class FakeWhatsappSender implements WhatsappSender {
     this.sent.push(i); return { id: `wamid.FAKE${String(this.sent.length).padStart(10, '0')}` };
   }
   async listTemplates() { return this.templates; }
+  readonly texts: { to: string; text: string }[] = [];
+  media = new Map<string, { bytes: Uint8Array; mime: string }>();
+  async sendText(i: { to: string; text: string }) { this.texts.push(i); return { id: `wamid.TEXT${String(this.texts.length).padStart(10, '0')}` }; }
+  async downloadMedia(mediaId: string) { const m = this.media.get(mediaId); if (!m) throw new WhatsappSendError('WhatsApp refused the file (404).'); return m; }
 }
 
 export function getWhatsappSender(): WhatsappSender | null {
