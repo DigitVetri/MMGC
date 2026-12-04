@@ -5,3 +5,4 @@ export * from './checklist';
 export * from './aadhaar-verify';
 export * from './rekyc';
 export * from './ai-accuracy';
+export { prepareImageForAi } from './ai-image';

@@ -2,13 +2,13 @@
 // Owner: 3b track C. Choose the witness (another person, who receives it on their own phone) and start the hand-back.
 import { useState } from 'react';
 import { useTranslations } from 'next-intl';
-import { Alert, Field, Select } from '@mmgc/ui';
+import { Alert, Field, Input, Select } from '@mmgc/ui';
 import { ConfirmButton } from '@/components/confirm-button';
 import { useFormAction } from '@/components/use-form-action';
 import { IDLE, type ActionState } from '@/lib/action-state';
 import { startHandbackAction } from './actions';
 
-export function HandbackForm({ loanId, witnesses }: { loanId: string; witnesses: { id: string; name: string }[] }) {
+export function HandbackForm({ loanId, witnesses, needsPhotoReason = false }: { loanId: string; witnesses: { id: string; name: string }[]; needsPhotoReason?: boolean }) {
   const t = useTranslations('closing.handback');
   const [witness, setWitness] = useState('');
   const { state, pending, onSubmit, clientError } = useFormAction(startHandbackAction, IDLE as ActionState, {
@@ -29,6 +29,9 @@ export function HandbackForm({ loanId, witnesses }: { loanId: string; witnesses:
         </Select>
       </Field>
       <p className="text-xs text-muted">{t('whyOwnPhone')}</p>
+      {needsPhotoReason && (
+        <Field label={t('photoReason')} htmlFor="hb-photo-reason"><Input id="hb-photo-reason" name="photoReason" minLength={5} maxLength={500} required /></Field>
+      )}
       {(clientError || state.status === 'error') && <Alert tone="danger">{clientError ?? (state.status === 'error' ? state.message : '')}</Alert>}
       <ConfirmButton variant="primary" pending={pending} label={t('submit')} confirmLabel={t('confirm')} cancelLabel={t('cancel')} />
     </form>

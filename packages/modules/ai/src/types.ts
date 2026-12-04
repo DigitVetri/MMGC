@@ -109,8 +109,13 @@ export interface AiCallContext {
   entityId?: string | null;
 }
 
+/** Stage 10 · D: reference photos (taken when the gold was pledged) and the new photos (now). */
+export interface ComparePhotosInput { reference: AiImage[]; current: AiImage[] }
+export interface ComparePhotosResult { verdict: 'SAME' | 'DIFFERENT' | 'UNSURE'; confidence: number; note: string }
+
 export interface AiProvider {
   readonly name: string;
+  compareJewelPhotos(input: ComparePhotosInput, ctx?: AiCallContext): Promise<ComparePhotosResult>;
   extractDocument(input: ExtractDocumentInput, ctx?: AiCallContext): Promise<ExtractDocumentResult>;
   suggestColumnMapping(input: SuggestColumnMappingInput, ctx?: AiCallContext): Promise<SuggestColumnMappingResult>;
   explainIssues(input: ExplainIssuesInput, ctx?: AiCallContext): Promise<ExplainIssuesResult>;

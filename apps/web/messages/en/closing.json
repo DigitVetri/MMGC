@@ -81,7 +81,8 @@
       "NOT_A_LOAN_LOT": "Nothing of this loan is ready to hand back."
     },
     "backToLoan": "Back to the loan",
-    "notAvailable": "The hand-back cannot be started here"
+    "notAvailable": "The hand-back cannot be started here",
+    "photoReason": "Why this is the customer’s gold (the photo check was not sure)"
   },
   "actionItems": {
     "pledgeReleaseNeeded": "The gold of loan {subHead} (lot {lotNo}) is pledged out. Bring it back before it is released to the customer."

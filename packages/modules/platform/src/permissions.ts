@@ -231,6 +231,7 @@ export const PERMISSIONS = [
   'ai.resume',
   'signals.view',
   'signals.scan',
+  'photos.review',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -536,6 +537,8 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   // Stage 10 · B: risk signals, routed (collection: call early; Compliance: shared details, top-ups; OH: odd hours; MD: all).
   'signals.view': ['MD', 'OH', 'COMPLIANCE', 'COLLECTION'],
   'signals.scan': ['MD'],
+  // Stage 10 · D: a held return photo check.
+  'photos.review': ['MD', 'OH'],
   'ipm.manage': ['BANKER'],
   'ipm.stop': ['MD', 'OH'],
   'ipm.kyc.verify': ['COMPLIANCE'],

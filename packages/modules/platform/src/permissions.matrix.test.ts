@@ -215,6 +215,7 @@ const EXPECTED: Record<Permission, readonly Role[]> = {
   'ai.resume': ['MD'],
   'signals.view': ['MD', 'OH', 'COMPLIANCE', 'COLLECTION'],
   'signals.scan': ['MD'],
+  'photos.review': ['MD', 'OH'],
   'ipm.manage': ['BANKER'],
   'ipm.stop': ['MD', 'OH'],
   'ipm.kyc.verify': ['COMPLIANCE'],

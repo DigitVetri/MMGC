@@ -9,7 +9,7 @@ import { appraisals, goldLots } from './gold';
 import { importBatches } from './imports';
 import { goldRates, loanTypeEnum, schemeVersions, schemes } from './lending';
 import { documentTemplateVersions } from './templates';
-import { concerns, staff } from './org';
+import { branches, concerns, staff } from './org';
 import { takeovers } from './takeovers';
 
 export const loanStatusEnum = pgEnum('loan_status', LOAN_STATUSES);
@@ -134,4 +134,37 @@ export const loanGoldRates = pgTable(
     goldRateId: uuid('gold_rate_id').notNull().references(() => goldRates.id),
   },
   (t) => [primaryKey({ columns: [t.loanId, t.purity] })],
+);
+
+// Stage 10 · D — a photo check before a return to the customer: new photos compared with the pledge photos. PASS goes;
+// a warning or no AI needs the giver's reason; a mismatch is held for an OH (not the person who checked) or needs a reason
+// under ai.jewelMismatchAction = WARN_ONLY. Used once, by the hand-back it was for.
+export const jewelPhotoChecks = pgTable(
+  'jewel_photo_checks',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    loanId: uuid('loan_id').notNull().references(() => loans.id),
+    lotId: uuid('lot_id').notNull().references(() => goldLots.id),
+    branchId: uuid('branch_id').notNull().references(() => branches.id),
+    photoKeys: text('photo_keys').array().notNull(),
+    verdict: text('verdict'),
+    matchPct: integer('match_pct'),
+    note: text('note'),
+    outcome: text('outcome').notNull(),
+    status: text('status').notNull(),
+    checkedBy: uuid('checked_by').notNull().references(() => staff.id),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+    reason: text('reason'),
+    handoverId: uuid('handover_id'),
+    reviewedBy: uuid('reviewed_by').references(() => staff.id),
+    reviewedAt: timestamp('reviewed_at', { withTimezone: true, mode: 'date' }),
+    reviewReason: text('review_reason'),
+  },
+  (t) => [
+    check('jewel_photo_checks_outcome', sql`${t.outcome} IN ('PASS', 'WARN', 'MISMATCH', 'NOT_CHECKED')`),
+    check('jewel_photo_checks_status', sql`${t.status} IN ('PASS', 'NEEDS_REASON', 'HELD', 'CLEARED', 'REFUSED')`),
+    check('jewel_photo_checks_reviewer', sql`${t.reviewedBy} IS NULL OR ${t.reviewedBy} <> ${t.checkedBy}`),
+    check('jewel_photo_checks_photos', sql`cardinality(${t.photoKeys}) BETWEEN 1 AND 8`),
+    index('jewel_photo_checks_lot').on(t.lotId, t.createdAt),
+  ],
 );

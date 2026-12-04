@@ -332,6 +332,14 @@
     "topUps90": "Unusual: more top-ups than this in 90 days",
     "callEarlyDays": "Call early: days before the due date",
     "yes": "Yes",
-    "no": "No"
+    "no": "No",
+    "jewelMismatch": "Photo mismatch when gold goes back to the customer",
+    "jewelMismatchMode": "When the return photos do not match the pledge photos",
+    "jewelMismatch_HOLD_FOR_REVIEW": "Hold until an OH reviews",
+    "jewelMismatch_WARN_ONLY": "Warn; the giver gives a reason",
+    "photoMatch": "Return photo check",
+    "photoRequired": "Every return needs a photo check first",
+    "photoPass": "Match % that passes",
+    "photoWarn": "Match % below which it is a mismatch"
   }
 }
