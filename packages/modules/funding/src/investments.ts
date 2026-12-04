@@ -142,6 +142,7 @@ export async function confirmInvestment(db: DbOrTx, actor: Actor, input: unknown
   return db.transaction(async (tx) => {
     const i = await lockInvestment(tx, actor, inp.investmentId, 'investments.confirm');
     if (i.status !== 'RECORDED' && i.status !== 'AWAITING_APPROVAL') throw new ConflictError('This investment is not waiting for confirmation.');
+    if (i.opening) throw new ConflictError('An investment running at go-live is confirmed against the old register (opening investments).');
     assertDifferentPeople(i.recordedBy, actor.staffId, 'record and confirm the same investment');
     let request: { id: string; status: string; withdrawnAt: Date | null } | undefined;
     if (i.approvalRequestId) {
@@ -207,14 +208,14 @@ export interface InvestmentRow {
 }
 
 /** investors.view — investments (branch-scoped), newest first; optionally one status. */
-export async function listInvestments(db: DbOrTx, actor: Actor, query: { status?: InvestmentStatus[] } = {}): Promise<InvestmentRow[]> {
+export async function listInvestments(db: DbOrTx, actor: Actor, query: { status?: InvestmentStatus[]; opening?: boolean } = {}): Promise<InvestmentRow[]> {
   assertCan(actor, 'investors.view');
   const rows = await db.select({
     id: investments.id, ref: investments.ref, investorId: investments.investorId, investorName: investors.fullName, investorRef: investors.ref, amountPaise: investments.amountPaise,
     rateBpsPerYear: investments.rateBpsPerYear, tenureMonths: investments.tenureMonths, frequency: investments.frequency, status: investments.status, recordedAt: investments.recordedAt,
     startDate: investments.startDate, maturityDate: investments.maturityDate, branchId: investments.branchId,
   }).from(investments).innerJoin(investors, eq(investors.id, investments.investorId))
-    .where(query.status?.length ? inArray(investments.status, query.status) : undefined).orderBy(desc(investments.recordedAt)).limit(500);
+    .where(and(query.status?.length ? inArray(investments.status, query.status) : undefined, query.opening === undefined ? undefined : eq(investments.opening, query.opening))).orderBy(desc(investments.recordedAt)).limit(500);
   return rows.filter((r) => can(actor, 'investors.view', { branchId: r.branchId })).map(({ branchId: _b, ...r }) => r as InvestmentRow);
 }
 

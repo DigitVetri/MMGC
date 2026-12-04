@@ -22,6 +22,7 @@ export default async function InvestmentsPage() {
         <Link className={link} href="/investors">{t('title')}</Link>
         {can(user.actor, 'investments.record') && <Link className={link} href="/investments/new">{t('record')}</Link>}
         <Link className={link} href="/investments/payout-runs">{t('payoutRunsLink')}</Link>
+        <Link className={link} href="/investments/opening">{t('opening.title')}</Link>
       </div>
       {rows.length === 0 ? <p className="text-sm text-muted">{t('noInvestments')}</p> : (
         <div className="overflow-x-auto rounded-xl border border-line bg-surface">

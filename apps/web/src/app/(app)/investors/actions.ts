@@ -7,7 +7,7 @@ import { parseRupees } from '@mmgc/domain';
 import {
   addInvestorAccount, cancelRecordedInvestment, clearInvestorHold, confirmInvestment, createInvestor, placeInvestorHold, recordInvestment,
   retireInvestorAccount, setInvestorConsent, preparePayoutRun, recordInvestorPayment, confirmInvestorPayment, rejectInvestorPayment,
-  cancelInvestorPayout, cancelPayoutRun, recordMaturityInstruction, markInvestorDeath, setInvestorFiles, setInvestorTds, verifyInvestorAccount, verifyInvestorKyc,
+  cancelInvestorPayout, cancelPayoutRun, recordMaturityInstruction, markInvestorDeath, registerOpeningInvestment, confirmOpeningInvestment, setInvestorFiles, setInvestorTds, verifyInvestorAccount, verifyInvestorKyc,
 } from '@mmgc/funding';
 import { ValidationError } from '@mmgc/platform';
 import type { ActionState } from '@/lib/action-state';
@@ -228,5 +228,28 @@ export async function markInvestorDeathAction(_p: ActionState, fd: FormData): Pr
     await markInvestorDeath(db, u.actor, { investorId, diedOn: str(fd, 'diedOn'), note: str(fd, 'note'), certificateFileKey: str(fd, 'certificateFileKey') });
     revalidatePath(investorPath(investorId));
     return { message: await tr('death.saved') };
+  });
+}
+
+// ------------------------------------------------------------------------------------------------ D4: opening investments
+
+export async function registerOpeningInvestmentAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: 'investments.record', idempotency: { form: fd, action: 'investment.opening' } }, async (u, db) => {
+    const r = await registerOpeningInvestment(db, u.actor, {
+      investorId: str(fd, 'investorId'), amountPaise: money(fd, 'amount'), rateBpsPerYear: pct(fd, 'ratePct'), tenureMonths: Number(str(fd, 'tenureMonths')),
+      frequency: str(fd, 'frequency'), startDate: str(fd, 'startDate'), oldRef: str(fd, 'oldRef'), paidUpTo: opt(fd, 'paidUpTo'),
+      paidPaise: opt(fd, 'paid') === null ? null : money(fd, 'paid'), fyInterestPaise: money(fd, 'fyInterest'), fyTdsPaise: money(fd, 'fyTds'), fileKey: str(fd, 'fileKey'),
+    });
+    revalidatePath('/investments/opening');
+    redirect(investmentPath(r.investmentId));
+  });
+}
+
+export async function confirmOpeningInvestmentAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: 'investments.confirm', idempotency: { form: fd, action: 'investment.openingConfirm' } }, async (u, db) => {
+    const investmentId = str(fd, 'investmentId');
+    const r = await confirmOpeningInvestment(db, u.actor, { investmentId });
+    revalidatePath(investmentPath(investmentId));
+    return { message: await tr('opening.confirmed', { n: r.lines, paid: r.paidBefore }) };
   });
 }

@@ -370,7 +370,8 @@ export async function getInvestor(db: DbOrTx, actor: Actor, investorId: string):
 }
 
 export type InvestorFileRef = { investorId: string; kind: 'kyc'; n: number } | { investorId: string; kind: 'form15' } | { investorId: string; kind: 'account'; accountId: string }
-  | { investorId: string; kind: 'payout'; payoutId: string };
+  | { investorId: string; kind: 'payout'; payoutId: string }
+  | { investorId: string; kind: 'opening'; investmentId: string };
 
 /** investors.view — where one of an investor's files is (NotFound outside the actor's branch scope). */
 export async function locateInvestorFile(db: DbOrTx, actor: Actor, ref: InvestorFileRef): Promise<{ s3Key: string; mime: string; fileName: string }> {
@@ -381,7 +382,12 @@ export async function locateInvestorFile(db: DbOrTx, actor: Actor, ref: Investor
   let key: string | null = null;
   if (ref.kind === 'kyc') key = v.kycFileKeys[ref.n - 1] ?? null;
   else if (ref.kind === 'form15') key = v.form15FileKey;
-  else if (ref.kind === 'payout') {
+  else if (ref.kind === 'opening') {
+    if (uuid.safeParse(ref.investmentId).success) {
+      const [x] = await db.select({ key: investments.openingFileKey, investorId: investments.investorId }).from(investments).where(eq(investments.id, ref.investmentId));
+      key = x?.investorId === v.id ? x.key : null;
+    }
+  } else if (ref.kind === 'payout') {
     if (uuid.safeParse(ref.payoutId).success) {
       const [p] = await db.select({ key: investorPayouts.proofFileKey, investorId: investorPayouts.investorId }).from(investorPayouts).where(eq(investorPayouts.id, ref.payoutId));
       key = p?.investorId === v.id ? p.key : null;
