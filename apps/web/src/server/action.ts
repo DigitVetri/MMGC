@@ -87,7 +87,7 @@ export interface ActionGate<P = undefined> {
 }
 
 /** Permissions whose actions return a secret: their results must never reach idempotency storage. */
-const NEVER_STORED: ReadonlySet<Permission> = new Set<Permission>(['kyc.reveal']);
+const NEVER_STORED: ReadonlySet<Permission> = new Set<Permission>(['kyc.reveal', 'hr.secrets.reveal']);
 
 /** What a body that ended in redirect() leaves in idempotency storage, so a replay redirects to the same place. */
 interface StoredRedirect {

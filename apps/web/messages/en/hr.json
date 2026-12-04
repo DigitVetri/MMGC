@@ -1,0 +1,72 @@
+{
+  "actionItems": {
+    "changeToApprove": "{name} ({code}) asked to change their details",
+    "bankToVerify": "Check the new bank account of {code} against the passbook or cheque"
+  },
+  "employees": {
+    "title": "Employees",
+    "subtitle": "Every employee's record. Identity numbers are masked; HR reveals one with a reason, and each reveal is recorded.",
+    "add": "Add an employee",
+    "name": "Full name",
+    "mobile": "Mobile",
+    "branch": "Branch",
+    "department": "Department",
+    "designation": "Designation",
+    "head": "Reporting head",
+    "none": "None",
+    "joinDate": "Joining date",
+    "created": "Added as {code}.",
+    "joined": "joined {date}",
+    "noLogin": "No login",
+    "status": {
+      "label": "Status",
+      "ACTIVE": "Active",
+      "ON_NOTICE": "On notice",
+      "EXITED": "Left"
+    },
+    "changes": "Changes asked for",
+    "notYours": "Another HR person decides",
+    "approve": "Approve",
+    "reject": "Reject",
+    "why": "Reason",
+    "decided": "Decided.",
+    "numbers": "Identity and bank numbers",
+    "addNumber": "Add or replace a number",
+    "kind": "Kind",
+    "number": "Number",
+    "ifsc": "IFSC (bank account only)",
+    "save": "Save",
+    "stored": "Saved (shown masked).",
+    "kinds": {
+      "PAN": "PAN",
+      "AADHAAR": "Aadhaar",
+      "BANK_ACCOUNT": "Bank account",
+      "UAN": "UAN",
+      "ESI_IP": "ESI IP"
+    },
+    "reveal": "Reveal",
+    "revealed": "Number: {value} (recorded)",
+    "verify": "Checked against passbook",
+    "verified": "Bank account checked.",
+    "checkedBy": "Checked by {name}",
+    "toCheck": "Waiting for a second person's check",
+    "link": "Link the login",
+    "linkHint": "An MD creates the login in Admin → Users, then links it here.",
+    "login": "Login",
+    "choose": "Choose",
+    "linked": "Login linked.",
+    "myRecord": "My employee record ({code})",
+    "waiting": "Waiting for HR",
+    "selfHint": "You can ask to change your mobile, address or emergency contact; HR approves it. Bank account and nominee changes go through HR.",
+    "field": "What to change",
+    "newValue": "New value",
+    "askHr": "Ask HR",
+    "requested": "Sent to HR.",
+    "fields": {
+      "mobile": "Mobile",
+      "presentAddress": "Present address",
+      "emergencyContactName": "Emergency contact",
+      "emergencyContactPhone": "Emergency contact phone"
+    }
+  }
+}

@@ -20,6 +20,7 @@
     "@mmgc/db": "workspace:*",
     "@mmgc/domain": "workspace:*",
     "@mmgc/imports": "workspace:*",
+    "@mmgc/hrms": "workspace:*",
     "@mmgc/kyc": "workspace:*",
     "@mmgc/ledger": "workspace:*",
     "@mmgc/lending": "workspace:*",

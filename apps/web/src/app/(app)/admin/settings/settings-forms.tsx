@@ -1499,3 +1499,29 @@ export function TallyExportForm({ value, meta }: { value: { companyName: string 
     </Shell>
   );
 }
+
+// Stage 9 · A: whether staff (and their relatives) may borrow (MMGC's rule), and HR's daily reveal limit.
+export function StaffAsBorrowersForm({ value, meta }: { value: { mode: 'REFUSE' | 'OTHERS_HANDLE' | 'STAFF_TERMS' } | null; meta: SettingMeta }) {
+  const t = useTranslations('settings.paymentsDesk');
+  return (
+    <Shell settingKey="staff.asBorrowers" meta={meta} build={(fd) => ({ mode: s(fd, 'mode') })}>
+      <h3 className="text-sm font-semibold">{t('staffBorrow')}</h3>{ivNotSet(value, t)}
+      <Field label={t('staffBorrowMode')} htmlFor="sb-m">
+        <Select id="sb-m" name="mode" required defaultValue={value?.mode ?? ''}>
+          <option value="" disabled>—</option>
+          {(['REFUSE', 'OTHERS_HANDLE', 'STAFF_TERMS'] as const).map((m) => <option key={m} value={m}>{t(`staffBorrow_${m}`)}</option>)}
+        </Select>
+      </Field>
+    </Shell>
+  );
+}
+
+export function HrRevealLimitForm({ value, meta }: { value: { perDay: number } | null; meta: SettingMeta }) {
+  const t = useTranslations('settings.paymentsDesk');
+  return (
+    <Shell settingKey="hr.revealLimit" meta={meta} build={(fd) => ({ perDay: Number(s(fd, 'perDay')) })}>
+      <h3 className="text-sm font-semibold">{t('hrReveal')}</h3>
+      <Field label={t('hrRevealPerDay')} htmlFor="hr-r"><Input id="hr-r" name="perDay" inputMode="numeric" required defaultValue={value?.perDay ?? 20} /></Field>
+    </Shell>
+  );
+}
