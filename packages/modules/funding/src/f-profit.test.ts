@@ -34,7 +34,7 @@ beforeAll(async () => {
   t = await createTestDb();
   const branchId = (await seedBranch(t.db)).id;
   const grc = await seedConcern(t.db, 'GRC');
-  [md, oh, acc] = await Promise.all([makeStaff(t.db, { roles: ['MD'], name: 'MD One' }), makeStaff(t.db, { roles: ['OH'], name: 'OH One', branchId }), makeStaff(t.db, { roles: ['ACCOUNTS'], name: 'Accounts One' })]);
+  [md, oh, acc] = await Promise.all([makeStaff(t.db, { roles: ['MD'], name: 'MD One' }), makeStaff(t.db, { roles: ['OH'], name: 'OH One' }), makeStaff(t.db, { roles: ['ACCOUNTS'], name: 'Accounts One' })]);
   const [c] = await t.db.insert(customers).values({ cid: 'CID55500001', branchId, fullName: 'Customer F', nameNormalised: 'customer f' }).returning();
   const [b] = await t.db.insert(importBatches).values({
     fileName: 'f.xlsx', fileSha256: randomBytes(32).toString('hex'), s3Key: 'imports/f', mime: 'application/octet-stream', sizeBytes: 1, status: 'COMMITTED',
