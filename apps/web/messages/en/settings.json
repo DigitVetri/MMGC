@@ -351,6 +351,8 @@
     "linkAmount": "Amount a link asks for",
     "linkAmount_DUE_NOW": "What is due on the loan today",
     "linkAmount_STAFF_ENTERS": "Staff enter the amount",
-    "linkDays": "Days a link stays open (DV suggests 7)"
+    "linkDays": "Days a link stays open (DV suggests 7)",
+    "refundRules": "Refunds of online payments",
+    "refundOhAbove": "Above this amount (₹) the OH or an MD decides; below, another Accounts person"
   }
 }

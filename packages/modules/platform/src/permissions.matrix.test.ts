@@ -222,6 +222,8 @@ const EXPECTED: Record<Permission, readonly Role[]> = {
   'paymentLinks.create': ['OPERATIONS', 'OH', 'ACCOUNTS', 'COLLECTION'],
   'onlinePayments.view': ['MD', 'OH', 'ACCOUNTS'],
   'onlinePayments.post': ['ACCOUNTS'],
+  'onlinePayments.refund': ['ACCOUNTS'],
+  'onlinePayments.refundDecide': ['ACCOUNTS', 'OH', 'MD'],
   'ai.notes': ['MD', 'OH', 'OPERATIONS', 'APPRAISER', 'LOCKER', 'BANKER', 'ACCOUNTS', 'COMPLIANCE', 'COLLECTION', 'INVESTMENT', 'MARKETING', 'HR_ADMIN', 'IT_ADMIN', 'FIELD_RUNNER'],
   'ipm.manage': ['BANKER'],
   'ipm.stop': ['MD', 'OH'],

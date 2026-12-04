@@ -8,6 +8,7 @@ export interface PaymentGateway {
   readonly provider: string;
   createPaymentLink(input: CreateLinkInput): Promise<{ id: string; shortUrl: string }>;
   cancelPaymentLink(id: string): Promise<void>;
+  refund(providerPaymentId: string, amountPaise: bigint, notes: Record<string, string>): Promise<{ id: string }>;
 }
 export class GatewayError extends Error {}
 
@@ -32,6 +33,11 @@ export class RazorpayGateway implements PaymentGateway {
     return { id: r.id, shortUrl: r.short_url };
   }
   async cancelPaymentLink(id: string) { await this.call(`/payment_links/${encodeURIComponent(id)}/cancel`, {}); }
+  async refund(paymentId: string, amountPaise: bigint, notes: Record<string, string>) {
+    const r = await this.call(`/payments/${encodeURIComponent(paymentId)}/refund`, { amount: Number(amountPaise), speed: 'normal', notes });
+    if (typeof r.id !== 'string') throw new GatewayError('The payment gateway sent an unexpected answer.');
+    return { id: r.id };
+  }
 }
 
 /** Tests and the demo: links are made up; nothing leaves the machine. */
@@ -41,6 +47,12 @@ export class FakeGateway implements PaymentGateway {
   private n = 0;
   async createPaymentLink(i: CreateLinkInput) { this.created.push(i); this.n += 1; const id = `plink_fake${String(this.n).padStart(6, '0')}${i.referenceId.slice(0, 6)}`; return { id, shortUrl: `https://rzp.io/i/${id}` }; }
   async cancelPaymentLink(id: string) { this.cancelled.push(id); }
+  readonly refunds: { paymentId: string; amountPaise: bigint }[] = [];
+  failRefunds = false;
+  async refund(paymentId: string, amountPaise: bigint) {
+    if (this.failRefunds) throw new GatewayError('The payment gateway refused (400).');
+    this.refunds.push({ paymentId, amountPaise }); return { id: `rfnd_fake${String(this.refunds.length).padStart(8, '0')}` };
+  }
 }
 
 export function getPaymentGateway(): PaymentGateway | null {

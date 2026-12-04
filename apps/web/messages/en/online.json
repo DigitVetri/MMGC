@@ -36,6 +36,35 @@
   "link_EXPIRED": "Expired",
   "until": "until {date}",
   "actionItems": {
-    "toCheck": "Online payment of ₹{amount} to post ({what})"
-  }
+    "toCheck": "Online payment of ₹{amount} to post ({what})",
+    "refundToDecide": "Refund of ₹{amount} to decide",
+    "dispute": "Gateway dispute of ₹{amount}: {status}"
+  },
+  "refundInstead": "Refund it instead",
+  "refund": "Prepare the refund",
+  "refundReason": "Why refund it",
+  "refundPrepared": "Prepared. Someone else decides it.",
+  "refundsTitle": "Refunds and disputes",
+  "refundsSubtitle": "A payment on no loan can be refunded: one Accounts person prepares it, someone else decides (the OH or an MD above the amount set in Settings). A payment on a loan is reversed first.",
+  "decide": "Decide",
+  "decision": "Decision",
+  "approveRefund": "Approve and send the refund",
+  "rejectRefund": "Reject",
+  "note": "Note",
+  "noteHint": "Needed when you reject.",
+  "refundResult_SENT": "Approved and sent to the gateway.",
+  "refundResult_FAILED": "Approved, but the gateway refused. The payment is back on the list.",
+  "refundResult_REJECTED": "Rejected. The payment is back on the list.",
+  "refund_PREPARED": "Waiting for a decision",
+  "refund_REJECTED": "Rejected",
+  "refund_APPROVED": "Approved",
+  "refund_SENT": "Sent — waiting for the gateway",
+  "refund_DONE": "Refunded",
+  "refund_FAILED": "Failed",
+  "disputesTitle": "Disputes from the gateway",
+  "dispute_OPEN": "Open",
+  "dispute_UNDER_REVIEW": "Under review",
+  "dispute_WON": "Won",
+  "dispute_LOST": "Lost",
+  "dispute_CLOSED": "Closed"
 }

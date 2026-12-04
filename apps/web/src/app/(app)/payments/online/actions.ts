@@ -19,3 +19,11 @@ export async function placeGatewayPaymentAction(_p: ActionState, fd: FormData): 
     revalidatePath('/payments/online'); return { message: (await getTranslations('online'))('placed') };
   });
 }
+
+export async function prepareRefundAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: 'onlinePayments.refund', idempotency: { form: fd, action: 'online.refund' } }, async (u, db) => {
+    const { prepareRefund } = await import('@mmgc/lending');
+    await prepareRefund(db, u.actor, { gatewayPaymentId: str(fd, 'id'), reason: str(fd, 'reason') });
+    revalidatePath('/payments/online'); return { message: (await getTranslations('online'))('refundPrepared') };
+  });
+}

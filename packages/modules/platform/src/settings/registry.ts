@@ -18,7 +18,7 @@ import {
   takeoverLoanTermsSettingSchema, takeoverLossApprovalSettingSchema, takeoverMoneyLimitsSettingSchema, takeoverOperationsSettingSchema,
   takeoverOverpayToleranceSettingSchema, takeoverPaymentModesSettingSchema, takeoverReferralCommissionSettingSchema, takeoverShortfallSettingSchema,
   takeoverTransitSafetySettingSchema, TAKEOVER_FUNDING_ALERTS_DV, TAKEOVER_LISTS_DV, TAKEOVER_OPERATIONS_DV,
-  renewalOldLoanClosingRulesSettingSchema, renewalSchemeSettingSchema, renewalDayInterestSettingSchema, openingCorrectionSettingSchema, closingRoundingToleranceSettingSchema, topUpListMinSettingSchema, topUpRulesSchema, upiVpaSettingSchema, aiAccuracySchema, aiAskSchema, onlinePaymentLinksSchema, aiBriefRecipientsSchema, aiCopilotSchema, aiJewelMismatchActionSchema, aiPhotoMatchSchema, aiReadLimitsSchema, aiRiskSignalRulesSchema, aiRiskSignalsSchema, kycMismatchActionSchema } from '@mmgc/domain';
+  renewalOldLoanClosingRulesSettingSchema, renewalSchemeSettingSchema, renewalDayInterestSettingSchema, openingCorrectionSettingSchema, closingRoundingToleranceSettingSchema, topUpListMinSettingSchema, topUpRulesSchema, upiVpaSettingSchema, aiAccuracySchema, aiAskSchema, onlinePaymentLinksSchema, onlineRefundsSchema, aiBriefRecipientsSchema, aiCopilotSchema, aiJewelMismatchActionSchema, aiPhotoMatchSchema, aiReadLimitsSchema, aiRiskSignalRulesSchema, aiRiskSignalsSchema, kycMismatchActionSchema } from '@mmgc/domain';
 
 export const TEMPLATE_PLACEHOLDERS = ['name', 'staff', 'company', 'type', 'loan', 'due', 'months'] as const;
 
@@ -162,6 +162,7 @@ export const SETTINGS = {
   'ai.photoMatch': def(aiPhotoMatchSchema, { requiredAtReturn: false, passFromPct: 85, warnFromPct: 70 }), // DV 10.113–10.114
   'ai.jewelMismatchAction': required(aiJewelMismatchActionSchema, 'An MD must choose what a photo mismatch at a return does (until then it is held for an OH).'),
   'onlinePayments.links': required(onlinePaymentLinksSchema, 'An MD must set the payment link rules in Settings before links can be sent.'),
+  'onlinePayments.refunds': required(onlineRefundsSchema, 'An MD must set who approves refunds, in Settings, before refunds can be made.'),
   'ai.morningBrief.recipients': required(aiBriefRecipientsSchema, 'An MD must choose who gets the morning brief, in Settings.'),
   'ai.ask': def(aiAskSchema, { perDay: 50 }), // DV 10.162
   'ai.readLimits': def(aiReadLimitsSchema, { perDay: 150 }), // DV 10.011: 150 reads a day per staff member, nobody exempt
@@ -528,7 +529,7 @@ export const STAGE7_REQUIRED_SETTING_KEYS = [
 ] as const satisfies readonly (keyof typeof SETTINGS)[];
 /** Stage 8: required settings (accounts, daily close and compliance). */
 export const STAGE8_REQUIRED_SETTING_KEYS = ['payments.checkerThresholds', 'cash.differences', 'expenses.approvals', 'accounts.adjustmentApprovals', 'tds.payments', 'kyc.refresh', 'tally.export'] as const satisfies readonly (keyof typeof SETTINGS)[];
-export const STAGE9_REQUIRED_SETTING_KEYS = ['staff.asBorrowers', 'hr.workingTime', 'hr.lateRules', 'hr.leaveTypes', 'payroll.components', 'payroll.dayPay', 'payroll.statutory', 'incentives.rules', 'staffLoans.limits', 'expenses.claims', 'kyc.mismatchAction', 'ai.riskSignals', 'ai.jewelMismatchAction', 'ai.morningBrief.recipients', 'onlinePayments.links'] as const satisfies readonly (keyof typeof SETTINGS)[];
+export const STAGE9_REQUIRED_SETTING_KEYS = ['staff.asBorrowers', 'hr.workingTime', 'hr.lateRules', 'hr.leaveTypes', 'payroll.components', 'payroll.dayPay', 'payroll.statutory', 'incentives.rules', 'staffLoans.limits', 'expenses.claims', 'kyc.mismatchAction', 'ai.riskSignals', 'ai.jewelMismatchAction', 'ai.morningBrief.recipients', 'onlinePayments.links', 'onlinePayments.refunds'] as const satisfies readonly (keyof typeof SETTINGS)[];
 /** Stage 6: DigitalVetri defaults (seeded through def — editable, move no money). */
 export const STAGE6_DV_SETTING_KEYS = ['risk.operations', 'collection.list', 'collection.outcomes', 'collection.promises', 'reminders.schedule', 'waivers.validityDays', 'marginCall.noticeApproval'] as const satisfies readonly (keyof typeof SETTINGS)[];
 /** Stage 3b: operational placeholders (defaults until MMGC sets them; listed in the contract report). */
