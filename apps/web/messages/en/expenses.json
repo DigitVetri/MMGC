@@ -99,5 +99,19 @@
     "check": "Check",
     "checkPost": "Check and post",
     "reject": "Refuse"
+  },
+  "tdsSection": "TDS section",
+  "tdsSectionHint": "Leave empty when no TDS is deducted (e.g. 194C). Must be in the CA's TDS settings.",
+  "tds": {
+    "title": "TDS on vendor payments",
+    "subtitle": "Deducted when an expense is paid, at the CA's rates; owed to the government (TDS payable).",
+    "quarterTotal": "{q}: {amount}",
+    "none": "No TDS deducted yet.",
+    "date": "Paid on",
+    "vendor": "Vendor",
+    "section": "Section",
+    "paid": "Bill",
+    "tds": "TDS",
+    "noPan": "no PAN"
   }
 }

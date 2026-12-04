@@ -240,6 +240,19 @@
     "ohUpTo": "OH up to (₹)",
     "journals": "Transfers, adjustments and journals",
     "journalsHint": "A second Accounts person always checks; above this amount the OH also approves. While not set, none can be prepared.",
-    "ohAbove": "The OH also approves above (₹)"
+    "ohAbove": "The OH also approves above (₹)",
+    "tds": "TDS on vendor payments (set with the CA)",
+    "tdsHint": "One row per section. A payment is taxed above the single-bill amount, or when the vendor's payments this financial year pass the yearly amount; the no-PAN rate applies when the vendor has no PAN. Leave a threshold empty if it does not apply. While not set, a vendor with a TDS section cannot be added or paid.",
+    "tdsCode": "Section",
+    "tdsLabel": "Description",
+    "tdsRate": "Rate %",
+    "tdsNoPan": "No-PAN rate %",
+    "tdsSingle": "Single bill above (₹)",
+    "tdsYearly": "Year above (₹)",
+    "flags": "Unusual-pattern flags",
+    "flagsHint": "A customer's cash payments within this % below the cash limit, this many times within these days, raise a flag for Compliance.",
+    "flagsWithin": "Within % below the limit",
+    "flagsDays": "Within days",
+    "flagsCount": "Times"
   }
 }

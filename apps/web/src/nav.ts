@@ -89,6 +89,8 @@ export const NAV: NavItem[] = [
   { href: '/accounts/close', key: 'close', icon: 'ledger', section: 'manage', permission: 'close.view' },
   { href: '/accounts/expenses', key: 'expenses', icon: 'ledger', section: 'manage', permission: 'expenses.view' },
   { href: '/accounts/journals', key: 'journals', icon: 'ledger', section: 'manage', permission: 'journals.view' },
+  { href: '/accounts/tds', key: 'tds', icon: 'ledger', section: 'manage', permission: 'tds.view' },
+  { href: '/compliance/flags', key: 'complianceFlags', icon: 'ledger', section: 'manage', permission: 'compliance.flags.view' },
   { href: '/admin/staff', key: 'staff', icon: 'users', section: 'manage', permission: 'admin.staff.manage' },
   { href: '/admin/org', key: 'org', icon: 'building', section: 'manage', permission: 'admin.org.manage' },
   { href: '/admin/schemes', key: 'schemes', icon: 'percent', section: 'manage', permission: 'schemes.manage' },

@@ -1,0 +1,22 @@
+{
+  "title": "Unusual-pattern flags",
+  "subtitle": "Repeated cash just under the limit, found every night. Seen by Compliance and the MDs only; Compliance clears or confirms each with a reason.",
+  "none": "No flags.",
+  "kind": {
+    "STRUCTURING": "Repeated cash just under the limit"
+  },
+  "status": {
+    "OPEN": "To decide",
+    "CLEARED": "Cleared",
+    "CONFIRMED": "Confirmed — to report"
+  },
+  "decide": "Decide",
+  "decision": "Decision",
+  "choose": "Choose",
+  "reason": "Reason",
+  "decidedBy": "{name}: {reason}",
+  "decided": "Decision recorded.",
+  "actionItems": {
+    "flag": "{count} cash payments just under the limit by one customer: decide"
+  }
+}

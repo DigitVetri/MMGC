@@ -75,5 +75,7 @@
   "bank": "Bank reconciliation",
   "close": "Daily close",
   "expenses": "Expenses",
-  "journals": "Transfers & journals"
+  "journals": "Transfers & journals",
+  "tds": "TDS register",
+  "complianceFlags": "Unusual patterns"
 }

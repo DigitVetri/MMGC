@@ -1421,3 +1421,52 @@ export function AdjustmentApprovalsForm({ value, meta }: { value: { ohAbovePaise
     </Shell>
   );
 }
+
+// Stage 8 · E: the CA's TDS table for vendor payments (up to 6 sections; an empty row is ignored).
+type TdsSec = { code: string; label: string; rateBps: number; noPanRateBps: number; singleBillAbovePaise: string | null; yearlyAbovePaise: string | null };
+export function TdsPaymentsForm({ value, meta }: { value: { sections: TdsSec[] } | null; meta: SettingMeta }) {
+  const t = useTranslations('settings.paymentsDesk');
+  const rows = [0, 1, 2, 3, 4, 5];
+  const opt = (fd: FormData, k: string) => (s(fd, k).trim() ? paise(fd, k) : null);
+  return (
+    <Shell settingKey="tds.payments" meta={meta} build={(fd) => ({
+      sections: rows.filter((i) => s(fd, `code${i}`).trim()).map((i) => ({
+        code: s(fd, `code${i}`).trim().toUpperCase(), label: s(fd, `label${i}`).trim(), rateBps: parsePercentToBps(s(fd, `rate${i}`)), noPanRateBps: parsePercentToBps(s(fd, `nopan${i}`)),
+        singleBillAbovePaise: opt(fd, `single${i}`), yearlyAbovePaise: opt(fd, `yearly${i}`),
+      })),
+    })}>
+      <h3 className="text-sm font-semibold">{t('tds')}</h3>{ivNotSet(value, t)}
+      <p className="text-xs text-muted">{t('tdsHint')}</p>
+      {rows.map((i) => {
+        const v = value?.sections[i];
+        return (
+          <div key={i} className="grid gap-2 sm:grid-cols-6">
+            <Field label={t('tdsCode')} htmlFor={`td-c${i}`}><Input id={`td-c${i}`} name={`code${i}`} defaultValue={v?.code ?? ''} /></Field>
+            <Field label={t('tdsLabel')} htmlFor={`td-l${i}`}><Input id={`td-l${i}`} name={`label${i}`} defaultValue={v?.label ?? ''} /></Field>
+            <Field label={t('tdsRate')} htmlFor={`td-r${i}`}><Input id={`td-r${i}`} name={`rate${i}`} inputMode="decimal" defaultValue={v ? formatBps(v.rateBps) : ''} /></Field>
+            <Field label={t('tdsNoPan')} htmlFor={`td-n${i}`}><Input id={`td-n${i}`} name={`nopan${i}`} inputMode="decimal" defaultValue={v ? formatBps(v.noPanRateBps) : ''} /></Field>
+            <Field label={t('tdsSingle')} htmlFor={`td-s${i}`}><Input id={`td-s${i}`} name={`single${i}`} inputMode="decimal" defaultValue={v?.singleBillAbovePaise ? rupees(v.singleBillAbovePaise) : ''} /></Field>
+            <Field label={t('tdsYearly')} htmlFor={`td-y${i}`}><Input id={`td-y${i}`} name={`yearly${i}`} inputMode="decimal" defaultValue={v?.yearlyAbovePaise ? rupees(v.yearlyAbovePaise) : ''} /></Field>
+          </div>
+        );
+      })}
+    </Shell>
+  );
+}
+
+// Stage 8 · E: repeated cash just under the limit.
+export function ComplianceFlagRulesForm({ value, meta }: { value: { structuring: { withinPct: number; windowDays: number; minCount: number } } | null; meta: SettingMeta }) {
+  const t = useTranslations('settings.paymentsDesk');
+  const n = (fd: FormData, k: string) => Number(s(fd, k));
+  return (
+    <Shell settingKey="compliance.flagRules" meta={meta} build={(fd) => ({ structuring: { withinPct: n(fd, 'within'), windowDays: n(fd, 'days'), minCount: n(fd, 'count') } })}>
+      <h3 className="text-sm font-semibold">{t('flags')}</h3>
+      <p className="text-xs text-muted">{t('flagsHint')}</p>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Field label={t('flagsWithin')} htmlFor="cf-w"><Input id="cf-w" name="within" inputMode="numeric" required defaultValue={value?.structuring.withinPct ?? ''} /></Field>
+        <Field label={t('flagsDays')} htmlFor="cf-d"><Input id="cf-d" name="days" inputMode="numeric" required defaultValue={value?.structuring.windowDays ?? ''} /></Field>
+        <Field label={t('flagsCount')} htmlFor="cf-c"><Input id="cf-c" name="count" inputMode="numeric" required defaultValue={value?.structuring.minCount ?? ''} /></Field>
+      </div>
+    </Shell>
+  );
+}

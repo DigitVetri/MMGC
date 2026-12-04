@@ -51,3 +51,4 @@ export * from './profit';
 export * from './accounts-payments';
 export * from './accounts-close';
 export * from './accounts-expenses';
+export * from './accounts-tax';

@@ -7,7 +7,7 @@
 //                  by the submitter (DB); paid by Accounts from a cash, bank or IPM account (posted EXPENSE: Dr head, Cr money).
 import { z } from 'zod';
 import { and, eq, expenses, isUniqueViolation, ledgerAccounts, sql, vendors, type DbOrTx } from '@mmgc/db';
-import { expenseApprover, formatINR, todayIST, type ExpenseApprover } from '@mmgc/domain';
+import { expenseApprover, financialYearStart, formatINR, tdsForPayment, todayIST, type ExpenseApprover } from '@mmgc/domain';
 import {
   ConflictError, NotFoundError, ValidationError, assertCan, assertDifferentPeople, getSetting, isAccountsHead, parseInput, recordAudit, type Actor,
 } from '@mmgc/platform';
@@ -38,17 +38,23 @@ const PAN = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
 const GSTIN = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]$/;
 
 /** vendors.manage — add a vendor (another Accounts person verifies it). */
-export async function addVendor(db: DbOrTx, actor: Actor, input: { name: string; pan?: string | null; gstin?: string | null; phone?: string | null }) {
+export async function addVendor(db: DbOrTx, actor: Actor, input: { name: string; pan?: string | null; gstin?: string | null; phone?: string | null; tdsSection?: string | null }) {
   assertCan(actor, 'vendors.manage');
   const v = parseInput(z.object({
     name: z.string().trim().min(2).max(120),
     pan: z.string().trim().toUpperCase().regex(PAN, 'Enter a valid PAN').nullish(),
     gstin: z.string().trim().toUpperCase().regex(GSTIN, 'Enter a valid GSTIN').nullish(),
     phone: z.string().trim().regex(/^[6-9][0-9]{9}$/, 'Enter a 10-digit mobile number').nullish(),
+    tdsSection: z.string().trim().toUpperCase().min(2).max(12).nullish(),
   }), input);
+  if (v.tdsSection) {
+    const tds = await getSetting(db, 'tds.payments');
+    if (!tds) throw new ValidationError('The CA must set the TDS sections and rates for vendor payments, in Settings.');
+    if (!tds.sections.some((s) => s.code.toUpperCase() === v.tdsSection)) throw new ValidationError(`TDS section ${v.tdsSection} is not in the TDS settings.`);
+  }
   try {
     return await db.transaction(async (tx) => {
-      const [row] = await tx.insert(vendors).values({ name: v.name, pan: v.pan ?? null, gstin: v.gstin ?? null, phone: v.phone ?? null, addedBy: actor.staffId }).returning();
+      const [row] = await tx.insert(vendors).values({ name: v.name, pan: v.pan ?? null, gstin: v.gstin ?? null, phone: v.phone ?? null, tdsSection: v.tdsSection ?? null, addedBy: actor.staffId }).returning();
       await recordAudit(tx, { actorStaffId: actor.staffId, action: 'vendor.added', entityType: 'vendor', entityId: row!.id, after: { name: v.name }, ip: actor.ip });
       return { vendorId: row!.id };
     });
@@ -115,6 +121,20 @@ async function mayApprove(tx: DbOrTx, actor: Actor, level: ExpenseApprover): Pro
 }
 const LEVEL_NAME: Record<ExpenseApprover, string> = { ACCOUNTS_HEAD: 'the Accounts Head', OH: 'the OH', MD: 'an MD' };
 
+/** Stage 8 · E: TDS on an expense's payment — by its vendor's section and this financial year's earlier payments to it. */
+async function tdsOnExpense(tx: DbOrTx, e: typeof expenses.$inferSelect): Promise<{ paise: bigint; section: string | null }> {
+  if (!e.vendorId) return { paise: 0n, section: null };
+  const [ven] = await tx.select().from(vendors).where(eq(vendors.id, e.vendorId));
+  if (!ven?.tdsSection) return { paise: 0n, section: null };
+  const rules = await getSetting(tx, 'tds.payments');
+  if (!rules) throw new ValidationError('The CA must set the TDS sections and rates for vendor payments, in Settings.');
+  const sec = rules.sections.find((s) => s.code.toUpperCase() === ven.tdsSection);
+  if (!sec) throw new ValidationError(`TDS section ${ven.tdsSection} is no longer in the TDS settings; ask the CA.`);
+  const fy = financialYearStart(todayIST());
+  const [r] = (await tx.execute(sql`SELECT coalesce(sum(amount_paise), 0)::text AS paid FROM expenses WHERE vendor_id = ${ven.id} AND status = 'PAID' AND paid_at >= (${fy}::date)::timestamp AT TIME ZONE 'Asia/Kolkata'`)).rows as { paid: string }[];
+  return { paise: tdsForPayment(e.amountPaise, sec, { fyPaidBeforePaise: BigInt(r!.paid), hasPan: !!ven.pan }), section: sec.code };
+}
+
 async function lockExpense(tx: DbOrTx, id: string) {
   const [e] = await tx.select().from(expenses).where(eq(expenses.id, id)).for('update');
   if (!e) throw new NotFoundError('This expense was not found.');
@@ -163,13 +183,20 @@ export async function payExpense(db: DbOrTx, actor: Actor, input: { expenseId: s
     if (from.kind === 'CASH' && from.branchId !== e.branchId) throw new ValidationError('Cash is paid from the expense\'s own branch.');
     if (from.kind !== 'CASH' && !v.paymentRef) throw new ValidationError('Enter the bank reference (UTR) of the payment.');
     const [head] = await tx.select({ code: ledgerAccounts.code, name: ledgerAccounts.name }).from(ledgerAccounts).where(eq(ledgerAccounts.id, e.headAccountId));
+    const tds = await tdsOnExpense(tx, e);
+    const entries = [{ accountCode: head!.code, side: 'DR', amountPaise: e.amountPaise }, { accountCode: from.code, side: 'CR', amountPaise: e.amountPaise - tds.paise }];
+    if (tds.paise > 0n) {
+      await ensureAccount(tx, { code: 'TDS_PAYABLE_VENDORS', name: 'TDS deducted from vendor payments (owed to the government)', type: 'LIABILITY', kind: 'TDS_PAYABLE' });
+      entries.push({ accountCode: 'TDS_PAYABLE_VENDORS', side: 'CR', amountPaise: tds.paise });
+    }
     const { transactionId } = await post(tx, actor, {
-      kind: 'EXPENSE', businessDate: todayIST(), branchId: e.branchId, source: { type: 'expense', id: e.id }, narration: `${head!.name}: ${e.description}`.slice(0, 200),
-      entries: [{ accountCode: head!.code, side: 'DR', amountPaise: e.amountPaise }, { accountCode: from.code, side: 'CR', amountPaise: e.amountPaise }],
+      kind: 'EXPENSE', businessDate: todayIST(), branchId: e.branchId, source: { type: 'expense', id: e.id }, narration: `${head!.name}: ${e.description}`.slice(0, 200), entries,
     } as never);
-    await tx.update(expenses).set({ status: 'PAID', paidBy: actor.staffId, paidAt: new Date(), paidFromAccountId: from.id, paymentRef: v.paymentRef ?? null, ledgerTransactionId: transactionId }).where(eq(expenses.id, e.id));
-    await recordAudit(tx, { actorStaffId: actor.staffId, action: 'expense.paid', entityType: 'expense', entityId: e.id, after: { from: from.code, transactionId }, ip: actor.ip });
-    return { transactionId };
+    await tx.update(expenses).set({
+      status: 'PAID', paidBy: actor.staffId, paidAt: new Date(), paidFromAccountId: from.id, paymentRef: v.paymentRef ?? null, ledgerTransactionId: transactionId, tdsPaise: tds.paise, tdsSection: tds.section,
+    }).where(eq(expenses.id, e.id));
+    await recordAudit(tx, { actorStaffId: actor.staffId, action: 'expense.paid', entityType: 'expense', entityId: e.id, after: { from: from.code, transactionId, tdsPaise: tds.paise.toString() }, ip: actor.ip });
+    return { transactionId, tdsPaise: tds.paise, paidPaise: e.amountPaise - tds.paise };
   });
 }
 
@@ -209,4 +236,15 @@ export async function listVendors(db: DbOrTx, actor: Actor) {
 /** Cash (with its branch), bank and IPM accounts an expense can be paid from. */
 export async function moneyAccounts(db: DbOrTx): Promise<{ id: string; name: string; kind: string; branch_id: string | null }[]> {
   return (await db.execute(sql`SELECT id, name, kind::text AS kind, branch_id FROM ledger_accounts WHERE active AND kind::text IN ('CASH', 'BANK', 'IPM') ORDER BY kind, name`)).rows as never;
+}
+
+export interface TdsRow { id: string; paid_at: string; vendor: string; pan: string | null; section: string; amount: string; tds: string; quarter: string }
+
+/** tds.view — TDS deducted from vendor payments, newest first, with the financial-year quarter (Q1 = Apr–Jun). */
+export async function tdsRegister(db: DbOrTx, actor: Actor): Promise<TdsRow[]> {
+  assertCan(actor, 'tds.view');
+  return (await db.execute(sql`SELECT e.id, (e.paid_at AT TIME ZONE 'Asia/Kolkata')::date::text AS paid_at, v.name AS vendor, v.pan, e.tds_section AS section,
+      e.amount_paise::text AS amount, e.tds_paise::text AS tds,
+      'Q' || (((extract(month FROM e.paid_at AT TIME ZONE 'Asia/Kolkata')::int + 8) % 12) / 3 + 1)::text AS quarter
+    FROM expenses e JOIN vendors v ON v.id = e.vendor_id WHERE e.status = 'PAID' AND e.tds_paise > 0 ORDER BY e.paid_at DESC LIMIT 500`)).rows as unknown as TdsRow[];
 }

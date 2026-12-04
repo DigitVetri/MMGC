@@ -268,6 +268,8 @@ export const ACTION_ITEM_KINDS = {
   'payout.unchecked': { manualDone: false },
   // Stage 8 · C: a reopened day to correct and re-sign (Accounts); closes when the day is locked again.
   'close.reopened': { manualDone: false },
+  // Stage 8 · E: an unusual-pattern flag for Compliance to decide; closes when decided.
+  'compliance.flag': { manualDone: false },
   /** C: a TAKEOVER_LOSS request waits for the MD(s). */
   'takeover.lossToDecide': { manualDone: false },
   /** C: an approved loss is handed to legal recovery (until Stage 6's openRecoveryCaseFromTakeover). */
