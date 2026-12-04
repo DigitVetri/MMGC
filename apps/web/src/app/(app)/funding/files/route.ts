@@ -29,7 +29,8 @@ export async function GET(req: Request) {
   if (q.has('investor')) {
     const investorId = q.get('investor') ?? '';
     const k = q.get('kind');
-    const ref: InvestorFileRef = k === 'form15' ? { investorId, kind: 'form15' } : k === 'account' ? { investorId, kind: 'account', accountId: q.get('account') ?? '' }
+    const ref: InvestorFileRef = k === 'form15' ? { investorId, kind: 'form15' } : k === 'payout' ? { investorId, kind: 'payout', payoutId: q.get('payout') ?? '' }
+      : k === 'account' ? { investorId, kind: 'account', accountId: q.get('account') ?? '' }
       : { investorId, kind: 'kyc', n: photoIndex(q.get('n') ?? '') };
     return vaultPhotoResponse('investors.view', (actor) => locateInvestorFile(getDb(), actor, ref));
   }

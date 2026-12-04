@@ -39,7 +39,9 @@
     "optimiserRecommendations": "New pledge release / move recommendations ({date})",
     "investorKycToVerify": "Verify the KYC of investor {name} ({ref})",
     "investorAccountToVerify": "Verify the payout account of investor {name} ({ref})",
-    "investmentToConfirm": "Confirm the money for investment {ref} from {name}"
+    "investmentToConfirm": "Confirm the money for investment {ref} from {name}",
+    "investorPayoutRunToPay": "Pay investor payout run {ref}",
+    "investorPaymentToConfirm": "Confirm investor payment {utr} in run {ref} from the bank statement"
   },
   "files": {
     "failed": "The file could not be saved. Try again.",

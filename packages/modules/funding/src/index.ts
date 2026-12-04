@@ -10,3 +10,4 @@ export * from './pledge-statements';
 export * from './optimiser-service';
 export * from './investors';
 export * from './investments';
+export * from './payout-runs';

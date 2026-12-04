@@ -113,7 +113,7 @@ describe('auto-approval policies', () => {
 describe('requests (3b)', () => {
   it('a data schema and a placeholder chain for every 3b request type; payouts are the last two steps', () => {
     // Stage 5's types have their own schemas and chains (STAGE5_REQUEST_DATA_SCHEMAS / DEFAULT_STAGE5_CHAINS).
-    const types = REQUEST_TYPES.filter((t) => t !== 'GOLD_LOAN' && t !== 'WAIVER' && t !== 'IPM_MEMBER_CHANGE' && t !== 'INVESTMENT_IN' && !t.startsWith('PLEDGE') && !t.startsWith('TAKEOVER'));
+    const types = REQUEST_TYPES.filter((t) => t !== 'GOLD_LOAN' && t !== 'WAIVER' && t !== 'IPM_MEMBER_CHANGE' && t !== 'INVESTMENT_IN' && t !== 'INVESTOR_PAYOUT_RUN' && !t.startsWith('PLEDGE') && !t.startsWith('TAKEOVER'));
     expect(Object.keys(STAGE3B_REQUEST_DATA_SCHEMAS).sort()).toEqual([...types].sort());
     expect(Object.keys(DEFAULT_STAGE3B_CHAINS).sort()).toEqual([...types].sort());
     const withPayout = Object.entries(DEFAULT_STAGE3B_CHAINS).filter(([, c]) => c.steps.some((s) => s.kind.startsWith('PAYOUT'))).map(([t]) => t).sort();

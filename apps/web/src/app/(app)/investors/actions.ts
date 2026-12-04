@@ -6,7 +6,8 @@ import { getTranslations } from 'next-intl/server';
 import { parseRupees } from '@mmgc/domain';
 import {
   addInvestorAccount, cancelRecordedInvestment, clearInvestorHold, confirmInvestment, createInvestor, placeInvestorHold, recordInvestment,
-  retireInvestorAccount, setInvestorConsent, setInvestorFiles, setInvestorTds, verifyInvestorAccount, verifyInvestorKyc,
+  retireInvestorAccount, setInvestorConsent, preparePayoutRun, recordInvestorPayment, confirmInvestorPayment, rejectInvestorPayment,
+  cancelInvestorPayout, cancelPayoutRun, setInvestorFiles, setInvestorTds, verifyInvestorAccount, verifyInvestorKyc,
 } from '@mmgc/funding';
 import { ValidationError } from '@mmgc/platform';
 import type { ActionState } from '@/lib/action-state';
@@ -151,5 +152,61 @@ export async function cancelInvestmentAction(_p: ActionState, fd: FormData): Pro
     await cancelRecordedInvestment(db, u.actor, { investmentId, reason: str(fd, 'reason') });
     revalidatePath(investmentPath(investmentId));
     return { message: await tr('cancelled') };
+  });
+}
+
+// ------------------------------------------------------------------------------------------------ D2: payout runs
+
+const runPath = (id: string) => `/investments/payout-runs/${id}`;
+const trr = async (k: string, v?: Record<string, string | number>) => (await getTranslations('investors.payoutRuns'))(k as never, v as never);
+
+export async function preparePayoutRunAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: 'investments.payout.prepare', idempotency: { form: fd, action: 'investorPayoutRun.prepare' } }, async (u, db) => {
+    const r = await preparePayoutRun(db, u.actor, { branchId: str(fd, 'branchId'), upTo: str(fd, 'upTo') });
+    revalidatePath('/investments/payout-runs');
+    redirect(runPath(r.runId));
+  });
+}
+
+export async function recordInvestorPaymentAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: 'investments.payout.pay', idempotency: { form: fd, action: 'investorPayout.pay' } }, async (u, db) => {
+    await recordInvestorPayment(db, u.actor, {
+      payoutId: str(fd, 'payoutId'), fromAccountId: str(fd, 'fromAccountId'), paidOn: str(fd, 'paidOn'), paymentRef: str(fd, 'paymentRef'), proofFileKey: str(fd, 'proofFileKey'),
+    });
+    revalidatePath(runPath(str(fd, 'runId')));
+    return { message: await trr('paymentRecorded') };
+  });
+}
+
+export async function confirmInvestorPaymentAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: 'investments.payout.pay', idempotency: { form: fd, action: 'investorPayout.confirm' } }, async (u, db) => {
+    const r = await confirmInvestorPayment(db, u.actor, { payoutId: str(fd, 'payoutId') });
+    revalidatePath(runPath(str(fd, 'runId')));
+    return { message: await trr(r.runCompleted ? 'runCompleted' : 'paymentConfirmed') };
+  });
+}
+
+export async function rejectInvestorPaymentAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: 'investments.payout.pay', idempotency: { form: fd, action: 'investorPayout.reject' } }, async (u, db) => {
+    await rejectInvestorPayment(db, u.actor, { payoutId: str(fd, 'payoutId'), reason: str(fd, 'reason') });
+    revalidatePath(runPath(str(fd, 'runId')));
+    return { message: await trr('paymentRejected') };
+  });
+}
+
+export async function cancelInvestorPayoutAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: 'investments.payout.pay', idempotency: { form: fd, action: 'investorPayout.cancel' } }, async (u, db) => {
+    await cancelInvestorPayout(db, u.actor, { payoutId: str(fd, 'payoutId'), reason: str(fd, 'reason') });
+    revalidatePath(runPath(str(fd, 'runId')));
+    return { message: await trr('payoutCancelled') };
+  });
+}
+
+export async function cancelPayoutRunAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: 'investments.payout.prepare', idempotency: { form: fd, action: 'investorPayoutRun.cancel' } }, async (u, db) => {
+    const runId = str(fd, 'runId');
+    await cancelPayoutRun(db, u.actor, { runId, reason: str(fd, 'reason') });
+    revalidatePath(runPath(runId));
+    return { message: await trr('runCancelled') };
   });
 }

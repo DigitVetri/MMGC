@@ -5,7 +5,7 @@
 // Investment with a proof, verified by Accounts (≠); a change is a new account, the old one retired with a reason.
 import { randomUUID } from 'node:crypto';
 import {
-  and, asc, counters, desc, eq, ilike, investorBankAccounts, investorHolds, investors, investments, isNull, or, sql, staff, type DbOrTx,
+  and, asc, counters, desc, eq, ilike, investorBankAccounts, investorPayouts, investorHolds, investors, investments, isNull, or, sql, staff, type DbOrTx,
 } from '@mmgc/db';
 import {
   INVESTOR_ACCOUNT_PROOFS, INVESTOR_FILE_KEY, INVESTOR_FORMS, INVESTOR_HOLD_KINDS, INVESTOR_PAN_STATUSES, INVESTOR_RELATIONS, financialYearStart, ipmFeeSchema,
@@ -369,7 +369,8 @@ export async function getInvestor(db: DbOrTx, actor: Actor, investorId: string):
   return { investor: { ...v, createdByName: row.createdByName }, holds, accounts, investments: invs };
 }
 
-export type InvestorFileRef = { investorId: string; kind: 'kyc'; n: number } | { investorId: string; kind: 'form15' } | { investorId: string; kind: 'account'; accountId: string };
+export type InvestorFileRef = { investorId: string; kind: 'kyc'; n: number } | { investorId: string; kind: 'form15' } | { investorId: string; kind: 'account'; accountId: string }
+  | { investorId: string; kind: 'payout'; payoutId: string };
 
 /** investors.view — where one of an investor's files is (NotFound outside the actor's branch scope). */
 export async function locateInvestorFile(db: DbOrTx, actor: Actor, ref: InvestorFileRef): Promise<{ s3Key: string; mime: string; fileName: string }> {
@@ -380,7 +381,12 @@ export async function locateInvestorFile(db: DbOrTx, actor: Actor, ref: Investor
   let key: string | null = null;
   if (ref.kind === 'kyc') key = v.kycFileKeys[ref.n - 1] ?? null;
   else if (ref.kind === 'form15') key = v.form15FileKey;
-  else if (uuid.safeParse(ref.accountId).success) {
+  else if (ref.kind === 'payout') {
+    if (uuid.safeParse(ref.payoutId).success) {
+      const [p] = await db.select({ key: investorPayouts.proofFileKey, investorId: investorPayouts.investorId }).from(investorPayouts).where(eq(investorPayouts.id, ref.payoutId));
+      key = p?.investorId === v.id ? p.key : null;
+    }
+  } else if (uuid.safeParse(ref.accountId).success) {
     const [a] = await db.select({ key: investorBankAccounts.proofFileKey, investorId: investorBankAccounts.investorId }).from(investorBankAccounts).where(eq(investorBankAccounts.id, ref.accountId));
     key = a?.investorId === v.id ? a.key : null;
   }

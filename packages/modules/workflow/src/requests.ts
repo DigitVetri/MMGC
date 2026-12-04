@@ -1,6 +1,6 @@
 // Owner: 3a track C (Workflow engine). Replace the bodies, keep the signatures.
 import {
-  actionItems, alias, and, appraisals, approvals, asc, count, customerEvents, customers, desc, investors, ipmMembers, pledges, eq, inArray, isNull, isUniqueViolation, loans, ne,
+  actionItems, alias, and, appraisals, approvals, asc, count, customerEvents, customers, desc, investorPayoutRuns, investors, ipmMembers, pledges, eq, inArray, isNull, isUniqueViolation, loans, ne,
   or, payouts, requestHistory, requests, sql, staff, staffRoles, type DbOrTx, type Tx,
 } from '@mmgc/db';
 import { isUuid } from '@mmgc/domain';
@@ -291,7 +291,9 @@ async function customerName(tx: DbOrTx, customerId: string | null, subjectId?: s
   const [p] = await tx.select({ ref: pledges.ref, name: ipmMembers.fullName }).from(pledges).innerJoin(ipmMembers, eq(ipmMembers.id, pledges.memberId)).where(eq(pledges.id, subjectId));
   if (p) return `${p.name} · ${p.ref}`;
   const [v] = await tx.select({ ref: investors.ref, name: investors.fullName }).from(investors).where(eq(investors.id, subjectId));
-  return v ? `${v.name} · ${v.ref}` : '';
+  if (v) return `${v.name} · ${v.ref}`;
+  const [run] = await tx.select({ ref: investorPayoutRuns.ref }).from(investorPayoutRuns).where(eq(investorPayoutRuns.id, subjectId));
+  return run ? `Investor payout run ${run.ref}` : '';
 }
 
 /** The branch of a Stage 7 subject (a request about it is raised and scoped there). */
@@ -303,6 +305,10 @@ async function subjectBranch(tx: DbOrTx, subject: { type: string; id: string }):
   if (subject.type === 'PLEDGE') {
     const [p] = await tx.select({ branchId: pledges.branchId }).from(pledges).where(eq(pledges.id, subject.id));
     return p?.branchId ?? null;
+  }
+  if (subject.type === 'PAYOUT_RUN') {
+    const [r] = await tx.select({ branchId: investorPayoutRuns.branchId }).from(investorPayoutRuns).where(eq(investorPayoutRuns.id, subject.id));
+    return r?.branchId ?? null;
   }
   if (subject.type === 'INVESTOR') {
     const [i] = await tx.select({ branchId: investors.branchId }).from(investors).where(eq(investors.id, subject.id));
@@ -956,7 +962,8 @@ const summaryColumns = {
   assigneeRole: requests.assigneeRole, assigneeStaffId: requests.assigneeStaffId, assigneeName: assignee.name, customerId: requests.customerId,
   customerCid: customers.cid, customerName: sql<string>`coalesce(${customers.fullName}, ${ipmMembers.fullName},
     (SELECT m.full_name || ' · ' || p.ref FROM pledges p JOIN ipm_members m ON m.id = p.member_id WHERE p.id = ${requests.subjectId} AND ${requests.subjectType} = 'PLEDGE'),
-    (SELECT v.full_name || ' · ' || v.ref FROM investors v WHERE v.id = ${requests.subjectId} AND ${requests.subjectType} = 'INVESTOR'), '')`, branchId: requests.branchId, amountPaise: requests.amountPaise,
+    (SELECT v.full_name || ' · ' || v.ref FROM investors v WHERE v.id = ${requests.subjectId} AND ${requests.subjectType} = 'INVESTOR'),
+    (SELECT 'Investor payout run ' || r.ref FROM investor_payout_runs r WHERE r.id = ${requests.subjectId} AND ${requests.subjectType} = 'PAYOUT_RUN'), '')`, branchId: requests.branchId, amountPaise: requests.amountPaise,
   subjectType: requests.subjectType, subjectId: requests.subjectId,
   raisedBy: requests.raisedBy, raisedByName: raiser.name, raisedAt: requests.raisedAt, stepStartedAt: requests.stepStartedAt,
   slaDueAt: requests.slaDueAt, escalationLevel: requests.escalationLevel, version: requests.version, chainVersion: requests.chainVersion,

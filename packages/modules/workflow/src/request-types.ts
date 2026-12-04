@@ -3,7 +3,7 @@
 // is resubmitted, the raise permission and the payout purpose). GOLD_LOAN keeps its exact 3a behaviour. The approval
 // screen's per-type summary is the web slot `approvals/summaries/<type>.tsx` (lending cannot be imported here).
 import {
-  REQUEST_TYPES, STAGE3B_REQUEST_DATA_SCHEMAS, STAGE5_REQUEST_DATA_SCHEMAS, goldLoanRequestDataSchema, ipmMemberChangeDataSchema, pledgeRequestDataSchema, pledgeAmountChangeDataSchema, pledgePartReleaseDataSchema, pledgeReleaseDataSchema, investmentInRequestDataSchema, waiverRequestDataSchema, type PayoutPurpose, type RequestType,
+  REQUEST_TYPES, STAGE3B_REQUEST_DATA_SCHEMAS, STAGE5_REQUEST_DATA_SCHEMAS, goldLoanRequestDataSchema, ipmMemberChangeDataSchema, pledgeRequestDataSchema, pledgeAmountChangeDataSchema, pledgePartReleaseDataSchema, pledgeReleaseDataSchema, investmentInRequestDataSchema, investorPayoutRunRequestDataSchema, waiverRequestDataSchema, type PayoutPurpose, type RequestType,
 } from '@mmgc/domain';
 import { ValidationError, parseInput, type Permission } from '@mmgc/platform';
 import type { z } from 'zod';
@@ -221,6 +221,13 @@ export const REQUEST_TYPE_REGISTRY: Record<RequestType, RequestTypeEntry> = {
     assertDataMatches(data, cols) { sameAmount({ amountPaise: (data as { amountPaise: string }).amountPaise }, cols, 'investment amount'); },
     returnedHref: requestHref, resubmit: 'GENERIC', payoutPurpose: null, owner: 's7-d', completion: { by: 'SERVICE', permission: 'investments.confirm' },
   },
+  // Stage 7 · D2: an investor payout run an MD approves (investments.payoutApproval); the amount is the run's net. Accounts
+  // then pays it (recordInvestorPayment settles the run as approved).
+  INVESTOR_PAYOUT_RUN: {
+    type: 'INVESTOR_PAYOUT_RUN', dataSchema: investorPayoutRunRequestDataSchema, raisePermission: 'investments.payout.prepare', appraisal: 'NONE', loan: 'NONE', amount: 'REQUIRED',
+    assertDataMatches(data, cols) { sameAmount({ amountPaise: (data as { netPaise: string }).netPaise }, cols, 'net payout'); },
+    returnedHref: requestHref, resubmit: 'GENERIC', payoutPurpose: null, owner: 's7-d', completion: { by: 'SERVICE', permission: 'investments.payout.pay' },
+  },
   PLEDGE_RELEASE: {
     type: 'PLEDGE_RELEASE', dataSchema: pledgeReleaseDataSchema, raisePermission: 'pledges.manage', appraisal: 'NONE', loan: 'NONE', amount: 'REQUIRED',
     assertDataMatches(data, cols) { sameAmount({ amountPaise: (data as { principalPaise: string }).principalPaise }, cols, 'money borrowed'); },
@@ -243,6 +250,7 @@ export function completeHrefFor(type: string, r: { id: string; loanId: string | 
     case 'CREDIT_ADJUSTMENT': return r.loanId ? `/loans/${r.loanId}` : requestHref(r.id);
     case 'IMPORTED_SCHEME_ASSIGN': return `/admin/imported-loans?request=${r.id}`;
     case 'PLEDGE': case 'PLEDGE_RELEASE': case 'PLEDGE_AMOUNT_CHANGE': case 'PLEDGE_PART_RELEASE': { const p = (r.data as { pledgeId?: unknown } | null)?.pledgeId; return typeof p === 'string' ? `/funding/pledges/${p}` : requestHref(r.id); }
+    case 'INVESTOR_PAYOUT_RUN': { const m = (r.data as { runId?: unknown } | null)?.runId; return typeof m === 'string' ? `/investments/payout-runs/${m}` : requestHref(r.id); }
     case 'INVESTMENT_IN': { const m = (r.data as { investmentId?: unknown } | null)?.investmentId; return typeof m === 'string' ? `/investments/${m}` : requestHref(r.id); }
     case 'IPM_MEMBER_CHANGE': { const m = (r.data as { memberId?: unknown } | null)?.memberId; return typeof m === 'string' ? `/funding/ipm-members/${m}` : requestHref(r.id); }
     default: return requestHref(r.id);

@@ -169,6 +169,8 @@ export const PERMISSIONS = [
   'investors.hold',
   'investments.record',
   'investments.confirm',
+  'investments.payout.prepare',
+  'investments.payout.pay',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -392,6 +394,9 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   'investors.hold': ['MD', 'INVESTMENT', 'ACCOUNTS', 'COMPLIANCE'],
   'investments.record': ['INVESTMENT'],
   'investments.confirm': ['ACCOUNTS'],
+  /** Stage 7 · D2: Accounts prepares investor payout runs and pays them (one records each transfer, another confirms). */
+  'investments.payout.prepare': ['ACCOUNTS'],
+  'investments.payout.pay': ['ACCOUNTS'],
   'ipm.manage': ['BANKER'],
   'ipm.stop': ['MD', 'OH'],
   'ipm.kyc.verify': ['COMPLIANCE'],

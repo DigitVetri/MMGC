@@ -25,6 +25,8 @@ export const REQUEST_TYPES = [
   'PLEDGE_AMOUNT_CHANGE', 'PLEDGE_PART_RELEASE',
   // Stage 7 · D: accepting an investment when an MD must approve it (about the investor; completion SERVICE).
   'INVESTMENT_IN',
+  // Stage 7 · D2: an investor payout run an MD approves (investments.payoutApproval; subject PAYOUT_RUN; completion SERVICE).
+  'INVESTOR_PAYOUT_RUN',
 ] as const;
 export type RequestType = (typeof REQUEST_TYPES)[number];
 export const REQUEST_TYPE_PATTERN = /^[A-Z][A-Z0-9_]{1,39}$/;

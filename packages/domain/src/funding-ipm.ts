@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { paiseString, positivePaiseString } from './validators';
 
 /** Who or what a request is about (Stage 7 widens the workflow: approvals without a customer). */
-export const REQUEST_SUBJECT_TYPES = ['CUSTOMER', 'INVESTOR', 'PLEDGE', 'IPM_MEMBER', 'INSTITUTION'] as const;
+export const REQUEST_SUBJECT_TYPES = ['CUSTOMER', 'INVESTOR', 'PLEDGE', 'IPM_MEMBER', 'INSTITUTION', 'PAYOUT_RUN'] as const;
 export type RequestSubjectType = (typeof REQUEST_SUBJECT_TYPES)[number];
 
 export const INSTITUTION_TYPES = ['BANK', 'NBFC', 'PAWN_BROKER'] as const;

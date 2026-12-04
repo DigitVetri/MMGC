@@ -7,7 +7,8 @@ import { ActionForm, UploadField } from '../funding/forms';
 import {
   addInvestorAccountAction, cancelInvestmentAction, clearInvestorHoldAction, confirmInvestmentAction, createInvestorAction, placeInvestorHoldAction,
   recordInvestmentAction, retireInvestorAccountAction, setInvestorConsentAction, setInvestorFilesAction, setInvestorTdsAction, verifyInvestorAccountAction,
-  verifyInvestorKycAction,
+  verifyInvestorKycAction, preparePayoutRunAction, recordInvestorPaymentAction, confirmInvestorPaymentAction, rejectInvestorPaymentAction,
+  cancelInvestorPayoutAction, cancelPayoutRunAction,
 } from './actions';
 
 const today = () => new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
@@ -192,6 +193,82 @@ export function CancelInvestmentForm({ investmentId }: { investmentId: string })
     <details><summary className="cursor-pointer text-sm">{t('cancel')}</summary>
       <ActionForm action={cancelInvestmentAction} hidden={{ investmentId }} submit={t('cancel')} variant="danger">
         <Field label={t('reason')} htmlFor="cx-r"><Textarea id="cx-r" name="reason" rows={2} minLength={3} maxLength={1000} required /></Field>
+      </ActionForm>
+    </details>
+  );
+}
+
+// ------------------------------------------------------------------------------------------------ D2: payout runs
+
+export function PreparePayoutRunForm({ branches }: { branches: { id: string; name: string }[] }) {
+  const t = useTranslations('investors.payoutRuns');
+  return (
+    <ActionForm action={preparePayoutRunAction} hidden={{}} submit={t('prepare')}>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label={t('branch')} htmlFor="pr-b">
+          <Select id="pr-b" name="branchId" required defaultValue={branches.length === 1 ? branches[0]!.id : ''}>
+            <option value="" disabled>{t('choose')}</option>
+            {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+          </Select>
+        </Field>
+        <Field label={t('upTo')} htmlFor="pr-d" hint={t('upToHint')}><Input id="pr-d" name="upTo" type="date" defaultValue={today()} required /></Field>
+      </div>
+    </ActionForm>
+  );
+}
+
+export function RecordInvestorPaymentForm({ runId, payoutId, investorId, accounts }: { runId: string; payoutId: string; investorId: string; accounts: { id: string; name: string }[] }) {
+  const t = useTranslations('investors.payoutRuns');
+  return (
+    <details><summary className="cursor-pointer text-sm text-accent">{t('recordPayment')}</summary>
+      <ActionForm action={recordInvestorPaymentAction} hidden={{ runId, payoutId }} submit={t('recordPayment')}>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label={t('fromAccount')} htmlFor={`rp-a-${payoutId}`}>
+            <Select id={`rp-a-${payoutId}`} name="fromAccountId" required defaultValue={accounts.length === 1 ? accounts[0]!.id : ''}>
+              <option value="" disabled>{t('choose')}</option>
+              {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+            </Select>
+          </Field>
+          <Field label={t('paidOn')} htmlFor={`rp-d-${payoutId}`}><Input id={`rp-d-${payoutId}`} name="paidOn" type="date" max={today()} defaultValue={today()} required /></Field>
+          <Field label={t('utr')} htmlFor={`rp-u-${payoutId}`}><Input id={`rp-u-${payoutId}`} name="paymentRef" minLength={3} maxLength={60} required autoComplete="off" /></Field>
+          <UploadField owner={{ investorId }} name="proofFileKey" label={t('slip')} inputId={`rp-f-${payoutId}`} />
+        </div>
+      </ActionForm>
+    </details>
+  );
+}
+
+export function ConfirmInvestorPaymentForm({ runId, payoutId }: { runId: string; payoutId: string }) {
+  const t = useTranslations('investors.payoutRuns');
+  return (
+    <div className="space-y-2">
+      <ActionForm action={confirmInvestorPaymentAction} hidden={{ runId, payoutId }} submit={t('confirmPayment')} />
+      <details><summary className="cursor-pointer text-sm">{t('rejectPayment')}</summary>
+        <ActionForm action={rejectInvestorPaymentAction} hidden={{ runId, payoutId }} submit={t('rejectPayment')} variant="danger">
+          <Field label={t('reason')} htmlFor={`rj-${payoutId}`}><Textarea id={`rj-${payoutId}`} name="reason" rows={2} minLength={3} maxLength={1000} required /></Field>
+        </ActionForm>
+      </details>
+    </div>
+  );
+}
+
+export function CancelInvestorPayoutForm({ runId, payoutId }: { runId: string; payoutId: string }) {
+  const t = useTranslations('investors.payoutRuns');
+  return (
+    <details><summary className="cursor-pointer text-sm">{t('takeOut')}</summary>
+      <ActionForm action={cancelInvestorPayoutAction} hidden={{ runId, payoutId }} submit={t('takeOut')} variant="danger">
+        <Field label={t('reason')} htmlFor={`co-${payoutId}`}><Textarea id={`co-${payoutId}`} name="reason" rows={2} minLength={3} maxLength={1000} required /></Field>
+      </ActionForm>
+    </details>
+  );
+}
+
+export function CancelPayoutRunForm({ runId }: { runId: string }) {
+  const t = useTranslations('investors.payoutRuns');
+  return (
+    <details><summary className="cursor-pointer text-sm">{t('cancelRun')}</summary>
+      <ActionForm action={cancelPayoutRunAction} hidden={{ runId }} submit={t('cancelRun')} variant="danger">
+        <Field label={t('reason')} htmlFor="cr-r"><Textarea id="cr-r" name="reason" rows={2} minLength={3} maxLength={1000} required /></Field>
       </ActionForm>
     </details>
   );

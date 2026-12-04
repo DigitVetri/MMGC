@@ -21,6 +21,7 @@ export default async function InvestmentsPage() {
       <div className="flex flex-wrap gap-4 text-sm">
         <Link className={link} href="/investors">{t('title')}</Link>
         {can(user.actor, 'investments.record') && <Link className={link} href="/investments/new">{t('record')}</Link>}
+        <Link className={link} href="/investments/payout-runs">{t('payoutRunsLink')}</Link>
       </div>
       {rows.length === 0 ? <p className="text-sm text-muted">{t('noInvestments')}</p> : (
         <div className="overflow-x-auto rounded-xl border border-line bg-surface">
