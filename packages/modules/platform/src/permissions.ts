@@ -188,6 +188,9 @@ export const PERMISSIONS = [
   'journals.view',
   'journals.prepare',
   'journals.check',
+  'tds.view',
+  'compliance.flags.view',
+  'compliance.flags.decide',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -436,6 +439,10 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   'journals.view': ['MD', 'OH', 'ACCOUNTS'],
   'journals.prepare': ['ACCOUNTS'],
   'journals.check': ['ACCOUNTS', 'OH'],
+  // Stage 8 · E: the TDS register; unusual-pattern flags are seen by Compliance and the MDs only (DV 8.350).
+  'tds.view': ['MD', 'OH', 'ACCOUNTS'],
+  'compliance.flags.view': ['MD', 'COMPLIANCE'],
+  'compliance.flags.decide': ['COMPLIANCE'],
   'ipm.manage': ['BANKER'],
   'ipm.stop': ['MD', 'OH'],
   'ipm.kyc.verify': ['COMPLIANCE'],

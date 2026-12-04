@@ -26,7 +26,7 @@ export async function addHeadAction(_p: ActionState, fd: FormData): Promise<Acti
 }
 export async function addVendorAction(_p: ActionState, fd: FormData): Promise<ActionState> {
   return gatedAction({ permission: 'vendors.manage', idempotency: { form: fd, action: 'vendors.add' } }, async (u, db) => {
-    await addVendor(db, u.actor, { name: str(fd, 'name'), pan: opt(fd, 'pan'), gstin: opt(fd, 'gstin'), phone: opt(fd, 'phone') }); revalidatePath(E); return { message: await msg('vendorAdded') };
+    await addVendor(db, u.actor, { name: str(fd, 'name'), pan: opt(fd, 'pan'), gstin: opt(fd, 'gstin'), phone: opt(fd, 'phone'), tdsSection: opt(fd, 'tdsSection') }); revalidatePath(E); return { message: await msg('vendorAdded') };
   });
 }
 export async function verifyVendorAction(_p: ActionState, fd: FormData): Promise<ActionState> {

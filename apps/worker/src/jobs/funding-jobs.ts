@@ -3,7 +3,7 @@
 import type PgBoss from 'pg-boss';
 import type { Db } from '@mmgc/db';
 import { runPayoutUncheckedWatch } from '@mmgc/lending';
-import { runDayClosePrepare } from '@mmgc/ledger';
+import { runComplianceFlags, runDayClosePrepare } from '@mmgc/ledger';
 import { todayIST } from '@mmgc/domain';
 import { runInvestmentMaturityWatch, raiseIpmReviewDueItems, runIpmMemberStatements, runOptimiserRefresh, runPledgeAccrual, runPledgeDueWatch } from '@mmgc/funding';
 
@@ -31,4 +31,6 @@ export const FUNDING_JOBS: readonly FundingJob[] = [
   { name: 'payout-unchecked-watch', cron: '*/15 * * * *', queue: { retryLimit: 1, retryDelay: 120, expireInSeconds: 600 }, run: (db) => runPayoutUncheckedWatch(db) },
   // Stage 8 · C: prepare every branch's daily close at 18:00 IST (a signed day is left alone).
   { name: 'day-close-prepare', cron: '0 18 * * *', queue: { retryLimit: 2, retryDelay: 300, expireInSeconds: 1800 }, run: (db) => runDayClosePrepare(db, todayIST()) },
+  // Stage 8 · E: unusual-pattern flags (repeated cash just under the limit) at 02:30.
+  { name: 'compliance-flags', cron: '30 2 * * *', queue: { retryLimit: 2, retryDelay: 600, expireInSeconds: 1800 }, run: (db) => runComplianceFlags(db, todayIST()) },
 ];

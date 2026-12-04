@@ -97,6 +97,7 @@ export function AddVendorForm() {
           <Field label={t('phone')} htmlFor="av-p"><Input id="av-p" name="phone" inputMode="numeric" /></Field>
           <Field label="PAN" htmlFor="av-pan"><Input id="av-pan" name="pan" /></Field>
           <Field label="GSTIN" htmlFor="av-g"><Input id="av-g" name="gstin" /></Field>
+          <Field label={t('tdsSection')} htmlFor="av-t" hint={t('tdsSectionHint')}><Input id="av-t" name="tdsSection" maxLength={12} /></Field>
         </div>
       </ActionForm>
     </details>

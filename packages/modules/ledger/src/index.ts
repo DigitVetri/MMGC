@@ -15,3 +15,4 @@ export * from './bank-rec';
 export * from './day-close';
 export * from './expenses';
 export * from './journals';
+export * from './compliance-flags';

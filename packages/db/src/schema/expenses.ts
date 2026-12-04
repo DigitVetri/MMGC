@@ -16,6 +16,8 @@ export const vendors = pgTable(
     pan: text('pan'),
     gstin: text('gstin'),
     phone: text('phone'),
+    /** Stage 8 · E: the TDS section deducted on this vendor's payments (tds.payments); null = no TDS. */
+    tdsSection: text('tds_section'),
     addedBy: uuid('added_by').notNull().references(() => staff.id),
     verifiedBy: uuid('verified_by').references(() => staff.id),
     verifiedAt: ts('verified_at'),
@@ -53,11 +55,15 @@ export const expenses = pgTable(
     paidAt: ts('paid_at'),
     paidFromAccountId: uuid('paid_from_account_id').references(() => ledgerAccounts.id),
     paymentRef: text('payment_ref'),
+    /** Stage 8 · E: TDS deducted at payment (paid = amount − TDS) and its section. */
+    tdsPaise: bigint('tds_paise', { mode: 'bigint' }).notNull().default(sql`0`),
+    tdsSection: text('tds_section'),
     ledgerTransactionId: uuid('ledger_transaction_id').references(() => ledgerTransactions.id),
     createdAt: ts('created_at').notNull().defaultNow(),
   },
   (t) => [
     check('expenses_amount', sql`${t.amountPaise} > 0`),
+    check('expenses_tds', sql`${t.tdsPaise} >= 0 AND ${t.tdsPaise} < ${t.amountPaise} AND (${t.tdsPaise} = 0 OR ${t.tdsSection} IS NOT NULL)`),
     check('expenses_status', sql`${t.status} IN ('SUBMITTED', 'APPROVED', 'REJECTED', 'PAID')`),
     check('expenses_level', sql`${t.approverLevel} IN ('ACCOUNTS_HEAD', 'OH', 'MD')`),
     check('expenses_two_person', sql`(${t.approvedBy} IS NULL OR ${t.approvedBy} <> ${t.submittedBy}) AND (${t.rejectedBy} IS NULL OR ${t.rejectedBy} <> ${t.submittedBy}) AND (${t.paidBy} IS NULL OR ${t.paidBy} <> ${t.submittedBy})`),

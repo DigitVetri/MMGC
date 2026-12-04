@@ -12,6 +12,7 @@ describe('Stage 7 worker jobs', () => {
       ['optimiser-refresh', '45 6 * * *'],
       ['payout-unchecked-watch', '*/15 * * * *'],
       ['day-close-prepare', '0 18 * * *'],
+      ['compliance-flags', '30 2 * * *'],
     ]);
   });
 });
