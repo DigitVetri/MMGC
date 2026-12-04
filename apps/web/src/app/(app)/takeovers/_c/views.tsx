@@ -123,10 +123,34 @@ export function ConfirmConversion({ takeoverId, draftId }: { takeoverId: string;
   return <ConfirmForm action={confirmConversionAction} hidden={{ takeoverId, draftId }} variant="primary" label={t('submit')} confirmLabel={t('yes')} resetKey={draftId} />;
 }
 
-/** The backed-out customer pays in cash at the branch (a bank transfer, with its proof, comes later). */
-export function BackOutRepayment({ takeoverId, totalPaise, label }: { takeoverId: string; totalPaise: string; label: string }) {
+/** The backed-out customer repays: cash at the branch (below the legal cash limit) or a bank transfer (bank, UTR, proof). */
+export function BackOutRepayment({ takeoverId, totalPaise, label, banks, proofs }: { takeoverId: string; totalPaise: string; label: string; banks: Opt[]; proofs: Opt[] }) {
   const t = useTranslations('takeoverConversion.backOut');
-  return <ConfirmForm action={backOutRepaymentAction} hidden={{ takeoverId, expectedTotalPaise: totalPaise }} label={t('repay', { total: label })} confirmLabel={t('repayYes')} resetKey={takeoverId} />;
+  const [mode, setMode] = useState<'CASH' | 'BANK'>('CASH');
+  return (
+    <ActionForm action={backOutRepaymentAction} hidden={{ takeoverId, expectedTotalPaise: totalPaise }} submitLabel={t(mode === 'CASH' ? 'repay' : 'repayBank', { total: label })} className="grid gap-3 sm:grid-cols-2">
+      {(fe) => (
+        <>
+          <Field label={t('mode')} htmlFor="bo-mode" error={fe.mode}>
+            <Select id="bo-mode" name="mode" value={mode} onChange={(e) => setMode(e.target.value === 'BANK' ? 'BANK' : 'CASH')}>
+              <option value="CASH">{t('cash')}</option><option value="BANK">{t('bank')}</option>
+            </Select>
+          </Field>
+          {mode === 'BANK' && (
+            <>
+              <Field label={t('intoBank')} htmlFor="bo-bank" error={fe.bankAccountId}>
+                <Select id="bo-bank" name="bankAccountId" required defaultValue=""><option value="" disabled>{t('choose')}</option>{banks.map((b) => <option key={b.value} value={b.value}>{b.label}</option>)}</Select>
+              </Field>
+              <Field label="UTR" htmlFor="bo-utr" error={fe.reference}><Input id="bo-utr" name="reference" required minLength={6} maxLength={64} /></Field>
+              <Field label={t('proof')} htmlFor="bo-proof" hint={t('proofHint')} error={fe.proofDocumentId}>
+                <Select id="bo-proof" name="proofDocumentId" required defaultValue=""><option value="" disabled>{t('choose')}</option>{proofs.map((d) => <option key={d.value} value={d.value}>{d.label}</option>)}</Select>
+              </Field>
+            </>
+          )}
+        </>
+      )}
+    </ActionForm>
+  );
 }
 
 export function HandBackGold({ takeoverId, witnesses }: { takeoverId: string; witnesses: { id: string; name: string }[] }) {

@@ -57,17 +57,20 @@ export async function PayoutsSection({ actor, takeoverId }: { actor: Actor; take
           const mine = payouts.filter((p) => p.lenderLoanId === l.id);
           const prepared = mine.find((p) => p.status === 'PREPARED');
           const paid = mine.find((p) => p.id === l.payoutId);
-          const accounts = mayPrepare && !l.payoutId && !prepared ? await liveVerifiedLenderAccounts(db, l.lenderId) : [];
+          // Review T-05: a takeover running at go-live (no request) has lenders paid before go-live, with no payout.
+          const paidBeforeGoLive = tk.requestId === null && !l.payoutId && l.paidPaise !== null;
+          const accounts = mayPrepare && !l.payoutId && l.paidPaise === null && !prepared ? await liveVerifiedLenderAccounts(db, l.lenderId) : [];
           return (
             <section key={l.id} className="space-y-2 rounded-lg border border-line p-3" aria-label={`${l.lineNo}. ${l.lenderName}`}>
               <h3 className="flex flex-wrap items-center gap-2 font-semibold">
                 {l.lineNo}. {l.lenderName} <span className="tabular-nums text-sm font-normal text-muted">{t('approvedAmount', { amount: formatINR(lineApprovedPaise(l)) })}</span>
                 {paid && <Badge tone="ok">{t('paid', { amount: formatINR(paid.amountPaise) })}</Badge>}
+                {paidBeforeGoLive && <Badge tone="ok">{t('paidBeforeGoLive', { amount: formatINR(l.paidPaise!) })}</Badge>}
                 {l.lenderConfirmed && <Badge tone="ok">{t('confirmedBadge')}</Badge>}
               </h3>
               {mine.filter((p) => p.status === 'CANCELLED').map((p) => <p key={p.id} className="text-xs text-muted">{t('cancelledLine', { amount: formatINR(p.amountPaise), reason: p.cancelReason ?? '' })}</p>)}
-              {!l.payoutId && !prepared && can(actor, 'takeover.convert', { branchId: tk.branchId }) && <OverpayApproval takeoverId={tk.id} lenderLoanId={l.id} />}
-              {!l.payoutId && !prepared && mayPrepare && (
+              {!l.payoutId && !paidBeforeGoLive && !prepared && can(actor, 'takeover.convert', { branchId: tk.branchId }) && <OverpayApproval takeoverId={tk.id} lenderLoanId={l.id} />}
+              {!l.payoutId && !paidBeforeGoLive && !prepared && mayPrepare && (
                 <PreparePayout takeoverId={tk.id} lenderLoanId={l.id} amountRupees={rupees(lineApprovedPaise(l))} modes={modes}
                   bankSources={sources.filter((s) => s.kind === 'BANK').map((s) => ({ value: s.id, label: `${s.name}${s.last4 ? ` ···${s.last4}` : ''}` }))}
                   cashSource={cash ? { value: cash.id, label: t('branchCash') } : null}
@@ -90,6 +93,7 @@ export async function PayoutsSection({ actor, takeoverId }: { actor: Actor; take
                   {(mayPrepare || mayCheck) && <CancelPayout takeoverId={tk.id} payoutId={prepared.id} version={prepared.version} />}
                 </div>
               )}
+              {paidBeforeGoLive && !l.lenderConfirmed && mayPrepare && <LenderConfirmed takeoverId={tk.id} lenderLoanId={l.id} />}
               {paid && !l.lenderConfirmed && (
                 <div className="flex flex-wrap gap-4">
                   {mayPrepare && <LenderConfirmed takeoverId={tk.id} lenderLoanId={l.id} />}

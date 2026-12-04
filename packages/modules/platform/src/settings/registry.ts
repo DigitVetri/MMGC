@@ -445,13 +445,14 @@ export const SETTINGS = {
   /** SL 5#9. */
   'takeover.estimate': required(takeoverEstimateSettingSchema, 'An MD must set how a takeover is estimated from the lender receipt, in Settings.'),
   /** SL 5#10. */
-  'takeover.shortfall': required(takeoverShortfallSettingSchema, 'An MD must choose what happens when the gold is worth less than the payoff, in Settings.'),
+  // Review T-03: options whose money handling is not built are refused here (and so at submit, before a lender is paid).
+  'takeover.shortfall': required(takeoverShortfallSettingSchema.refine((v) => v.gap.kind === 'MD_EXCEPTION' || v.gap.kind === 'REFUSE_OR_SALE', { message: 'The customer paying the gap is not built yet. Choose another option for now; it is on the build list.', path: ['gap'] }), 'An MD must choose what happens when the gold is worth less than the payoff, in Settings.'),
   /** SL 5#11 (GST: the CA, S8-Q5). */
-  'takeover.fee': required(takeoverFeeSettingSchema, 'An MD must set the takeover fee (or choose no fee), in Settings.'),
+  'takeover.fee': required(takeoverFeeSettingSchema.refine((v) => v.fee.kind === 'NONE', { message: 'A takeover fee (its GST waits for the CA) is not built yet. Choose another option for now; it is on the build list.', path: ['fee'] }), 'An MD must set the takeover fee (or choose no fee), in Settings.'),
   /** SL 5#12. */
-  'takeover.gapDaysInterest': required(takeoverGapDaysInterestSettingSchema, 'An MD must choose how the days between paying the lender and booking the loan are charged, in Settings.'),
+  'takeover.gapDaysInterest': required(takeoverGapDaysInterestSettingSchema.refine((v) => v.rule.kind !== 'SEPARATE_MONTHLY_RATE', { message: 'Gap days at a separate rate is not built yet. Choose another option for now; it is on the build list.', path: ['rule'] }), 'An MD must choose how the days between paying the lender and booking the loan are charged, in Settings.'),
   /** SL 5#13. */
-  'takeover.lenderCharges': required(takeoverLenderChargesSettingSchema, 'An MD must choose who bears the other lender\'s charges, in Settings.'),
+  'takeover.lenderCharges': required(takeoverLenderChargesSettingSchema.refine((v) => v.bearer === 'CUSTOMER_ADDED', { message: 'Only lender charges added to the new loan are built. Other options are on the build list.', path: ['bearer'] }), 'An MD must choose who bears the other lender\'s charges, in Settings.'),
   /** SL 5#14 (the lower of ₹ and % applies). */
   'takeover.overpayTolerance': required(takeoverOverpayToleranceSettingSchema, 'An MD must set how much more than approved Accounts may pay a lender, in Settings.'),
   /** SL 5#15 (no cheque, no DD — PO). */
@@ -465,7 +466,7 @@ export const SETTINGS = {
   /** SL 5#19 (replaces sla.hours.takeoverOpen). */
   'takeover.escalation': required(takeoverEscalationSettingSchema, 'An MD must set when money at risk is escalated (owner, department head, OH, MDs), in Settings.'),
   /** SL 5#20, S5-Q1. */
-  'takeover.backOut': required(takeoverBackOutSettingSchema, 'An MD must choose what happens when a customer backs out after MMGC paid the lender, in Settings.'),
+  'takeover.backOut': required(takeoverBackOutSettingSchema.refine((v) => v.charges.kind === 'NONE', { message: 'Back-out charges (their GST waits for the CA) are not built yet. Choose no charges for now; they are on the build list.', path: ['charges'] }), 'An MD must choose what happens when a customer backs out after MMGC paid the lender, in Settings.'),
   /** SL 5#21. */
   'takeover.lossApproval': required(takeoverLossApprovalSettingSchema, 'An MD must choose who approves a takeover loss (one MD or both MDs), in Settings.'),
   /** SL 5#24. */

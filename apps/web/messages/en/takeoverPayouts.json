@@ -128,5 +128,6 @@
     "approved": "Dated {date} (approved by an OH)",
     "approve": "Approve the earlier date",
     "approveYes": "Yes, the money left that day"
-  }
+  },
+  "paidBeforeGoLive": "Paid {amount} before go-live"
 }

@@ -327,10 +327,15 @@ export async function recordLenderConfirmation(db: DbOrTx, actor: Actor, input: 
   const v = parseInput(recordLenderConfirmationInputSchema, input);
   return db.transaction(async (tx) => {
     const peek = await loadLine(tx, v.lenderLoanId, false);
-    const { t } = await lockTakeoverAndRequest(tx, peek.takeoverId);
+    // Review T-05: a takeover running at go-live has no request and its lenders were paid before go-live (no payout):
+    // lock the takeover itself and accept a line recorded as paid.
+    const [o] = await tx.select({ isOpening: takeovers.isOpening }).from(takeovers).where(eq(takeovers.id, peek.takeoverId));
+    const t = o?.isOpening
+      ? (await tx.select().from(takeovers).where(eq(takeovers.id, peek.takeoverId)).for('update'))[0]!
+      : (await lockTakeoverAndRequest(tx, peek.takeoverId)).t;
     if (!can(actor, 'takeover.pay.prepare', { branchId: t.branchId })) throw new NotFoundError('This lender loan was not found.');
     const x = await loadLine(tx, v.lenderLoanId, true);
-    if (!x.payoutId) throw new ValidationError('This lender has not been paid yet.');
+    if (!x.payoutId && !(t.isOpening && x.paidPaise !== null)) throw new ValidationError('This lender has not been paid yet.');
     if (x.lenderConfirmedAt) throw new ConflictError('The lender’s confirmation is already recorded.');
     await tx.update(takeoverLenderLoans).set({ lenderConfirmedBy: actor.staffId, lenderConfirmedAt: new Date(), version: x.version + 1 }).where(eq(takeoverLenderLoans.id, x.id));
     await completeActionItemsByDedupeKey(tx, `takeover.confirmWithLender:${x.id}`, actor.staffId);

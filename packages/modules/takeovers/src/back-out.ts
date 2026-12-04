@@ -5,12 +5,12 @@
 // never collected closes with the repayment itself (migration 0033).
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { and, concerns, documents, eq, isNotNull, sql as sqlTag, goldLots, takeoverLenderLoans, ledgerAccounts, ledgerTransactions, moneyAtRisk, takeoverConversions, takeovers, type DbOrTx, type Tx } from '@mmgc/db';
+import { and, concerns, documents, eq, isNotNull, sql as sqlTag, goldLots, takeoverLenderLoans, ledgerAccounts, ledgerTransactions, moneyAtRisk, payouts, takeoverConversions, takeovers, type DbOrTx, type Tx } from '@mmgc/db';
 import { accountCode, daysBetween, divHalfUp, recordBackOutInputSchema, takeoverSettingsSnapshotSchema, todayIST } from '@mmgc/domain';
 import { ensureAccount, ensureBranchCashAccount, ensureTakeoverReceivableAccount, post } from '@mmgc/ledger';
 import { startHandover, type ReleaseAuthorisation } from '@mmgc/custody';
 import {
-  ConflictError, NotFoundError, ValidationError, assertCan, completeActionItemsByDedupeKey, createActionItem, parseInput, recordAudit, type Actor,
+  ConflictError, NotFoundError, ValidationError, assertCan, completeActionItemsByDedupeKey, createActionItem, getSettingStrict, parseInput, recordAudit, type Actor,
 } from '@mmgc/platform';
 import { closeMoneyAtRiskInTx } from './money-at-risk';
 import type { ConversionResult } from './types';
@@ -39,6 +39,17 @@ export async function backOutDue(db: DbOrTx, takeoverId: string, today = todayIS
   return { paidPaise: m.amountPaise, interestPaise, chargesPaise, totalPaise: m.amountPaise + interestPaise + chargesPaise, days };
 }
 
+/**
+ * Review T-01: money may already have left the bank for a PREPARED lender payout (UTR + proof attached, not yet checked).
+ * A back-out or a loss would freeze the case before that payout is booked, so both wait until it is checked or cancelled.
+ */
+export async function assertNoPreparedLenderPayout(tx: DbOrTx, takeoverId: string, what: string): Promise<void> {
+  const [p] = await tx.select({ id: payouts.id }).from(payouts)
+    .innerJoin(takeoverLenderLoans, eq(takeoverLenderLoans.id, payouts.takeoverLenderLoanId))
+    .where(and(eq(takeoverLenderLoans.takeoverId, takeoverId), eq(payouts.status, 'PREPARED'))).limit(1);
+  if (p) throw new ConflictError(`A lender payment of this takeover is prepared but not checked yet. Accounts must check it (if the money was sent) or cancel it before ${what}.`);
+}
+
 /** takeover.backOut. */
 export async function recordBackOut(db: DbOrTx, actor: Actor, input: unknown): Promise<{ takeoverId: string }> {
   const i = parseInput(recordBackOutInputSchema, input);
@@ -47,6 +58,7 @@ export async function recordBackOut(db: DbOrTx, actor: Actor, input: unknown): P
     if (!t) throw new NotFoundError('This takeover was not found.');
     assertCan(actor, 'takeover.backOut', { branchId: t.branchId });
     if (!['PAYING', 'PAID', 'COLLECTED', 'REAPPRAISED'].includes(t.status)) throw new ConflictError('A back-out is recorded only after a lender has been paid and before the conversion.');
+    await assertNoPreparedLenderPayout(tx, t.id, 'the back-out is recorded');
     const due = await backOutDue(tx, t.id);
     if (!due) throw new ValidationError('No lender of this takeover has been paid.');
     const now = new Date();
@@ -105,6 +117,9 @@ export async function recordBackOutRepayment(db: DbOrTx, actor: Actor, input: un
     if (receivable !== due.paidPaise) throw new ValidationError('What MMGC paid no longer matches the takeover\'s books. Ask Accounts.');
     let source: { code: string };
     if (i.mode === 'CASH') {
+      // Review T-02: the same legal cash block as every other cash receipt (Sec 269ST; cash.limits).
+      const limits = await getSettingStrict(tx, 'cash.limits');
+      if (due.totalPaise >= BigInt(limits.receiptBlockAtPaise)) throw new ValidationError('Cash at or above the legal limit is not taken (Settings: cash limits). Record a bank transfer.', { mode: 'Too much in cash' });
       source = await ensureBranchCashAccount(tx, t.branchId);
     } else {
       if (!i.bankAccountId || !i.reference || i.reference.length < 6 || !i.proofDocumentId) {

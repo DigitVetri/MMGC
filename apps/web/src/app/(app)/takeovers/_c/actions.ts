@@ -77,7 +77,9 @@ export async function backOutAction(_p: ActionState, fd: FormData): Promise<Acti
 
 export async function backOutRepaymentAction(_p: ActionState, fd: FormData): Promise<ActionState> {
   return gatedAction({ permission: 'takeover.backOut', idempotency: { form: fd, action: 'takeover.backOut.repay' } }, async (u, db) => {
-    const r = await recordBackOutRepayment(db, u.actor, { takeoverId: str(fd, 'takeoverId'), expectedTotalPaise: str(fd, 'expectedTotalPaise'), mode: 'CASH' });
+    const r = await recordBackOutRepayment(db, u.actor, { takeoverId: str(fd, 'takeoverId'), expectedTotalPaise: str(fd, 'expectedTotalPaise'), mode: str(fd, 'mode') === 'BANK' ? 'BANK' : 'CASH',
+      bankAccountId: str(fd, 'bankAccountId') || null, reference: str(fd, 'reference') || null, proofDocumentId: str(fd, 'proofDocumentId') || null,
+    });
     refresh(str(fd, 'takeoverId'));
     return msg(r.moneyAtRiskClosed ? 'backOutRepaidClosed' : 'backOutRepaid');
   });
