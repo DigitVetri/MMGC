@@ -99,5 +99,7 @@
   "mismatches": "Document mismatches",
   "signals": "Risk signals",
   "brief": "Morning brief",
-  "ask": "Ask MMGC-360"
+  "ask": "Ask MMGC-360",
+  "onlinePayments": "Online payments",
+  "paymentLinks": "Payment links"
 }

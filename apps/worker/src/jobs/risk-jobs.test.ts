@@ -17,6 +17,8 @@ describe('Stage 6 risk worker jobs', () => {
       ['recovery-watch', '17 * * * *'],
       ['risk-signals', '40 2 * * *'],
       ['morning-brief', '0 7 * * *'],
+      ['payment-links-expire', '15 * * * *'],
+      ['gateway-webhook-drain', '*/5 * * * *'],
     ]);
   });
 });

@@ -41,6 +41,8 @@ export const NAV: NavItem[] = [
   { href: '/complaints', key: 'complaints', icon: 'complaint', section: 'work', permission: 'complaints.manage' },
   // Stage 3b (servicing, purchase, EMI loans, policies; plan §2 "Web").
   { href: '/payments', key: 'payments', icon: 'receipt', section: 'work', permission: 'payments.post' },
+  { href: '/payments/online', key: 'onlinePayments', icon: 'receipt', section: 'work', permission: 'onlinePayments.view' },
+  { href: '/payments/links', key: 'paymentLinks', icon: 'receipt', section: 'work', permission: 'paymentLinks.create' },
   { href: '/loans/top-up-eligible', key: 'topUpEligible', icon: 'trendUp', section: 'work', permission: 'topup.request' },
   { href: '/loans/renewals-due', key: 'renewalsDue', icon: 'calendar', section: 'work', permission: 'renewal.request' },
   { href: '/loans/emi-overdue', key: 'emiOverdue', icon: 'alarm', section: 'work', permission: 'loans.view' },

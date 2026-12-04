@@ -65,3 +65,4 @@ export * from './ai-signals';
 export * from './ai-copilot';
 export * from './ai-photos';
 export * from './ai-brief';
+export * from './online-payments';

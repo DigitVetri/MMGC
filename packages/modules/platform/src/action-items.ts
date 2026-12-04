@@ -295,6 +295,8 @@ export const ACTION_ITEM_KINDS = {
   'ai.typePaused': { manualDone: false },
   // Stage 10 · B: new risk signals for a role (one item a day).
   'ai.newSignals': { manualDone: false },
+  // Stage 11 · A: a gateway payment for Accounts to post (or to place, when it names no live loan).
+  'online.toCheck': { manualDone: false },
   'ai.photoHeld': { manualDone: false },
   /** C: a TAKEOVER_LOSS request waits for the MD(s). */
   'takeover.lossToDecide': { manualDone: false },

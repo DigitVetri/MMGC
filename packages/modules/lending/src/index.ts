@@ -40,3 +40,5 @@ export * from './waivers';
 export * from './recovery-sale';
 export * from './payout-thresholds';
 export * from './photo-match';
+export * from './gateway';
+export * from './online-payments';

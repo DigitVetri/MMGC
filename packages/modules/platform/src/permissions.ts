@@ -236,6 +236,9 @@ export const PERMISSIONS = [
   'brief.view',
   'brief.build',
   'ask.use',
+  'paymentLinks.create',
+  'onlinePayments.view',
+  'onlinePayments.post',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -547,6 +550,10 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   'brief.view': ['MD', 'OH'],
   'brief.build': ['MD'],
   'ask.use': ['MD', 'OH'],
+  // Stage 11 · A: payment links (counter, collection, Accounts) and the gateway payments Accounts posts.
+  'paymentLinks.create': ['OPERATIONS', 'OH', 'ACCOUNTS', 'COLLECTION'],
+  'onlinePayments.view': ['MD', 'OH', 'ACCOUNTS'],
+  'onlinePayments.post': ['ACCOUNTS'],
   // Stage 10 · E: turn your own spoken update into a written note (a suggestion you edit).
   'ai.notes': ['MD', 'OH', 'OPERATIONS', 'APPRAISER', 'LOCKER', 'BANKER', 'ACCOUNTS', 'COMPLIANCE', 'COLLECTION', 'INVESTMENT', 'MARKETING', 'HR_ADMIN', 'IT_ADMIN', 'FIELD_RUNNER'],
   'ipm.manage': ['BANKER'],
