@@ -87,7 +87,7 @@ export async function CollectionConversion({ actor, takeoverId }: { actor: Actor
           <Alert tone="warn">{t('backOut.due', { total: formatINR(s.backOut.totalPaise), paid: formatINR(s.backOut.paidPaise), interest: formatINR(s.backOut.interestPaise), days: s.backOut.days, charges: formatINR(s.backOut.chargesPaise) })}</Alert>
         )}
         {s.backOut && !s.backOutRepaid && can(actor, 'takeover.backOut', { branchId: s.branchId }) && (
-          <BackOutRepayment takeoverId={takeoverId} totalPaise={s.backOut.totalPaise.toString()} label={formatINR(s.backOut.totalPaise)} />
+          <BackOutRepayment takeoverId={takeoverId} totalPaise={s.backOut.totalPaise.toString()} label={formatINR(s.backOut.totalPaise)} banks={s.repayBanks.map((b) => ({ value: b.id, label: b.name }))} proofs={s.repayProofs.map((d) => ({ value: d.id, label: d.name }))} />
         )}
         {s.backOutRepaid && s.lot && (
           <Alert tone="info">{t('backOut.repaidGoldBack')} <Link className="underline" href={`/custody/lots/${s.lot.id}`}>{s.lot.lotNo}</Link></Alert>

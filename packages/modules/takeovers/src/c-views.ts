@@ -1,5 +1,5 @@
 // Stage 5 · C — what the takeover page needs for collection → re-appraisal → conversion (one read).
-import { actionItems, and, appraisals, eq, goldLots, goldPurchases, inArray, isNull, loans, ne, moneyAtRisk, requests, schemes, sql, staff, staffRoles, takeoverConversions, takeovers, type DbOrTx } from '@mmgc/db';
+import { actionItems, and, appraisals, documents, ledgerAccounts, eq, goldLots, goldPurchases, inArray, isNull, loans, ne, moneyAtRisk, requests, schemes, sql, staff, staffRoles, takeoverConversions, takeovers, type DbOrTx } from '@mmgc/db';
 import { NotFoundError, assertCan, type Actor } from '@mmgc/platform';
 import { backOutDue, repaymentPosting } from './back-out';
 
@@ -27,6 +27,9 @@ export interface CollectionState {
   backOutRepaid: boolean;
   /** Who may receive the gold's hand-back (not the viewer). */
   witnesses: { id: string; name: string }[];
+  /** For a backed-out customer's repayment by bank transfer: MMGC's bank accounts and the customer's payment proofs. */
+  repayBanks: { id: string; name: string }[];
+  repayProofs: { id: string; name: string }[];
   moneyAtRiskOpen: boolean;
   requests: { id: string; ref: string; type: string; kind: string | null; status: string; amountPaise: bigint; applied: boolean }[];
   appraisers: { id: string; name: string }[];
@@ -74,6 +77,7 @@ export async function collectionState(db: DbOrTx, actor: Actor, takeoverId: stri
     backOut: t.status === 'BACKED_OUT' ? await backOutDue(db, t.id) : null,
     backOutRepaid: t.status === 'BACKED_OUT' && (await repaymentPosting(db, t.id)) !== null,
     witnesses: t.status === 'BACKED_OUT' && lot && lot.status !== 'RELEASED' ? (await staffWithRoles(db, ['OH', 'LOCKER', 'APPRAISER'])).filter((x) => x.id !== actor.staffId) : [],
+    ...(await repayOptions(db, t.status === 'BACKED_OUT', t.customerId)),
     moneyAtRiskOpen: mr?.status === 'OPEN',
     requests: reqRows.filter((r) => !r.withdrawnAt).map((r) => {
       const kind = (r.data as { kind?: string }).kind ?? null;
@@ -83,4 +87,13 @@ export async function collectionState(db: DbOrTx, actor: Actor, takeoverId: stri
     runners: t.status === 'PAID' && !due ? await staffWithRoles(db, ['FIELD_RUNNER']) : [],
     appraisers: t.status === 'COLLECTED' && !a ? await staffWithRoles(db, ['APPRAISER']) : [],
   };
+}
+
+async function repayOptions(db: DbOrTx, backedOut: boolean, customerId: string): Promise<{ repayBanks: { id: string; name: string }[]; repayProofs: { id: string; name: string }[] }> {
+  if (!backedOut) return { repayBanks: [], repayProofs: [] };
+  const repayBanks = await db.select({ id: ledgerAccounts.id, name: ledgerAccounts.name }).from(ledgerAccounts)
+    .where(and(eq(ledgerAccounts.kind, 'BANK'), eq(ledgerAccounts.active, true), eq(ledgerAccounts.unavailable, false)));
+  const docs = await db.select({ id: documents.id, at: documents.uploadedAt }).from(documents)
+    .where(and(eq(documents.customerId, customerId), eq(documents.type, 'PAYMENT_PROOF'))).orderBy(documents.uploadedAt);
+  return { repayBanks, repayProofs: docs.map((d) => ({ id: d.id, name: `PAYMENT_PROOF · ${d.at.toISOString().slice(0, 10)}` })) };
 }

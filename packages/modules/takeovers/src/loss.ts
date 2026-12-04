@@ -7,6 +7,7 @@ import { closeToCompleteItem, raiseRequest } from '@mmgc/workflow';
 import { z } from 'zod';
 import { markMoneyAtRiskInRecoveryInTx } from './money-at-risk';
 import { openRecoveryCaseFromTakeover } from './recovery-hook';
+import { assertNoPreparedLenderPayout } from './back-out';
 
 /** takeover.loss.request. */
 export async function requestTakeoverLoss(db: DbOrTx, actor: Actor, input: unknown): Promise<{ requestId: string; ref: string }> {
@@ -17,6 +18,7 @@ export async function requestTakeoverLoss(db: DbOrTx, actor: Actor, input: unkno
     assertCan(actor, 'takeover.loss.request', { branchId: t.branchId });
     const [m] = await tx.select().from(moneyAtRisk).where(eq(moneyAtRisk.takeoverId, t.id));
     if (!m || m.status !== 'OPEN') throw new ValidationError('A loss is recorded only while money paid to lenders is still at risk.');
+    await assertNoPreparedLenderPayout(tx, t.id, 'a loss is recorded');
     const [open] = await tx.select({ id: requests.id }).from(requests).where(and(eq(requests.type, 'TAKEOVER_LOSS'), eq(requests.status, 'PENDING'), sql`${requests.data}->>'takeoverId' = ${t.id}`));
     if (open) throw new ConflictError('A loss request for this takeover is already waiting.');
     const r = await raiseRequest(tx, actor, {
@@ -42,6 +44,8 @@ export async function completeTakeoverLoss(db: DbOrTx, actor: Actor, input: unkn
     if (r.status !== 'COMPLETED' || r.withdrawnAt) throw new ConflictError('The loss has not been approved.');
     const takeoverId = (r.data as { takeoverId: string }).takeoverId;
     const [t] = await tx.select({ ref: takeovers.ref, branchId: takeovers.branchId }).from(takeovers).where(eq(takeovers.id, takeoverId));
+    await tx.select({ id: takeovers.id }).from(takeovers).where(eq(takeovers.id, takeoverId)).for('update');
+    await assertNoPreparedLenderPayout(tx, takeoverId, 'the loss is applied');
     const m = await markMoneyAtRiskInRecoveryInTx(tx, actor, { takeoverId, lossRequestId: r.id });
     await openRecoveryCaseFromTakeover(tx, { takeoverId, takeoverRef: t!.ref, branchId: t!.branchId, lossRequestId: r.id, amountPaise: r.amountPaise ?? 0n });
     await closeToCompleteItem(tx, r.id, actor.staffId);

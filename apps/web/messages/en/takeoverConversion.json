@@ -92,13 +92,19 @@
     "yes": "Yes, record it",
     "due": "The customer backed out. Owed today: {total} = paid {paid} + interest {interest} ({days} days) + charges {charges}.",
     "repay": "The customer paid {total} in cash",
-    "repayYes": "Yes, the cash is received",
     "repaidGoldBack": "The customer repaid. Hand the gold back; another person weighs it on their phone, and that closes the takeover. Lot:",
     "handBack": "Hand the gold back to the customer",
     "handBackYes": "Yes, start the hand-back",
     "witness": "Who receives it",
     "witnessHint": "They weigh and photograph the gold on their own phone",
-    "choose": "Choose"
+    "choose": "Choose",
+    "repayBank": "The customer paid {total} by bank transfer",
+    "mode": "How the customer paid",
+    "cash": "Cash at the branch",
+    "bank": "Bank transfer",
+    "intoBank": "Into MMGC's bank account",
+    "proof": "Payment proof",
+    "proofHint": "Upload it to the customer's documents first (type: payment proof)"
   },
   "loss": {
     "submit": "Record a loss",
