@@ -175,6 +175,10 @@ export const PERMISSIONS = [
   'profit.view',
   'bank.view',
   'bank.reconcile',
+  'close.view',
+  'close.count',
+  'close.sign',
+  'close.reopen',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -408,6 +412,11 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   /** Stage 8 · B: bank statements and reconciliation (Accounts imports and matches; MD / OH see). */
   'bank.view': ['MD', 'OH', 'ACCOUNTS'],
   'bank.reconcile': ['ACCOUNTS'],
+  // Stage 8 · C: the daily close. Counted by Accounts or Operations; signed by the Accounts Head then the OH; an MD reopens.
+  'close.view': ['MD', 'OH', 'ACCOUNTS', 'OPERATIONS'],
+  'close.count': ['ACCOUNTS', 'OPERATIONS'],
+  'close.sign': ['ACCOUNTS', 'OH'],
+  'close.reopen': ['MD'],
   'ipm.manage': ['BANKER'],
   'ipm.stop': ['MD', 'OH'],
   'ipm.kyc.verify': ['COMPLIANCE'],

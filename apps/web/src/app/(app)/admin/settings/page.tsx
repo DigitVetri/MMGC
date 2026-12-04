@@ -8,7 +8,7 @@ import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
 import {
   ApprovalLimitsForm, CashLimitsForm, CompanyForm, CustomerLimitsForm, DefaultLanguageForm, FlaggedLoanPolicyForm, ImportRetentionForm,
-  LoanSeriesForm, LtvBandsForm, PuritiesForm, RiskBasisForm, RiskOperationsForm, RiskScopeForm, CollectionListForm, CollectionOutcomesForm, CollectionPromisesForm, RemindersScheduleForm, WaiverApprovalsForm, PledgingEnabledForm, IpmApprovalsForm, PledgeAccountingForm, PledgeApprovalLimitsForm, PledgeCapForm, PledgeCarriersForm, PledgeClosingReturnForm, PledgeConsentForm, PledgeMoneyRouteForm, PledgeRemindersForm, PledgeOperationsForm, OptimiserRulesForm, InvestorsEligibilityForm, InvestmentTermsForm, InvestmentRatesForm, InvestmentApprovalForm, InvestmentPayoutApprovalForm, FundingCashForm, InvestmentSignerForm, InvestmentWithdrawalForm, InvestmentMaturityForm, InvestmentOnDeathForm, OpeningInterestFromForm, LoanAgainstForm, TdsInvestorForm, InvestmentNoticesForm, FundingReservesForm, FundingCheckScopeForm, FundingOwnCapitalForm, ProfitStaffCostForm, ProfitLossTableForm, PaymentsCheckerForm, WaiverLimitsForm, WaiverValidityForm, MarginCallCureForm, MarginCallNoticeApprovalForm, MarginCallTermsForm, MarginCallTriggerForm, RecoveryNoticeDeliveryForm, RecoveryOpeningForm, RecoveryProcessForm, RecoveryValuationForm as RecoveryValuationSettingForm, RecoverySaleApprovalForm, RecoverySaleRulesForm, RecoveryProceedsOrderForm, RecoveryAfterSaleForm, SlaForm, TemplatesForm, UploaderMayVerifyForm,
+  LoanSeriesForm, LtvBandsForm, PuritiesForm, RiskBasisForm, RiskOperationsForm, RiskScopeForm, CollectionListForm, CollectionOutcomesForm, CollectionPromisesForm, RemindersScheduleForm, WaiverApprovalsForm, PledgingEnabledForm, IpmApprovalsForm, PledgeAccountingForm, PledgeApprovalLimitsForm, PledgeCapForm, PledgeCarriersForm, PledgeClosingReturnForm, PledgeConsentForm, PledgeMoneyRouteForm, PledgeRemindersForm, PledgeOperationsForm, OptimiserRulesForm, InvestorsEligibilityForm, InvestmentTermsForm, InvestmentRatesForm, InvestmentApprovalForm, InvestmentPayoutApprovalForm, FundingCashForm, InvestmentSignerForm, InvestmentWithdrawalForm, InvestmentMaturityForm, InvestmentOnDeathForm, OpeningInterestFromForm, LoanAgainstForm, TdsInvestorForm, InvestmentNoticesForm, FundingReservesForm, FundingCheckScopeForm, FundingOwnCapitalForm, ProfitStaffCostForm, ProfitLossTableForm, PaymentsCheckerForm, CashDifferencesForm, WaiverLimitsForm, WaiverValidityForm, MarginCallCureForm, MarginCallNoticeApprovalForm, MarginCallTermsForm, MarginCallTriggerForm, RecoveryNoticeDeliveryForm, RecoveryOpeningForm, RecoveryProcessForm, RecoveryValuationForm as RecoveryValuationSettingForm, RecoverySaleApprovalForm, RecoverySaleRulesForm, RecoveryProceedsOrderForm, RecoveryAfterSaleForm, SlaForm, TemplatesForm, UploaderMayVerifyForm,
 } from './settings-forms';
 import { CustodyAuditSettings } from './custody/audit-settings';
 import { CustodyHandoverSettings } from './custody/handover-settings';
@@ -115,6 +115,7 @@ export default async function SettingsPage() {
         {section(tpd('title'), tpd('desc'), (
           <>
             <PaymentsCheckerForm {...get('payments.checkerThresholds')} />
+            <CashDifferencesForm {...get('cash.differences')} />
           </>
         ))}
       </div>

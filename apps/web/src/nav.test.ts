@@ -15,7 +15,7 @@ describe('navFor', () => {
   it('operations see customers and complaints; compliance also sees the audit log', () => {
     expect(keys(['OPERATIONS'])).toEqual([
       'myActions', 'search', 'customers', 'loans', 'approvals', 'complaints', 'payments', 'topUpEligible', 'renewalsDue', 'emiOverdue', 'purchases', 'custody',
-      'custodyLots',
+      'custodyLots', 'close',
     ]);
     expect(keys(['COMPLIANCE'])).toEqual([
       'myActions', 'search', 'customers', 'loans', 'approvals', 'complaints', 'emiOverdue', 'ipmMembers', 'investors', 'investments', 'custody', 'custodyLots', 'custodyTransit', 'goldPosition',
@@ -30,14 +30,14 @@ describe('navFor', () => {
   it('an MD sees business settings and gold rates', () => {
     expect(keys(['MD'])).toEqual([
       'myActions', 'search', 'customers', 'loans', 'approvals', 'complaints', 'emiOverdue', 'profit', 'treasury', 'ipmMembers', 'institutions', 'pledges', 'investors', 'investments', 'custody', 'custodyLots', 'custodyTransit',
-      'goldPosition', 'custodyAudits', 'custodyLocations', 'insurance', 'goldRates', 'stock', 'policiesReport', 'policies', 'importedLoans', 'referrals', 'ledger', 'bank', 'staff',
+      'goldPosition', 'custodyAudits', 'custodyLocations', 'insurance', 'goldRates', 'stock', 'policiesReport', 'policies', 'importedLoans', 'referrals', 'ledger', 'bank', 'close', 'staff',
       'org', 'schemes', 'workflow', 'templates', 'settings', 'import', 'audit',
     ]);
   });
   it('Stage 3a: accounts prepare/check payouts and see the ledger; appraisers see their queue, loans and approvals', () => {
     expect(keys(['ACCOUNTS'])).toEqual([
       'myActions', 'search', 'customers', 'loans', 'approvals', 'payouts', 'payments', 'emiOverdue', 'treasury', 'ipmMembers', 'institutions', 'pledges', 'investors', 'investments', 'custody', 'custodyLots',
-      'custodyTransit', 'goldPosition', 'insurance', 'goldRates', 'stock', 'ledger', 'bank',
+      'custodyTransit', 'goldPosition', 'insurance', 'goldRates', 'stock', 'ledger', 'bank', 'close',
     ]);
     expect(keys(['APPRAISER'])).toEqual(['myActions', 'search', 'customers', 'loans', 'appraisals', 'approvals', 'emiOverdue', 'custody', 'custodyLots']);
   });

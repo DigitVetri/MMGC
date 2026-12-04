@@ -1,14 +1,7 @@
 // Stage 8 · A — who may check a payout (payments.checkerThresholds) and the unchecked-payout watch (DV 8.097).
-import { and, eq, lt, payouts, staff, staffRoles, type DbOrTx } from '@mmgc/db';
+import { and, eq, lt, payouts, type DbOrTx } from '@mmgc/db';
 import { PAYOUT_UNCHECKED_MINUTES, formatINR, needsAccountsHead } from '@mmgc/domain';
-import { ValidationError, completeActionItemsByDedupeKey, createActionItem, getSetting, type Actor } from '@mmgc/platform';
-
-/** Whether the staff member is the Accounts Head: an Accounts person marked head of the department. */
-export async function isAccountsHead(db: DbOrTx, staffId: string): Promise<boolean> {
-  const [r] = await db.select({ head: staff.isDepartmentHead }).from(staff)
-    .innerJoin(staffRoles, and(eq(staffRoles.staffId, staff.id), eq(staffRoles.role, 'ACCOUNTS'))).where(eq(staff.id, staffId));
-  return r?.head === true;
-}
+import { ValidationError, completeActionItemsByDedupeKey, createActionItem, getSetting, isAccountsHead, type Actor } from '@mmgc/platform';
 
 /** In checkPayout: above payments.checkerThresholds only the Accounts Head may check. */
 export async function assertCheckerAllowed(tx: DbOrTx, actor: Actor, amountPaise: bigint): Promise<void> {
