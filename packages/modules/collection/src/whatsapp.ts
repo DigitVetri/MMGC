@@ -97,8 +97,9 @@ export async function runWhatsappSend(db: Db, sender: WhatsappSender | null, now
     const [meta] = await db.select().from(whatsappMetaTemplates).where(and(eq(whatsappMetaTemplates.templateKind, m.templateKind), eq(whatsappMetaTemplates.language, m.language)));
     const [{ c: today_ } = { c: 0 }] = await db.select({ c: sql<number>`count(*)::int` }).from(whatsappMessages)
       .where(and(eq(whatsappMessages.customerId, m.customerId), inArray(whatsappMessages.status, ['SENT', 'DELIVERED', 'READ']), gte(whatsappMessages.sentAt, sql`(${today}::date AT TIME ZONE 'Asia/Kolkata')`), sql`${whatsappMessages.kind} <> 'RECEIPT'`));
+    const latest = await latestConsent(db, m.customerId);
     const why = !sender ? 'WhatsApp API not set up' : !to ? 'No WhatsApp on the primary number' : meta?.metaStatus !== 'APPROVED' ? 'No approved Meta template'
-      : !consentAllows(consent, await latestConsent(db, m.customerId)) ? 'No consent recorded' : m.kind !== 'RECEIPT' && today_ >= rules.perDay ? 'Daily limit reached' : null;
+      : latest === false ? 'The customer said no to WhatsApp messages' : !consentAllows(consent, latest) ? 'No consent recorded' : m.kind !== 'RECEIPT' && today_ >= rules.perDay ? 'Daily limit reached' : null;
     if (why) { await finish(db, m.id, 'FALLBACK', why); res.fallback++; continue; }
     try {
       const s = await sender!.sendTemplate({ to: to!, metaName: meta!.metaName, language: m.language, params: m.params });
