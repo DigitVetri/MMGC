@@ -449,8 +449,11 @@ export type InvestorPayoutRunStatus = (typeof INVESTOR_PAYOUT_RUN_STATUSES)[numb
 /** One line of a run: HELD (not paid, with the reason) · TO_PAY → PAYMENT_RECORDED (one Accounts person) → PAID (another) · CANCELLED. */
 export const INVESTOR_PAYOUT_STATUSES = ['HELD', 'TO_PAY', 'PAYMENT_RECORDED', 'PAID', 'CANCELLED'] as const;
 export type InvestorPayoutStatus = (typeof INVESTOR_PAYOUT_STATUSES)[number];
-/** Why a line is held (DV 7.216): an open hold, the investor died, no verified payout account, TDS says hold, TDS not set. */
-export const INVESTOR_PAYOUT_HOLD_CODES = ['INVESTOR_HOLD', 'DECEASED', 'NO_ACCOUNT', 'TDS_HOLD', 'TDS_NOT_SET'] as const;
+/** Why a line is held (DV 7.216): an open hold, the investor died, no verified payout account, TDS says hold, TDS not set; D3: the maturity instruction is renew or hold. */
+export const INVESTOR_PAYOUT_HOLD_CODES = ['INVESTOR_HOLD', 'DECEASED', 'NO_ACCOUNT', 'TDS_HOLD', 'TDS_NOT_SET', 'MATURITY_INSTRUCTION'] as const;
+/** D3 — what the investor (or investments.maturity.noInstruction) says at maturity: repay the principal, renew, or hold it. */
+export const MATURITY_INSTRUCTIONS = ['REPAY', 'RENEW', 'HOLD'] as const;
+export type MaturityInstruction = (typeof MATURITY_INSTRUCTIONS)[number];
 export type InvestorPayoutHoldCode = (typeof INVESTOR_PAYOUT_HOLD_CODES)[number];
 
 /** INVESTOR_PAYOUT_RUN request data: an MD approves a run (every run, or one with a payout above investments.payoutApproval.abovePaise). */

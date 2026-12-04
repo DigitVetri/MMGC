@@ -256,6 +256,10 @@ export const ACTION_ITEM_KINDS = {
   // Stage 7 · D2: a payout run to pay, and an investor payment to confirm (Accounts).
   'funding.investorPayoutRunToPay': { manualDone: false },
   'funding.investorPaymentToConfirm': { manualDone: false },
+  // Stage 7 · D3: a maturity coming (Investment, Accounts, MDs), the investor to ask (Investment), a death's claim (MD).
+  'funding.investmentMaturing': { manualDone: true },
+  'funding.investmentAskInvestor': { manualDone: false },
+  'funding.investorDeath': { manualDone: true },
   /** C: a TAKEOVER_LOSS request waits for the MD(s). */
   'takeover.lossToDecide': { manualDone: false },
   /** C: an approved loss is handed to legal recovery (until Stage 6's openRecoveryCaseFromTakeover). */
@@ -427,5 +431,5 @@ export const STAGE7_ACTION_ITEM_KINDS = [
   'funding.pledgePartReleaseToPay', 'funding.pledgePartReleasePaymentToConfirm', 'funding.pledgeComplaint', 'funding.pledgeComplaintLetter', 'funding.pledgeComplaintToSend', 'funding.pledgeComplaintToResolve',
   'funding.ipmStatementToSend', 'funding.ipmStatementToConfirm', 'funding.ipmStatementDisputed', 'funding.optimiserRecommendations',
   'funding.investorKycToVerify', 'funding.investorAccountToVerify', 'funding.investmentToConfirm',
-  'funding.investorPayoutRunToPay', 'funding.investorPaymentToConfirm',
+  'funding.investorPayoutRunToPay', 'funding.investorPaymentToConfirm', 'funding.investmentMaturing', 'funding.investmentAskInvestor', 'funding.investorDeath',
 ] as const satisfies readonly ActionItemKind[];

@@ -6,6 +6,7 @@ describe('Stage 7 worker jobs', () => {
     expect(FUNDING_JOBS.map((j) => [j.name, j.cron])).toEqual([
       ['ipm-review-due', '20 6 * * *'],
       ['pledge-accrual', '30 0 * * *'],
+      ['investment-maturity-watch', '35 6 * * *'],
       ['pledge-due-watch', '25 * * * *'],
       ['ipm-member-statements', '40 7 1,2 * *'],
       ['optimiser-refresh', '45 6 * * *'],

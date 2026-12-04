@@ -20,6 +20,7 @@ import {
   getRequiredSetting, parseInput, recordAudit, type Actor,
 } from '@mmgc/platform';
 import { closeToCompleteItem, raiseRequest } from '@mmgc/workflow';
+import { maturityInstructions } from './investment-watch';
 import { z } from 'zod';
 
 const uuid = z.uuid();
@@ -41,7 +42,7 @@ async function nextRunRef(tx: DbOrTx): Promise<string> {
   return `IPR${String(r!.issued).padStart(5, '0')}`;
 }
 
-const HOLD_NOTE: Record<Exclude<InvestorPayoutHoldCode, 'TDS_HOLD'>, string> = {
+const HOLD_NOTE: Record<Exclude<InvestorPayoutHoldCode, 'TDS_HOLD' | 'MATURITY_INSTRUCTION'>, string> = {
   DECEASED: 'The investor has died; payouts wait for the claim (D3).',
   INVESTOR_HOLD: 'An open hold on the investor.',
   TDS_NOT_SET: 'Accounts has not set the investor\'s TDS profile.',
@@ -95,6 +96,7 @@ export async function preparePayoutRun(db: DbOrTx, actor: Actor, input: unknown)
       priorSums.set(k, { interestPaise: s.interestPaise + p.interestPaise, tdsPaise: s.tdsPaise + p.tdsPaise });
     }
 
+    const instructions = await maturityInstructions(tx, [...new Set(lines.filter((l) => l.principalPaise > 0n).map((l) => l.investmentId))]);
     const preHold = new Map<string, { code: InvestorPayoutHoldCode; note: string }>();
     const tdsLines: RunTdsLine[] = [];
     for (const l of lines) {
@@ -104,6 +106,12 @@ export async function preparePayoutRun(db: DbOrTx, actor: Actor, input: unknown)
       else if (h) preHold.set(l.id, { code: 'INVESTOR_HOLD', note: `${HOLD_NOTE.INVESTOR_HOLD} (${h.kind}: ${h.note})` });
       else if (!v.tdsSetAt) preHold.set(l.id, { code: 'TDS_NOT_SET', note: HOLD_NOTE.TDS_NOT_SET });
       else if (!accountOf.has(l.investorId)) preHold.set(l.id, { code: 'NO_ACCOUNT', note: HOLD_NOTE.NO_ACCOUNT });
+      else if (l.principalPaise > 0n && instructions.get(l.investmentId) !== 'REPAY') {
+        const ins = instructions.get(l.investmentId) ?? null;
+        preHold.set(l.id, { code: 'MATURITY_INSTRUCTION', note: ins === null
+          ? 'No maturity instruction from the investor, and none set for this case (Settings: investments at maturity).'
+          : ins === 'RENEW' ? 'The investor renews at maturity; the principal is not paid out.' : 'The investor asked MMGC to hold the money at maturity.' });
+      }
       else {
         const profile: InvestorTdsProfile = {
           form: v.form as InvestorForm, senior: isSenior(v.dateOfBirth, l.payDate), pan: v.panStatus, rateBps: v.tdsRateBps, form15Fy: v.form15Fy,

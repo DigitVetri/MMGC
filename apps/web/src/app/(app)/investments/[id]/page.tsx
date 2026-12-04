@@ -9,7 +9,7 @@ import { NotFoundError, can } from '@mmgc/platform';
 import { Badge, PageHeader } from '@mmgc/ui';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
-import { CancelInvestmentForm, ConfirmInvestmentForm } from '../../investors/forms';
+import { CancelInvestmentForm, ConfirmInvestmentForm, MaturityInstructionForm } from '../../investors/forms';
 
 export const dynamic = 'force-dynamic';
 const card = 'space-y-3 rounded-xl border border-line bg-surface p-4';
@@ -52,6 +52,16 @@ export default async function InvestmentPage({ params }: { params: Promise<{ id:
           <p className="text-sm text-muted">{i.status === 'AWAITING_APPROVAL' && d.request?.status !== 'COMPLETED' ? t('waitingMd') : t('confirmHint')}</p>
           {can(user.actor, 'investments.confirm') && i.recordedBy !== user.actor.staffId && <ConfirmInvestmentForm investmentId={i.id} />}
           {(can(user.actor, 'investments.confirm') || i.recordedBy === user.actor.staffId) && <CancelInvestmentForm investmentId={i.id} />}
+        </section>
+      )}
+
+      {(i.status === 'CONFIRMED' || i.status === 'MATURED') && (
+        <section className={card}>
+          <h2 className="text-base font-semibold">{t('maturity.title', { date: i.maturityDate ?? '' })}</h2>
+          <p className="text-sm">{i.maturityInstruction
+            ? t('maturity.current', { instruction: t(`maturity.i_${i.maturityInstruction}`), note: i.maturityInstructionNote ?? '' })
+            : t('maturity.none')}</p>
+          {can(user.actor, 'investments.record', { branchId: i.branchId }) && <MaturityInstructionForm investmentId={i.id} current={i.maturityInstruction} />}
         </section>
       )}
 

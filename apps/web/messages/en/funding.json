@@ -41,7 +41,10 @@
     "investorAccountToVerify": "Verify the payout account of investor {name} ({ref})",
     "investmentToConfirm": "Confirm the money for investment {ref} from {name}",
     "investorPayoutRunToPay": "Pay investor payout run {ref}",
-    "investorPaymentToConfirm": "Confirm investor payment {utr} in run {ref} from the bank statement"
+    "investorPaymentToConfirm": "Confirm investor payment {utr} in run {ref} from the bank statement",
+    "investmentMaturing": "Investment {ref} of {name} matures on {date} ({days} days)",
+    "investmentAskInvestor": "Ask {name} what to do when investment {ref} matures on {date}",
+    "investorDeath": "{name} ({ref}) died on {date}: take the claim from the nominee ({nominee})"
   },
   "files": {
     "failed": "The file could not be saved. Try again.",

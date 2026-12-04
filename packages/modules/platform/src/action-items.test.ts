@@ -137,6 +137,8 @@ describe('closing by hand (I5)', () => {
         'funding.ipmStatementDisputed',
         // Stage 7 · C: the morning's optimiser recommendations — read and closed by the Banker.
         'funding.optimiserRecommendations',
+        // Stage 7 · D3: a maturity flag (read and closed) and a death's claim (the MD closes it once taken; settlement is not built yet).
+        'funding.investmentMaturing', 'funding.investorDeath',
       ].sort());
     const mention = await createActionItem(t.db, { kind: 'customer360.mention', assigneeStaffId: ops.id, entityType: 'customer', entityId: null });
     expect(await completeActionItem(t.db, ops.actor, mention!.id)).toBe(true);

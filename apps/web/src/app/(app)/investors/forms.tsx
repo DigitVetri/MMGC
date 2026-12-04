@@ -8,7 +8,7 @@ import {
   addInvestorAccountAction, cancelInvestmentAction, clearInvestorHoldAction, confirmInvestmentAction, createInvestorAction, placeInvestorHoldAction,
   recordInvestmentAction, retireInvestorAccountAction, setInvestorConsentAction, setInvestorFilesAction, setInvestorTdsAction, verifyInvestorAccountAction,
   verifyInvestorKycAction, preparePayoutRunAction, recordInvestorPaymentAction, confirmInvestorPaymentAction, rejectInvestorPaymentAction,
-  cancelInvestorPayoutAction, cancelPayoutRunAction,
+  cancelInvestorPayoutAction, cancelPayoutRunAction, recordMaturityInstructionAction, markInvestorDeathAction,
 } from './actions';
 
 const today = () => new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
@@ -269,6 +269,41 @@ export function CancelPayoutRunForm({ runId }: { runId: string }) {
     <details><summary className="cursor-pointer text-sm">{t('cancelRun')}</summary>
       <ActionForm action={cancelPayoutRunAction} hidden={{ runId }} submit={t('cancelRun')} variant="danger">
         <Field label={t('reason')} htmlFor="cr-r"><Textarea id="cr-r" name="reason" rows={2} minLength={3} maxLength={1000} required /></Field>
+      </ActionForm>
+    </details>
+  );
+}
+
+// ------------------------------------------------------------------------------------------------ D3: maturity, death
+
+export function MaturityInstructionForm({ investmentId, current }: { investmentId: string; current: string | null }) {
+  const t = useTranslations('investors.maturity');
+  return (
+    <ActionForm action={recordMaturityInstructionAction} hidden={{ investmentId }} submit={t('save')}>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label={t('instruction')} htmlFor={`mi-${investmentId}`}>
+          <Select id={`mi-${investmentId}`} name="instruction" required defaultValue={current ?? ''}>
+            <option value="" disabled>{t('choose')}</option>
+            {(['REPAY', 'RENEW', 'HOLD'] as const).map((o) => <option key={o} value={o}>{t(`i_${o}`)}</option>)}
+          </Select>
+        </Field>
+        <Field label={t('note')} htmlFor={`mn-${investmentId}`} hint={t('noteHint')}><Input id={`mn-${investmentId}`} name="note" minLength={3} maxLength={500} required /></Field>
+      </div>
+    </ActionForm>
+  );
+}
+
+export function InvestorDeathForm({ investorId, documents }: { investorId: string; documents: string | null }) {
+  const t = useTranslations('investors.death');
+  return (
+    <details><summary className="cursor-pointer text-sm">{t('record')}</summary>
+      {documents && <p className="text-sm text-muted">{t('documents', { list: documents })}</p>}
+      <ActionForm action={markInvestorDeathAction} hidden={{ investorId }} submit={t('record')} variant="danger">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label={t('diedOn')} htmlFor="dd-d"><Input id="dd-d" name="diedOn" type="date" max={today()} required /></Field>
+          <UploadField owner={{ investorId }} name="certificateFileKey" label={t('certificate')} inputId="dd-f" />
+        </div>
+        <Field label={t('note')} htmlFor="dd-n"><Textarea id="dd-n" name="note" rows={2} minLength={3} maxLength={1000} required /></Field>
       </ActionForm>
     </details>
   );
