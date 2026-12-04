@@ -2,6 +2,7 @@
 // member per due date.
 import type PgBoss from 'pg-boss';
 import type { Db } from '@mmgc/db';
+import { runPayoutUncheckedWatch } from '@mmgc/lending';
 import { runInvestmentMaturityWatch, raiseIpmReviewDueItems, runIpmMemberStatements, runOptimiserRefresh, runPledgeAccrual, runPledgeDueWatch } from '@mmgc/funding';
 
 export interface FundingJob {
@@ -24,4 +25,6 @@ export const FUNDING_JOBS: readonly FundingJob[] = [
   { name: 'ipm-member-statements', cron: '40 7 1,2 * *', queue: { retryLimit: 2, retryDelay: 900, expireInSeconds: 1800 }, run: (db) => runIpmMemberStatements(db) },
   // C (DV 7.164): every morning, the release / move recommendations for the live pledges.
   { name: 'optimiser-refresh', cron: '45 6 * * *', queue: { retryLimit: 1, retryDelay: 600, expireInSeconds: 1800 }, run: (db) => runOptimiserRefresh(db) },
+  // Stage 8 · A (DV 8.097): payouts prepared and unchecked for 1 h → Accounts; 2 h → the OH. Every 15 minutes.
+  { name: 'payout-unchecked-watch', cron: '*/15 * * * *', queue: { retryLimit: 1, retryDelay: 120, expireInSeconds: 600 }, run: (db) => runPayoutUncheckedWatch(db) },
 ];

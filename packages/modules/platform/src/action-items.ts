@@ -264,6 +264,8 @@ export const ACTION_ITEM_KINDS = {
   'funding.openingInvestmentToConfirm': { manualDone: false },
   // Stage 7 · E: an approval refused for want of money — the Banker raises it (closed by hand once raised).
   'funding.shortfall': { manualDone: true },
+  // Stage 8 · A: a payout prepared and unchecked for 1 h (Accounts) / 2 h (OH); closes when checked or cancelled.
+  'payout.unchecked': { manualDone: false },
   /** C: a TAKEOVER_LOSS request waits for the MD(s). */
   'takeover.lossToDecide': { manualDone: false },
   /** C: an approved loss is handed to legal recovery (until Stage 6's openRecoveryCaseFromTakeover). */

@@ -733,3 +733,28 @@ describe('queues and proof files', () => {
   });
 
 });
+
+// Stage 8 · A: payments.checkerThresholds — strictly above the amount only the Accounts Head checks; at the amount anyone
+// else may; the unchecked-payout watch raises Accounts at 1 h and the OH at 2 h, and both close when the payout is checked.
+describe('Stage 8 · A — Accounts Head threshold and the unchecked watch', () => {
+  it('= limit any second person; +1 paisa only the Accounts Head; watch items open and close', async () => {
+    const { actionItems, staff: staffT } = await import('@mmgc/db');
+    const { runPayoutUncheckedWatch } = await import('./payout-thresholds');
+    const atLimit = await prepared();
+    const above = await prepared();
+    await updateSetting(t.db, w.md.actor, 'payments.checkerThresholds', { headChecksAbovePaise: atLimit.payout!.amountPaise.toString() });
+    // Exactly at the limit: not above — acc2 (not the head) checks.
+    bookedGoldLoan(await checkPayout(t.db, w.acc2.actor, { payoutId: atLimit.payoutId, expectedVersion: atLimit.payout!.version }));
+    await updateSetting(t.db, w.md.actor, 'payments.checkerThresholds', { headChecksAbovePaise: (above.payout!.amountPaise - 1n).toString() });
+    const later = await runPayoutUncheckedWatch(t.db, new Date(Date.now() + 3 * 3600_000));
+    expect(later).toMatchObject({ head: expect.any(Number), oh: expect.any(Number) });
+    const key = (lvl: string) => `payout.unchecked:${lvl}:${above.payoutId}`;
+    const open = async () => (await t.db.select().from(actionItems).where(eq(actionItems.kind, 'payout.unchecked'))).filter((i) => !i.doneAt && i.dedupeKey !== null && [key('head'), key('oh')].includes(i.dedupeKey)).length;
+    expect(await open()).toBe(2);
+    await expect(checkPayout(t.db, w.acc2.actor, { payoutId: above.payoutId, expectedVersion: above.payout!.version })).rejects.toThrow(/checked by the Accounts Head/);
+    await t.db.update(staffT).set({ isDepartmentHead: true }).where(eq(staffT.id, w.acc2.id));
+    bookedGoldLoan(await checkPayout(t.db, w.acc2.actor, { payoutId: above.payoutId, expectedVersion: above.payout!.version }));
+    expect(await open()).toBe(0);
+    await t.db.update(staffT).set({ isDepartmentHead: false }).where(eq(staffT.id, w.acc2.id));
+  });
+});

@@ -38,3 +38,4 @@ export * from './withdraw-approval';
 export * from './collection-facts';
 export * from './waivers';
 export * from './recovery-sale';
+export * from './payout-thresholds';

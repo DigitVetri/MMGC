@@ -10,6 +10,7 @@ describe('Stage 7 worker jobs', () => {
       ['pledge-due-watch', '25 * * * *'],
       ['ipm-member-statements', '40 7 1,2 * *'],
       ['optimiser-refresh', '45 6 * * *'],
+      ['payout-unchecked-watch', '*/15 * * * *'],
     ]);
   });
 });
