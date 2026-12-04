@@ -9,6 +9,7 @@ import {
   recordInvestmentAction, retireInvestorAccountAction, setInvestorConsentAction, setInvestorFilesAction, setInvestorTdsAction, verifyInvestorAccountAction,
   verifyInvestorKycAction, preparePayoutRunAction, recordInvestorPaymentAction, confirmInvestorPaymentAction, rejectInvestorPaymentAction,
   cancelInvestorPayoutAction, cancelPayoutRunAction, recordMaturityInstructionAction, markInvestorDeathAction,
+  registerOpeningInvestmentAction, confirmOpeningInvestmentAction,
 } from './actions';
 
 const today = () => new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
@@ -307,4 +308,39 @@ export function InvestorDeathForm({ investorId, documents }: { investorId: strin
       </ActionForm>
     </details>
   );
+}
+
+// ------------------------------------------------------------------------------------------------ D4: opening investments
+
+export function OpeningInvestmentForm({ investorId, rule, frequencies }: { investorId: string; rule: 'PAID_UP_TO' | 'START_DATE'; frequencies: readonly string[] }) {
+  const t = useTranslations('investors');
+  const o = useTranslations('investors.opening');
+  return (
+    <ActionForm action={registerOpeningInvestmentAction} hidden={{ investorId }} submit={o('enter')}>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label={o('oldRef')} htmlFor="oi-ref"><Input id="oi-ref" name="oldRef" required maxLength={60} /></Field>
+        <Field label={o('amount')} htmlFor="oi-amt"><Input id="oi-amt" name="amount" inputMode="decimal" required /></Field>
+        <Field label={o('ratePct')} htmlFor="oi-rate"><Input id="oi-rate" name="ratePct" inputMode="decimal" required /></Field>
+        <Field label={o('tenureMonths')} htmlFor="oi-ten"><Input id="oi-ten" name="tenureMonths" type="number" min={1} max={240} required /></Field>
+        <Field label={t('frequency')} htmlFor="oi-fq">
+          <Select id="oi-fq" name="frequency" required defaultValue="">
+            <option value="" disabled>{t('choose')}</option>
+            {frequencies.map((f) => <option key={f} value={f}>{t(`frequency_${f}` as never)}</option>)}
+          </Select>
+        </Field>
+        <Field label={o('startDate')} htmlFor="oi-sd"><Input id="oi-sd" name="startDate" type="date" max={today()} required /></Field>
+        {rule === 'PAID_UP_TO'
+          ? <Field label={o('paidUpTo')} htmlFor="oi-pu" hint={o('paidUpToHint')}><Input id="oi-pu" name="paidUpTo" type="date" max={today()} required /></Field>
+          : <Field label={o('paid')} htmlFor="oi-pd" hint={o('paidHint')}><Input id="oi-pd" name="paid" inputMode="decimal" required /></Field>}
+        <Field label={o('fyInterest')} htmlFor="oi-fi" hint={o('fyHint')}><Input id="oi-fi" name="fyInterest" inputMode="decimal" defaultValue="0" required /></Field>
+        <Field label={o('fyTds')} htmlFor="oi-ft"><Input id="oi-ft" name="fyTds" inputMode="decimal" defaultValue="0" required /></Field>
+        <UploadField owner={{ investorId }} name="fileKey" label={o('file')} inputId="oi-f" />
+      </div>
+    </ActionForm>
+  );
+}
+
+export function ConfirmOpeningInvestmentForm({ investmentId }: { investmentId: string }) {
+  const o = useTranslations('investors.opening');
+  return <ActionForm action={confirmOpeningInvestmentAction} hidden={{ investmentId }} submit={o('confirm')} />;
 }

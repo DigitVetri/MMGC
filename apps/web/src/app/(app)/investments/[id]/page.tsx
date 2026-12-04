@@ -9,7 +9,7 @@ import { NotFoundError, can } from '@mmgc/platform';
 import { Badge, PageHeader } from '@mmgc/ui';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
-import { CancelInvestmentForm, ConfirmInvestmentForm, MaturityInstructionForm } from '../../investors/forms';
+import { CancelInvestmentForm, ConfirmInvestmentForm, ConfirmOpeningInvestmentForm, MaturityInstructionForm } from '../../investors/forms';
 
 export const dynamic = 'force-dynamic';
 const card = 'space-y-3 rounded-xl border border-line bg-surface p-4';
@@ -50,7 +50,11 @@ export default async function InvestmentPage({ params }: { params: Promise<{ id:
         <section className={card}>
           <h2 className="text-base font-semibold">{t('confirmTitle')}</h2>
           <p className="text-sm text-muted">{i.status === 'AWAITING_APPROVAL' && d.request?.status !== 'COMPLETED' ? t('waitingMd') : t('confirmHint')}</p>
-          {can(user.actor, 'investments.confirm') && i.recordedBy !== user.actor.staffId && <ConfirmInvestmentForm investmentId={i.id} />}
+          {i.opening && <p className="text-sm">{t('opening.figures', {
+            oldRef: i.paymentRef, start: i.claimedDate, paid: i.openingPaidUpTo ? t('opening.paidUpToValue', { date: i.openingPaidUpTo }) : t('opening.paidValue', { amount: formatINR(i.openingPaidPaise ?? 0n) }),
+            fyInterest: formatINR(i.openingFyInterestPaise ?? 0n), fyTds: formatINR(i.openingFyTdsPaise ?? 0n) })}{' '}
+            {i.openingFileKey && <a className={link} href={`/funding/files?investor=${i.investorId}&kind=opening&investment=${i.id}`}>{t('opening.fileLink')}</a>}</p>}
+          {can(user.actor, 'investments.confirm') && i.recordedBy !== user.actor.staffId && (i.opening ? <ConfirmOpeningInvestmentForm investmentId={i.id} /> : <ConfirmInvestmentForm investmentId={i.id} />)}
           {(can(user.actor, 'investments.confirm') || i.recordedBy === user.actor.staffId) && <CancelInvestmentForm investmentId={i.id} />}
         </section>
       )}

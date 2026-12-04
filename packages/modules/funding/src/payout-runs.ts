@@ -21,6 +21,7 @@ import {
 } from '@mmgc/platform';
 import { closeToCompleteItem, raiseRequest } from '@mmgc/workflow';
 import { maturityInstructions } from './investment-watch';
+import { openingTdsSoFar } from './opening-investments';
 import { z } from 'zod';
 
 const uuid = z.uuid();
@@ -90,7 +91,9 @@ export async function preparePayoutRun(db: DbOrTx, actor: Actor, input: unknown)
       gte(investorPayouts.payDate, earliestFy)));
     const scopeOf = (investorId: string, investmentId: string) => (tdsRule.countPer === 'INVESTOR' ? investorId : investmentId);
     const priorSums = new Map<string, { interestPaise: bigint; tdsPaise: bigint }>();
-    for (const p of prior) {
+    // D4: what opening investments paid and deducted this year before go-live counts too.
+    const opening = (await openingTdsSoFar(tx, investorIds, earliestFy)).map((o) => ({ investorId: o.investorId, investmentId: o.investmentId, payDate: o.fy, interestPaise: o.interestPaise, tdsPaise: o.tdsPaise }));
+    for (const p of [...prior, ...opening]) {
       const k = `${scopeOf(p.investorId, p.investmentId)}|${financialYearStart(p.payDate)}`;
       const s = priorSums.get(k) ?? { interestPaise: 0n, tdsPaise: 0n };
       priorSums.set(k, { interestPaise: s.interestPaise + p.interestPaise, tdsPaise: s.tdsPaise + p.tdsPaise });

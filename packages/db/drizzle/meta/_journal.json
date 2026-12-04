@@ -393,6 +393,13 @@
       "when": 1796361967407,
       "tag": "0055_stage7_investment_maturity",
       "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1796362442072,
+      "tag": "0056_stage7_opening_investments",
+      "breakpoints": true
     }
   ]
 }

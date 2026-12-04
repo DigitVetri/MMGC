@@ -44,6 +44,7 @@
     "investorPaymentToConfirm": "Confirm investor payment {utr} in run {ref} from the bank statement",
     "investmentMaturing": "Investment {ref} of {name} matures on {date} ({days} days)",
     "investmentAskInvestor": "Ask {name} what to do when investment {ref} matures on {date}",
+    "openingInvestmentToConfirm": "Confirm opening investment {ref} of {name} against the old register ({oldRef})",
     "investorDeath": "{name} ({ref}) died on {date}: take the claim from the nominee ({nominee})"
   },
   "files": {
