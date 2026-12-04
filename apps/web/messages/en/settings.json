@@ -194,5 +194,21 @@
     "rateAt": "No rate approved by",
     "nightAt": "Nightly revaluation at",
     "repeat": "Repeat a band task every (days)"
+  },
+  "treasury": {
+    "title": "Treasury and the funding check",
+    "desc": "PDF §11.2: MMGC never approves money it cannot fund. The check starts once the money kept aside is set.",
+    "notSet": "Not set yet.",
+    "reserves": "Money kept aside (reserves)",
+    "reservesHint": "Never counted as available: in MMGC's bank accounts together, and in each branch's cash.",
+    "bankMin": "Kept in the bank accounts (₹)",
+    "cashMin": "Kept in each branch's cash (₹)",
+    "scope": "Approvals the funding check covers",
+    "scopeHint": "Takeovers and funded takeovers are always checked. Choose the others, and from which amount.",
+    "scopeMin": "From this amount (₹)",
+    "own": "Own capital",
+    "ownAmount": "The MDs' own money in the business (₹)",
+    "ownCost": "What it costs (% a year)",
+    "ownCostHint": "Leave empty if no cost is set; the treasury shows \"cost not set\"."
   }
 }

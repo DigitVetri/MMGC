@@ -13,6 +13,7 @@ import {
   ALL_BRANCH_ROLES, ConflictError, ForbiddenError, NotFoundError, StaleEditError, TwoPersonViolation, ValidationError, assertCan,
   branchScope, can, completeActionItemsByDedupeKey, createActionItem, getRequiredSetting, getSetting, parseInput, recordAudit, rolesWith, toAuditJson, type Actor,
 } from '@mmgc/platform';
+import { assertFundedAtApproval } from './money-check';
 import { z } from 'zod';
 import { getChain } from './chains';
 import {
@@ -577,6 +578,10 @@ export async function decideStep(db: DbOrTx, actor: Actor, input: unknown): Prom
     if (inp.decision === 'APPROVE') {
       const ctx = await recheckedContext(tx, r, chain, step, index);
       u = await approveAndMove(tx, actor, r, chain, step, index, now, ctx, reason);
+      // Stage 7 · E: an approval that moves money (the request completes, or goes on to its payout) passes the funding check.
+      if (u.status === 'COMPLETED' || (u.currentStep !== null && stepAt(chain, u.currentStep).step.kind === 'PAYOUT_PREPARE')) {
+        await assertFundedAtApproval(tx, actor.staffId, { id: r.id, type: r.type, branchId: r.branchId, amountPaise: r.amountPaise });
+      }
       // H (track A's For H): an approved back-dated payment waits at the counter — its raiser is told to post it (the
       // item closes when the payment is posted).
       if (u.status === 'COMPLETED' && r.type === 'PAYMENT_BACKDATE' && r.loanId) {
