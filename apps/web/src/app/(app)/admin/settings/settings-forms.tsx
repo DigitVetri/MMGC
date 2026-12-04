@@ -1,7 +1,7 @@
 'use client';
 import { useState, type ReactNode } from 'react';
 import { useFormatter, useTranslations } from 'next-intl';
-import { CUSTOMER_LANGUAGES, LOAN_TYPES, LTV_BAND_PRESETS, formatBps, formatINR, parsePercentToBps, parseRupees, NOTICE_DELIVERY_MODES, RECOVERY_STEP_KINDS, type CustomerLanguage } from '@mmgc/domain';
+import { CUSTOMER_LANGUAGES, LOAN_TYPES, LTV_BAND_PRESETS, PROFIT_SUGGESTED_LOSS_BPS, formatBps, formatINR, parsePercentToBps, parseRupees, NOTICE_DELIVERY_MODES, RECOVERY_STEP_KINDS, type CustomerLanguage } from '@mmgc/domain';
 import { Alert, Button, Field, Input, Select, Textarea } from '@mmgc/ui';
 import { useFormAction } from '@/components/use-form-action';
 import { IDLE, type ActionState } from '@/lib/action-state';
@@ -1332,6 +1332,42 @@ export function FundingOwnCapitalForm({ value, meta }: { value: { amountPaise: s
         <Field label={t('ownAmount')} htmlFor="fo-a"><Input id="fo-a" name="ownAmt" inputMode="decimal" defaultValue={value ? rupees(value.amountPaise) : ''} required /></Field>
         <Field label={t('ownCost')} htmlFor="fo-c" hint={t('ownCostHint')}><Input id="fo-c" name="ownCost" inputMode="decimal" defaultValue={value?.costBpsPerYear != null ? (value.costBpsPerYear / 100).toString() : ''} /></Field>
       </div>
+    </Shell>
+  );
+}
+
+// Stage 7 · F: profit — staff cost per loan (by loan type; blank = not set) and the expected-loss table per risk band.
+export function ProfitStaffCostForm({ value, meta }: { value: { method: 'FLAT_PER_LOAN'; perLoanPaise: Record<string, string | null> } | null; meta: SettingMeta }) {
+  const t = useTranslations('settings.profit');
+  return (
+    <Shell settingKey="profit.staffCost" meta={meta} build={(fd) => ({
+      method: 'FLAT_PER_LOAN', perLoanPaise: Object.fromEntries(LOAN_TYPES.map((x) => [x, s(fd, `staff-${x}`).trim() === '' ? null : paise(fd, `staff-${x}`)])),
+    })}>
+      <h3 className="text-sm font-semibold">{t('staff')}</h3>{ivNotSet(value, t)}
+      <p className="text-xs text-muted">{t('staffHint')}</p>
+      <div className="grid gap-4 sm:grid-cols-4">
+        {LOAN_TYPES.map((x) => (
+          <Field key={x} label={t('perLoan', { type: x })} htmlFor={`ps-${x}`}><Input id={`ps-${x}`} name={`staff-${x}`} inputMode="decimal" defaultValue={value?.perLoanPaise[x] ? rupees(value.perLoanPaise[x]!) : ''} /></Field>
+        ))}
+      </div>
+    </Shell>
+  );
+}
+
+export function ProfitLossTableForm({ value, meta, bandLabels }: { value: { bpsByBand: number[] } | null; meta: SettingMeta; bandLabels: string[] }) {
+  const t = useTranslations('settings.profit');
+  const [fill, setFill] = useState<{ n: number; bps: (number | null)[] }>({ n: 0, bps: bandLabels.map((_, i) => value?.bpsByBand[i] ?? null) });
+  if (bandLabels.length < 3) return <div><h3 className="text-sm font-semibold">{t('loss')}</h3><p className="text-xs text-muted">{t('bandsFirst')}</p></div>;
+  return (
+    <Shell settingKey="profit.expectedLossTable" meta={meta} build={(fd) => ({ bpsByBand: bandLabels.map((_, i) => parsePercentToBps(s(fd, `loss-${i}`))) })}>
+      <h3 className="text-sm font-semibold">{t('loss')}</h3>{ivNotSet(value, t)}
+      <p className="text-xs text-muted">{t('lossHint')}</p>
+      <div key={fill.n} className="grid gap-4 sm:grid-cols-5">
+        {bandLabels.map((label, i) => (
+          <Field key={label} label={t('lossBand', { band: label })} htmlFor={`pl-${i}`}><Input id={`pl-${i}`} name={`loss-${i}`} inputMode="decimal" required defaultValue={fill.bps[i] != null ? (fill.bps[i]! / 100).toString() : ''} /></Field>
+        ))}
+      </div>
+      <Button type="button" variant="secondary" onClick={() => setFill((f) => ({ n: f.n + 1, bps: bandLabels.map((_, i) => PROFIT_SUGGESTED_LOSS_BPS[i] ?? null) }))}>{t('suggested')}</Button>
     </Shell>
   );
 }

@@ -14,3 +14,4 @@ export * from './payout-runs';
 export * from './investment-watch';
 export * from './opening-investments';
 export * from './treasury';
+export * from './profit';

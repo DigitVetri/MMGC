@@ -156,6 +156,7 @@ const EXPECTED: Record<Permission, readonly Role[]> = {
   'investments.payout.prepare': ['ACCOUNTS'],
   'investments.payout.pay': ['ACCOUNTS'],
   'funding.treasury.view': ['MD', 'OH', 'BANKER', 'ACCOUNTS'],
+  'profit.view': ['MD', 'OH'],
   'ipm.manage': ['BANKER'],
   'ipm.stop': ['MD', 'OH'],
   'ipm.kyc.verify': ['COMPLIANCE'],

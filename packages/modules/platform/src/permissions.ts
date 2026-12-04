@@ -172,6 +172,7 @@ export const PERMISSIONS = [
   'investments.payout.prepare',
   'investments.payout.pay',
   'funding.treasury.view',
+  'profit.view',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -400,6 +401,8 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   'investments.payout.pay': ['ACCOUNTS'],
   /** Stage 7 · E: the treasury view (where the money is, what it costs, available today). */
   'funding.treasury.view': ['MD', 'OH', 'BANKER', 'ACCOUNTS'],
+  /** Stage 7 · F: profit per loan and its roll-ups (MDs and OH only — PDF §11.5). */
+  'profit.view': ['MD', 'OH'],
   'ipm.manage': ['BANKER'],
   'ipm.stop': ['MD', 'OH'],
   'ipm.kyc.verify': ['COMPLIANCE'],
