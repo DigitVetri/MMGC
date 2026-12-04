@@ -4,3 +4,4 @@ export * from './document-fields';
 export * from './checklist';
 export * from './aadhaar-verify';
 export * from './rekyc';
+export * from './ai-accuracy';

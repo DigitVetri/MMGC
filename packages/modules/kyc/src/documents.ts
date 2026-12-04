@@ -13,6 +13,7 @@ import {
   CUSTOMER_UPLOAD_DOCUMENT_TYPES, DOCUMENT_CATEGORIES, DOCUMENT_SOURCES, DOCUMENT_TYPE_CATEGORY, LOAN_DOCUMENT_TYPES, addDays, isIsoDate, isRestrictedDocumentType, isUuid, isValidBankAccount,
   isValidPan, maskAccount, maskPan, normalisePan, todayIST,
   type DocumentCategory, type DocumentSource, type DocumentType, type VerificationStatus,
+  AI_BLANK_BELOW, AI_RETYPE_FIELDS,
 } from '@mmgc/domain';
 import {
   ConflictError, DomainError, ForbiddenError, NotFoundError, TwoPersonViolation, ValidationError, assertCan, can, completeActionItemsByDedupeKey,
@@ -25,6 +26,7 @@ import { z } from 'zod';
 import { markChecklistForUpload } from './checklist';
 import { prepareImageForAi } from './ai-image';
 import { findMismatches, maskExtractedForStorage, maskNumbersInText, prepareConfirmedFields, safeFileName, sniffDocumentMime } from './document-fields';
+import { assertDailyReads, assertTypeNotPaused, hashAiValue, recordReaderOutcomes } from './ai-accuracy';
 import { setCustomerRiskFlag, syncAllDocumentExpiredFlags, syncDocumentExpiredFlag } from './risk-flags';
 
 /** Files accepted for documents (≤ 10 MB each). */
@@ -467,6 +469,8 @@ export async function readDocumentWithAi(
     }
     if (!opts.qrUnreadable) throw new ValidationError('Scan the QR code first. Use AI only when the QR code cannot be read.');
   }
+  await assertTypeNotPaused(db, doc.type);
+  await assertDailyReads(db, actor);
   const { aiReadsPerHour } = await getSetting(db, 'customers.limits');
   const [{ n } = { n: 0 }] = await db.select({ n: count() }).from(auditLog).where(and(
     eq(auditLog.actorStaffId, actor.staffId), eq(auditLog.action, 'document.aiRead'), gte(auditLog.at, sql`now() - interval '1 hour'`),
@@ -492,16 +496,20 @@ export async function readDocumentWithAi(
     throw new AiError();
   }
   const fields: Record<string, ExtractedField> = {};
+  const hashes: Record<string, string> = {};
   for (const f of DOCUMENT_SCHEMAS[schemaName].fields) {
     const got = result.fields[f];
     const raw = typeof got?.value === 'string' && got.value.trim() ? got.value.trim().slice(0, 300) : null;
-    const value = raw === null ? null : await aiFieldValue(db, ref.id, f, raw);
     const c = typeof got?.confidence === 'number' && Number.isFinite(got.confidence) ? Math.min(1, Math.max(0, got.confidence)) : 0;
-    fields[f] = { value, confidence: value === null ? 0 : c };
+    hashes[f] = hashAiValue(raw);
+    // Stage 10 · A: below AI_BLANK_BELOW, or a field that is always retyped, the person types it (the read is still compared).
+    const shown = raw !== null && c >= AI_BLANK_BELOW && !(AI_RETYPE_FIELDS as readonly string[]).includes(f);
+    const value = shown ? await aiFieldValue(db, ref.id, f, raw) : null;
+    fields[f] = { value, confidence: raw === null || (shown && value === null) ? 0 : c };
   }
   const confidence = Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, v.confidence]));
   await db.transaction(async (tx) => {
-    await tx.update(documents).set({ source: 'AI', confidence }).where(eq(documents.id, doc.id));
+    await tx.update(documents).set({ source: 'AI', confidence, aiValueHashes: hashes }).where(eq(documents.id, doc.id));
     await auditRead(tx, 'OK', Object.keys(fields).filter((k) => fields[k]!.value !== null));
   });
   return { fields };
@@ -555,7 +563,10 @@ export async function confirmDocumentFields(
         summary: { kind: v.kind, last4: s.last4 },
       });
     }
-    await tx.update(documents).set({ extracted: stored, fieldsConfirmedBy: actor.staffId, fieldsConfirmedAt: sql`now()` }).where(eq(documents.id, doc.id));
+    if (doc.aiValueHashes && doc.fieldsConfirmedAt === null) {
+      await recordReaderOutcomes(tx, actor, { docType: doc.type, entityId: doc.id, hashes: doc.aiValueHashes, confidence: (doc.confidence ?? {}) as Record<string, number>, confirmed: parsed });
+    }
+    await tx.update(documents).set({ extracted: stored, fieldsConfirmedBy: actor.staffId, fieldsConfirmedAt: sql`now()`, aiValueHashes: null }).where(eq(documents.id, doc.id));
     await checkDocumentMismatches(tx, ref.id, { actorStaffId: actor.staffId });
     await recordAudit(tx, {
       actorStaffId: actor.staffId, action: 'document.fieldsConfirmed', entityType: 'document', entityId: doc.id,

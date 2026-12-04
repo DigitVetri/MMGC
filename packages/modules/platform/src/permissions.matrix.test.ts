@@ -211,6 +211,8 @@ const EXPECTED: Record<Permission, readonly Role[]> = {
   'exits.settle': ['HR_ADMIN'],
   'exits.approve': ['MD'],
   'exits.pay': ['ACCOUNTS'],
+  'ai.usage.view': ['MD', 'OH', 'IT_ADMIN'],
+  'ai.resume': ['MD'],
   'ipm.manage': ['BANKER'],
   'ipm.stop': ['MD', 'OH'],
   'ipm.kyc.verify': ['COMPLIANCE'],

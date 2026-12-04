@@ -234,8 +234,8 @@ describe('AI reader is not a way to unmask stored numbers (N2) and returns only 
     const book = await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type: 'PASSBOOK', file: jpeg() });
     const acct = new FakeAiProvider({ db: t.db, documents: { PASSBOOK: { accountNumber: { value: '1234 5678 9012', confidence: 0.8 } } } });
     const a = await readDocumentWithAi(t.db, s3, acct, ops.actor, book.documentId);
-    expect(a.fields.accountNumber?.value).not.toContain('123456789012');
-    expect(a.fields.accountNumber?.value).toMatch(/9012$/);
+    // Stage 10 · A: an account number is never filled from a read — the person types it (the read is only compared).
+    expect(a.fields.accountNumber).toEqual({ value: null, confidence: 0.8 });
   });
 
   it('m-b: numbers wrapped in other text are found before the on-file check; what cannot be parsed is masked', async () => {
@@ -251,9 +251,8 @@ describe('AI reader is not a way to unmask stored numbers (N2) and returns only 
     // Nothing parsable: long digit runs masked.
     expect(await read(panDoc.documentId, 'PAN_CARD', 'pan', 'unclear 2341 2341 2346')).not.toMatch(/2341 2341 2346/);
     const book = await uploadCustomerDocument(t.db, s3, ops.actor, { customerId: c.id, type: 'PASSBOOK', file: jpeg() });
-    expect(await read(book.documentId, 'PASSBOOK', 'accountNumber', 'A/c No. 1234 5678 9012')).toBe('XXXX9012');
-    expect(await read(book.documentId, 'PASSBOOK', 'accountNumber', 'A/c No. 5555-6666-7777')).toBe('555566667777');
-    expect(await read(book.documentId, 'PASSBOOK', 'accountNumber', 'see page 2')).toBe('see page 2');
+    // Stage 10 · A: account numbers are always typed by the person, never returned from a read.
+    expect(await read(book.documentId, 'PASSBOOK', 'accountNumber', 'A/c No. 1234 5678 9012')).toBeNull();
   });
 
   it('m2: the Aadhaar last 4 is cut to exactly 4 digits and other values have ID numbers scrubbed', async () => {

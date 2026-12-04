@@ -77,7 +77,7 @@ export function documentFieldNames(type: DocumentType): readonly string[] {
 }
 
 /** Below this an AI-read field is highlighted for the person to check (every field is still confirmed). */
-export const LOW_CONFIDENCE = 0.8;
+export const LOW_CONFIDENCE = 0.9; // Stage 10 · A (DV 10.040)
 
 const MASKED_PAN = /^X{6}\d{3}[A-Z]$/;
 const MASKED_ACCOUNT = /^X{4}\d{4}$/;
