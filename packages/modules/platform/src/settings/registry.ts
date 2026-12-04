@@ -18,7 +18,7 @@ import {
   takeoverLoanTermsSettingSchema, takeoverLossApprovalSettingSchema, takeoverMoneyLimitsSettingSchema, takeoverOperationsSettingSchema,
   takeoverOverpayToleranceSettingSchema, takeoverPaymentModesSettingSchema, takeoverReferralCommissionSettingSchema, takeoverShortfallSettingSchema,
   takeoverTransitSafetySettingSchema, TAKEOVER_FUNDING_ALERTS_DV, TAKEOVER_LISTS_DV, TAKEOVER_OPERATIONS_DV,
-  renewalOldLoanClosingRulesSettingSchema, renewalSchemeSettingSchema, renewalDayInterestSettingSchema, openingCorrectionSettingSchema, closingRoundingToleranceSettingSchema, topUpListMinSettingSchema, topUpRulesSchema, upiVpaSettingSchema, aiAccuracySchema, aiReadLimitsSchema } from '@mmgc/domain';
+  renewalOldLoanClosingRulesSettingSchema, renewalSchemeSettingSchema, renewalDayInterestSettingSchema, openingCorrectionSettingSchema, closingRoundingToleranceSettingSchema, topUpListMinSettingSchema, topUpRulesSchema, upiVpaSettingSchema, aiAccuracySchema, aiReadLimitsSchema, aiRiskSignalRulesSchema, aiRiskSignalsSchema, kycMismatchActionSchema } from '@mmgc/domain';
 
 export const TEMPLATE_PLACEHOLDERS = ['name', 'staff', 'company', 'type', 'loan', 'due', 'months'] as const;
 
@@ -155,6 +155,9 @@ export const SETTINGS = {
   'hr.lateRules': required(lateRulesSchema, 'An MD must set the late rules (grace minutes), in Settings; until then lateness is shown but nobody is marked late.'),
   'attendance.rules': def(attendanceRulesSchema, ATTENDANCE_RULES_DEFAULT), // DV 9.055, 9.056, 9.060, 9.066
   'staff.asBorrowers': required(staffAsBorrowersSchema, 'An MD must decide whether staff (and their relatives) may borrow, in Settings.'),
+  'kyc.mismatchAction': required(kycMismatchActionSchema, 'An MD must choose what a document mismatch does, in Settings.'),
+  'ai.riskSignals': required(aiRiskSignalsSchema, 'An MD must choose whether risk signals run, in Settings.'),
+  'ai.riskSignalRules': def(aiRiskSignalRulesSchema, { oddFrom: '21:00', oddTo: '07:00', topUpsIn90Days: 3, callEarlyDays: 7 }), // DV 10.167–10.177
   'ai.readLimits': def(aiReadLimitsSchema, { perDay: 150 }), // DV 10.011: 150 reads a day per staff member, nobody exempt
   'ai.accuracy': def(aiAccuracySchema, { pauseAbovePct: 20, minFields: 20 }), // DV 10.020: more than 20 % corrected in a month pauses the type
   'hr.revealLimit': def(hrRevealLimitSchema, { perDay: 20 }), // DV 9.022: an HR person reveals at most 20 identity numbers a day
@@ -519,7 +522,7 @@ export const STAGE7_REQUIRED_SETTING_KEYS = [
 ] as const satisfies readonly (keyof typeof SETTINGS)[];
 /** Stage 8: required settings (accounts, daily close and compliance). */
 export const STAGE8_REQUIRED_SETTING_KEYS = ['payments.checkerThresholds', 'cash.differences', 'expenses.approvals', 'accounts.adjustmentApprovals', 'tds.payments', 'kyc.refresh', 'tally.export'] as const satisfies readonly (keyof typeof SETTINGS)[];
-export const STAGE9_REQUIRED_SETTING_KEYS = ['staff.asBorrowers', 'hr.workingTime', 'hr.lateRules', 'hr.leaveTypes', 'payroll.components', 'payroll.dayPay', 'payroll.statutory', 'incentives.rules', 'staffLoans.limits', 'expenses.claims'] as const satisfies readonly (keyof typeof SETTINGS)[];
+export const STAGE9_REQUIRED_SETTING_KEYS = ['staff.asBorrowers', 'hr.workingTime', 'hr.lateRules', 'hr.leaveTypes', 'payroll.components', 'payroll.dayPay', 'payroll.statutory', 'incentives.rules', 'staffLoans.limits', 'expenses.claims', 'kyc.mismatchAction', 'ai.riskSignals'] as const satisfies readonly (keyof typeof SETTINGS)[];
 /** Stage 6: DigitalVetri defaults (seeded through def — editable, move no money). */
 export const STAGE6_DV_SETTING_KEYS = ['risk.operations', 'collection.list', 'collection.outcomes', 'collection.promises', 'reminders.schedule', 'waivers.validityDays', 'marginCall.noticeApproval'] as const satisfies readonly (keyof typeof SETTINGS)[];
 /** Stage 3b: operational placeholders (defaults until MMGC sets them; listed in the contract report). */

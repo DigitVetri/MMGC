@@ -15,6 +15,7 @@ describe('Stage 6 risk worker jobs', () => {
       ['reminders-carry', '55 23 * * *'],
       ['margin-call-watch', '7 * * * *'],
       ['recovery-watch', '17 * * * *'],
+      ['risk-signals', '40 2 * * *'],
     ]);
   });
 });

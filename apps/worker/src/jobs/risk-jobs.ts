@@ -2,7 +2,7 @@
 // 6.021, 6.022). Every body is idempotent: a revaluation row is written once per (loan, rate set, day, trigger).
 import type PgBoss from 'pg-boss';
 import type { Db } from '@mmgc/db';
-import { buildMorningListIfDue, buildRemindersIfDue, carryReminders, runMarginCallWatch, runPromisesWatch, runRecoveryWatch, runBandChangesDigest, runBandTaskRepeat, runNightlyRevaluationIfDue, runRateMissingCheck, runRevaluation } from '@mmgc/collection';
+import { buildMorningListIfDue, buildRemindersIfDue, carryReminders, runMarginCallWatch, runPromisesWatch, runRecoveryWatch, runBandChangesDigest, scanRiskSignals, runBandTaskRepeat, runNightlyRevaluationIfDue, runRateMissingCheck, runRevaluation } from '@mmgc/collection';
 
 export interface RiskJob {
   name: string;
@@ -33,4 +33,6 @@ export const RISK_JOBS: readonly RiskJob[] = [
   { name: 'margin-call-watch', cron: '7 * * * *', queue: { retryLimit: 1, retryDelay: 300, expireInSeconds: 1800 }, run: (db) => runMarginCallWatch(db) },
   // E2: a recovery case whose loan closed (the customer redeemed the gold) closes as REDEEMED.
   { name: 'recovery-watch', cron: '17 * * * *', queue: { retryLimit: 1, retryDelay: 300, expireInSeconds: 1800 }, run: (db) => runRecoveryWatch(db) },
+  // Stage 10 · B: risk signals, nightly (does nothing until the MD turns ai.riskSignals on).
+  { name: 'risk-signals', cron: '40 2 * * *', queue: { retryLimit: 1, retryDelay: 600, expireInSeconds: 3600 }, run: (db) => scanRiskSignals(db) },
 ];

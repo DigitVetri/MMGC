@@ -10,7 +10,7 @@ const stage5 = (roles: Parameters<typeof navFor>[0]) => navFor(roles).filter((i)
 
 describe('navFor', () => {
   it('a collector sees only work items, including customers', () => {
-    expect(keys(['COLLECTION'])).toEqual(['myActions', 'myAttendance', 'myLeave', 'myPayslips', 'myIncentive', 'myClaims', 'search', 'customers', 'loans', 'emiOverdue', 'rekyc']);
+    expect(keys(['COLLECTION'])).toEqual(['myActions', 'myAttendance', 'myLeave', 'myPayslips', 'myIncentive', 'myClaims', 'search', 'customers', 'loans', 'emiOverdue', 'signals', 'rekyc']);
   });
   it('operations see customers and complaints; compliance also sees the audit log', () => {
     expect(keys(['OPERATIONS'])).toEqual([
@@ -21,7 +21,7 @@ describe('navFor', () => {
       'myActions', 'myAttendance', 'myLeave', 'myPayslips', 'myIncentive', 'myClaims', 'search', 'customers', 'loans', 'approvals', 'complaints', 'emiOverdue', 'ipmMembers', 'investors', 'investments', 'custody', 'custodyLots', 'custodyTransit', 'goldPosition',
       'custodyAudits',
       // Final review I5: Compliance confirms opening lots.
-      'custodyOpening', 'ledger', 'complianceFlags', 'rekyc', 'auditPack', 'audit',
+      'custodyOpening', 'ledger', 'complianceFlags', 'signals', 'mismatches', 'rekyc', 'auditPack', 'audit',
     ]);
   });
   it('marketing manages referral partners only', () => {
@@ -30,7 +30,7 @@ describe('navFor', () => {
   it('an MD sees business settings and gold rates', () => {
     expect(keys(['MD'])).toEqual([
       'myActions', 'myAttendance', 'myLeave', 'myPayslips', 'myIncentive', 'myClaims', 'search', 'customers', 'loans', 'approvals', 'complaints', 'emiOverdue', 'profit', 'treasury', 'ipmMembers', 'institutions', 'pledges', 'investors', 'investments', 'custody', 'custodyLots', 'custodyTransit',
-      'goldPosition', 'custodyAudits', 'custodyLocations', 'insurance', 'goldRates', 'stock', 'policiesReport', 'policies', 'importedLoans', 'referrals', 'ledger', 'bank', 'close', 'expenses', 'journals', 'tds', 'complianceFlags', 'teamAttendance', 'payroll', 'incentives', 'performance', 'staffMoney', 'exits', 'aiUsage', 'employees', 'statements', 'tallyExport', 'rekyc', 'auditPack', 'staff',
+      'goldPosition', 'custodyAudits', 'custodyLocations', 'insurance', 'goldRates', 'stock', 'policiesReport', 'policies', 'importedLoans', 'referrals', 'ledger', 'bank', 'close', 'expenses', 'journals', 'tds', 'complianceFlags', 'teamAttendance', 'payroll', 'incentives', 'performance', 'staffMoney', 'exits', 'signals', 'aiUsage', 'employees', 'statements', 'tallyExport', 'rekyc', 'auditPack', 'staff',
       'org', 'schemes', 'workflow', 'templates', 'settings', 'import', 'audit',
     ]);
   });

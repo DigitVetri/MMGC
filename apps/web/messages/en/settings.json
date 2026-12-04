@@ -319,6 +319,19 @@
     "claimRules": "Expense claims",
     "claimRulesHint": "One category per line: CODE | Name | most per claim ₹ (blank = no limit). Example: TRAVEL | Travel | 2000. While not set, nobody can claim.",
     "claimCategories": "Categories",
-    "claimDays": "A bill may be at most this many days old"
+    "claimDays": "A bill may be at most this many days old",
+    "mismatchAction": "Document mismatches (name, date of birth across a customer's documents)",
+    "mismatchActionMode": "Until Compliance clears a mismatch, a new gold loan is",
+    "mismatch_BLOCK_UNTIL_CLEARED": "Refused",
+    "mismatch_WARN_ONLY": "Allowed, with the mismatch shown on the request",
+    "riskSignals": "Risk signals (call early, shared phone or bank, many top-ups, odd hours)",
+    "riskSignalsOn": "Run risk signals every night",
+    "signalRules": "Risk signal rules",
+    "oddFrom": "Odd hours from",
+    "oddTo": "Odd hours to",
+    "topUps90": "Unusual: more top-ups than this in 90 days",
+    "callEarlyDays": "Call early: days before the due date",
+    "yes": "Yes",
+    "no": "No"
   }
 }

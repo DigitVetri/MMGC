@@ -6,7 +6,7 @@ import { GetObjectCommand } from '@aws-sdk/client-s3';
 import { AiError, DOCUMENT_SCHEMAS, type AiProvider, type DocumentSchemaName, type ExtractedField } from '@mmgc/ai';
 import {
   actionItems, alias, and, asc, auditLog, count, customers, desc, documents, eq, gt, gte, inArray, isNull, isUniqueViolation, kycSecrets, loans, lte,
-  isNotNull, ne, not, or, sql, staff,
+  isNotNull, kycMismatchClearances, ne, not, or, sql, staff,
   type DbOrTx,
 } from '@mmgc/db';
 import {
@@ -636,7 +636,7 @@ async function computeMismatches(db: DbOrTx, customerId: string) {
     .where(eq(customers.id, customerId));
   if (!c) throw new NotFoundError('This customer was not found.');
   const docs = await db
-    .select({ type: documents.type, extracted: documents.extracted })
+    .select({ id: documents.id, type: documents.type, extracted: documents.extracted })
     .from(documents)
     .where(and(eq(documents.customerId, customerId), isNull(documents.supersededAt), isNull(documents.loanId), isNotNull(documents.extracted)))
     .orderBy(asc(documents.uploadedAt));
@@ -644,7 +644,39 @@ async function computeMismatches(db: DbOrTx, customerId: string) {
     customer: c,
     documents: docs.map((d) => ({ type: d.type, extracted: d.extracted as Record<string, unknown> | null })),
   });
-  return { customer: c, mismatches };
+  // Stage 10 · B: a clearance holds for exactly these mismatches on exactly these documents and details.
+  const fingerprint = createHash('sha256').update(JSON.stringify([[...mismatches].sort(), docs.map((d) => d.id).sort(), c.fullName, c.aadhaarName, c.dob])).digest('hex');
+  const cleared = mismatches.length > 0
+    && (await db.select({ id: kycMismatchClearances.id }).from(kycMismatchClearances).where(and(eq(kycMismatchClearances.customerId, customerId), eq(kycMismatchClearances.fingerprint, fingerprint)))).length > 0;
+  return { customer: c, mismatches, fingerprint, cleared };
+}
+
+/** Stage 10 · B — documents.verify (Compliance): clear this customer's current mismatches with a reason. Someone who uploaded
+ *  one of the documents cannot clear them. */
+export async function clearDocumentMismatches(db: DbOrTx, actor: Actor, customerId: string, reason: string): Promise<void> {
+  const ref = await getCustomerRef(db, actor, customerId, 'documents.verify');
+  const why = parseInput(z.string().trim().min(5, 'Say why the details are right.').max(500), reason);
+  await db.transaction(async (tx) => {
+    const m = await computeMismatches(tx, ref.id);
+    if (!m.mismatches.length || m.cleared) throw new ConflictError('There is nothing to clear.');
+    const [mine] = await tx.select({ id: documents.id }).from(documents)
+      .where(and(eq(documents.customerId, ref.id), isNull(documents.supersededAt), eq(documents.uploadedBy, actor.staffId)));
+    if (mine) throw new TwoPersonViolation('upload a document and clear its mismatch');
+    await tx.insert(kycMismatchClearances).values({ customerId: ref.id, fingerprint: m.fingerprint, codes: m.mismatches, reason: why, clearedBy: actor.staffId });
+    await setCustomerRiskFlag(tx, ref.id, 'NAME_MISMATCH', false, actor.staffId);
+    await completeActionItemsByDedupeKey(tx, mismatchKey(ref.id));
+    await recordAudit(tx, { actorStaffId: actor.staffId, action: 'documents.mismatchCleared', entityType: 'customer', entityId: ref.id, reason: why, after: { codes: m.mismatches }, ip: actor.ip });
+  });
+}
+
+/** Stage 10 · B — before a new gold loan: an uncleared mismatch refuses or only warns, per kyc.mismatchAction (unset → refused). */
+export async function assertMismatchGate(db: DbOrTx, customerId: string): Promise<{ warning: string[] | null }> {
+  const m = await computeMismatches(db, customerId);
+  if (!m.mismatches.length || m.cleared) return { warning: null };
+  const cfg = await getSetting(db, 'kyc.mismatchAction');
+  if (!cfg) throw new ValidationError('An MD must choose what a document mismatch does, in Settings.');
+  if (cfg.mode === 'BLOCK_UNTIL_CLEARED') throw new ConflictError(`This customer's documents do not match (${m.mismatches.join(', ')}). Compliance must check and clear them first.`);
+  return { warning: m.mismatches };
 }
 
 /**
@@ -654,7 +686,8 @@ async function computeMismatches(db: DbOrTx, customerId: string) {
 export async function checkDocumentMismatches(
   db: DbOrTx, customerId: string, opts: { actorStaffId?: string | null } = {},
 ): Promise<{ mismatches: string[] }> {
-  const { customer: c, mismatches } = await computeMismatches(db, customerId);
+  const { customer: c, mismatches: found, cleared } = await computeMismatches(db, customerId);
+  const mismatches = cleared ? [] : found;
   // NAME_MISMATCH is about names only; a date-of-birth difference raises the Compliance item but not this flag.
   await setCustomerRiskFlag(db, customerId, 'NAME_MISMATCH', mismatches.some((m) => m.startsWith('NAME:')), opts.actorStaffId ?? null);
   if (mismatches.length) {
@@ -671,7 +704,8 @@ export async function checkDocumentMismatches(
 /** Read-only: the current mismatch codes ('NAME:PAN', 'DOB:AADHAAR' …) for showing on the documents view. customers.view. */
 export async function listDocumentMismatches(db: DbOrTx, actor: Actor, customerId: string): Promise<string[]> {
   const ref = await getCustomerRef(db, actor, customerId, 'customers.view');
-  return (await computeMismatches(db, ref.id)).mismatches;
+  const m = await computeMismatches(db, ref.id);
+  return m.cleared ? [] : m.mismatches;
 }
 
 /** dd-mm-yyyy, the date format staff read in My actions. */
@@ -872,4 +906,17 @@ export async function buildAuditPack(
   const reader = pack.stream.getReader();
   for (let r = await reader.read(); !r.done; r = await reader.read()) parts.push(r.value);
   return { filename: pack.filename, bytes: new Uint8Array(Buffer.concat(parts)) };
+}
+
+/** Stage 10 · B — documents.verify: customers whose documents do not match (an open documents.mismatch item), with the codes. */
+export async function mismatchQueue(db: DbOrTx, actor: Actor): Promise<{ customerId: string; cid: string; name: string; codes: string[] }[]> {
+  assertCan(actor, 'documents.verify');
+  const open = await db.selectDistinct({ id: actionItems.entityId }).from(actionItems)
+    .where(and(eq(actionItems.kind, 'documents.mismatch'), isNull(actionItems.doneAt), isNotNull(actionItems.entityId)));
+  const out = [];
+  for (const o of open) {
+    const m = await computeMismatches(db, o.id!);
+    if (m.mismatches.length && !m.cleared) out.push({ customerId: o.id!, cid: m.customer.cid, name: m.customer.fullName, codes: m.mismatches });
+  }
+  return out.sort((a, b) => a.cid.localeCompare(b.cid));
 }

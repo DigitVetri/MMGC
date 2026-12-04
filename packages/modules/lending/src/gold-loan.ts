@@ -13,6 +13,7 @@ import {
   NotFoundError, SettingNotSetError, StaleEditError, ValidationError, assertCan, branchScope, completeActionItemsByDedupeKey, getRequiredSetting, getSetting, getSettingStrict,
   parseInput, recordAudit, type Actor,
 } from '@mmgc/platform';
+import { assertMismatchGate } from '@mmgc/kyc';
 import { NO_FINAL_AGREEMENT_MESSAGE, agreementForBooking } from '@mmgc/pdf';
 import { assertFlaggedLoanPolicy } from './flagged';
 import { cancelRequest, closeRequest, raiseRequest, resubmitRequest, requestCustomerId } from '@mmgc/workflow';
@@ -325,7 +326,8 @@ export async function submitGoldLoanRequest(db: DbOrTx, actor: Actor, input: unk
     if (held) throw new ValidationError(`This appraisal is still on request ${held.ref}. Open that request to send it again, or cancel it first.`);
     await assertRatesCurrent(tx, a, todayIST());
     const warned = await assertFlaggedLoanPolicy(tx, a.customerId);
-    const data = { ...(await buildRequestData(tx, a, v)), ...(warned.length ? { riskFlagsWarned: warned } : {}) };
+    const gate = await assertMismatchGate(tx, a.customerId); // Stage 10 · B: per kyc.mismatchAction
+    const data = { ...(await buildRequestData(tx, a, v)), ...(warned.length ? { riskFlagsWarned: warned } : {}), ...(gate.warning ? { documentMismatches: gate.warning } : {}) };
     await assertBookingSetUp(tx, data.concernId, a.customerId);
     await tx.update(appraisals).set({ status: 'USED', version: sql`${appraisals.version} + 1` }).where(eq(appraisals.id, a.id));
     // Final review M1: the appraiser's hand-back ("continue the gold loan") is done once the appraisal is used. Re-check m1:

@@ -95,5 +95,7 @@
   "myClaims": "My advances and claims",
   "staffMoney": "Advances and claims",
   "exits": "Exits",
-  "aiUsage": "AI usage"
+  "aiUsage": "AI usage",
+  "mismatches": "Document mismatches",
+  "signals": "Risk signals"
 }
