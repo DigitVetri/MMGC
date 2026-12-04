@@ -216,6 +216,8 @@ export const goldLoanRequestDataSchema = z
     ),
     /** Integration (decision 30 Nov): the customer's flags staff were warned about under the MD's WARN policy. */
     riskFlagsWarned: z.array(z.enum(FLAGGED_LOAN_RISK_FLAGS)).min(1).optional(),
+    /** Stage 10 · B: uncleared document mismatches shown under kyc.mismatchAction = WARN_ONLY. */
+    documentMismatches: z.array(z.string().max(60)).min(1).max(20).optional(),
   })
   .strict();
 export type GoldLoanRequestData = z.infer<typeof goldLoanRequestDataSchema>;
