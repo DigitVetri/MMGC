@@ -52,7 +52,8 @@ describe('Stage 8 · F — re-KYC and deceased borrowers', () => {
     const r = await recordRekyc(t.db, comp.actor, { customerId: a, note: 'Self-declaration and fresh photo collected' });
     expect(r.nextDueDate).toBe(addMonthsIso(today, 24));
     const items = await t.db.select().from(actionItems).where(eq(actionItems.kind, 'compliance.rekycDue'));
-    expect(items.every((i) => i.status !== 'OPEN')).toBe(true);
+    expect(items.length).toBeGreaterThan(0);
+    expect(items.every((i) => i.doneAt !== null)).toBe(true);
     await expect(t.db.delete(customerKycReviews).where(eq(customerKycReviews.customerId, a))).rejects.toMatchObject({ cause: { message: expect.stringMatching(/never changed/) } });
   });
 
