@@ -253,6 +253,9 @@ export const ACTION_ITEM_KINDS = {
   'funding.investorKycToVerify': { manualDone: false },
   'funding.investorAccountToVerify': { manualDone: false },
   'funding.investmentToConfirm': { manualDone: false },
+  // Stage 7 · D2: a payout run to pay, and an investor payment to confirm (Accounts).
+  'funding.investorPayoutRunToPay': { manualDone: false },
+  'funding.investorPaymentToConfirm': { manualDone: false },
   /** C: a TAKEOVER_LOSS request waits for the MD(s). */
   'takeover.lossToDecide': { manualDone: false },
   /** C: an approved loss is handed to legal recovery (until Stage 6's openRecoveryCaseFromTakeover). */
@@ -424,4 +427,5 @@ export const STAGE7_ACTION_ITEM_KINDS = [
   'funding.pledgePartReleaseToPay', 'funding.pledgePartReleasePaymentToConfirm', 'funding.pledgeComplaint', 'funding.pledgeComplaintLetter', 'funding.pledgeComplaintToSend', 'funding.pledgeComplaintToResolve',
   'funding.ipmStatementToSend', 'funding.ipmStatementToConfirm', 'funding.ipmStatementDisputed', 'funding.optimiserRecommendations',
   'funding.investorKycToVerify', 'funding.investorAccountToVerify', 'funding.investmentToConfirm',
+  'funding.investorPayoutRunToPay', 'funding.investorPaymentToConfirm',
 ] as const satisfies readonly ActionItemKind[];
