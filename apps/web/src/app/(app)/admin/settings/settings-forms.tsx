@@ -1799,3 +1799,29 @@ export function PhotoMatchForm({ value, meta }: { value: { requiredAtReturn: boo
     </Shell>
   );
 }
+
+// Stage 10 · F — morning brief recipients and the Ask limit.
+export function BriefRecipientsForm({ value, meta }: { value: { who: 'MDS' | 'MDS_AND_OH' } | null; meta: SettingMeta }) {
+  const t = useTranslations('settings.paymentsDesk');
+  return (
+    <Shell settingKey="ai.morningBrief.recipients" meta={meta} build={(fd) => ({ who: s(fd, 'who') })}>
+      <h3 className="text-sm font-semibold">{t('briefRecipients')}</h3>{ivNotSet(value, t)}
+      <Field label={t('briefWho')} htmlFor="br-w">
+        <Select id="br-w" name="who" required defaultValue={value?.who ?? ''}>
+          <option value="" disabled>—</option>
+          {(['MDS', 'MDS_AND_OH'] as const).map((m) => <option key={m} value={m}>{t(`brief_${m}`)}</option>)}
+        </Select>
+      </Field>
+    </Shell>
+  );
+}
+
+export function AskLimitForm({ value, meta }: { value: { perDay: number } | null; meta: SettingMeta }) {
+  const t = useTranslations('settings.paymentsDesk');
+  return (
+    <Shell settingKey="ai.ask" meta={meta} build={(fd) => ({ perDay: Number(s(fd, 'n')) })}>
+      <h3 className="text-sm font-semibold">{t('askLimit')}</h3>
+      <Field label={t('askPerDay')} htmlFor="ak-n"><Input id="ak-n" name="n" type="number" min={1} max={500} required defaultValue={value?.perDay ?? ''} /></Field>
+    </Shell>
+  );
+}

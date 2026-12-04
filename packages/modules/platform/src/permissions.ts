@@ -233,6 +233,9 @@ export const PERMISSIONS = [
   'signals.scan',
   'photos.review',
   'ai.notes',
+  'brief.view',
+  'brief.build',
+  'ask.use',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -540,6 +543,10 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   'signals.scan': ['MD'],
   // Stage 10 · D: a held return photo check.
   'photos.review': ['MD', 'OH'],
+  // Stage 10 · F: the morning brief (MDs; the OH when the MD says so) and Ask MMGC-360 (MDs and the OH first — DV 10.154).
+  'brief.view': ['MD', 'OH'],
+  'brief.build': ['MD'],
+  'ask.use': ['MD', 'OH'],
   // Stage 10 · E: turn your own spoken update into a written note (a suggestion you edit).
   'ai.notes': ['MD', 'OH', 'OPERATIONS', 'APPRAISER', 'LOCKER', 'BANKER', 'ACCOUNTS', 'COMPLIANCE', 'COLLECTION', 'INVESTMENT', 'MARKETING', 'HR_ADMIN', 'IT_ADMIN', 'FIELD_RUNNER'],
   'ipm.manage': ['BANKER'],

@@ -33,7 +33,7 @@ export const idempotencyKeys = pgTable(
   ],
 );
 
-export const aiPurposeEnum = pgEnum('ai_purpose', ['DOCUMENT_EXTRACT', 'COLUMN_MAPPING', 'ISSUE_EXPLAIN', 'SCHEME_SUGGEST', 'PHOTO_MATCH', 'NOTE_STRUCTURE']);
+export const aiPurposeEnum = pgEnum('ai_purpose', ['DOCUMENT_EXTRACT', 'COLUMN_MAPPING', 'ISSUE_EXPLAIN', 'SCHEME_SUGGEST', 'PHOTO_MATCH', 'NOTE_STRUCTURE', 'BRIEF_WRITE', 'ASK_ROUTE']);
 export const aiOutcomeEnum = pgEnum('ai_outcome', ['OK', 'ERROR', 'TIMEOUT', 'INVALID_OUTPUT']);
 
 /** Append-only log of every AI call: purpose, model, tokens, outcome, latency. Never the prompt or the answer. */
@@ -137,3 +137,26 @@ export const aiTypePauses = pgTable(
     check('ai_type_pauses_resumed', sql`(${t.resumedBy} IS NULL) = (${t.resumedAt} IS NULL) AND (${t.resumedAt} IS NULL OR ${t.resumeReason} IS NOT NULL)`),
   ],
 );
+
+// Stage 10 · F — one morning brief a business day: the figures (from the data), the lines (checked against them).
+export const morningBriefs = pgTable('morning_briefs', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  businessDate: text('business_date').notNull().unique(),
+  figures: jsonb('figures').$type<{ key: string; label: string; value: string }[]>().notNull(),
+  lines: jsonb('lines').$type<string[]>().notNull(),
+  dropped: integer('dropped').notNull().default(0),
+  source: text('source').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+});
+
+// Stage 10 · F — every question asked of Ask MMGC-360 (MDs can see all; each person their own).
+export const askQuestions = pgTable('ask_questions', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  staffId: uuid('staff_id').notNull().references(() => staff.id),
+  question: text('question').notNull(),
+  tool: text('tool'),
+  args: jsonb('args').$type<Record<string, string>>(),
+  rowCount: integer('row_count'),
+  refused: text('refused'),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+}, (t) => [index('ask_questions_staff').on(t.staffId, t.createdAt)]);

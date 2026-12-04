@@ -97,5 +97,7 @@
   "exits": "Exits",
   "aiUsage": "AI usage",
   "mismatches": "Document mismatches",
-  "signals": "Risk signals"
+  "signals": "Risk signals",
+  "brief": "Morning brief",
+  "ask": "Ask MMGC-360"
 }

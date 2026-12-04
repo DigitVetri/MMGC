@@ -1,8 +1,9 @@
 // Stage 6 · A: live gold value jobs (IST cron; cadences are operational, the times are risk.operations — DV 6.009, 6.011,
 // 6.021, 6.022). Every body is idempotent: a revaluation row is written once per (loan, rate set, day, trigger).
+import { getAiProvider } from '@mmgc/ai';
 import type PgBoss from 'pg-boss';
 import type { Db } from '@mmgc/db';
-import { buildMorningListIfDue, buildRemindersIfDue, carryReminders, runMarginCallWatch, runPromisesWatch, runRecoveryWatch, runBandChangesDigest, scanRiskSignals, runBandTaskRepeat, runNightlyRevaluationIfDue, runRateMissingCheck, runRevaluation } from '@mmgc/collection';
+import { buildMorningListIfDue, buildRemindersIfDue, carryReminders, runMarginCallWatch, runPromisesWatch, runRecoveryWatch, runBandChangesDigest, scanRiskSignals, buildMorningBrief, runBandTaskRepeat, runNightlyRevaluationIfDue, runRateMissingCheck, runRevaluation } from '@mmgc/collection';
 
 export interface RiskJob {
   name: string;
@@ -35,4 +36,6 @@ export const RISK_JOBS: readonly RiskJob[] = [
   { name: 'recovery-watch', cron: '17 * * * *', queue: { retryLimit: 1, retryDelay: 300, expireInSeconds: 1800 }, run: (db) => runRecoveryWatch(db) },
   // Stage 10 · B: risk signals, nightly (does nothing until the MD turns ai.riskSignals on).
   { name: 'risk-signals', cron: '40 2 * * *', queue: { retryLimit: 1, retryDelay: 600, expireInSeconds: 3600 }, run: (db) => scanRiskSignals(db) },
+  // Stage 10 · F: the morning brief at 07:00 (once a day; plain figures when AI is off).
+  { name: 'morning-brief', cron: '0 7 * * *', queue: { retryLimit: 2, retryDelay: 300, expireInSeconds: 1800 }, run: (db) => buildMorningBrief(db, getAiProvider(db)) },
 ];
