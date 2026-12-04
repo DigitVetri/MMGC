@@ -82,5 +82,23 @@
     "refuse": "Do not return — refuse",
     "reviewReason": "What you saw",
     "reviewed": "Reviewed."
+  },
+  "voice": {
+    "speak": "🎤 Speak",
+    "stop": "Stop",
+    "language": "Language you speak",
+    "noMic": "This browser cannot listen. Type the note.",
+    "micError": "The mic stopped. Try again or type.",
+    "writeUp": "Write it up",
+    "writing": "Writing…",
+    "ready": "Written up.",
+    "checkIt": "Check every amount and date, and change anything that is wrong, before you save.",
+    "failed": "Could not write it up. Type the note.",
+    "tooShort": "Say or type a little more first.",
+    "aiOff": "AI is not switched on. Type the note.",
+    "amounts": "Amounts",
+    "dates": "Dates",
+    "next": "Next",
+    "original": "Said"
   }
 }

@@ -5,11 +5,11 @@ import { AiError } from './errors';
 import { logAiCall, type AiOutcome, type AiPurpose } from './log';
 import { maskIssueExample } from './mask';
 import {
-  COMPARE_PHOTOS_JSON_SCHEMA, EXPLAIN_JSON_SCHEMA, MAPPING_JSON_SCHEMA, comparePhotosResultSchema, SUGGEST_SCHEME_JSON_SCHEMA, documentJsonSchema, documentResultSchema, explainResultSchema,
+  COMPARE_PHOTOS_JSON_SCHEMA, EXPLAIN_JSON_SCHEMA, STRUCTURE_NOTE_JSON_SCHEMA, structureNoteResultSchema, MAPPING_JSON_SCHEMA, comparePhotosResultSchema, SUGGEST_SCHEME_JSON_SCHEMA, documentJsonSchema, documentResultSchema, explainResultSchema,
   mappingResultSchema, normaliseMappings, suggestSchemeResultSchema,
 } from './schemas';
 import {
-  DOCUMENT_SCHEMAS, type AiCallContext, type AiImage, type AiProvider, type ComparePhotosInput, type ComparePhotosResult, type ExplainIssuesInput, type ExplainIssuesResult, type ExtractDocumentInput,
+  DOCUMENT_SCHEMAS, type AiCallContext, type AiImage, type AiProvider, type ComparePhotosInput, type ComparePhotosResult, type StructureNoteInput, type StructureNoteResult, type ExplainIssuesInput, type ExplainIssuesResult, type ExtractDocumentInput,
   type ExtractDocumentResult, type SuggestColumnMappingInput, type SuggestColumnMappingResult, type SuggestSchemeInput, type SuggestSchemeResult,
 } from './types';
 
@@ -20,6 +20,7 @@ export const MODELS = {
   explain: 'claude-sonnet-5-5',
   schemes: 'claude-sonnet-5-5',
   photos: 'claude-opus-5-5',
+  notes: 'claude-sonnet-5-5',
 } as const;
 
 /** Per call type: reading a document is slow (big images, high effort) but rarely worth retrying twice. */
@@ -29,6 +30,7 @@ const LIMITS = {
   ISSUE_EXPLAIN: { timeout: 45_000, maxRetries: 2 },
   SCHEME_SUGGEST: { timeout: 45_000, maxRetries: 2 },
   PHOTO_MATCH: { timeout: 90_000, maxRetries: 1 },
+  NOTE_STRUCTURE: { timeout: 45_000, maxRetries: 2 },
 } as const satisfies Record<AiPurpose, { timeout: number; maxRetries: number }>;
 /** Re-runs a declined request on Anthropic's recommended fallback model, server-side. */
 const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
@@ -219,5 +221,14 @@ export class ClaudeAiProvider implements AiProvider {
     return this.call('PHOTO_MATCH', MODELS.photos, 'high',
       'You compare photos of gold jewellery for a gold-loan company, to confirm the jewel returned is the jewel pledged. You only suggest; a person decides.',
       content, COMPARE_PHOTOS_JSON_SCHEMA, comparePhotosResultSchema, ctx);
+  }
+
+  async structureNote(input: StructureNoteInput, ctx?: AiCallContext): Promise<StructureNoteResult> {
+    return this.call('NOTE_STRUCTURE', MODELS.notes, 'low',
+      'You turn a gold-loan company staff member\'s spoken update (recognised as text; Tamil, English or mixed) into a short written case note in plain English. '
+        + 'Only what was said: never invent an amount, a date or a step. A person checks every amount and date before it is saved.',
+      [{ type: 'text', text: `Today is ${input.today}.\nSpoken update:\n${input.text}\n\n`
+        + 'Return: note (English, 1–4 sentences); language of the update; amounts in rupees as plain numbers with what each is for; dates as YYYY-MM-DD (resolve "Friday" etc. from today) with what each is for; next steps.' }],
+      STRUCTURE_NOTE_JSON_SCHEMA, structureNoteResultSchema, ctx);
   }
 }

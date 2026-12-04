@@ -4,7 +4,8 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { useTranslations } from 'next-intl';
-import { Button, Field, Input, Select, Textarea } from '@mmgc/ui';
+import { Button, Field, Input, Select } from '@mmgc/ui';
+import { VoiceNote } from '@/components/voice/voice-note';
 import { Result } from '@/components/takeover-forms';
 import { useFormAction } from '@/components/use-form-action';
 import { IDLE, type ActionState } from '@/lib/action-state';
@@ -74,7 +75,7 @@ export function LogForm({ customerId, loans, outcomes, today, maxDate }: {
         <Input id={`n-${customerId}`} name="nextFollowUpAt" type="datetime-local" required={outcome === 'CALL_BACK'} />
       </Field>
       <Field label={choice?.needsNote ? t('noteRequired') : t('note')} htmlFor={`note-${customerId}`}>
-        <Textarea id={`note-${customerId}`} name="note" rows={2} maxLength={1000} required={choice?.needsNote ?? false} />
+        <VoiceNote id={`note-${customerId}`} name="note" rows={2} maxLength={1000} required={choice?.needsNote ?? false} />
       </Field>
       <Result state={state} clientError={clientError} />
       <Button type="submit" disabled={pending}>{t('save')}</Button>
