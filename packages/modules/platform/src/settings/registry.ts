@@ -4,7 +4,8 @@ import {
   BEST_FIT_RULES, CUSTOMER_LANGUAGES, DEPARTMENTS, DOCUMENT_TYPES, LOAN_TYPES, ROLES, auditSettingSchema, counterToLockerSettingSchema,
   handoverAlertSettingSchema, insuranceCheckSettingSchema, ltvBandsSchemaV2, ltvBasisSchema, ltvScopeSchema, riskOperationsSchema, RISK_OPERATIONS_DV, collectionListSchema, COLLECTION_LIST_DV, collectionOutcomesSchema, COLLECTION_OUTCOMES_DV, collectionPromisesSchema, COLLECTION_PROMISES_DV, remindersScheduleSchema, REMINDERS_SCHEDULE_DV, waiverLimitsSchema, waiverApprovalsSchema, waiverValiditySchema, WAIVER_VALIDITY_DV,
   recoveryProcessSchema, recoveryOpeningSchema, recoverySaleApprovalSchema, recoverySaleRulesSchema, recoveryProceedsOrderSchema, recoveryAfterSaleSchema, recoveryNoticeDeliverySchema, recoveryValuationSchema, pledgingEnabledSchema, ipmApprovalsSchema,
-  pledgingConsentRuleSchema, pledgingCapVsDuesSchema, pledgingApprovalLimitsSchema, pledgingCarriersSchema, pledgingMoneyRouteSchema, pledgingAccountingSchema, pledgingClosingReturnSchema, pledgingRemindersSchema, pledgingOperationsSchema, PLEDGING_OPERATIONS_DEFAULT, optimiserRulesSchema, OPTIMISER_RULES_DEFAULT, PLEDGING_REMINDERS_DEFAULT,
+  pledgingConsentRuleSchema, pledgingCapVsDuesSchema, pledgingApprovalLimitsSchema, pledgingCarriersSchema, pledgingMoneyRouteSchema, pledgingAccountingSchema, pledgingClosingReturnSchema, pledgingRemindersSchema, pledgingOperationsSchema, PLEDGING_OPERATIONS_DEFAULT, optimiserRulesSchema, OPTIMISER_RULES_DEFAULT,
+  investorsEligibilitySchema, investmentTermsSchema, investmentRatesSchema, investmentApprovalSchema, investmentPayoutApprovalSchema, fundingCashAllowedSchema, investmentSignerSchema, investmentWithdrawalSchema, investmentMaturitySchema, investmentOnDeathSchema, openingInterestFromSchema, investmentLoanAgainstSchema, investmentNoticesSchema, INVESTMENT_NOTICES_DEFAULT, tdsInvestorSchema, PLEDGING_REMINDERS_DEFAULT,
   marginCallTriggerSchema, marginCallCureSchema, marginCallTermsSchema, marginCallNoticeApprovalSchema, MARGIN_CALL_NOTICE_APPROVAL_DV, openingLotsSettingSchema, positivePaiseString as positivePaise,
   runnerLocationSettingSchema, syncConflictSettingSchema, transitAlertSettingSchema, unfreezeSettingSchema, weightToleranceSettingSchema,
   backdateSettingSchema, dailyReportTimeSettingSchema, insuranceReminderDaysSettingSchema, interestRecognitionSettingSchema,
@@ -119,6 +120,22 @@ export const SETTINGS = {
   'pledging.operations': def(pledgingOperationsSchema, PLEDGING_OPERATIONS_DEFAULT),
   /** Stage 7 · C: the pledge optimiser (DV 7.055, 7.088–7.092, 7.161, 7.162 defaults; the bank reserve is MMGC's to set). */
   'optimiser.rules': def(optimiserRulesSchema, OPTIMISER_RULES_DEFAULT),
+  // Stage 7 · D: investors (PDF §7.7, §13.3, §17) — the lawyer's, CA's and MDs' choices; nothing is recorded until each is set.
+  'investors.eligibility': required(investorsEligibilitySchema, 'An MD must record who may invest with MMGC, on the lawyer\'s word, in Settings, before investors are entered.'),
+  'investments.terms': required(investmentTermsSchema, 'An MD must set the investment terms (interest, payouts, tenures, amounts) in Settings before investments are recorded.'),
+  'investments.rates': required(investmentRatesSchema, 'An MD must set how investor rates are set in Settings before investments are recorded.'),
+  'investments.approvalLimits': required(investmentApprovalSchema, 'An MD must set when accepting an investment needs an MD, in Settings.'),
+  'investments.payoutApproval': required(investmentPayoutApprovalSchema, 'An MD must set who approves investor payouts, in Settings.'),
+  'investments.signer': required(investmentSignerSchema, 'An MD must set who signs investment agreements and receipts, in Settings.'),
+  'investments.withdrawal': required(investmentWithdrawalSchema, 'An MD must set the early and part withdrawal rules in Settings.'),
+  'investments.maturity': required(investmentMaturitySchema, 'An MD must set what happens at maturity in Settings.'),
+  'investments.onDeath': required(investmentOnDeathSchema, 'An MD must set what happens when an investor dies, in Settings.'),
+  'investments.openingInterestFrom': required(openingInterestFromSchema, 'An MD must set from which date running investments earn interest, in Settings, before they are entered.'),
+  'investments.loanAgainst': required(investmentLoanAgainstSchema, 'An MD must set whether investors may borrow against an investment, in Settings.'),
+  'funding.cashAllowed': required(fundingCashAllowedSchema, 'The CA\'s rule on investor money in cash must be set by an MD in Settings.'),
+  'tds.investor': required(tdsInvestorSchema, 'The CA\'s TDS rule for investor interest must be set by an MD in Settings before investor payouts.'),
+  /** Stage 7 · D: holiday shift, maturity flags, statements (DV 7.188, 7.201, 7.202, 7.232–7.236 defaults). */
+  'investments.notices': def(investmentNoticesSchema, INVESTMENT_NOTICES_DEFAULT),
   /**
    * The OH approves loan requests up to ohMaxPaise; above it the MD approves. Required, no default (Stage 3a
    * integration: the Stage 1 ₹2,00,000 was an assumed MMGC number) — raising a request is refused until an MD sets it.
@@ -465,6 +482,8 @@ export const STAGE6_REQUIRED_SETTING_KEYS = ['ltv.bands', 'risk.ltvBasis', 'risk
 export const STAGE7_REQUIRED_SETTING_KEYS = [
   'pledging.enabled', 'ipm.approvals', 'pledging.consentRule', 'pledging.capVsCustomerDues', 'pledging.approvalLimits', 'pledging.carriers',
   'pledging.moneyRoute', 'pledging.accounting', 'pledging.closingReturn',
+  'investors.eligibility', 'investments.terms', 'investments.rates', 'investments.approvalLimits', 'investments.payoutApproval', 'investments.signer',
+  'investments.withdrawal', 'investments.maturity', 'investments.onDeath', 'investments.openingInterestFrom', 'investments.loanAgainst', 'funding.cashAllowed', 'tds.investor',
 ] as const satisfies readonly (keyof typeof SETTINGS)[];
 /** Stage 6: DigitalVetri defaults (seeded through def — editable, move no money). */
 export const STAGE6_DV_SETTING_KEYS = ['risk.operations', 'collection.list', 'collection.outcomes', 'collection.promises', 'reminders.schedule', 'waivers.validityDays', 'marginCall.noticeApproval'] as const satisfies readonly (keyof typeof SETTINGS)[];

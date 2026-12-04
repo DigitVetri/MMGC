@@ -55,7 +55,7 @@ export const ledgerAccounts = pgTable(
       OR (${t.kind}::text IN ('CASH', 'BANK', 'LOAN_PRINCIPAL', 'INTEREST_RECEIVABLE', 'STOCK_GOLD', 'PENAL_RECEIVABLE', 'FEE_RECEIVABLE', 'TAKEOVER_RECEIVABLE') AND ${t.type}::text = 'ASSET')
       OR (${t.kind}::text IN ('IPM', 'SUSPENSE') AND ${t.type}::text IN ('ASSET', 'LIABILITY'))
       OR (${t.kind}::text IN ('INTEREST_INCOME', 'PENAL_INCOME', 'FEE_INCOME', 'INTEREST_WAIVED') AND ${t.type}::text = 'INCOME')
-      OR (${t.kind}::text IN ('CUSTOMER_PAYABLE', 'GST_PAYABLE', 'PLEDGE_LOAN', 'INTEREST_PAYABLE') AND ${t.type}::text = 'LIABILITY')
+      OR (${t.kind}::text IN ('CUSTOMER_PAYABLE', 'GST_PAYABLE', 'PLEDGE_LOAN', 'INTEREST_PAYABLE', 'INVESTOR_DEPOSIT', 'TDS_PAYABLE') AND ${t.type}::text = 'LIABILITY')
       OR (${t.kind}::text = 'INTEREST_EXPENSE' AND ${t.type}::text = 'EXPENSE')
       OR (${t.kind}::text = 'ROUNDING' AND ${t.type}::text IN ('INCOME', 'EXPENSE'))`),
     check('ledger_accounts_cash_branch', sql`${t.kind} <> 'CASH' OR ${t.branchId} IS NOT NULL`),

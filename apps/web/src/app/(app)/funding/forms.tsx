@@ -39,7 +39,7 @@ const Reason = ({ id, label }: { id: string; label: string }) => (
 );
 
 /** Uploads one file of a member or a pledge; on success its key goes with the form as `name`. */
-export function UploadField({ owner, name, label, inputId, onSaved }: { owner: { memberId: string } | { pledgeId: string; opening?: 'true' }; name: string; label: string; inputId: string; onSaved?: (key: string) => void }) {
+export function UploadField({ owner, name, label, inputId, onSaved }: { owner: { memberId: string } | { pledgeId: string; opening?: 'true' } | { investorId: string }; name: string; label: string; inputId: string; onSaved?: (key: string) => void }) {
   const t = useTranslations('funding.files');
   const [state, setState] = useState<{ kind: 'idle' | 'uploading' } | { kind: 'saved'; key: string } | { kind: 'error'; message: string }>({ kind: 'idle' });
   const onChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -51,7 +51,7 @@ export function UploadField({ owner, name, label, inputId, onSaved }: { owner: {
     for (const [k, v] of Object.entries(owner)) body.set(k, v);
     body.set(IDEMPOTENCY_FIELD, newIdempotencyKey());
     try {
-      const res = await fetch('pledgeId' in owner ? '/funding/files?for=pledge' : '/funding/files', { method: 'POST', body, credentials: 'same-origin' });
+      const res = await fetch('pledgeId' in owner ? '/funding/files?for=pledge' : 'investorId' in owner ? '/funding/files?for=investor' : '/funding/files', { method: 'POST', body, credentials: 'same-origin' });
       const j = (await res.json().catch(() => null)) as { ok?: boolean; fileKey?: string; message?: string } | null;
       setState(res.ok && j?.ok && j.fileKey ? { kind: 'saved', key: j.fileKey } : { kind: 'error', message: j?.message ?? t('failed') });
       if (res.ok && j?.ok && j.fileKey) onSaved?.(j.fileKey);

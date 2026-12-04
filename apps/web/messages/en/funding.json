@@ -36,7 +36,10 @@
     "ipmStatementToSend": "Send IPM member {ref} the statement of pledges in their name (to {date})",
     "ipmStatementToConfirm": "Get IPM member {ref}'s signed statement (to {date}) back",
     "ipmStatementDisputed": "IPM member {ref} disputes the statement of pledges in their name (to {date})",
-    "optimiserRecommendations": "New pledge release / move recommendations ({date})"
+    "optimiserRecommendations": "New pledge release / move recommendations ({date})",
+    "investorKycToVerify": "Verify the KYC of investor {name} ({ref})",
+    "investorAccountToVerify": "Verify the payout account of investor {name} ({ref})",
+    "investmentToConfirm": "Confirm the money for investment {ref} from {name}"
   },
   "files": {
     "failed": "The file could not be saved. Try again.",

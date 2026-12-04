@@ -8,3 +8,5 @@ export * from './pledge-openings';
 export * from './pledge-changes';
 export * from './pledge-statements';
 export * from './optimiser-service';
+export * from './investors';
+export * from './investments';

@@ -6,7 +6,7 @@ import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
 import {
   ApprovalLimitsForm, CashLimitsForm, CompanyForm, CustomerLimitsForm, DefaultLanguageForm, FlaggedLoanPolicyForm, ImportRetentionForm,
-  LoanSeriesForm, LtvBandsForm, PuritiesForm, RiskBasisForm, RiskOperationsForm, RiskScopeForm, CollectionListForm, CollectionOutcomesForm, CollectionPromisesForm, RemindersScheduleForm, WaiverApprovalsForm, PledgingEnabledForm, IpmApprovalsForm, PledgeAccountingForm, PledgeApprovalLimitsForm, PledgeCapForm, PledgeCarriersForm, PledgeClosingReturnForm, PledgeConsentForm, PledgeMoneyRouteForm, PledgeRemindersForm, PledgeOperationsForm, OptimiserRulesForm, WaiverLimitsForm, WaiverValidityForm, MarginCallCureForm, MarginCallNoticeApprovalForm, MarginCallTermsForm, MarginCallTriggerForm, RecoveryNoticeDeliveryForm, RecoveryOpeningForm, RecoveryProcessForm, RecoveryValuationForm as RecoveryValuationSettingForm, RecoverySaleApprovalForm, RecoverySaleRulesForm, RecoveryProceedsOrderForm, RecoveryAfterSaleForm, SlaForm, TemplatesForm, UploaderMayVerifyForm,
+  LoanSeriesForm, LtvBandsForm, PuritiesForm, RiskBasisForm, RiskOperationsForm, RiskScopeForm, CollectionListForm, CollectionOutcomesForm, CollectionPromisesForm, RemindersScheduleForm, WaiverApprovalsForm, PledgingEnabledForm, IpmApprovalsForm, PledgeAccountingForm, PledgeApprovalLimitsForm, PledgeCapForm, PledgeCarriersForm, PledgeClosingReturnForm, PledgeConsentForm, PledgeMoneyRouteForm, PledgeRemindersForm, PledgeOperationsForm, OptimiserRulesForm, InvestorsEligibilityForm, InvestmentTermsForm, InvestmentRatesForm, InvestmentApprovalForm, InvestmentPayoutApprovalForm, FundingCashForm, InvestmentSignerForm, InvestmentWithdrawalForm, InvestmentMaturityForm, InvestmentOnDeathForm, OpeningInterestFromForm, LoanAgainstForm, TdsInvestorForm, InvestmentNoticesForm, WaiverLimitsForm, WaiverValidityForm, MarginCallCureForm, MarginCallNoticeApprovalForm, MarginCallTermsForm, MarginCallTriggerForm, RecoveryNoticeDeliveryForm, RecoveryOpeningForm, RecoveryProcessForm, RecoveryValuationForm as RecoveryValuationSettingForm, RecoverySaleApprovalForm, RecoverySaleRulesForm, RecoveryProceedsOrderForm, RecoveryAfterSaleForm, SlaForm, TemplatesForm, UploaderMayVerifyForm,
 } from './settings-forms';
 import { CustodyAuditSettings } from './custody/audit-settings';
 import { CustodyHandoverSettings } from './custody/handover-settings';
@@ -32,6 +32,7 @@ export default async function SettingsPage() {
   const trem = await getTranslations('reminders.settings');
   const twv = await getTranslations('waivers.settings');
   const tfu = await getTranslations('funding.settings');
+  const tiv = await getTranslations('investors.settings');
   const tmc = await getTranslations('marginCalls.settings');
   const trc = await getTranslations('recovery.settings');
   const db = getDb();
@@ -80,6 +81,17 @@ export default async function SettingsPage() {
             <PledgeApprovalLimitsForm {...get('pledging.approvalLimits')} /><PledgeCarriersForm {...get('pledging.carriers')} />
             <PledgeMoneyRouteForm {...get('pledging.moneyRoute')} /><PledgeAccountingForm {...get('pledging.accounting')} /><PledgeClosingReturnForm {...get('pledging.closingReturn')} />
             <PledgeRemindersForm {...get('pledging.reminders')} /><PledgeOperationsForm {...get('pledging.operations')} /><OptimiserRulesForm {...get('optimiser.rules')} />
+          </>
+        ))}
+      </div>
+      <div id="investors" className="space-y-6">
+        {section(tiv('title'), tiv('desc'), (
+          <>
+            <InvestorsEligibilityForm {...get('investors.eligibility')} /><InvestmentTermsForm {...get('investments.terms')} /><InvestmentRatesForm {...get('investments.rates')} />
+            <InvestmentApprovalForm {...get('investments.approvalLimits')} /><FundingCashForm {...get('funding.cashAllowed')} /><TdsInvestorForm {...get('tds.investor')} />
+            <InvestmentPayoutApprovalForm {...get('investments.payoutApproval')} /><InvestmentSignerForm {...get('investments.signer')} /><InvestmentWithdrawalForm {...get('investments.withdrawal')} />
+            <InvestmentMaturityForm {...get('investments.maturity')} /><InvestmentOnDeathForm {...get('investments.onDeath')} /><OpeningInterestFromForm {...get('investments.openingInterestFrom')} />
+            <LoanAgainstForm {...get('investments.loanAgainst')} /><InvestmentNoticesForm {...get('investments.notices')} />
           </>
         ))}
       </div>

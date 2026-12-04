@@ -18,7 +18,7 @@ describe('navFor', () => {
       'custodyLots',
     ]);
     expect(keys(['COMPLIANCE'])).toEqual([
-      'myActions', 'search', 'customers', 'loans', 'approvals', 'complaints', 'emiOverdue', 'ipmMembers', 'custody', 'custodyLots', 'custodyTransit', 'goldPosition',
+      'myActions', 'search', 'customers', 'loans', 'approvals', 'complaints', 'emiOverdue', 'ipmMembers', 'investors', 'investments', 'custody', 'custodyLots', 'custodyTransit', 'goldPosition',
       'custodyAudits',
       // Final review I5: Compliance confirms opening lots.
       'custodyOpening', 'ledger', 'audit',
@@ -29,14 +29,14 @@ describe('navFor', () => {
   });
   it('an MD sees business settings and gold rates', () => {
     expect(keys(['MD'])).toEqual([
-      'myActions', 'search', 'customers', 'loans', 'approvals', 'complaints', 'emiOverdue', 'ipmMembers', 'institutions', 'pledges', 'custody', 'custodyLots', 'custodyTransit',
+      'myActions', 'search', 'customers', 'loans', 'approvals', 'complaints', 'emiOverdue', 'ipmMembers', 'institutions', 'pledges', 'investors', 'investments', 'custody', 'custodyLots', 'custodyTransit',
       'goldPosition', 'custodyAudits', 'custodyLocations', 'insurance', 'goldRates', 'stock', 'policiesReport', 'policies', 'importedLoans', 'referrals', 'ledger', 'staff',
       'org', 'schemes', 'workflow', 'templates', 'settings', 'import', 'audit',
     ]);
   });
   it('Stage 3a: accounts prepare/check payouts and see the ledger; appraisers see their queue, loans and approvals', () => {
     expect(keys(['ACCOUNTS'])).toEqual([
-      'myActions', 'search', 'customers', 'loans', 'approvals', 'payouts', 'payments', 'emiOverdue', 'ipmMembers', 'institutions', 'pledges', 'custody', 'custodyLots',
+      'myActions', 'search', 'customers', 'loans', 'approvals', 'payouts', 'payments', 'emiOverdue', 'ipmMembers', 'institutions', 'pledges', 'investors', 'investments', 'custody', 'custodyLots',
       'custodyTransit', 'goldPosition', 'insurance', 'goldRates', 'stock', 'ledger',
     ]);
     expect(keys(['APPRAISER'])).toEqual(['myActions', 'search', 'customers', 'loans', 'appraisals', 'approvals', 'emiOverdue', 'custody', 'custodyLots']);

@@ -161,6 +161,14 @@ export const PERMISSIONS = [
   'pledges.opening.differences',
   'pledges.opening.signoff',
   'pledges.optimiser',
+  'investors.view',
+  'investors.manage',
+  'investors.kyc.verify',
+  'investors.tds',
+  'investors.account.verify',
+  'investors.hold',
+  'investments.record',
+  'investments.confirm',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -374,6 +382,16 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   'pledges.opening.signoff': ['MD'],
   /** Stage 7 · C (DV 7.163): ask the optimiser for a plan; dismiss a recommendation with a reason. */
   'pledges.optimiser': ['BANKER', 'OH', 'MD'],
+  /** Stage 7 · D: investors (PDF §7.7) — Investment enters and records, Accounts confirms money / bank accounts / TDS,
+   *  Compliance verifies KYC (DV 7.169); any of them or an MD may place a hold (DV 7.216), cleared by someone else. */
+  'investors.view': ['MD', 'INVESTMENT', 'ACCOUNTS', 'COMPLIANCE'],
+  'investors.manage': ['INVESTMENT'],
+  'investors.kyc.verify': ['COMPLIANCE'],
+  'investors.tds': ['ACCOUNTS'],
+  'investors.account.verify': ['ACCOUNTS'],
+  'investors.hold': ['MD', 'INVESTMENT', 'ACCOUNTS', 'COMPLIANCE'],
+  'investments.record': ['INVESTMENT'],
+  'investments.confirm': ['ACCOUNTS'],
   'ipm.manage': ['BANKER'],
   'ipm.stop': ['MD', 'OH'],
   'ipm.kyc.verify': ['COMPLIANCE'],
