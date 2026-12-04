@@ -505,6 +505,13 @@
       "when": 1796372818045,
       "tag": "0071_stage10_checks",
       "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1796374152351,
+      "tag": "0072_stage10_photo_match",
+      "breakpoints": true
     }
   ]
 }

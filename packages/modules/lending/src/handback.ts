@@ -11,6 +11,7 @@ import { custodyPhotoKeyInput, geoSchema, type HandoverPurpose } from '@mmgc/dom
 import type { ReleaseAuthorisation } from '@mmgc/custody/kernel';
 import { ConflictError, NotFoundError, ValidationError, assertCan, can, parseInput, type Actor } from '@mmgc/platform';
 import { raisePledgeReleaseNeeded } from './closing';
+import { markPhotoCheckUsed, photoGate } from './photo-match';
 import { scopedServicingLoan, type ServicingLoan } from './servicing-loan';
 
 /** Roles that may witness (receive) a hand-back on their own phone: Stage 4's custody.handover.receive. */
@@ -173,6 +174,8 @@ const startInput = z.object({
   /** Photos the giver takes in front of the customer (custody photos; the witness takes their own on receiving). */
   giverPhotoKeys: z.array(custodyPhotoKeyInput).max(8, 'At most 8 photos').default([]),
   geo: geoSchema.default({ status: 'NOT_REQUIRED' }),
+  /** Stage 10 · D: why this is the customer's gold when the photo check was not sure (or AI was not available). */
+  photoReason: z.string().trim().max(500).nullish(),
 }).strict();
 
 /**
@@ -200,10 +203,12 @@ export async function startHandback(db: DbOrTx, actor: Actor, input: unknown): P
     throw new ValidationError('Choose a witness of this branch who can receive gold.', { witnessStaffId: 'Choose a witness of this branch' });
   }
   if (!handoverStarter) throw new Error('startHandback: Stage 4 startHandover is not registered (registerHandoverStarter)');
+  const photo = await photoGate(db, lot.id, v.photoReason); // Stage 10 · D
   const r = await handoverStarter(db, actor, {
     lotId: lot.id, purpose: 'RETURN_TO_CUSTOMER', to: { kind: 'CUSTOMER', locationId: null, staffId: v.witnessStaffId, role: null },
     giverPhotoKeys: v.giverPhotoKeys, geo: v.geo, jewelIds: readiness.kind === 'JEWELS' ? readiness.jewels.map((j) => j.id) : null,
   });
+  if (photo) await markPhotoCheckUsed(db, photo, r.handoverId);
   return { handoverId: r.handoverId, ref: r.ref };
 }
 

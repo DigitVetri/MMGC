@@ -4,12 +4,13 @@
 import Link from 'next/link';
 import { getTranslations } from 'next-intl/server';
 import { formatGrams } from '@mmgc/domain';
-import { handbackView, type HandbackView } from '@mmgc/lending';
-import { DomainError } from '@mmgc/platform';
+import { handbackView, openPhotoCheck, type HandbackView, type PhotoCheck } from '@mmgc/lending';
+import { DomainError, can } from '@mmgc/platform';
 import { Alert, PageHeader } from '@mmgc/ui';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
 import { HandbackForm } from './handback-form';
+import { PhotoCheckForm, ReviewPhotoCheckForm } from './photo-forms';
 
 export default async function Page({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -34,6 +35,8 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
     );
   }
   const r = view.readiness;
+  const photo: PhotoCheck | null = view.lot ? await openPhotoCheck(getDb(), view.lot.id) : null;
+  const tp = await getTranslations('ai.photos');
   return (
     <div className="mx-auto max-w-3xl space-y-6">
       <PageHeader title={t('handbackTitle')} subtitle={t('quote.loanLine', { subHead: view.loan.subHead, customer: view.loan.customerName, cid: view.loan.customerCid })} />
@@ -56,9 +59,22 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
       )}
       {!view.lot && <Alert tone="warn">{t('handback.waiting.NOT_A_LOAN_LOT')}</Alert>}
       {r.kind !== 'WAITING' && (
+        <section aria-labelledby="hb-photo-h" className="space-y-3 rounded-xl border border-line bg-surface p-4">
+          <h2 id="hb-photo-h" className="font-semibold">{tp('title')}</h2>
+          <p className="text-sm text-muted">{tp('intro')}</p>
+          {photo && (
+            <Alert tone={photo.status === 'PASS' || photo.status === 'CLEARED' ? 'ok' : photo.status === 'NEEDS_REASON' ? 'warn' : 'danger'}>
+              {tp(`status_${photo.status}`, { pct: photo.matchPct ?? '—' })}{photo.note ? ` · ${photo.note}` : ''}
+            </Alert>
+          )}
+          {photo?.status === 'HELD' && can(user.actor, 'photos.review', { branchId: photo.branchId }) && photo.checkedBy !== user.actor.staffId && <ReviewPhotoCheckForm checkId={photo.id} />}
+          {photo?.status !== 'HELD' && <PhotoCheckForm loanId={view.loan.id} />}
+        </section>
+      )}
+      {r.kind !== 'WAITING' && (
         <section aria-labelledby="hb-form-h" className="space-y-3 rounded-xl border border-line bg-surface p-4">
           <h2 id="hb-form-h" className="font-semibold">{t('handback.submit')}</h2>
-          <HandbackForm loanId={view.loan.id} witnesses={view.witnesses} />
+          <HandbackForm loanId={view.loan.id} witnesses={view.witnesses} needsPhotoReason={photo?.status === 'NEEDS_REASON'} />
         </section>
       )}
       <Link href={`/loans/${view.loan.id}`} className="inline-flex min-h-11 items-center text-sm font-medium underline">{t('done.backToLoan')}</Link>

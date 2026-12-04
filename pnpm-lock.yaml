@@ -740,6 +740,12 @@ importers:
 
   packages/modules/lending:
     dependencies:
+      '@aws-sdk/client-s3':
+        specifier: ^3.1178.0
+        version: 3.1178.0
+      '@mmgc/ai':
+        specifier: workspace:*
+        version: link:../ai
       '@mmgc/custody':
         specifier: workspace:*
         version: link:../custody

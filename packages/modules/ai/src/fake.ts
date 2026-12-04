@@ -3,7 +3,7 @@ import { AiError } from './errors';
 import { logAiCall, type AiPurpose } from './log';
 import {
   DOCUMENT_SCHEMAS, type AiCallContext, type AiProvider, type DocumentSchemaName, type ExplainIssuesInput, type ExplainIssuesResult,
-  type ExtractDocumentInput, type ExtractDocumentResult, type ExtractedField, type SuggestColumnMappingInput,
+  type ComparePhotosInput, type ComparePhotosResult, type ExtractDocumentInput, type ExtractDocumentResult, type ExtractedField, type SuggestColumnMappingInput,
   type SuggestColumnMappingResult, type SuggestSchemeInput, type SuggestSchemeResult,
 } from './types';
 
@@ -14,6 +14,8 @@ export interface FakeAiOptions {
   documents?: Partial<Record<DocumentSchemaName, Record<string, ExtractedField>>>;
   /** header -> field, returned with confidence 0.8. */
   mappings?: Record<string, string>;
+  /** Stage 10 · D: the photo comparison to return (default SAME at 0.95). */
+  photoMatch?: ComparePhotosResult;
   /** Every call throws AiError (for error-path tests). */
   fail?: boolean;
 }
@@ -74,5 +76,9 @@ export class FakeAiProvider implements AiProvider {
         ? { schemeCode: same[0]!.code, reason: 'fake: same monthly rate', confidence: 0.9 }
         : { schemeCode: null, reason: 'fake: no single scheme at that rate', confidence: 0 };
     });
+  }
+
+  compareJewelPhotos(_input: ComparePhotosInput, ctx?: AiCallContext): Promise<ComparePhotosResult> {
+    return this.run('PHOTO_MATCH', ctx, () => this.opts.photoMatch ?? { verdict: 'SAME', confidence: 0.95, note: 'fake: same' });
   }
 }

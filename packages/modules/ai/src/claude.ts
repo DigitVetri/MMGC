@@ -5,11 +5,11 @@ import { AiError } from './errors';
 import { logAiCall, type AiOutcome, type AiPurpose } from './log';
 import { maskIssueExample } from './mask';
 import {
-  EXPLAIN_JSON_SCHEMA, MAPPING_JSON_SCHEMA, SUGGEST_SCHEME_JSON_SCHEMA, documentJsonSchema, documentResultSchema, explainResultSchema,
+  COMPARE_PHOTOS_JSON_SCHEMA, EXPLAIN_JSON_SCHEMA, MAPPING_JSON_SCHEMA, comparePhotosResultSchema, SUGGEST_SCHEME_JSON_SCHEMA, documentJsonSchema, documentResultSchema, explainResultSchema,
   mappingResultSchema, normaliseMappings, suggestSchemeResultSchema,
 } from './schemas';
 import {
-  DOCUMENT_SCHEMAS, type AiCallContext, type AiProvider, type ExplainIssuesInput, type ExplainIssuesResult, type ExtractDocumentInput,
+  DOCUMENT_SCHEMAS, type AiCallContext, type AiImage, type AiProvider, type ComparePhotosInput, type ComparePhotosResult, type ExplainIssuesInput, type ExplainIssuesResult, type ExtractDocumentInput,
   type ExtractDocumentResult, type SuggestColumnMappingInput, type SuggestColumnMappingResult, type SuggestSchemeInput, type SuggestSchemeResult,
 } from './types';
 
@@ -19,6 +19,7 @@ export const MODELS = {
   mapping: 'claude-sonnet-5-5',
   explain: 'claude-sonnet-5-5',
   schemes: 'claude-sonnet-5-5',
+  photos: 'claude-opus-5-5',
 } as const;
 
 /** Per call type: reading a document is slow (big images, high effort) but rarely worth retrying twice. */
@@ -27,6 +28,7 @@ const LIMITS = {
   COLUMN_MAPPING: { timeout: 45_000, maxRetries: 2 },
   ISSUE_EXPLAIN: { timeout: 45_000, maxRetries: 2 },
   SCHEME_SUGGEST: { timeout: 45_000, maxRetries: 2 },
+  PHOTO_MATCH: { timeout: 90_000, maxRetries: 1 },
 } as const satisfies Record<AiPurpose, { timeout: number; maxRetries: number }>;
 /** Re-runs a declined request on Anthropic's recommended fallback model, server-side. */
 const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
@@ -204,5 +206,18 @@ export class ClaudeAiProvider implements AiProvider {
     );
     // A code that was not offered is no suggestion.
     return input.schemes.some((s) => s.code === r.schemeCode) ? r : { schemeCode: null, reason: r.reason, confidence: 0 };
+  }
+
+  async compareJewelPhotos(input: ComparePhotosInput, ctx?: AiCallContext): Promise<ComparePhotosResult> {
+    const img = (i: AiImage): Anthropic.Beta.Messages.BetaContentBlockParam => ({ type: 'image', source: { type: 'base64', media_type: i.mediaType as 'image/jpeg', data: i.dataBase64 } });
+    const content: Anthropic.Beta.Messages.BetaContentBlockParam[] = [
+      { type: 'text', text: `Reference photos (${input.reference.length}), taken when the gold was pledged:` }, ...input.reference.map(img),
+      { type: 'text', text: `New photos (${input.current.length}), taken now:` }, ...input.current.map(img),
+      { type: 'text', text: 'Are the jewels in the new photos the same jewels as in the reference photos? Compare design, shape, stones, chain pattern and marks; ignore lighting, angle and background. '
+        + 'verdict SAME, DIFFERENT or UNSURE; confidence 0 to 1 in that verdict; a short note naming what matches or differs.' },
+    ];
+    return this.call('PHOTO_MATCH', MODELS.photos, 'high',
+      'You compare photos of gold jewellery for a gold-loan company, to confirm the jewel returned is the jewel pledged. You only suggest; a person decides.',
+      content, COMPARE_PHOTOS_JSON_SCHEMA, comparePhotosResultSchema, ctx);
   }
 }

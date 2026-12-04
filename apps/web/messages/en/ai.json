@@ -1,7 +1,8 @@
 {
   "actionItems": {
     "typePaused": "AI reading of {type} documents is paused ({pct} % corrected) — check and resume",
-    "newSignals": "{count} new risk signals ({date})"
+    "newSignals": "{count} new risk signals ({date})",
+    "photoHeld": "Return photos of {loan} did not match the pledge photos — review"
   },
   "usage": {
     "title": "AI usage and accuracy",
@@ -58,5 +59,28 @@
     "route_COLLECTION": "Collection",
     "route_COMPLIANCE": "Compliance",
     "route_OH": "Operations head"
+  },
+  "photos": {
+    "title": "Photo check",
+    "intro": "Photograph the gold in front of the customer. AI compares it with the photos taken when it was pledged; a person decides.",
+    "photos": "Photos (1 to 4)",
+    "photosHint": "The whole lot, then close-ups of each jewel.",
+    "check": "Check the photos",
+    "checking": "Checking…",
+    "failed": "The photos could not be checked. Try again.",
+    "failedRef": "The photos could not be checked (ref {ref}). Try again or tell IT.",
+    "tooLarge": "The photos are too large. Take them again.",
+    "oneToFour": "Take 1 to 4 photos.",
+    "status_PASS": "Match: {pct} %. The gold can go back.",
+    "status_NEEDS_REASON": "Not sure ({pct} %), or AI was not available. Give a reason when you start the hand-back, or take the photos again.",
+    "status_HELD": "Did not match ({pct} %). Held for an OH to review.",
+    "status_CLEARED": "Did not match, but an OH reviewed and cleared it.",
+    "status_REFUSED": "An OH refused this return. Take the photos again or ask the OH.",
+    "review": "Save the review",
+    "decision": "Decision",
+    "clear": "The gold is the customer’s — clear",
+    "refuse": "Do not return — refuse",
+    "reviewReason": "What you saw",
+    "reviewed": "Reviewed."
   }
 }

@@ -33,7 +33,7 @@ export const idempotencyKeys = pgTable(
   ],
 );
 
-export const aiPurposeEnum = pgEnum('ai_purpose', ['DOCUMENT_EXTRACT', 'COLUMN_MAPPING', 'ISSUE_EXPLAIN', 'SCHEME_SUGGEST']);
+export const aiPurposeEnum = pgEnum('ai_purpose', ['DOCUMENT_EXTRACT', 'COLUMN_MAPPING', 'ISSUE_EXPLAIN', 'SCHEME_SUGGEST', 'PHOTO_MATCH']);
 export const aiOutcomeEnum = pgEnum('ai_outcome', ['OK', 'ERROR', 'TIMEOUT', 'INVALID_OUTPUT']);
 
 /** Append-only log of every AI call: purpose, model, tokens, outcome, latency. Never the prompt or the answer. */

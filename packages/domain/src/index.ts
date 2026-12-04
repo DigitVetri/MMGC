@@ -63,3 +63,4 @@ export * from './hr-exits';
 export * from './ai-reader';
 export * from './ai-signals';
 export * from './ai-copilot';
+export * from './ai-photos';

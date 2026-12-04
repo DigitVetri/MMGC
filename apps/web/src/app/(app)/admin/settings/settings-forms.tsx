@@ -1764,3 +1764,38 @@ export function RiskSignalRulesForm({ value, meta }: { value: { oddFrom: string;
     </Shell>
   );
 }
+
+// Stage 10 · D — jewel photo match at a return.
+export function JewelMismatchActionForm({ value, meta }: { value: { mode: 'HOLD_FOR_REVIEW' | 'WARN_ONLY' } | null; meta: SettingMeta }) {
+  const t = useTranslations('settings.paymentsDesk');
+  return (
+    <Shell settingKey="ai.jewelMismatchAction" meta={meta} build={(fd) => ({ mode: s(fd, 'mode') })}>
+      <h3 className="text-sm font-semibold">{t('jewelMismatch')}</h3>{ivNotSet(value, t)}
+      <Field label={t('jewelMismatchMode')} htmlFor="jm-m">
+        <Select id="jm-m" name="mode" required defaultValue={value?.mode ?? ''}>
+          <option value="" disabled>—</option>
+          {(['HOLD_FOR_REVIEW', 'WARN_ONLY'] as const).map((m) => <option key={m} value={m}>{t(`jewelMismatch_${m}`)}</option>)}
+        </Select>
+      </Field>
+    </Shell>
+  );
+}
+
+export function PhotoMatchForm({ value, meta }: { value: { requiredAtReturn: boolean; passFromPct: number; warnFromPct: number } | null; meta: SettingMeta }) {
+  const t = useTranslations('settings.paymentsDesk');
+  const build = (fd: FormData) => ({ requiredAtReturn: s(fd, 'req') === 'YES', passFromPct: Number(s(fd, 'pass')), warnFromPct: Number(s(fd, 'warn')) });
+  return (
+    <Shell settingKey="ai.photoMatch" meta={meta} build={build}>
+      <h3 className="text-sm font-semibold">{t('photoMatch')}</h3>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Field label={t('photoRequired')} htmlFor="pm-r">
+          <Select id="pm-r" name="req" required defaultValue={value ? (value.requiredAtReturn ? 'YES' : 'NO') : ''}>
+            <option value="" disabled>—</option><option value="YES">{t('yes')}</option><option value="NO">{t('no')}</option>
+          </Select>
+        </Field>
+        <Field label={t('photoPass')} htmlFor="pm-p"><Input id="pm-p" name="pass" type="number" min={50} max={100} required defaultValue={value?.passFromPct ?? ''} /></Field>
+        <Field label={t('photoWarn')} htmlFor="pm-w"><Input id="pm-w" name="warn" type="number" min={0} max={100} required defaultValue={value?.warnFromPct ?? ''} /></Field>
+      </div>
+    </Shell>
+  );
+}

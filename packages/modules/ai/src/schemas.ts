@@ -116,3 +116,16 @@ export const SUGGEST_SCHEME_JSON_SCHEMA: Record<string, unknown> = {
   required: ['schemeCode', 'reason', 'confidence'],
   additionalProperties: false,
 };
+
+/** Stage 10 · D: is the jewel in the new photos the jewel in the reference photos? */
+export const comparePhotosResultSchema = z.object({
+  verdict: z.enum(['SAME', 'DIFFERENT', 'UNSURE']),
+  confidence: z.number().min(0).max(1),
+  note: z.string().max(500),
+});
+export const COMPARE_PHOTOS_JSON_SCHEMA: Record<string, unknown> = {
+  type: 'object',
+  properties: { verdict: { type: 'string', enum: ['SAME', 'DIFFERENT', 'UNSURE'] }, confidence: { type: 'number' }, note: { type: 'string' } },
+  required: ['verdict', 'confidence', 'note'],
+  additionalProperties: false,
+};
