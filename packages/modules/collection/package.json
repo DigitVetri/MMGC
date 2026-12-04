@@ -10,17 +10,18 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1178.0",
     "@mmgc/ai": "workspace:*",
     "@mmgc/custody": "workspace:*",
     "@mmgc/db": "workspace:*",
     "@mmgc/domain": "workspace:*",
+    "@mmgc/kyc": "workspace:*",
     "@mmgc/lending": "workspace:*",
     "@mmgc/platform": "workspace:*",
     "write-excel-file": "^4.1.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@mmgc/kyc": "workspace:*",
     "@types/pg": "^8.23.1",
     "pg": "^8.23.1"
   }

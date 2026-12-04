@@ -102,5 +102,6 @@
   "ask": "Ask MMGC-360",
   "onlinePayments": "Online payments",
   "paymentLinks": "Payment links",
-  "whatsapp": "WhatsApp"
+  "whatsapp": "WhatsApp",
+  "whatsappInbox": "WhatsApp inbox"
 }

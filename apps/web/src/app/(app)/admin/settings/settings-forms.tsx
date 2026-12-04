@@ -1881,3 +1881,23 @@ export function WhatsappRulesForm({ value, meta }: { value: { fromHour: number; 
     </Shell>
   );
 }
+
+// Stage 11 · D — which role's inbox gets each kind of WhatsApp message.
+const WA_TEAMS = ['PAYMENTS', 'DOCUMENTS', 'COMPLAINTS', 'GENERAL'] as const;
+const WA_ROLES = ['OPERATIONS', 'ACCOUNTS', 'COLLECTION', 'COMPLIANCE', 'OH'] as const;
+export function WhatsappRoutingForm({ value, meta }: { value: Record<(typeof WA_TEAMS)[number], (typeof WA_ROLES)[number]> | null; meta: SettingMeta }) {
+  const t = useTranslations('settings.paymentsDesk');
+  return (
+    <Shell settingKey="whatsapp.routing" meta={meta} build={(fd) => Object.fromEntries(WA_TEAMS.map((x) => [x, s(fd, x)]))}>
+      <h3 className="text-sm font-semibold">{t('waRouting')}</h3>{ivNotSet(value, t)}
+      {WA_TEAMS.map((x) => (
+        <Field key={x} label={t(`waTeam_${x}`)} htmlFor={`wr-${x}`}>
+          <Select id={`wr-${x}`} name={x} required defaultValue={value?.[x] ?? ''}>
+            <option value="" disabled>—</option>
+            {WA_ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
+          </Select>
+        </Field>
+      ))}
+    </Shell>
+  );
+}

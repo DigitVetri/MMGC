@@ -9,6 +9,7 @@ import { runBackup } from './jobs/backup';
 import { runAndRecordBackup } from './jobs/backup-record';
 import { runDocumentExpiryJob } from './jobs/document-expiry';
 import { runImportRowPurgeJob } from './jobs/import-row-purge';
+import { fetchInboundMedia, getWhatsappSender } from '@mmgc/collection';
 import { s3BackupStore } from './s3-store';
 import { WORKFLOW_ESCALATE_CRON, WORKFLOW_ESCALATE_JOB, runWorkflowEscalation } from './jobs/workflow-escalate';
 import { LOAN_DOCUMENTS_CRON, LOAN_DOCUMENTS_JOB, runLoanDocumentsJob } from './jobs/loan-documents';
@@ -38,6 +39,8 @@ const jobs: { name: string; cron: string; queue: Omit<PgBoss.Queue, 'name'>; run
   // T4: overdue complaints -> My actions (owner + OH), every morning IST.
   { name: 'complaint-overdue', cron: '15 7 * * *', queue: { retryLimit: 2, retryDelay: 300, expireInSeconds: 900 }, run: () => runComplaintOverdue(db) },
   // Minor 9 + m7: imports' row copies and sealed files (personal data) are deleted after the MD's retention period.
+  // Stage 11 · D: photos / PDFs / voice notes customers sent on WhatsApp, fetched to storage (never in the webhook request).
+  { name: 'whatsapp-media', cron: '*/2 * * * *', queue: { retryLimit: 1, retryDelay: 60, expireInSeconds: 110 }, run: () => fetchInboundMedia(db, s3FromEnv(), getWhatsappSender()) },
   { name: 'import-row-purge', cron: '45 3 * * *', queue: { retryLimit: 1, retryDelay: 600, expireInSeconds: 3600 }, run: () => runImportRowPurgeJob(db, s3FromEnv()) },
   {
     name: 'nightly-backup',

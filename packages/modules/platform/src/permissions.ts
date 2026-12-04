@@ -244,6 +244,8 @@ export const PERMISSIONS = [
   'whatsapp.view',
   'whatsapp.consent',
   'whatsapp.templates',
+  'whatsapp.inbox',
+  'whatsapp.reply',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -566,6 +568,9 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   'whatsapp.view': ['MD', 'OH', 'COLLECTION', 'IT_ADMIN'],
   'whatsapp.consent': ['OPERATIONS', 'OH', 'COLLECTION', 'ACCOUNTS'],
   'whatsapp.templates': ['IT_ADMIN', 'MD'],
+  // Stage 11 · D: the inbox (each role sees its team's messages; MDs all) and free replies (Operations / Collection — DV 11.195).
+  'whatsapp.inbox': ['MD', 'OH', 'OPERATIONS', 'ACCOUNTS', 'COLLECTION', 'COMPLIANCE'],
+  'whatsapp.reply': ['OPERATIONS', 'COLLECTION'],
   // Stage 10 · E: turn your own spoken update into a written note (a suggestion you edit).
   'ai.notes': ['MD', 'OH', 'OPERATIONS', 'APPRAISER', 'LOCKER', 'BANKER', 'ACCOUNTS', 'COMPLIANCE', 'COLLECTION', 'INVESTMENT', 'MARKETING', 'HR_ADMIN', 'IT_ADMIN', 'FIELD_RUNNER'],
   'ipm.manage': ['BANKER'],

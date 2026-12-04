@@ -12,3 +12,4 @@ export * from './risk-signals';
 export * from './brief-ask';
 export * from './whatsapp-sender';
 export * from './whatsapp';
+export * from './whatsapp-inbox';

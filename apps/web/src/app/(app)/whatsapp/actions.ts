@@ -18,3 +18,28 @@ export async function metaTemplateAction(_p: ActionState, fd: FormData): Promise
     revalidatePath('/whatsapp/templates'); return { message: (await getTranslations('whatsapp'))('metaSaved') };
   });
 }
+
+export async function inboundDoneAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: 'whatsapp.inbox', idempotency: { form: fd, action: 'whatsapp.done' } }, async (u, db) => {
+    const { markInboundDone } = await import('@mmgc/collection');
+    await markInboundDone(db, u.actor, str(fd, 'id'));
+    revalidatePath('/whatsapp/inbox'); return { message: (await getTranslations('whatsapp'))('doneSaved') };
+  });
+}
+
+export async function fileInboundAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: 'whatsapp.inbox', idempotency: { form: fd, action: 'whatsapp.file' } }, async (u, db) => {
+    const { fileInboundDocument } = await import('@mmgc/collection');
+    const { filesS3 } = await import('@mmgc/platform');
+    await fileInboundDocument(db, await filesS3(), u.actor, { id: str(fd, 'id'), type: str(fd, 'type'), cid: str(fd, 'cid') });
+    revalidatePath('/whatsapp/inbox'); return { message: (await getTranslations('whatsapp'))('filed') };
+  });
+}
+
+export async function replyAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return gatedAction({ permission: 'whatsapp.reply', idempotency: { form: fd, action: 'whatsapp.reply' } }, async (u, db) => {
+    const { getWhatsappSender, replyToInbound } = await import('@mmgc/collection');
+    await replyToInbound(db, getWhatsappSender(), u.actor, { id: str(fd, 'id'), text: str(fd, 'text') });
+    revalidatePath('/whatsapp/inbox'); return { message: (await getTranslations('whatsapp'))('replied') };
+  });
+}

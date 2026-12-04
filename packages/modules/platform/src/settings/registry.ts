@@ -18,7 +18,7 @@ import {
   takeoverLoanTermsSettingSchema, takeoverLossApprovalSettingSchema, takeoverMoneyLimitsSettingSchema, takeoverOperationsSettingSchema,
   takeoverOverpayToleranceSettingSchema, takeoverPaymentModesSettingSchema, takeoverReferralCommissionSettingSchema, takeoverShortfallSettingSchema,
   takeoverTransitSafetySettingSchema, TAKEOVER_FUNDING_ALERTS_DV, TAKEOVER_LISTS_DV, TAKEOVER_OPERATIONS_DV,
-  renewalOldLoanClosingRulesSettingSchema, renewalSchemeSettingSchema, renewalDayInterestSettingSchema, openingCorrectionSettingSchema, closingRoundingToleranceSettingSchema, topUpListMinSettingSchema, topUpRulesSchema, upiVpaSettingSchema, aiAccuracySchema, aiAskSchema, onlinePaymentLinksSchema, onlineRefundsSchema, whatsappConsentSchema, whatsappRulesSchema, aiBriefRecipientsSchema, aiCopilotSchema, aiJewelMismatchActionSchema, aiPhotoMatchSchema, aiReadLimitsSchema, aiRiskSignalRulesSchema, aiRiskSignalsSchema, kycMismatchActionSchema } from '@mmgc/domain';
+  renewalOldLoanClosingRulesSettingSchema, renewalSchemeSettingSchema, renewalDayInterestSettingSchema, openingCorrectionSettingSchema, closingRoundingToleranceSettingSchema, topUpListMinSettingSchema, topUpRulesSchema, upiVpaSettingSchema, aiAccuracySchema, aiAskSchema, onlinePaymentLinksSchema, onlineRefundsSchema, whatsappConsentSchema, whatsappRoutingSchema, whatsappRulesSchema, aiBriefRecipientsSchema, aiCopilotSchema, aiJewelMismatchActionSchema, aiPhotoMatchSchema, aiReadLimitsSchema, aiRiskSignalRulesSchema, aiRiskSignalsSchema, kycMismatchActionSchema } from '@mmgc/domain';
 
 export const TEMPLATE_PLACEHOLDERS = ['name', 'staff', 'company', 'type', 'loan', 'due', 'months'] as const;
 
@@ -164,6 +164,7 @@ export const SETTINGS = {
   'onlinePayments.links': required(onlinePaymentLinksSchema, 'An MD must set the payment link rules in Settings before links can be sent.'),
   'onlinePayments.refunds': required(onlineRefundsSchema, 'An MD must set who approves refunds, in Settings, before refunds can be made.'),
   'whatsapp.consent': required(whatsappConsentSchema, 'An MD must choose who may get WhatsApp messages by the API, in Settings. Until then only customers whose consent is recorded.'),
+  'whatsapp.routing': required(whatsappRoutingSchema, 'An MD must choose which team gets each kind of WhatsApp message, in Settings. Until then all go to the OH.'),
   'whatsapp.rules': def(whatsappRulesSchema, { fromHour: 8, toHour: 20, perDay: 2 }), // DV 11.128–11.130
   'ai.morningBrief.recipients': required(aiBriefRecipientsSchema, 'An MD must choose who gets the morning brief, in Settings.'),
   'ai.ask': def(aiAskSchema, { perDay: 50 }), // DV 10.162
@@ -531,7 +532,7 @@ export const STAGE7_REQUIRED_SETTING_KEYS = [
 ] as const satisfies readonly (keyof typeof SETTINGS)[];
 /** Stage 8: required settings (accounts, daily close and compliance). */
 export const STAGE8_REQUIRED_SETTING_KEYS = ['payments.checkerThresholds', 'cash.differences', 'expenses.approvals', 'accounts.adjustmentApprovals', 'tds.payments', 'kyc.refresh', 'tally.export'] as const satisfies readonly (keyof typeof SETTINGS)[];
-export const STAGE9_REQUIRED_SETTING_KEYS = ['staff.asBorrowers', 'hr.workingTime', 'hr.lateRules', 'hr.leaveTypes', 'payroll.components', 'payroll.dayPay', 'payroll.statutory', 'incentives.rules', 'staffLoans.limits', 'expenses.claims', 'kyc.mismatchAction', 'ai.riskSignals', 'ai.jewelMismatchAction', 'ai.morningBrief.recipients', 'onlinePayments.links', 'onlinePayments.refunds', 'whatsapp.consent'] as const satisfies readonly (keyof typeof SETTINGS)[];
+export const STAGE9_REQUIRED_SETTING_KEYS = ['staff.asBorrowers', 'hr.workingTime', 'hr.lateRules', 'hr.leaveTypes', 'payroll.components', 'payroll.dayPay', 'payroll.statutory', 'incentives.rules', 'staffLoans.limits', 'expenses.claims', 'kyc.mismatchAction', 'ai.riskSignals', 'ai.jewelMismatchAction', 'ai.morningBrief.recipients', 'onlinePayments.links', 'onlinePayments.refunds', 'whatsapp.consent', 'whatsapp.routing'] as const satisfies readonly (keyof typeof SETTINGS)[];
 /** Stage 6: DigitalVetri defaults (seeded through def — editable, move no money). */
 export const STAGE6_DV_SETTING_KEYS = ['risk.operations', 'collection.list', 'collection.outcomes', 'collection.promises', 'reminders.schedule', 'waivers.validityDays', 'marginCall.noticeApproval'] as const satisfies readonly (keyof typeof SETTINGS)[];
 /** Stage 3b: operational placeholders (defaults until MMGC sets them; listed in the contract report). */

@@ -11,6 +11,7 @@ import {
 import { consentAllows, inSendWindow, nextWhatsappStatus, templateParams, todayIST, waNumber, CUSTOMER_LANGUAGES, MESSAGE_TEMPLATE_KINDS } from '@mmgc/domain';
 import { NotFoundError, assertCan, createActionItem, getSetting, parseInput, recordAudit, type Actor } from '@mmgc/platform';
 import { verifyMetaSignature, WhatsappSendError, type WhatsappSender } from './whatsapp-sender';
+import { storeInboundMessages } from './whatsapp-inbox';
 
 // ---------------------------------------------------------------- consent
 
@@ -130,9 +131,9 @@ async function failedItem(db: DbOrTx, messageId: string, customerId: string) {
 
 /** Meta's webhook: signed by the app secret; statuses move messages forward only. Returns the inbound messages for D. */
 export async function receiveWhatsappWebhook(db: DbOrTx, input: { rawBody: string; signature: string | null }, secret = process.env.WHATSAPP_APP_SECRET) {
-  if (!verifyMetaSignature(input.rawBody, input.signature, secret)) return { accepted: false as const, inbound: [] };
+  if (!verifyMetaSignature(input.rawBody, input.signature, secret)) return { accepted: false as const, inbound: 0 };
   let body: { entry?: { changes?: { value?: { statuses?: { id: string; status: string; errors?: { title?: string }[] }[]; messages?: unknown[]; contacts?: unknown[] } }[] }[] };
-  try { body = JSON.parse(input.rawBody); } catch { return { accepted: false as const, inbound: [] }; }
+  try { body = JSON.parse(input.rawBody); } catch { return { accepted: false as const, inbound: 0 }; }
   const inbound: { message: unknown; contacts: unknown[] }[] = [];
   for (const e of body.entry ?? []) for (const ch of e.changes ?? []) {
     for (const s of ch.value?.statuses ?? []) {
@@ -149,7 +150,8 @@ export async function receiveWhatsappWebhook(db: DbOrTx, input: { rawBody: strin
     }
     for (const msg of ch.value?.messages ?? []) inbound.push({ message: msg, contacts: ch.value?.contacts ?? [] });
   }
-  return { accepted: true as const, inbound };
+  const { stored } = await storeInboundMessages(db, inbound);
+  return { accepted: true as const, inbound: stored };
 }
 
 // ---------------------------------------------------------------- outbox

@@ -10,15 +10,15 @@ const stage5 = (roles: Parameters<typeof navFor>[0]) => navFor(roles).filter((i)
 
 describe('navFor', () => {
   it('a collector sees only work items, including customers', () => {
-    expect(keys(['COLLECTION'])).toEqual(['myActions', 'myAttendance', 'myLeave', 'myPayslips', 'myIncentive', 'myClaims', 'search', 'customers', 'loans', 'whatsapp', 'paymentLinks', 'emiOverdue', 'signals', 'rekyc']);
+    expect(keys(['COLLECTION'])).toEqual(['myActions', 'myAttendance', 'myLeave', 'myPayslips', 'myIncentive', 'myClaims', 'search', 'customers', 'loans', 'whatsappInbox', 'whatsapp', 'paymentLinks', 'emiOverdue', 'signals', 'rekyc']);
   });
   it('operations see customers and complaints; compliance also sees the audit log', () => {
     expect(keys(['OPERATIONS'])).toEqual([
-      'myActions', 'myAttendance', 'myLeave', 'myPayslips', 'myIncentive', 'myClaims', 'search', 'customers', 'loans', 'approvals', 'complaints', 'payments', 'paymentLinks', 'topUpEligible', 'renewalsDue', 'emiOverdue', 'purchases', 'custody',
+      'myActions', 'myAttendance', 'myLeave', 'myPayslips', 'myIncentive', 'myClaims', 'search', 'customers', 'loans', 'approvals', 'complaints', 'payments', 'whatsappInbox', 'paymentLinks', 'topUpEligible', 'renewalsDue', 'emiOverdue', 'purchases', 'custody',
       'custodyLots', 'close', 'expenses', 'rekyc',
     ]);
     expect(keys(['COMPLIANCE'])).toEqual([
-      'myActions', 'myAttendance', 'myLeave', 'myPayslips', 'myIncentive', 'myClaims', 'search', 'customers', 'loans', 'approvals', 'complaints', 'emiOverdue', 'ipmMembers', 'investors', 'investments', 'custody', 'custodyLots', 'custodyTransit', 'goldPosition',
+      'myActions', 'myAttendance', 'myLeave', 'myPayslips', 'myIncentive', 'myClaims', 'search', 'customers', 'loans', 'approvals', 'complaints', 'whatsappInbox', 'emiOverdue', 'ipmMembers', 'investors', 'investments', 'custody', 'custodyLots', 'custodyTransit', 'goldPosition',
       'custodyAudits',
       // Final review I5: Compliance confirms opening lots.
       'custodyOpening', 'ledger', 'complianceFlags', 'signals', 'mismatches', 'rekyc', 'auditPack', 'audit',
@@ -29,14 +29,14 @@ describe('navFor', () => {
   });
   it('an MD sees business settings and gold rates', () => {
     expect(keys(['MD'])).toEqual([
-      'myActions', 'myAttendance', 'myLeave', 'myPayslips', 'myIncentive', 'myClaims', 'search', 'customers', 'loans', 'approvals', 'complaints', 'onlinePayments', 'whatsapp', 'emiOverdue', 'profit', 'treasury', 'ipmMembers', 'institutions', 'pledges', 'investors', 'investments', 'custody', 'custodyLots', 'custodyTransit',
+      'myActions', 'myAttendance', 'myLeave', 'myPayslips', 'myIncentive', 'myClaims', 'search', 'customers', 'loans', 'approvals', 'complaints', 'onlinePayments', 'whatsappInbox', 'whatsapp', 'emiOverdue', 'profit', 'treasury', 'ipmMembers', 'institutions', 'pledges', 'investors', 'investments', 'custody', 'custodyLots', 'custodyTransit',
       'goldPosition', 'custodyAudits', 'custodyLocations', 'insurance', 'goldRates', 'stock', 'policiesReport', 'policies', 'importedLoans', 'referrals', 'ledger', 'bank', 'close', 'expenses', 'journals', 'tds', 'complianceFlags', 'teamAttendance', 'payroll', 'incentives', 'performance', 'staffMoney', 'exits', 'brief', 'ask', 'signals', 'aiUsage', 'employees', 'statements', 'tallyExport', 'rekyc', 'auditPack', 'staff',
       'org', 'schemes', 'workflow', 'templates', 'settings', 'import', 'audit',
     ]);
   });
   it('Stage 3a: accounts prepare/check payouts and see the ledger; appraisers see their queue, loans and approvals', () => {
     expect(keys(['ACCOUNTS'])).toEqual([
-      'myActions', 'myAttendance', 'myLeave', 'myPayslips', 'myIncentive', 'myClaims', 'search', 'customers', 'loans', 'approvals', 'payouts', 'payments', 'onlinePayments', 'paymentLinks', 'emiOverdue', 'treasury', 'ipmMembers', 'institutions', 'pledges', 'investors', 'investments', 'custody', 'custodyLots',
+      'myActions', 'myAttendance', 'myLeave', 'myPayslips', 'myIncentive', 'myClaims', 'search', 'customers', 'loans', 'approvals', 'payouts', 'payments', 'onlinePayments', 'whatsappInbox', 'paymentLinks', 'emiOverdue', 'treasury', 'ipmMembers', 'institutions', 'pledges', 'investors', 'investments', 'custody', 'custodyLots',
       'custodyTransit', 'goldPosition', 'insurance', 'goldRates', 'stock', 'ledger', 'bank', 'close', 'expenses', 'journals', 'tds', 'payroll', 'staffMoney', 'exits', 'statements', 'tallyExport', 'rekyc', 'auditPack',
     ]);
     expect(keys(['APPRAISER'])).toEqual(['myActions', 'myAttendance', 'myLeave', 'myPayslips', 'myIncentive', 'myClaims', 'search', 'customers', 'loans', 'appraisals', 'approvals', 'emiOverdue', 'custody', 'custodyLots']);
