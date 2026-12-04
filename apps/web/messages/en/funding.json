@@ -44,6 +44,7 @@
     "investorPaymentToConfirm": "Confirm investor payment {utr} in run {ref} from the bank statement",
     "investmentMaturing": "Investment {ref} of {name} matures on {date} ({days} days)",
     "investmentAskInvestor": "Ask {name} what to do when investment {ref} matures on {date}",
+    "shortfall": "An approval was refused for want of money: raise {amount} (cheapest source first)",
     "openingInvestmentToConfirm": "Confirm opening investment {ref} of {name} against the old register ({oldRef})",
     "investorDeath": "{name} ({ref}) died on {date}: take the claim from the nominee ({nominee})"
   },
@@ -794,5 +795,33 @@
     "kind_CLOSING_RELEASE": "closing release",
     "kind_RELEASE": "release",
     "kind_MOVE": "move"
+  },
+  "treasury": {
+    "title": "Treasury",
+    "subtitle": "Where the money is, what it costs, and what can be approved today (one company).",
+    "reservesNotSet": "The funding check has not started: an MD must set the money kept aside (reserves) in Settings.",
+    "settings": "Open Settings",
+    "availableTitle": "Available today",
+    "bank": "MMGC bank accounts",
+    "ipm": "IPM member accounts",
+    "reserves": "Kept aside (reserves)",
+    "prepared": "Payouts prepared, not yet paid",
+    "earmarked": "Set aside for approved requests (24 h)",
+    "available": "Available to approve",
+    "availableHint": "A branch's own cash (above its reserve) adds to this for that branch's payouts. An overdraft not drawn is not counted.",
+    "sourcesTitle": "Funding sources and their cost",
+    "source_INVESTORS": "Investors",
+    "source_PLEDGES": "Pledged gold (IPM and institutions)",
+    "source_OWN_CAPITAL": "Own capital",
+    "cost": "{pct} % a year",
+    "costNotSet": "cost not set",
+    "count": "{n} open",
+    "moneyAtRisk": "Money out in open takeovers",
+    "accountsTitle": "Every account",
+    "totals": "Bank {bank} · cash {cash} · IPM {ipm}",
+    "kind_BANK": "Bank",
+    "kind_CASH": "Cash",
+    "kind_IPM": "IPM member",
+    "unavailable": "Unavailable"
   }
 }

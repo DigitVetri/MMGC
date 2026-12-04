@@ -262,6 +262,8 @@ export const ACTION_ITEM_KINDS = {
   'funding.investorDeath': { manualDone: true },
   // Stage 7 · D4: an investment running at go-live to confirm against the old register (Accounts).
   'funding.openingInvestmentToConfirm': { manualDone: false },
+  // Stage 7 · E: an approval refused for want of money — the Banker raises it (closed by hand once raised).
+  'funding.shortfall': { manualDone: true },
   /** C: a TAKEOVER_LOSS request waits for the MD(s). */
   'takeover.lossToDecide': { manualDone: false },
   /** C: an approved loss is handed to legal recovery (until Stage 6's openRecoveryCaseFromTakeover). */
@@ -434,5 +436,5 @@ export const STAGE7_ACTION_ITEM_KINDS = [
   'funding.ipmStatementToSend', 'funding.ipmStatementToConfirm', 'funding.ipmStatementDisputed', 'funding.optimiserRecommendations',
   'funding.investorKycToVerify', 'funding.investorAccountToVerify', 'funding.investmentToConfirm',
   'funding.investorPayoutRunToPay', 'funding.investorPaymentToConfirm', 'funding.investmentMaturing', 'funding.investmentAskInvestor', 'funding.investorDeath',
-  'funding.openingInvestmentToConfirm',
+  'funding.openingInvestmentToConfirm', 'funding.shortfall',
 ] as const satisfies readonly ActionItemKind[];

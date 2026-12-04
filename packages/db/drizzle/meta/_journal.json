@@ -400,6 +400,13 @@
       "when": 1796362442072,
       "tag": "0056_stage7_opening_investments",
       "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "7",
+      "when": 1796363054063,
+      "tag": "0057_stage7_funding_earmarks",
+      "breakpoints": true
     }
   ]
 }

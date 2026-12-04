@@ -60,6 +60,7 @@ export const NAV: NavItem[] = [
   { href: '/takeovers/opening', key: 'takeoverOpening', icon: 'history', section: 'takeovers', anyPermission: ['takeover.opening.record', 'takeover.opening.confirm'] },
   { href: '/lenders', key: 'lenders', icon: 'landmark', section: 'takeovers', anyPermission: ['lenders.add', 'lenders.manage', 'lenderAccounts.record', 'lenderAccounts.verify'] },
   // Stage 7: "Funding" — IPM members and institutions (A); pledges, investors, treasury follow.
+  { href: '/funding/treasury', key: 'treasury', icon: 'banknote', section: 'funding', permission: 'funding.treasury.view' },
   { href: '/funding/ipm-members', key: 'ipmMembers', icon: 'users', section: 'funding', permission: 'ipm.view' },
   { href: '/funding/institutions', key: 'institutions', icon: 'landmark', section: 'funding', permission: 'institutions.view' },
   { href: '/funding/pledges', key: 'pledges', icon: 'landmark', section: 'funding', permission: 'pledges.view' },

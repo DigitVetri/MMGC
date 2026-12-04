@@ -5,7 +5,7 @@ import {
   handoverAlertSettingSchema, insuranceCheckSettingSchema, ltvBandsSchemaV2, ltvBasisSchema, ltvScopeSchema, riskOperationsSchema, RISK_OPERATIONS_DV, collectionListSchema, COLLECTION_LIST_DV, collectionOutcomesSchema, COLLECTION_OUTCOMES_DV, collectionPromisesSchema, COLLECTION_PROMISES_DV, remindersScheduleSchema, REMINDERS_SCHEDULE_DV, waiverLimitsSchema, waiverApprovalsSchema, waiverValiditySchema, WAIVER_VALIDITY_DV,
   recoveryProcessSchema, recoveryOpeningSchema, recoverySaleApprovalSchema, recoverySaleRulesSchema, recoveryProceedsOrderSchema, recoveryAfterSaleSchema, recoveryNoticeDeliverySchema, recoveryValuationSchema, pledgingEnabledSchema, ipmApprovalsSchema,
   pledgingConsentRuleSchema, pledgingCapVsDuesSchema, pledgingApprovalLimitsSchema, pledgingCarriersSchema, pledgingMoneyRouteSchema, pledgingAccountingSchema, pledgingClosingReturnSchema, pledgingRemindersSchema, pledgingOperationsSchema, PLEDGING_OPERATIONS_DEFAULT, optimiserRulesSchema, OPTIMISER_RULES_DEFAULT,
-  investorsEligibilitySchema, investmentTermsSchema, investmentRatesSchema, investmentApprovalSchema, investmentPayoutApprovalSchema, fundingCashAllowedSchema, investmentSignerSchema, investmentWithdrawalSchema, investmentMaturitySchema, investmentOnDeathSchema, openingInterestFromSchema, investmentLoanAgainstSchema, investmentNoticesSchema, INVESTMENT_NOTICES_DEFAULT, tdsInvestorSchema, PLEDGING_REMINDERS_DEFAULT,
+  investorsEligibilitySchema, investmentTermsSchema, investmentRatesSchema, investmentApprovalSchema, investmentPayoutApprovalSchema, fundingCashAllowedSchema, investmentSignerSchema, investmentWithdrawalSchema, investmentMaturitySchema, investmentOnDeathSchema, openingInterestFromSchema, investmentLoanAgainstSchema, investmentNoticesSchema, INVESTMENT_NOTICES_DEFAULT, tdsInvestorSchema, fundingReservesSchema, fundingCheckScopeSchema, fundingOwnCapitalSchema, PLEDGING_REMINDERS_DEFAULT,
   marginCallTriggerSchema, marginCallCureSchema, marginCallTermsSchema, marginCallNoticeApprovalSchema, MARGIN_CALL_NOTICE_APPROVAL_DV, openingLotsSettingSchema, positivePaiseString as positivePaise,
   runnerLocationSettingSchema, syncConflictSettingSchema, transitAlertSettingSchema, unfreezeSettingSchema, weightToleranceSettingSchema,
   backdateSettingSchema, dailyReportTimeSettingSchema, insuranceReminderDaysSettingSchema, interestRecognitionSettingSchema,
@@ -134,6 +134,10 @@ export const SETTINGS = {
   'investments.loanAgainst': required(investmentLoanAgainstSchema, 'An MD must set whether investors may borrow against an investment, in Settings.'),
   'funding.cashAllowed': required(fundingCashAllowedSchema, 'The CA\'s rule on investor money in cash must be set by an MD in Settings.'),
   'tds.investor': required(tdsInvestorSchema, 'The CA\'s TDS rule for investor interest must be set by an MD in Settings before investor payouts.'),
+  /** Stage 7 · E: money kept aside; which approvals the funding check covers besides takeovers; the MDs' own capital and its cost. */
+  'funding.reserves': required(fundingReservesSchema, 'An MD must set the money kept aside (reserves) in Settings; the funding check starts then.'),
+  'funding.checkScope': required(fundingCheckScopeSchema, 'An MD must set which approvals the funding check covers, in Settings.'),
+  'funding.ownCapital': required(fundingOwnCapitalSchema, 'An MD must set the own capital and its cost in Settings.'),
   /** Stage 7 · D: holiday shift, maturity flags, statements (DV 7.188, 7.201, 7.202, 7.232–7.236 defaults). */
   'investments.notices': def(investmentNoticesSchema, INVESTMENT_NOTICES_DEFAULT),
   /**
@@ -484,6 +488,7 @@ export const STAGE7_REQUIRED_SETTING_KEYS = [
   'pledging.moneyRoute', 'pledging.accounting', 'pledging.closingReturn',
   'investors.eligibility', 'investments.terms', 'investments.rates', 'investments.approvalLimits', 'investments.payoutApproval', 'investments.signer',
   'investments.withdrawal', 'investments.maturity', 'investments.onDeath', 'investments.openingInterestFrom', 'investments.loanAgainst', 'funding.cashAllowed', 'tds.investor',
+  'funding.reserves', 'funding.checkScope', 'funding.ownCapital',
 ] as const satisfies readonly (keyof typeof SETTINGS)[];
 /** Stage 6: DigitalVetri defaults (seeded through def — editable, move no money). */
 export const STAGE6_DV_SETTING_KEYS = ['risk.operations', 'collection.list', 'collection.outcomes', 'collection.promises', 'reminders.schedule', 'waivers.validityDays', 'marginCall.noticeApproval'] as const satisfies readonly (keyof typeof SETTINGS)[];

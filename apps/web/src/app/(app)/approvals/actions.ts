@@ -6,6 +6,7 @@ import { ValidationError } from '@mmgc/platform';
 import { cancelGoldLoanRequest, closeGoldLoanRequest, closePurchaseRequest, resubmitGoldLoanRequest } from '@mmgc/lending';
 import { cancelRequest, closeRequest, decideStep, getRequest, reassignRequest, requestTypeEntry, resubmitRequest } from '@mmgc/workflow';
 import type { ActionState } from '@/lib/action-state';
+import { withFundingShortfall } from '@/server/funding-shortfall';
 import { gatedAction, int, str } from '@/server/action';
 
 const opt = (fd: FormData, k: string) => str(fd, k).trim() || null;
@@ -17,7 +18,7 @@ export async function decideAction(_p: ActionState, fd: FormData): Promise<Actio
     const decision = str(fd, 'decision');
     const req = await getRequest(db, user.actor, str(fd, 'requestId'));
     if (req.type === 'TAKEOVER' || req.type === 'TAKEOVER_FUNDING') throw new ValidationError('Decide a takeover in its summary: each lender loan is approved or rejected there.');
-    await decideStep(db, user.actor, { requestId: str(fd, 'requestId'), expectedVersion: int(fd, 'expectedVersion'), decision, reason: opt(fd, 'reason') });
+    await withFundingShortfall(() => decideStep(db, user.actor, { requestId: str(fd, 'requestId'), expectedVersion: int(fd, 'expectedVersion'), decision, reason: opt(fd, 'reason') }));
     revalidatePath('/approvals');
     return { message: decision === 'APPROVE' || decision === 'RETURN' || decision === 'REJECT' ? t(`done.${decision}`) : undefined };
   });

@@ -9,6 +9,7 @@ import {
   approveBackdatedPayout, cancelLenderPayout, checkLenderPayout, decideTakeoverLines, prepareLenderPayout, recordLenderConfirmation, recordTransferFailure, requestOverpayApproval, setBankAccountUnavailable,
 } from '@mmgc/takeovers';
 import type { ActionState } from '@/lib/action-state';
+import { withFundingShortfall } from '@/server/funding-shortfall';
 import { gatedAction, int, str } from '@/server/action';
 
 const opt = (fd: FormData, k: string) => (str(fd, k).trim() === '' ? null : str(fd, k).trim());
@@ -19,7 +20,7 @@ export async function decideTakeoverAction(_p: ActionState, fd: FormData): Promi
   return gatedAction({ permission: 'requests.view', idempotency: { form: fd, action: 'takeover.decide' } }, async (u, db) => {
     const lines = [...fd.keys()].filter((k) => k.startsWith('line:')).map((k) => ({ lenderLoanId: k.slice(5), approved: str(fd, k) === 'yes' }));
     const decision = str(fd, 'decision');
-    await decideTakeoverLines(db, u.actor, { requestId: str(fd, 'requestId'), expectedVersion: int(fd, 'expectedVersion'), decision, reason: opt(fd, 'reason'), lines });
+    await withFundingShortfall(() => decideTakeoverLines(db, u.actor, { requestId: str(fd, 'requestId'), expectedVersion: int(fd, 'expectedVersion'), decision, reason: opt(fd, 'reason'), lines }));
     revalidatePath('/approvals');
     return msg(`decided.${decision === 'APPROVE' || decision === 'RETURN' ? decision : 'REJECT'}`);
   });

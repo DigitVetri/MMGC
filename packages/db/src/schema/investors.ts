@@ -384,3 +384,27 @@ export const investorPayouts = pgTable(
     index('investor_payouts_investor_idx').on(t.investorId, t.status),
   ],
 );
+
+/**
+ * Stage 7 · E — money set aside for an approved request until its payout is prepared (DV 7.260: 24 hours). Written by the
+ * funding check when an approval that moves money passes it; counted against "available today" while live (not
+ * released, not expired, and no payout prepared or paid for the request yet). Never deleted.
+ */
+export const fundingEarmarks = pgTable(
+  'funding_earmarks',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    requestId: uuid('request_id').notNull().references(() => requests.id),
+    branchId: uuid('branch_id').notNull().references(() => branches.id),
+    amountPaise: paise('amount_paise').notNull(),
+    /** What was available (before this earmark) when it was written — the evidence of the check. */
+    availablePaise: paise('available_paise').notNull(),
+    expiresAt: ts('expires_at').notNull(),
+    createdBy: uuid('created_by').notNull().references(() => staff.id),
+    createdAt: ts('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    check('funding_earmarks_amount', sql`${t.amountPaise} > 0 AND ${t.availablePaise} >= ${t.amountPaise} AND ${t.expiresAt} > ${t.createdAt}`),
+    index('funding_earmarks_request_idx').on(t.requestId),
+  ],
+);

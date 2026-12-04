@@ -2,11 +2,13 @@ import Link from 'next/link';
 import { getTranslations } from 'next-intl/server';
 import { TEMPLATE_PLACEHOLDERS, listConcerns, listSettings, type SettingKey, type SettingValue } from '@mmgc/platform';
 import { Card, CardBody, CardHeader, PageHeader, buttonClass } from '@mmgc/ui';
+import { FUNDING_CHECK_ALWAYS, REQUEST_TYPES } from '@mmgc/domain';
+import { REQUEST_TYPE_REGISTRY } from '@mmgc/workflow';
 import { getDb } from '@/server/db';
 import { requireUser } from '@/server/session';
 import {
   ApprovalLimitsForm, CashLimitsForm, CompanyForm, CustomerLimitsForm, DefaultLanguageForm, FlaggedLoanPolicyForm, ImportRetentionForm,
-  LoanSeriesForm, LtvBandsForm, PuritiesForm, RiskBasisForm, RiskOperationsForm, RiskScopeForm, CollectionListForm, CollectionOutcomesForm, CollectionPromisesForm, RemindersScheduleForm, WaiverApprovalsForm, PledgingEnabledForm, IpmApprovalsForm, PledgeAccountingForm, PledgeApprovalLimitsForm, PledgeCapForm, PledgeCarriersForm, PledgeClosingReturnForm, PledgeConsentForm, PledgeMoneyRouteForm, PledgeRemindersForm, PledgeOperationsForm, OptimiserRulesForm, InvestorsEligibilityForm, InvestmentTermsForm, InvestmentRatesForm, InvestmentApprovalForm, InvestmentPayoutApprovalForm, FundingCashForm, InvestmentSignerForm, InvestmentWithdrawalForm, InvestmentMaturityForm, InvestmentOnDeathForm, OpeningInterestFromForm, LoanAgainstForm, TdsInvestorForm, InvestmentNoticesForm, WaiverLimitsForm, WaiverValidityForm, MarginCallCureForm, MarginCallNoticeApprovalForm, MarginCallTermsForm, MarginCallTriggerForm, RecoveryNoticeDeliveryForm, RecoveryOpeningForm, RecoveryProcessForm, RecoveryValuationForm as RecoveryValuationSettingForm, RecoverySaleApprovalForm, RecoverySaleRulesForm, RecoveryProceedsOrderForm, RecoveryAfterSaleForm, SlaForm, TemplatesForm, UploaderMayVerifyForm,
+  LoanSeriesForm, LtvBandsForm, PuritiesForm, RiskBasisForm, RiskOperationsForm, RiskScopeForm, CollectionListForm, CollectionOutcomesForm, CollectionPromisesForm, RemindersScheduleForm, WaiverApprovalsForm, PledgingEnabledForm, IpmApprovalsForm, PledgeAccountingForm, PledgeApprovalLimitsForm, PledgeCapForm, PledgeCarriersForm, PledgeClosingReturnForm, PledgeConsentForm, PledgeMoneyRouteForm, PledgeRemindersForm, PledgeOperationsForm, OptimiserRulesForm, InvestorsEligibilityForm, InvestmentTermsForm, InvestmentRatesForm, InvestmentApprovalForm, InvestmentPayoutApprovalForm, FundingCashForm, InvestmentSignerForm, InvestmentWithdrawalForm, InvestmentMaturityForm, InvestmentOnDeathForm, OpeningInterestFromForm, LoanAgainstForm, TdsInvestorForm, InvestmentNoticesForm, FundingReservesForm, FundingCheckScopeForm, FundingOwnCapitalForm, WaiverLimitsForm, WaiverValidityForm, MarginCallCureForm, MarginCallNoticeApprovalForm, MarginCallTermsForm, MarginCallTriggerForm, RecoveryNoticeDeliveryForm, RecoveryOpeningForm, RecoveryProcessForm, RecoveryValuationForm as RecoveryValuationSettingForm, RecoverySaleApprovalForm, RecoverySaleRulesForm, RecoveryProceedsOrderForm, RecoveryAfterSaleForm, SlaForm, TemplatesForm, UploaderMayVerifyForm,
 } from './settings-forms';
 import { CustodyAuditSettings } from './custody/audit-settings';
 import { CustodyHandoverSettings } from './custody/handover-settings';
@@ -33,6 +35,8 @@ export default async function SettingsPage() {
   const twv = await getTranslations('waivers.settings');
   const tfu = await getTranslations('funding.settings');
   const tiv = await getTranslations('investors.settings');
+  const ttr = await getTranslations('settings.treasury');
+  const trt = await getTranslations('workflow.requestTypes');
   const tmc = await getTranslations('marginCalls.settings');
   const trc = await getTranslations('recovery.settings');
   const db = getDb();
@@ -92,6 +96,12 @@ export default async function SettingsPage() {
             <InvestmentPayoutApprovalForm {...get('investments.payoutApproval')} /><InvestmentSignerForm {...get('investments.signer')} /><InvestmentWithdrawalForm {...get('investments.withdrawal')} />
             <InvestmentMaturityForm {...get('investments.maturity')} /><InvestmentOnDeathForm {...get('investments.onDeath')} /><OpeningInterestFromForm {...get('investments.openingInterestFrom')} />
             <LoanAgainstForm {...get('investments.loanAgainst')} /><InvestmentNoticesForm {...get('investments.notices')} />
+          </>
+        ))}
+        {section(ttr('title'), ttr('desc'), (
+          <>
+            <FundingReservesForm {...get('funding.reserves')} /><FundingOwnCapitalForm {...get('funding.ownCapital')} />
+            <FundingCheckScopeForm {...get('funding.checkScope')} types={REQUEST_TYPES.filter((c) => (REQUEST_TYPE_REGISTRY[c].payoutPurpose !== null || c === 'INVESTOR_PAYOUT_RUN') && !(FUNDING_CHECK_ALWAYS as readonly string[]).includes(c)).map((c) => ({ code: c, label: trt(c as never) }))} />
           </>
         ))}
       </div>

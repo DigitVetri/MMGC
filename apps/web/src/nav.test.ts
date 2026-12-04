@@ -29,14 +29,14 @@ describe('navFor', () => {
   });
   it('an MD sees business settings and gold rates', () => {
     expect(keys(['MD'])).toEqual([
-      'myActions', 'search', 'customers', 'loans', 'approvals', 'complaints', 'emiOverdue', 'ipmMembers', 'institutions', 'pledges', 'investors', 'investments', 'custody', 'custodyLots', 'custodyTransit',
+      'myActions', 'search', 'customers', 'loans', 'approvals', 'complaints', 'emiOverdue', 'treasury', 'ipmMembers', 'institutions', 'pledges', 'investors', 'investments', 'custody', 'custodyLots', 'custodyTransit',
       'goldPosition', 'custodyAudits', 'custodyLocations', 'insurance', 'goldRates', 'stock', 'policiesReport', 'policies', 'importedLoans', 'referrals', 'ledger', 'staff',
       'org', 'schemes', 'workflow', 'templates', 'settings', 'import', 'audit',
     ]);
   });
   it('Stage 3a: accounts prepare/check payouts and see the ledger; appraisers see their queue, loans and approvals', () => {
     expect(keys(['ACCOUNTS'])).toEqual([
-      'myActions', 'search', 'customers', 'loans', 'approvals', 'payouts', 'payments', 'emiOverdue', 'ipmMembers', 'institutions', 'pledges', 'investors', 'investments', 'custody', 'custodyLots',
+      'myActions', 'search', 'customers', 'loans', 'approvals', 'payouts', 'payments', 'emiOverdue', 'treasury', 'ipmMembers', 'institutions', 'pledges', 'investors', 'investments', 'custody', 'custodyLots',
       'custodyTransit', 'goldPosition', 'insurance', 'goldRates', 'stock', 'ledger',
     ]);
     expect(keys(['APPRAISER'])).toEqual(['myActions', 'search', 'customers', 'loans', 'appraisals', 'approvals', 'emiOverdue', 'custody', 'custodyLots']);
@@ -51,7 +51,7 @@ describe('navFor', () => {
     expect(keys(['OH'])).toEqual(expect.arrayContaining(['custody', 'custodyLots', 'custodyTransit', 'goldPosition', 'custodyAudits', 'custodyOpening',
       'custodyLocations', 'insurance']));
     expect(navFor(['OH']).filter((i) => i.section === 'custody').every((i) => i.href.startsWith('/custody'))).toBe(true);
-    expect(keys(['BANKER'])).toEqual(['myActions', 'search', 'ipmMembers', 'institutions', 'pledges', 'custody', 'custodyLots', 'custodyTransit', 'goldPosition']);
+    expect(keys(['BANKER'])).toEqual(['myActions', 'search', 'treasury', 'ipmMembers', 'institutions', 'pledges', 'custody', 'custodyLots', 'custodyTransit', 'goldPosition']);
   });
   it('Stage 3b: servicing entries per permission (payments, top-up, renewals, purchases, stock, policies, imported loans)', () => {
     expect(keys(['OH'])).toEqual(expect.arrayContaining(['payments', 'topUpEligible', 'renewalsDue', 'emiOverdue', 'purchases', 'stock', 'policiesReport']));

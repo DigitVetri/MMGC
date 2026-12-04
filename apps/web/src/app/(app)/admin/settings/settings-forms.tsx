@@ -1293,3 +1293,45 @@ export function InvestmentNoticesForm({ value, meta }: { value: { holiday: strin
     </Shell>
   );
 }
+
+// Stage 7 · E: treasury — money kept aside, which approvals the funding check covers, own capital and its cost.
+export function FundingReservesForm({ value, meta }: { value: { bankMinPaise: string; cashPerBranchMinPaise: string } | null; meta: SettingMeta }) {
+  const t = useTranslations('settings.treasury');
+  return (
+    <Shell settingKey="funding.reserves" meta={meta} build={(fd) => ({ bankMinPaise: paise(fd, 'bankMin'), cashPerBranchMinPaise: paise(fd, 'cashMin') })}>
+      <h3 className="text-sm font-semibold">{t('reserves')}</h3>{ivNotSet(value, t)}
+      <p className="text-xs text-muted">{t('reservesHint')}</p>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label={t('bankMin')} htmlFor="fr-b"><Input id="fr-b" name="bankMin" inputMode="decimal" defaultValue={value ? rupees(value.bankMinPaise) : ''} required /></Field>
+        <Field label={t('cashMin')} htmlFor="fr-c"><Input id="fr-c" name="cashMin" inputMode="decimal" defaultValue={value ? rupees(value.cashPerBranchMinPaise) : ''} required /></Field>
+      </div>
+    </Shell>
+  );
+}
+
+export function FundingCheckScopeForm({ value, meta, types }: { value: { types: string[]; minPaise: string } | null; meta: SettingMeta; types: { code: string; label: string }[] }) {
+  const t = useTranslations('settings.treasury');
+  return (
+    <Shell settingKey="funding.checkScope" meta={meta} build={(fd) => ({ types: fd.getAll('scopeType').map(String), minPaise: paise(fd, 'scopeMin') })}>
+      <h3 className="text-sm font-semibold">{t('scope')}</h3>{ivNotSet(value, t)}
+      <p className="text-xs text-muted">{t('scopeHint')}</p>
+      <fieldset className="flex flex-wrap gap-4 text-sm">
+        {types.map((x) => <label key={x.code} className="flex min-h-11 items-center gap-2"><input type="checkbox" name="scopeType" value={x.code} defaultChecked={value?.types.includes(x.code)} />{x.label}</label>)}
+      </fieldset>
+      <Field label={t('scopeMin')} htmlFor="fs-m"><Input id="fs-m" name="scopeMin" inputMode="decimal" defaultValue={value ? rupees(value.minPaise) : ''} required /></Field>
+    </Shell>
+  );
+}
+
+export function FundingOwnCapitalForm({ value, meta }: { value: { amountPaise: string; costBpsPerYear: number | null } | null; meta: SettingMeta }) {
+  const t = useTranslations('settings.treasury');
+  return (
+    <Shell settingKey="funding.ownCapital" meta={meta} build={(fd) => ({ amountPaise: paise(fd, 'ownAmt'), costBpsPerYear: s(fd, 'ownCost').trim() === '' ? null : Math.round(Number(s(fd, 'ownCost')) * 100) })}>
+      <h3 className="text-sm font-semibold">{t('own')}</h3>{ivNotSet(value, t)}
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label={t('ownAmount')} htmlFor="fo-a"><Input id="fo-a" name="ownAmt" inputMode="decimal" defaultValue={value ? rupees(value.amountPaise) : ''} required /></Field>
+        <Field label={t('ownCost')} htmlFor="fo-c" hint={t('ownCostHint')}><Input id="fo-c" name="ownCost" inputMode="decimal" defaultValue={value?.costBpsPerYear != null ? (value.costBpsPerYear / 100).toString() : ''} /></Field>
+      </div>
+    </Shell>
+  );
+}
