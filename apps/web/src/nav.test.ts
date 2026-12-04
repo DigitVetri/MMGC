@@ -10,18 +10,18 @@ const stage5 = (roles: Parameters<typeof navFor>[0]) => navFor(roles).filter((i)
 
 describe('navFor', () => {
   it('a collector sees only work items, including customers', () => {
-    expect(keys(['COLLECTION'])).toEqual(['myActions', 'search', 'customers', 'loans', 'emiOverdue']);
+    expect(keys(['COLLECTION'])).toEqual(['myActions', 'search', 'customers', 'loans', 'emiOverdue', 'rekyc']);
   });
   it('operations see customers and complaints; compliance also sees the audit log', () => {
     expect(keys(['OPERATIONS'])).toEqual([
       'myActions', 'search', 'customers', 'loans', 'approvals', 'complaints', 'payments', 'topUpEligible', 'renewalsDue', 'emiOverdue', 'purchases', 'custody',
-      'custodyLots', 'close', 'expenses',
+      'custodyLots', 'close', 'expenses', 'rekyc',
     ]);
     expect(keys(['COMPLIANCE'])).toEqual([
       'myActions', 'search', 'customers', 'loans', 'approvals', 'complaints', 'emiOverdue', 'ipmMembers', 'investors', 'investments', 'custody', 'custodyLots', 'custodyTransit', 'goldPosition',
       'custodyAudits',
       // Final review I5: Compliance confirms opening lots.
-      'custodyOpening', 'ledger', 'complianceFlags', 'audit',
+      'custodyOpening', 'ledger', 'complianceFlags', 'rekyc', 'auditPack', 'audit',
     ]);
   });
   it('marketing manages referral partners only', () => {
@@ -30,14 +30,14 @@ describe('navFor', () => {
   it('an MD sees business settings and gold rates', () => {
     expect(keys(['MD'])).toEqual([
       'myActions', 'search', 'customers', 'loans', 'approvals', 'complaints', 'emiOverdue', 'profit', 'treasury', 'ipmMembers', 'institutions', 'pledges', 'investors', 'investments', 'custody', 'custodyLots', 'custodyTransit',
-      'goldPosition', 'custodyAudits', 'custodyLocations', 'insurance', 'goldRates', 'stock', 'policiesReport', 'policies', 'importedLoans', 'referrals', 'ledger', 'bank', 'close', 'expenses', 'journals', 'tds', 'complianceFlags', 'staff',
+      'goldPosition', 'custodyAudits', 'custodyLocations', 'insurance', 'goldRates', 'stock', 'policiesReport', 'policies', 'importedLoans', 'referrals', 'ledger', 'bank', 'close', 'expenses', 'journals', 'tds', 'complianceFlags', 'rekyc', 'auditPack', 'staff',
       'org', 'schemes', 'workflow', 'templates', 'settings', 'import', 'audit',
     ]);
   });
   it('Stage 3a: accounts prepare/check payouts and see the ledger; appraisers see their queue, loans and approvals', () => {
     expect(keys(['ACCOUNTS'])).toEqual([
       'myActions', 'search', 'customers', 'loans', 'approvals', 'payouts', 'payments', 'emiOverdue', 'treasury', 'ipmMembers', 'institutions', 'pledges', 'investors', 'investments', 'custody', 'custodyLots',
-      'custodyTransit', 'goldPosition', 'insurance', 'goldRates', 'stock', 'ledger', 'bank', 'close', 'expenses', 'journals', 'tds',
+      'custodyTransit', 'goldPosition', 'insurance', 'goldRates', 'stock', 'ledger', 'bank', 'close', 'expenses', 'journals', 'tds', 'rekyc', 'auditPack',
     ]);
     expect(keys(['APPRAISER'])).toEqual(['myActions', 'search', 'customers', 'loans', 'appraisals', 'approvals', 'emiOverdue', 'custody', 'custodyLots']);
   });

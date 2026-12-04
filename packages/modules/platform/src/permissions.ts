@@ -191,6 +191,11 @@ export const PERMISSIONS = [
   'tds.view',
   'compliance.flags.view',
   'compliance.flags.decide',
+  'kyc.rekyc.view',
+  'kyc.risk',
+  'deceased.report',
+  'deceased.confirm',
+  'auditPack.download',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -443,6 +448,13 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   'tds.view': ['MD', 'OH', 'ACCOUNTS'],
   'compliance.flags.view': ['MD', 'COMPLIANCE'],
   'compliance.flags.decide': ['COMPLIANCE'],
+  // Stage 8 · F: re-KYC (Compliance sets risk and records a re-KYC), deceased borrowers (any front staff reports, the OH confirms),
+  // the audit pack (MD, the Accounts Head — checked in the service — and Compliance; every download recorded).
+  'kyc.rekyc.view': ['MD', 'OH', 'COMPLIANCE'],
+  'kyc.risk': ['COMPLIANCE'],
+  'deceased.report': ['OPERATIONS', 'OH', 'ACCOUNTS', 'COLLECTION', 'COMPLIANCE'],
+  'deceased.confirm': ['OH'],
+  'auditPack.download': ['MD', 'ACCOUNTS', 'COMPLIANCE'],
   'ipm.manage': ['BANKER'],
   'ipm.stop': ['MD', 'OH'],
   'ipm.kyc.verify': ['COMPLIANCE'],

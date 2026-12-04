@@ -148,6 +148,8 @@ export async function buildReminders(db: DbOrTx, now = new Date()): Promise<Buil
 
   const stops = await db.select({ c: reminderStops.customerId, r: reminderStops.reason }).from(reminderStops).where(isNull(reminderStops.liftedAt));
   const stopped = new Set(stops.filter((x) => x.r !== 'WHATSAPP_OPT_OUT').map((x) => x.c));
+  // Stage 8 · F: a borrower whose death the OH has confirmed gets no reminders (DV 8.305).
+  for (const d of (await db.execute(sql`SELECT customer_id FROM customer_deaths WHERE confirmed_by IS NOT NULL`)).rows as { customer_id: string }[]) stopped.add(d.customer_id);
   const optedOut = new Set(stops.filter((x) => x.r === 'WHATSAPP_OPT_OUT').map((x) => x.c));
   // DV 6.065: an open promise pauses overdue reminders until its date; its day gets a PROMISE_DAY reminder.
   const open = await db.select({ c: promises.customerId, dueAt: promises.dueAt, loanIds: promises.loanIds }).from(promises).where(eq(promises.status, 'OPEN'));
