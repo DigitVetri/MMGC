@@ -192,6 +192,7 @@ const EXPECTED: Record<Permission, readonly Role[]> = {
   'attendance.team.view': ['MD', 'OH', 'HR_ADMIN'],
   'attendance.lock': ['HR_ADMIN'],
   'attendance.branchLocation': ['MD', 'HR_ADMIN'],
+  'leave.manage': ['HR_ADMIN'],
   'ipm.manage': ['BANKER'],
   'ipm.stop': ['MD', 'OH'],
   'ipm.kyc.verify': ['COMPLIANCE'],

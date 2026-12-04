@@ -30,22 +30,23 @@ export function distanceM(lat1: number, lng1: number, lat2: number, lng2: number
 export const minutesOf = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
 const fmt = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 
-export type DayStatus = 'PRESENT' | 'INCOMPLETE' | 'ABSENT' | 'HOLIDAY' | 'WEEKLY_OFF';
+export type DayStatus = 'PRESENT' | 'INCOMPLETE' | 'ABSENT' | 'HOLIDAY' | 'WEEKLY_OFF' | 'LEAVE';
 export interface DerivedDay { status: DayStatus; inAt: string | null; outAt: string | null; lateMinutes: number; earlyMinutes: number; workedMinutes: number; late: boolean }
 
 /**
  * One day from its punches (minutes after IST midnight, rejected outside punches already left out): first IN, last OUT;
  * late = minutes after shift start (marked late only past the grace, and only when hr.lateRules is set); early = minutes
- * before shift end; no punches → ABSENT on a working day, else HOLIDAY / WEEKLY_OFF.
+ * before shift end; no punches → LEAVE on approved leave, ABSENT on another working day, else HOLIDAY / WEEKLY_OFF.
+ * A half day of leave with punches is still PRESENT (lateness then counted from the shift start).
  */
-export function deriveDay(input: { weekday: number; punches: readonly { kind: 'IN' | 'OUT'; minutes: number }[]; workingTime: WorkingTime; lateRules: LateRules | null; holiday: boolean }): DerivedDay {
+export function deriveDay(input: { weekday: number; punches: readonly { kind: 'IN' | 'OUT'; minutes: number }[]; workingTime: WorkingTime; lateRules: LateRules | null; holiday: boolean; leave?: 'FULL' | 'HALF' | null }): DerivedDay {
   const ins = input.punches.filter((p) => p.kind === 'IN').map((p) => p.minutes);
   const outs = input.punches.filter((p) => p.kind === 'OUT').map((p) => p.minutes);
   const first = ins.length ? Math.min(...ins) : null;
   const lastOut = outs.filter((m) => first === null || m > first);
   const last = lastOut.length ? Math.max(...lastOut) : null;
   const off = input.holiday ? 'HOLIDAY' : input.workingTime.weeklyOff.includes(input.weekday) ? 'WEEKLY_OFF' : null;
-  if (first === null) return { status: off ?? 'ABSENT', inAt: null, outAt: last === null ? null : fmt(last), lateMinutes: 0, earlyMinutes: 0, workedMinutes: 0, late: false };
+  if (first === null) return { status: off ?? (input.leave ? 'LEAVE' : 'ABSENT'), inAt: null, outAt: last === null ? null : fmt(last), lateMinutes: 0, earlyMinutes: 0, workedMinutes: 0, late: false };
   const start = minutesOf(input.workingTime.shiftStart);
   const end = minutesOf(input.workingTime.shiftEnd);
   const lateMinutes = off ? 0 : Math.max(0, first - start);

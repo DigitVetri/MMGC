@@ -282,6 +282,9 @@
     "day6": "Sat",
     "lateRules": "Late rules",
     "lateRulesHint": "Minutes after the shift start before someone is marked late. While not set, lateness is shown but nobody is marked late.",
-    "graceMinutes": "Grace (minutes)"
+    "graceMinutes": "Grace (minutes)",
+    "leaveTypes": "Leave types",
+    "leaveTypesHint": "One type per line: CODE | Name | days a year | may go below zero (yes / no) | most days at a time (blank = no limit). Example: CL | Casual leave | 12 | no | 3. While not set, nobody can apply for leave.",
+    "leaveTypesLines": "Leave types"
   }
 }

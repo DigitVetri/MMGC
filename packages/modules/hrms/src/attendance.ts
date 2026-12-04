@@ -14,6 +14,7 @@ import {
   ConflictError, ForbiddenError, NotFoundError, ValidationError, assertCan, completeActionItemsByDedupeKey, createActionItem, getSetting,
   parseInput, recordAudit, type Actor,
 } from '@mmgc/platform';
+import { approvedLeaveDays } from './leave';
 
 const IST_MS = 330 * 60_000;
 const istDate = (d: Date) => new Date(d.getTime() + IST_MS).toISOString().slice(0, 10);
@@ -119,13 +120,14 @@ async function daysFor(db: DbOrTx, employeeIds: readonly string[], from: string,
       AND at >= (${from}::date)::timestamp AT TIME ZONE 'Asia/Kolkata' AND at < (${to}::date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata' ORDER BY at`)).rows as {
     employee_id: string; kind: 'IN' | 'OUT'; at: string | Date; flags: AttendanceFlag[]; decision: string | null;
   }[] : [];
+  const leave = await approvedLeaveDays(db, employeeIds, from, to);
   const out = new Map<string, AttendanceDay[]>();
   for (const id of employeeIds) {
     const days: AttendanceDay[] = [];
     for (let d = from; d <= to; d = addDays(d, 1)) {
       const mine = evs.filter((x) => x.employee_id === id && istDate(new Date(x.at)) === d);
       const counted = mine.filter((x) => x.decision !== 'REJECTED');
-      const day = deriveDay({ weekday: weekday(d), punches: counted.map((x) => ({ kind: x.kind, minutes: istMinutes(new Date(x.at)) })), workingTime: wt, lateRules: late, holiday: hol.has(d) });
+      const day = deriveDay({ weekday: weekday(d), punches: counted.map((x) => ({ kind: x.kind, minutes: istMinutes(new Date(x.at)) })), workingTime: wt, lateRules: late, holiday: hol.has(d), leave: leave.get(id)?.get(d) ?? null });
       days.push({ ...day, date: d, flags: [...new Set(mine.flatMap((x) => x.flags))], pendingOutside: mine.filter((x) => x.flags.includes('OUTSIDE_AREA') && !x.decision).length });
     }
     out.set(id, days);

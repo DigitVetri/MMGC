@@ -84,5 +84,7 @@
   "statements": "Statements",
   "employees": "Employees",
   "myAttendance": "My attendance",
-  "teamAttendance": "Attendance"
+  "teamAttendance": "Attendance",
+  "myLeave": "My leave",
+  "hrLeave": "Leave (HR)"
 }

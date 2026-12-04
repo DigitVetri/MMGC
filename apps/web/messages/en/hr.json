@@ -2,7 +2,8 @@
   "actionItems": {
     "changeToApprove": "{name} ({code}) asked to change their details",
     "bankToVerify": "Check the new bank account of {code} against the passbook or cheque",
-    "outsidePunch": "{name} punched {distance} m from the branch — approve or reject"
+    "outsidePunch": "{name} punched {distance} m from the branch — approve or reject",
+    "leaveToDecide": "{name} asks for {days} days of {type} from {from}"
   },
   "employees": {
     "title": "Employees",
@@ -100,7 +101,8 @@
       "INCOMPLETE": "No check-out",
       "ABSENT": "Absent",
       "HOLIDAY": "Holiday",
-      "WEEKLY_OFF": "Weekly off"
+      "WEEKLY_OFF": "Weekly off",
+      "LEAVE": "On leave"
     },
     "teamTitle": "Team attendance",
     "teamSubtitle": "Everyone's day from their punches, the working hours and the late rules set by an MD.",
@@ -121,5 +123,45 @@
     "notSet": "not set",
     "save": "Save",
     "locationSaved": "Branch location saved."
+  },
+  "leave": {
+    "myTitle": "My leave",
+    "mySubtitle": "Balances, applying for leave and your requests. Weekly offs and holidays inside a leave are not counted.",
+    "toDecide": "Leave to decide",
+    "balances": "Balances (days)",
+    "noTypes": "An MD has not set the leave types yet (Settings).",
+    "notLinked": "Your login is not linked to an employee record yet; ask HR.",
+    "apply": "Apply",
+    "type": "Leave type",
+    "from": "From",
+    "to": "To (blank = one day)",
+    "halfDay": "Half day (one day only)",
+    "reason": "Reason",
+    "applied": "Sent for approval ({days} days).",
+    "myRequests": "My requests",
+    "daysN": "{n} days",
+    "status": {
+      "PENDING": "Waiting",
+      "APPROVED": "Approved",
+      "REJECTED": "Rejected",
+      "CANCELLED": "Cancelled"
+    },
+    "approve": "Approve",
+    "reject": "Reject",
+    "why": "Reason",
+    "decided": "Decided.",
+    "cancel": "Cancel",
+    "cancelled": "Cancelled.",
+    "hrTitle": "Leave (HR)",
+    "hrSubtitle": "Credit the year's leave (pro-rata for joiners, once per person), enter opening balances at go-live, and see everyone's balance.",
+    "credit": "Credit the year",
+    "year": "Year",
+    "credited": "{n} credits added.",
+    "opening": "Opening balance",
+    "person": "Person",
+    "days": "Days",
+    "source": "Where the figure comes from",
+    "save": "Save",
+    "openingSaved": "Opening balance saved."
   }
 }
